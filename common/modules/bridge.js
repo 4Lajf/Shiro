@@ -122,7 +122,9 @@ const androidDefaults = {
   setSystemStyle: (style = 'LIGHT') => {},
   requestFileAccess: async () => ({ granted: true }),
   launchExternal: noopAsyncVoid,
-  discoverRemoteServers: async () => []
+  discoverRemoteServers: async () => [],
+  scanQrCode: async () => ({ cancelled: true }),
+  syncTvWatchNext: async () => ({ ok: false })
 }
 const electronDefaults = {
   exit: noopVoid,
@@ -174,11 +176,36 @@ const remoteHostDefaults = {
   createPairingCode: async () => ({ supported: false, running: false }),
   syncLibrary: async () => false,
   syncProgress: async () => false,
+  syncProfile: async () => null,
+  sendCast: async () => ({ ok: false, error: 'Desktop only' }),
+  runStorageCleanup: async () => ({ ok: false, deleted: [], freedBytes: 0 }),
   discoverLan: async () => [],
   sendDownloadResult: noopVoid,
   onStatus: () => noopVoid,
   onDownloadRequest: () => noopVoid,
-  onProgressUpdate: () => noopVoid
+  onProgressUpdate: () => noopVoid,
+  onProfileUpdate: () => noopVoid,
+  onEpisodeDeleted: () => noopVoid
+}
+const mpvDefaults = {
+  supported: false,
+  attachCanvas: noopVoid,
+  detachCanvas: noopVoid,
+  init: async () => ({ ok: false, error: 'libmpv bridge unavailable' }),
+  resize: noopVoid,
+  setViewport: noopVoid,
+  load: async () => ({ ok: false, error: 'libmpv bridge unavailable' }),
+  stop: noopAsyncVoid,
+  command: noopAsyncVoid,
+  setProperty: noopAsyncVoid,
+  getProperty: async () => null,
+  addSubtitleContent: async () => ({ ok: false }),
+  getStats: async () => ({}),
+  screenshot: async () => null,
+  getThumbnail: async () => null,
+  enterPiP: async () => ({ entered: false }),
+  onEvent: () => noopVoid,
+  onFrameRendered: () => noopVoid
 }
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
@@ -194,3 +221,4 @@ export const ANDROID = filled(window.android, androidDefaults)
 export const ELECTRON = filled(window.electron, electronDefaults)
 export const LOCAL_INDEX = filled(window.localIndex, localIndexDefaults)
 export const REMOTE_HOST = filled(window.remoteHost, remoteHostDefaults)
+export const MPV = filled(window.mpv, mpvDefaults)

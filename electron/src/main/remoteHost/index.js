@@ -7,6 +7,8 @@ import log from 'electron-log'
 import { createRemoteHostServer, generateRemoteToken } from './server.js'
 import { probeLanDiscovery } from './discovery.js'
 import { sanitizePort, sanitizeExposeMode } from '../localIndex/network.js'
+import { executeStorageCleanup } from '../storageCleanup.js'
+import * as libraryFs from '../libraryFs.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -40,6 +42,7 @@ function writeJsonAtomic (file, data) {
 export function attachRemoteHost (appCtx) {
   const rootDir = path.join(app.getPath('userData'), 'remote-host')
   const configPath = path.join(rootDir, 'config.json')
+  const profilePath = path.join(rootDir, 'profile.json')
 
   const fromApp = (event) =>
     !!appCtx.mainWindow &&
@@ -96,6 +99,23 @@ export function attachRemoteHost (appCtx) {
     })
   }
 
+  async function handleRemoteDelete (entry) {
+    if (!config.allowRemoteDelete || !entry?.path) {
+      return { ok: false, error: 'Remote delete is disabled' }
+    }
+    try {
+      const check = await libraryFs.isAllowedVideoPathReal(entry.path)
+      if (!check?.allowed || !check.realPath) {
+        return { ok: false, error: 'File is outside allowed library folders' }
+      }
+      await fs.promises.unlink(check.realPath)
+      sendToRenderer('remoteHost:episodeDeleted', { id: entry.id, path: entry.path, anilistId: entry.anilistId, episode: entry.episode })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
+  }
+
   const server = createRemoteHostServer({
     port: config.port,
     exposeMode: config.exposeMode,
@@ -103,14 +123,22 @@ export function attachRemoteHost (appCtx) {
     token: config.token,
     allowRemoteDelete: config.allowRemoteDelete === true,
     onDownloadRequest: forwardDownloadToRenderer,
+    onDeleteEpisode: handleRemoteDelete,
     onProgressUpdate: (entries) => {
       sendToRenderer('remoteHost:progressUpdate', entries)
+    },
+    onProfileUpdate: (profile) => {
+      try { writeJsonAtomic(profilePath, profile) } catch {}
+      sendToRenderer('remoteHost:profileUpdate', profile)
     },
     onStatusChange: (status) => {
       sendToRenderer('remoteHost:status', { supported: true, config: { ...config }, ...status })
     },
     log: (...args) => log.info('[remote-host]', ...args)
   })
+
+  const savedProfile = readJsonSafe(profilePath)
+  if (savedProfile) server.setProfileSnapshot(savedProfile, false)
 
   function fullStatus () {
     return {
@@ -202,9 +230,46 @@ export function attachRemoteHost (appCtx) {
     return true
   })
 
+  ipcMain.handle('remoteHost:syncProfile', (event, profile) => {
+    if (!fromApp(event)) return null
+    const applied = server.setProfileSnapshot(profile, false)
+    const current = server.getProfileSnapshot()
+    if (applied) {
+      try { writeJsonAtomic(profilePath, current) } catch {}
+    }
+    return current
+  })
+
+  ipcMain.handle('remoteHost:sendCast', async (event, msg = {}) => {
+    if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
+    const st = server.getStatus()
+    if (!st.running || !st.localUrl) return { ok: false, error: 'Remote host is not running' }
+    try {
+      const res = await fetch(`${st.localUrl}/remote/v1/cast`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.token}`,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify(msg)
+      })
+      return await res.json()
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
+  })
+
   ipcMain.handle('remoteHost:discoverLan', async (event) => {
     if (!fromApp(event)) return []
     return probeLanDiscovery({ timeoutMs: 1400 })
+  })
+
+  ipcMain.handle('remoteHost:runStorageCleanup', async (event, opts = {}) => {
+    if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
+    return executeStorageCleanup({
+      ...opts,
+      isAllowedPath: (filePath) => libraryFs.isAllowedVideoPathReal(filePath)
+    })
   })
 
   ipcMain.on('remoteHost:downloadResult', (event, msg) => {

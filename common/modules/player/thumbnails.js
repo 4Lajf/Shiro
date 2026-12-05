@@ -1,25 +1,23 @@
-import { toTS } from '@/modules/util.js'
+import { SUPPORTS } from '@/modules/support.js'
 import Debug from 'debug'
 const debug = Debug('ui:thumbnails')
 
+const MAX_CACHED_BLOBS = 320
+
+/**
+ * Seekbar thumbnail generator backed by `PlayerEngine.getThumbnail()` (headless software libmpv).
+ * Replaces the previous secondary HTML5 `<video>` decoder while preserving `Seekbar.svelte`'s
+ * async `getThumbnail(percent)` interface and buffer-aware torrent throttling.
+ */
 export default class Thumbnails {
-  #data
-  #process = null
-  #retryTimer = null
+  #thumbnails = new Map()
+  #inFlight = new Map()
+  #interval = 0
   #genToken = 0
-  #pendingCaptures = new Set()
+  #bgTimer = null
   #destroyed = false
 
-  constructor() {
-    const canvas = document.createElement('canvas')
-    canvas.width = 200
-    this.#data = {
-      thumbnails: [],
-      canvas,
-      context: canvas.getContext('2d', { alpha: false }),
-      interval: null,
-      video: null
-    }
+  constructor () {
     return Object.assign(this.#init.bind(this), {
       get: this.get.bind(this),
       capture: this.capture.bind(this),
@@ -30,206 +28,139 @@ export default class Thumbnails {
     })
   }
 
-  /** Releases Chromium's secondary decoder pipeline and HTTP stream socket immediately. */
-  #releaseVideo (videoEl) {
-    if (!videoEl) return
-    videoEl.onloadeddata = null
-    videoEl.onseeked = null
-    videoEl.onerror = null
-    try { videoEl.pause() } catch {}
-    try { videoEl.removeAttribute('src') } catch {}
-    try { videoEl.load() } catch {}
-    try { videoEl.remove() } catch {}
-  }
-
-  #stopProcess () {
-    this.#genToken++
-    clearTimeout(this.#retryTimer)
-    this.#retryTimer = null
-    if (this.#process) {
-      this.#process.running = false
-      this.#releaseVideo(this.#process.videoDraw)
-      this.#process = null
-    }
-    if (this.#data.video) {
-      this.#releaseVideo(this.#data.video)
-      this.#data.video = null
-    }
-  }
-
-  #setThumbnail (index, blob) {
-    if (!blob) return
-    if (this.#destroyed) return
-    const prev = this.#data.thumbnails[index]
-    if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev)
-    this.#data.thumbnails[index] = URL.createObjectURL(blob)
-  }
-
-  #init(video, options) {
+  #init (_node, options) {
     this.#destroyed = false
-    this.update(video, options)
+    this.update(options)
     return {
-      update: options => this.update(video, options),
+      update: next => this.update(next),
       destroy: () => this.destroy()
     }
   }
 
-  async #generate() {
-    if (this.externalPlayback) return
-    debug('Starting thumbnail generation...')
+  #setThumbnail (index, bytes) {
+    if (!bytes || !bytes.byteLength || this.#destroyed) return null
+    const prev = this.#thumbnails.get(index)
+    if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev)
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+    this.#thumbnails.set(index, url)
+    while (this.#thumbnails.size > MAX_CACHED_BLOBS) {
+      const oldestKey = this.#thumbnails.keys().next().value
+      const oldestUrl = this.#thumbnails.get(oldestKey)
+      this.#thumbnails.delete(oldestKey)
+      if (oldestUrl && oldestUrl.startsWith('blob:')) URL.revokeObjectURL(oldestUrl)
+    }
+    return url
+  }
+
+  #currentSource () {
+    if (!this.current) return null
+    return {
+      url: this.current.url || '',
+      localPath: (!SUPPORTS.isAndroid && this.current.localFile && this.current.path) ? this.current.path : ''
+    }
+  }
+
+  #stopBackground () {
+    this.#genToken++
+    clearTimeout(this.#bgTimer)
+    this.#bgTimer = null
+    this.#inFlight.clear()
+  }
+
+  async #fetchIndex (index, token) {
+    if (this.#destroyed || !this.current || !this.engine || token !== this.#genToken) return ''
+    if (this.#thumbnails.has(index)) return this.#thumbnails.get(index)
+    if (this.#inFlight.has(index)) return this.#inFlight.get(index)
+
+    const timeSec = index * this.#interval
+    const source = this.#currentSource()
+    if (!source || (!source.url && !source.localPath)) return ''
+
+    const job = (async () => {
+      try {
+        const bytes = await this.engine.getThumbnail(source, timeSec, 200)
+        if (this.#destroyed || token !== this.#genToken) return ''
+        return this.#setThumbnail(index, bytes) || ''
+      } catch (err) {
+        debug('Thumbnail decode failed:', err?.message || err)
+        return ''
+      } finally {
+        this.#inFlight.delete(index)
+      }
+    })()
+    this.#inFlight.set(index, job)
+    return job
+  }
+
+  start () {
+    if (this.#destroyed || !this.current || this.externalPlayback || !this.engine) return
+    const dur = Number(this.engine.duration || this.safeduration) || 0
+    if (!Number.isFinite(dur) || dur <= 0) return
+    this.#interval = dur / 300 < 5 ? 5 : dur / 300
+
+    // On Desktop, pre-warm thumbnails lazily for local/buffered ranges; on Android/TV decode on-demand when scrubbing
+    // to keep RAM/CPU minimal on low-power sticks.
+    if (SUPPORTS.isAndroid) return
     const token = ++this.#genToken
-    if (this.#process && this.#process.running) {
-      debug('Detected a currently running thumbnail generation process, interrupting...')
-      clearTimeout(this.#retryTimer)
-      this.#retryTimer = null
-      this.#process.running = false
-      this.#releaseVideo(this.#process.videoDraw)
-      this.#process = null
-      await new Promise(resolve => setTimeout(resolve, 5 * 1_000))
-    }
-    if (token !== this.#genToken) return
-    if (this.#destroyed || !this.current) return
-    const t0 = performance.now()
-    this.#process = { videoDraw: document.createElement('video'), running: true }
-    const proc = this.#process
-    const videoDraw = proc.videoDraw
-    this.#data.video = videoDraw
-    videoDraw.src = this.current.url
-    videoDraw.preload = 'auto'
-    videoDraw.volume = 0
-    videoDraw.playbackRate = 0
-    videoDraw.onloadeddata = () => {
-      let index = 0
-      let lastIndex = 0
-      const captureNext = () => {
-        if (!proc.running || this.#destroyed) {
-          debug('Thumbnail generation process was interrupted due to a change in the video url, exiting...')
-          return
-        }
-        const dynamicDuration = (this.buffer / 100) * videoDraw.duration
-        if (!isFinite(dynamicDuration)) {
-          debug('Video is still loading... waiting to generate thumbnails...')
-          clearTimeout(this.#retryTimer)
-          this.#retryTimer = setTimeout(() => captureNext(), 1_000)
-          return
-        }
-        while (this.#data.thumbnails[index]) index++
-        const currentTime = index * this.#data.interval
-        if (!this.externalPlayback && currentTime >= dynamicDuration && currentTime < videoDraw.duration) {
-          if (lastIndex !== index) {
-            lastIndex = index
-            debug(`Reached currently downloaded video duration, current seek time is: ${currentTime}s (${index} of ${this.buffer}%), waiting for buffer update...`)
-          }
-          clearTimeout(this.#retryTimer)
-          this.#retryTimer = setTimeout(() => {
-            if (currentTime < (this.buffer / 100) * videoDraw.duration) {
-              lastIndex = 0
-              debug('Detected a buffer change, continuing thumbnail generation...')
-            }
-            captureNext()
-          }, 1_000)
-          return
-        }
-
-        if (this.externalPlayback || currentTime >= videoDraw.duration) {
-          debug('Thumbnail generation has successfully completed, took:', (toTS((performance.now() - t0) / 1_000)))
-          proc.running = false
-          if (this.#process === proc) this.#process = null
-          if (this.#data.video === videoDraw) this.#data.video = null
-          this.#releaseVideo(videoDraw)
-          return
-        } else if (isFinite(currentTime) && currentTime >= 0 && currentTime <= dynamicDuration) {
-          videoDraw.currentTime = currentTime
-        } else {
-          debug('Something went wrong calculating the current time for the thumbnails video, calculated:', currentTime, dynamicDuration, this.buffer)
-          return
-        }
-
-        videoDraw.onseeked = () => {
-          if (this.externalPlayback || !proc.running || this.#destroyed) {
-            debug('Thumbnail generation process was interrupted due to a change in the video url, exiting...')
-            return
-          }
-          this.#data.context.drawImage(videoDraw, 0, 0, 200, this.#data.canvas.height)
-          const capturedIndex = index
-          this.#data.canvas.toBlob(blob => {
-            if (!proc.running || this.#destroyed) return
-            this.#setThumbnail(capturedIndex, blob)
-            captureNext()
-          }, 'image/jpeg', 0.7)
-        }
+    let index = 0
+    const step = async () => {
+      if (this.#destroyed || !this.current || this.externalPlayback || token !== this.#genToken) return
+      const duration = Number(this.engine?.duration || this.safeduration) || 0
+      const bufferedDur = ((Number(this.buffer) || 0) / 100) * duration
+      while (this.#thumbnails.has(index)) index++
+      const targetTime = index * this.#interval
+      if (targetTime >= duration) return
+      if (targetTime > bufferedDur) {
+        this.#bgTimer = setTimeout(step, 1_500)
+        this.#bgTimer.unref?.()
+        return
       }
-      captureNext()
-    }
-    videoDraw.onerror = (e) => {
-      debug('Error loading video for thumbnail generation:', e)
-      proc.running = false
-      if (this.#process === proc) this.#process = null
-      this.#data.thumbnails.forEach(url => { if (url?.startsWith?.('blob:')) URL.revokeObjectURL(url) })
-      this.#data.thumbnails = []
-      if (this.#data.video === videoDraw) this.#data.video = null
-      this.#releaseVideo(videoDraw)
-    }
-  }
-
-  start() {
-    if (this.externalPlayback) return
-    const height = 200 / (this.video.videoWidth / this.video.videoHeight)
-    if (!isNaN(height)) {
-      const duration = isFinite(this.video.duration) ? this.video.duration : this.video.currentTime
-      this.#data.interval = duration / 300 < 5 ? 5 : duration / 300
-      this.#data.canvas.height = height
-      this.#generate()
-    }
-  }
-
-  capture(video = this.video) {
-    if (video?.readyState >= 2 && this.#data.interval) {
-      const index = Math.floor(video.currentTime / this.#data.interval)
-      if (!this.#data.thumbnails[index] && !this.#pendingCaptures.has(index)) {
-        const token = this.#genToken
-        this.#pendingCaptures.add(index)
-        this.#data.context.drawImage(video, 0, 0, 200, this.#data.canvas.height)
-        this.#data.canvas.toBlob(blob => {
-          this.#pendingCaptures.delete(index)
-          if (this.#destroyed || token !== this.#genToken) return
-          this.#setThumbnail(index, blob)
-        }, 'image/jpeg', 0.7)
+      await this.#fetchIndex(index, token)
+      index++
+      if (token === this.#genToken && !this.#destroyed) {
+        this.#bgTimer = setTimeout(step, 60)
+        this.#bgTimer.unref?.()
       }
     }
+    this.#bgTimer = setTimeout(step, 1_200)
+    this.#bgTimer.unref?.()
   }
 
-  get(percent) {
-    return this.#data.thumbnails[Math.floor(percent / 100 * this.safeduration / this.#data.interval)] || ' '
+  capture () {
+    // Frame capture happens via the headless libmpv thumbnailer instead of canvas drawImage on <video>.
   }
 
-  clear() {
-    this.#stopProcess()
-    this.#pendingCaptures.clear()
-    if (this.#data.thumbnails?.length) {
-      for (const url of this.#data.thumbnails) {
-        if (url?.startsWith?.('blob:')) URL.revokeObjectURL(url)
-      }
+  async get (percent) {
+    if (this.#destroyed || !this.current || this.externalPlayback || !this.#interval || !this.safeduration) return ''
+    const index = Math.max(0, Math.floor((Number(percent) || 0) / 100 * this.safeduration / this.#interval))
+    if (this.#thumbnails.has(index)) return this.#thumbnails.get(index)
+    const targetTime = index * this.#interval
+    const bufferedDur = ((Number(this.buffer) || 0) / 100) * this.safeduration
+    if (!this.current.localFile && !this.current.remoteFile && targetTime > bufferedDur) return ''
+    return this.#fetchIndex(index, this.#genToken)
+  }
+
+  clear () {
+    this.#stopBackground()
+    for (const url of this.#thumbnails.values()) {
+      if (url && url.startsWith('blob:')) URL.revokeObjectURL(url)
     }
-    Object.assign(this.#data, {
-      thumbnails: [],
-      interval: undefined,
-      video: undefined
-    })
+    this.#thumbnails.clear()
+    this.#interval = 0
   }
 
-  update(video, { current, safeduration, externalPlayback, buffer }) {
-    this.video = video
-    this.current = current
-    this.safeduration = safeduration
-    this.externalPlayback = externalPlayback
-    this.buffer = buffer
+  update ({ engine, current, safeduration, externalPlayback, buffer } = {}) {
+    this.engine = engine ?? null
+    this.current = current ?? null
+    this.safeduration = safeduration || 0
+    this.externalPlayback = !!externalPlayback
+    this.buffer = buffer || 0
   }
 
-  destroy() {
+  destroy () {
     this.#destroyed = true
     this.clear()
-    this.video = null
+    this.engine = null
     this.current = null
   }
 }

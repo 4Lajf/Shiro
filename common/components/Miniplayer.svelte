@@ -26,11 +26,14 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { cache, caches } from '@/modules/cache.js'
-  import { page, modal } from '@/modules/navigation.js'
+  import { page, modal, playPage } from '@/modules/navigation.js'
   import { baseFontSize } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { click } from '@/modules/lib/click.js'
+  import { unload } from '@/modules/torrent.js'
+  import { onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
+  import { Minus, X } from 'lucide-svelte'
 
   export let playbackPaused = true
   export let active = false
@@ -89,6 +92,31 @@
     if ($page === page.SETTINGS && (!$modal || !modal.length) && $isLg) return '32rem'
     return padding
   })()
+
+  let layoutRaf = 0
+  let layoutUntil = 0
+  function notifyMiniplayerLayout (durationMs = 0) {
+    if (!SUPPORTS.isAndroid) return
+    window.dispatchEvent(new Event('shiru-miniplayer-layout'))
+    if (durationMs > 0) {
+      layoutUntil = Math.max(layoutUntil, performance.now() + durationMs)
+      if (!layoutRaf) {
+        const tick = () => {
+          window.dispatchEvent(new Event('shiru-miniplayer-layout'))
+          if (performance.now() < layoutUntil) {
+            layoutRaf = requestAnimationFrame(tick)
+          } else {
+            layoutRaf = 0
+          }
+        }
+        layoutRaf = requestAnimationFrame(tick)
+      }
+    }
+  }
+  $: if (SUPPORTS.isAndroid) {
+    void active; void shelved; void position; void draggingPos; void left; void top; void width; void height
+    notifyMiniplayerLayout(dragging || resizing ? 0 : 520)
+  }
 
   function draggable(node) {
     const initial = { x: 0, y: 0 }
@@ -149,6 +177,7 @@
       const point = touches?.[0] ?? { clientX, clientY }
       left = Math.max(clampedLeft, point.clientX - initial.x) + 'px'
       top = point.clientY - initial.y + 'px'
+      notifyMiniplayerLayout(0)
     }
 
     node.addEventListener('pointerdown', dragStart)
@@ -406,6 +435,7 @@
     document.removeEventListener('keydown', onGlobalActivity)
     clearTimeout(shelveTimeout)
     clearTimeout(idleTimeout)
+    if (layoutRaf) cancelAnimationFrame(layoutRaf)
   })
 </script>
 
@@ -459,7 +489,21 @@
   {/if}
   <div class='resize resize-{position ? (position.match(/top/i) ? `b` : `t`) + (position.match(/left/i) ? `r` : `l`) : `tl`}' class:d-none={!resize || !active || shelved} use:resizable/>
   <slot/>
-  <div class='miniplayer-footer touch-none' class:dragging use:draggable tabindex='-1'>::::</div>
+  <div class='miniplayer-footer touch-none' class:dragging class:android-mini-footer={SUPPORTS.isAndroid && !SUPPORTS.isTV} use:draggable tabindex='-1'>
+    {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && active && !shelved}
+      <span class='mini-footer-grip'>::::</span>
+      <span class='mini-footer-actions' on:pointerdown|stopPropagation on:touchstart|stopPropagation>
+        <button type='button' class='mini-footer-btn' title='Minimize' aria-label='Minimize' use:click|stopPropagation={() => playPage.set(!playPage.value)}>
+          <Minus size='1.5rem' strokeWidth='2.8' />
+        </button>
+        <button type='button' class='mini-footer-btn' title='Exit' aria-label='Exit' use:click|stopPropagation={() => { unload(null, null, true); onSyncplayPlayerUnload(); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
+          <X size='1.5rem' strokeWidth='2.8' />
+        </button>
+      </span>
+    {:else}
+      ::::
+    {/if}
+  </div>
   <div class='h-full w-20 position-absolute top-0 z--1' class:mr--10={shelveTabLeft} class:ml--10={!shelveTabLeft} class:right-0={shelveTabLeft}/>
   <div class='h-20 w-full position-absolute mt--10 z--1'/>
 </div>
@@ -533,6 +577,34 @@
   }
   .active > .miniplayer-footer {
     display: block !important;
+  }
+  .active > .miniplayer-footer.android-mini-footer {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.25rem 0.6rem 0.3rem;
+  }
+  .mini-footer-grip {
+    flex: 1;
+    text-align: center;
+  }
+  .mini-footer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .mini-footer-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--white-color);
+    padding: 0;
+    cursor: pointer;
   }
   .miniplayer-container.animate:not(.player-page) {
     transition-duration: 0.5s;

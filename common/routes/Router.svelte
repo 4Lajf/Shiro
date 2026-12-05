@@ -11,6 +11,7 @@
   import { writable } from 'simple-store-svelte'
   import { search, key } from '@/modules/sections.js'
   import { page, modal, playPage } from '@/modules/navigation.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { pageFadeIn, pageFadeOut } from '@/modules/pageTransition.js'
   import { syncplayState } from '@/modules/syncplay/session.js'
   import { state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
@@ -27,8 +28,8 @@
   $: hasMedia = !!($media && (Object.keys($media).length > 0))
   $: hasWatchSession = !!($syncplayState?.connected || $syncplayState?.reconnecting || $lobbyState)
   $: visible = !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER] && !$playPage && !$media?.display
-  $: miniplayer = hasMedia && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
-  $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && !($playPage && $modal[modal.ANIME_DETAILS]) && (visible || ($page === page.PLAYER))
+  $: miniplayer = !SUPPORTS.isTV && hasMedia && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
+  $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && !($playPage && $modal[modal.ANIME_DETAILS]) && (visible || ($page === page.PLAYER)) && (!SUPPORTS.isTV || $page === page.PLAYER)
 </script>
 
 <div class='page-shell w-full h-full position-relative overflow-hidden'>
@@ -83,5 +84,11 @@
     inset: 0;
     overflow: hidden;
     z-index: 1;
+  }
+  :global(html.mpv-transparent-surface) .page-shell,
+  :global(html.mpv-transparent-surface) .miniplayer-layer,
+  :global(html.mpv-transparent-surface) .miniplayer-container.player-page {
+    background: transparent !important;
+    background-color: transparent !important;
   }
 </style>

@@ -4,7 +4,7 @@ import { Browser } from '@capacitor/browser'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
-import { FileManager, MediaSession, RemoteDiscovery } from '../main/plugin.js'
+import { FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
@@ -25,18 +25,8 @@ if (typeof indexedDB === 'undefined') {
 
 // cordova screen orientation plugin is also used, and it patches global screen.orientation.lock
 
-// hook into pip request, and use our own pip implementation, then instantly report exit pip
-// this is more like DOM PiP, rather than video PiP
-HTMLVideoElement.prototype.requestPictureInPicture = function () {
-  PictureInPicture.enter(this.videoWidth, this.videoHeight, success => {
-    this.dispatchEvent(new Event('leavepictureinpicture'))
-    if (success) document.querySelector('.content-wrapper').requestFullscreen()
-  }, error => {
-    this.dispatchEvent(new Event('leavepictureinpicture'))
-    console.debug(error)
-  })
-  return Promise.resolve({})
-}
+// Expose native Android libmpv Capacitor plugin on window.mpv (same bridge shape as Desktop Electron).
+window.mpv = MpvPlayer
 
 const STREAMING_FG_ID = 1001
 ForegroundService.createNotificationChannel({
@@ -308,5 +298,7 @@ window.android = {
       })
     })
   },
-  discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs)
+  discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
+  scanQrCode: () => QrScanner.scan(),
+  syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs)
 }

@@ -28,14 +28,9 @@ export function videoMimeType (filename) {
 }
 
 /**
- * WebTorrent-file-compatible local disk wrapper so `matroska-metadata` extracts embedded MKV
- * subtitle tracks, ASS fonts, and chapters identically to torrent files.
+ * Local disk video file wrapper for loopback HTTP Range playback (external players / Android).
  */
 export class LocalDiskFile extends EventEmitter {
-  #ready = false
-  #readyPromise = null
-  #resolveReady = null
-
   /**
    * @param {{ path: string, name?: string, size: number }} info
    */
@@ -47,42 +42,6 @@ export class LocalDiskFile extends EventEmitter {
     this.length = this.size
     this.type = videoMimeType(this.name)
     this.localFile = true
-    // Non-MKV/WebM files do not need Metadata iterator attachment before streaming.
-    this.#ready = !/\.(mkv|webm)$/i.test(this.name)
-  }
-
-  /** Signal that `Metadata` (if any) has attached its `'iterator'` listener. */
-  markMetadataReady () {
-    this.#ready = true
-    if (this.#resolveReady) {
-      const fn = this.#resolveReady
-      this.#resolveReady = null
-      fn()
-    }
-  }
-
-  /**
-   * Wait briefly on the first MKV/WebM request for `case 'current'` to attach `Metadata` before reading the first bytes,
-   * with a fallback timeout so external/direct HTTP reads never stall.
-   * @param {number} [timeoutMs]
-   */
-  whenReady (timeoutMs = 2000) {
-    if (this.#ready) return Promise.resolve()
-    if (!this.#readyPromise) {
-      this.#readyPromise = new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          this.#ready = true
-          this.#resolveReady = null
-          resolve()
-        }, timeoutMs)
-        timer.unref?.()
-        this.#resolveReady = () => {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-    }
-    return this.#readyPromise
   }
 
   /**
@@ -96,21 +55,14 @@ export class LocalDiskFile extends EventEmitter {
   }
 
   /**
-   * Creates an async byte iterator for HTTP Range streaming and pipes it through any
-   * `matroska-metadata` `'iterator'` listener attached to this file.
+   * Creates an async byte iterator for HTTP Range streaming.
    * @param {number} start
    * @param {number} end
    */
   createHttpIterator (start, end) {
     const rs = createReadStream(this.path, { start, end })
-    let iterator = rs[Symbol.asyncIterator]()
-    if (this.listenerCount('iterator') > 0) {
-      this.emit('iterator', { iterator }, (wrapped) => {
-        if (wrapped) iterator = wrapped
-      })
-    }
     return {
-      iterator,
+      iterator: rs[Symbol.asyncIterator](),
       destroy: () => {
         try { rs.destroy() } catch (_) {}
       }
@@ -291,7 +243,6 @@ export class LocalFileServer {
 
       ;(async () => {
         try {
-          await file.whenReady()
           if (aborted || res.destroyed) return
           const { iterator, destroy } = file.createHttpIterator(start, end)
           destroyStream = destroy

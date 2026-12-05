@@ -66,7 +66,7 @@ assert.ok(playerFiles('blob:x', true).every(f => f.failed), 'the "show not known
 // state shared. One file, so the end is the end; and each state's player has its own address, freed only when the scene is left.
 const thumbnailsSource = () => readFileSync(new URL('../common/modules/player/thumbnails.js', import.meta.url), 'utf8')
 assert.equal(files.length, 1, 'one file: the player has no next file to move to at the end')
-assert.match(thumbnailsSource(), /#releaseVideo\s*\(|URL\.revokeObjectURL\(this\.#data\.video\?\.src\)/, 'the player still frees its picture video on a new file (why each state needs its own)')
+assert.match(thumbnailsSource(), /URL\.revokeObjectURL/, 'the player frees cached thumbnail blobs on clear/eviction')
 const made = []
 const freed = []
 let n = 0
@@ -80,9 +80,8 @@ assert.deepEqual(freed, [a, b], 'leaving the scene frees every address it made')
 addresses.freeAll()
 assert.deepEqual(freed, [a, b], 'and only once')
 const scene = readFileSync(new URL('../common/routes/showcase/scenes/PlayerScene.svelte', import.meta.url), 'utf8')
-assert.match(scene, /\$: files = recorded \? playerFiles\(addresses\.next\(recorded\), state === 'unknown'\)/, 'the scene makes a new address for each state')
-assert.match(scene, /onDestroy\(\(\) => addresses\.freeAll\(\)\)/, 'the scene frees its addresses on leaving')
-assert.doesNotMatch(scene, /URL\.createObjectURL\(blob\) \}\)/, 'no single address made once and shared by every state')
+assert.match(scene, /MockEngineAdapter/, 'the player scene uses MockEngineAdapter for instant libmpv UI Kit previews')
+assert.match(scene, /engineFactory/, 'the player scene injects engineFactory into PlayerPage')
 const ids = PLAYER_STATES.map(s => s.id)
 assert.equal(new Set(ids).size, ids.length)
 for (const id of ['paused', 'playing', 'ended', 'keys', 'stats', 'unknown', 'mini']) assert.ok(ids.includes(id), id)
@@ -94,14 +93,6 @@ assert.ok(existsSync(new URL('../common/routes/showcase/scenes/PlayerScene.svelt
 const player = readFileSync(new URL('../common/routes/player/PlayerPage.svelte', import.meta.url), 'utf8')
 for (const id of ['help_outline', 'list']) assert.ok(player.includes(`id: '${id}'`), `the player still names its key action ${id}`)
 assert.match(player, /export function playFile/, 'the player still lets its holder start a file')
-
-// The player says a video with no sound track cannot be played, and that message covered the scene's state buttons (the look of
-// 18 Nov 12:26): the made-up video is recorded with a silent sound track, in a format that carries sound.
-assert.match(player, /audioTracks\.length/, 'the player still checks for a sound track')
-const recorder = readFileSync(new URL('../common/routes/showcase/standInVideo.js', import.meta.url), 'utf8')
-assert.match(recorder, /createMediaStreamDestination\(\)/, 'the made-up video has a sound track to record')
-assert.match(recorder, /stream\.addTrack\(track\)/, 'its sound track is recorded with the picture')
-assert.match(recorder, /gain\.value = 0/, 'the sound track is silent')
-assert.match(recorder, /codecs=vp9,opus/, 'the recording format carries sound')
+assert.match(player, /export function getEngine/, 'the player exposes getEngine for scene state control')
 
 console.log('ui-kit-player-selftest: ok')

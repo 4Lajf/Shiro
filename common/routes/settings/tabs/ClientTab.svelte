@@ -1,20 +1,54 @@
 <script>
   import { click } from '@/modules/lib/click.js'
   import { WORDS } from '@/modules/plainWords.js'
-  import { debounce, defaults } from '@/modules/util.js'
-  import { COMMON } from '@/modules/bridge.js'
+  import { debounce, defaults, fastPrettyBytes } from '@/modules/util.js'
+  import { COMMON, REMOTE_HOST } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
-  import { Eraser } from 'lucide-svelte'
+  import { Eraser, Trash2 } from 'lucide-svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import LibraryFoldersSetting from '@/routes/settings/components/LibraryFoldersSetting.svelte'
   import RemoteServerSettings from '@/routes/settings/components/RemoteServerSettings.svelte'
+  import { runSmartStorageCleanup } from '@/modules/storageCleanup.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   export let settings
   export let requestFileAccess = () => {}
+
+  let cleanupBusy = false
+  async function handleStorageCleanup (dryRun) {
+    if (cleanupBusy) return
+    cleanupBusy = true
+    try {
+      const preview = await runSmartStorageCleanup({ dryRun: true })
+      const count = preview?.deleted?.length || 0
+      const freed = fastPrettyBytes(preview?.freedBytes || 0)
+      if (!count) {
+        toast.info('Nothing to clean up', { description: 'Your library is within the configured limits.' })
+        return
+      }
+      if (dryRun) {
+        toast.info(`Cleanup preview: ${count} episode${count === 1 ? '' : 's'} (${freed})`)
+        return
+      }
+      const ok = await askConfirm({
+        title: `Delete ${count} episode${count === 1 ? '' : 's'}?`,
+        body: `This will permanently remove ${count} episode${count === 1 ? '' : 's'} (${freed}) matching your storage cleanup rules.`,
+        confirmLabel: 'Delete now',
+        cancelLabel: 'Cancel'
+      })
+      if (!ok) return
+      const res = await runSmartStorageCleanup({ dryRun: false })
+      toast.success(`Freed ${fastPrettyBytes(res?.freedBytes || 0)}`, {
+        description: `Removed ${res?.deleted?.length || 0} episode${(res?.deleted?.length || 0) === 1 ? '' : 's'}.`
+      })
+    } finally {
+      cleanupBusy = false
+    }
+  }
 
   let trackers = settings.trackers.join('\n') || ''
   const updateTrackers = debounce((event) => {
@@ -89,6 +123,39 @@
 <!-- Extra library folders are read on the desktop only (review of 4 Dec), so phones and TVs do not show them. -->
 {#if !SUPPORTS.isAndroid}
   <LibraryFoldersSetting bind:settings />
+  {#if REMOTE_HOST.supported}
+    <h4 class='mb-10 font-weight-bold'>Smart storage cleanup</h4>
+    <SettingCard title='Automatic library cleanup' description='Periodically remove old watched episodes or enforce a disk space cap so AutoGrab never fills your drive.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='storage-cleanup-enabled' bind:checked={settings.storageCleanupEnabled} />
+        <label for='storage-cleanup-enabled'>{settings.storageCleanupEnabled ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+    <SettingCard title='Maximum library size' description='Keep total saved episodes under this size (0 = no cap). Oldest watched episodes are removed first.'>
+      <div class='input-group w-150 mw-full'>
+        <ClampedNumber bind:bindTo={settings.storageMaxGb} min={0} max={20000} step={5} class='form-control text-right bg-dark' />
+        <div class='input-group-append'><span class='input-group-text bg-dark'>GB</span></div>
+      </div>
+    </SettingCard>
+    <SettingCard title='Delete watched episodes after' description='Remove episodes watched past 85% after this many days (0 = keep indefinitely unless over size cap).'>
+      <div class='input-group w-150 mw-full'>
+        <ClampedNumber bind:bindTo={settings.storageDeleteWatchedDays} min={0} max={365} step={1} class='form-control text-right bg-dark' />
+        <div class='input-group-append'><span class='input-group-text bg-dark'>days</span></div>
+      </div>
+    </SettingCard>
+    <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        <div class='custom-switch fit-content'>
+          <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
+          <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
+        </div>
+        <button type='button' class='btn btn-secondary' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
+        <button type='button' class='btn btn-danger d-flex align-items-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
+          <Trash2 size='1.5rem' /><span>Clean up now</span>
+        </button>
+      </div>
+    </SettingCard>
+  {/if}
 {/if}
 
 <RemoteServerSettings bind:settings />

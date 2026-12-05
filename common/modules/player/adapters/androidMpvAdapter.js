@@ -1,0 +1,410 @@
+import { BasePlayerEngine } from '../baseEngine.js'
+import { MPV } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
+import { normalizeMpvTrackList, normalizeMpvChapterList } from '../trackMatcher.js'
+
+/**
+ * Android / Android TV `PlayerEngine` adapter backed by Capacitor's native `MpvPlayer` plugin
+ * (`io.github.abdallahmehiz:mpv-android-lib`).
+ *
+ * View layering:
+ * - Full-screen / PiP: `SurfaceView` behind transparent `WebView` (`html.mpv-transparent-surface`).
+ * - Phone/tablet Miniplayer: clipped rounded `TextureView` above `WebView` with touch pass-through.
+ * - Android TV: clean full-screen only (no corner miniplayer fighting TV D-pad focus).
+ */
+export class AndroidMpvAdapter extends BasePlayerEngine {
+  #container = null
+  #resizeObserver = null
+  #unsubEvent = null
+  #loadedUrl = ''
+  #fileLoaded = false
+  #seeking = false
+  #lastViewportKey = ''
+  #transparentActive = false
+
+  #setTransparentSurface (active) {
+    const next = !!active
+    if (this.#transparentActive === next) return
+    this.#transparentActive = next
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.classList.toggle('mpv-transparent-surface', next)
+    }
+  }
+
+  async mount (containerEl) {
+    if (this._destroyed) return
+    this.#container = containerEl || null
+    this.#unsubEvent?.()
+    this.#unsubEvent = MPV.onEvent((ev) => this.#handleMpvEvent(ev))
+    const info = await MPV.init({})
+    if (info && typeof info === 'object') {
+      this._backendInfo = {
+        backend: info.backend || 'android-libmpv',
+        sharedTexture: false,
+        hdrSupported: !!info.hdrSupported
+      }
+      if (info.ok === false && info.error) {
+        this._emit('error', { code: 'init', message: info.error })
+      }
+    }
+  }
+
+  setViewport ({ x = 0, y = 0, width = 0, height = 0, visible = false, mode = 'full', cornerRadius = 0 } = {}) {
+    if (this._destroyed) return
+    // On Android TV, keep clean full-screen only (pause/hide instead of floating miniplayer).
+    const effectiveVisible = SUPPORTS.isTV && mode === 'mini' ? false : !!visible
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1
+    const payload = {
+      x: Math.round(x * dpr),
+      y: Math.round(y * dpr),
+      width: Math.max(0, Math.round(width * dpr)),
+      height: Math.max(0, Math.round(height * dpr)),
+      visible: effectiveVisible,
+      mode: mode === 'mini' ? 'mini' : (mode === 'pip' ? 'pip' : 'full'),
+      cornerRadius: Math.round(cornerRadius * dpr)
+    }
+    const key = `${payload.x}:${payload.y}:${payload.width}:${payload.height}:${payload.visible}:${payload.mode}:${payload.cornerRadius}`
+    if (key === this.#lastViewportKey) return
+    this.#lastViewportKey = key
+    this.#setTransparentSurface(payload.visible && payload.mode !== 'mini')
+    MPV.setViewport(payload)
+  }
+
+  #handleMpvEvent (ev) {
+    if (!ev || this._destroyed) return
+    switch (ev.type) {
+      case 'start-file':
+        this.#fileLoaded = false
+        this._ready = false
+        this._ended = false
+        break
+      case 'file-loaded': {
+        this.#fileLoaded = true
+        this._ready = true
+        this._hasFrame = true
+        this._ended = false
+        if (Number.isFinite(ev.duration) && ev.duration > 0) this._duration = ev.duration
+        if (Number.isFinite(ev.videoWidth) && ev.videoWidth > 0) this._videoWidth = ev.videoWidth
+        if (Number.isFinite(ev.videoHeight) && ev.videoHeight > 0) this._videoHeight = ev.videoHeight
+        if (Array.isArray(ev.trackList)) {
+          this._tracks = normalizeMpvTrackList(ev.trackList)
+          this._emit('trackschange', this._tracks)
+        }
+        if (Array.isArray(ev.chapterList)) {
+          this._chapters = normalizeMpvChapterList(ev.chapterList, this._duration)
+          this._emit('chapterschange', this._chapters)
+        }
+        this._emit('loadedmetadata', {
+          duration: this._duration,
+          videoWidth: this._videoWidth,
+          videoHeight: this._videoHeight
+        })
+        break
+      }
+      case 'playback-restart': {
+        if (Number.isFinite(ev.timePos)) this._setTimeBase(ev.timePos)
+        const wasSeeking = this.#seeking
+        this.#seeking = false
+        if (this._buffering) {
+          this._buffering = false
+          this._emit('buffering', { buffering: false })
+        }
+        if (wasSeeking) this._emit('seeked', { currentTime: this.currentTime })
+        if (!this._paused) this._emit('playing')
+        break
+      }
+      case 'end-file': {
+        if (ev.reason === 'eof') {
+          this._ended = true
+          this._paused = true
+          if (this._duration > 0) this._setTimeBase(this._duration)
+          this._emit('timeupdate', { currentTime: this.currentTime })
+          this._emit('pause')
+          this._emit('ended')
+        } else if (ev.reason === 'error') {
+          const msg = String(ev.error || 'Playback failed')
+          let code = 'unknown'
+          if (/network|http|connect|timeout|eof|io/i.test(msg)) code = 'network'
+          else if (/format|unrecognized|demux|unsupported/i.test(msg)) code = 'unsupported'
+          else if (/decode|corrupt/i.test(msg)) code = 'decode'
+          this._emit('error', { code, message: msg })
+        }
+        break
+      }
+      case 'property-change': {
+        const { name, value } = ev
+        if (name === 'time-pos' && typeof value === 'number' && Number.isFinite(value)) {
+          this._setTimeBase(value)
+          this._emit('timeupdate', { currentTime: value })
+        } else if (name === 'duration' && typeof value === 'number' && Number.isFinite(value) && value > 0) {
+          this._duration = value
+          if (this._chapters.length) {
+            const last = this._chapters[this._chapters.length - 1]
+            if (last) last.end = Math.max(last.start, Math.round(value * 1000))
+          }
+          this._emit('durationchange', { duration: value })
+        } else if (name === 'pause' && typeof value === 'boolean') {
+          const changed = this._paused !== value
+          this._setTimeBase(this.currentTime)
+          this._paused = value
+          if (!value) this._ended = false
+          if (changed) {
+            this._emit(value ? 'pause' : 'play')
+            if (!value && !this._buffering) this._emit('playing')
+          }
+        } else if (name === 'paused-for-cache' && typeof value === 'boolean') {
+          if (this._buffering !== value) {
+            this._setTimeBase(this.currentTime)
+            this._buffering = value
+            this._emit('buffering', { buffering: value })
+            if (!value && !this._paused) this._emit('playing')
+          }
+        } else if (name === 'speed' && typeof value === 'number' && Number.isFinite(value)) {
+          this._setTimeBase(this.currentTime)
+          this._playbackRate = value
+          this._emit('ratechange', { rate: value })
+        } else if (name === 'track-list' && Array.isArray(value)) {
+          this._tracks = normalizeMpvTrackList(value)
+          this._emit('trackschange', this._tracks)
+        } else if (name === 'chapter-list' && Array.isArray(value)) {
+          this._chapters = normalizeMpvChapterList(value, this._duration)
+          this._emit('chapterschange', this._chapters)
+        } else if (name === 'video-params' && value && typeof value === 'object') {
+          const w = Number(value.dw || value.w) || 0
+          const h = Number(value.dh || value.h) || 0
+          if (w > 0 && h > 0) {
+            this._videoWidth = w
+            this._videoHeight = h
+          }
+        }
+        break
+      }
+    }
+  }
+
+  async load (source) {
+    if (!source || (!source.url && !source.localPath)) return this.stop()
+    this._resetMediaState()
+    this.#fileLoaded = false
+    this.#seeking = false
+    this.#loadedUrl = source.url || source.localPath
+    this._buffering = true
+    this._emit('buffering', { buffering: true })
+
+    const res = await MPV.load({
+      url: source.url || '',
+      localPath: source.localPath || '',
+      headers: source.headers || null,
+      startTime: Number(source.startTime) > 0 ? Number(source.startTime) : 0
+    })
+    if (res && res.ok === false) {
+      this._buffering = false
+      this._emit('buffering', { buffering: false })
+      this._emit('error', { code: res.code || 'unsupported', message: res.error || 'Could not load video' })
+    }
+  }
+
+  async stop () {
+    this.#loadedUrl = ''
+    this.#fileLoaded = false
+    this.#seeking = false
+    this._resetMediaState()
+    this.#setTransparentSurface(false)
+    this.#lastViewportKey = ''
+    await MPV.stop()
+  }
+
+  async play () {
+    if (this._ended && this.#loadedUrl) {
+      this._ended = false
+      await this.seek(0, 'exact')
+    }
+    await MPV.setProperty('pause', false)
+  }
+
+  async pause () {
+    await MPV.setProperty('pause', true)
+  }
+
+  async seek (seconds, mode = 'exact') {
+    if (!this.#fileLoaded && !this._ready) return
+    const target = Math.max(0, Number(seconds) || 0)
+    const clamped = this._duration > 0 ? Math.min(this._duration, target) : target
+    this.#seeking = true
+    this._ended = false
+    this._setTimeBase(clamped)
+    const flags = mode === 'keyframes' ? 'absolute+keyframes' : 'absolute+exact'
+    await MPV.command('seek', String(clamped), flags)
+  }
+
+  async setRate (rate) {
+    const val = Math.max(0.1, Math.min(16, Number(rate) || 1))
+    this._playbackRate = val
+    await MPV.setProperty('speed', val)
+  }
+
+  async setVolume (percent0To300) {
+    const val = Math.max(0, Math.min(300, Number(percent0To300) || 0))
+    this._volume = val
+    await MPV.setProperty('volume', val)
+  }
+
+  async setMute (muted) {
+    const flag = !!muted
+    this._muted = flag
+    await MPV.setProperty('mute', flag)
+  }
+
+  async selectAudioTrack (id) {
+    if (id == null) return
+    await MPV.setProperty('aid', id === 'no' ? 'no' : Number(id))
+  }
+
+  async selectVideoTrack (id) {
+    if (id == null) return
+    await MPV.setProperty('vid', id === 'no' ? 'no' : Number(id))
+  }
+
+  async selectSubtitleTrack (idOrNo) {
+    const off = idOrNo === 'no' || idOrNo === -1 || idOrNo == null
+    await MPV.setProperty('sid', off ? 'no' : Number(idOrNo))
+  }
+
+  async selectSecondarySubtitleTrack (idOrNo) {
+    const off = idOrNo === 'no' || idOrNo === -1 || idOrNo == null
+    this._secondarySubId = off ? 'no' : Number(idOrNo)
+    await MPV.setProperty('secondary-sid', off ? 'no' : Number(idOrNo))
+    await MPV.setProperty('secondary-sub-visibility', !off)
+    if (!off) await MPV.setProperty('secondary-sub-pos', 10)
+  }
+
+  async addExternalSubtitle (source, select = true) {
+    if (!source) return null
+    if (source.content != null) {
+      await MPV.addSubtitleContent({
+        content: String(source.content),
+        name: String(source.name || 'Subtitle.ass'),
+        select: !!select
+      })
+      return true
+    }
+    const target = source.url || source.path
+    if (!target) return null
+    const flags = select ? 'select' : 'auto'
+    const title = source.name ? String(source.name).replace(/\.[^.]+$/, '') : ''
+    const args = ['sub-add', target, flags]
+    if (title) args.push(title)
+    await MPV.command(...args)
+    return true
+  }
+
+  async setSubtitleDelay (seconds) {
+    await MPV.setProperty('sub-delay', Number(seconds) || 0)
+  }
+
+  async setAudioDelay (seconds) {
+    const val = Math.max(-10, Math.min(10, Number(seconds) || 0))
+    this._audioDelay = val
+    await MPV.setProperty('audio-delay', val)
+  }
+
+  async setSubtitleStyle (opts = {}) {
+    if (opts.font !== undefined) {
+      await MPV.setProperty('sub-font', opts.font || 'Roboto Medium')
+    }
+    if (opts.disableBlur !== undefined) {
+      await MPV.setProperty('sub-ass-style-overrides', opts.disableBlur ? 'Blur=0' : '')
+    }
+    if (opts.scale !== undefined && Number.isFinite(Number(opts.scale))) {
+      const clamped = Math.max(0.2, Math.min(3, Number(opts.scale)))
+      this._subScale = clamped
+      await MPV.setProperty('sub-scale', clamped)
+    }
+    if (opts.pos !== undefined && Number.isFinite(Number(opts.pos))) {
+      const clampedPos = Math.max(0, Math.min(150, Math.round(Number(opts.pos))))
+      this._subPos = clampedPos
+      await MPV.setProperty('sub-pos', clampedPos)
+    }
+  }
+
+  async setVideoFit (fit) {
+    await MPV.setProperty('panscan', fit === 'cover' ? 1.0 : 0.0)
+  }
+
+  async setDeband (enabled) {
+    await MPV.setProperty('deband', !!enabled)
+  }
+
+  async setShaderPreset (preset = 'off') {
+    const clean = preset === 'sharpen' ? 'sharpen' : 'off'
+    this._shaderPreset = clean
+    await MPV.setProperty('shiru-shader-preset', clean)
+  }
+
+  async setMatchFrameRate (enabled) {
+    this._matchFrameRate = !!enabled
+    await MPV.setProperty('shiru-match-frame-rate', !!enabled)
+  }
+
+  async enterPiP () {
+    const res = await MPV.enterPiP({
+      width: this._videoWidth || 16,
+      height: this._videoHeight || 9
+    })
+    return !!res?.entered
+  }
+
+  async screenshot (opts = { includeSubs: true }) {
+    const res = await MPV.screenshot({ includeSubs: opts?.includeSubs !== false })
+    if (res?.bytes) return new Uint8Array(res.bytes)
+    return null
+  }
+
+  async getStats () {
+    const raw = await MPV.getStats()
+    return {
+      fps: Number(raw?.fps) || 0,
+      presented: Number(raw?.presented) || 0,
+      dropped: Number(raw?.dropped) || 0,
+      processingMs: Number(raw?.processingMs) || 0,
+      viewportWidth: this.#container?.clientWidth || 0,
+      viewportHeight: this.#container?.clientHeight || 0,
+      videoWidth: Number(raw?.videoWidth) || this._videoWidth,
+      videoHeight: Number(raw?.videoHeight) || this._videoHeight,
+      bufferSec: Number(raw?.bufferSec) || 0,
+      speed: Number(raw?.speed) || this._playbackRate,
+      hwdec: String(raw?.hwdec || 'no'),
+      videoCodec: String(raw?.videoCodec || ''),
+      audioCodec: String(raw?.audioCodec || ''),
+      pixelFormat: String(raw?.pixelFormat || ''),
+      hdr: !!raw?.hdr
+    }
+  }
+
+  async getThumbnail (source, timeSec, width = 200) {
+    if (!source) return null
+    const res = await MPV.getThumbnail({
+      url: source.url || '',
+      localPath: source.localPath || '',
+      timeSec: Math.max(0, Number(timeSec) || 0),
+      width: Math.max(64, Math.min(480, Math.round(Number(width) || 200)))
+    })
+    if (res?.bytes) return new Uint8Array(res.bytes)
+    return null
+  }
+
+  async unmount () {
+    this.#resizeObserver?.disconnect()
+    this.#resizeObserver = null
+    this.#unsubEvent?.()
+    this.#unsubEvent = null
+    this.#setTransparentSurface(false)
+    this.#container = null
+  }
+
+  async destroy () {
+    await this.stop().catch(() => {})
+    await this.unmount()
+    await super.destroy()
+  }
+}

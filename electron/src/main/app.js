@@ -11,6 +11,7 @@ import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImag
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
 import { development, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
+import { emulateMode, instanceLabel, noAutoDevTools } from './userDataInit.js'
 import { guardAppWindow } from './windowGuard.js'
 import { whenDevServerReady } from './shiruMain.js'
 import Discord from './discord.js'
@@ -24,6 +25,7 @@ import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { attachLocalIndex } from './localIndex/index.js'
 import { attachRemoteHost } from './remoteHost/index.js'
+import { attachMpv } from './mpv/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
 import { registerExtensionFetch } from './extensionFetch.js'
@@ -67,13 +69,14 @@ export default class App {
     ...this.windowState.bounds,
     minWidth: windowBounds.minWidth,
     minHeight: windowBounds.minHeight,
-    frame: process.platform === 'darwin',
-    titleBarStyle: 'hidden',
-    ...(process.platform !== 'darwin' ? { titleBarOverlay: {
+    frame: emulateMode ? true : process.platform === 'darwin',
+    titleBarStyle: emulateMode ? 'default' : 'hidden',
+    ...(!emulateMode && process.platform !== 'darwin' ? { titleBarOverlay: {
         color: 'rgba(47, 50, 65, 0)',
         symbolColor: '#eee',
         height: 28
       } } : {}),
+    ...(instanceLabel ? { title: `Shiru — ${instanceLabel}` } : {}),
     backgroundColor: '#17191c',
     autoHideMenuBar: true,
     webPreferences: {
@@ -100,6 +103,48 @@ export default class App {
 
   constructor() {
     this.mainWindow.setMenuBarVisibility(false)
+    if (emulateMode) {
+      const baseUa = this.mainWindow.webContents.getUserAgent()
+      const suffix = emulateMode === 'tv' ? ' Android TV; Leanback' : ' Android 14; Mobile'
+      this.mainWindow.webContents.setUserAgent(`${baseUa}${suffix}`)
+      this.mainWindow.on('page-title-updated', (e) => e.preventDefault())
+      if (emulateMode === 'tv') {
+        // Real 1080p/4K Android TVs render their UI in a 960x540 CSS viewport (2x/4x density).
+        // Scale zoom dynamically so windowed (1280x720) and F11 fullscreen on any PC monitor match 960px CSS width
+        // while keeping native physical resolution for libmpv video playback.
+        const syncTvZoom = () => {
+          if (this.destroyed || this.mainWindow.isDestroyed()) return
+          const [cw] = this.mainWindow.getContentSize()
+          if (!cw || cw <= 0) return
+          const factor = Math.max(0.5, Math.min(4, cw / 960))
+          this.mainWindow.webContents.setZoomFactor(factor)
+        }
+        this.mainWindow.webContents.on('did-finish-load', syncTvZoom)
+        this.mainWindow.on('ready-to-show', syncTvZoom)
+        this.mainWindow.on('resize', syncTvZoom)
+        this.mainWindow.on('maximize', syncTvZoom)
+        this.mainWindow.on('unmaximize', syncTvZoom)
+        this.mainWindow.on('enter-full-screen', syncTvZoom)
+        this.mainWindow.on('leave-full-screen', syncTvZoom)
+      }
+    }
+    if (development) {
+      this.mainWindow.webContents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown') return
+        if (emulateMode === 'tv' && input.key === 'F11') {
+          event.preventDefault()
+          this.mainWindow.setFullScreen(!this.mainWindow.isFullScreen())
+          return
+        }
+        const isF12 = input.key === 'F12'
+        const isCtrlShiftI = (input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i'
+        if (isF12 || isCtrlShiftI) {
+          event.preventDefault()
+          if (this.mainWindow.webContents.isDevToolsOpened()) this.mainWindow.webContents.closeDevTools()
+          else this.mainWindow.webContents.openDevTools({ mode: 'detach' })
+        }
+      })
+    }
     // The window shows only the app's own page: no new windows, and a link never takes this window (which holds the app's controls)
     // to another page. A web link opens in the system browser instead (windowGuard.js; security audit 2026-11-11).
     guardAppWindow(this.mainWindow.webContents, openOutside)
@@ -215,6 +260,7 @@ export default class App {
     attachSyncplay(this)
     attachLocalIndex(this)
     attachRemoteHost(this)
+    attachMpv(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
@@ -260,7 +306,7 @@ export default class App {
 
     // Webpack + Electron start together; stay hidden until WDS can serve the page.
     this.loadWindow(this.mainWindow, 'app.html').then(() => {
-      if (development && !this.destroyed && !this.mainWindow.isDestroyed()) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
+      if (development && !noAutoDevTools && !this.destroyed && !this.mainWindow.isDestroyed()) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
     }).catch((e) => {
       console.error('Main window load failed:', e)
     })
@@ -586,7 +632,7 @@ export default class App {
       }
       this.workerExit.noteStart()
       this.torrentLoad = this.ensureWebTorrentLoaded().then(() => {
-        if (development && !this.destroyed && !this.mainWindow?.isDestroyed() && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
+        if (development && !noAutoDevTools && !this.destroyed && !this.mainWindow?.isDestroyed() && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
           this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
         }
       }).catch((e) => {
@@ -639,6 +685,7 @@ export default class App {
     youtubeServer?.close?.()
     await this.localIndex?.destroy?.().catch(() => {})
     await this.remoteHost?.destroy?.().catch(() => {})
+    await this.mpv?.destroy?.().catch(() => {})
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {
         let flushTimeout
@@ -729,14 +776,14 @@ export default class App {
   }
   createTray() {
     if (this.destroyed) return
-    this.tray.setToolTip('Shiru')
+    this.tray.setToolTip(instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru')
     this.setTrayMenu()
     this.tray.on('click', () => this.showAndFocus())
   }
   setTrayMenu() {
     if (this.destroyed || !this.tray || this.tray.isDestroyed()) return
     this.tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Shiru', enabled: false },
+      { label: instanceLabel ? `Shiru — ${instanceLabel}` : 'Shiru', enabled: false },
       ...(this.ready ? [
           { type: 'separator' },
           { label: 'Show', click: () => this.showAndFocus() },
@@ -778,7 +825,7 @@ export default class App {
     }
     if (ready && firstShow) {
       this.mainWindow.setBounds(this.windowState.bounds)
-      if (this.windowState.isMaximized) this.mainWindow.maximize()
+      if (this.windowState.isMaximized && emulateMode !== 'mobile') this.mainWindow.maximize()
     }
     if (this.mainWindow.isMinimized()) {
       this.mainWindow.restore()

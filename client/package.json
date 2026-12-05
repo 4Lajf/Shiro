@@ -3,7 +3,6 @@
   "private": true,
   "dependencies": {
     "bittorrent-tracker": "^11.2.3",
-    "matroska-metadata": "file:../vendor/matroska-metadata",
     "parse-torrent": "^11.0.21",
     "uint8-util": "2.3.2",
     "webtorrent": "^3.0.21"

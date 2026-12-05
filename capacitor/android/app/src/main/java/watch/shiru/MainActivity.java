@@ -1,6 +1,9 @@
 package watch.shiru;
 
+import android.app.SearchManager;
 import android.app.UiModeManager;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
@@ -17,15 +20,34 @@ import com.getcapacitor.BridgeActivity;
 
 import watch.shiru.plugin.FileManager;
 import watch.shiru.plugin.MediaSession;
+import watch.shiru.plugin.MpvPlayer;
+import watch.shiru.plugin.QrScanner;
 import watch.shiru.plugin.RemoteDiscovery;
+import watch.shiru.plugin.TvChannels;
 
 public class MainActivity extends BridgeActivity {
 
+  private static Intent normalizeVoiceSearchIntent(Intent intent) {
+    if (intent != null && Intent.ACTION_SEARCH.equals(intent.getAction())) {
+      String query = intent.getStringExtra(SearchManager.QUERY);
+      if (query != null && !query.trim().isEmpty()) {
+        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiru://voice-search?q=" + Uri.encode(query.trim())));
+        viewIntent.setPackage(intent.getPackage());
+        return viewIntent;
+      }
+    }
+    return intent;
+  }
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
+    setIntent(normalizeVoiceSearchIntent(getIntent()));
     registerPlugin(FileManager.class);
     registerPlugin(MediaSession.class);
+    registerPlugin(MpvPlayer.class);
+    registerPlugin(QrScanner.class);
     registerPlugin(RemoteDiscovery.class);
+    registerPlugin(TvChannels.class);
 
     super.onCreate(savedInstanceState);
 
@@ -66,6 +88,11 @@ public class MainActivity extends BridgeActivity {
   }
 
   @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(normalizeVoiceSearchIntent(intent));
+  }
+
+  @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
     if (event != null) {
       String mediaAction = mediaActionForKeyCode(event.getKeyCode());
@@ -87,8 +114,21 @@ public class MainActivity extends BridgeActivity {
   }
 
   @Override
+  public void onPause() {
+    MpvPlayer.onActivityPause();
+    super.onPause();
+  }
+
+  @Override
+  public void onResume() {
+    super.onResume();
+    MpvPlayer.onActivityResume();
+  }
+
+  @Override
   public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+    MpvPlayer.onActivityPiPChanged(isInPictureInPictureMode);
     MediaSession.dispatchPiPChanged(isInPictureInPictureMode);
   }
 

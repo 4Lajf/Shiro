@@ -41,18 +41,30 @@
     { value: 'idn', label: 'Indonesian' }
   ]
 
-  const SUBTITLE_HEIGHT_OPTIONS = [
-    { value: '0', label: 'None' },
-    { value: '1440', label: '1440p' },
-    { value: '1080', label: '1080p' },
-    { value: '720', label: '720p' },
-    { value: '480', label: '480p' }
-  ]
-
   const CHAPTER_SKIP_OPTIONS = [
     { value: 'embedded', label: 'Video file' },
     { value: 'aniskip', label: 'AniSkip' }
   ]
+
+  const SUBTITLE_SCALE_OPTIONS = [
+    { value: 0.8, label: 'Small (80%)' },
+    { value: 1, label: 'Normal (100%)' },
+    { value: 1.15, label: 'Large (115%)' },
+    { value: 1.3, label: 'TV Large (130%)' },
+    { value: 1.5, label: 'Extra Large (150%)' }
+  ]
+
+  const SHADER_PRESET_OPTIONS = SUPPORTS.isAndroid
+    ? [
+        { value: 'off', label: 'Off' },
+        { value: 'sharpen', label: 'Crisp Sharpen' }
+      ]
+    : [
+        { value: 'off', label: 'Off' },
+        { value: 'sharpen', label: 'Crisp Sharpen' },
+        { value: 'anime4k-fast', label: 'Anime Clarity (Fast)' },
+        { value: 'anime4k-hq', label: 'Anime Line Restore (HQ)' }
+      ]
 
   export let settings
 
@@ -213,13 +225,13 @@
     <label for='player-sub-blur'>{settings.disableSubtitleBlur ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Subtitle resolution limit' description='Highest resolution subtitles are drawn at. Lower is faster on slow devices.'>
+<SettingCard title='Subtitle size' description='Default subtitle scale factor (also adjustable live in the player Subtitles menu).'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-150 w-150'
-    label='Subtitle resolution limit'
-    options={SUBTITLE_HEIGHT_OPTIONS}
-    bind:value={settings.subtitleRenderHeight}
+    class='bg-dark mw-220 w-220'
+    label='Subtitle size'
+    options={SUBTITLE_SCALE_OPTIONS}
+    bind:value={settings.subtitleScale}
   />
 </SettingCard>
 
@@ -266,6 +278,23 @@
     <label for='player-deband'>{settings.playerDeband ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+<SettingCard title='Video enhancement' description='Optional libmpv sharpening and anime line-clarity shaders.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Video enhancement'
+    options={SHADER_PRESET_OPTIONS}
+    bind:value={settings.playerShaderPreset}
+  />
+</SettingCard>
+{#if SUPPORTS.isAndroid}
+  <SettingCard title='Match TV refresh rate' description='Switches compatible Android 11+ TV displays seamlessly to 23.976 / 24 fps to eliminate playback judder.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='player-match-fps' bind:checked={settings.playerMatchFrameRate} />
+      <label for='player-match-fps'>{settings.playerMatchFrameRate ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 <SettingCard title='Seek duration' description='How far the skip buttons, arrow keys, and double-tap gestures jump (default 5 sec). Long jumps can make the video buffer.'>
   <div class='input-group w-100 mw-full'>
     <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>

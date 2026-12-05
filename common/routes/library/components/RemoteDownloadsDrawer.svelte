@@ -1,7 +1,8 @@
 <script>
-  import { ChevronUp, ChevronDown, RefreshCw, Play, Server, Download } from 'lucide-svelte'
+  import { ChevronUp, ChevronDown, RefreshCw, Play, Server, Download, Trash2, Check, HardDriveDownload } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import {
     remoteServerEnabled,
     remoteServerLabel,
@@ -9,8 +10,16 @@
     remoteLibraryEpisodes,
     remoteActiveDownloads,
     refreshRemoteLibrary,
-    playRemoteEpisode
+    playRemoteEpisode,
+    deleteRemoteEpisode
   } from '@/modules/remoteServer/client.js'
+  import {
+    isOfflineCacheSupported,
+    offlineEpisodes,
+    offlineDownloads,
+    saveRemoteEpisodeOffline,
+    removeOfflineEpisode
+  } from '@/modules/remoteServer/offlineCache.js'
 
   let expanded = false
   let refreshing = false
@@ -21,6 +30,26 @@
     .slice(0, 24)
   $: label = $remoteServerLabel || 'PC'
   $: connected = $remoteServerState?.status === 'connected'
+  $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
+  const canCacheOffline = isOfflineCacheSupported()
+
+  async function handleDeleteRemote (ep) {
+    const ok = await askConfirm({
+      title: `Delete from ${label}?`,
+      body: `Remove "${displayTitle(ep)}" permanently from ${label}?`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel'
+    })
+    if (ok) await deleteRemoteEpisode(ep.id)
+  }
+
+  async function toggleOffline (ep) {
+    if ($offlineEpisodes?.[ep.id]) {
+      await removeOfflineEpisode(ep.id)
+    } else {
+      await saveRemoteEpisodeOffline(ep, { title: displayTitle(ep) })
+    }
+  }
 
   async function refresh () {
     if (refreshing) return
@@ -118,13 +147,45 @@
               <span>Ready to stream from {label}</span>
             </div>
             {#each savedList as ep (ep.id)}
-              <button type='button' class='remote-row remote-row-btn' on:click={() => playSaved(ep)}>
-                <Play size='1.6rem' class='flex-shrink-0' />
-                <span class='remote-row-name text-truncate flex-1'>{displayTitle(ep)}</span>
-                {#if ep.size > 0}
-                  <span class='remote-row-meta flex-shrink-0'>{fastPrettyBytes(ep.size)}</span>
+              {@const isSavedOffline = Boolean($offlineEpisodes?.[ep.id])}
+              {@const offlineDl = $offlineDownloads?.[ep.id]}
+              <div class='remote-row-wrap'>
+                <button type='button' class='remote-row remote-row-btn flex-1 mw-0' on:click={() => playSaved(ep)}>
+                  <Play size='1.6rem' class='flex-shrink-0' />
+                  <span class='remote-row-name text-truncate flex-1'>{displayTitle(ep)}</span>
+                  {#if ep.size > 0}
+                    <span class='remote-row-meta flex-shrink-0'>{fastPrettyBytes(ep.size)}</span>
+                  {/if}
+                </button>
+                {#if canCacheOffline}
+                  <button
+                    type='button'
+                    class='remote-action-btn'
+                    title={isSavedOffline ? 'Remove offline copy' : 'Save to phone for offline viewing'}
+                    disabled={!!offlineDl}
+                    on:click={() => toggleOffline(ep)}
+                  >
+                    {#if offlineDl}
+                      <span class='font-size-12'>{Math.round((offlineDl.progress || 0) * 100)}%</span>
+                    {:else if isSavedOffline}
+                      <Check size='1.5rem' class='text-success' />
+                    {:else}
+                      <HardDriveDownload size='1.5rem' />
+                    {/if}
+                  </button>
                 {/if}
-              </button>
+                {#if canDeleteRemote}
+                  <button
+                    type='button'
+                    class='remote-action-btn remote-action-danger'
+                    title='Delete from {label}'
+                    aria-label='Delete {displayTitle(ep)} from {label}'
+                    on:click={() => handleDeleteRemote(ep)}
+                  >
+                    <Trash2 size='1.5rem' />
+                  </button>
+                {/if}
+              </div>
             {/each}
           </div>
         {:else if !activeList.length}
@@ -231,6 +292,33 @@
   .remote-row-btn:hover,
   .remote-row-btn:focus-visible {
     background: hsla(0, 0%, 100%, 0.12);
+  }
+  .remote-row-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .remote-action-btn {
+    width: 3.4rem;
+    height: 3.4rem;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 0.5rem;
+    background: hsla(0, 0%, 100%, 0.06);
+    color: rgba(255, 255, 255, 0.85);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .remote-action-btn:hover,
+  .remote-action-btn:focus-visible {
+    background: hsla(0, 0%, 100%, 0.14);
+  }
+  .remote-action-danger:hover,
+  .remote-action-danger:focus-visible {
+    background: hsla(0, 75%, 52%, 0.25);
+    color: #ff8080;
   }
   .remote-row-name {
     font-weight: 500;

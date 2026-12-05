@@ -1,16 +1,14 @@
 <script>
-  // The app's own player (PlayerPage.svelte, R339 step 5 of the kit's plan) on a made-up video recorded in the page
-  // (standInVideo.js). Each state mounts the player afresh and reaches its state the way a viewer does: the video element plays,
-  // pauses or runs to its end, and the keys panel and the stats are the player's own key actions. The made-up show has no episode
-  // count and no next airing, so the player never marks it watched on a list; leaving the scene puts the app's keys back.
+  // The app's own player (PlayerPage.svelte, R339 step 5 of the kit's plan) driven by MockEngineAdapter so
+  // every state renders immediately without spawning libmpv or waiting to record a synthetic WebM blob.
   import { onDestroy, tick } from 'svelte'
   import { get } from 'svelte/store'
   import { binds, condition } from 'svelte-keybinds'
   import PlayerPage from '@/routes/player/PlayerPage.svelte'
+  import { MockEngineAdapter } from '@/modules/player/adapters/mockEngineAdapter.js'
   import SceneShell from '../SceneShell.svelte'
   import { makeMedia } from '../fixtures.js'
-  import { makeStandInVideo } from '../standInVideo.js'
-  import { PLAYER_STATES, playerMedia, playerFiles, videoAddresses } from '../playerFixtures.js'
+  import { PLAYER_STATES, playerMedia, playerFiles } from '../playerFixtures.js'
 
   export let state = 'paused'
 
@@ -26,18 +24,10 @@
   const show = makeMedia({ id: 900020, idMal: null, episodes: null, nextAiringEpisode: null, status: 'FINISHED', title: { userPreferred: 'Made-up Show' } })
   const media = playerMedia(show)
 
-  let recorded = null
-  let failedToRecord = null
-  makeStandInVideo({ seconds: 8, label: 'Made-up Show' })
-    .then(blob => { recorded = blob })
-    .catch(err => { failedToRecord = String(err?.message || err) })
-  // Each state's player gets its own address for the recorded video (the player may free the one it was given), all freed on leaving.
-  const addresses = videoAddresses(blob => URL.createObjectURL(blob), url => URL.revokeObjectURL(url))
-  onDestroy(() => addresses.freeAll())
+  const engineFactory = () => new MockEngineAdapter({ duration: 8, label: 'Made-up Show' })
 
   let player
-  let host
-  $: files = recorded ? playerFiles(addresses.next(recorded), state === 'unknown') : []
+  $: files = playerFiles('mock://made-up-show-02.mkv', state === 'unknown')
   $: if (player && files.length) start(state)
 
   function runKey (id) {
@@ -52,38 +42,34 @@
     await tick()
     player.playFile(0)
     await tick()
-    const video = host?.querySelector('video')
-    if (!video) return
-    if (video.readyState < 1) await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, { once: true }))
+    const engine = player.getEngine?.()
+    if (!engine) return
+    if (!engine.ready) {
+      await new Promise(resolve => engine.addEventListener('loadedmetadata', resolve, { once: true }))
+    }
     // The player's own start pauses it outside the player page; the state is set after that.
-    await new Promise(resolve => setTimeout(resolve, 300))
-    if (s === 'playing') video.play()
-    else if (s === 'paused' || s === 'mini' || s === 'unknown') video.currentTime = 3
-    else if (s === 'ended') { video.currentTime = Math.max(0, video.duration - 0.2); video.play() }
+    await new Promise(resolve => setTimeout(resolve, 150))
+    if (s === 'playing') await engine.play()
+    else if (s === 'paused' || s === 'mini' || s === 'unknown') await engine.seek(3)
+    else if (s === 'ended') { await engine.seek(Math.max(0, engine.duration - 0.1)); await engine.play() }
     else if (s === 'keys') runKey('help_outline')
-    else if (s === 'stats') { video.currentTime = 3; runKey('list') }
+    else if (s === 'stats') { await engine.seek(3); runKey('list') }
   }
 </script>
 
 <SceneShell
   title='Player'
-  hint='The app’s own player on a made-up 8-second video recorded in this page.'
+  hint='The app’s own libmpv player on a synthetic 8-second episode preview.'
   states={PLAYER_STATES}
   {state}
   onState={(id) => { state = id }}
 >
-  <div class='h-full w-full d-flex align-items-center justify-content-center' bind:this={host}>
-    {#if failedToRecord}
-      <div class='text-muted px-15'>The made-up video could not be recorded: {failedToRecord}</div>
-    {:else if !recorded}
-      <div class='text-muted px-15'>Recording the made-up video (8 s)…</div>
-    {:else}
-      {#key state}
-        <div class={state === 'mini' ? 'mini-box' : 'h-full w-full'}>
-          <PlayerPage bind:this={player} {files} playableFiles={files} {media} miniplayer={state === 'mini'} updateCurrent={() => {}} />
-        </div>
-      {/key}
-    {/if}
+  <div class='h-full w-full d-flex align-items-center justify-content-center'>
+    {#key state}
+      <div class={state === 'mini' ? 'mini-box' : 'h-full w-full'}>
+        <PlayerPage bind:this={player} {engineFactory} {files} playableFiles={files} {media} miniplayer={state === 'mini'} updateCurrent={() => {}} />
+      </div>
+    {/key}
   </div>
 </SceneShell>
 

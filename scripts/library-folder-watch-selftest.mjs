@@ -26,7 +26,7 @@ export const ipcRenderer = {
   once: () => {}, send: () => {}, postMessage: () => {}, removeListener: () => {}, removeAllListeners: () => {}
 }
 export const contextBridge = { exposeInMainWorld: (name, api) => { wire.exposed[name] = api } }
-export const webFrame = {}, webUtils = {}
+export const webFrame = {}, webUtils = {}, sharedTexture = { setSharedTextureReceiver () {} }
 export default { ipcMain, ipcRenderer, contextBridge }`)
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve (specifier, context, next) {
   return specifier === 'electron' ? { shortCircuit: true, url: ${JSON.stringify(electron)} } : next(specifier, context)

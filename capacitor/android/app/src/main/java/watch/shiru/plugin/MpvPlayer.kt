@@ -1,0 +1,975 @@
+package watch.shiru.plugin
+
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.util.Log
+import android.util.Rational
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import `is`.xyz.mpv.MPV
+import `is`.xyz.mpv.MPVNode
+import `is`.xyz.mpv.Utils
+import watch.shiru.R
+import java.io.File
+import java.lang.ref.WeakReference
+import java.util.UUID
+import java.util.concurrent.Executors
+
+@CapacitorPlugin(name = "MpvPlayer")
+class MpvPlayer : Plugin(), MPV.EventObserver {
+
+    companion object {
+        private const val TAG = "ShiruMpv"
+        private const val WEBVIEW_OPAQUE_BG = 0xFF17191C.toInt()
+        private var instance: WeakReference<MpvPlayer> = WeakReference(null)
+
+        @JvmStatic
+        fun onActivityPause() {
+            instance.get()?.handleActivityPause()
+        }
+
+        @JvmStatic
+        fun onActivityResume() {
+            instance.get()?.handleActivityResume()
+        }
+
+        @JvmStatic
+        fun onActivityPiPChanged(inPiP: Boolean) {
+            instance.get()?.handlePiPChanged(inPiP)
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val thumbExecutor = Executors.newSingleThreadExecutor()
+
+    private var mpv: MPV? = null
+    private var thumbMpv: MPV? = null
+    private var thumbLoadedTarget: String = ""
+
+    private var surfaceView: SurfaceView? = null
+    private var miniTextureView: TextureView? = null
+    private var fullSurface: Surface? = null
+    private var miniSurface: Surface? = null
+    private var attachedSurface: Surface? = null
+    private var currentMode: String = "full" // "full" | "mini" | "pip"
+    private var viewportVisible: Boolean = false
+    private var inPiPMode: Boolean = false
+    private var pausedByLifecycle: Boolean = false
+
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+    private var duckedFromVolume: Double? = null
+    private var noisyRegistered: Boolean = false
+
+    private var lastTimeEmitMs: Long = 0L
+    private var currentVolume: Double = 100.0
+    private var isPlaying: Boolean = false
+    private var matchFrameRateEnabled: Boolean = true
+    private var detectedVideoFps: Double = 0.0
+    private val tempSubFiles = mutableListOf<File>()
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY == intent?.action) {
+                mpv?.setPropertyBoolean("pause", true)
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val player = mpv ?: return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                player.setPropertyBoolean("pause", true)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (duckedFromVolume == null) {
+                    duckedFromVolume = player.getPropertyDouble("volume") ?: currentVolume
+                    player.setPropertyDouble("volume", (duckedFromVolume ?: 100.0) * 0.25)
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                duckedFromVolume?.let { prev ->
+                    player.setPropertyDouble("volume", prev)
+                    duckedFromVolume = null
+                }
+            }
+        }
+    }
+
+    private val fullSurfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            fullSurface = holder.surface
+            if (viewportVisible && currentMode != "mini") {
+                attachTargetSurface(fullSurface, surfaceView?.width ?: 0, surfaceView?.height ?: 0)
+            }
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            fullSurface = holder.surface
+            if (attachedSurface === fullSurface && width > 0 && height > 0) {
+                mpv?.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (attachedSurface === fullSurface) detachActiveSurface()
+            fullSurface = null
+        }
+    }
+
+    private val miniTextureListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+            miniSurface?.release()
+            miniSurface = Surface(st)
+            if (viewportVisible && currentMode == "mini") {
+                attachTargetSurface(miniSurface, width, height)
+            }
+        }
+
+        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+            if (attachedSurface === miniSurface && width > 0 && height > 0) {
+                mpv?.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+        }
+
+        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+            if (attachedSurface === miniSurface) detachActiveSurface()
+            miniSurface?.release()
+            miniSurface = null
+            return true
+        }
+
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+    }
+
+    override fun load() {
+        instance = WeakReference(this)
+        audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        mainHandler.post { bindViews() }
+    }
+
+    private fun bindViews() {
+        val act = activity ?: return
+        val webView = bridge?.webView ?: return
+        val parent = webView.parent as? ViewGroup ?: return
+
+        val existingSv = parent.findViewById<SurfaceView>(R.id.mpv_surface_view)
+        val sv = existingSv ?: SurfaceView(act).apply {
+            id = R.id.mpv_surface_view
+            visibility = View.GONE
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            parent.addView(this, 0)
+        }
+        surfaceView = sv
+        sv.holder.removeCallback(fullSurfaceCallback)
+        sv.holder.addCallback(fullSurfaceCallback)
+
+        val existingTv = parent.findViewById<TextureView>(R.id.mpv_mini_texture_view)
+        val tv = existingTv ?: TextureView(act).apply {
+            id = R.id.mpv_mini_texture_view
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+            layoutParams = ViewGroup.MarginLayoutParams(0, 0)
+            parent.addView(this)
+        }
+        miniTextureView = tv
+        tv.surfaceTextureListener = miniTextureListener
+    }
+
+    private fun ensureMpv(): MPV {
+        mpv?.let { return it }
+        Utils.copyAssets(context)
+        val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
+        val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
+        val player = MPV(context, configDir.absolutePath, cacheDir.absolutePath)
+
+        player.setOptionString("vo", "null")
+        player.setOptionString("force-window", "no")
+        player.setOptionString("gpu-context", "android")
+        player.setOptionString("opengl-es", "yes")
+        player.setOptionString("hwdec", "mediacodec-copy")
+        player.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
+        player.setOptionString("ao", "audiotrack,opensles")
+        player.setOptionString("audio-channels", "auto-safe")
+        player.setOptionString("volume-max", "300")
+        player.setOptionString("keep-open", "no")
+        player.setOptionString("idle", "yes")
+        player.setOptionString("embeddedfonts", "yes")
+        player.setOptionString("sub-auto", "no")
+        player.setOptionString("sub-ass-override", "no")
+        player.setOptionString("sub-font", "Roboto")
+        player.setOptionString("tone-mapping", "bt.2390")
+        player.setOptionString("hdr-compute-peak", "no")
+        player.setOptionString("deband", "no")
+        player.setOptionString("cache", "yes")
+        player.setOptionString("demuxer-max-bytes", "48MiB")
+        player.setOptionString("demuxer-max-back-bytes", "16MiB")
+        player.setOptionString("demuxer-readahead-secs", "20")
+        player.setOptionString(
+            "stream-lavf-o",
+            "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=15"
+        )
+
+        player.addObserver(this)
+        player.observeProperty("time-pos", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        player.observeProperty("duration", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        player.observeProperty("pause", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        player.observeProperty("paused-for-cache", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        player.observeProperty("speed", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        player.observeProperty("track-list", MPV.mpvFormat.MPV_FORMAT_NODE)
+        player.observeProperty("chapter-list", MPV.mpvFormat.MPV_FORMAT_NODE)
+        player.observeProperty("video-params", MPV.mpvFormat.MPV_FORMAT_NODE)
+        player.observeProperty("container-fps", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+
+        mpv = player
+        return player
+    }
+
+    private fun attachTargetSurface(surface: Surface?, width: Int, height: Int) {
+        val player = mpv ?: return
+        if (surface == null || !surface.isValid) return
+        if (attachedSurface === surface) {
+            if (width > 0 && height > 0) {
+                player.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+            return
+        }
+        if (attachedSurface != null) {
+            detachActiveSurface()
+        }
+        try {
+            player.attachSurface(surface)
+            attachedSurface = surface
+            if (width > 0 && height > 0) {
+                player.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+            player.setOptionString("force-window", "yes")
+            player.setPropertyString("vo", "gpu")
+            applySurfaceFrameRate(surface)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to attach surface", e)
+        }
+    }
+
+    private fun applySurfaceFrameRate(surface: Surface?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val target = surface ?: return
+        if (!target.isValid) return
+        try {
+            val shouldMatch = matchFrameRateEnabled && target === fullSurface && detectedVideoFps in 15.0..120.0
+            val fps = if (shouldMatch) detectedVideoFps.toFloat() else 0f
+            val compat = if (shouldMatch) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                target.setFrameRate(fps, compat, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+            } else {
+                target.setFrameRate(fps, compat)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Surface.setFrameRate failed", e)
+        }
+    }
+
+    private fun detachActiveSurface() {
+        val player = mpv ?: return
+        val prevSurface = attachedSurface ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && prevSurface.isValid) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        prevSurface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+                    } else {
+                        prevSurface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    }
+                } catch (_: Exception) {}
+            }
+            player.setPropertyString("vo", "null")
+            player.setOptionString("force-window", "no")
+            player.detachSurface()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to detach surface", e)
+        } finally {
+            attachedSurface = null
+        }
+    }
+
+    private fun setWebViewTransparent(transparent: Boolean) {
+        val webView = bridge?.webView ?: return
+        webView.setBackgroundColor(if (transparent) Color.TRANSPARENT else WEBVIEW_OPAQUE_BG)
+    }
+
+    private fun updateScreenWakeLock(playing: Boolean) {
+        mainHandler.post {
+            val win = activity?.window ?: return@post
+            if (playing) win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        if (hasAudioFocus) return
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+            focusRequest = req
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!noisyRegistered) {
+            try {
+                context.registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                noisyRegistered = true
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        if (hasAudioFocus) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+            hasAudioFocus = false
+        }
+        if (noisyRegistered) {
+            try { context.unregisterReceiver(becomingNoisyReceiver) } catch (_: Exception) {}
+            noisyRegistered = false
+        }
+    }
+
+    private fun cleanupTempSubs() {
+        for (f in tempSubFiles) {
+            try { f.delete() } catch (_: Exception) {}
+        }
+        tempSubFiles.clear()
+    }
+
+    @PluginMethod
+    fun init(call: PluginCall) {
+        mainHandler.post {
+            try {
+                if (surfaceView == null) bindViews()
+                ensureMpv()
+                val res = JSObject()
+                res.put("ok", true)
+                res.put("backend", "android-libmpv")
+                res.put("hdrSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                call.resolve(res)
+            } catch (e: Exception) {
+                val res = JSObject()
+                res.put("ok", false)
+                res.put("error", e.message ?: "Failed to initialize libmpv")
+                call.resolve(res)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun setViewport(call: PluginCall) {
+        val x = call.getInt("x", 0) ?: 0
+        val y = call.getInt("y", 0) ?: 0
+        val width = call.getInt("width", 0) ?: 0
+        val height = call.getInt("height", 0) ?: 0
+        val visible = call.getBoolean("visible", false) ?: false
+        val mode = call.getString("mode", "full") ?: "full"
+        val cornerRadius = call.getInt("cornerRadius", 0) ?: 0
+
+        mainHandler.post {
+            if (surfaceView == null) bindViews()
+            viewportVisible = visible
+            currentMode = mode
+            val sv = surfaceView
+            val tv = miniTextureView
+
+            if (!visible) {
+                detachActiveSurface()
+                sv?.visibility = View.GONE
+                tv?.visibility = View.GONE
+                setWebViewTransparent(false)
+                call.resolve()
+                return@post
+            }
+
+            if (mode == "mini" && tv != null) {
+                setWebViewTransparent(false)
+                sv?.visibility = View.GONE
+                val lp = (tv.layoutParams as? ViewGroup.MarginLayoutParams)
+                    ?: ViewGroup.MarginLayoutParams(width.coerceAtLeast(1), height.coerceAtLeast(1))
+                lp.width = width.coerceAtLeast(1)
+                lp.height = height.coerceAtLeast(1)
+                lp.leftMargin = x.coerceAtLeast(0)
+                lp.topMargin = y.coerceAtLeast(0)
+                tv.layoutParams = lp
+                if (cornerRadius > 0) {
+                    tv.clipToOutline = true
+                    tv.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, cornerRadius.toFloat())
+                        }
+                    }
+                } else {
+                    tv.clipToOutline = false
+                }
+                tv.visibility = View.VISIBLE
+                tv.bringToFront()
+                if (miniSurface?.isValid == true) {
+                    attachTargetSurface(miniSurface, lp.width, lp.height)
+                }
+            } else if (sv != null) {
+                tv?.visibility = View.GONE
+                val lp = (sv.layoutParams as? ViewGroup.MarginLayoutParams)
+                    ?: ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                if (mode == "pip" || (width <= 0 || height <= 0)) {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                    lp.leftMargin = 0
+                    lp.topMargin = 0
+                } else {
+                    lp.width = width
+                    lp.height = height
+                    lp.leftMargin = x.coerceAtLeast(0)
+                    lp.topMargin = y.coerceAtLeast(0)
+                }
+                sv.layoutParams = lp
+                sv.visibility = View.VISIBLE
+                setWebViewTransparent(true)
+                if (fullSurface?.isValid == true) {
+                    attachTargetSurface(fullSurface, sv.width, sv.height)
+                }
+            }
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun load(call: PluginCall) {
+        val url = call.getString("url", "")?.trim() ?: ""
+        val localPath = call.getString("localPath", "")?.trim() ?: ""
+        val target = if (url.isNotEmpty()) url else localPath
+        val startTime = call.getDouble("startTime", 0.0) ?: 0.0
+        val headers = call.getObject("headers")
+
+        if (target.isEmpty()) {
+            val res = JSObject()
+            res.put("ok", false)
+            res.put("code", "unsupported")
+            res.put("error", "Empty media source")
+            call.resolve(res)
+            return
+        }
+
+        mainHandler.post {
+            try {
+                cleanupTempSubs()
+                val player = ensureMpv()
+                if (headers != null && headers.length() > 0) {
+                    val entries = mutableListOf<String>()
+                    val keys = headers.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = headers.optString(k, "")
+                        if (k.isNotEmpty() && v.isNotEmpty()) entries.add("$k: $v")
+                    }
+                    player.setPropertyString("http-header-fields", entries.joinToString(","))
+                } else {
+                    player.setPropertyString("http-header-fields", "")
+                }
+                player.setPropertyBoolean("pause", true)
+                player.setPropertyString("start", if (startTime > 0.0) startTime.toString() else "none")
+                player.command("loadfile", target, "replace")
+                val res = JSObject()
+                res.put("ok", true)
+                call.resolve(res)
+            } catch (e: Exception) {
+                val res = JSObject()
+                res.put("ok", false)
+                res.put("code", "unknown")
+                res.put("error", e.message ?: "Could not load video")
+                call.resolve(res)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun stop(call: PluginCall) {
+        mainHandler.post {
+            cleanupTempSubs()
+            mpv?.command("stop")
+            isPlaying = false
+            updateScreenWakeLock(false)
+            abandonAudioFocus()
+            detachActiveSurface()
+            surfaceView?.visibility = View.GONE
+            miniTextureView?.visibility = View.GONE
+            setWebViewTransparent(false)
+            viewportVisible = false
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun command(call: PluginCall) {
+        val arr = call.getArray("args")
+        if (arr == null || arr.length() == 0) {
+            call.resolve()
+            return
+        }
+        val args = Array(arr.length()) { i -> arr.optString(i, "") }
+        mainHandler.post {
+            mpv?.command(*args)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setProperty(call: PluginCall) {
+        val name = call.getString("name", "") ?: ""
+        if (name.isEmpty()) {
+            call.resolve()
+            return
+        }
+        val data = call.data
+        val raw = data.opt("value")
+        mainHandler.post {
+            if (name == "shiru-match-frame-rate") {
+                matchFrameRateEnabled = (raw as? Boolean) ?: true
+                applySurfaceFrameRate(attachedSurface)
+                call.resolve()
+                return@post
+            }
+            val player = mpv
+            if (player != null) {
+                if (name == "shiru-shader-preset") {
+                    val preset = raw?.toString() ?: "off"
+                    player.setPropertyDouble("sharpen", if (preset == "sharpen") 0.35 else 0.0)
+                    call.resolve()
+                    return@post
+                }
+                when (raw) {
+                    is Boolean -> {
+                        if (name == "pause" && !raw) requestAudioFocus()
+                        player.setPropertyBoolean(name, raw)
+                    }
+                    is Int -> {
+                        if (name == "volume") currentVolume = raw.toDouble()
+                        player.setPropertyInt(name, raw)
+                    }
+                    is Long -> {
+                        if (name == "volume") currentVolume = raw.toDouble()
+                        player.setPropertyLong(name, raw)
+                    }
+                    is Double -> {
+                        if (name == "volume") currentVolume = raw
+                        player.setPropertyDouble(name, raw)
+                    }
+                    else -> player.setPropertyString(name, raw?.toString() ?: "")
+                }
+            }
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun getProperty(call: PluginCall) {
+        val name = call.getString("name", "") ?: ""
+        val format = call.getString("format", "node") ?: "node"
+        mainHandler.post {
+            val res = JSObject()
+            val player = mpv
+            if (player != null && name.isNotEmpty()) {
+                if (format == "string") {
+                    res.put("value", player.getPropertyString(name))
+                } else {
+                    res.put("value", mpvNodeToJsonValue(player.getPropertyNode(name)))
+                }
+            }
+            call.resolve(res)
+        }
+    }
+
+    @PluginMethod
+    fun addSubtitleContent(call: PluginCall) {
+        val content = call.getString("content", "") ?: ""
+        val name = call.getString("name", "Subtitle.ass") ?: "Subtitle.ass"
+        val select = call.getBoolean("select", true) ?: true
+        if (content.isEmpty()) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        mainHandler.post {
+            try {
+                val safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
+                val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
+                val file = File(subDir, "${UUID.randomUUID()}-$safeName")
+                file.writeText(content, Charsets.UTF_8)
+                tempSubFiles.add(file)
+                val title = safeName.substringBeforeLast('.')
+                mpv?.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
+                call.resolve(JSObject().put("ok", true))
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("error", e.message))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun getStats(call: PluginCall) {
+        mainHandler.post {
+            val player = mpv
+            val res = JSObject()
+            if (player != null) {
+                val vp = player.getPropertyNode("video-params")
+                val primaries = vp?.get("primaries")?.asString() ?: ""
+                val gamma = vp?.get("gamma")?.asString() ?: ""
+                res.put("fps", player.getPropertyDouble("estimated-vf-fps") ?: player.getPropertyDouble("container-fps") ?: 0.0)
+                res.put("presented", 0)
+                res.put("dropped", (player.getPropertyInt("frame-drop-count") ?: 0) + (player.getPropertyInt("decoder-frame-drop-count") ?: 0))
+                res.put("processingMs", 0.0)
+                res.put("videoWidth", vp?.get("dw")?.asInt() ?: vp?.get("w")?.asInt() ?: 0)
+                res.put("videoHeight", vp?.get("dh")?.asInt() ?: vp?.get("h")?.asInt() ?: 0)
+                res.put("bufferSec", player.getPropertyDouble("demuxer-cache-duration") ?: 0.0)
+                res.put("speed", player.getPropertyDouble("speed") ?: 1.0)
+                res.put("hwdec", player.getPropertyString("hwdec-current") ?: "no")
+                res.put("videoCodec", player.getPropertyString("video-codec") ?: "")
+                res.put("audioCodec", player.getPropertyString("audio-codec-name") ?: "")
+                res.put("pixelFormat", vp?.get("pixelformat")?.asString() ?: "")
+                res.put("hdr", primaries == "bt.2020" || gamma == "pq" || gamma == "hlg")
+            }
+            call.resolve(res)
+        }
+    }
+
+    @PluginMethod
+    fun screenshot(call: PluginCall) {
+        val includeSubs = call.getBoolean("includeSubs", true) ?: true
+        mainHandler.post {
+            val player = mpv
+            if (player == null) {
+                call.resolve(JSObject())
+                return@post
+            }
+            val tmpFile = File(context.cacheDir, "shot-${UUID.randomUUID()}.png")
+            try {
+                player.command("screenshot-to-file", tmpFile.absolutePath, if (includeSubs) "subtitles" else "video")
+                if (tmpFile.exists() && tmpFile.length() > 0) {
+                    val b64 = Base64.encodeToString(tmpFile.readBytes(), Base64.NO_WRAP)
+                    call.resolve(JSObject().put("base64", b64))
+                } else {
+                    call.resolve(JSObject())
+                }
+            } catch (_: Exception) {
+                call.resolve(JSObject())
+            } finally {
+                try { tmpFile.delete() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    @PluginMethod
+    fun getThumbnail(call: PluginCall) {
+        val url = call.getString("url", "")?.trim() ?: ""
+        val localPath = call.getString("localPath", "")?.trim() ?: ""
+        val target = if (url.isNotEmpty()) url else localPath
+        val timeSec = (call.getDouble("timeSec", 0.0) ?: 0.0).coerceAtLeast(0.0)
+        val width = (call.getInt("width", 200) ?: 200).coerceIn(64, 480)
+
+        if (target.isEmpty()) {
+            call.resolve(JSObject())
+            return
+        }
+
+        thumbExecutor.execute {
+            try {
+                val thumb = thumbMpv ?: run {
+                    val cfg = File(context.filesDir, "mpv-thumb").apply { mkdirs() }
+                    val cache = File(context.cacheDir, "mpv-thumb").apply { mkdirs() }
+                    MPV(context, cfg.absolutePath, cache.absolutePath).also { t ->
+                        t.setOptionString("vo", "null")
+                        t.setOptionString("ao", "null")
+                        t.setOptionString("hwdec", "no")
+                        t.setOptionString("aid", "no")
+                        t.setOptionString("sid", "no")
+                        t.setOptionString("hr-seek", "no")
+                        t.setOptionString("vd-lavc-skiploopfilter", "all")
+                        t.setOptionString("screenshot-format", "jpg")
+                        t.setOptionString("screenshot-jpeg-quality", "72")
+                        t.setOptionString("vf", "scale=$width:-2")
+                        thumbMpv = t
+                    }
+                }
+                if (thumbLoadedTarget != target) {
+                    thumbLoadedTarget = target
+                    thumb.setPropertyBoolean("pause", true)
+                    thumb.command("loadfile", target, "replace")
+                    Thread.sleep(350)
+                }
+                thumb.command("seek", timeSec.toString(), "absolute+keyframes")
+                Thread.sleep(150)
+                val tmpFile = File(context.cacheDir, "thumb-${UUID.randomUUID()}.jpg")
+                try {
+                    thumb.command("screenshot-to-file", tmpFile.absolutePath, "video")
+                    if (tmpFile.exists() && tmpFile.length() > 0) {
+                        val b64 = Base64.encodeToString(tmpFile.readBytes(), Base64.NO_WRAP)
+                        call.resolve(JSObject().put("base64", b64))
+                    } else {
+                        call.resolve(JSObject())
+                    }
+                } finally {
+                    try { tmpFile.delete() } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                call.resolve(JSObject())
+            }
+        }
+    }
+
+    @PluginMethod
+    fun enterPiP(call: PluginCall) {
+        val w = (call.getInt("width", 16) ?: 16).coerceAtLeast(1)
+        val h = (call.getInt("height", 9) ?: 9).coerceAtLeast(1)
+        val act = activity
+        if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            call.resolve(JSObject().put("entered", false))
+            return
+        }
+        mainHandler.post {
+            try {
+                // Clamp aspect ratio within Android's allowed PiP range [0.418410, 2.390000].
+                val ratio = w.toDouble() / h.toDouble()
+                val rational = when {
+                    ratio < 0.42 -> Rational(42, 100)
+                    ratio > 2.38 -> Rational(238, 100)
+                    else -> Rational(w, h)
+                }
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(rational)
+                    .build()
+                val entered = act.enterPictureInPictureMode(params)
+                call.resolve(JSObject().put("entered", entered))
+            } catch (e: Exception) {
+                Log.w(TAG, "enterPictureInPictureMode failed", e)
+                call.resolve(JSObject().put("entered", false))
+            }
+        }
+    }
+
+    private fun handleActivityPause() {
+        val act = activity
+        val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
+        if (!pip && isPlaying) {
+            pausedByLifecycle = true
+            mpv?.setPropertyBoolean("pause", true)
+        }
+    }
+
+    private fun handleActivityResume() {
+        if (pausedByLifecycle) {
+            pausedByLifecycle = false
+        }
+    }
+
+    private fun handlePiPChanged(inPiP: Boolean) {
+        inPiPMode = inPiP
+        if (inPiP && viewportVisible) {
+            mainHandler.post {
+                val sv = surfaceView ?: return@post
+                miniTextureView?.visibility = View.GONE
+                val lp = (sv.layoutParams as? ViewGroup.MarginLayoutParams)
+                    ?: ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                lp.leftMargin = 0
+                lp.topMargin = 0
+                sv.layoutParams = lp
+                sv.visibility = View.VISIBLE
+                setWebViewTransparent(true)
+                if (fullSurface?.isValid == true) {
+                    attachTargetSurface(fullSurface, sv.width, sv.height)
+                }
+            }
+        }
+    }
+
+    // --- MPV.EventObserver callbacks (invoked on mpv event thread) ---
+
+    override fun eventProperty(property: String) {}
+
+    override fun eventProperty(property: String, value: Long) {
+        emitProperty(property, value)
+    }
+
+    override fun eventProperty(property: String, value: Boolean) {
+        if (property == "pause") {
+            isPlaying = !value
+            updateScreenWakeLock(isPlaying)
+            if (isPlaying) mainHandler.post { requestAudioFocus() }
+        }
+        emitProperty(property, value)
+    }
+
+    override fun eventProperty(property: String, value: String) {
+        emitProperty(property, value)
+    }
+
+    override fun eventProperty(property: String, value: Double) {
+        if (property == "time-pos") {
+            val now = System.currentTimeMillis()
+            if (now - lastTimeEmitMs < 200L) return
+            lastTimeEmitMs = now
+        }
+        if (property == "container-fps" && value in 15.0..120.0) {
+            detectedVideoFps = value
+            mainHandler.post { applySurfaceFrameRate(attachedSurface) }
+        }
+        emitProperty(property, value)
+    }
+
+    override fun eventProperty(property: String, value: MPVNode) {
+        emitProperty(property, mpvNodeToJsonValue(value))
+    }
+
+    override fun event(eventId: Int, data: MPVNode) {
+        val ev = JSObject()
+        when (eventId) {
+            MPV.mpvEvent.MPV_EVENT_START_FILE -> {
+                ev.put("type", "start-file")
+            }
+            MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
+                val player = mpv
+                val vp = player?.getPropertyNode("video-params")
+                val fps = player?.getPropertyDouble("container-fps") ?: player?.getPropertyDouble("estimated-vf-fps") ?: 0.0
+                if (fps in 15.0..120.0) {
+                    detectedVideoFps = fps
+                    mainHandler.post { applySurfaceFrameRate(attachedSurface) }
+                }
+                ev.put("type", "file-loaded")
+                ev.put("duration", player?.getPropertyDouble("duration") ?: 0.0)
+                ev.put("videoWidth", vp?.get("dw")?.asInt() ?: vp?.get("w")?.asInt() ?: 0)
+                ev.put("videoHeight", vp?.get("dh")?.asInt() ?: vp?.get("h")?.asInt() ?: 0)
+                ev.put("trackList", mpvNodeToJsonValue(player?.getPropertyNode("track-list")) ?: JSArray())
+                ev.put("chapterList", mpvNodeToJsonValue(player?.getPropertyNode("chapter-list")) ?: JSArray())
+            }
+            MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                ev.put("type", "playback-restart")
+                mpv?.getPropertyDouble("time-pos")?.let { ev.put("timePos", it) }
+            }
+            MPV.mpvEvent.MPV_EVENT_END_FILE -> {
+                ev.put("type", "end-file")
+                val reasonCode = data["reason"]?.asInt()?.toInt() ?: -1
+                val reasonStr = when (reasonCode) {
+                    0 -> "eof"
+                    2 -> "stop"
+                    3 -> "quit"
+                    4 -> "error"
+                    5 -> "redirect"
+                    else -> data["reason"]?.asString() ?: "other"
+                }
+                ev.put("reason", reasonStr)
+                val errCode = data["error"]?.asInt()?.toInt() ?: 0
+                if (errCode < 0) {
+                    ev.put("error", mpv?.errorString(errCode) ?: "Playback error ($errCode)")
+                }
+            }
+            else -> return
+        }
+        notifyListeners("mpvEvent", ev)
+    }
+
+    private fun emitProperty(name: String, value: Any?) {
+        val ev = JSObject()
+        ev.put("type", "property-change")
+        ev.put("name", name)
+        ev.put("value", value)
+        notifyListeners("mpvEvent", ev)
+    }
+
+    private fun mpvNodeToJsonValue(node: MPVNode?): Any? {
+        return when (node) {
+            null, is MPVNode.None -> null
+            is MPVNode.StringNode -> node.value
+            is MPVNode.BooleanNode -> node.value
+            is MPVNode.IntNode -> node.value
+            is MPVNode.DoubleNode -> node.value
+            is MPVNode.ByteArrayNode -> Base64.encodeToString(node.value, Base64.NO_WRAP)
+            is MPVNode.ArrayNode -> JSArray().apply {
+                for (item in node.value) put(mpvNodeToJsonValue(item))
+            }
+            is MPVNode.MapNode -> JSObject().apply {
+                for ((k, v) in node.value) put(k, mpvNodeToJsonValue(v))
+            }
+        }
+    }
+
+    override fun handleOnDestroy() {
+        cleanupTempSubs()
+        abandonAudioFocus()
+        updateScreenWakeLock(false)
+        thumbExecutor.shutdownNow()
+        try { thumbMpv?.close() } catch (_: Exception) {}
+        thumbMpv = null
+        detachActiveSurface()
+        mpv?.removeObserver(this)
+        try { mpv?.close() } catch (_: Exception) {}
+        mpv = null
+        surfaceView?.holder?.removeCallback(fullSurfaceCallback)
+        miniTextureView?.surfaceTextureListener = null
+        miniSurface?.release()
+        miniSurface = null
+        if (instance.get() === this) instance.clear()
+        super.handleOnDestroy()
+    }
+}

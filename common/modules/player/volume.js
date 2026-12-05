@@ -16,16 +16,17 @@ export function flushVolumeSettings () {
   for (const flush of [...pendingVolumeFlushers]) flush()
 }
 
+/**
+ * Player volume + 300% boost controller backed by native `libmpv` `volume` (0..300) and `mute`.
+ * Replaces the previous WebAudio `AudioContext` / `GainNode` boost hack.
+ */
 export default class Volume {
   #store
-  #audioCtx = null
-  #source = null
-  #gainNode = null
   #volumeTimeout
   #settingsSyncTimer = null
   #boostResetTimer = null
 
-  constructor() {
+  constructor () {
     this.level = storedVolume(settings.value.volume)
     this.muted = false
     this.gain = 0
@@ -38,19 +39,26 @@ export default class Volume {
     settings.value.volume = String(this.level || 0)
   }
 
-  #snapshot() {
+  /** Effective volume percentage in `0..300` for `libmpv`'s `volume` property (`volume-max=300`). */
+  get effectivePercent () {
+    const raw = this.boosted ? this.gain : this.level
+    return Math.max(0, Math.min(300, Math.round((Number(raw) || 0) * 100)))
+  }
+
+  #snapshot () {
     return {
       level: this.level,
       muted: this.muted,
       gain: this.gain,
       boosted: this.boosted,
+      effectivePercent: this.effectivePercent,
       text: this.text,
       visible: this.visible,
       boostCount: this.boostCount
     }
   }
 
-  #update() {
+  #update () {
     this.#store.set(this.#snapshot())
   }
 
@@ -62,7 +70,7 @@ export default class Volume {
     settings.set(settings.value)
   }
 
-  #syncSettings() {
+  #syncSettings () {
     settings.value.volume = String(this.level || 0)
     // Debounce global settings store notification so volume drags/wheel ticks do not wake all $settings subscribers every step.
     clearTimeout(this.#settingsSyncTimer)
@@ -71,46 +79,33 @@ export default class Volume {
     this.#settingsSyncTimer.unref?.()
   }
 
-  #historyKey(media) {
+  #historyKey (media) {
     return media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name
   }
 
-  #setupAudio(video) {
-    if (!this.#audioCtx) {
-      this.#audioCtx = new AudioContext()
-      this.#source = this.#audioCtx.createMediaElementSource(video)
-      this.#gainNode = this.#audioCtx.createGain()
-      this.#source.connect(this.#gainNode)
-      this.#gainNode.connect(this.#audioCtx.destination)
-    }
-  }
-
-  setGain(event, media) {
-    const value = parseFloat(event.target.value)
+  setGain (event, media) {
+    const value = Math.max(0, Math.min(3, parseFloat(event.target.value) || 0))
     const previous = this.level
     if (value <= 1) {
-      this.#gainNode.gain.value = 1
       this.level = value
     } else {
       this.level = 1
-      this.#gainNode.gain.value = value
     }
     this.gain = value
+    this.muted = value === 0
     if (this.level !== previous) this.#syncSettings()
     cache.setEntry(caches.HISTORY, 'lastBoosted', { ...(cache.getEntry(caches.HISTORY, 'lastBoosted') || {}), [this.#historyKey(media)]: { boosted: this.boosted, gain: this.gain } })
     this.#update()
   }
 
-  toggleGain(video, media) {
-    this.#setupAudio(video)
+  toggleGain (_target, media) {
     if (this.boosted) {
       const previous = this.level
       this.level = this.gain <= 1 ? this.gain : 1
       this.gain = 1
-      if (this.#audioCtx) this.#gainNode.gain.value = 1
       if (this.level !== previous) this.#syncSettings()
     } else {
-      this.setGain({ target: { value: this.level } }, media)
+      this.gain = Math.max(0, Math.min(3, this.level))
       this.boostCount = 0
       clearTimeout(this.#boostResetTimer)
     }
@@ -120,25 +115,25 @@ export default class Volume {
     return true
   }
 
-  toggleMute() {
+  toggleMute () {
     this.muted = !this.muted
     this.#update()
     return this.muted
   }
 
-  adjust(delta, media) {
+  adjust (delta, media) {
     if (this.boosted) this.setGain({ target: { value: delta > 0 ? Math.min(3, this.gain + delta) : Math.max(0, this.gain + delta) } }, media)
     else {
       const previous = this.level
       this.level = delta > 0 ? Math.min(1, this.level + delta) : Math.max(0, this.level + delta)
       if (this.level !== previous) this.#syncSettings()
     }
-    this.muted = this.level === 0
+    this.muted = (this.boosted ? this.gain : this.level) === 0
     this.#update()
     this.showTemporarily()
   }
 
-  handleWheel(event, video, media) {
+  handleWheel (event, _target, media) {
     // make trackpad type device scroll more gradual
     this.wheelAccumulator += event.deltaY
     if (Math.abs(this.wheelAccumulator) < 100) return
@@ -177,20 +172,19 @@ export default class Volume {
       this.boosted = false
       this.muted = this.level === 0
     } else {
-      this.#setupAudio(video)
       this.level = 1
       this.gain = next
       this.boosted = true
+      this.muted = false
     }
 
     if (this.level !== previous) this.#syncSettings()
-    if (this.#audioCtx) this.#gainNode.gain.value = this.boosted ? this.gain : this.level
     if (this.boosted || wasVolumeBoosted) cache.setEntry(caches.HISTORY, 'lastBoosted', { ...(cache.getEntry(caches.HISTORY, 'lastBoosted') || {}), [this.#historyKey(media)]: { boosted: this.boosted, gain: this.gain } })
     this.showTemporarily()
   }
 
-  showTemporarily(updateText = true) {
-    if (updateText) this.text = this.level === 0 || this.muted ? 'Muted' : `${((this.gain > 1 ? this.gain : this.level) * 100).toFixed(0)}%`
+  showTemporarily (updateText = true) {
+    if (updateText) this.text = this.effectivePercent === 0 || this.muted ? 'Muted' : `${this.effectivePercent}%`
     this.visible = true
     this.#update()
     clearTimeout(this.#volumeTimeout)
@@ -198,14 +192,12 @@ export default class Volume {
     this.#volumeTimeout.unref?.()
   }
 
-  restore(video, media) {
-    this.boosted = cache.getEntry(caches.HISTORY, 'lastBoosted')?.[`${this.#historyKey(media)}`]?.boosted || false
+  restore (_target, media) {
+    const entry = cache.getEntry(caches.HISTORY, 'lastBoosted')?.[`${this.#historyKey(media)}`]
+    this.boosted = entry?.boosted || false
     if (this.boosted) {
-      this.#setupAudio(video)
-      this.gain = cache.getEntry(caches.HISTORY, 'lastBoosted')?.[`${this.#historyKey(media)}`]?.gain || 0
-      this.#gainNode.gain.value = this.gain
+      this.gain = Number(entry?.gain) || this.level || 1
     } else {
-      if (this.#gainNode?.gain) this.#gainNode.gain.value = this.level
       this.gain = 0
       this.boostCount = 0
       clearTimeout(this.#boostResetTimer)
@@ -213,16 +205,16 @@ export default class Volume {
     this.#update()
   }
 
-  set(next) {
+  set (next) {
     const previous = this.level
-    this.level = next.level
-    this.muted = next.muted
-    this.gain = next.gain
+    if (next.level !== undefined) this.level = next.level
+    if (next.muted !== undefined) this.muted = next.muted
+    if (next.gain !== undefined) this.gain = next.gain
     if (this.level !== previous) this.#syncSettings()
     this.#update()
   }
 
-  subscribe(run) {
+  subscribe (run) {
     return this.#store.subscribe(run)
   }
 }

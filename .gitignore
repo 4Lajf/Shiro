@@ -30,3 +30,6 @@ docs/foundation/autopilot/state/
 docs/foundation/autopilot/config.local.json
 docs/foundation/autopilot/tools/__pycache__/
 docs/foundation/autopilot/tools/tests/__pycache__/
+/electron/resources/mpv/
+capacitor/android/keystore.properties
+capacitor/android/local.properties

@@ -28,6 +28,7 @@
   import Status from '@/components/Status.svelte'
   import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
   import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
+  import TvRemoteModal from '@/modals/TvRemoteModal.svelte'
   import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import { SUPPORTS } from '@/modules/support.js'
@@ -72,6 +73,9 @@
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
+    import('@/modules/remoteServer/tvCast.js').then(({ initTvCastReceiver }) => initTvCastReceiver())
+    import('@/modules/remoteServer/tvWatchNext.js').then(({ initTvWatchNext }) => initTvWatchNext())
+    import('@/modules/storageCleanup.js').then(({ initSmartStorageCleanup }) => initSmartStorageCleanup())
   })
   onDestroy(() => {
     destroyHistory()
@@ -93,6 +97,7 @@
   <ExtensionSetupModal />
   <ConfirmDialog />
   <BulkGrabConfirmDialog />
+  <TvRemoteModal />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
     <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
@@ -153,6 +158,15 @@
   }
   .router-slot {
     min-height: 0;
+  }
+  /* Android libmpv full-screen / PiP: transparent WebView lets the native SurfaceView behind it render at full speed. */
+  :global(html.mpv-transparent-surface),
+  :global(html.mpv-transparent-surface body),
+  :global(html.mpv-transparent-surface) .page-wrapper,
+  :global(html.mpv-transparent-surface) .content-wrapper,
+  :global(html.mpv-transparent-surface) .router-slot {
+    background: transparent !important;
+    background-color: transparent !important;
   }
   @media (max-width: 768px) {
     .page-wrapper {

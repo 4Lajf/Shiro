@@ -207,12 +207,11 @@ Facts 26a-26d, 32a-32b and 45-56 were added on 13 Nov evening from the server pr
 
 ## The app's build and tools
 
-33. **`matroska-metadata@1.0.12` and `ebml-iterator@1.0.5` are vendored** because both were unpublished from npm after the original
-    project's DMCA takedown (2026-07-15); npm holds only placeholders (`1.0.13` and `1.0.7`, whose code is `// placeholder`), and
-    `^1.0.5` would resolve to the placeholder. Do not switch them back to npm or rewrite them on `matroska-subtitles` (no chapters; tried
-    and dropped). If `vendor/` is lost, pnpm's store on the old PC (`D:\.pnpm-store`) still has the files; hashes are in old
-    `pnpm-lock.yaml`. CHECKED TODAY: `<app>/vendor/` holds both and `vendor/matroska-metadata/package.json` pins
-    `"ebml-iterator": "file:../ebml-iterator"`. The npm state: CARRIED OVER.
+33. **The built-in player uses unified `libmpv` across Electron and Android/Android TV** (the old HTML5 `<video>`, `jassub`,
+    `video-deband`, `matroska-metadata`, `ebml-iterator`, and `cordova-plugin-pip` stack was removed per R14). `<app>/vendor/electron-libmpv`
+    is the vendored desktop N-API addon (using Electron 45 `sharedTexture` zero-copy GPU rendering), desktop `libmpv-2.dll` is fetched
+    with pinned SHA-256 verification via `electron/scripts/verifiedMpv.cjs` + `electron/mpv-checksums.json`, and Android/TV uses
+    `io.github.abdallahmehiz:mpv-android-lib:0.2.2` via Capacitor plugin `MpvPlayer.kt`.
 34. **pnpm's recorded store is `D:\.pnpm-store\v10`** (`<app>/node_modules/.modules.yaml`). CHECKED TODAY. The old note said a plain
     `pnpm install` aborts wanting to empty `node_modules` because of a store mismatch and to pass `--store-dir`; whether that still
     happens: not measured.

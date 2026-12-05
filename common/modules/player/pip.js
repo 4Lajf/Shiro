@@ -4,12 +4,20 @@ import { ANDROID } from '@/modules/bridge.js'
 import Debug from 'debug'
 const debug = Debug('ui:pip')
 
+/**
+ * Picture-in-Picture controller for Shiru's unified `libmpv` player:
+ * - Desktop (Electron): captures the live `libmpv` `<canvas>` (which already includes libass subtitles
+ *   and GPU debanding) via `canvas.captureStream(0)` + frame-synced `requestFrame()` into a hidden
+ *   `<video>` passed to Chromium's `requestPictureInPicture()`.
+ * - Android: invokes native `PictureInPictureParams` via `engine.enterPiP()` / `ANDROID.exitPiP()`.
+ */
 export default class PiP {
   #resetImmerse = () => {}
   #destroyed = false
   #pip = writable(false)
+  #cleanup = null
 
-  constructor(resetImmerse) {
+  constructor (resetImmerse) {
     this.#resetImmerse = resetImmerse
     const fn = Object.assign(this.#init.bind(this), {
       subscribe: this.subscribe.bind(this),
@@ -33,13 +41,9 @@ export default class PiP {
     this.#pip.set(!!value)
   }
 
-  #init(video, { subs, deband, container, paused }) {
+  #init (_node, { engine, paused }) {
     this.#destroyed = false
-    this.update(video, subs, deband, container, paused)
-    this.leavePictureInPicture = () => {
-      if (!this.cleanup) this.#pip.set(false)
-    }
-    video.addEventListener('leavepictureinpicture', this.leavePictureInPicture)
+    this.update(engine, paused)
     let destroyed = false
     let pictureInPictureListener
     ANDROID.onPictureInPictureModeChanged?.(isInPictureInPictureMode => {
@@ -55,158 +59,147 @@ export default class PiP {
       pictureInPictureListener?.remove()
     }
     return {
-      update: ({ subs, deband, container, paused }) => this.update(video, subs, deband, container, paused),
+      update: ({ engine: nextEngine, paused: nextPaused }) => this.update(nextEngine, nextPaused),
       destroy: () => this.destroy()
     }
   }
 
-  #updatePiPState(paused) {
+  #updatePiPState (paused) {
+    if (SUPPORTS.isAndroid) return
     const element = /** @type {HTMLVideoElement | undefined} */ (document.pictureInPictureElement)
-    if (!element || element.id) return
+    if (!element) return
     if (paused) element.pause()
-    else element.play().catch(e => debug('Failed To Play Picture In Picture ' + e))
+    else element.play().catch(e => debug('Failed to resume PiP stream: ' + e))
   }
 
-  async #exitPictureInPicture(video) {
-    if (document.pictureInPictureElement !== video) return
+  async #exitPictureInPicture () {
+    if (SUPPORTS.isAndroid) {
+      ANDROID.exitPiP?.()
+      this.#pip.set(false)
+      return
+    }
+    if (!document.pictureInPictureElement) return
     try {
       await document.exitPictureInPicture()
     } catch (e) {
-      if (!this.#destroyed) {
-        this.#pip.set(!!document.pictureInPictureElement)
-      }
-      debug('Failed To Exit Picture In Picture ' + e)
+      if (!this.#destroyed) this.#pip.set(!!document.pictureInPictureElement)
+      debug('Failed to exit PiP: ' + e)
     }
   }
 
-  async #requestPictureInPicture(video) {
-    const pipwindow = await video.requestPictureInPicture()
-    if (this.#destroyed) {
-      await this.#exitPictureInPicture(video)
-      return null
-    }
-    return pipwindow
-  }
-
-  togglePopout() {
-    if (this.#destroyed || !this.video?.readyState) return
-    if (!this.subs?.renderer || SUPPORTS.isAndroid) {
-      if (this.video !== document.pictureInPictureElement) {
-        this.cleanup?.()
-        this.#requestPictureInPicture(this.video).catch(e => {
-          if (!this.#destroyed) {
-            this.#pip.set(false)
-          }
-          debug('Failed To Enter Picture In Picture ' + e)
+  togglePopout () {
+    if (this.#destroyed || !this.engine?.ready) return
+    if (SUPPORTS.isAndroid) {
+      if (this.#pip.value) {
+        this.#exitPictureInPicture()
+      } else {
+        this.#resetImmerse()
+        Promise.resolve(this.engine.enterPiP?.()).then((entered) => {
+          if (!this.#destroyed) this.#pip.set(!!entered)
+        }).catch((e) => {
+          if (!this.#destroyed) this.#pip.set(false)
+          debug('Android PiP failed: ' + e)
         })
-        this.#resetImmerse()
-        this.#pip.set(true)
-      } else {
-        this.#exitPictureInPicture(this.video)
+      }
+      return
+    }
+
+    if (document.pictureInPictureElement) {
+      this.#cleanup?.()
+      this.#exitPictureInPicture()
+      this.#pip.set(false)
+      return
+    }
+
+    const canvas = this.engine.getCanvas?.()
+    if (!canvas || typeof canvas.captureStream !== 'function') return
+
+    this.#cleanup?.()
+    const stream = canvas.captureStream(0)
+    const videoTrack = stream.getVideoTracks()[0]
+    const pipVideo = document.createElement('video')
+    pipVideo.muted = true
+    pipVideo.autoplay = true
+    pipVideo.playsInline = true
+    pipVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;'
+    pipVideo.srcObject = stream
+    document.body.appendChild(pipVideo)
+
+    const pushFrame = () => {
+      try { videoTrack?.requestFrame?.() } catch {}
+    }
+    const unsubFrame = this.engine.onFrameRendered?.(pushFrame) || null
+    // Trigger initial frame(s) so Chromium resolves MediaStream metadata even while paused.
+    pushFrame()
+    const nudgeTimer = setInterval(() => {
+      if (pipVideo.readyState >= 1) clearInterval(nudgeTimer)
+      else pushFrame()
+    }, 30)
+
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      clearInterval(nudgeTimer)
+      if (this.#cleanup === cleanup) {
+        this.#cleanup = null
         this.#pip.set(false)
       }
-    } else {
-      if (document.pictureInPictureElement && !document.pictureInPictureElement.id) {
-        // only exit if pip is the custom one, else overwrite existing pip with custom
-        this.#exitPictureInPicture(document.pictureInPictureElement)
-        this.#pip.set(false)
-      } else {
-        this.cleanup?.()
-        const canvasVideo = document.createElement('video')
-        const { stream, destroy } = this.#getBurnIn()
-        let cleaned = false
-        let pipWindow = null
-        const cleanup = () => {
-          if (cleaned) return
-          cleaned = true
-          if (this.cleanup === cleanup) {
-            this.cleanup = null
-            this.#pip.set(false)
-          }
-          canvasVideo.onloadedmetadata = null
-          canvasVideo.onleavepictureinpicture = null
-          if (pipWindow) pipWindow.onresize = null
-          destroy()
-          canvasVideo.remove()
-          this.#exitPictureInPicture(canvasVideo)
-        }
-        this.cleanup = cleanup
-        this.#pip.set(true)
-        this.#resetImmerse()
-        canvasVideo.srcObject = stream
-        canvasVideo.onloadedmetadata = () => {
-          if (cleaned || this.#destroyed) return cleanup()
-          canvasVideo.play().catch(e => debug('Failed To Play Picture In Picture ' + e))
-          if (this.#pip.value) {
-            if (this.paused) canvasVideo.pause()
-            this.#requestPictureInPicture(canvasVideo).then(pipwindow => {
-              if (!pipwindow || cleaned) {
-                this.#exitPictureInPicture(canvasVideo)
-                return cleanup()
-              }
-              pipWindow = pipwindow
-              pipwindow.onresize = () => {
-                if (cleaned || this.#destroyed) return
-                const { width, height } = pipwindow
-                if (isNaN(width) || isNaN(height)) return
-                if (!isFinite(width) || !isFinite(height)) return
-                this.subs?.resize?.(true, width, height)
-              }
-            }).catch(e => {
-              cleanup()
-              debug('Failed To Burn In Subtitles ' + e)
-            })
-          } else {
-            cleanup()
-          }
-        }
-        canvasVideo.onleavepictureinpicture = cleanup
+      unsubFrame?.()
+      pipVideo.onleavepictureinpicture = null
+      pipVideo.onplay = null
+      pipVideo.onpause = null
+      for (const track of stream.getTracks()) {
+        try { track.stop() } catch {}
       }
+      if (document.pictureInPictureElement === pipVideo) {
+        document.exitPictureInPicture().catch(() => {})
+      }
+      pipVideo.srcObject = null
+      pipVideo.remove()
     }
+
+    this.#cleanup = cleanup
+    this.#pip.set(true)
+    this.#resetImmerse()
+
+    pipVideo.onplay = () => {
+      if (!cleaned && this.engine?.paused) this.engine.play()
+    }
+    pipVideo.onpause = () => {
+      if (!cleaned && this.engine && !this.engine.paused) this.engine.pause()
+    }
+    pipVideo.onleavepictureinpicture = cleanup
+
+    // Call play() immediately (not inside onloadedmetadata) so Chromium decodes the first
+    // MediaStream frame right away and requestPictureInPicture() runs while the user gesture is active.
+    pipVideo.play().then(() => {
+      clearInterval(nudgeTimer)
+      if (cleaned || this.#destroyed || !this.#pip.value) return cleanup()
+      if (this.paused) pipVideo.pause()
+      return pipVideo.requestPictureInPicture()
+    }).catch((e) => {
+      debug('Failed to open desktop PiP: ' + e)
+      cleanup()
+    })
   }
 
-  #getBurnIn(noSubs) {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('2d')
-    let loop = null
-    canvas.width = this.video.videoWidth
-    canvas.height = this.video.videoHeight
-    if (!noSubs) this.subs?.resize?.(true, this.video.videoWidth, this.video.videoHeight)
-    const renderFrame = () => {
-      context.drawImage(this.deband ? this.deband.canvas : this.video, 0, 0)
-      if (!noSubs && this.subs?.renderer?._canvas && canvas.width && canvas.height) context.drawImage(this.subs.renderer._canvas, 0, 0, canvas.width, canvas.height)
-      loop = this.video.requestVideoFrameCallback(renderFrame)
-    }
-    renderFrame()
-    const destroy = () => {
-      if (!noSubs) this.subs?.resize?.()
-      this.video.cancelVideoFrameCallback(loop)
-      canvas.remove()
-    }
-    this.container.append(canvas)
-    return { stream: canvas.captureStream(), destroy }
-  }
-
-  subscribe(run) {
+  subscribe (run) {
     return this.#pip.subscribe(run)
   }
 
-  update(video, subs, deband, container, paused) {
+  update (engine, paused) {
     const pausedChanged = this.paused !== paused
-    this.video = video ?? null
-    this.subs = subs ?? null
-    this.deband = deband ?? null
-    this.container = container ?? null
+    this.engine = engine ?? null
     this.paused = paused
     if (pausedChanged) this.#updatePiPState(paused)
   }
 
-  destroy() {
+  destroy () {
     this.#destroyed = true
     this.removeListener?.()
-    this.video?.removeEventListener('leavepictureinpicture', this.leavePictureInPicture)
-    this.cleanup?.()
-    if (this.video) this.#exitPictureInPicture(this.video)
+    this.#cleanup?.()
+    this.#exitPictureInPicture()
     this.#pip.set(false)
   }
 }

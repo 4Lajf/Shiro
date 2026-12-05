@@ -17,7 +17,7 @@ export default class HoldSpeed {
   #suppressClickTarget = null
   #holdSession = 0
 
-  constructor(playPause) {
+  constructor (playPause) {
     this.#playPause = playPause
     return Object.assign(this.#init.bind(this), {
       subscribe: this.subscribe.bind(this),
@@ -31,10 +31,10 @@ export default class HoldSpeed {
     })
   }
 
-  #init(video, options) {
-    if (video.tagName !== 'VIDEO') return this.#listen(video)
-    const { src, externalPlayback, miniplayer } = options
-    this.update(video, src, externalPlayback, miniplayer)
+  #init (node, options) {
+    if (!options || !('engine' in options)) return this.#listen(node)
+    const { engine, src, externalPlayback, miniplayer } = options
+    this.update(engine, src, externalPlayback, miniplayer)
     const handleKeyUp = this.#handleKeyUp.bind(this)
     const cancelHold = this.cancelHold.bind(this)
     window.addEventListener('keyup', handleKeyUp, true)
@@ -44,12 +44,13 @@ export default class HoldSpeed {
       window.removeEventListener('blur', cancelHold)
     }
     return {
-      update: ({ src, externalPlayback, miniplayer }) => this.update(video, src, externalPlayback, miniplayer),
+      update: ({ engine: nextEngine, src: nextSrc, externalPlayback: nextExt, miniplayer: nextMini }) =>
+        this.update(nextEngine, nextSrc, nextExt, nextMini),
       destroy: () => this.destroy()
     }
   }
 
-  #listen(node) {
+  #listen (node) {
     const endPointerHold = this.#endPointerHold.bind(this)
     const listeners = [
       ['pointerdown', this.#startPointerHold.bind(this)],
@@ -68,34 +69,35 @@ export default class HoldSpeed {
     }
   }
 
-  #scheduleHold() {
-    if (this.#holdTimer || this.#holdActive || !this.video || !this.src || this.externalPlayback) return false
+  #scheduleHold () {
+    if (this.#holdTimer || this.#holdActive || !this.engine || !this.src || this.externalPlayback) return false
     this.#holdTimer = setTimeout(() => this.#activateHold(), 600)
     this.#holdTimer.unref?.()
     return true
   }
 
-  #activateHold() {
+  #activateHold () {
     this.#holdTimer = null
-    if (!this.video || !this.src || this.externalPlayback) return
+    if (!this.engine || !this.src || this.externalPlayback) return
 
     this.#holdActive = true
-    this.#holdRate = this.video.playbackRate
-    this.#holdWasPaused = this.video.paused
-    this.video.playbackRate = Math.min(16, Number((this.#holdRate * 2).toFixed(1)))
-    this.#showPlaybackRateTemporarily(this.video.playbackRate)
+    this.#holdRate = this.engine.playbackRate || 1
+    this.#holdWasPaused = this.engine.paused
+    const nextRate = Math.min(16, Number((this.#holdRate * 2).toFixed(1)))
+    this.engine.setRate(nextRate)
+    this.#showPlaybackRateTemporarily(nextRate)
 
     const session = ++this.#holdSession
     if (this.#holdWasPaused) {
-      this.video.play().then(() => {
-        if (this.#holdSession === session && !this.#holdActive) this.video.pause()
+      Promise.resolve(this.engine.play()).then(() => {
+        if (this.#holdSession === session && !this.#holdActive) this.engine?.pause()
       }).catch(() => {
         if (this.#holdSession === session) this.cancelHold()
       })
     }
   }
 
-  #endHold(showIndicator = true) {
+  #endHold (showIndicator = true) {
     if (this.#holdTimer) {
       clearTimeout(this.#holdTimer)
       this.#holdTimer = null
@@ -104,26 +106,26 @@ export default class HoldSpeed {
 
     const wasPaused = this.#holdWasPaused
     this.#holdActive = false
-    if (this.video) {
-      this.video.playbackRate = this.#holdRate
-      if (showIndicator) this.#showPlaybackRateTemporarily(this.video.playbackRate)
-      if (wasPaused && !this.video.paused) this.video.pause()
+    if (this.engine) {
+      this.engine.setRate(this.#holdRate)
+      if (showIndicator) this.#showPlaybackRateTemporarily(this.#holdRate)
+      if (wasPaused && !this.engine.paused) this.engine.pause()
     }
     return true
   }
 
-  #startPointerHold(event) {
+  #startPointerHold (event) {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return
     if (this.miniplayer && event.pointerType === 'touch') return
     if (this.#scheduleHold()) {
       this.#holdPointerId = event.pointerId
       this.#holdPointerType = event.pointerType
       this.#holdPointerTarget = event.currentTarget
-      event.currentTarget.setPointerCapture(event.pointerId)
+      try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
     }
   }
 
-  #endPointerHold(event) {
+  #endPointerHold (event) {
     if (event.pointerId !== this.#holdPointerId) return
     if (this.#holdPointerType === 'touch' && (event.type === 'pointercancel' || event.type === 'lostpointercapture')) return
     if (this.#endHold() && event.type === 'pointerup') this.#suppressNextClick(event.currentTarget)
@@ -136,31 +138,31 @@ export default class HoldSpeed {
     }
   }
 
-  #endTouchHold() {
+  #endTouchHold () {
     if (this.#holdPointerType !== 'touch') return
     this.#endHold()
     this.#clearPointerState()
   }
 
-  #clearPointerState() {
+  #clearPointerState () {
     this.#holdPointerId = null
     this.#holdPointerType = null
     this.#holdPointerTarget = null
   }
 
-  #suppressNextClick(target = this.#holdPointerTarget) {
+  #suppressNextClick (target = this.#holdPointerTarget) {
     this.#suppressClick = true
     this.#suppressClickTarget = target
   }
 
-  #showPlaybackRateTemporarily(rate) {
-    this.#indicator.set(`${rate.toFixed(1)}x`)
+  #showPlaybackRateTemporarily (rate) {
+    this.#indicator.set(`${Number(rate).toFixed(1)}x`)
     clearTimeout(this.#playbackRateTimeout)
     this.#playbackRateTimeout = setTimeout(() => this.#indicator.set(''), 600)
     this.#playbackRateTimeout.unref?.()
   }
 
-  #handleKeyUp(event) {
+  #handleKeyUp (event) {
     if (event.code !== this.#holdKeyCode) return
     event.preventDefault()
     const wasHolding = this.#endHold()
@@ -168,7 +170,7 @@ export default class HoldSpeed {
     if (!wasHolding) this.#playPause()
   }
 
-  handleKeyDown(event) {
+  handleKeyDown (event) {
     if (!event?.code || event.repeat || this.#holdKeyCode) return
     if (this.#holdActive || this.#holdTimer) {
       const wasPointerHold = this.#holdPointerId != null
@@ -185,7 +187,7 @@ export default class HoldSpeed {
     }
   }
 
-  consumeClick(target) {
+  consumeClick (target) {
     if (!this.#suppressClick) return false
     const shouldSuppress = !this.#suppressClickTarget || this.#suppressClickTarget === target
     this.#suppressClick = false
@@ -193,20 +195,19 @@ export default class HoldSpeed {
     return shouldSuppress
   }
 
-  cancelHold() {
+  cancelHold () {
     this.#holdKeyCode = null
     const wasHoldingOrPending = this.#holdActive || this.#holdTimer
     this.#endHold(false)
     if (wasHoldingOrPending && this.#holdPointerId != null) this.#suppressNextClick()
   }
 
-  stopHold() {
+  stopHold () {
     this.#holdKeyCode = null
     if (this.#endHold() && this.#holdPointerId != null) this.#suppressNextClick()
   }
 
-  reset() {
-    // Ignore play() completions from the previous file or a destroyed player.
+  reset () {
     this.#holdSession++
     this.#holdKeyCode = null
     this.#endHold(false)
@@ -215,7 +216,7 @@ export default class HoldSpeed {
     const target = this.#holdPointerTarget
     const pointerId = this.#holdPointerId
     this.#clearPointerState()
-    if (target?.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+    if (target?.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
     this.#suppressClick = false
     this.#suppressClickTarget = null
     clearTimeout(this.#playbackRateTimeout)
@@ -223,21 +224,21 @@ export default class HoldSpeed {
     this.#indicator.set('')
   }
 
-  subscribe(run) {
+  subscribe (run) {
     return this.#indicator.subscribe(run)
   }
 
-  update(video, src, externalPlayback, miniplayer) {
+  update (engine, src, externalPlayback, miniplayer) {
     if (this.src !== src || this.externalPlayback !== externalPlayback) this.reset()
-    this.video = video ?? null
+    this.engine = engine ?? null
     this.src = src
     this.externalPlayback = externalPlayback
     this.miniplayer = miniplayer
   }
 
-  destroy() {
+  destroy () {
     this.#removeListeners()
     this.reset()
-    this.video = null
+    this.engine = null
   }
 }

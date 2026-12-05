@@ -27,7 +27,7 @@ one complete list the server publishes for an episode, and downloads and plays. 
 | `<app>/electron/` | The desktop shell. `electron/src/main/` is the main process (downloads engine wiring, Usenet, IPC); `electron/package.json` pins Electron (45.2.3 today). |
 | `<app>/client/` | The torrent side (`client/lib/`, e.g. `defaultDownloadDir.js`). |
 | `<app>/web/` | The public web search page; the server builds it from an app commit (`<server>/scripts/web-ui-sync.mjs`) and serves it at `/`. |
-| `<app>/vendor/` | `matroska-metadata` and `ebml-iterator`, vendored because npm only has empty placeholders now (see `05-facts-worth-knowing.md`). |
+| `<app>/vendor/` | `electron-libmpv`, vendored N-API native addon bridging `libmpv` into Electron 45 `sharedTexture` zero-copy rendering (replaces the deleted HTML5/JASSUB/`matroska-metadata` stack). |
 | `<app>/scripts/` | The test files of the whole test, the app check (`smoke.mjs`), and the shared-file tools. |
 | `<app>/docs/foundation/` | This folder. |
 | `<app>/.local/` | Not in git (`.gitignore` line 25). The coordinator's tools, job logs, look tools and old data. **It does not travel with a clone.** See the path table at the end of `04-recurring-jobs.md`. |

@@ -112,6 +112,34 @@ export default class Protocol {
         .catch(() => {})
       return
     }
+    // Handle Android TV Voice Search (`shiru://voice-search?q=...`)
+    if (/^shiru:\/\/voice-search\b/i.test(String(text || '').trim())) {
+      try {
+        const u = new URL(String(text).trim())
+        const q = (u.searchParams.get('q') || '').trim()
+        if (q) {
+          Promise.all([
+            import('@/routes/search/SearchPage.svelte'),
+            import('@/modules/navigation.js')
+          ]).then(([{ search }, { page }]) => {
+            if (search && typeof search.update === 'function') search.update((s) => ({ ...(s || {}), search: q }))
+            page.navigateTo(page.SEARCH)
+          }).catch(() => {})
+        }
+      } catch {}
+      return
+    }
+    // Handle Android TV Watch Next deep links (`shiru://anime/154587?episode=3`)
+    if (/^shiru:\/\/anime\/\d+/i.test(String(text || '').trim())) {
+      try {
+        const u = new URL(String(text).trim())
+        const id = Number(u.pathname.replace(/^\/+/, '').split('/')[0])
+        if (Number.isSafeInteger(id) && id > 0) {
+          ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
+          return
+        }
+      } catch {}
+    }
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)

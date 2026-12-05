@@ -27,3 +27,72 @@ export const RemoteDiscovery = {
     }
   }
 }
+
+const QrScannerPlugin = registerPlugin('QrScanner')
+export const QrScanner = {
+  scan: async () => {
+    try {
+      return await QrScannerPlugin.scan()
+    } catch (err) {
+      return { cancelled: true, error: String(err?.message || err) }
+    }
+  }
+}
+
+const TvChannelsPlugin = registerPlugin('TvChannels')
+export const TvChannels = {
+  syncWatchNext: async (programs = []) => {
+    try {
+      return await TvChannelsPlugin.syncWatchNext({ programs })
+    } catch {
+      return { ok: false }
+    }
+  }
+}
+
+function base64ToBytes (b64) {
+  if (!b64 || typeof b64 !== 'string') return null
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+const MpvPlayerPlugin = registerPlugin('MpvPlayer')
+export const MpvPlayer = {
+  supported: true,
+  init: (opts = {}) => MpvPlayerPlugin.init(opts),
+  setViewport: (opts) => MpvPlayerPlugin.setViewport(opts),
+  load: (opts) => MpvPlayerPlugin.load(opts),
+  stop: () => MpvPlayerPlugin.stop(),
+  command: (...args) => MpvPlayerPlugin.command({ args: args.map(String) }),
+  setProperty: (name, value) => MpvPlayerPlugin.setProperty({ name, value }),
+  getProperty: async (name, format = 'node') => (await MpvPlayerPlugin.getProperty({ name, format }))?.value ?? null,
+  addSubtitleContent: (opts) => MpvPlayerPlugin.addSubtitleContent(opts),
+  getStats: () => MpvPlayerPlugin.getStats(),
+  screenshot: async (opts = {}) => {
+    const res = await MpvPlayerPlugin.screenshot(opts)
+    const bytes = base64ToBytes(res?.base64)
+    return bytes ? { bytes } : null
+  },
+  getThumbnail: async (opts = {}) => {
+    const res = await MpvPlayerPlugin.getThumbnail(opts)
+    const bytes = base64ToBytes(res?.base64)
+    return bytes ? { bytes } : null
+  },
+  enterPiP: (opts = {}) => MpvPlayerPlugin.enterPiP(opts),
+  onEvent: (callback) => {
+    let removed = false
+    let handle = null
+    MpvPlayerPlugin.addListener('mpvEvent', (ev) => {
+      if (!removed) callback(ev)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  }
+}

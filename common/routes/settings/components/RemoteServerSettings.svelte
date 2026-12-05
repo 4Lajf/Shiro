@@ -1,11 +1,12 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv, Wifi } from 'lucide-svelte'
+  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv, Wifi, QrCode, CloudUpload } from 'lucide-svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
-  import { REMOTE_HOST } from '@/modules/bridge.js'
+  import { REMOTE_HOST, ANDROID } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
     remoteHostStatus,
@@ -16,11 +17,16 @@
   } from '@/modules/remoteServer/hostBridge.js'
   import {
     remoteServerState,
+    remoteConnectedDevices,
+    remoteEventsConnected,
     pairWithRemoteServer,
     testRemoteServerConnection,
     refreshRemoteLibrary,
-    discoverRemoteServers
+    discoverRemoteServers,
+    handlePairingLink,
+    syncRemoteProfile
   } from '@/modules/remoteServer/client.js'
+  import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
   import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
@@ -54,6 +60,8 @@
   let testingBusy = false
   let refreshingBusy = false
   let discoveringBusy = false
+  let scanningQrBusy = false
+  let syncingProfileBusy = false
   let discoveredServers = []
   let showClientToken = false
   let nowTick = Date.now()
@@ -61,6 +69,63 @@
 
   $: host = $remoteHostStatus
   $: clientState = $remoteServerState
+  $: onlineDevices = (() => {
+    const map = new Map()
+    for (const d of [...(host?.connectedDevices || []), ...($remoteConnectedDevices || [])]) {
+      if (d?.deviceId) map.set(d.deviceId, d)
+    }
+    return [...map.values()]
+  })()
+
+  async function handleScanQr () {
+    if (scanningQrBusy || typeof ANDROID.scanQrCode !== 'function') return
+    scanningQrBusy = true
+    try {
+      const res = await ANDROID.scanQrCode()
+      if (res?.cancelled) return
+      const text = String(res?.content || '').trim()
+      if (!text) return
+      if (/^shiru:\/\/pair/i.test(text)) {
+        await handlePairingLink(text)
+      } else {
+        toast.error('Not a Shiru pairing QR code', { description: text.slice(0, 80) })
+      }
+    } catch (err) {
+      toast.error('QR scan failed', { description: String(err?.message || err) })
+    } finally {
+      scanningQrBusy = false
+    }
+  }
+
+  async function handleSyncProfileNow () {
+    if (syncingProfileBusy) return
+    syncingProfileBusy = true
+    try {
+      const res = await syncRemoteProfile({ push: true })
+      if (res.ok) toast.success('Settings & local list synced')
+      else toast.error('Profile sync failed', { description: res.error || 'Could not reach server' })
+    } finally {
+      syncingProfileBusy = false
+    }
+  }
+
+  async function toggleAllowRemoteDelete (e) {
+    if (hostBusy) return
+    const next = Boolean(e?.currentTarget?.checked)
+    hostBusy = true
+    try {
+      const res = await configureRemoteHost({
+        enabled: true,
+        port: hostPort,
+        exposeMode: hostExpose,
+        serverName: hostName,
+        allowRemoteDelete: next
+      })
+      if (res?.error) toast.error('Could not update server', { description: res.error })
+    } finally {
+      hostBusy = false
+    }
+  }
   $: pairRemainingSec = host?.pairing?.expiresAt ? Math.max(0, Math.ceil((host.pairing.expiresAt - nowTick) / 1000)) : 0
   $: formattedPairingCode = host?.pairing?.code && pairRemainingSec > 0
     ? `${host.pairing.code.slice(0, 3)} ${host.pairing.code.slice(3)}`
@@ -352,6 +417,22 @@
         </div>
       </div>
     </SettingCard>
+
+    <SettingCard title='Allow TV to delete saved episodes' description='Lets paired TV and mobile devices permanently remove watched episodes from this PC library.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='remote-host-allow-delete' checked={Boolean(host?.config?.allowRemoteDelete)} disabled={hostBusy} on:change={toggleAllowRemoteDelete} />
+        <label for='remote-host-allow-delete'>{host?.config?.allowRemoteDelete ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+
+    {#if onlineDevices.length}
+      <SettingCard title='Connected devices' description={onlineDevices.map((d) => `${d.deviceName} (${d.deviceKind})`).join(' · ')}>
+        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>
+          <Tv size='1.5rem' />
+          <span>Open TV Remote</span>
+        </button>
+      </SettingCard>
+    {/if}
   {/if}
 {/if}
 
@@ -427,6 +508,12 @@
           <Link2 size='1.6rem' />
           <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
         </button>
+        {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={scanningQrBusy} on:click={handleScanQr}>
+            <QrCode size='1.6rem' />
+            <span>{scanningQrBusy ? 'Opening camera…' : 'Scan QR code'}</span>
+          </button>
+        {/if}
       </div>
     </SettingCard>
   {/if}
@@ -475,6 +562,39 @@
       <label for='remote-prefer-stream'>{settings.remoteServer.preferRemoteStream ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+
+  <SettingCard title='Sync settings & local watchlist' description={$remoteEventsConnected ? 'Live updates active. Keep playback preferences and signed-out lists synced across your devices.' : 'Keep playback preferences and signed-out lists synced across your devices.'}>
+    <div class='d-flex flex-wrap align-items-center gap-10'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='remote-sync-profile'
+          checked={settings.remoteServer.syncProfile !== false}
+          on:change={(e) => { settings.remoteServer.syncProfile = Boolean(e.currentTarget.checked) }}
+        />
+        <label for='remote-sync-profile'>{settings.remoteServer.syncProfile !== false ? 'On' : 'Off'}</label>
+      </div>
+      <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
+        <CloudUpload size='1.5rem' />
+        <span>{syncingProfileBusy ? 'Syncing…' : 'Push settings now'}</span>
+      </button>
+      {#if !SUPPORTS.isTV && onlineDevices.some((d) => d.deviceKind === 'tv')}
+        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>
+          <Tv size='1.5rem' />
+          <span>TV Remote</span>
+        </button>
+      {/if}
+    </div>
+  </SettingCard>
+
+  {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+    <SettingCard title='Auto-delete watched offline episodes' description='Removes episodes saved to this phone once you finish watching them.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='offline-auto-delete' bind:checked={settings.autoDeleteOfflineWatched} />
+        <label for='offline-auto-delete'>{settings.autoDeleteOfflineWatched ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
 {/if}
 
 <style>

@@ -10,22 +10,26 @@
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
   import { createEventDispatcher, onDestroy, onMount } from 'svelte'
-  import Subtitles from '@/modules/player/subtitles.js'
+  import { createPlayerEngine } from '@/modules/player/engine.js'
+  import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
+  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey } from '@/modules/player/trackMatcher.js'
   import PiP from '@/modules/player/pip.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
   import Thumbnails from '@/modules/player/thumbnails.js'
   import Chapters from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
-  import { remoteServerEnabled, syncRemoteProgress, flushRemoteProgressPush } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices } from '@/modules/remoteServer/client.js'
+  import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
+  import { onTvCastPlayerCommand, tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { cleanupWatchedOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
-  import { toTS, capitalize, matchPhrase, videoRx, subRx, isValidNumber, debounce } from '@/modules/util.js'
+  import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
   import Seekbar from '@/routes/player/components/Seekbar.svelte'
   import Stats, { stats, toggleStats } from '@/routes/player/components/Stats.svelte'
   import TorrentStats from '@/routes/player/components/TorrentStats.svelte'
   import { click } from '@/modules/lib/click.js'
-  import VideoDeband from 'video-deband'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
@@ -40,10 +44,9 @@
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
-  import 'rvfc-polyfill'
   import { ELECTRON, ANDROID, TORRENT } from '@/modules/bridge.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus } from 'lucide-svelte'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
 
@@ -80,9 +83,48 @@
     emptyLibraryOpen = false
     playerDragDepth = 0
   }
+  export let engineFactory = null
+  const engine = typeof engineFactory === 'function' ? engineFactory() : createPlayerEngine()
+  export function getEngine () { return engine }
+
+  let viewportEl = null
+  let engineMounted = false
+  let engineMountPromise = null
+  let videoTracks = []
+  let audioTracks = []
+  let subTracks = []
+  let activeSubId = 'no'
+  let videoAspect = '16 / 9'
+  let userPickedSub = false
+  let pendingSidecarSubs = []
+  let progressLoadedFor = null
+
+  function setPaused (nextPaused) {
+    const flag = !!nextPaused
+    paused = flag
+    if (externalPlayback) return
+    if (flag) engine.pause().catch(() => {})
+    else engine.play().catch(() => {})
+  }
+
+  function setRate (nextRate) {
+    const clamped = Math.max(0.1, Math.min(16, Number(nextRate) || 1))
+    playbackRate = clamped
+    engine.setRate(clamped).catch(() => {})
+    return clamped
+  }
+
+  function seekTo (seconds, mode = 'exact') {
+    const target = Math.max(0, Number(seconds) || 0)
+    const clamped = safeduration > 0 ? Math.min(safeduration, target) : target
+    currentTime = clamped
+    targetTime = clamped
+    engine.seek(clamped, mode).catch(() => {})
+    return clamped
+  }
+
   $: if (syncplayActive && playbackRate !== 1) {
-    playbackRate = 1
-    if (video) video.defaultPlaybackRate = 1
+    setRate(1)
   }
   $: emptyLocalEpisodes = emptyWatchStage && syncplayActive
     ? collectLocalEpisodes({
@@ -156,10 +198,10 @@
   let openingPlaylistTarget = ''
 
   function applySyncplayPlaystate (detail) {
-    if (!detail || !current || !src || !video || video.readyState < 1) return
+    if (!detail || !current || !src || !engine.ready) return
     if (detail.driftOnly && (buffering || syncplayGuard.isBusy())) return
     const rawTarget = Math.max(0, Number(detail.time) || 0)
-    const dur = Number.isFinite(video.duration) && video.duration > 1 ? video.duration : 0
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
     const nextPaused = !!detail.paused
 
     // Briefly ignore a faster peer's reset-to-0:00 pause right during a shared-playlist binge switch (~5s window)
@@ -170,12 +212,12 @@
       }
     }
 
-    // Read live video.currentTime directly so Syncplay drift thresholds stay exact even between 4Hz timeupdate ticks.
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    // Read live engine.currentTime directly so Syncplay drift thresholds stay exact even between property pushes.
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
 
     // If we are in the final ~1.5s of playback and a peer pauses at EOF without seeking,
     // let our playback finish naturally so `ended` triggers `tryPlayNext` instead of trapping us before EOF.
-    if (!video.paused && nextPaused && !detail.doSeek && dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 2.5) {
+    if (!engine.paused && nextPaused && !detail.doSeek && dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 2.5) {
       return
     }
 
@@ -184,7 +226,7 @@
     const nearEndAtSameSpot = dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 1.5
     const minGap = detail.doSeek ? 0.5 : 1.0
     const willSeek = !nearEndAtSameSpot && Math.abs(target - liveTime) > minGap && syncplayGuard.shouldSeek(liveTime, target)
-    const pauseWillChange = video.paused !== nextPaused
+    const pauseWillChange = engine.paused !== nextPaused
     syncplayGuard.noteRemoteApply({
       willSeek,
       targetTime: target,
@@ -194,15 +236,10 @@
       currentTime = target
       targetTime = target
       if (Number.isFinite(target)) {
-        try { video.currentTime = target } catch (_) {}
+        engine.seek(target, 'exact').catch(() => {})
       }
     }
-    paused = nextPaused
-    if (paused) {
-      try { video.pause() } catch (_) {}
-    } else {
-      try { video.play()?.catch?.(() => {}) } catch (_) {}
-    }
+    setPaused(nextPaused)
   }
 
   function onSyncplayPlayerUpdate ({ detail }) {
@@ -250,11 +287,10 @@
   }
 
   const onLobbyPlayerUpdate = ({ detail }) => {
-    currentTime = detail.time
-    if (video && Number.isFinite(detail.time)) {
-      try { video.currentTime = detail.time } catch (_) {}
+    if (Number.isFinite(detail.time)) {
+      seekTo(detail.time, 'exact')
     }
-    paused = detail.paused
+    setPaused(detail.paused)
   }
   const onLobbySetIndex = ({ detail }) => {
     playFile(detail)
@@ -273,20 +309,13 @@
     clearInterval(progressSaveInterval)
     clearTimeout(immerseTimeout)
     clearTimeout(immerseMicroTimer)
-    if (deband) {
-      deband.destroy()
-      deband.canvas?.remove()
-      deband = null
-    }
-    if (subs) {
-      subs.destroy()
-      subs = null
-    }
+    clearTimeout(bufferTimeout)
     if (chapters) {
       chapters.destroy()
       chapters = null
     }
     thumbnails.clear()
+    engine.destroy().catch(() => {})
   })
 
   export function playFile (file) {
@@ -298,8 +327,8 @@
     if (!syncplayActive || !current || metadataLoadedFor !== current) return
     const isLocalFile = !!current?.localFile
     if (!isLocalFile && !isLoadedTorrentComplete()) return
-    const dur = Number.isFinite(video?.duration) && video.duration > 1 ? video.duration : (Number.isFinite(duration) && duration > 1 ? duration : 0)
-    if (!video || video.readyState < 1 || dur <= 1) return
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : (Number.isFinite(duration) && duration > 1 ? duration : 0)
+    if (!engine.ready || dur <= 1) return
     const name = current?.name || media?.title || loadedTorrent.value?.name || 'episode'
     const size = Number(current?.size) || Number(current?.length) || Number(loadedTorrent.value?.size) || Number(loadedTorrent.value?.length) || Number(loadedTorrent.value?.files?.[0]?.length) || 0
     const key = `${name}|${Math.round(dur)}|${size}`
@@ -320,7 +349,7 @@
     syncplayAnnounceFile()
     const ps = $state?.playstate
     const currentName = current?.name || ''
-    const dur = Number.isFinite(video?.duration) && video.duration > 1 ? video.duration : 0
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
     const prevEpisode = lastSyncplayEpisodeName
     lastSyncplayEpisodeName = currentName
     const decision = decideMetadataSync({
@@ -347,17 +376,17 @@
   }
 
   function syncplayTimeTick () {
-    if (!$state?.connected || !current || metadataLoadedFor !== current || !video || video.readyState < 1 || buffering || syncplayGuard.isBusy()) return
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    if (!$state?.connected || !current || metadataLoadedFor !== current || !engine.ready || buffering || syncplayGuard.isBusy()) return
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
     reportPlayerPosition({ time: liveTime, paused })
   }
 
   function updatew2g (e) {
     saveAnimeProgress()
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
     const doSeek = e?.type === 'seeked'
     const evtPaused = e?.type === 'pause' ? true : (e?.type === 'play' ? false : paused)
-    const isEofPause = e?.type === 'pause' && (video?.ended || (Number.isFinite(video?.duration) && video.duration > 5 && liveTime >= video.duration - 1.0))
+    const isEofPause = e?.type === 'pause' && (engine.ended || (Number.isFinite(engine.duration) && engine.duration > 5 && liveTime >= engine.duration - 1.0))
     if (current && src && metadataLoadedFor === current && !isEofPause) {
       const reported = reportLocalPlayer({ type: e?.type, time: liveTime, paused: evtPaused, doSeek })
       if (reported && e?.type === 'play' && $state?.connected) {
@@ -385,11 +414,9 @@
   export let miniplayerShelved = false
   $: updateFiles(files)
   let src = null
-  let video = null
   let container = null
   let current = null
   const errorToasts = new Set()
-  let subs = null
   let chapters = null
   let duration = 0.1
   let wasPaused = null
@@ -398,7 +425,6 @@
   let buffering = false
   let immerseTimeout = null
   let bufferTimeout = null
-  let subHeaders = null
   let appActive = true
   let isFullscreen = false
   let ended = false
@@ -408,7 +434,7 @@
   $: externalPlayback = !syncplayActive && ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
   $: safeduration = externalPlayback ? ((current?.media?.media?.duration || (current?.media?.media?.format && durationMap[current?.media?.media?.format]) || 24) * 60) : (isFinite(duration) ? duration : currentTime)
   $: {
-    if (hidden) setDiscordRPC(media, video?.currentTime)
+    if (hidden) setDiscordRPC(media, engine.currentTime)
     else setDiscordRPC(media, (paused && ($page !== page.PLAYER)))
   }
   function setDiscordRPC (np = media, browsing) {
@@ -419,6 +445,33 @@
   const holdSpeed = new HoldSpeed(playPause)
   const thumbnails = new Thumbnails()
   const volume = new Volume()
+
+  // Keep native libmpv properties synced with Shiru reactive stores.
+  $: if (engineMounted) {
+    engine.setVolume($volume.effectivePercent).catch(() => {})
+    engine.setMute($volume.muted).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setDeband($settings.playerDeband && Boolean(src) && !externalPlayback).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setVideoFit(fitWidth ? 'cover' : 'contain').catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setSubtitleStyle({
+      font: $settings.font?.family || $settings.font?.name || '',
+      missingFont: $settings.missingFont !== false,
+      disableBlur: !!$settings.disableSubtitleBlur,
+      scale: Number($settings.subtitleScale) || 1,
+      pos: Number.isFinite(Number($settings.subtitlePos)) ? Number($settings.subtitlePos) : 100
+    }).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setShaderPreset((Boolean(src) && !externalPlayback) ? ($settings.playerShaderPreset || 'off') : 'off').catch(() => {})
+  }
+  $: if (engineMounted && SUPPORTS.isAndroid) {
+    engine.setMatchFrameRate($settings.playerMatchFrameRate !== false).catch(() => {})
+  }
 
   let pip = false
   $: pip = $pictureInPicture
@@ -445,52 +498,42 @@
   }
 
   function checkAudio () {
-    volume.restore(video, media)
-    if ('audioTracks' in HTMLVideoElement.prototype) {
-      if (src && !video.audioTracks.length) {
-        errorToasts.add(toast.error('This one cannot be played', {
-          description: 'Its sound is in a format Shiru cannot play. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.'
-        }))
-      } else if (src && video.audioTracks.length > 1) {
-        const preferredTrack = [...video.audioTracks].find(({ language }) => language === $settings.audioLanguage)
-        if (preferredTrack) return selectAudio(preferredTrack.id)
-
-        const japaneseTrack = [...video.audioTracks].find(({ language }) => language === 'jpn')
-        if (japaneseTrack) return selectAudio(japaneseTrack.id)
-      }
+    volume.restore(engine, media)
+    if (src && audioTracks.length > 1) {
+      const preferredId = pickPreferredAudioTrack(audioTracks, $settings.audioLanguage)
+      if (preferredId != null) selectAudio(preferredId)
     }
   }
 
-  const updateSubs = debounce((delayChanged = false) => {
-    if (!subs?.renderer) return
-    subs.resize(delayChanged)
-  }, 200) // stupid fix (resize) because video metadata doesn't update for multiple frames
   function setLastSubtitle (label) {
     cache.setEntry(caches.HISTORY, 'lastSubtitle', { ...(cache.getEntry(caches.HISTORY, 'lastSubtitle') || {}), [media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name]: label })
   }
-  function checkSubtitle () {
-    if (!subs?.tracksReady || !subHeaders?.length) return
-    const lastSubtitle = cache.getEntry(caches.HISTORY, 'lastSubtitle')?.[`${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name}`]
-    if (!lastSubtitle) return
-    let trackNumber = -1
-    if (lastSubtitle !== 'OFF') {
-      trackNumber = undefined
-      for (const track of subHeaders) {
-        if (!track) continue
-        const trackName = (track?.language || (!Object.values(subs?.headers).some(header => header?.language === 'eng' || header?.language === 'en') ? 'eng' : track?.type)) + (track?.name ? ' - ' + track?.name : '')
-        if (trackName.toLowerCase() === lastSubtitle.toLowerCase()) {
-          trackNumber = track.number
-          break
-        }
-        if (trackNumber === undefined && matchPhrase(lastSubtitle, trackName, trackName?.length > 10 ? 3 : 2, true) && track?.number != null) {
-          trackNumber = track.number
-        }
-      }
-      if (trackNumber === undefined) return
+
+  function selectSubtitle (idOrNo, track = null) {
+    userPickedSub = true
+    engine.selectSubtitleTrack(idOrNo).catch(() => {})
+    if (idOrNo === 'no' || idOrNo === -1 || idOrNo == null) {
+      activeSubId = 'no'
+      setLastSubtitle('OFF')
+    } else {
+      activeSubId = Number(idOrNo)
+      const chosen = track || subTracks.find((t) => t.id === Number(idOrNo))
+      if (chosen) setLastSubtitle(formatRememberedSubtitleKey(chosen, subTracks))
     }
-    if (subs.current !== trackNumber) {
-      subs.selectCaptions(trackNumber)
-      updateSubs()
+  }
+
+  function checkSubtitle () {
+    if (userPickedSub || !subTracks.length) return
+    const lastSubtitle = cache.getEntry(caches.HISTORY, 'lastSubtitle')?.[`${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name}`]
+    const picked = pickPreferredSubtitleTrack(subTracks, {
+      lastSubtitle: lastSubtitle || null,
+      preferredLang: $settings.subtitleLanguage
+    })
+    if (picked == null) return
+    if (picked === 'no') {
+      if (engine.activeSubId !== 'no') engine.selectSubtitleTrack('no').catch(() => {})
+    } else if (engine.activeSubId !== picked) {
+      engine.selectSubtitleTrack(picked).catch(() => {})
     }
   }
 
@@ -508,23 +551,13 @@
       }
       if (orientationLockable) screen.orientation.unlock()
     }
+    syncAndroidViewport()
   }
   document.addEventListener('fullscreenchange', onFullscreenChange)
-
-  function handleHeaders (tracksChanged = false) {
-    subHeaders = subs?.headers
-    if (subHeaders && subs?.renderer) subs.renderer.timeOffset = Number(subDelay)
-    if (tracksChanged) checkSubtitle()
-  }
 
   function updateFiles (files) {
     if (files?.length) {
       videos = files.filter(file => videoRx.test(file.name))
-      if (videos?.length) {
-        if (subs) {
-          subs.files = files || []
-        }
-      }
     } else {
       dismissErrorToasts()
       holdSpeed.reset()
@@ -534,42 +567,49 @@
       buffering = true
       current = null
       metadataLoadedFor = null
+      progressLoadedFor = null
       lastAnnouncedFileKey = ''
       duration = 0
       currentTime = 0
       targetTime = 0
+      videoTracks = []
+      audioTracks = []
+      subTracks = []
+      activeSubId = 'no'
+      pendingSidecarSubs = []
+      userPickedSub = false
       clearSyncplayFile()
-      if (subs) {
-        subs.destroy()
-        subs = null
-      }
+      engine.stop().catch(() => {})
       if (chapters) {
         chapters.destroy()
         chapters = null
       }
       thumbnails.clear()
+      syncAndroidViewport()
     }
   }
 
-  /**
-   * @type {VideoDeband}
-   */
-  let deband
-
-  function loadDeband (load, video) {
-    if (!video) return
-    if (load && !deband) {
-      deband = new VideoDeband(video)
-      deband.canvas.classList.add('deband-canvas')
-      video.before(deband.canvas)
-    } else if (!load && deband) {
-      deband.destroy()
-      deband.canvas.remove()
-      deband = null
+  async function flushPendingSidecarSubs (file) {
+    if (!file || current !== file || !engine.ready) return
+    const queued = pendingSidecarSubs
+    pendingSidecarSubs = []
+    for (const sub of queued) {
+      if (current !== file) return
+      try {
+        let payload = sub
+        if (!sub?.content && sub?.url) {
+          const res = await fetch(sub.url)
+          if (!res.ok) continue
+          const content = await res.text()
+          if (!content?.trim() || current !== file) continue
+          payload = { content, name: sub.name || 'Subtitle.ass' }
+        }
+        await engine.addExternalSubtitle(payload, false)
+      } catch (e) {
+        debug('Failed to attach sidecar subtitle:', e)
+      }
     }
   }
-  // Only allocate the WebGL VideoDeband context while an in-app video stream is actually active.
-  $: loadDeband($settings.playerDeband && Boolean(src) && !externalPlayback, video)
 
   async function handleCurrent (file) {
     dismissErrorToasts()
@@ -581,11 +621,19 @@
     }
     paused = true
     canPlay = false
+    ended = false
     duration = 0
     metadataLoadedFor = null
-    video?.pause?.()
+    progressLoadedFor = null
+    videoTracks = []
+    audioTracks = []
+    subTracks = []
+    activeSubId = 'no'
+    userPickedSub = false
+    pendingSidecarSubs = []
+    engine.pause().catch(() => {})
     externalPlayerReady = false
-    showBuffering()
+    showBuffering(true)
     if (file) {
       thumbnails.clear()
       buffer = (file.localFile || file.remoteFile) ? 100 : 0
@@ -596,10 +644,8 @@
       completed = false
       subDelay = 0
       subDelayText = ''
-      if (subs) {
-        subs.destroy()
-        subs = null
-      }
+      audioDelay = 0
+      activeSecondarySubId = 'no'
       if (chapters) {
         chapters.destroy()
         chapters = null
@@ -609,36 +655,36 @@
     }
   }
 
+  async function reloadCurrent () {
+    if (!current || externalPlayback) return
+    await setCurrent(current, false)
+  }
+
   async function setCurrent (file, launchExternal = false) {
     if ((externalPlayback || launchExternal) && document.fullscreenElement) document.exitFullscreen()
     const useExternal = !syncplayActive && (settings.value.enableExternal || launchExternal)
     launchedExternal = !syncplayActive && launchExternal
     if (!externalPlayback && !launchedExternal) {
-      // Attach chapters, subtitles, and worker Metadata BEFORE loading video bytes so local MKV opening cues are never dropped.
       chapters = new Chapters()
-      subs = new Subtitles(video, files, current, handleHeaders)
       if (!file.remoteFile) TORRENT.setPlayback(file, useExternal)
       else if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
-        const activeSubs = subs
-        Promise.all(file.remoteSubtitles.map(async (sub) => {
-          try {
-            const res = await fetch(sub.url)
-            if (!res.ok) return
-            const text = await res.text()
-            if (current === file && subs === activeSubs) {
-              await activeSubs.addSingleSubtitleFile(new File([text], sub.name), true)
-            }
-          } catch {}
-        })).catch(() => {})
+        for (const sub of file.remoteSubtitles) {
+          if (sub?.url) pendingSidecarSubs.push({ url: sub.url, name: sub.name || 'Subtitle.ass' })
+        }
       }
-      src = file.url
-      if (!launchExternal) {
-        video.load()
-        await loadAnimeProgress()
-      } else video.load()
+      src = file.url || file.path || ''
+      if (engineMountPromise) await engineMountPromise
       if (current !== file) return
-      if (video.readyState >= 1) chapters.load(current, safeduration)
+      // Decision #4: pass validated local file paths directly to libmpv on Desktop (skipping loopback HTTP overhead).
+      const localPath = (!SUPPORTS.isAndroid && file.localFile && file.path) ? file.path : ''
+      await engine.load({
+        url: file.url || '',
+        localPath
+      })
+      if (current !== file) return
+      syncAndroidViewport()
     } else {
+      engine.stop().catch(() => {})
       externalPlaying = false
       if (file.remoteFile && SUPPORTS.isAndroid && file.url) {
         hideBuffering()
@@ -720,25 +766,28 @@
   }
 
   async function loadAnimeProgress () {
-    if (syncplayActive) return
+    if (syncplayActive || !current || progressLoadedFor === current) return
+    progressLoadedFor = current
+    const file = current
     const pullMediaId = current?.media?.media?.id || media?.media?.id
     const pullEp = isValidNumber(current?.media?.episode) ? current.media.episode : (isValidNumber(media?.episode) ? media.episode : null)
     if (remoteServerEnabled.value && pullMediaId && pullEp != null) {
       await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp }).catch(() => {})
     }
+    if (current !== file) return
     let animeProgress
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
     else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
-    if (!animeProgress) return
+    if (!animeProgress || current !== file) return
 
     skipNextProgress = true
-    const currentTime = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
-    seek(currentTime - video.currentTime)
+    const resumeAt = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
+    seek(resumeAt - engine.currentTime)
   }
 
   let skipNextProgress = false
   function saveAnimeProgress (error = false) {
-    if (!error && (buffering || video.readyState < 4)) return
+    if (!error && (buffering || !engine.ready)) return
     if (skipNextProgress) {
       skipNextProgress = false
       return
@@ -747,48 +796,57 @@
       if (syncplayActive) syncplayGuard.suppressLocal(1000)
       currentTime = 0
       targetTime = 0
-      video.currentTime = targetTime
+      if (engine.ready) engine.seek(0, 'exact').catch(() => {})
     }
-    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: video.currentTime, safeduration })
-    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: video.currentTime, safeduration })
+    const pos = error ? 0 : engine.currentTime
+    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
+    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: pos, safeduration })
   }
   const progressSaveInterval = setInterval(() => {
     if (!paused) saveAnimeProgress()
   }, 10_000)
 
   function cycleSubtitles () {
-    if (current && subs?.headers) {
-      const tracks = subs.headers.filter(header => header)
-      const index = tracks.indexOf(subs.headers[subs.current]) + 1
-      const newIndex = index >= tracks.length ? -1 : subs.headers.indexOf(tracks[index])
-      subs.selectCaptions(newIndex)
-      updateSubs()
-      if (newIndex === -1) setLastSubtitle('OFF')
-      else {
-        const track = subs.headers[newIndex]
-        const trackName = (track.language?.toUpperCase() || (!Object.values(subs.headers).some(header => header?.language === 'eng' || header?.language === 'en') ? 'ENG' : track.type?.toUpperCase())) + (track.name ? ' (' + capitalize(track.name) + ')' : '')
-        setLastSubtitle(trackName)
-      }
+    if (!current || !subTracks.length) return
+    if (activeSubId === 'no') {
+      selectSubtitle(subTracks[0].id, subTracks[0])
+      return
     }
+    const idx = subTracks.findIndex((t) => t.id === activeSubId)
+    if (idx < 0 || idx + 1 >= subTracks.length) {
+      selectSubtitle('no')
+    } else {
+      selectSubtitle(subTracks[idx + 1].id, subTracks[idx + 1])
+    }
+  }
+
+  let activeSecondarySubId = 'no'
+  function selectSecondarySubtitle (idOrNo) {
+    activeSecondarySubId = (idOrNo === 'no' || idOrNo === -1 || idOrNo == null) ? 'no' : Number(idOrNo)
+    engine.selectSecondarySubtitleTrack(activeSecondarySubId).catch(() => {})
   }
 
   let subDelay = 0
   let subDelayText = ''
   let subDelayVisible = false
   let subDelayTimeout
-  $: updateDelay(subDelay)
-  function updateDelay (delay) {
-    if (subs?.renderer) {
-      subs.renderer.timeOffset = Number(delay)
-      updateSubs(true)
-    }
-  }
+  $: if (engineMounted) engine.setSubtitleDelay(subDelay).catch(() => {})
   function setSubDelay (delay) {
     subDelay = delay
     subDelayText = subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`
     subDelayVisible = true
     clearTimeout(subDelayTimeout)
     subDelayTimeout = setTimeout(() => (subDelayVisible = false), 600)
+  }
+
+  let audioDelay = 0
+  $: if (engineMounted) engine.setAudioDelay(audioDelay).catch(() => {})
+
+  const SHADER_PRESET_LABELS = {
+    off: 'Off',
+    sharpen: 'Crisp Sharpen',
+    'anime4k-fast': 'Anime Fast',
+    'anime4k-hq': 'Anime HQ'
   }
 
   let currentTime = 0
@@ -798,19 +856,20 @@
     if (wasPaused == null) {
       wasPaused = paused
       syncplayGuard.setScrubbing(true)
-      paused = true
+      setPaused(true)
     }
     targetTime = detail / 100 * safeduration
   }
   function handleMouseUp () {
     const resumePaused = wasPaused
     wasPaused = null
-    const willSeek = Math.abs(targetTime - (video?.currentTime ?? currentTime)) > 0.05
-    paused = resumePaused
-    currentTime = targetTime
-    if (willSeek && video && Number.isFinite(targetTime)) {
-      try { video.currentTime = targetTime } catch (_) {}
+    const willSeek = Math.abs(targetTime - (engine.currentTime ?? currentTime)) > 0.05
+    if (willSeek && Number.isFinite(targetTime)) {
+      seekTo(targetTime, 'exact')
+    } else {
+      currentTime = targetTime
     }
+    setPaused(resumePaused)
     syncplayGuard.setScrubbing(false)
     if (syncplayActive && current && src && metadataLoadedFor === current) {
       forceReportPlaystate({ time: targetTime, paused: resumePaused, doSeek: true })
@@ -820,7 +879,7 @@
         ...(resumePaused === false ? { paused: false } : {})
       })
       if (resumePaused === false) {
-        // Swallow any queued DOM `pause` macrotask from handleMouseDown on a fast single-click seek.
+        // Swallow any queued pause event from handleMouseDown on a fast single-click seek.
         syncplayGuard.suppressLocal(250)
       }
     }
@@ -833,6 +892,13 @@
       pagePaused = 0
       return
     }
+    // Decision #5: Android TV stays clean full-screen only — leaving the player pauses and hides video.
+    if (SUPPORTS.isTV && _page !== page.PLAYER && !paused && !$pictureInPicture) {
+      pagePaused = 2
+      setPaused(true)
+      syncAndroidViewport()
+      return
+    }
     if (buffer === 0 && pagePaused) {
       pagePaused = 1
       return
@@ -842,7 +908,7 @@
     const playPage = _playPage || updateRequest
     const viewDetails = Object.keys(_modal).length === 1 && _modal[modal.ANIME_DETAILS]
     const overlayCount = Object.keys(_modal).length
-    if (!video?.ended) {
+    if (!engine.ended) {
       if ((!playerPage || viewDetails || updateRequest) && !paused && playPage && !$pictureInPicture) {
         pagePaused = 2
         playPause()
@@ -880,11 +946,10 @@
     if ((($page === page.PLAYER && modal.length === 0) || $pictureInPicture) && !resolvePrompt && !skipPrompt) {
       if (externalPlayback) playPause()
       else if (!hidden) {
-        video.play()
+        setPaused(false)
         resetImmerse()
-        updateSubs()
       }
-    } else if (!externalPlayback) video.pause()
+    } else if (!externalPlayback) setPaused(true)
   }
 
   let externalPlaying = false
@@ -911,9 +976,8 @@
       })
       externalPlaying = true
       TORRENT.launchExternal(current)
-    } else paused = !paused
+    } else setPaused(!paused)
     resetImmerse()
-    updateSubs()
   }
   let hidden = false
   let visibilityPaused = true
@@ -921,18 +985,18 @@
     if (syncplayActive) return
     if ($settings.playerPause && !$pictureInPicture) {
       hidden = !visible
-      if (!video?.ended) {
+      if (!engine.ended) {
         if (hidden) {
           holdSpeed.cancelHold()
           visibilityPaused = paused
-          paused = true
-        } else if (!visibilityPaused) paused = false
+          setPaused(true)
+        } else if (!visibilityPaused) setPaused(false)
       }
     }
   }
   // R483: picture-in-picture by itself when the window loses focus (setting playerAutoPiP, off at first; told by the main process as a user gesture), closed again on coming back if it opened by itself; a refused one is put back.
   let autoPip = false; $: if (!pip) autoPip = false
-  function autoPopout (focused) { if (!$settings.playerAutoPiP || !video?.readyState) return; if (!focused && !pip && !paused && !document.pictureInPictureElement) { togglePopout(); autoPip = pip; setTimeout(() => { if (autoPip && !document.pictureInPictureElement) pip = false }, 2000) } else if (focused && autoPip && pip) { autoPip = false; togglePopout() } }
+  function autoPopout (focused) { if (!$settings.playerAutoPiP || !engine.ready) return; if (!focused && !pip && !paused && !document.pictureInPictureElement) { togglePopout(); autoPip = pip; setTimeout(() => { if (autoPip && !document.pictureInPictureElement) pip = false }, 2000) } else if (focused && autoPip && pip) { autoPip = false; togglePopout() } }
   ELECTRON.isMinimized().then(isMinimized => {
     handleVisibility(!isMinimized)
     ELECTRON.onMinimize(handleVisibility)
@@ -1021,39 +1085,37 @@
     const hasFileModal = modal.exists(modal.FILE_MANAGER) || modal.exists(modal.FILE_EDITOR)
     if (onPlayerPage ? hasFileModal || onDropdown || onOverflow || (modal.length && miniplayerShelved) : !miniplayer || miniplayerShelved) return
     event.preventDefault()
-    volume.handleWheel(event, video, media)
+    volume.handleWheel(event, engine, media)
   }
   function toggleFullscreen () {
     if (!externalPlayback) document.fullscreenElement ? document.exitFullscreen() : document.querySelector('.content-wrapper').requestFullscreen()
   }
   function skip () {
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
-    const current = chapters?.findChapter(liveTime)
-    if (current) {
-      if (!chapters?.isChapterSkippable(current) && ((current.end - current.start) / 1_000) > 100) {
-        currentTime = liveTime + 85
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const ch = chapters?.findChapter(liveTime)
+    let nextTime
+    if (ch) {
+      if (!chapters?.isChapterSkippable(ch) && ((ch.end - ch.start) / 1_000) > 100) {
+        nextTime = liveTime + 85
       } else {
-        const endtime = current.end / 1_000
+        const endtime = ch.end / 1_000
         if (!syncplayActive && (safeduration - endtime | 0) === 0 && hasNext && settings.value.playerAutoplay) return playNext()
-        currentTime = endtime
+        nextTime = endtime
         currentSkippable = null
       }
     } else if (liveTime < 10) {
-      currentTime = 90
+      nextTime = 90
     } else if (safeduration - liveTime < 90) {
-      currentTime = safeduration
+      nextTime = safeduration
     } else {
-      currentTime = liveTime + 85
+      nextTime = liveTime + 85
     }
-    targetTime = currentTime
-    video.currentTime = targetTime
+    seekTo(nextTime, 'exact')
   }
   function seek (time) {
     if (externalPlayback) return
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
-    currentTime = Math.max(0, liveTime + time)
-    targetTime = currentTime
-    video.currentTime = targetTime
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    seekTo(Math.max(0, liveTime + time), 'exact')
   }
   function forward () {
     seek(settings.value.playerSeek)
@@ -1062,25 +1124,12 @@
     seek(-settings.value.playerSeek)
   }
   function selectAudio (id) {
-    if (id != null) {
-      if (Array.from(video.audioTracks).find(track => track.enabled)?.id === id) return
-      for (const track of video.audioTracks) track.enabled = track.id === id
-      const curPos = Number(video?.currentTime ?? currentTime) || 0
-      if (curPos > 0.05) {
-        if (syncplayActive) {
-          syncplayGuard.noteRemoteApply({ willSeek: true, targetTime: Math.max(0, curPos - 0.2), windowMs: 10_000 })
-          syncplayGuard.suppressLocal(700)
-        }
-        seek(-0.2) // stupid fix because video freezes up when changing tracks
-      }
-    }
+    if (id == null || engine.activeAudioId === Number(id)) return
+    engine.selectAudioTrack(id).catch(() => {})
   }
   function selectVideo (id) {
-    if (id != null) {
-      if (Array.from(video.videoTracks).find(track => track.selected)?.id === id) return
-      for (const track of video.videoTracks) track.selected = track.id === id
-      updateSubs()
-    }
+    if (id == null || engine.activeVideoId === Number(id)) return
+    engine.selectVideoTrack(id).catch(() => {})
   }
   let fitWidth = settings.value.playerCoverVideo ?? false
   function toggleFitWidth (value = fitWidth) {
@@ -1175,7 +1224,7 @@
   let showKeybinds = false
   loadWithDefaults({
     KeyX: {
-      fn: () => !viewAnime && screenshot(video, subs),
+      fn: () => !viewAnime && screenshot(engine),
       id: 'screenshot_monitor',
       icon: ScreenShare,
       type: 'icon',
@@ -1283,7 +1332,7 @@
       desc: 'Cycle Subtitles'
     },
     KeyV: {
-      fn: () => !viewAnime && volume.toggleGain(video, media) && volume.showTemporarily(),
+      fn: () => !viewAnime && volume.toggleGain(engine, media) && volume.showTemporarily(),
       id: 'toggle_gain',
       icon: SlidersVertical,
       type: 'icon',
@@ -1338,21 +1387,21 @@
       desc: 'Volume Down'
     },
     BracketLeft: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = Math.max(0.1, Number((video.defaultPlaybackRate - 0.1).toFixed(1))))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.max(0.1, Number((playbackRate - 0.1).toFixed(1)))),
       id: 'history',
       icon: RotateCcw,
       type: 'icon',
       desc: 'Decrease Playback Rate'
     },
     BracketRight: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = Math.min(16, Number((video.defaultPlaybackRate + 0.1).toFixed(1))))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.min(16, Number((playbackRate + 0.1).toFixed(1)))),
       id: 'update',
       icon: RotateCw,
       type: 'icon',
       desc: 'Increase Playback Rate'
     },
     Backslash: {
-      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = 1)),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(1),
       id: 'schedule',
       icon: RefreshCcw,
       type: 'icon',
@@ -1430,22 +1479,22 @@
   function showBuffering (skipCheck = false) {
     if (bufferTimeout) clearTimeout(bufferTimeout)
     bufferTimeout = setTimeout(() => {
-      if (((skipCheck || video?.readyState < 3) && !externalPlayback) || (externalPlayback && !externalPlayerReady)) {
+      if (((skipCheck || engine.buffering || !engine.ready) && !externalPlayback) || (externalPlayback && !externalPlayerReady)) {
         buffering = true
         resetImmerse()
       }
     }, 150)
   }
   function syncVideoTime () {
-    if (!video || externalPlayback) return
-    const next = video.currentTime
+    if (externalPlayback) return
+    const next = engine.currentTime
     if (Number.isFinite(next) && next !== currentTime) currentTime = next
   }
 
   function syncMediaSessionPosition () {
     if (!navigator.mediaSession?.setPositionState) return
     const dur = Math.max(0, Number(safeduration) || 0)
-    const pos = Math.max(0, Math.min(dur, Number(video?.currentTime ?? currentTime) || 0))
+    const pos = Math.max(0, Math.min(dur, Number(engine.currentTime ?? currentTime) || 0))
     // MediaSession.setPositionState rejects playbackRate === 0 with a TypeError; use playbackState for paused.
     const rate = Math.max(0.01, Number(playbackRate) || 1)
     try {
@@ -1465,7 +1514,7 @@
   $: updateAndroidMediaSession(media, !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), paused, safeduration, playbackRate, hasLast, hasNext)
 
   function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
-    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
     ANDROID.setMediaSession?.({
       active,
       playing: active && !isPaused,
@@ -1478,6 +1527,57 @@
       hasLast: last,
       hasNext: next
     })
+  }
+
+  function syncAndroidViewport () {
+    if (!SUPPORTS.isAndroid || !engineMounted) return
+    const hasVideo = Boolean(src) && !externalPlayback && !emptyWatchStage
+    const inPiP = $pictureInPicture
+    if (!hasVideo) {
+      engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'full', cornerRadius: 0 })
+      return
+    }
+    if (inPiP) {
+      engine.setViewport({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, visible: true, mode: 'pip', cornerRadius: 0 })
+      return
+    }
+    if (miniplayer) {
+      if (SUPPORTS.isTV || miniplayerShelved || !viewportEl) {
+        engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'mini', cornerRadius: 10 })
+        return
+      }
+      const rect = viewportEl.getBoundingClientRect()
+      const visible = rect.width > 4 && rect.height > 4 && !container?.closest?.('.invisible')
+      engine.setViewport({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        visible,
+        mode: 'mini',
+        cornerRadius: 10
+      })
+      return
+    }
+    const onPlayer = $page === page.PLAYER && !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER]
+    if (!onPlayer || !viewportEl) {
+      engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'full', cornerRadius: 0 })
+      return
+    }
+    const rect = viewportEl.getBoundingClientRect()
+    engine.setViewport({
+      x: rect.left,
+      y: rect.top,
+      width: rect.width || window.innerWidth,
+      height: rect.height || window.innerHeight,
+      visible: true,
+      mode: 'full',
+      cornerRadius: 0
+    })
+  }
+  $: if (SUPPORTS.isAndroid && engineMounted) {
+    void $page; void miniplayer; void miniplayerShelved; void $pictureInPicture; void emptyWatchStage; void src; void externalPlayback; void $modal
+    requestAnimationFrame(syncAndroidViewport)
   }
 
   if ('mediaSession' in navigator) {
@@ -1535,67 +1635,68 @@
   function checkCompletionByTime (currentTime, safeduration) {
     let threshold = $settings.playerAutocompleteThreshold / 100
     if (externalPlayerReady && threshold > 0.7) threshold = 0.7 // accommodates skipping op/ed in external player.
-    if (safeduration && currentTime && (video?.readyState || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
+    if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
       debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
       completed = true
       externalPlayerReady = false
+      if (media?.media?.id && media?.episode != null) {
+        cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
+      }
       const _media = media.episodeRange ? structuredClone(media) : media
       if (media.episodeRange) _media.episode = media.episodeRange.last
       Helper.updateEntry(_media)
       if (externalPlayback) tryPlayNext()
     }
   }
-  function checkError ({ target }) {
+  function checkError (detail) {
     // nothing is playing... skip showing a toast.
     if (!current || !src) {
-      debug('Ignoring video error after playback was cleared.', target.error)
+      debug('Ignoring playback error after playback was cleared.', detail)
       return
     }
-    // video playback failed - show a message saying why
+    const err = detail || { code: 'unknown', message: 'Unknown playback error' }
     let toastId
-    switch (target.error?.code) {
-      case target.error.MEDIA_ERR_ABORTED:
-        debug('You aborted the video playback.')
-        break
-      case target.error.MEDIA_ERR_NETWORK:
-        debug('A network error caused the video download to fail part-way.', target.error)
+    switch (err.code) {
+      case 'network':
+        debug('A network error caused playback to fail part-way.', err)
         saveAnimeProgress(true)
         toastId = toast.error('The video stopped loading', {
-          raw: target.error,
+          raw: err,
           description: 'Close this message to try again.',
           duration: Infinity,
           onDismiss: () => {
             errorToasts.delete(toastId)
-            target.load()
+            reloadCurrent()
           }
         })
         break
-      case target.error.MEDIA_ERR_DECODE:
-        debug('The video playback was aborted due to a corruption problem or because the video used features your browser did not support.', target.error)
+      case 'decode':
+        debug('Playback was aborted due to a decode or corruption error.', err)
         saveAnimeProgress(true)
         toastId = toast.error('This video stopped playing', {
-          raw: target.error,
+          raw: err,
           description: 'Part of the file is damaged. Close this message to try again.',
           duration: Infinity,
           onDismiss: () => {
             errorToasts.delete(toastId)
-            target.load()
+            reloadCurrent()
           }
         })
         break
-      case target.error.MEDIA_ERR_SRC_NOT_SUPPORTED:
-        if (target.error.message !== 'MEDIA_ELEMENT_ERROR: Empty src attribute') {
-          debug('The video could not be loaded, either because the server or network failed or because the format is not supported.', target.error)
-          saveAnimeProgress(true)
-          errorToasts.add(toast.error('This video cannot be played', {
-            raw: target.error,
-            description: 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.',
-            duration: 30_000
-          }))
-        }
+      case 'unsupported':
+      case 'init':
+        debug('The video could not be loaded.', err)
+        saveAnimeProgress(true)
+        errorToasts.add(toast.error('This video cannot be played', {
+          raw: err,
+          description: err.code === 'init'
+            ? (err.message || 'The built-in libmpv engine could not start.')
+            : 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.',
+          duration: 30_000
+        }))
         break
       default:
-        debug('An unknown video playback error occurred.')
+        debug('An unknown video playback error occurred.', err)
         break
     }
     if (toastId) errorToasts.add(toastId)
@@ -1645,21 +1746,183 @@
     const file = event.target.files[0]
     if (!file) return
     if (!subRx.test(file.name)) return toast.error('Not a subtitle file')
-    if (subs) {
-      if (await subs.addSingleSubtitleFile(file)) toast.success('Subtitles added')
-      else toast.error('Not a subtitle file')
-      return
+    try {
+      const content = await file.text()
+      if (!content?.trim()) return toast.error('Not a subtitle file')
+      userPickedSub = true
+      await engine.addExternalSubtitle({ content, name: file.name }, true)
+      toast.success('Subtitles added')
+    } catch {
+      toast.error('Not a subtitle file')
+    } finally {
+      if (event.target) event.target.value = ''
     }
-    const dataTransfer = new DataTransfer()
-    dataTransfer.items.add(file)
-    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dataTransfer }))
   }
 
   onMount(() => {
     let destroyed = false
     let mediaActionListener
     let appStateListener
-    ANDROID.onAppStateChange?.(isActive => (appActive = isActive))?.then?.(listener => {
+    let viewportResizeObserver
+
+    const onLoadedMetadata = () => {
+      if (destroyed) return
+      if (Number.isFinite(engine.duration) && engine.duration > 0) duration = engine.duration
+      if (engine.videoWidth > 0 && engine.videoHeight > 0) {
+        videoAspect = `${engine.videoWidth} / ${engine.videoHeight}`
+      }
+      videoTracks = engine.tracks.video
+      audioTracks = engine.tracks.audio
+      subTracks = engine.tracks.sub
+      activeSubId = engine.activeSubId
+      syncVideoTime()
+      syncMediaSessionPosition()
+      hideBuffering()
+      checkAudio()
+      flushPendingSidecarSubs(current)
+      syncplayOnMetadata()
+      thumbnails.start()
+      chapters?.load(current, safeduration)
+      autoPlay()
+      checkSubtitle()
+      loadAnimeProgress()
+      syncAndroidViewport()
+    }
+    const onDurationChange = ({ detail }) => {
+      if (destroyed) return
+      if (Number.isFinite(detail?.duration) && detail.duration > 0) duration = detail.duration
+    }
+    const onTimeUpdate = () => {
+      if (destroyed) return
+      syncVideoTime()
+      checkCompletion()
+      checkSkippableChapters()
+      syncplayTimeTick()
+    }
+    const onPlay = () => {
+      if (destroyed) return
+      paused = false
+      ended = false
+      syncVideoTime()
+      updatew2g({ type: 'play' })
+      syncMediaSessionPosition()
+    }
+    const onPlaying = () => {
+      if (destroyed) return
+      hideBuffering()
+      syncMediaSessionPosition()
+    }
+    const onPause = () => {
+      if (destroyed) return
+      paused = true
+      immersed = false
+      syncVideoTime()
+      updatew2g({ type: 'pause' })
+      holdSpeed.stopHold()
+      saveAnimeProgress()
+      flushRemoteProgressPush().catch(() => {})
+      syncMediaSessionPosition()
+    }
+    const onSeeked = () => {
+      if (destroyed) return
+      syncVideoTime()
+      updatew2g({ type: 'seeked' })
+      syncMediaSessionPosition()
+      updateAndroidMediaSession()
+    }
+    const onRateChange = () => {
+      if (destroyed) return
+      playbackRate = engine.playbackRate
+      syncMediaSessionPosition()
+    }
+    const onBuffering = ({ detail }) => {
+      if (destroyed) return
+      if (detail?.buffering) showBuffering(true)
+      else hideBuffering()
+    }
+    const onEnded = () => {
+      if (destroyed) return
+      ended = true
+      paused = true
+      syncVideoTime()
+      holdSpeed.stopHold()
+      tryPlayNext()
+    }
+    const onTracksChange = () => {
+      if (destroyed) return
+      videoTracks = engine.tracks.video
+      audioTracks = engine.tracks.audio
+      subTracks = engine.tracks.sub
+      activeSubId = engine.activeSubId
+      checkSubtitle()
+    }
+    const onChaptersChange = ({ detail }) => {
+      if (destroyed) return
+      if (Array.isArray(detail) && detail.length) chapters?.setEmbedded(detail)
+    }
+    const onEngineError = ({ detail }) => {
+      if (destroyed) return
+      checkError(detail)
+    }
+
+    const engineListeners = [
+      ['loadedmetadata', onLoadedMetadata],
+      ['durationchange', onDurationChange],
+      ['timeupdate', onTimeUpdate],
+      ['play', onPlay],
+      ['playing', onPlaying],
+      ['pause', onPause],
+      ['seeked', onSeeked],
+      ['ratechange', onRateChange],
+      ['buffering', onBuffering],
+      ['ended', onEnded],
+      ['trackschange', onTracksChange],
+      ['chapterschange', onChaptersChange],
+      ['error', onEngineError]
+    ]
+    for (const [evName, fn] of engineListeners) engine.addEventListener(evName, fn)
+
+    // Wire sidecar subtitle files discovered by WebTorrent / localFileServer into libmpv.
+    const textDecoder = new TextDecoder()
+    TORRENT.onSubtitles(null, null, (subFile) => {
+      if (destroyed || !subFile?.data) return
+      try {
+        const content = typeof subFile.data === 'string' ? subFile.data : textDecoder.decode(subFile.data)
+        const item = { content, name: subFile.name || 'Subtitle.ass' }
+        if (engine.ready) {
+          engine.addExternalSubtitle(item, false).catch(() => {})
+        } else {
+          pendingSidecarSubs.push(item)
+        }
+      } catch {}
+    })
+
+    const clipboardSubs = attachClipboardSubtitles(async (source, select = true) => {
+      if (destroyed || !src || externalPlayback) return
+      userPickedSub = true
+      await engine.addExternalSubtitle(source, select)
+      toast.success('Subtitles added')
+    })
+
+    engineMountPromise = Promise.resolve(engine.mount(viewportEl, { canvasId: 'shiru-mpv-canvas' })).then(() => {
+      if (destroyed) return
+      engineMounted = true
+      syncAndroidViewport()
+    }).catch((err) => {
+      debug('libmpv mount failed:', err)
+    })
+
+    if (SUPPORTS.isAndroid && typeof ResizeObserver !== 'undefined' && viewportEl) {
+      viewportResizeObserver = new ResizeObserver(() => syncAndroidViewport())
+      viewportResizeObserver.observe(viewportEl)
+    }
+    window.addEventListener('shiru-miniplayer-layout', syncAndroidViewport)
+    window.addEventListener('resize', syncAndroidViewport)
+
+    ANDROID.onAppStateChange?.(isActive => {
+      appActive = isActive
+      syncAndroidViewport()
+    })?.then?.(listener => {
       if (destroyed) listener?.remove()
       else appStateListener = listener
     })
@@ -1672,17 +1935,35 @@
       else if (action === 'toggle') playPause()
       else if (action === 'stop') { if (!paused) playPause() }
       else if (action === 'seek' && isValidNumber(position)) {
-        currentTime = Math.max(0, Math.min(safeduration || position, position))
-        targetTime = currentTime
-        video.currentTime = targetTime
+        seekTo(Math.max(0, Math.min(safeduration || position, position)), 'exact')
         updateAndroidMediaSession()
       } else if ((action === 'play' && paused) || (action === 'pause' && !paused)) playPause()
     })?.then?.(listener => {
       if (destroyed) listener?.remove()
       else mediaActionListener = listener
     })
+    const unsubTvCast = onTvCastPlayerCommand(({ command, payload }) => {
+      if (!src || externalPlayback) return
+      if (command === 'toggle') playPause()
+      else if (command === 'play') setPaused(false)
+      else if (command === 'pause') setPaused(true)
+      else if (command === 'next') playNext()
+      else if (command === 'prev') playLast()
+      else if (command === 'stop') { setPaused(true); page.navigateTo(page.HOME) }
+      else if (command === 'seek' && Number.isFinite(Number(payload?.position))) seekTo(Number(payload.position))
+      else if (command === 'seekRelative' && Number.isFinite(Number(payload?.delta))) seek(Number(payload.delta))
+      else if (command === 'mute') toggleMute()
+      else if (command === 'volume' && Number.isFinite(Number(payload?.delta))) volume.adjust(Number(payload.delta) / 100)
+    })
     return () => {
       destroyed = true
+      unsubTvCast()
+      for (const [evName, fn] of engineListeners) engine.removeEventListener(evName, fn)
+      TORRENT.offSubtitles?.()
+      clipboardSubs.destroy()
+      viewportResizeObserver?.disconnect()
+      window.removeEventListener('shiru-miniplayer-layout', syncAndroidViewport)
+      window.removeEventListener('resize', syncAndroidViewport)
       clearTimeout(gestureOsdTimer)
       touchGestures.destroy()
       flushRemoteProgressPush().catch(() => {})
@@ -1732,61 +2013,19 @@
       </Keybinds>
     </div>
   {/if}
-  <video
-    crossorigin='anonymous'
-    class='position-absolute h-full w-full'
-    preload='auto'
-    {src}
-    bind:this={video}
-    use:pictureInPicture={{ subs, deband, container, paused }}
-    use:holdSpeed={{ src, externalPlayback: externalPlayback || syncplayActive, miniplayer }}
-    use:thumbnails={{ current, safeduration, externalPlayback, buffer }}
-    bind:volume={$volume.level}
-    bind:duration
-    bind:paused
-    bind:ended
-    bind:muted={$volume.muted}
-    bind:playbackRate
-    on:error={checkError}
-    on:pause={syncVideoTime}
-    on:pause={updatew2g}
-    on:pause={() => { holdSpeed.stopHold(); saveAnimeProgress(); flushRemoteProgressPush().catch(() => {}) }}
-    on:play={syncVideoTime}
-    on:play={updatew2g}
-    on:seeked={syncVideoTime}
-    on:seeked={updatew2g}
-    on:seeked={syncMediaSessionPosition}
-    on:seeked={() => updateAndroidMediaSession()}
-    on:ratechange={syncMediaSessionPosition}
-    on:timeupdate={syncVideoTime}
-    on:timeupdate={() => thumbnails.capture()}
-    on:timeupdate={checkCompletion}
-    on:timeupdate={checkSkippableChapters}
-    on:timeupdate={syncplayTimeTick}
-    on:waiting={showBuffering}
-    on:loadeddata={hideBuffering}
-    on:pause={() => { immersed = false }}
-    on:canplay={hideBuffering}
-    on:playing={hideBuffering}
-    on:playing={syncMediaSessionPosition}
-    on:loadedmetadata={syncVideoTime}
-    on:loadedmetadata={syncMediaSessionPosition}
-    on:loadedmetadata={hideBuffering}
-    on:loadedmetadata={checkAudio}
-    on:loadedmetadata={syncplayOnMetadata}
-    on:ended={syncVideoTime}
-    on:ended={holdSpeed.stopHold}
-    on:ended={tryPlayNext}
-    on:loadedmetadata={thumbnails.start}
-    on:loadedmetadata={() => chapters?.load(current, safeduration)}
-    on:loadedmetadata={() => autoPlay()}
-    on:loadedmetadata={checkSubtitle}
-    on:loadedmetadata={loadAnimeProgress}
-  ><track kind='captions' src='' srclang='en' label='English'/></video>
+  <div
+    class='mpv-viewport position-absolute h-full w-full'
+    style:--mpv-aspect={videoAspect}
+    bind:this={viewportEl}
+    use:pictureInPicture={{ engine, paused }}
+    use:holdSpeed={{ engine, src, externalPlayback: externalPlayback || syncplayActive, miniplayer }}
+    use:thumbnails={{ engine, current, safeduration, externalPlayback, buffer }}>
+    <canvas id='shiru-mpv-canvas' class='mpv-canvas w-full h-full' class:d-none={SUPPORTS.isAndroid} />
+  </div>
   <div class='buffering-position position-absolute top-0 left-0 w-full h-full d-none align-items-center justify-content-center pointer-events-none z-10' class:d-flex={SUPPORTS.isAndroid && $pictureInPicture}>
     <div class='bufferingDisplay'><Spinner size='48px' /></div>
   </div>
-  <Stats {video} {paused} {miniplayer} {current} {playableFiles} {playFile} />
+  <Stats {engine} {paused} {miniplayer} {current} {playableFiles} {playFile} />
   <SyncplayOverlay mode='osd' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
   <ManagerModal playing={current} files={playableFiles} {playFile} />
   {#if emptyWatchStage}
@@ -1970,12 +2209,12 @@
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
     <span class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' title='Rewind' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={rewind}><Rewind size='3rem' /></span>
-    <!-- miniplayer buttons -->
-    {#if miniplayer && !miniplayerShelved}
-      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-minimize' class:ctrl={!SUPPORTS.isAndroid} class:mr-40={!SUPPORTS.isAndroid} class:mr-50={SUPPORTS.isAndroid} title='Minimize' data-name='playPause' use:click={() => (playPage.set(!playPage.value))}>
+    <!-- miniplayer buttons (on Android phones/tablets they live in Miniplayer.svelte's footer below the native TextureView) -->
+    {#if miniplayer && !miniplayerShelved && !SUPPORTS.isAndroid}
+      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-minimize ctrl mr-40' title='Minimize' data-name='playPause' use:click={() => (playPage.set(!playPage.value))}>
         <Minus size='1.9rem' strokeWidth='3'/>
       </span>
-      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-exit' class:ctrl={!SUPPORTS.isAndroid} title='Exit' data-name='playPause' use:click={() => { unload(null, null, true); onSyncplayPlayerUnload(); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
+      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-exit ctrl' title='Exit' data-name='playPause' use:click={() => { unload(null, null, true); onSyncplayPlayerUnload(); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
         <X size='1.9rem' strokeWidth='3'/>
       </span>
     {/if}
@@ -2092,7 +2331,7 @@
           <input class='ctrl h-full custom-range' class:boost-color={$volume.gain > 1} tabindex='-1' type='range' min='0' max='3' step='any' data-name='setVolume' bind:value={$volume.gain} on:input={event => volume.setGain(event, media)}/>
         {/if}
         {#if ($volume.level === 1) || $volume.boosted}
-          <span class='icon ctrl boost p-0 mt-15 d-flex align-items-center justify-content-center text-white' class:boost-color={$volume.boosted} title='Increase Volume Limit [V]' data-name='toggleGain' use:click={() => volume.toggleGain(video, media)}>
+          <span class='icon ctrl boost p-0 mt-15 d-flex align-items-center justify-content-center text-white' class:boost-color={$volume.boosted} title='Increase Volume Limit [V]' data-name='toggleGain' use:click={() => volume.toggleGain(engine, media)}>
             <SlidersVertical size='1.4rem' fill='currentColor' />
           </span>
         {/if}
@@ -2112,7 +2351,7 @@
               label: rate === 1 ? 'Normal' : `${rate}x`,
               value: playbackRate === rate ? '✓' : undefined,
               valueCSS: 'text-primary font-size-18 font-weight-very-bold',
-              onSelect: () => (playbackRate = (video.defaultPlaybackRate = rate))
+              onSelect: () => setRate(rate)
             }))
           }] : []),
           ...(!externalPlayback ? [{
@@ -2162,7 +2401,7 @@
           ...(!externalPlayback ? [{
             icon: ScreenShare,
             label: 'Screenshot',
-            onSelect: () => screenshot(video, subs)
+            onSelect: () => screenshot(engine)
           }] : []),
           {
             icon: SquarePen,
@@ -2175,6 +2414,40 @@
             label: 'External Player',
             close: true,
             onSelect: () => setCurrent(current, true)
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: Timer,
+            label: 'Audio Offset',
+            value: audioDelay ? `${audioDelay > 0 ? '+' : ''}${audioDelay}s` : '0s',
+            children: [
+              {
+                type: 'input',
+                icon: Timer,
+                label: 'Delay (sec)',
+                inputmode: 'numeric',
+                pattern: '-?[0-9]*.?[0-9]*',
+                step: '0.05',
+                min: -10,
+                max: 10,
+                value: audioDelay,
+                onInput: (/** @type {number} */ value) => (audioDelay = Number(value) || 0)
+              },
+              {
+                label: 'Reset to 0s',
+                onSelect: () => { audioDelay = 0 }
+              }
+            ]
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: SlidersVertical,
+            label: 'Enhancement',
+            value: SHADER_PRESET_LABELS[$settings.playerShaderPreset || 'off'] || 'Off',
+            children: (SUPPORTS.isAndroid ? ['off', 'sharpen'] : ['off', 'sharpen', 'anime4k-fast', 'anime4k-hq']).map((preset) => ({
+              label: SHADER_PRESET_LABELS[preset],
+              value: ($settings.playerShaderPreset || 'off') === preset ? '✓' : undefined,
+              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+              onSelect: () => { $settings.playerShaderPreset = preset }
+            }))
           }] : []),
           ...(!externalPlayback ? [{
             icon: Contrast,
@@ -2202,15 +2475,20 @@
       <span class='icon text-white ctrl d-flex align-items-center keybinds' title='Keybinds [`]' use:click={() => (showKeybinds = true)}>
         <Keyboard size='2.5rem' strokeWidth={2.5} />
       </span>
+      {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
+        <span class='icon text-white ctrl d-flex align-items-center' title='Send to TV / TV Remote' use:click={() => tvRemoteOpen.set(true)}>
+          <Tv size='2.3rem' strokeWidth={2.3} />
+        </span>
+      {/if}
       {#if $playPage && media?.media}
         <span class='icon text-white ctrl d-flex align-items-center' title='Now Playing [O]' use:click={() => modal.toggle(modal.ANIME_DETAILS, media.media)}>
           <Eye size='2.5rem' strokeWidth={2.5} />
         </span>
       {/if}
-      {#if 'audioTracks' in HTMLVideoElement.prototype && video?.audioTracks?.length > 1 && !externalPlayback}
-        <NestedDropdown title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={Object.values(video.audioTracks).map((track, i, list) => ({
+      {#if audioTracks.length > 1 && !externalPlayback}
+        <NestedDropdown title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={audioTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
-          value: track.enabled ? '✓' : undefined,
+          value: track.selected ? '✓' : undefined,
           valueCSS: 'text-primary font-size-18 font-weight-very-bold',
           onSelect: () => selectAudio(track.id)
         }))}>
@@ -2219,8 +2497,8 @@
           </span>
         </NestedDropdown>
       {/if}
-      {#if 'videoTracks' in HTMLVideoElement.prototype && video?.videoTracks?.length > 1 && !externalPlayback}
-        <NestedDropdown title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={Object.values(video.videoTracks).map((track, i, list) => ({
+      {#if videoTracks.length > 1 && !externalPlayback}
+        <NestedDropdown title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={videoTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
           value: track.selected ? '✓' : undefined,
           valueCSS: 'text-primary font-size-18 font-weight-very-bold',
@@ -2231,7 +2509,7 @@
           </span>
         </NestedDropdown>
       {/if}
-      {#if subHeaders?.length && !externalPlayback}
+      {#if subTracks.length && !externalPlayback}
         <NestedDropdown title='Subtitles/CC' direction='top' panelWidth={25} panelHeightPadding={3} panelColor='var(--dark-color-glass)' containerEl={container} items={[
             {
               icon: Settings,
@@ -2250,6 +2528,58 @@
                   onInput: (/** @type {number} */ value) => (subDelay = value)
                 },
                 {
+                  icon: SlidersVertical,
+                  label: 'Size',
+                  value: `${Math.round((Number($settings.subtitleScale) || 1) * 100)}%`,
+                  children: [
+                    { label: 'Small (80%)', scale: 0.8 },
+                    { label: 'Normal (100%)', scale: 1 },
+                    { label: 'Large (115%)', scale: 1.15 },
+                    { label: 'TV Large (130%)', scale: 1.3 },
+                    { label: 'Extra Large (150%)', scale: 1.5 }
+                  ].map((opt) => ({
+                    label: opt.label,
+                    value: Math.abs((Number($settings.subtitleScale) || 1) - opt.scale) < 0.02 ? '✓' : undefined,
+                    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.subtitleScale = opt.scale }
+                  }))
+                },
+                {
+                  icon: Proportions,
+                  label: 'Position',
+                  value: `${Number.isFinite(Number($settings.subtitlePos)) ? Number($settings.subtitlePos) : 100}%`,
+                  children: [
+                    { label: 'Bottom (100%)', pos: 100 },
+                    { label: 'Raised (92%)', pos: 92 },
+                    { label: 'High (84%)', pos: 84 }
+                  ].map((opt) => ({
+                    label: opt.label,
+                    value: (Number.isFinite(Number($settings.subtitlePos)) ? Number($settings.subtitlePos) : 100) === opt.pos ? '✓' : undefined,
+                    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.subtitlePos = opt.pos }
+                  }))
+                },
+                ...(subTracks.length > 1 ? [{
+                  icon: Captions,
+                  label: 'Dual Subtitles',
+                  value: activeSecondarySubId === 'no' ? 'Off' : 'On',
+                  children: [
+                    {
+                      label: 'Off',
+                      icon: CaptionsOff,
+                      value: activeSecondarySubId === 'no' ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => selectSecondarySubtitle('no')
+                    },
+                    ...subTracks.map((track, i, list) => ({
+                      label: trackLabelAt(list, i, 'language', 'name'),
+                      value: track.id === activeSecondarySubId ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => selectSecondarySubtitle(track.id)
+                    }))
+                  ]
+                }] : []),
+                {
                   icon: FilePlus2,
                   label: 'Add Subtitles',
                   close: true,
@@ -2260,29 +2590,17 @@
             {
               label: 'Off',
               icon: CaptionsOff,
-              value: subHeaders && subs?.current === -1 ? '✓' : undefined,
+              value: activeSubId === 'no' ? '✓' : undefined,
               valueCSS: 'text-primary font-size-18 font-weight-very-bold',
-              onSelect: () => {
-                subs.selectCaptions(-1)
-                updateSubs()
-                setLastSubtitle('OFF')
-              }
+              onSelect: () => selectSubtitle('no')
             },
             { type: 'separator' },
-            ...subHeaders.filter(Boolean).map((track, i, list) => {
-              // the remembered choice keeps its old key format, so restoring it (checkSubtitle) matches as before
-              const trackName = (track.language?.toUpperCase() || (!Object.values(subs.headers).some(header => header.language === 'eng' || header.language === 'en') ? 'ENG' : track.type?.toUpperCase())) + (track.name ? ' (' + capitalize(track.name) + ')' : '')
-              return {
-                label: trackLabelAt(list, i, 'language', 'name'),
-                value: track.number === subs.current ? '✓' : undefined,
-                valueCSS: 'text-primary font-size-18 font-weight-very-bold',
-                onSelect: () => {
-                  subs.selectCaptions(track.number)
-                  updateSubs()
-                  setLastSubtitle(trackName)
-                }
-              }
-            })
+            ...subTracks.map((track, i, list) => ({
+              label: trackLabelAt(list, i, 'language', 'name'),
+              value: track.id === activeSubId ? '✓' : undefined,
+              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+              onSelect: () => selectSubtitle(track.id, track)
+            }))
           ]}>
           <span class='icon text-white ctrl d-flex align-items-center h-full' title='Subtitles [C]'>
             <Captions size='2.5rem' strokeWidth={2.5} />
@@ -2338,7 +2656,7 @@
           {/if}
         </button>
       {/if}
-      {#if 'pictureInPictureEnabled' in document}
+      {#if SUPPORTS.isAndroid ? !SUPPORTS.isTV : ('pictureInPictureEnabled' in document)}
         <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Popout Window [P]' data-name='togglePopout' use:click={togglePopout}>
           {#if $pictureInPicture}
             <PictureInPicture size='2.5rem' strokeWidth={2.5} />
@@ -2362,22 +2680,18 @@
 </div>
 
 <style>
-  :global(.deband-canvas) {
-    max-width: 100%;
-    max-height: 100%;
-    width: 100% !important;
-    height: 100% !important;
-    top: 50%;
-    left: 50%;
-    position: absolute;
-    transform: translate(-50%, -50%);
+  .mpv-viewport {
+    inset: 0;
     pointer-events: none;
+  }
+  .mpv-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
+    pointer-events: none;
   }
-  :global(.deband-canvas) ~ video {
-    opacity: 0;
-  }
-  .fitWidth video, .fitWidth :global(.deband-canvas) {
+  .fitWidth .mpv-canvas {
     object-fit: cover !important;
   }
   .custom-range {
@@ -2588,26 +2902,33 @@
   .miniplayer .bottom, .miniplayer .skip {
     display: none !important;
   }
-  .miniplayer video {
+  .miniplayer .mpv-viewport {
     position: relative !important;
+    width: 100%;
+    height: auto !important;
+    aspect-ratio: var(--mpv-aspect, 16 / 9);
+  }
+  .miniplayer .mpv-canvas {
+    position: absolute;
+    inset: 0;
   }
   .bg-tp {
     background: hsla(var(--black-color-hsl), 0.73);
     backdrop-filter: blur(10px);
   }
 
-  video {
-    transition: margin-top 0.2s ease;
-  }
   .player {
     user-select: none;
     font-family: Roboto, Arial, Helvetica, sans-serif;
     background: var(--black-color);
   }
+  :global(html.mpv-transparent-surface) .player-workspace:not(.miniplayer),
+  :global(html.mpv-transparent-surface) .player:not(.miniplayer) {
+    background: transparent !important;
+  }
 
-  .pip :global(canvas:not(.w-full)) {
-    width: 1px !important;
-    height: 1px !important;
+  .pip .mpv-viewport {
+    opacity: 0.1%;
   }
 
   .icon {
@@ -2625,9 +2946,6 @@
   .immersed .bottom, .immersed .skip {
     pointer-events: none;
     opacity: 0;
-  }
-  .pip video {
-    opacity: 0.1%;
   }
 
   .bufferingDisplay {

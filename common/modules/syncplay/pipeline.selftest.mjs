@@ -43,15 +43,8 @@ try {
   assert.equal(videoMimeType('episode.mp4'), 'video/mp4')
 
   const diskFile = new LocalDiskFile({ path: mkvPath, size: payload.length })
-  let iteratorHookCalled = false
-  diskFile.on('iterator', ({ iterator }, cb) => {
-    iteratorHookCalled = true
-    cb(iterator)
-  })
-  // Simulate Metadata attachment resolving the gate before HTTP bytes stream
-  diskFile.markMetadataReady()
 
-  // Symbol.asyncIterator (used by matroska-metadata)
+  // Symbol.asyncIterator
   const chunks = []
   for await (const c of diskFile[Symbol.asyncIterator]({ start: 10, end: 19 })) {
     chunks.push(Buffer.from(c))
@@ -70,7 +63,6 @@ try {
     assert.equal(resFull.headers.get('accept-ranges'), 'bytes')
     assert.equal(resFull.headers.get('access-control-allow-origin'), 'http://localhost:5000')
     assert.equal(Buffer.from(await resFull.arrayBuffer()).toString('utf8'), payload.toString('utf8'))
-    assert.equal(iteratorHookCalled, true, 'matroska-metadata iterator hook must fire on HTTP stream')
 
     // Standard byte range (206)
     const resRange = await fetch(url, { headers: { Range: 'bytes=10-19' } })

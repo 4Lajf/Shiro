@@ -260,28 +260,6 @@ const { settings } = await import('@/modules/settings.js')
   unsub()
 }
 
-// 3d. subtitles.js: dedupe keeps distinct simultaneous lines even with readOrder 0 or '' while dropping exact duplicates.
-{
-  const Subtitles = (await import('../common/modules/player/subtitles.js')).default
-  const createdEvents = []
-  const fakeRenderer = { createEvent: (ev) => createdEvents.push(ev), destroy () {} }
-  const subs = new Subtitles({ addEventListener () {}, removeEventListener () {} }, [], { name: 'test.mkv' }, () => {})
-  subs.renderer = fakeRenderer
-  subs.selected = { name: 'test.mkv' }
-  subs.handleTracks([{ number: 2, type: 'ass', header: '[Script Info]\n[V4+ Styles]\nFormat: Name\nStyle: Default\n[Events]\n' }])
-  subs.current = 2
-  subs.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, readOrder: '0', layer: 0, style: 'Default', name: '', marginL: 0, marginR: 0, marginV: 0, effect: '', text: 'Sign A' } })
-  subs.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, readOrder: '0', layer: 0, style: 'Default', name: '', marginL: 0, marginR: 0, marginV: 0, effect: '', text: 'Sign B' } })
-  subs.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, readOrder: '0', layer: 0, style: 'Default', name: '', marginL: 0, marginR: 0, marginV: 0, effect: '', text: 'Sign B' } })
-  subs.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, readOrder: '', layer: 0, style: 'Default', name: '', marginL: 0, marginR: 0, marginV: 0, effect: '', text: 'Empty RO 1' } })
-  subs.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, readOrder: '', layer: 0, style: 'Default', name: '', marginL: 0, marginR: 0, marginV: 0, effect: '', text: 'Empty RO 2' } })
-  await subs._renderQueue
-  const track2 = subs.embeddedTracks.get(2)
-  assert.equal(track2.events.length, 4, 'subtitles dedupe keeps distinct simultaneous cues with duplicate/empty readOrder and drops exact duplicates')
-  assert.equal(createdEvents.length, 4, 'renderer receives all 4 distinct subtitle events')
-  subs.destroy()
-}
-
 // 3e. webtorrent.js: applySelection dedupes against WebTorrent 3.x real Selections class and re-selects if cleared.
 {
   const { register } = await import('node:module')
@@ -399,28 +377,23 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   assert.doesNotMatch(smallCard, /will-change:\s*box-shadow/, 'SmallCard airing pulse uses compositor-only transform/opacity instead of box-shadow animation')
   assert.match(smallCard, /minuteClock\.subscribe/, 'SmallCard uses shared minuteClock instead of per-card setInterval')
 
-  const subtitles = read('common/modules/player/subtitles.js')
-  assert.doesNotMatch(subtitles, /libassMemoryLimit:\s*1024/, 'Subtitles caps libassMemoryLimit below 1 GiB')
-  assert.doesNotMatch(subtitles, /libassGlyphLimit:\s*80000/, 'Subtitles caps libassGlyphLimit below 80,000')
-  assert.match(subtitles, /hashSubtitleText\(text\)/, 'R1: Subtitles hashes cue text into fixed-size dedupe key so duplicate/empty readOrder never drops cues')
-
   const thumbs = read('common/modules/player/thumbnails.js')
-  assert.match(thumbs, /removeAttribute\('src'\)/, 'Thumbnails tears down secondary video decoder immediately')
-  assert.match(thumbs, /'image\/jpeg',\s*0\.7/, 'Thumbnails uses compressed 0.7 JPEG quality for 200px previews')
-  assert.match(thumbs, /#genToken/, 'A9: Thumbnails guards async restart wait with generation token')
-  assert.match(thumbs, /token !== this\.#genToken/, 'R1: Thumbnails guards async capture() toBlob with generation token')
+  assert.match(thumbs, /MAX_CACHED_BLOBS/, 'Thumbnails caps cached preview blobs with LRU eviction')
+  assert.match(thumbs, /URL\.revokeObjectURL/, 'Thumbnails revokes evicted/cleared object URLs')
+  assert.match(thumbs, /#genToken/, 'A9: Thumbnails guards async generation with generation token')
+  assert.match(thumbs, /token !== this\.#genToken/, 'R1: Thumbnails guards async fetch with generation token')
 
   const player = read('common/routes/player/PlayerPage.svelte')
   assert.match(player, /clearInterval\(progressSaveInterval\)/, 'PlayerPage clears 10s progress interval onDestroy')
-  assert.match(player, /Boolean\(src\) && !externalPlayback/, 'PlayerPage only allocates WebGL VideoDeband while a video is loaded')
-  assert.doesNotMatch(player, /bind:currentTime\b/, 'B1: PlayerPage does not bind:currentTime at 60-144Hz')
-  assert.match(player, /on:timeupdate=\{syncVideoTime\}/, 'B1: PlayerPage syncs currentTime on timeupdate')
-  assert.match(player, /on:pause=\{syncVideoTime\}/, 'R1: PlayerPage syncs currentTime on pause before updatew2g')
-  assert.match(player, /on:play=\{syncVideoTime\}/, 'R1: PlayerPage syncs currentTime on play before updatew2g')
-  assert.match(player, /on:playing=\{syncMediaSessionPosition\}/, 'R2: PlayerPage re-syncs mediaSession position on playing after stalls')
+  assert.match(player, /engine\.setDeband\(\$settings\.playerDeband && Boolean\(src\) && !externalPlayback\)/, 'PlayerPage only enables libmpv deband while a video is loaded')
+  assert.doesNotMatch(player, /<video\b/, 'PlayerPage uses libmpv canvas/surface viewport instead of HTML5 <video>')
+  assert.match(player, /\['timeupdate', onTimeUpdate\]/, 'B1: PlayerPage syncs currentTime on engine timeupdate')
+  assert.match(player, /\['pause', onPause\]/, 'R1: PlayerPage syncs currentTime on engine pause before updatew2g')
+  assert.match(player, /\['play', onPlay\]/, 'R1: PlayerPage syncs currentTime on engine play before updatew2g')
+  assert.match(player, /\['playing', onPlaying\]/, 'R2: PlayerPage re-syncs mediaSession position on playing after stalls')
   assert.match(player, /navigator\.mediaSession\.playbackState = paused \? 'paused' : 'playing'/, 'R1: PlayerPage uses playbackState instead of playbackRate 0')
   assert.match(player, /progress=\{seekbarProgress\}/, 'B1: PlayerPage freezes seekbar progress while controls are hidden')
-  assert.match(player, /const liveTime = Number\(video\?\.currentTime \?\? currentTime\) \|\| 0/, 'A6: PlayerPage reads live video.currentTime in syncplay and seek')
+  assert.match(player, /const liveTime = Number\(engine\.currentTime \?\? currentTime\) \|\| 0/, 'A6: PlayerPage reads live engine.currentTime in syncplay and seek')
 
   const worker = read('common/modules/extensions/worker.js')
   assert.match(worker, /URL\.revokeObjectURL\(blobUrl\)/, 'Extension worker revokes blob URL after dynamic import')

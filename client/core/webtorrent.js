@@ -2,7 +2,7 @@ import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
-import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
+import { sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
 import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, bringInAnswer, droppedAfterRequest } from '@/modules/torrentSelection.js'
@@ -16,9 +16,6 @@ import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
 import { basename, dirname, resolve as resolvePath } from 'node:path'
 import { realpath } from 'node:fs/promises'
-import { createServer as createHTTPServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
-import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
@@ -37,8 +34,6 @@ const DHT_CACHE_KEY = 'dht-nodes.json'
 const DHT_CACHE_LIMIT = 500
 /** How often the DHT routing table is written to disk. */
 const DHT_SAVE_INTERVAL = 300_000
-/** The largest font handed to the subtitle renderer on Android (the font reader's limit before fonts went by address). */
-const MAX_ANDROID_FONT_BYTES = 15_000_000
 
 /**
  * A stage message crosses a renderer-owned MessagePort, so normalize its episode requests
@@ -255,9 +250,6 @@ export default class TorrentClient extends WebTorrent {
   networking = 'online'
   intervals = new Set()
   timeouts = new Set()
-  attachments = new Map()
-  attachmentServer = null
-  attachmentServerReady = null
   localFileServer = new LocalFileServer()
   /** @type {LocalDiskFile | null} */
   currentLocalFile = null
@@ -354,8 +346,6 @@ export default class TorrentClient extends WebTorrent {
     this.serverMode = serverMode
     this.storageQuota = storageQuota
     this.currentFile = null
-
-    this.createAttachmentServer()
 
     const countWires = (wires) => {
       if (!wires?.length) return { numSeeders: 0, numLeechers: 0 }
@@ -621,109 +611,6 @@ export default class TorrentClient extends WebTorrent {
     }, 30_000)
     this.timeouts.add(timeout)
     timeout.unref?.()
-  }
-
-  /**
-   * Searches the current torrent for embedded font files and sends them to the renderer for use.
-   * @param {object} targetFile - File currently being processed.
-   * @param {Metadata} owner - Metadata lifecycle that owns the extracted fonts.
-   */
-  async findFontFiles(targetFile, owner) {
-    const currentTorrent = this.torrents.find(torrent => torrent.current)
-    if (!currentTorrent?.files) return
-    const fontFiles = currentTorrent.files.filter(file => fontRx.test(file.name))
-    const map = {}
-
-    // deduplicate fonts
-    // some releases have duplicate fonts for diff languages
-    // if they have different chars, we can't find that out anyways
-    // so some chars might fail, on REALLY bad releases
-    for (const file of fontFiles) map[file.name] = file
-    debug(`Found ${Object.keys(map).length} font files`)
-
-    for (const file of Object.values(map)) {
-      const data = await file.arrayBuffer()
-      if (targetFile !== this.currentFile) return
-      try {
-        const url = await this.createAttachmentURL(new Uint8Array(data), owner)
-        if (targetFile !== this.currentFile) return
-        this.dispatch('file', { url })
-      } catch (error) {
-        if (!this.destroyed) debug('Failed to expose font file:', error)
-      }
-    }
-  }
-
-  /** Starts a loopback server for transferring attachments to the renderer */
-  createAttachmentServer() {
-    this.attachmentServer = createHTTPServer((req, res) => {
-      const pathname = new URL(req.url, 'http://127.0.0.1').pathname
-      const id = pathname.startsWith('/attachment/') ? pathname.slice('/attachment/'.length) : ''
-      const attachment = this.attachments.get(id)
-
-      // As the video server (streamServer.js): only requests addressed to 127.0.0.1 and this port, and only the app's own page
-      // may read the answer (the original answered every page: '*').
-      if (req.headers.host !== `${STREAM_HOST}:${this.attachmentServer.address().port}`) {
-        res.writeHead(404)
-        res.end()
-        return
-      }
-      if (streamOriginAllowed(req.headers.origin)) res.setHeader('Access-Control-Allow-Origin', req.headers.origin)
-      res.setHeader('Vary', 'Origin')
-      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
-      res.setHeader('Access-Control-Allow-Private-Network', 'true')
-      res.setHeader('Cache-Control', 'no-store')
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204)
-        res.end()
-        return
-      }
-      if (req.method !== 'GET' || !attachment) {
-        res.writeHead(404)
-        res.end()
-        return
-      }
-
-      res.setHeader('Content-Type', 'application/octet-stream')
-      res.setHeader('Content-Length', attachment.data.byteLength)
-      res.once('finish', () => this.attachments.delete(id))
-      res.end(attachment.data)
-    })
-    this.attachmentServerReady = new Promise((resolve, reject) => {
-      this.attachmentServer.once('error', reject)
-      this.attachmentServer.listen(0, STREAM_HOST, () => {
-        this.attachmentServer.removeListener('error', reject)
-        this.attachmentServer.on('error', this.dispatchError.bind(this))
-        resolve()
-      })
-    })
-  }
-
-  /**
-   * Makes an attachment available to the renderer through a short-lived loopback URL.
-   * @param {Uint8Array} data - Attachment bytes.
-   * @param {Metadata} owner - Metadata lifecycle that owns the attachment.
-   * @returns {Promise<string>} URL that can be fetched once by the renderer.
-   */
-  async createAttachmentURL(data, owner) {
-    await this.attachmentServerReady
-    if (owner.destroyed) throw new Error('Attachment owner was destroyed')
-    // The limit the font reader had before (a phone's memory): a font over 15 MB is not handed over on Android, whether it is
-    // inside the video or beside it. The waiting ones are let go when their video closes (clearAttachments).
-    if (SUPPORTS.isAndroid && data.byteLength > MAX_ANDROID_FONT_BYTES) throw new Error('Font file too large for Android')
-    const id = randomUUID()
-    this.attachments.set(id, { data, owner })
-    return `http://${STREAM_HOST}:${this.attachmentServer.address().port}/attachment/${id}`
-  }
-
-  /**
-   * Removes every unrequested attachment owned by a metadata parser.
-   * @param {Metadata} [owner] - Owner to clear, or all owners when omitted.
-   */
-  clearAttachments(owner) {
-    for (const [id, attachment] of this.attachments) {
-      if (!owner || attachment.owner === owner) this.attachments.delete(id)
-    }
   }
 
   /**
@@ -1774,24 +1661,14 @@ export default class TorrentClient extends WebTorrent {
               this.currentFile.removeAllListeners('stream')
               this.currentFile.removeAllListeners('iterator')
             }
-            this.metadata?.destroy?.()
-            this.metadata = null
             this.currentFile = this.currentLocalFile
             if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
-              if (/\.(mkv|webm)$/i.test(this.currentLocalFile.name)) {
-                this.metadata = new Metadata(this, this.currentLocalFile)
-              } else {
-                // Non-MKV local files have no embedded tracks; flip tracksReady so sidecar subtitles auto-select.
-                this.dispatch('tracks', [])
-              }
-              this.currentLocalFile.markMetadataReady()
               const target = this.currentLocalFile
               findSiblingSubtitles(target.path).then((subs) => {
                 if (this.destroyed || this.currentFile !== target) return
                 for (const sub of subs) this.dispatch('subtitleFile', sub)
               }).catch(() => {})
             } else {
-              this.currentLocalFile.markMetadataReady()
               this.dispatch('externalReady')
             }
             break
@@ -1812,8 +1689,6 @@ export default class TorrentClient extends WebTorrent {
             this.currentFile.removeAllListeners('stream')
             this.currentFile.removeAllListeners('iterator')
           }
-          this.metadata?.destroy?.()
-          this.metadata = null
           this.currentFile = found
 
           const currentTorrent = this.torrents.find(_torrent => _torrent.current)
@@ -1831,9 +1706,7 @@ export default class TorrentClient extends WebTorrent {
           this.applySelectionAll()
           this.saveTorrent(torrent)
           if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
-            this.metadata = new Metadata(this, found)
             this.findSubtitleFiles(found)
-            this.findFontFiles(found, this.metadata)
           } else this.dispatch('externalReady')
         }
         break
@@ -1980,8 +1853,6 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'unload': {
         if (!data.data && this.currentLocalFile) {
-          this.metadata?.destroy?.()
-          this.metadata = null
           this.currentLocalFile = null
           this.currentLocalUrl = ''
           this.currentFile = null
@@ -2466,10 +2337,7 @@ export default class TorrentClient extends WebTorrent {
       this.playerProcess = null
     }
     this.tracker?.destroy(() => null)
-    this.metadata?.destroy?.()
-    this.clearAttachments()
     this.localFileServer?.close?.()
-    this.attachmentServer?.close?.()
     this.server?.close?.()
     const cleanupErrorHandlers = () => {
       if (errHandler) {
@@ -2499,8 +2367,6 @@ export default class TorrentClient extends WebTorrent {
     if (this.destroyed || !fileInfo?.path) return
     const openSeq = (this._localOpenSeq = (this._localOpenSeq || 0) + 1)
     try {
-      this.metadata?.destroy?.()
-      this.metadata = null
       if (this.currentFile) {
         this.currentFile.removeAllListeners('stream')
         this.currentFile.removeAllListeners('iterator')

@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import * as electron from 'electron'
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = electron
 import { makePortGate } from './portGate.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 
@@ -254,6 +255,10 @@ contextBridge.exposeInMainWorld('torrent', {
   }
 })
 
+const _isDev = process.env.NODE_ENV?.trim() === 'development'
+const _rawEmulate = _isDev ? String(process.env.SHIRU_EMULATE || '').trim().toLowerCase() : ''
+const _emulate = (_rawEmulate === 'mobile' || _rawEmulate === 'tv') ? _rawEmulate : ''
+
 contextBridge.exposeInMainWorld('common', {
   getAppVersion: () => ipcRenderer.invoke('common:getAppVersion'),
   getPlatformInfo: () => ({
@@ -261,7 +266,8 @@ contextBridge.exposeInMainWorld('common', {
     arch: process.arch,
     flatpak: process.env.FLATPAK_ID,
     session: process.env.XDG_SESSION_TYPE || '',
-    development: process.env.NODE_ENV?.trim() === 'development',
+    development: _isDev,
+    emulate: _emulate,
     manualInstall: process.platform === 'darwin' || !!process.env.FLATPAK_ID || !!process.env.PORTABLE_EXECUTABLE_FILE
   }),
   getDeviceInfo: () => ipcRenderer.invoke('common:getDeviceInfo'),
@@ -318,6 +324,29 @@ contextBridge.exposeInMainWorld('common', {
   onProviderToken: (callback) => ipcRenderer.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),
   onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
 })
+
+if (_emulate) {
+  const _emulatedBackListeners = new Set()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented) return
+      if (e.key === 'BrowserBack' || (e.altKey && e.key === 'ArrowLeft')) {
+        e.preventDefault()
+        for (const cb of _emulatedBackListeners) {
+          try { cb() } catch {}
+        }
+      }
+    })
+  }
+  contextBridge.exposeInMainWorld('android', {
+    onBackButton: (callback) => {
+      if (typeof callback === 'function') _emulatedBackListeners.add(callback)
+    },
+    toast: async (message) => { console.info(`[Shiru ${_emulate} toast]`, message) },
+    minimize: () => ipcRenderer.send('minimize'),
+    exit: () => ipcRenderer.send('electron:Exit')
+  })
+}
 
 // The viewer's answers about extensions, kept by the main process (main/extensionApprovals.js): the page's window can ask,
 // an extension's worker cannot.
@@ -438,6 +467,9 @@ contextBridge.exposeInMainWorld('remoteHost', {
   createPairingCode: () => ipcRenderer.invoke('remoteHost:createPairingCode'),
   syncLibrary: (snapshot) => ipcRenderer.invoke('remoteHost:syncLibrary', snapshot),
   syncProgress: (entries) => ipcRenderer.invoke('remoteHost:syncProgress', entries),
+  syncProfile: (profile) => ipcRenderer.invoke('remoteHost:syncProfile', profile),
+  sendCast: (msg) => ipcRenderer.invoke('remoteHost:sendCast', msg),
+  runStorageCleanup: (opts) => ipcRenderer.invoke('remoteHost:runStorageCleanup', opts),
   discoverLan: () => ipcRenderer.invoke('remoteHost:discoverLan'),
   sendDownloadResult: (msg) => ipcRenderer.send('remoteHost:downloadResult', msg),
   onStatus: (callback) => {
@@ -454,5 +486,115 @@ contextBridge.exposeInMainWorld('remoteHost', {
     const handler = (_event, entries) => callback(entries)
     ipcRenderer.on('remoteHost:progressUpdate', handler)
     return () => ipcRenderer.removeListener('remoteHost:progressUpdate', handler)
+  },
+  onProfileUpdate: (callback) => {
+    const handler = (_event, profile) => callback(profile)
+    ipcRenderer.on('remoteHost:profileUpdate', handler)
+    return () => ipcRenderer.removeListener('remoteHost:profileUpdate', handler)
+  },
+  onEpisodeDeleted: (callback) => {
+    const handler = (_event, info) => callback(info)
+    ipcRenderer.on('remoteHost:episodeDeleted', handler)
+    return () => ipcRenderer.removeListener('remoteHost:episodeDeleted', handler)
+  }
+})
+
+// Zero-copy libmpv sharedTexture -> DOM <canvas> bridge (runs in preload's isolated world so VideoFrame never crosses contextBridge).
+let _mpvCanvasId = ''
+let _mpvCanvas = null
+let _mpvCtx = null
+const _mpvFrameListeners = new Set()
+
+function getMpvCanvasContext (width, height) {
+  if (!_mpvCanvasId) return null
+  if (!_mpvCanvas || !_mpvCanvas.isConnected || _mpvCanvas.id !== _mpvCanvasId) {
+    _mpvCanvas = document.getElementById(_mpvCanvasId)
+    _mpvCtx = _mpvCanvas ? _mpvCanvas.getContext('2d', { alpha: false, desynchronized: true }) : null
+  }
+  if (!_mpvCanvas || !_mpvCtx) return null
+  if (width > 0 && height > 0 && (_mpvCanvas.width !== width || _mpvCanvas.height !== height)) {
+    _mpvCanvas.width = width
+    _mpvCanvas.height = height
+  }
+  return _mpvCtx
+}
+
+function notifyMpvFrame (meta) {
+  for (const fn of _mpvFrameListeners) {
+    try { fn(meta) } catch {}
+  }
+}
+
+if (typeof sharedTexture?.setSharedTextureReceiver === 'function') {
+  sharedTexture.setSharedTextureReceiver(async (receivedData, meta = {}) => {
+    const imported = receivedData?.importedSharedTexture
+    if (!imported) return
+    let videoFrame = null
+    try {
+      videoFrame = imported.getVideoFrame()
+      const w = Number(meta?.width) || videoFrame.displayWidth || videoFrame.codedWidth || 0
+      const h = Number(meta?.height) || videoFrame.displayHeight || videoFrame.codedHeight || 0
+      const ctx = getMpvCanvasContext(w, h)
+      if (ctx && w > 0 && h > 0) {
+        ctx.drawImage(videoFrame, 0, 0, w, h)
+        notifyMpvFrame({ width: w, height: h, frameSeq: meta?.frameSeq || 0 })
+      }
+    } catch {
+      // Canvas may be temporarily detached during route transitions; always close & release below.
+    } finally {
+      try { videoFrame?.close?.() } catch {}
+      try { imported.release() } catch {}
+    }
+  })
+}
+
+ipcRenderer.on('mpv:swFrame', (_event, payload) => {
+  if (!payload?.buffer || !payload.width || !payload.height) return
+  const ctx = getMpvCanvasContext(payload.width, payload.height)
+  if (!ctx) return
+  try {
+    const raw = payload.buffer instanceof Uint8Array
+      ? payload.buffer
+      : new Uint8Array(payload.buffer)
+    const clamped = new Uint8ClampedArray(raw.buffer, raw.byteOffset, payload.width * payload.height * 4)
+    ctx.putImageData(new ImageData(clamped, payload.width, payload.height), 0, 0)
+    notifyMpvFrame({ width: payload.width, height: payload.height, frameSeq: payload.frameSeq || 0 })
+  } catch {}
+})
+
+contextBridge.exposeInMainWorld('mpv', {
+  supported: true,
+  attachCanvas: (canvasId = 'shiru-mpv-canvas') => {
+    _mpvCanvasId = String(canvasId || 'shiru-mpv-canvas')
+    _mpvCanvas = null
+    _mpvCtx = null
+    ipcRenderer.send('mpv:receiverReady', true)
+  },
+  detachCanvas: () => {
+    _mpvCanvasId = ''
+    _mpvCanvas = null
+    _mpvCtx = null
+    ipcRenderer.send('mpv:receiverReady', false)
+  },
+  init: (opts) => ipcRenderer.invoke('mpv:init', opts),
+  resize: (width, height) => ipcRenderer.send('mpv:resize', width, height),
+  load: (opts) => ipcRenderer.invoke('mpv:load', opts),
+  stop: () => ipcRenderer.invoke('mpv:stop'),
+  command: (...args) => ipcRenderer.invoke('mpv:command', args),
+  setProperty: (name, value) => ipcRenderer.invoke('mpv:setProperty', name, value),
+  getProperty: (name, format) => ipcRenderer.invoke('mpv:getProperty', name, format),
+  addSubtitleContent: (opts) => ipcRenderer.invoke('mpv:addSubtitleContent', opts),
+  getStats: () => ipcRenderer.invoke('mpv:getStats'),
+  screenshot: (opts) => ipcRenderer.invoke('mpv:screenshot', opts),
+  getThumbnail: (opts) => ipcRenderer.invoke('mpv:getThumbnail', opts),
+  onEvent: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('mpv:event', handler)
+    return () => ipcRenderer.removeListener('mpv:event', handler)
+  },
+  onFrameRendered: (callback) => {
+    if (typeof callback !== 'function') return () => {}
+    _mpvFrameListeners.add(callback)
+    return () => _mpvFrameListeners.delete(callback)
   }
 })

@@ -15,6 +15,8 @@ import { page } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
 import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { cache, caches } from '@/modules/cache.js'
+import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache } from './offlineCache.js'
 import {
   normalizeServerUrl,
   normalizeRemoteServerConfig,
@@ -55,6 +57,10 @@ export const remoteLibraryEpisodes = writable([])
 export const remoteActiveDownloads = writable([])
 /** Map<anilistId, RemoteEpisode[]> for fast lookup in Library and Details. */
 export const remoteEpisodesByMedia = derived(remoteLibraryEpisodes, ($eps) => indexRemoteEpisodesByMedia($eps))
+/** Devices currently connected via `/remote/v1/events` SSE (used for Cast / Phone-as-Remote). */
+export const remoteConnectedDevices = writable([])
+/** Whether the live SSE push channel is connected. */
+export const remoteEventsConnected = writable(false)
 
 let pollTimer = null
 let initialized = false
@@ -62,6 +68,284 @@ let inFlightLibrary = null
 let progressPushTimer = null
 let pendingProgress = new Map()
 let lastProgressSyncAt = 0
+let sseAbort = null
+let sseReconnectTimer = null
+let sseActiveKey = ''
+let sseBackoffMs = 1500
+const castListeners = new Set()
+
+const SYNCED_SETTING_KEYS = [
+  'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+  'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
+  'playerAutocompleteThreshold', 'playerDeband', 'subtitleScale', 'subtitlePos',
+  'playerShaderPreset', 'playerMatchFrameRate', 'playerChapterSkip',
+  'trustedGroups', 'titleLanguage', 'theme'
+]
+
+function getClientDeviceIdentity () {
+  let id = ''
+  try {
+    id = localStorage.getItem('shiru-remote-device-id') || ''
+    if (!id) {
+      id = `dev-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`
+      localStorage.setItem('shiru-remote-device-id', id)
+    }
+  } catch {
+    id = 'dev-shiru'
+  }
+  const kind = SUPPORTS.isTV ? 'tv' : (SUPPORTS.isAndroid ? 'mobile' : 'desktop')
+  const defaultName = kind === 'tv' ? 'Shiru TV' : (kind === 'mobile' ? 'Shiru Phone' : 'Shiru PC')
+  const name = String(settings.value?.remoteServer?.deviceName || defaultName).trim().slice(0, 80)
+  return { deviceId: id, deviceName: name, deviceKind: kind }
+}
+
+export function onRemoteCastCommand (fn) {
+  if (typeof fn !== 'function') return () => {}
+  castListeners.add(fn)
+  return () => castListeners.delete(fn)
+}
+
+export function buildLocalSyncedProfile () {
+  const s = settings.value || {}
+  const picked = {}
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (s[key] !== undefined) picked[key] = s[key]
+  }
+  const localList = cache.getEntry(caches.GENERAL, 'localList') || null
+  return {
+    updatedAt: Date.now(),
+    settings: picked,
+    localList
+  }
+}
+
+export function applyRemoteSyncedProfile (profile) {
+  if (!profile || typeof profile !== 'object') return false
+  if (settings.value?.remoteServer?.syncProfile === false) return false
+  const remoteUpdatedAt = Number(profile.updatedAt) || 0
+  const lastApplied = Number(cache.getEntry(caches.GENERAL, 'remoteProfileSyncedAt')) || 0
+  if (remoteUpdatedAt <= 0 || remoteUpdatedAt <= lastApplied) return false
+  const nextSettings = { ...(settings.value || {}) }
+  let changed = false
+  if (profile.settings && typeof profile.settings === 'object') {
+    for (const key of SYNCED_SETTING_KEYS) {
+      if (profile.settings[key] !== undefined && JSON.stringify(nextSettings[key]) !== JSON.stringify(profile.settings[key])) {
+        nextSettings[key] = profile.settings[key]
+        changed = true
+      }
+    }
+  }
+  if (changed) settings.value = nextSettings
+  if (profile.localList && typeof profile.localList === 'object') {
+    try { cache.setEntry(caches.GENERAL, 'localList', profile.localList) } catch {}
+  }
+  try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', remoteUpdatedAt) } catch {}
+  return changed
+}
+
+/**
+ * Sync non-secret preferences & signed-out local watchlist with `/remote/v1/profile`.
+ * @param {{ push?: boolean }} [opts]
+ */
+export async function syncRemoteProfile ({ push = false } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return { ok: false }
+  try {
+    if (push) {
+      const profile = buildLocalSyncedProfile()
+      const data = await fetchJson(`${cfg.url}/remote/v1/profile`, {
+        method: 'POST',
+        token: cfg.token,
+        body: { profile },
+        timeoutMs: 7_000
+      })
+      try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', profile.updatedAt) } catch {}
+      return { ok: true, applied: !!data?.applied, profile: data?.profile }
+    }
+    const data = await fetchJson(`${cfg.url}/remote/v1/profile`, { token: cfg.token, timeoutMs: 7_000 })
+    if (data?.profile?.updatedAt) {
+      applyRemoteSyncedProfile(data.profile)
+    }
+    return { ok: true, profile: data?.profile }
+  } catch (err) {
+    debug('syncRemoteProfile failed:', err?.message || err)
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+/**
+ * Delete a saved episode from the connected remote server (`DELETE /remote/v1/library/:id`).
+ * Requires `allowRemoteDelete` enabled on the host.
+ */
+export async function deleteRemoteEpisode (episodeId) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !episodeId) return { ok: false, error: 'Not connected' }
+  try {
+    await fetchJson(`${cfg.url}/remote/v1/library/${encodeURIComponent(episodeId)}`, {
+      method: 'DELETE',
+      token: cfg.token,
+      timeoutMs: 10_000
+    })
+    remoteLibraryEpisodes.update((list) => (list || []).filter((e) => e.id !== episodeId))
+    toast.success('Deleted from remote server')
+    return { ok: true }
+  } catch (err) {
+    const msg = String(err?.message || err)
+    toast.error('Could not delete remote episode', { description: msg })
+    return { ok: false, error: msg }
+  }
+}
+
+export async function refreshRemoteDevices () {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (remoteServerConfigured(cfg)) {
+    try {
+      const data = await fetchJson(`${cfg.url}/remote/v1/devices`, { token: cfg.token, timeoutMs: 6_000 })
+      const list = Array.isArray(data?.devices) ? data.devices : []
+      remoteConnectedDevices.set(list)
+      return list
+    } catch {}
+  }
+  return remoteConnectedDevices.value || []
+}
+
+/**
+ * Send a Cast / Remote Control command to a connected device (via paired server or local PC host).
+ */
+export async function sendCastCommand ({ command, payload = {}, targetDeviceId = '', targetKind = 'tv', fromDeviceName = '' } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const ident = getClientDeviceIdentity()
+  const body = {
+    command,
+    payload,
+    fromDeviceName: fromDeviceName || ident.deviceName,
+    ...(targetDeviceId ? { targetDeviceId } : { targetKind })
+  }
+  if (remoteServerConfigured(cfg)) {
+    try {
+      return await fetchJson(`${cfg.url}/remote/v1/cast`, {
+        method: 'POST',
+        token: cfg.token,
+        body,
+        timeoutMs: 6_000
+      })
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
+  }
+  if (REMOTE_HOST.supported && typeof REMOTE_HOST.sendCast === 'function') {
+    return REMOTE_HOST.sendCast(body)
+  }
+  return { ok: false, error: 'No remote server or TV host active' }
+}
+
+function handleSseEvent (eventName, rawData) {
+  let data = null
+  try { data = rawData ? JSON.parse(rawData) : null } catch { return }
+  if (eventName === 'connected' || eventName === 'devices') {
+    if (Array.isArray(data?.devices)) remoteConnectedDevices.set(data.devices)
+    return
+  }
+  if (eventName === 'library') {
+    if (Array.isArray(data?.activeDownloads)) remoteActiveDownloads.set(data.activeDownloads)
+    if (data?.deletedId) {
+      remoteLibraryEpisodes.update((list) => (list || []).filter((e) => e.id !== data.deletedId))
+    }
+    refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    return
+  }
+  if (eventName === 'progress') {
+    if (Array.isArray(data?.entries) && data.entries.length) {
+      mergeRemoteAnimeProgress(data.entries)
+    }
+    return
+  }
+  if (eventName === 'profile') {
+    if (data?.profile) applyRemoteSyncedProfile(data.profile)
+    return
+  }
+  if (eventName === 'cast' && data?.command) {
+    for (const fn of castListeners) {
+      try { fn(data) } catch {}
+    }
+  }
+}
+
+function disconnectRemoteEvents () {
+  sseActiveKey = ''
+  if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null }
+  if (sseAbort) { try { sseAbort.abort() } catch {}; sseAbort = null }
+  remoteEventsConnected.set(false)
+  remoteConnectedDevices.set([])
+}
+
+function connectRemoteEvents (cfg) {
+  const key = `${cfg.url}|${cfg.token}`
+  if (sseActiveKey === key && sseAbort) return
+  disconnectRemoteEvents()
+  sseActiveKey = key
+  sseBackoffMs = 1500
+
+  const startLoop = async () => {
+    if (sseActiveKey !== key) return
+    const controller = new AbortController()
+    sseAbort = controller
+    const ident = getClientDeviceIdentity()
+    const qs = new URLSearchParams({
+      deviceId: ident.deviceId,
+      deviceName: ident.deviceName,
+      deviceKind: ident.deviceKind
+    })
+    try {
+      const res = await fetch(`${cfg.url}/remote/v1/events?${qs.toString()}`, {
+        headers: {
+          authorization: `Bearer ${cfg.token}`,
+          accept: 'text/event-stream'
+        },
+        signal: controller.signal
+      })
+      if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
+      remoteEventsConnected.set(true)
+      sseBackoffMs = 1500
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (sseActiveKey === key) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let idx
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const frame = buf.slice(0, idx)
+          buf = buf.slice(idx + 2)
+          let eventName = 'message'
+          const dataLines = []
+          for (const line of frame.split(/\r?\n/)) {
+            if (!line || line.startsWith(':')) continue
+            if (line.startsWith('event:')) eventName = line.slice(6).trim()
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+          }
+          if (dataLines.length) handleSseEvent(eventName, dataLines.join('\n'))
+        }
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') debug('SSE stream disconnected:', err?.message || err)
+    } finally {
+      if (sseAbort === controller) sseAbort = null
+      remoteEventsConnected.set(false)
+      if (sseActiveKey === key) {
+        const wait = sseBackoffMs
+        sseBackoffMs = Math.min(30_000, Math.round(sseBackoffMs * 1.8))
+        sseReconnectTimer = setTimeout(() => {
+          sseReconnectTimer = null
+          startLoop()
+        }, wait)
+        sseReconnectTimer.unref?.()
+      }
+    }
+  }
+  startLoop()
+}
 
 /**
  * Pull newer episode resume timestamps from the connected remote server (`GET /remote/v1/progress`)
@@ -406,6 +690,32 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
  * @param {{ media?: any, episode?: number | null, navigate?: boolean }} [opts]
  */
 export async function playRemoteEpisode (remoteEp, { media = null, episode = null, navigate = true } = {}) {
+  const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : Number(remoteEp?.episode)
+  // Prefer locally cached offline copy on mobile when available (zero network/cellular usage).
+  const offlineHit = getOfflineEpisodeById(remoteEp?.id) || (media?.id && Number.isFinite(ep) ? getOfflineEpisode(media.id, ep) : null)
+  if (offlineHit?.localPath) {
+    const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
+    nowPlaying.set({
+      remoteFile: false,
+      localFile: true,
+      ...(media ? { media } : {}),
+      ...(Number.isFinite(ep) ? { episode: ep } : {})
+    })
+    files.set([{
+      name: offlineHit.name || remoteEp?.name || `Episode ${ep}.mkv`,
+      path: offlineHit.localPath,
+      url: `file://${offlineHit.localPath}`,
+      size: Number(offlineHit.size) || 0,
+      length: Number(offlineHit.size) || 0,
+      localFile: true,
+      offlineCached: true,
+      remoteSubtitles: (offlineHit.subtitles || []).map((s) => ({ name: s.name, path: s.path })),
+      ...(media ? { media: { media, episode: Number.isFinite(ep) ? ep : null, seasonalRuntimeVerified: true } } : {})
+    }])
+    if (navigate) page.navigateTo(page.PLAYER)
+    return { ok: true, offline: true, path: offlineHit.localPath }
+  }
+
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !remoteEp?.id) {
     return { ok: false, error: 'Remote episode unavailable' }
@@ -418,7 +728,6 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     url: buildRemoteSubtitleUrl(cfg.url, remoteEp.id, s.index, cfg.token)
   })).filter((s) => !!s.url)
 
-  const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : Number(remoteEp.episode)
   const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
 
   nowPlaying.set({
@@ -496,6 +805,7 @@ export function getRemoteEpisode (anilistId, episode) {
 export function initRemoteServerClient () {
   if (initialized) return
   initialized = true
+  initOfflineCache()
 
   let lastKey = ''
   const syncTimer = (cfg) => {
@@ -507,6 +817,7 @@ export function initRemoteServerClient () {
       pollTimer = null
     }
     if (!key) {
+      disconnectRemoteEvents()
       remoteLibraryEpisodes.set([])
       remoteActiveDownloads.set([])
       remoteServerState.set({
@@ -514,18 +825,24 @@ export function initRemoteServerClient () {
         error: '',
         serverName: '',
         serverKind: '',
-        capabilities: { download: false, stream: false, pairing: false, delete: false },
+        capabilities: { download: false, stream: false, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false },
         counts: { episodes: 0, activeDownloads: 0 },
         lastSyncedAt: 0
       })
       return
     }
+    testRemoteServerConnection(cfg.url, cfg.token).catch(() => {})
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
     syncRemoteProgress().catch(() => {})
+    if (settings.value?.remoteServer?.syncProfile !== false) {
+      syncRemoteProfile({ push: false }).catch(() => {})
+    }
+    connectRemoteEvents(cfg)
+    // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds).
     pollTimer = setInterval(() => {
       refreshRemoteLibrary({ quiet: true }).catch(() => {})
       syncRemoteProgress().catch(() => {})
-    }, 90_000)
+    }, 180_000)
     pollTimer.unref?.()
   }
 

@@ -28,12 +28,10 @@ assert.match(wheel, /if \(this\.boosted \|\| wasVolumeBoosted\) cache\.setEntry\
 
 // 3. Nothing playing: no message from a late media event, no thumbnail run.
 const player = read('common/routes/player/PlayerPage.svelte')
-const checkError = player.slice(player.indexOf('function checkError'), player.indexOf('switch (target.error?.code)'))
+const checkError = player.slice(player.indexOf('function checkError'), player.indexOf('switch (err.code)'))
 assert.match(checkError, /if \(!current \|\| !src\) \{[^}]*return\n\s*\}/, 'a playback error after playback was cleared shows no message')
-assert.match(player, /if \(src && !video\.audioTracks\.length\) \{/, 'no sound-format message for a video that is no longer playing')
-assert.match(player, /\} else if \(src && video\.audioTracks\.length > 1\) \{/, 'no audio track picked for a video that is no longer playing')
+assert.match(player, /if \(src && audioTracks\.length > 1\) \{/, 'no audio track picked for a video that is no longer playing')
 const thumbnails = read('common/modules/player/thumbnails.js')
-const thumbs = thumbnails.slice(0, thumbnails.indexOf('this.#process = { videoDraw: document.createElement'))
-assert.match(thumbs.slice(-300), /if \(this\.#destroyed \|\| !this\.current\) return\n/, 'no thumbnail run starts with no file')
+assert.match(thumbnails, /if \(this\.#destroyed \|\| !this\.current \|\| this\.externalPlayback \|\| !this\.engine\) return/, 'no thumbnail run starts with no file')
 
 console.log('player-original-fixes selftest: ok (6 rows keyed apart, the wheel\'s boost saved, nothing shown once playback is cleared)')

@@ -37,67 +37,35 @@ export function trackLabelAt (tracks, index, languageKey, nameKey) {
   return tracks.some((track, i) => i !== index && labelOf(track, i) === label) ? `${label} (Track ${index + 1})` : label
 }
 
-export async function screenshot (video, subs) {
-  if ('clipboard' in navigator && video.readyState) {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('2d')
-    const renderer = subs?.renderer
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
-    context.drawImage(video, 0, 0)
-    if (renderer) {
-      const subtitleCanvas = renderer._canvas
-      let overlay = null
-      if (subtitleCanvas?.parentElement && subtitleCanvas.width && subtitleCanvas.height) {
-        overlay = document.createElement('canvas')
-        overlay.width = subtitleCanvas.width
-        overlay.height = subtitleCanvas.height
-        try { overlay.getContext('2d').drawImage(subtitleCanvas, 0, 0) } catch {}
-        overlay.className = subtitleCanvas.className
-        overlay.style.cssText = subtitleCanvas.style.cssText
-        subtitleCanvas.parentElement.append(overlay)
-      }
-      try {
-        if (renderer.ready) await renderer.ready
-        await renderer.resize(true, video.videoWidth, video.videoHeight)
-        const captured = await renderer.renderer?._drawCapture?.(video.currentTime + (renderer.timeOffset || 0))
-        if (captured?.data && captured.width && captured.height) {
-          const subFrame = document.createElement('canvas')
-          subFrame.width = captured.width
-          subFrame.height = captured.height
-          const subCtx = subFrame.getContext('2d')
-          subCtx.putImageData(new ImageData(new Uint8ClampedArray(captured.data), captured.width, captured.height), 0, 0)
-          context.drawImage(subFrame, 0, 0, canvas.width, canvas.height)
-          subFrame.remove()
-        } else if (subtitleCanvas) {
-          await new Promise(resolve => setTimeout(resolve, 200))
-          context.drawImage(subtitleCanvas, 0, 0, canvas.width, canvas.height)
-        }
-      } finally {
-        await renderer.resize?.()
-        await new Promise(resolve => setTimeout(resolve, 200))
-        overlay?.remove()
+/**
+ * Capture a native full-resolution screenshot (with libass subtitles) via `libmpv` and copy it to the clipboard.
+ * @param {import('./engine.js').BasePlayerEngine | null} engine
+ */
+export async function screenshot (engine) {
+  if (!engine?.ready) {
+    toast.error('Screenshot failed')
+    return
+  }
+  try {
+    let bytes = await engine.screenshot({ includeSubs: true })
+    if (!bytes?.byteLength) {
+      // Fallback for synthetic/mock canvas engines: capture directly from the DOM canvas.
+      const canvas = engine.getCanvas?.()
+      if (canvas && typeof canvas.toBlob === 'function') {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+        if (blob) bytes = new Uint8Array(await blob.arrayBuffer())
       }
     }
-    const blob = await new Promise(resolve => canvas.toBlob(resolve))
-    try {
-      if (!blob) throw new Error('empty frame')
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          [blob.type]: blob
-        })
-      ])
-    } catch (error) {
-      console.debug('Screenshot failed', error)
-      canvas.remove()
-      toast.error('Screenshot failed')
-      return
+    if (!bytes?.byteLength) throw new Error('empty frame')
+    const blob = new Blob([bytes], { type: 'image/png' })
+    if ('clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      toast.success('Screenshot', { description: 'Saved screenshot to clipboard.' })
+    } else {
+      toast.error('Screenshot failed', { description: 'Clipboard image copy is not available on this device.' })
     }
-    canvas.remove()
-    toast.success('Screenshot', {
-      description: 'Saved screenshot to clipboard.'
-    })
-  } else {
+  } catch (error) {
+    console.debug('Screenshot failed', error)
     toast.error('Screenshot failed')
   }
 }

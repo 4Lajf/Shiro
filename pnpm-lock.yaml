@@ -137,9 +137,6 @@ importers:
       cordova-plugin-fullscreen:
         specifier: ^1.3.0
         version: 1.3.0
-      cordova-plugin-pip:
-        specifier: ^0.0.2
-        version: 0.0.2
       cordova-plugin-save-dialog:
         specifier: ^2.0.1
         version: 2.0.1
@@ -177,9 +174,6 @@ importers:
       bittorrent-tracker:
         specifier: ^11.2.3
         version: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
-      matroska-metadata:
-        specifier: file:../vendor/matroska-metadata
-        version: file:vendor/matroska-metadata
       parse-torrent:
         specifier: ^11.0.21
         version: 11.0.21
@@ -222,9 +216,6 @@ importers:
       fuse.js:
         specifier: 7.5.0
         version: 7.5.0(patch_hash=9b17f099498305416523622ee3c6ea0abb5210cd82b540a47bdf075531683de9)
-      jassub:
-        specifier: 2.5.38
-        version: 2.5.38
       js-levenshtein:
         specifier: ^1.1.6
         version: 1.1.6
@@ -249,9 +240,6 @@ importers:
       rfdc:
         specifier: ^1.4.1
         version: 1.4.1(patch_hash=c9f93965feee0cc9f6da8f3451b078a567c0bb98da4f0c2f8b552e51a055789b)
-      rvfc-polyfill:
-        specifier: ^1.0.8
-        version: 1.0.8
       simple-store-svelte:
         specifier: ^1.0.6
         version: 1.0.6
@@ -276,9 +264,6 @@ importers:
       uint8-util:
         specifier: 2.3.2
         version: 2.3.2(patch_hash=3a3d8b54baae3a75396ed47adb7fff8893a0bad663add0224e69e2343c24df57)
-      video-deband:
-        specifier: ^1.0.9
-        version: 1.0.9
 
   electron:
     dependencies:
@@ -291,6 +276,9 @@ importers:
       concurrently:
         specifier: ^10.0.3
         version: 10.0.3
+      electron-libmpv:
+        specifier: workspace:*
+        version: link:../vendor/electron-libmpv
       jimp:
         specifier: 0.22.12
         version: 0.22.12(encoding@0.1.13)
@@ -325,11 +313,11 @@ importers:
 
   extensions: {}
 
-  web:
+  vendor/electron-libmpv:
     dependencies:
-      common:
-        specifier: workspace:*
-        version: link:../common
+      node-addon-api:
+        specifier: ^8.0.0
+        version: 8.9.2
 
 packages:
 
@@ -1488,9 +1476,6 @@ packages:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
     engines: {node: '>=6.5'}
 
-  abslink@1.3.1:
-    resolution: {integrity: sha512-ukFoU6q/RBMjoC7fu0Zx2+eVH2QFMfV+aJ2cI3Ypl0Shm0ikGjZ0T2VN0xvLl0a8imhWqvfVrqu2n2Ml3eSMyQ==}
-
   accepts@1.3.8:
     resolution: {integrity: sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==}
     engines: {node: '>= 0.6'}
@@ -2229,9 +2214,6 @@ packages:
     resolution: {integrity: sha512-K0SQMUyemQrezNlnfyHXQd8BgpwR3TS/fx456GueRCUdro5QG6tCzDDVBCVEGeKroDhXWmabAlhvO3gPoqw/tg==}
     engines: {'0': {name: cordova, version: '>=3.0.0'}}
 
-  cordova-plugin-pip@0.0.2:
-    resolution: {integrity: sha512-Wy9aK7rQX3kif6+kUl7RwTG/+arixvW5Sphyr0bPxsVrkVIliseW/S/JhO7BVX25/HGU0lGMvQe8a134yvI9iQ==}
-
   cordova-plugin-save-dialog@2.0.1:
     resolution: {integrity: sha512-scjJa+Y6JnOAtB9vmPMgC1BujEu1ic6yZ4ysVZ6sXCpwDwzDCD1swc5R/SNqBSzpKqLbNa/RDZigF4wjBFvmww==}
 
@@ -2507,9 +2489,6 @@ packages:
 
   eastasianwidth@0.2.0:
     resolution: {integrity: sha512-I88TYZWc9XiYHRQ4/3c5rjjfgkjhLyW2luGIheGERbNQ6OY7yTybanSpDXZa8y7VUP9YmDcYa+eyq4ca7iLqWA==}
-
-  ebml-iterator@file:vendor/ebml-iterator:
-    resolution: {directory: vendor/ebml-iterator, type: directory}
 
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
@@ -2847,9 +2826,6 @@ packages:
 
   fast-levenshtein@2.0.6:
     resolution: {integrity: sha512-DCXu6Ifhqcks7TZKY3Hxp3y6qphY5SJZmrWMDrKcERSOXWQdMhU9Ig/PYrzyw/ul9jOIyh0N4M0tbC5hodg8dw==}
-
-  fast-readable-async-iterator@1.1.2:
-    resolution: {integrity: sha512-RvoeUNYOmXLr3j6ZcThapEWw8xoXZe0DHHIOvqJH2VOzbJ9lYLDSIpJg0hqoSkh9yzFPvR1aocuWl67ECPZrdQ==}
 
   fast-readable-async-iterator@2.0.0:
     resolution: {integrity: sha512-8Sld+DuyWRIftl86ZguJxR2oXCBccOiJxrY/Rj9/7ZBynW8pYMWzIcqxFL1da+25jaWJZVa+HHX/8SsA21JdTA==}
@@ -3565,9 +3541,6 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
-  jassub@2.5.38:
-    resolution: {integrity: sha512-JlWOEobmIPLlAquiD3kEdzkyNVh8HH9nFnMhBKHmh7ORPLuqBW9VPFpUDub0rwI7KvHXHF01t7EOWo96YfWsvg==}
-
   jest-worker@27.5.1:
     resolution: {integrity: sha512-7vuh85V5cdDofPyxn58nrPjBktZo0u9x1g8WtjQol+jZDaE+fhN+cIvTj11GndBnMnyfrUOG1sZQxCdjKh+DKg==}
     engines: {node: '>= 10.13.0'}
@@ -3679,9 +3652,6 @@ packages:
   levn@0.4.1:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
-
-  lfa-ponyfill@1.1.1:
-    resolution: {integrity: sha512-Had4tsGEHtIj58MRtf6SlubNDltxinxMSdxIn1GdwrWbye8TD+pZ+D6qKETnJ9+vQOfG9q/Ds4WUPskhyAMp5Q==}
 
   lilconfig@2.1.0:
     resolution: {integrity: sha512-utWOt/GHzuUxnLKxB6dk81RoOeoNeHgbrXiuGk4yyF5qlRz+iIVWu56E2fqGHFrXz0QNUhLB/8nKqvRH66JKGQ==}
@@ -3816,9 +3786,6 @@ packages:
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
-
-  matroska-metadata@file:vendor/matroska-metadata:
-    resolution: {directory: vendor/matroska-metadata, type: directory}
 
   mdn-data@2.0.30:
     resolution: {integrity: sha512-GaqWWShW4kv/G9IEucWScBx9G1/vsFZZJUO+tD26M8J8z3Kw5RDQjaoZe03YAClgeS/SWPOcb4nkFBTEi5DUEA==}
@@ -4102,6 +4069,10 @@ packages:
   node-addon-api@5.1.0:
     resolution: {integrity: sha512-eh0GgfEkpnoWDq+VY8OyvYhFEzBk6jIYbRKdIlyTiAXIVJ8PyBaKb0rp7oDtoddbdoHWhq8wwr+XZ81F1rpNdA==}
 
+  node-addon-api@8.9.2:
+    resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
+    engines: {node: ^18 || ^20 || >= 21}
+
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
 
@@ -4306,9 +4277,6 @@ packages:
 
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
-
-  pako@2.1.0:
-    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
 
   param-case@3.0.4:
     resolution: {integrity: sha512-RXlj7zCYokReqWpOPH9oYivUzLYZ5vAPIfEmCTNViosC78F8F0H9y7T7gG2M39ymgutxF5gcFEsyZQSph9Bp3A==}
@@ -4960,9 +4928,6 @@ packages:
   run-series@1.1.9:
     resolution: {integrity: sha512-Arc4hUN896vjkqCYrUXquBFtRZdv1PfLbTYP71efP6butxyQ0kWpiNJyAgsxscmQg1cqvHY32/UCBzXedTpU2g==}
 
-  rvfc-polyfill@1.0.8:
-    resolution: {integrity: sha512-uA+0wwTkZ4OT8v45pfDfH+7Yq8mY6MvNngiF5Sq6VBgjJsvsfgt7Q18cyZqZjfAhW9rhkgXPX0cW0R9uw7yElA==}
-
   rxjs@7.8.2:
     resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
 
@@ -5543,9 +5508,6 @@ packages:
   tunnel-agent@0.6.0:
     resolution: {integrity: sha512-McnNiV1l8RYeY8tBgEpuodCC1mLUdbSN+CYBL7kJsJNInOP8UjDDEwdk6Mw60vdLLrr5NHKZhMAOSrR2NZuQ+w==}
 
-  twgl.js@5.5.4:
-    resolution: {integrity: sha512-6kFOmijOpmblTN9CCwOTCxK4lPg7rCyQjLuub6EMOlEp89Ex6yUcsMjsmH7andNPL2NE3XmHdqHeP5gVKKPhxw==}
-
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
@@ -5722,9 +5684,6 @@ packages:
   vary@1.1.2:
     resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
     engines: {node: '>= 0.8'}
-
-  video-deband@1.0.9:
-    resolution: {integrity: sha512-WDFy0jhd8phsPw1oirtLLCsjJ1YBiUmMKzAj947o7T2sMX5bMAewDfQ8nwPDM9Z3NQ51Wr/jWB/QyOLNJD3wzQ==}
 
   watchpack@2.5.2:
     resolution: {integrity: sha512-6i/00NBjP4yGPs+caKSyRfpTF/8Torsu0MOW3mMzIbhgISFder8i7xbqgHlLMwJrdiN8ndBV3UA1/AfzPSr+jg==}
@@ -7519,8 +7478,6 @@ snapshots:
     dependencies:
       event-target-shim: 5.0.1
 
-  abslink@1.3.1: {}
-
   accepts@1.3.8:
     dependencies:
       mime-types: 2.1.35
@@ -8386,8 +8343,6 @@ snapshots:
 
   cordova-plugin-fullscreen@1.3.0: {}
 
-  cordova-plugin-pip@0.0.2: {}
-
   cordova-plugin-save-dialog@2.0.1: {}
 
   cordova-plugin-screen-orientation@3.0.4: {}
@@ -8656,8 +8611,6 @@ snapshots:
       readable-stream: 2.3.8
 
   eastasianwidth@0.2.0: {}
-
-  ebml-iterator@file:vendor/ebml-iterator: {}
 
   ee-first@1.1.1: {}
 
@@ -9147,8 +9100,6 @@ snapshots:
   fast-json-stable-stringify@2.1.0: {}
 
   fast-levenshtein@2.0.6: {}
-
-  fast-readable-async-iterator@1.1.2: {}
 
   fast-readable-async-iterator@2.0.0: {}
 
@@ -9887,13 +9838,6 @@ snapshots:
       filelist: 1.0.6
       picocolors: 1.1.1
 
-  jassub@2.5.38:
-    dependencies:
-      abslink: 1.3.1
-      lfa-ponyfill: 1.1.1
-      rvfc-polyfill: 1.0.8
-      throughput: 1.0.2
-
   jest-worker@27.5.1:
     dependencies:
       '@types/node': 25.9.1
@@ -10000,8 +9944,6 @@ snapshots:
     dependencies:
       prelude-ls: 1.2.1
       type-check: 0.4.0
-
-  lfa-ponyfill@1.1.1: {}
 
   lilconfig@2.1.0: {}
 
@@ -10149,13 +10091,6 @@ snapshots:
     optional: true
 
   math-intrinsics@1.1.0: {}
-
-  matroska-metadata@file:vendor/matroska-metadata:
-    dependencies:
-      ebml-iterator: file:vendor/ebml-iterator
-      fast-readable-async-iterator: 1.1.2
-      pako: 2.1.0
-      uint8-util: 2.3.2(patch_hash=3a3d8b54baae3a75396ed47adb7fff8893a0bad663add0224e69e2343c24df57)
 
   mdn-data@2.0.30: {}
 
@@ -10393,6 +10328,8 @@ snapshots:
       semver: 7.8.5
 
   node-addon-api@5.1.0: {}
+
+  node-addon-api@8.9.2: {}
 
   node-api-version@0.2.1:
     dependencies:
@@ -10646,8 +10583,6 @@ snapshots:
   package-json-from-dist@1.0.1: {}
 
   pako@1.0.11: {}
-
-  pako@2.1.0: {}
 
   param-case@3.0.4:
     dependencies:
@@ -11202,8 +11137,6 @@ snapshots:
       queue-microtask: 1.2.3
 
   run-series@1.1.9: {}
-
-  rvfc-polyfill@1.0.8: {}
 
   rxjs@7.8.2:
     dependencies:
@@ -11907,8 +11840,6 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
-  twgl.js@5.5.4: {}
-
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
@@ -12082,11 +12013,6 @@ snapshots:
       spdx-expression-parse: 3.0.1
 
   vary@1.1.2: {}
-
-  video-deband@1.0.9:
-    dependencies:
-      rvfc-polyfill: 1.0.8
-      twgl.js: 5.5.4
 
   watchpack@2.5.2:
     dependencies:

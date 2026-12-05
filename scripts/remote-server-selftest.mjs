@@ -364,4 +364,210 @@ await check('mobile player touch gestures handle configurable double-tap seek (d
   g.destroy()
 })
 
+await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /devices + /cast, and remote DELETE', async () => {
+  const { createRemoteHostServer } = await import('../electron/src/main/remoteHost/server.js')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-remote-v2-'))
+  const epPath = path.join(tmpDir, 'Frieren - 01.mkv')
+  fs.writeFileSync(epPath, Buffer.from('0123456789abcdef'))
+  let deletedPaths = []
+  let hostProfileUpdates = []
+  const srv = createRemoteHostServer({
+    port: 0,
+    exposeMode: 'local',
+    serverName: 'TestHostV2',
+    token: 'tok-v2-secret',
+    allowRemoteDelete: true,
+    enableDiscovery: false,
+    onDeleteEpisode: async (entry) => {
+      deletedPaths.push(entry.path)
+      fs.unlinkSync(entry.path)
+      return { ok: true }
+    },
+    onProfileUpdate: (p) => hostProfileUpdates.push(p)
+  })
+  try {
+    const st = await srv.start()
+    const base = st.localUrl
+    const auth = { authorization: 'Bearer tok-v2-secret', 'content-type': 'application/json' }
+    srv.setLibrarySnapshot({
+      episodes: [{ path: epPath, anilistId: 154587, episode: 1, size: 16, mtime: Date.now() }],
+      activeDownloads: []
+    })
+
+    // 1. Capabilities advertise events, profile, cast, progress, delete
+    const info = await fetch(`${base}/remote/v1/info`).then((r) => r.json())
+    assert.equal(info.capabilities.events, true)
+    assert.equal(info.capabilities.profile, true)
+    assert.equal(info.capabilities.cast, true)
+    assert.equal(info.capabilities.progress, true)
+    assert.equal(info.capabilities.delete, true)
+
+    // 2. Connect an SSE TV client and collect real-time frames
+    const sseAbort = new AbortController()
+    const received = []
+    const sseRes = await fetch(`${base}/remote/v1/events?deviceId=tv-1&deviceName=LivingRoomTV&deviceKind=tv`, {
+      headers: { authorization: 'Bearer tok-v2-secret', accept: 'text/event-stream' },
+      signal: sseAbort.signal
+    })
+    assert.equal(sseRes.status, 200)
+    const reader = sseRes.body.getReader()
+    const decoder = new TextDecoder()
+    let sseBuf = ''
+    const pumpSse = (async () => {
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          sseBuf += decoder.decode(value, { stream: true })
+          let idx
+          while ((idx = sseBuf.indexOf('\n\n')) !== -1) {
+            const frame = sseBuf.slice(0, idx)
+            sseBuf = sseBuf.slice(idx + 2)
+            let event = 'message'
+            let data = ''
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith('event:')) event = line.slice(6).trim()
+              else if (line.startsWith('data:')) data += line.slice(5).trimStart()
+            }
+            if (data) received.push({ event, data: JSON.parse(data) })
+          }
+        }
+      } catch {}
+    })()
+
+    const waitForEvent = async (name, timeoutMs = 2000) => {
+      const end = Date.now() + timeoutMs
+      while (Date.now() < end) {
+        const hit = received.find((e) => e.event === name)
+        if (hit) return hit
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      return null
+    }
+
+    const connectedEv = await waitForEvent('connected')
+    assert.ok(connectedEv?.data?.ok)
+    const devRes = await fetch(`${base}/remote/v1/devices`, { headers: auth }).then((r) => r.json())
+    assert.equal(devRes.devices.length, 1)
+    assert.equal(devRes.devices[0].deviceName, 'LivingRoomTV')
+
+    // 3. Cast command delivered to TV over SSE
+    const castRes = await fetch(`${base}/remote/v1/cast`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ targetDeviceId: 'tv-1', fromDeviceName: 'Pixel', command: 'playEpisode', payload: { anilistId: 154587, episode: 1 } })
+    }).then((r) => r.json())
+    assert.equal(castRes.ok, true)
+    assert.equal(castRes.delivered, 1)
+    const castEv = await waitForEvent('cast')
+    assert.equal(castEv?.data?.command, 'playEpisode')
+    assert.equal(castEv?.data?.payload?.anilistId, 154587)
+
+    // 4. Profile sync allowlists non-secret settings and strips secrets
+    const profRes = await fetch(`${base}/remote/v1/profile`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        updatedAt: Date.now() + 1000,
+        settings: { playerSeek: 10, subtitleScale: 1.3, secretToken: 'MUST_NOT_PASS' }
+      })
+    }).then((r) => r.json())
+    assert.equal(profRes.ok, true)
+    assert.equal(profRes.applied, true)
+    assert.equal(profRes.profile.settings.playerSeek, 10)
+    assert.equal(profRes.profile.settings.subtitleScale, 1.3)
+    assert.equal(profRes.profile.settings.secretToken, undefined)
+    assert.equal(hostProfileUpdates.length, 1)
+    const profEv = await waitForEvent('profile')
+    assert.equal(profEv?.data?.profile?.settings?.playerSeek, 10)
+
+    // 5. Remote delete removes episode & broadcasts library SSE
+    const libBefore = await fetch(`${base}/remote/v1/library`, { headers: auth }).then((r) => r.json())
+    assert.equal(libBefore.episodes.length, 1)
+    const delRes = await fetch(`${base}/remote/v1/library/${libBefore.episodes[0].id}`, { method: 'DELETE', headers: auth }).then((r) => r.json())
+    assert.equal(delRes.ok, true)
+    assert.equal(deletedPaths.length, 1)
+    assert.equal(fs.existsSync(epPath), false)
+    const libEv = await waitForEvent('library')
+    assert.equal(libEv?.data?.deletedId, libBefore.episodes[0].id)
+
+    sseAbort.abort()
+    await pumpSse
+  } finally {
+    await srv.destroy()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+await check('smart storage cleanup planner protects favourites/active files and enforces age + size cap', async () => {
+  const { planStorageCleanup, executeStorageCleanup } = await import('../electron/src/main/storageCleanup.js')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-cleanup-'))
+  try {
+    const GIB = 1024 * 1024 * 1024
+    const now = Date.UTC(2026, 11, 5)
+    const day = 86_400_000
+    const fActive = path.join(tmpDir, 'active.mkv')
+    const fFav = path.join(tmpDir, 'fav.mkv')
+    const fOldWatched = path.join(tmpDir, 'old-watched.mkv')
+    const fRecentWatched = path.join(tmpDir, 'recent-watched.mkv')
+    const fUnwatched = path.join(tmpDir, 'unwatched.mkv')
+    for (const f of [fActive, fFav, fOldWatched, fRecentWatched, fUnwatched]) fs.writeFileSync(f, 'x')
+
+    const episodes = [
+      { path: fActive, mediaId: 1, episode: 1, size: 10 * GIB, mtime: now - 30 * day, watched: true, watchedAt: now - 30 * day },
+      { path: fFav, mediaId: 2, episode: 1, size: 10 * GIB, mtime: now - 30 * day, watched: true, watchedAt: now - 30 * day },
+      { path: fOldWatched, mediaId: 3, episode: 1, size: 10 * GIB, mtime: now - 20 * day, watched: true, watchedAt: now - 20 * day },
+      { path: fRecentWatched, mediaId: 4, episode: 1, size: 10 * GIB, mtime: now - 2 * day, watched: true, watchedAt: now - 2 * day },
+      { path: fUnwatched, mediaId: 5, episode: 1, size: 10 * GIB, mtime: now - 1 * day, watched: false }
+    ]
+
+    const planned = planStorageCleanup({
+      episodes,
+      activePaths: [fActive],
+      pinnedMediaIds: [2],
+      maxGb: 35,
+      deleteWatchedDays: 14,
+      keepFavorites: true,
+      nowMs: now
+    })
+    assert.deepEqual(planned.plan.map((x) => path.basename(x.path)), ['old-watched.mkv', 'recent-watched.mkv'])
+
+    // Dry run deletes nothing on disk
+    const dry = await executeStorageCleanup({
+      episodes,
+      activePaths: [fActive],
+      pinnedMediaIds: [2],
+      maxGb: 35,
+      deleteWatchedDays: 14,
+      keepFavorites: true,
+      dryRun: true,
+      nowMs: now,
+      isAllowedPath: async (p) => ({ allowed: true, realPath: p })
+    })
+    assert.equal(dry.deleted.length, 2)
+    assert.equal(fs.existsSync(fOldWatched), true)
+
+    // Real run deletes only the 2 planned files
+    const real = await executeStorageCleanup({
+      episodes,
+      activePaths: [fActive],
+      pinnedMediaIds: [2],
+      maxGb: 35,
+      deleteWatchedDays: 14,
+      keepFavorites: true,
+      dryRun: false,
+      nowMs: now,
+      isAllowedPath: async (p) => ({ allowed: true, realPath: p })
+    })
+    assert.equal(real.deleted.length, 2)
+    assert.equal(fs.existsSync(fOldWatched), false)
+    assert.equal(fs.existsSync(fRecentWatched), false)
+    assert.equal(fs.existsSync(fActive), true)
+    assert.equal(fs.existsSync(fFav), true)
+    assert.equal(fs.existsSync(fUnwatched), true)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

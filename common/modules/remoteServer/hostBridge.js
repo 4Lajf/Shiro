@@ -14,6 +14,7 @@ import { stagingTorrents, stage } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { buildLocalSyncedProfile, applyRemoteSyncedProfile } from './client.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -229,6 +230,21 @@ export function initRemoteHostBridge () {
       mergeRemoteAnimeProgress(entries)
     }
   })
+  REMOTE_HOST.onProfileUpdate((profile) => {
+    if (profile && typeof profile === 'object') {
+      applyRemoteSyncedProfile(profile)
+    }
+  })
+  REMOTE_HOST.onEpisodeDeleted((info) => {
+    if (info?.path) {
+      libraryDiskMap.update((m) => {
+        const copy = { ...(m || {}) }
+        delete copy[info.path]
+        return copy
+      })
+      scheduleSync()
+    }
+  })
 
   libraryDiskMap.subscribe(() => scheduleSync())
   stagingTorrents.subscribe(() => scheduleSync())
@@ -238,6 +254,7 @@ export function initRemoteHostBridge () {
     if (st?.running) {
       scheduleSync()
       scheduleProgressSync()
+      REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
     }
   }).catch(() => {})
 }

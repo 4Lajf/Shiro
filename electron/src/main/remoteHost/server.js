@@ -230,6 +230,95 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number }>} */
   const progressByKey = new Map()
   const MAX_PROGRESS_ENTRIES = 5000
+  /** Synced non-secret user preferences & signed-out local list snapshot. */
+  let profileSnapshot = { updatedAt: 0, settings: {}, localList: null }
+  /** Active authenticated SSE connections (`GET /remote/v1/events`). */
+  /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
+  const sseClients = new Map()
+  const MAX_SSE_CLIENTS = 24
+  const SYNCED_SETTING_KEYS = new Set([
+    'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+    'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
+    'playerAutocompleteThreshold', 'playerDeband', 'subtitleScale', 'subtitlePos',
+    'playerShaderPreset', 'playerMatchFrameRate', 'playerChapterSkip',
+    'trustedGroups', 'titleLanguage', 'theme'
+  ])
+  const ALLOWED_CAST_COMMANDS = new Set([
+    'play', 'pause', 'toggle', 'seek', 'seekRelative', 'volume', 'mute',
+    'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode'
+  ])
+
+  function sanitizeProfile (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
+    const cleanSettings = {}
+    if (raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)) {
+      for (const [k, v] of Object.entries(raw.settings)) {
+        if (!SYNCED_SETTING_KEYS.has(k)) continue
+        if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          cleanSettings[k] = typeof v === 'string' ? v.slice(0, 200) : v
+        } else if (Array.isArray(v)) {
+          cleanSettings[k] = v.slice(0, 100).map((x) => (typeof x === 'string' ? x.slice(0, 120) : x))
+        }
+      }
+    }
+    let localList = null
+    if (raw.localList && typeof raw.localList === 'object' && !Array.isArray(raw.localList)) {
+      try {
+        const serialized = JSON.stringify(raw.localList)
+        if (serialized.length <= 2 * 1024 * 1024) localList = JSON.parse(serialized)
+      } catch {}
+    }
+    return { updatedAt, settings: cleanSettings, localList }
+  }
+
+  function listConnectedDevices () {
+    const byId = new Map()
+    for (const c of sseClients.values()) {
+      byId.set(c.deviceId, {
+        deviceId: c.deviceId,
+        deviceName: c.deviceName,
+        deviceKind: c.deviceKind,
+        connectedAt: c.connectedAt
+      })
+    }
+    return [...byId.values()]
+  }
+
+  function writeSse (res, eventName, data) {
+    try {
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function broadcastSse (eventName, data, filterFn = null) {
+    let delivered = 0
+    for (const [id, client] of sseClients.entries()) {
+      if (filterFn && !filterFn(client)) continue
+      if (writeSse(client.res, eventName, data)) {
+        delivered++
+      } else {
+        clearInterval(client.heartbeat)
+        sseClients.delete(id)
+      }
+    }
+    return delivered
+  }
+
+  function setProfileSnapshot (raw, notifyHost = false) {
+    const clean = sanitizeProfile(raw)
+    if (!clean) return false
+    if (clean.updatedAt < profileSnapshot.updatedAt) return false
+    profileSnapshot = clean
+    if (notifyHost) {
+      try { opts.onProfileUpdate?.(profileSnapshot) } catch {}
+    }
+    broadcastSse('profile', { updatedAt: profileSnapshot.updatedAt, profile: profileSnapshot })
+    return true
+  }
   const discoveryEnabled = opts.enableDiscovery !== false
   const discoveryPort = Number(opts.discoveryPort) || 41235
   const discovery = createLanDiscoveryResponder({
@@ -289,6 +378,9 @@ export function createRemoteHostServer (opts = {}) {
     }
     if (notifyHost && changed.length) {
       try { opts.onProgressUpdate?.(changed) } catch {}
+    }
+    if (changed.length) {
+      broadcastSse('progress', { entries: changed })
     }
     return changed
   }
@@ -369,6 +461,11 @@ export function createRemoteHostServer (opts = {}) {
         }))
       : []
     libraryUpdatedAt = nowFn()
+    broadcastSse('library', {
+      updatedAt: libraryUpdatedAt,
+      counts: { episodes: episodesById.size, activeDownloads: activeDownloads.length },
+      activeDownloads
+    })
   }
 
   function getStatus () {
@@ -400,6 +497,7 @@ export function createRemoteHostServer (opts = {}) {
       pairing: getActivePairingCode(),
       episodesCount: episodesById.size,
       activeDownloadsCount: activeDownloads.length,
+      connectedDevices: listConnectedDevices(),
       portInUse,
       lastError
     }
@@ -572,6 +670,9 @@ export function createRemoteHostServer (opts = {}) {
             stream: true,
             pairing: true,
             progress: true,
+            events: true,
+            profile: true,
+            cast: true,
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           }
         })
@@ -637,6 +738,51 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 404, { ok: false, error: 'not found' })
       }
 
+      if (req.method === 'GET' && parts.length === 3 && parts[2] === 'events') {
+        if (!isAuthorized(req, urlObj, true)) {
+          return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
+        }
+        if (sseClients.size >= MAX_SSE_CLIENTS) {
+          return sendJson(req, res, 503, { ok: false, error: 'Too many active event streams' })
+        }
+        const deviceId = String(urlObj.searchParams.get('deviceId') || crypto.randomUUID()).trim().slice(0, 80)
+        const deviceName = String(urlObj.searchParams.get('deviceName') || 'Shiru Device').trim().slice(0, 80)
+        const rawKind = String(urlObj.searchParams.get('deviceKind') || 'mobile').trim().toLowerCase()
+        const deviceKind = ['tv', 'mobile', 'desktop'].includes(rawKind) ? rawKind : 'mobile'
+        const clientId = crypto.randomUUID()
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        })
+        res.flushHeaders?.()
+        const heartbeat = setInterval(() => {
+          try { res.write(': keepalive\n\n') } catch {}
+        }, 25_000)
+        heartbeat.unref?.()
+        const rec = { id: clientId, res, deviceId, deviceName, deviceKind, connectedAt: nowFn(), heartbeat }
+        sseClients.set(clientId, rec)
+        writeSse(res, 'connected', {
+          ok: true,
+          serverName,
+          serverKind: 'shiru-pc',
+          deviceId,
+          updatedAt: libraryUpdatedAt,
+          devices: listConnectedDevices()
+        })
+        broadcastSse('devices', { devices: listConnectedDevices() }, (c) => c.id !== clientId)
+        emitStatus()
+        req.on('close', () => {
+          clearInterval(heartbeat)
+          if (sseClients.delete(clientId)) {
+            broadcastSse('devices', { devices: listConnectedDevices() })
+            emitStatus()
+          }
+        })
+        return
+      }
+
       // 4. All other endpoints require Authorization: Bearer <token>
       if (!isAuthorized(req, urlObj, false)) {
         return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
@@ -653,6 +799,9 @@ export function createRemoteHostServer (opts = {}) {
             stream: true,
             pairing: true,
             progress: true,
+            events: true,
+            profile: true,
+            cast: true,
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           },
           counts: {
@@ -738,6 +887,48 @@ export function createRemoteHostServer (opts = {}) {
         return sendJson(req, res, 200, { ok: true, updated: updated.length })
       }
 
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'profile') {
+        return sendJson(req, res, 200, { ok: true, profile: profileSnapshot })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'profile') {
+        const body = await readJsonBody(req)
+        const payload = body?.profile && typeof body.profile === 'object' ? body.profile : body
+        const applied = setProfileSnapshot(payload, true)
+        return sendJson(req, res, 200, { ok: true, applied, profile: profileSnapshot })
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'devices') {
+        return sendJson(req, res, 200, { ok: true, devices: listConnectedDevices() })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'cast') {
+        const body = await readJsonBody(req)
+        const command = String(body?.command || '').trim()
+        if (!ALLOWED_CAST_COMMANDS.has(command)) {
+          return sendJson(req, res, 400, { ok: false, error: 'Unsupported cast command' })
+        }
+        const targetDeviceId = typeof body?.targetDeviceId === 'string' ? body.targetDeviceId.trim() : ''
+        const targetKind = typeof body?.targetKind === 'string' ? body.targetKind.trim().toLowerCase() : ''
+        const fromDeviceName = String(body?.fromDeviceName || 'Remote').trim().slice(0, 80)
+        const castEvent = {
+          id: crypto.randomUUID(),
+          fromDeviceName,
+          command,
+          payload: body?.payload && typeof body.payload === 'object' ? body.payload : {},
+          sentAt: nowFn()
+        }
+        const delivered = broadcastSse('cast', castEvent, (c) => {
+          if (targetDeviceId) return c.deviceId === targetDeviceId
+          if (targetKind) return c.deviceKind === targetKind
+          return c.deviceKind === 'tv'
+        })
+        if (!delivered) {
+          return sendJson(req, res, 404, { ok: false, error: 'No matching target device is currently connected' })
+        }
+        return sendJson(req, res, 200, { ok: true, delivered, id: castEvent.id })
+      }
+
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'library') {
         if (!allowRemoteDelete || typeof opts.onDeleteEpisode !== 'function') {
           return sendJson(req, res, 403, { ok: false, error: 'Remote delete is disabled on this host' })
@@ -747,6 +938,13 @@ export function createRemoteHostServer (opts = {}) {
         const resDel = await opts.onDeleteEpisode(entry)
         if (!resDel?.ok) return sendJson(req, res, 500, { ok: false, error: resDel?.error || 'Delete failed' })
         episodesById.delete(parts[3])
+        libraryUpdatedAt = nowFn()
+        broadcastSse('library', {
+          updatedAt: libraryUpdatedAt,
+          deletedId: parts[3],
+          counts: { episodes: episodesById.size, activeDownloads: activeDownloads.length },
+          activeDownloads
+        })
         return sendJson(req, res, 200, { ok: true })
       }
 
@@ -876,6 +1074,11 @@ export function createRemoteHostServer (opts = {}) {
   async function stop () {
     running = false
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    for (const [, client] of sseClients) {
+      clearInterval(client.heartbeat)
+      try { client.res.end() } catch {}
+    }
+    sseClients.clear()
     await discovery.stop().catch(() => {})
     const active = servers
     servers = []
@@ -901,6 +1104,9 @@ export function createRemoteHostServer (opts = {}) {
     clearPairingCode,
     setLibrarySnapshot,
     setProgressSnapshot,
+    setProfileSnapshot,
+    getProfileSnapshot: () => profileSnapshot,
+    listConnectedDevices,
     syncTailscaleListener
   }
 }

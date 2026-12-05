@@ -4,7 +4,7 @@
   export const stats = writable(null)
   let togglePanel = null
 
-  export function toggleStats() {
+  export function toggleStats () {
     togglePanel?.()
   }
 </script>
@@ -14,63 +14,59 @@
   import { X } from 'lucide-svelte'
   import { onDestroy } from 'svelte'
 
-  export let video
+  export let engine
   export let paused
   export let miniplayer
   export let current
   export let playableFiles
   export let playFile
 
-  let requestCallback = null
-  let statsTimeout = null
+  let statsInterval = null
   let destroyed = false
 
-  function toggle() {
-    if (requestCallback) {
-      video.cancelVideoFrameCallback(requestCallback)
-      requestCallback = null
-    }
-    clearTimeout(statsTimeout)
+  async function refresh () {
+    if (!$stats || destroyed || !engine) return
+    try {
+      const s = await engine.getStats()
+      if (!$stats || destroyed) return
+      $stats = {
+        fps: s.fps ? Number(s.fps).toFixed(3) : '0.000',
+        presented: s.presented ?? 0,
+        dropped: s.dropped ?? 0,
+        processing: `${Number(s.processingMs || 0).toFixed(1)} ms`,
+        viewport: `${s.viewportWidth || 0}x${s.viewportHeight || 0}`,
+        resolution: `${s.videoWidth || 0}x${s.videoHeight || 0}`,
+        buffer: `${Math.round(Number(s.bufferSec) || 0)} s`,
+        speed: Number(s.speed) || 1,
+        decoder: [s.videoCodec, s.hwdec && s.hwdec !== 'no' ? s.hwdec : 'sw'].filter(Boolean).join(' / ') || '–',
+        audio: s.audioCodec || '–',
+        color: s.hdr ? 'HDR' : (s.pixelFormat || 'SDR')
+      }
+    } catch {}
+  }
+
+  function toggle () {
+    clearInterval(statsInterval)
+    statsInterval = null
     if ($stats) {
       $stats = null
     } else {
-      requestCallback = video.requestVideoFrameCallback((a, b) => {
-        if (destroyed) return
-        $stats = {}
-        handleStats(a, b, b)
-      })
-      if (paused) { // callback will not trigger until video is unpaused, just show basic stats for now...
-        $stats = {}
-        handleStats(performance.now(), { mediaTime: video.currentTime, presentedFrames: 1, processingDuration: 0 }, { mediaTime: video.currentTime, presentedFrames: 1 })
-      }
-    }
-  }
-  async function handleStats(now, metadata, lastmeta) {
-    if ($stats && !destroyed) {
-      const msbf = (metadata.mediaTime - lastmeta.mediaTime) / (metadata.presentedFrames - lastmeta.presentedFrames)
-      const fps = (1 / msbf).toFixed(3)
       $stats = {
-        fps,
-        presented: metadata.presentedFrames,
-        dropped: video.getVideoPlaybackQuality()?.droppedVideoFrames,
-        processing: metadata.processingDuration + ' ms',
-        viewport: video.clientWidth + 'x' + video.clientHeight,
-        resolution: video.videoWidth + 'x' + video.videoHeight,
-        buffer: getBufferHealth(metadata.mediaTime) + ' s',
-        speed: video.playbackRate || 1
+        fps: '0.000',
+        presented: 0,
+        dropped: 0,
+        processing: '0.0 ms',
+        viewport: '0x0',
+        resolution: `${engine?.videoWidth || 0}x${engine?.videoHeight || 0}`,
+        buffer: '0 s',
+        speed: engine?.playbackRate || 1,
+        decoder: '–',
+        audio: '–',
+        color: 'SDR'
       }
-      statsTimeout = setTimeout(() => {
-        if (!destroyed) requestCallback = video.requestVideoFrameCallback((n, m) => handleStats(n, m, metadata))
-      }, 200)
+      refresh()
+      statsInterval = setInterval(() => { void paused; refresh() }, 500)
     }
-  }
-  function getBufferHealth(time) {
-    for (let index = video.buffered.length; index--;) {
-      if (time < video.buffered.end(index) && time >= video.buffered.start(index)) {
-        return (video.buffered.end(index) - time) | 0
-      }
-    }
-    return 0
   }
   togglePanel = toggle
 
@@ -78,8 +74,7 @@
     if (togglePanel === toggle) togglePanel = null
     destroyed = true
     $stats = null
-    clearTimeout(statsTimeout)
-    if (requestCallback) video?.cancelVideoFrameCallback(requestCallback)
+    clearInterval(statsInterval)
   })
 </script>
 
@@ -94,6 +89,9 @@
     <div>Frame time: {$stats.processing}</div>
     <div>Viewport: {$stats.viewport}</div>
     <div>Resolution: {$stats.resolution}</div>
+    <div>Decoder: {$stats.decoder}</div>
+    <div>Audio: {$stats.audio}</div>
+    <div>Color: {$stats.color}</div>
     <div>Buffer health: {$stats.buffer}</div>
     <div>Playback speed: {$stats.speed?.toFixed(1)}x</div>
     <div>Name: {current?.name || ''}</div>

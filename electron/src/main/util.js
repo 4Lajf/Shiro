@@ -6,6 +6,7 @@ import { join } from 'path'
 import Store from './store.js'
 import { makeOpener } from './windowGuard.js'
 import { keepingTheSandbox } from './sandboxSwitches.js'
+import { emulateMode } from './userDataInit.js'
 
 export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default' })
 export const development = process.env.NODE_ENV?.trim() === 'development'
@@ -109,8 +110,18 @@ export function saveWindowState(window) {
 
 export function getDefaultBounds() {
   const { x, y, width, height } = screen.getPrimaryDisplay().workArea
-  const windowWidth = Math.max(windowBounds.minWidth, Math.min(width, Math.floor(width * 0.75)))
-  const windowHeight = Math.max(windowBounds.minHeight, Math.min(height, Math.floor(height * 0.75)))
+  let windowWidth
+  let windowHeight
+  if (emulateMode === 'mobile') {
+    windowWidth = Math.min(width, 412)
+    windowHeight = Math.min(height, 915)
+  } else if (emulateMode === 'tv') {
+    windowWidth = Math.min(width, 1280)
+    windowHeight = Math.min(height, 720)
+  } else {
+    windowWidth = Math.max(windowBounds.minWidth, Math.min(width, Math.floor(width * 0.75)))
+    windowHeight = Math.max(windowBounds.minHeight, Math.min(height, Math.floor(height * 0.75)))
+  }
   return {
     width: windowWidth,
     height: windowHeight,

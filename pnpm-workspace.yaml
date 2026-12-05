@@ -1,9 +1,11 @@
 packages:
   - './*'
+  - './vendor/electron-libmpv'
 allowBuilds:
   '@paymoapp/electron-shutdown-handler': true
   bufferutil: true
   electron: true
+  electron-libmpv: true
   electron-winstaller: true
   fs-native-extensions: true
   fsctl: true

@@ -6,7 +6,24 @@
     android:layout_height="match_parent"
     tools:context=".MainActivity">
 
+    <!-- Layer 0: Hardware SurfaceView behind transparent WebView for full-screen & PiP playback -->
+    <SurfaceView
+        android:id="@+id/mpv_surface_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- Layer 1: Shiru Svelte WebView HUD & pages -->
     <WebView
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <!-- Layer 2: Clipped TextureView above WebView for phone/tablet floating miniplayer -->
+    <TextureView
+        android:id="@+id/mpv_mini_texture_view"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+/**
+ * Repeatable Android APK build, release signing, and USB / Wireless ADB deploy helper.
+ *
+ * Examples:
+ *   node scripts/android-deploy.mjs --debug --install
+ *   node scripts/android-deploy.mjs --gen-keystore
+ *   node scripts/android-deploy.mjs --release --install --connect 192.168.1.42:5555
+ *   node scripts/android-deploy.mjs --pair 192.168.1.42:37123 482910
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const androidDir = path.join(root, 'capacitor', 'android')
+const argv = process.argv.slice(2)
+const has = (flag) => argv.includes(flag)
+const val = (flag) => {
+  const idx = argv.indexOf(flag)
+  return idx >= 0 ? argv[idx + 1] : ''
+}
+
+if (has('--help') || has('-h') || argv.length === 0) {
+  console.log(`Usage: node scripts/android-deploy.mjs [options]
+  --debug                 Build debug APK (default unless --release)
+  --release               Build signed release APKs (uses keystore.properties or SHIRU_KEYSTORE_* env)
+  --skip-web              Skip capacitor web build & cap sync
+  --install               Install built APK onto connected ADB device/TV and launch Shiru
+  --pair <ip:port> <code> Pair wireless ADB (Android 11+ Developer Options -> Wireless debugging)
+  --connect <ip:port>     Connect wireless ADB device/TV before installing
+  --gen-keystore          Generate a local release keystore + gitignored keystore.properties`)
+  process.exit(0)
+}
+
+function resolveAndroidEnv () {
+  const env = { ...process.env }
+  const localAppData = env.LOCALAPPDATA || ''
+  if (!env.ANDROID_HOME && localAppData) {
+    const sdk = path.join(localAppData, 'Android', 'Sdk')
+    if (fs.existsSync(sdk)) {
+      env.ANDROID_HOME = sdk
+      env.ANDROID_SDK_ROOT = sdk
+    }
+  }
+  if (localAppData) {
+    const jdkBase = path.join(localAppData, 'Android', 'jdk-21')
+    if (fs.existsSync(jdkBase)) {
+      const sub = fs.readdirSync(jdkBase).find((d) => fs.statSync(path.join(jdkBase, d)).isDirectory())
+      if (sub) env.JAVA_HOME = path.join(jdkBase, sub)
+    }
+  }
+  const extraPath = [
+    env.JAVA_HOME ? path.join(env.JAVA_HOME, 'bin') : '',
+    env.ANDROID_HOME ? path.join(env.ANDROID_HOME, 'platform-tools') : ''
+  ].filter(Boolean)
+  if (extraPath.length) env.PATH = extraPath.join(path.delimiter) + path.delimiter + (env.PATH || '')
+  return env
+}
+
+const env = resolveAndroidEnv()
+const adbBin = process.platform === 'win32' ? 'adb.exe' : 'adb'
+const keytoolBin = process.platform === 'win32' ? 'keytool.exe' : 'keytool'
+const gradleBin = process.platform === 'win32' ? 'gradlew.bat' : './gradlew'
+
+function run (cmd, args, cwd = root) {
+  console.log(`> ${cmd} ${args.join(' ')}`)
+  const res = spawnSync(cmd, args, { cwd, env, stdio: 'inherit', shell: process.platform === 'win32' && cmd.endsWith('.bat') })
+  if (res.status !== 0) process.exit(res.status || 1)
+}
+
+if (has('--gen-keystore')) {
+  const ksPath = path.join(androidDir, 'shiru-release.keystore')
+  const propsPath = path.join(androidDir, 'keystore.properties')
+  if (fs.existsSync(ksPath)) {
+    console.log(`Keystore already exists at ${ksPath}`)
+  } else {
+    const pass = crypto.randomBytes(18).toString('base64url')
+    run(keytoolBin, [
+      '-genkeypair', '-v',
+      '-keystore', ksPath,
+      '-storepass', pass,
+      '-keypass', pass,
+      '-alias', 'shiru',
+      '-keyalg', 'RSA',
+      '-keysize', '2048',
+      '-validity', '10000',
+      '-dname', 'CN=Shiru, OU=Personal, O=Shiru, L=Local, ST=Local, C=US'
+    ], androidDir)
+    const escapedPath = ksPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:')
+    fs.writeFileSync(propsPath, `storeFile=${escapedPath}\nstorePassword=${pass}\nkeyAlias=shiru\nkeyPassword=${pass}\n`, 'utf8')
+    console.log(`Generated release keystore and wrote gitignored ${propsPath}`)
+  }
+  if (!has('--debug') && !has('--release') && !has('--install')) process.exit(0)
+}
+
+if (has('--pair')) {
+  const idx = argv.indexOf('--pair')
+  const target = argv[idx + 1]
+  const code = argv[idx + 2]
+  if (!target || !code) {
+    console.error('Usage: --pair <ip:port> <6-digit-code>')
+    process.exit(1)
+  }
+  run(adbBin, ['pair', target, code])
+}
+
+if (has('--connect')) {
+  const target = val('--connect')
+  if (!target) {
+    console.error('Usage: --connect <ip:port>')
+    process.exit(1)
+  }
+  run(adbBin, ['connect', target])
+}
+
+const isRelease = has('--release')
+if (has('--debug') || isRelease) {
+  if (!has('--skip-web')) {
+    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'build:web'])
+    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'exec', 'cap', 'sync', 'android'])
+  }
+  run(gradleBin, [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon'], androidDir)
+}
+
+if (has('--install')) {
+  const apkCandidates = isRelease
+    ? [
+        path.join(androidDir, 'app/build/outputs/apk/release/app-universal-release.apk'),
+        path.join(androidDir, 'app/build/outputs/apk/release/app-arm64-v8a-release.apk'),
+        path.join(androidDir, 'app/build/outputs/apk/release/app-release.apk')
+      ]
+    : [path.join(androidDir, 'app/build/outputs/apk/debug/app-debug.apk')]
+  const apk = apkCandidates.find((p) => fs.existsSync(p))
+  if (!apk) {
+    console.error('No built APK found. Run with --debug or --release first.')
+    process.exit(1)
+  }
+  console.log(`Installing ${apk}...`)
+  run(adbBin, ['install', '-r', apk])
+  const pkg = isRelease ? 'watch.shiru' : 'watch.shiru.dev'
+  try {
+    execFileSync(adbBin, ['shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], { env, stdio: 'inherit' })
+  } catch {}
+}

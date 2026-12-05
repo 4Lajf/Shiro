@@ -37,7 +37,7 @@ assert.match(main, /this\.mainWindow\.on\('blur', \(\) => windowFocus\(false\)\)
 assert.match(main, /this\.mainWindow\.on\('focus', \(\) => windowFocus\(true\)\)/)
 const fn = player.match(/function autoPopout \(focused\) \{.*\}\n/)?.[0] || ''
 assert.ok(fn, 'autoPopout')
-assert.match(fn, /if \(!\$settings\.playerAutoPiP \|\| !video\?\.readyState\) return/, 'nothing when off or with no video')
+assert.match(fn, /if \(!\$settings\.playerAutoPiP \|\| !engine\.ready\) return/, 'nothing when off or with no video')
 assert.match(fn, /!focused && !pip && !paused && !document\.pictureInPictureElement\) \{ togglePopout\(\); autoPip = pip;/, 'only while playing, not over another')
 assert.match(fn, /focused && autoPip && pip\) \{ autoPip = false; togglePopout\(\)/, 'closed on coming back only when it opened by itself')
 assert.match(fn, /if \(autoPip && !document\.pictureInPictureElement\) pip = false/, 'a refused one is put back')
