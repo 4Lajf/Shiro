@@ -139,19 +139,25 @@ export function remoteServerDisplayLabel (rawCfg, liveState = null) {
 }
 
 /**
- * Build an authenticated video stream URL for HTML5 `<video>` or external players.
- * HTML5 `<video>` cannot attach custom `Authorization` headers, so the stream route accepts `?token=`.
+ * Build an authenticated video stream URL for HTML5 `<video>` or libmpv/external players.
+ * Optionally appends `&quality=720p|480p` (and `&start=<sec>`) for bandwidth-adaptive transcoding.
  * @param {string} baseUrl
  * @param {string} episodeId
  * @param {string} token
+ * @param {{ quality?: 'original' | '720p' | '480p', startSec?: number }} [opts]
  * @returns {string}
  */
-export function buildRemoteStreamUrl (baseUrl, episodeId, token) {
+export function buildRemoteStreamUrl (baseUrl, episodeId, token, opts = {}) {
   const base = normalizeServerUrl(baseUrl)
   const id = encodeURIComponent(String(episodeId || '').trim())
   const tok = encodeURIComponent(String(token || '').trim())
   if (!base || !id || !tok) return ''
-  return `${base}/remote/v1/stream/${id}?token=${tok}`
+  let url = `${base}/remote/v1/stream/${id}?token=${tok}`
+  const q = String(opts?.quality || '').toLowerCase()
+  if (q === '720p' || q === '480p') url += `&quality=${q}`
+  const start = Number(opts?.startSec)
+  if (Number.isFinite(start) && start > 0) url += `&start=${Math.floor(start)}`
+  return url
 }
 
 /**

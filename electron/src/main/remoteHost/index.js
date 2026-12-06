@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, shell } from 'electron'
 import log from 'electron-log'
 import { createRemoteHostServer, generateRemoteToken } from './server.js'
 import { probeLanDiscovery } from './discovery.js'
@@ -278,6 +278,35 @@ export function attachRemoteHost (appCtx) {
   ipcMain.handle('remoteHost:sendWol', async (event, mac) => {
     if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
     return sendWakeOnLanPacket(mac)
+  })
+
+  ipcMain.handle('remoteHost:openSystemHelper', async (event, target = '') => {
+    if (!fromApp(event)) return { ok: false }
+    try {
+      if (target === 'tailscale') {
+        await shell.openExternal('https://tailscale.com/download')
+        return { ok: true }
+      }
+      if (target === 'power-settings') {
+        if (process.platform === 'win32') {
+          await shell.openExternal('ms-settings:powersleep')
+          return { ok: true }
+        }
+        if (process.platform === 'darwin') {
+          await shell.openExternal('x-apple.systempreferences:com.apple.preference.battery')
+          return { ok: true }
+        }
+        return { ok: false, error: 'Open your OS power settings manually.' }
+      }
+      if (target === 'device-manager' && process.platform === 'win32') {
+        const err = await shell.openPath('devmgmt.msc')
+        if (err) await shell.openExternal('ms-settings:network-status')
+        return { ok: true }
+      }
+      return { ok: false }
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
   })
 
   ipcMain.handle('remoteHost:runStorageCleanup', async (event, opts = {}) => {

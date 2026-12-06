@@ -328,6 +328,12 @@ export class ElectronMpvController {
       }
       return this.#applyShaderPreset(String(value || 'off'), [])
     }
+    if (name === 'shiru-audio-norm') {
+      const mode = String(value || 'off')
+      if (mode === 'balanced') return this.#player.property('af', 'lavfi=[dynaudnorm=f=250:g=31:m=3]')
+      if (mode === 'night') return this.#player.property('af', 'lavfi=[dynaudnorm=f=150:g=15:m=8]')
+      return this.#player.property('af', '')
+    }
     return this.#player.property(String(name), value)
   }
 

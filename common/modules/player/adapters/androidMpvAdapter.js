@@ -326,10 +326,67 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
       this._subPos = clampedPos
       await MPV.setProperty('sub-pos', clampedPos)
     }
+    if (opts.bgOpacity !== undefined && Number.isFinite(Number(opts.bgOpacity))) {
+      const alpha = Math.max(0, Math.min(1, Number(opts.bgOpacity)))
+      await MPV.setProperty('sub-back-color', `0/0/0/${alpha.toFixed(2)}`)
+    }
+    if (opts.assOverride !== undefined) {
+      const mode = ['no', 'scale', 'force'].includes(opts.assOverride) ? opts.assOverride : 'no'
+      await MPV.setProperty('sub-ass-override', mode)
+    }
   }
 
   async setVideoFit (fit) {
     await MPV.setProperty('panscan', fit === 'cover' ? 1.0 : 0.0)
+  }
+
+  async setVideoAspect (aspect = 'auto') {
+    const clean = ['auto', '16:9', '4:3', '21:9', 'fill'].includes(aspect) ? aspect : 'auto'
+    this._videoAspect = clean
+    if (clean === 'fill') {
+      await MPV.setProperty('video-aspect-override', '-1')
+      await MPV.setProperty('panscan', 1.0)
+    } else if (clean === 'auto') {
+      await MPV.setProperty('video-aspect-override', '-1')
+      await MPV.setProperty('panscan', 0.0)
+    } else {
+      await MPV.setProperty('panscan', 0.0)
+      await MPV.setProperty('video-aspect-override', clean)
+    }
+  }
+
+  async setAudioNormMode (mode = 'off') {
+    const clean = ['off', 'balanced', 'night'].includes(mode) ? mode : 'off'
+    this._audioNormMode = clean
+    await MPV.setProperty('shiru-audio-norm', clean)
+  }
+
+  async frameStep (dir = 1) {
+    await MPV.command(dir < 0 ? 'frame-back-step' : 'frame-step')
+  }
+
+  async setAbLoop (action = 'cycle') {
+    if (action === 'clear') {
+      this._abLoop = { a: null, b: null }
+      await MPV.setProperty('ab-loop-a', 'no')
+      await MPV.setProperty('ab-loop-b', 'no')
+      return this._abLoop
+    }
+    const now = Number(this.currentTime) || 0
+    if (action === 'set-a' || (action === 'cycle' && this._abLoop.a == null)) {
+      this._abLoop = { a: now, b: null }
+      await MPV.setProperty('ab-loop-a', now)
+      await MPV.setProperty('ab-loop-b', 'no')
+    } else if (action === 'set-b' || (action === 'cycle' && this._abLoop.b == null)) {
+      const b = Math.max(now, (this._abLoop.a ?? 0) + 0.25)
+      this._abLoop = { a: this._abLoop.a ?? 0, b }
+      await MPV.setProperty('ab-loop-b', b)
+    } else {
+      this._abLoop = { a: null, b: null }
+      await MPV.setProperty('ab-loop-a', 'no')
+      await MPV.setProperty('ab-loop-b', 'no')
+    }
+    return this._abLoop
   }
 
   async setDeband (enabled) {

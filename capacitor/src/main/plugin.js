@@ -53,7 +53,17 @@ export const RemoteDiscovery = {
     } catch {
       return { ok: false, running: false, relayUrl: '' }
     }
-  }
+  },
+  getDeviceSetupStatus: async () => {
+    try {
+      return await RemoteDiscoveryPlugin.getDeviceSetupStatus()
+    } catch {
+      return { ok: false, tailscaleInstalled: false, tailscaleConnected: false, batteryUnrestricted: false }
+    }
+  },
+  openTailscaleSetup: () => RemoteDiscoveryPlugin.openTailscaleSetup().catch(() => ({ ok: false })),
+  openBatterySettings: () => RemoteDiscoveryPlugin.openBatterySettings().catch(() => ({ ok: false })),
+  openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false }))
 }
 
 const QrScannerPlugin = registerPlugin('QrScanner')
@@ -72,6 +82,13 @@ export const TvChannels = {
   syncWatchNext: async (programs = []) => {
     try {
       return await TvChannelsPlugin.syncWatchNext({ programs })
+    } catch {
+      return { ok: false }
+    }
+  },
+  syncPreviewChannel: async (programs = [], channelTitle = 'Shiru — Library & Airing') => {
+    try {
+      return await TvChannelsPlugin.syncPreviewChannel({ programs, channelTitle })
     } catch {
       return { ok: false }
     }

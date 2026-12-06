@@ -22,6 +22,7 @@ import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
+import { detectFfmpegPath, streamTranscodedEpisode } from './transcode.js'
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
@@ -681,6 +682,7 @@ export function createRemoteHostServer (opts = {}) {
             profile: true,
             cast: true,
             wol: Boolean(st.mac),
+            transcode: Boolean(detectFfmpegPath()),
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           }
         })
@@ -729,6 +731,12 @@ export function createRemoteHostServer (opts = {}) {
         if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
 
         if (parts.length === 4) {
+          const quality = String(urlObj.searchParams.get('quality') || '').toLowerCase()
+          const startSec = Number(urlObj.searchParams.get('start')) || 0
+          if ((quality === '720p' || quality === '480p') && detectFfmpegPath()) {
+            const ok = streamTranscodedEpisode(req, res, entry.path, { quality, startSec })
+            if (ok) return
+          }
           return await serveStream(req, res, entry)
         }
         if (parts.length === 6 && parts[4] === 'subtitles') {
@@ -814,6 +822,7 @@ export function createRemoteHostServer (opts = {}) {
             events: true,
             profile: true,
             cast: true,
+            transcode: Boolean(detectFfmpegPath()),
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           },
           counts: {

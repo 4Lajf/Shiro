@@ -12,17 +12,18 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte'
   import { createPlayerEngine } from '@/modules/player/engine.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
-  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey } from '@/modules/player/trackMatcher.js'
+  import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
+  import { searchOnlineSubtitles, downloadOnlineSubtitle } from '@/modules/player/subtitleSearch.js'
   import PiP from '@/modules/player/pip.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
   import Thumbnails from '@/modules/player/thumbnails.js'
   import Chapters from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
-  import { remoteServerEnabled, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, remoteLibraryEpisodes, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import { onTvCastPlayerCommand, tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
-  import { cleanupWatchedOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
+  import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
   import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
@@ -301,6 +302,7 @@
   lobbyEmitter.addEventListener('playerupdate', onLobbyPlayerUpdate)
   lobbyEmitter.addEventListener('setindex', onLobbySetIndex)
   onDestroy(() => {
+    clearSleepTimer()
     w2gEmitter.removeEventListener('playerupdate', onSyncplayPlayerUpdate)
     w2gEmitter.removeEventListener('playlistindex', onSyncplayPlaylistIndex)
     lobbyEmitter.removeEventListener('playerupdate', onLobbyPlayerUpdate)
@@ -464,8 +466,16 @@
       missingFont: $settings.missingFont !== false,
       disableBlur: !!$settings.disableSubtitleBlur,
       scale: Number($settings.subtitleScale) || 1,
-      pos: Number.isFinite(Number($settings.subtitlePos)) ? Number($settings.subtitlePos) : 100
+      pos: Number.isFinite(Number($settings.subtitlePos)) ? Number($settings.subtitlePos) : 100,
+      bgOpacity: Number($settings.subtitleBgOpacity) || 0,
+      assOverride: $settings.subtitleAssOverride || 'no'
     }).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setAudioNormMode((Boolean(src) && !externalPlayback) ? ($settings.audioNormMode || 'off') : 'off').catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setVideoAspect((Boolean(src) && !externalPlayback) ? ($settings.playerVideoAspect || (fitWidth ? 'fill' : 'auto')) : 'auto').catch(() => {})
   }
   $: if (engineMounted) {
     engine.setShaderPreset(
@@ -501,11 +511,22 @@
     errorToasts.clear()
   }
 
+  function mediaTrackMemoryKey () {
+    return `${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name || ''}`
+  }
+
+  function setLastAudio (key) {
+    const showKey = mediaTrackMemoryKey()
+    if (!showKey || !key) return
+    cache.setEntry(caches.HISTORY, 'lastAudio', { ...(cache.getEntry(caches.HISTORY, 'lastAudio') || {}), [showKey]: key })
+  }
+
   function checkAudio () {
     volume.restore(engine, media)
     if (src && audioTracks.length > 1) {
-      const preferredId = pickPreferredAudioTrack(audioTracks, $settings.audioLanguage)
-      if (preferredId != null) selectAudio(preferredId)
+      const lastAudio = cache.getEntry(caches.HISTORY, 'lastAudio')?.[mediaTrackMemoryKey()] || null
+      const preferredId = pickPreferredAudioTrack(audioTracks, $settings.audioLanguage, lastAudio)
+      if (preferredId != null) selectAudio(preferredId, false)
     }
   }
 
@@ -846,6 +867,135 @@
   let audioDelay = 0
   $: if (engineMounted) engine.setAudioDelay(audioDelay).catch(() => {})
 
+  // Sleep Timer ('off' | 'episode' | minutes number)
+  let sleepTimerMode = 'off'
+  let sleepEndsAt = 0
+  let sleepRemainingMin = 0
+  let sleepInterval = null
+
+  function clearSleepTimer () {
+    sleepTimerMode = 'off'
+    sleepEndsAt = 0
+    sleepRemainingMin = 0
+    if (sleepInterval) {
+      clearInterval(sleepInterval)
+      sleepInterval = null
+    }
+  }
+
+  function setSleepTimer (mode) {
+    clearSleepTimer()
+    if (!mode || mode === 'off') {
+      toast.message('Sleep timer turned off')
+      return
+    }
+    sleepTimerMode = mode
+    if (mode === 'episode') {
+      toast.success('Sleep timer set', { description: 'Playback will stop after this episode finishes.' })
+      return
+    }
+    const mins = Math.max(1, Number(mode) || 30)
+    sleepEndsAt = Date.now() + mins * 60_000
+    sleepRemainingMin = mins
+    toast.success(`Sleep timer set for ${mins} min`)
+    sleepInterval = setInterval(() => {
+      const leftMs = sleepEndsAt - Date.now()
+      if (leftMs <= 0) {
+        clearSleepTimer()
+        if (!paused) setPaused(true)
+        toast.message('Sleep timer ended — playback paused')
+      } else {
+        sleepRemainingMin = Math.max(1, Math.ceil(leftMs / 60_000))
+      }
+    }, 10_000)
+    sleepInterval.unref?.()
+  }
+
+  $: sleepTimerLabel = sleepTimerMode === 'episode'
+    ? 'End of ep'
+    : (sleepEndsAt > 0 ? `${sleepRemainingMin}m` : 'Off')
+
+  // A-B Loop & Frame-step
+  let abLoopState = { a: null, b: null }
+  async function triggerAbLoop (action = 'cycle') {
+    const next = await engine.setAbLoop(action).catch(() => ({ a: null, b: null }))
+    abLoopState = next || { a: null, b: null }
+    if (abLoopState.a != null && abLoopState.b != null) {
+      toast.message(`A-B Loop: ${toTS(abLoopState.a)} → ${toTS(abLoopState.b)}`)
+    } else if (abLoopState.a != null) {
+      toast.message(`Loop start (A) set at ${toTS(abLoopState.a)}`)
+    } else {
+      toast.message('A-B Loop cleared')
+    }
+  }
+
+  async function stepFrame (dir = 1) {
+    if (!engineMounted || externalPlayback) return
+    await engine.frameStep(dir).catch(() => {})
+  }
+
+  // Online subtitle search (AnimeTosho + optional Jimaku)
+  let onlineSubsLoading = false
+  let onlineSubResults = []
+  async function runOnlineSubSearch () {
+    if (onlineSubsLoading) return
+    onlineSubsLoading = true
+    try {
+      const title = media?.media?.title?.romaji || media?.media?.title?.english || media?.title || ''
+      const res = await searchOnlineSubtitles({
+        anilistId: media?.media?.id || null,
+        title,
+        episode: media?.episode ?? null,
+        jimakuApiKey: $settings.jimakuApiKey || ''
+      })
+      onlineSubResults = res.results || []
+      if (!onlineSubResults.length) {
+        toast.message('No online subtitles found for this episode', {
+          description: res.hasJimakuKey ? 'Try local Add Subtitles instead.' : 'Tip: Add an optional Jimaku API key in Settings → Player for Japanese subtitles.'
+        })
+      } else {
+        toast.success(`Found ${onlineSubResults.length} online subtitle${onlineSubResults.length === 1 ? '' : 's'}`, {
+          description: 'Open Subtitles → Online Subtitles to load one.'
+        })
+      }
+    } finally {
+      onlineSubsLoading = false
+    }
+  }
+
+  async function applyOnlineSubtitle (item, asSecondary = false) {
+    if (!item?.url) return
+    const dl = await downloadOnlineSubtitle(item.url)
+    if (!dl.ok || !dl.content) {
+      toast.error('Could not download subtitle', { description: dl.error || 'Try another result.' })
+      return
+    }
+    const added = await engine.addExternalSubtitle({ content: dl.content, name: item.name || 'Online.ass' }, !asSecondary).catch(() => null)
+    if (asSecondary && added?.id) {
+      selectSecondarySubtitle(added.id)
+      toast.success(`Loaded secondary subtitle: ${item.name}`)
+    } else if (added?.id) {
+      toast.success(`Loaded subtitle: ${item.name}`)
+    }
+  }
+
+  const AUDIO_NORM_LABELS = { off: 'Off', balanced: 'Balanced', night: 'Night Mode' }
+  const ASPECT_LABELS = { auto: 'Auto', '16:9': '16:9', '4:3': '4:3', '21:9': '21:9', fill: 'Fill' }
+
+  function cycleAudioTrack () {
+    if (!audioTracks.length) return
+    const idx = audioTracks.findIndex((t) => t.selected)
+    const next = audioTracks[(idx + 1) % audioTracks.length]
+    if (next) selectAudio(next.id, true)
+  }
+
+  function cycleAudioNorm () {
+    const order = ['off', 'balanced', 'night']
+    const next = order[(order.indexOf($settings.audioNormMode || 'off') + 1) % order.length]
+    $settings.audioNormMode = next
+    toast.message(`Audio normalization: ${AUDIO_NORM_LABELS[next]}`)
+  }
+
   let anime4kInstalled = false
   let customShaderCount = 0
   function refreshPlayerShaderInventory () {
@@ -1015,6 +1165,12 @@
   })
   async function tryPlayNext () {
     currentSkippable = null
+    if (sleepTimerMode === 'episode') {
+      clearSleepTimer()
+      if (!paused) setPaused(true)
+      toast.message('Sleep timer ended — stopped after episode')
+      return
+    }
     if ($state?.connected) {
       if (followingPlaylistSwitch) return
       const step = decideNextPlaylistStep({
@@ -1135,8 +1291,13 @@
   function rewind () {
     seek(-settings.value.playerSeek)
   }
-  function selectAudio (id) {
-    if (id == null || engine.activeAudioId === Number(id)) return
+  function selectAudio (id, remember = true) {
+    if (id == null) return
+    if (remember) {
+      const chosen = audioTracks.find((t) => t.id === Number(id))
+      if (chosen) setLastAudio(formatRememberedAudioKey(chosen))
+    }
+    if (engine.activeAudioId === Number(id)) return
     engine.selectAudioTrack(id).catch(() => {})
   }
   function selectVideo (id) {
@@ -1349,6 +1510,51 @@
       icon: SlidersVertical,
       type: 'icon',
       desc: 'Toggle Volume Limit Increase'
+    },
+    Period: {
+      fn: () => !viewAnime && stepFrame(1),
+      id: 'frame_next',
+      desc: 'Next Frame'
+    },
+    Comma: {
+      fn: () => !viewAnime && stepFrame(-1),
+      id: 'frame_prev',
+      desc: 'Previous Frame'
+    },
+    KeyL: {
+      fn: () => !viewAnime && triggerAbLoop('cycle'),
+      id: 'ab_loop',
+      desc: 'Cycle A-B Loop'
+    },
+    MediaTrackNext: {
+      fn: () => !viewAnime && playNext(),
+      id: 'tv_next',
+      desc: 'Next Episode (Remote)'
+    },
+    MediaTrackPrevious: {
+      fn: () => !viewAnime && playLast(),
+      id: 'tv_prev',
+      desc: 'Previous Episode (Remote)'
+    },
+    ColorF0Red: {
+      fn: () => !viewAnime && skip(),
+      id: 'tv_red_skip',
+      desc: 'Skip Intro (Remote Red)'
+    },
+    ColorF1Green: {
+      fn: () => !viewAnime && cycleSubtitles(),
+      id: 'tv_green_sub',
+      desc: 'Cycle Subtitles (Remote Green)'
+    },
+    ColorF2Yellow: {
+      fn: () => !viewAnime && cycleAudioTrack(),
+      id: 'tv_yellow_audio',
+      desc: 'Cycle Audio (Remote Yellow)'
+    },
+    ColorF3Blue: {
+      fn: () => !viewAnime && cycleAudioNorm(),
+      id: 'tv_blue_night',
+      desc: 'Cycle Night Mode (Remote Blue)'
     },
     ArrowLeft: {
       fn: e => {
@@ -1653,6 +1859,13 @@
       externalPlayerReady = false
       if (media?.media?.id && media?.episode != null) {
         cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
+        smartPrefetchNextEpisodes({
+          anilistId: media.media.id,
+          afterEpisode: media.episode,
+          episodes: $remoteLibraryEpisodes || [],
+          title: media?.media?.title?.userPreferred || media?.title || '',
+          maxCount: Number($settings.smartPrefetchCount) || 2
+        }).catch(() => {})
       }
       const _media = media.episodeRange ? structuredClone(media) : media
       if (media.episodeRange) _media.episode = media.episodeRange.last
@@ -2412,6 +2625,12 @@
             onSelect: () => fileInput.click()
           }] : []),
           ...(!externalPlayback ? [{
+            icon: Search,
+            label: onlineSubsLoading ? 'Searching online subs…' : 'Search Online Subtitles',
+            value: onlineSubResults.length ? `${onlineSubResults.length}` : undefined,
+            onSelect: () => runOnlineSubSearch()
+          }] : []),
+          ...(!externalPlayback ? [{
             icon: ScreenShare,
             label: 'Screenshot',
             onSelect: () => screenshot(engine)
@@ -2461,6 +2680,58 @@
               valueCSS: ($settings.playerShaderPreset || 'off') === preset.id ? 'text-primary font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
               onSelect: () => { $settings.playerShaderPreset = preset.id }
             }))
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: SlidersVertical,
+            label: 'Night Mode / Audio',
+            value: AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off',
+            children: ['off', 'balanced', 'night'].map((mode) => ({
+              label: mode === 'off' ? 'Original (Off)' : (mode === 'balanced' ? 'Balanced (Gentle)' : 'Night Mode (Strong)'),
+              value: ($settings.audioNormMode || 'off') === mode ? '✓' : undefined,
+              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+              onSelect: () => { $settings.audioNormMode = mode }
+            }))
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: Proportions,
+            label: 'Aspect Ratio',
+            value: ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Auto',
+            children: ['auto', '16:9', '4:3', '21:9', 'fill'].map((asp) => ({
+              label: asp === 'auto' ? 'Auto (Original)' : (asp === 'fill' ? 'Fill / Zoom' : asp),
+              value: ($settings.playerVideoAspect || 'auto') === asp ? '✓' : undefined,
+              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+              onSelect: () => { $settings.playerVideoAspect = asp }
+            }))
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: Timer,
+            label: 'Sleep Timer',
+            value: sleepTimerLabel,
+            children: [
+              { label: 'Off', mode: 'off' },
+              { label: 'End of this episode', mode: 'episode' },
+              { label: '15 minutes', mode: 15 },
+              { label: '30 minutes', mode: 30 },
+              { label: '45 minutes', mode: 45 },
+              { label: '60 minutes', mode: 60 }
+            ].map((opt) => ({
+              label: opt.label,
+              value: sleepTimerMode === opt.mode ? '✓' : undefined,
+              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+              onSelect: () => setSleepTimer(opt.mode)
+            }))
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: RefreshCcw,
+            label: 'A-B Loop & Frame Step',
+            value: abLoopState.a != null ? (abLoopState.b != null ? 'Active' : 'A set') : 'Off',
+            children: [
+              { label: 'Set Loop Start (A)', onSelect: () => triggerAbLoop('set-a') },
+              { label: 'Set Loop End (B)', onSelect: () => triggerAbLoop('set-b') },
+              { label: 'Clear A-B Loop', onSelect: () => triggerAbLoop('clear') },
+              { label: 'Step Back 1 Frame (,)', onSelect: () => stepFrame(-1) },
+              { label: 'Step Forward 1 Frame (.)', onSelect: () => stepFrame(1) }
+            ]
           }] : []),
           ...(!externalPlayback ? [{
             icon: Contrast,
@@ -2531,14 +2802,71 @@
                 {
                   type: 'input',
                   icon: Timer,
-                  label: 'Offset',
+                  label: 'Offset (sec)',
                   inputmode: 'numeric',
                   pattern: '-?[0-9]*.?[0-9]*',
                   step: '0.1',
                   min: -9999,
                   max: 9999,
                   value: subDelay,
-                  onInput: (/** @type {number} */ value) => (subDelay = value)
+                  onInput: (/** @type {number} */ value) => (subDelay = Number(value) || 0)
+                },
+                {
+                  label: 'Timing Nudge',
+                  value: subDelay ? `${subDelay > 0 ? '+' : ''}${subDelay.toFixed(2)}s` : '0s',
+                  children: [
+                    { label: '-0.25s (Earlier)', onSelect: () => (subDelay = Math.round((subDelay - 0.25) * 100) / 100) },
+                    { label: '-0.10s (Earlier)', onSelect: () => (subDelay = Math.round((subDelay - 0.1) * 100) / 100) },
+                    { label: 'Reset to 0s', onSelect: () => (subDelay = 0) },
+                    { label: '+0.10s (Later)', onSelect: () => (subDelay = Math.round((subDelay + 0.1) * 100) / 100) },
+                    { label: '+0.25s (Later)', onSelect: () => (subDelay = Math.round((subDelay + 0.25) * 100) / 100) }
+                  ]
+                },
+                {
+                  label: 'Background Box',
+                  value: Number($settings.subtitleBgOpacity) > 0 ? `${Math.round(Number($settings.subtitleBgOpacity) * 100)}%` : 'Off',
+                  children: [
+                    { label: 'None', op: 0 },
+                    { label: 'Light (35%)', op: 0.35 },
+                    { label: 'Dark (65%)', op: 0.65 },
+                    { label: 'Solid (85%)', op: 0.85 }
+                  ].map((opt) => ({
+                    label: opt.label,
+                    value: Math.abs((Number($settings.subtitleBgOpacity) || 0) - opt.op) < 0.05 ? '✓' : undefined,
+                    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.subtitleBgOpacity = opt.op }
+                  }))
+                },
+                {
+                  label: 'ASS Styling',
+                  value: $settings.subtitleAssOverride === 'force' ? 'Plain' : ($settings.subtitleAssOverride === 'scale' ? 'Scaled' : 'Original'),
+                  children: [
+                    { label: 'Keep original styling', v: 'no' },
+                    { label: 'Scale with size', v: 'scale' },
+                    { label: 'Force plain style', v: 'force' }
+                  ].map((opt) => ({
+                    label: opt.label,
+                    value: ($settings.subtitleAssOverride || 'no') === opt.v ? '✓' : undefined,
+                    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.subtitleAssOverride = opt.v }
+                  }))
+                },
+                {
+                  label: onlineSubsLoading ? 'Searching online…' : 'Online Subtitles',
+                  value: onlineSubResults.length ? `${onlineSubResults.length}` : 'Search',
+                  children: [
+                    {
+                      label: onlineSubsLoading ? 'Searching…' : 'Search AnimeTosho / Jimaku',
+                      onSelect: () => runOnlineSubSearch()
+                    },
+                    ...onlineSubResults.slice(0, 10).map((item) => ({
+                      label: `[${item.source}] ${item.label.slice(0, 38)}`,
+                      children: [
+                        { label: 'Load as Primary Subtitle', close: true, onSelect: () => applyOnlineSubtitle(item, false) },
+                        { label: 'Load as Secondary (Dual Sub)', close: true, onSelect: () => applyOnlineSubtitle(item, true) }
+                      ]
+                    }))
+                  ]
                 },
                 {
                   icon: SlidersVertical,

@@ -1,5 +1,13 @@
 package watch.shiru.plugin;
 
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -387,6 +395,99 @@ public class RemoteDiscovery extends Plugin {
       res.put("ok", true);
       call.resolve(res);
     });
+  }
+
+  private boolean isPackageInstalled(String pkg) {
+    try {
+      getContext().getPackageManager().getPackageInfo(pkg, 0);
+      return true;
+    } catch (Exception ignored) {
+      return false;
+    }
+  }
+
+  @PluginMethod
+  public void getDeviceSetupStatus(PluginCall call) {
+    executor.execute(() -> {
+      Context ctx = getContext();
+      boolean tailscaleInstalled = isPackageInstalled("com.tailscale.ipn");
+      String tailscaleIp = detectTailscaleIp();
+      boolean batteryUnrestricted = false;
+      try {
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+          batteryUnrestricted = pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        }
+      } catch (Exception ignored) {}
+
+      JSObject res = new JSObject();
+      res.put("ok", true);
+      res.put("tailscaleInstalled", tailscaleInstalled);
+      res.put("tailscaleConnected", !tailscaleIp.isEmpty());
+      res.put("tailscaleIp", tailscaleIp);
+      res.put("batteryUnrestricted", batteryUnrestricted);
+      call.resolve(res);
+    });
+  }
+
+  @PluginMethod
+  public void openTailscaleSetup(PluginCall call) {
+    Context ctx = getContext();
+    try {
+      if (isPackageInstalled("com.tailscale.ipn")) {
+        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+        if (launch != null) {
+          launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+          ctx.startActivity(launch);
+          call.resolve(new JSObject().put("ok", true).put("action", "opened"));
+          return;
+        }
+      }
+      Intent playIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.tailscale.ipn"));
+      playIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      try {
+        ctx.startActivity(playIntent);
+      } catch (Exception ignored) {
+        Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn"));
+        webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ctx.startActivity(webIntent);
+      }
+      call.resolve(new JSObject().put("ok", true).put("action", "store"));
+    } catch (Exception e) {
+      call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Could not open Tailscale"));
+    }
+  }
+
+  @PluginMethod
+  public void openBatterySettings(PluginCall call) {
+    Context ctx = getContext();
+    try {
+      Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      try {
+        ctx.startActivity(intent);
+      } catch (Exception ignored) {
+        Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+        details.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ctx.startActivity(details);
+      }
+      call.resolve(new JSObject().put("ok", true));
+    } catch (Exception e) {
+      call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Could not open battery settings"));
+    }
+  }
+
+  @PluginMethod
+  public void openPowerSettings(PluginCall call) {
+    Context ctx = getContext();
+    try {
+      Intent intent = new Intent(Settings.ACTION_SETTINGS);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      ctx.startActivity(intent);
+      call.resolve(new JSObject().put("ok", true));
+    } catch (Exception e) {
+      call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Could not open system settings"));
+    }
   }
 
   @Override

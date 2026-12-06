@@ -1,9 +1,12 @@
 package watch.shiru.plugin
 
 import android.annotation.SuppressLint
+import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
+import androidx.tvprovider.media.tv.Channel
+import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
 import com.getcapacitor.JSObject
@@ -134,6 +137,100 @@ class TvChannels : Plugin() {
             } catch (e: Exception) {
                 Log.w(TAG, "Watch Next sync skipped: ${e.message}")
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Watch Next unavailable"))
+            }
+        }
+    }
+
+    /**
+     * Publishes a dedicated Shiru Home Screen Preview Channel row ("Shiru — Library & Airing")
+     * on Android TV / Google TV launchers alongside the system Watch Next row.
+     */
+    @SuppressLint("RestrictedApi")
+    @PluginMethod
+    fun syncPreviewChannel(call: PluginCall) {
+        val items = call.getArray("programs")
+        val channelTitle = call.getString("channelTitle", "Shiru — Library & Airing") ?: "Shiru — Library & Airing"
+        if (!isLeanbackDevice() || items == null) {
+            call.resolve(JSObject().put("ok", false).put("supported", isLeanbackDevice()))
+            return
+        }
+
+        executor.execute {
+            try {
+                val resolver = context.contentResolver
+                val internalChannelId = "shiru:library-channel"
+                var channelId = -1L
+
+                resolver.query(
+                    TvContractCompat.Channels.CONTENT_URI,
+                    arrayOf(TvContractCompat.Channels._ID, TvContractCompat.Channels.COLUMN_INTERNAL_PROVIDER_ID),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(TvContractCompat.Channels._ID)
+                    val provIdx = cursor.getColumnIndex(TvContractCompat.Channels.COLUMN_INTERNAL_PROVIDER_ID)
+                    while (cursor.moveToNext()) {
+                        if (idIdx >= 0 && provIdx >= 0 && cursor.getString(provIdx) == internalChannelId) {
+                            channelId = cursor.getLong(idIdx)
+                            break
+                        }
+                    }
+                }
+
+                if (channelId < 0L) {
+                    val channel = Channel.Builder()
+                        .setType(TvContractCompat.Channels.TYPE_PREVIEW)
+                        .setDisplayName(channelTitle)
+                        .setInternalProviderId(internalChannelId)
+                        .setAppLinkIntentUri(Uri.parse("shiru://home"))
+                        .build()
+                    val insertedUri = resolver.insert(TvContractCompat.Channels.CONTENT_URI, channel.toContentValues())
+                    if (insertedUri != null) {
+                        channelId = ContentUris.parseId(insertedUri)
+                        TvContractCompat.requestChannelBrowsable(context, channelId)
+                    }
+                }
+
+                if (channelId < 0L) {
+                    call.resolve(JSObject().put("ok", false).put("error", "Could not create preview channel"))
+                    return@execute
+                }
+
+                // Clear old programs in this channel and publish the latest up to 15 cards.
+                resolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(channelId), null, null)
+
+                var synced = 0
+                val limit = minOf(items.length(), 15)
+                for (i in 0 until limit) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val mediaId = obj.optInt("mediaId", 0)
+                    if (mediaId <= 0) continue
+                    val episode = obj.optInt("episode", 1)
+                    val title = obj.optString("title", "").trim()
+                    if (title.isEmpty()) continue
+                    val posterUrl = obj.optString("posterUrl", "").trim()
+
+                    val builder = PreviewProgram.Builder()
+                        .setChannelId(channelId)
+                        .setType(TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE)
+                        .setTitle(title)
+                        .setEpisodeNumber(episode)
+                        .setInternalProviderId("shiru-ch:$mediaId:$episode")
+                        .setIntentUri(Uri.parse("shiru://anime/$mediaId?episode=$episode"))
+                        .setWeight(limit - i)
+
+                    if (posterUrl.startsWith("http://") || posterUrl.startsWith("https://")) {
+                        builder.setPosterArtUri(Uri.parse(posterUrl))
+                    }
+                    resolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, builder.build().toContentValues())
+                    synced++
+                }
+
+                call.resolve(JSObject().put("ok", true).put("channelId", channelId).put("synced", synced))
+            } catch (e: Exception) {
+                Log.w(TAG, "Preview channel sync skipped: ${e.message}")
+                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Preview channel unavailable"))
             }
         }
     }

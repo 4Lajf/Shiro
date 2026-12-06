@@ -45,6 +45,17 @@
     { value: 'pc', label: 'Shiru on PC' },
     { value: 'custom', label: 'External server / NAS (anime-release-index)' }
   ]
+  const STREAM_QUALITY_OPTIONS = [
+    { value: 'auto', label: 'Auto (Original on Wi-Fi, 720p away)' },
+    { value: 'original', label: 'Original quality (Direct Play)' },
+    { value: '720p', label: '720p (Bandwidth saver)' },
+    { value: '480p', label: '480p (Low mobile data)' }
+  ]
+  const PREFETCH_COUNT_OPTIONS = [
+    { value: 1, label: 'Next 1 episode' },
+    { value: 2, label: 'Next 2 episodes' },
+    { value: 3, label: 'Next 3 episodes' }
+  ]
 
   // Ensure settings.remoteServer always exists before binding.
   $: if (!settings.remoteServer || typeof settings.remoteServer !== 'object') {
@@ -72,6 +83,7 @@
   let wakingBusy = false
   let tvRelayStatus = { running: false, relayUrl: '', tailscaleIp: '', port: 8790 }
   let tvRelayBusy = false
+  let deviceSetup = { tailscaleInstalled: false, tailscaleConnected: false, tailscaleIp: '', batteryUnrestricted: false }
   let discoveredServers = []
   let showClientToken = false
   let nowTick = Date.now()
@@ -173,11 +185,35 @@
   }
 
   async function refreshTvRelay () {
-    if (!SUPPORTS.isTV || typeof ANDROID.getWolRelayStatus !== 'function') return
+    if (!SUPPORTS.isAndroid) return
     try {
-      const st = await ANDROID.getWolRelayStatus()
-      if (st && typeof st === 'object') tvRelayStatus = st
+      if (typeof ANDROID.getDeviceSetupStatus === 'function') {
+        const dev = await ANDROID.getDeviceSetupStatus()
+        if (dev && typeof dev === 'object') deviceSetup = dev
+      }
+      if (SUPPORTS.isTV && typeof ANDROID.getWolRelayStatus === 'function') {
+        const st = await ANDROID.getWolRelayStatus()
+        if (st && typeof st === 'object') tvRelayStatus = st
+      }
     } catch {}
+  }
+
+  async function openAndroidTailscale () {
+    await ANDROID.openTailscaleSetup()
+    setTimeout(() => refreshTvRelay(), 2500)
+  }
+
+  async function openAndroidBattery () {
+    await ANDROID.openBatterySettings()
+    setTimeout(() => refreshTvRelay(), 2500)
+  }
+
+  async function openAndroidPower () {
+    await ANDROID.openPowerSettings()
+  }
+
+  async function openPcHelper (target) {
+    await REMOTE_HOST.openSystemHelper(target)
   }
 
   async function toggleTvWolRelay (e) {
@@ -391,7 +427,7 @@
 
   onMount(() => {
     if (REMOTE_HOST.supported) syncHostFromStatus()
-    if (SUPPORTS.isTV) refreshTvRelay()
+    if (SUPPORTS.isAndroid) refreshTvRelay()
     tickTimer = setInterval(() => {
       if (host?.pairing?.expiresAt) nowTick = Date.now()
     }, 1000)
@@ -549,6 +585,19 @@
             {#if wolGuideOpen}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
             <span>Setup guide</span>
           </button>
+          <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('power-settings')}>
+            Power & Sleep settings
+          </button>
+          {#if !host?.tailscaleIp}
+            <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('tailscale')}>
+              Install Tailscale
+            </button>
+          {/if}
+          {#if wolStatus?.platform === 'win32' && !wolStatus?.osReady}
+            <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('device-manager')}>
+              Device Manager
+            </button>
+          {/if}
         </div>
         {#if wolGuideOpen && wolStatus?.steps?.length}
           <div class='rounded p-10 bg-dark-light border border-secondary font-size-12 d-flex flex-column gap-5'>
@@ -686,6 +735,27 @@
       />
     </SettingCard>
 
+    {#if SUPPORTS.isAndroid}
+      <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : 'One-click shortcuts to install/open Tailscale and adjust Android power & battery settings.'}>
+        <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-450'>
+          <button type='button' class='btn btn-sm {deviceSetup.tailscaleConnected ? "btn-secondary" : "btn-primary"}' on:click={openAndroidTailscale}>
+            {deviceSetup.tailscaleConnected ? 'Open Tailscale' : (deviceSetup.tailscaleInstalled ? 'Connect Tailscale' : 'Install Tailscale')}
+          </button>
+          <button type='button' class='btn btn-secondary btn-sm' on:click={openAndroidBattery}>
+            {deviceSetup.batteryUnrestricted ? 'Battery: Unrestricted ✓' : 'Allow background battery'}
+          </button>
+          {#if SUPPORTS.isTV}
+            <button type='button' class='btn btn-secondary btn-sm' on:click={openAndroidPower}>
+              TV Power & Standby settings
+            </button>
+          {/if}
+          <button type='button' class='btn btn-secondary btn-sm' on:click={refreshTvRelay}>
+            Re-check
+          </button>
+        </div>
+      </SettingCard>
+    {/if}
+
     {#if SUPPORTS.isTV}
       <SettingCard title='Act as Wake-on-LAN relay for PC' description='Lets your phone wake your PC over Tailscale through this TV while the TV is awake or in quick standby. Built-in smart TVs may pause apps during long deep standby.'>
         <div class='d-flex flex-column gap-10 mw-full w-400'>
@@ -694,11 +764,15 @@
             <label for='tv-wol-relay'>{tvRelayStatus.running ? 'On' : 'Off'}</label>
           </div>
           {#if tvRelayStatus.running}
-            <div class='font-size-12 text-muted'>
+            <div class='d-flex flex-wrap align-items-center gap-10 font-size-12 text-muted'>
               {#if tvRelayStatus.relayUrl}
-                Relay URL for your phone: <code>{tvRelayStatus.relayUrl}</code>
+                <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
+                <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
+                  {#if copiedKey === 'tvRelay'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
+                  <span>Copy URL</span>
+                </button>
               {:else}
-                Listening on port {tvRelayStatus.port}. Install Tailscale on this TV to get a remote Tailscale URL.
+                <span>Listening on port {tvRelayStatus.port}. Tap "Install Tailscale" above to get a remote Tailscale URL.</span>
               {/if}
             </div>
           {/if}
@@ -783,6 +857,16 @@
     </div>
   </SettingCard>
 
+  <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original MKVs on home Wi-Fi, or transcode on the fly with ffmpeg when on cellular / away via Tailscale.' : 'Uses direct play unless ffmpeg is installed on your Shiru PC or server for on-the-fly 720p/480p transcoding.'}>
+    <SelectMenu
+      variant='control'
+      class='bg-dark mw-260 w-260'
+      label='Remote stream quality'
+      options={STREAM_QUALITY_OPTIONS}
+      bind:value={settings.remoteStreamQuality}
+    />
+  </SettingCard>
+
   <SettingCard title='Sync settings & local watchlist' description={$remoteEventsConnected ? 'Live updates active. Keep playback preferences and signed-out lists synced across your devices.' : 'Keep playback preferences and signed-out lists synced across your devices.'}>
     <div class='d-flex flex-wrap align-items-center gap-10'>
       <div class='custom-switch fit-content'>
@@ -808,6 +892,23 @@
   </SettingCard>
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+    <SettingCard title='Smart download next episodes on Wi-Fi' description='Automatically caches the next unwatched episodes from your PC/server while on home Wi-Fi for offline commutes.'>
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        <div class='custom-switch fit-content'>
+          <input type='checkbox' id='offline-smart-prefetch' bind:checked={settings.smartPrefetchOffline} />
+          <label for='offline-smart-prefetch'>{settings.smartPrefetchOffline ? 'On' : 'Off'}</label>
+        </div>
+        {#if settings.smartPrefetchOffline}
+          <SelectMenu
+            variant='control'
+            class='bg-dark mw-180 w-180'
+            label='Episodes to pre-fetch'
+            options={PREFETCH_COUNT_OPTIONS}
+            bind:value={settings.smartPrefetchCount}
+          />
+        {/if}
+      </div>
+    </SettingCard>
     <SettingCard title='Auto-delete watched offline episodes' description='Removes episodes saved to this phone once you finish watching them.'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='offline-auto-delete' bind:checked={settings.autoDeleteOfflineWatched} />

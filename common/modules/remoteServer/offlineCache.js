@@ -272,3 +272,47 @@ export async function cleanupWatchedOfflineEpisode (anilistId, episode) {
   if (!hit?.id) return false
   return removeOfflineEpisode(hit.id)
 }
+
+/** True when the browser/Android WebView reports a cellular or save-data metered connection. */
+export function isMeteredCellularConnection () {
+  try {
+    const conn = navigator?.connection || navigator?.mozConnection || navigator?.webkitConnection
+    if (!conn) return false
+    if (conn.saveData) return true
+    if (conn.type === 'cellular') return true
+  } catch {}
+  return false
+}
+
+/**
+ * Smart Wi-Fi Next-Episode Pre-Fetch for mobile phones/tablets (strictly disabled on TV per R528).
+ * Quietly caches the next `maxCount` unwatched episodes for `anilistId` that are already saved
+ * on the connected remote server so commutes/flights are ready automatically.
+ *
+ * @param {{ anilistId: number, afterEpisode: number, episodes: Array<any>, title?: string, maxCount?: number }} opts
+ */
+export async function smartPrefetchNextEpisodes ({ anilistId, afterEpisode, episodes = [], title = '', maxCount = 2 } = {}) {
+  if (!isOfflineCacheSupported()) return { ok: false, queued: 0, reason: 'not-mobile' }
+  if (!settings.value?.smartPrefetchOffline) return { ok: false, queued: 0, reason: 'disabled' }
+  if (isMeteredCellularConnection()) return { ok: false, queued: 0, reason: 'cellular' }
+
+  const mId = Number(anilistId)
+  const ep = Number(afterEpisode)
+  const limit = Math.max(1, Math.min(5, Number(maxCount || settings.value?.smartPrefetchCount) || 2))
+  if (!Number.isSafeInteger(mId) || mId <= 0 || !Number.isFinite(ep)) return { ok: false, queued: 0 }
+
+  initOfflineCache()
+  const candidates = (Array.isArray(episodes) ? episodes : [])
+    .filter((e) => Number(e?.anilistId) === mId && Number(e?.episode) > ep)
+    .sort((a, b) => (Number(a.episode) || 0) - (Number(b.episode) || 0))
+    .filter((e) => !getOfflineEpisodeById(e.id) && !activeAborts.has(String(e.id)))
+    .slice(0, limit)
+
+  let queued = 0
+  for (const item of candidates) {
+    if (isMeteredCellularConnection()) break
+    const res = await saveRemoteEpisodeOffline(item, { title })
+    if (res?.ok) queued++
+  }
+  return { ok: true, queued }
+}

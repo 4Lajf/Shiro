@@ -170,14 +170,37 @@ export function normalizeMpvChapterList (rawChapters, durationSec = 0) {
 }
 
 /**
- * Pick the preferred audio track ID matching Settings `audioLanguage` (falling back to Japanese).
- * Returns `null` if no switch is needed (e.g. <= 1 tracks).
+ * Format an audio track key for per-show `lastAudio` memory (e.g. `ENG (English Dub)` or `JPN`).
+ * @param {any} track
+ * @returns {string}
+ */
+export function formatRememberedAudioKey (track) {
+  if (!track) return ''
+  const base = normalizeLanguageCode(track.lang) || String(track.lang || track.codec || 'AUD').toLowerCase()
+  const title = String(track.title || '').trim()
+  return title ? `${base}:${title.toLowerCase()}` : base
+}
+
+/**
+ * Pick the preferred audio track ID honoring per-show `lastAudio` first, then Settings `audioLanguage`
+ * (falling back to Japanese). Returns `null` if no switch is needed (e.g. <= 1 tracks).
  * @param {Array<any>} audioTracks
  * @param {string} preferredLang
+ * @param {string | null} [lastAudio]
  * @returns {number | null}
  */
-export function pickPreferredAudioTrack (audioTracks, preferredLang) {
+export function pickPreferredAudioTrack (audioTracks, preferredLang, lastAudio = null) {
   if (!Array.isArray(audioTracks) || audioTracks.length <= 1) return null
+  if (typeof lastAudio === 'string' && lastAudio.trim()) {
+    const target = lastAudio.trim().toLowerCase()
+    const exact = audioTracks.find((t) => formatRememberedAudioKey(t) === target)
+    if (exact) return exact.id
+    const targetLang = target.split(':')[0]
+    if (targetLang) {
+      const byLang = audioTracks.find((t) => normalizeLanguageCode(t.lang) === targetLang)
+      if (byLang) return byLang.id
+    }
+  }
   const want = normalizeLanguageCode(preferredLang)
   if (want) {
     const preferred = audioTracks.find((t) => normalizeLanguageCode(t.lang) === want)

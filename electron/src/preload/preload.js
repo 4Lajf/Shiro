@@ -474,6 +474,7 @@ contextBridge.exposeInMainWorld('remoteHost', {
   getWolStatus: () => ipcRenderer.invoke('remoteHost:getWolStatus'),
   autoConfigureWol: () => ipcRenderer.invoke('remoteHost:autoConfigureWol'),
   sendWol: (mac) => ipcRenderer.invoke('remoteHost:sendWol', mac),
+  openSystemHelper: (target) => ipcRenderer.invoke('remoteHost:openSystemHelper', target),
   sendDownloadResult: (msg) => ipcRenderer.send('remoteHost:downloadResult', msg),
   onStatus: (callback) => {
     const handler = (_event, status) => callback(status)

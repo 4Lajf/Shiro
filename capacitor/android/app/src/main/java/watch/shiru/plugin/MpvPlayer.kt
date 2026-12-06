@@ -640,6 +640,17 @@ vec4 hook() {
                     call.resolve()
                     return@post
                 }
+                if (name == "shiru-audio-norm") {
+                    val mode = raw?.toString() ?: "off"
+                    val af = when (mode) {
+                        "balanced" -> "lavfi=[dynaudnorm=f=250:g=31:m=3]"
+                        "night" -> "lavfi=[dynaudnorm=f=150:g=15:m=8]"
+                        else -> ""
+                    }
+                    player.setPropertyString("af", af)
+                    call.resolve()
+                    return@post
+                }
                 when (raw) {
                     is Boolean -> {
                         if (name == "pause" && !raw) requestAudioFocus()

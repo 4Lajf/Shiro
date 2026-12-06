@@ -607,6 +607,16 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
   const { normalizeWakeUrl } = await import('../common/modules/remoteServer/protocol.js')
   assert.equal(normalizeWakeUrl('http://100.117.224.46:8790/wake'), 'http://100.117.224.46:8790/wake')
   assert.equal(normalizeWakeUrl('javascript:alert(1)'), '')
+
+  const { buildFfmpegTranscodeArgs } = await import('../electron/src/main/remoteHost/transcode.js')
+  const ffArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', '720p', 95)
+  assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && ffArgs.includes('libx264') && ffArgs.includes('pipe:1'))
+  assert.equal(buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'invalid'), null)
+  assert.equal(
+    buildRemoteStreamUrl('http://100.1.2.3:8789', 'ep1', 'tok', { quality: '720p', startSec: 42 }),
+    'http://100.1.2.3:8789/remote/v1/stream/ep1?token=tok&quality=720p&start=42'
+  )
+  assert.equal(hideSecrets({ jimakuApiKey: 'secret-jimaku-key' }).jimakuApiKey, '(hidden)')
 })
 
 await check('pairing URI and config preserve LAN primary, Tailscale fallback, and WoL MAC', () => {

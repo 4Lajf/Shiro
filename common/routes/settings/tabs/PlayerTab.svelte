@@ -55,6 +55,33 @@
     { value: 1.5, label: 'Extra Large (150%)' }
   ]
 
+  const SUBTITLE_BG_OPTIONS = [
+    { value: 0, label: 'None' },
+    { value: 0.35, label: 'Light box (35%)' },
+    { value: 0.65, label: 'Dark box (65%)' },
+    { value: 0.85, label: 'Solid box (85%)' }
+  ]
+
+  const SUBTITLE_ASS_OVERRIDE_OPTIONS = [
+    { value: 'no', label: 'Keep original styling' },
+    { value: 'scale', label: 'Scale with subtitle size' },
+    { value: 'force', label: 'Override with plain readable style' }
+  ]
+
+  const AUDIO_NORM_OPTIONS = [
+    { value: 'off', label: 'Original (Off)' },
+    { value: 'balanced', label: 'Balanced (Gentle)' },
+    { value: 'night', label: 'Night Mode (Strong)' }
+  ]
+
+  const VIDEO_ASPECT_OPTIONS = [
+    { value: 'auto', label: 'Auto (Original)' },
+    { value: '16:9', label: '16:9 Widescreen' },
+    { value: '4:3', label: '4:3 Classic' },
+    { value: '21:9', label: '21:9 Ultrawide' },
+    { value: 'fill', label: 'Fill / Zoom to Screen' }
+  ]
+
   let shaderInventory = {
     supported: false,
     anime4kInstalled: false,
@@ -392,8 +419,53 @@
     bind:value={settings.subtitleScale}
   />
 </SettingCard>
+<SettingCard title='Subtitle background box' description='Adds a dark backdrop behind subtitles for easier reading over bright scenes on TVs.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Subtitle background box'
+    options={SUBTITLE_BG_OPTIONS}
+    bind:value={settings.subtitleBgOpacity}
+  />
+</SettingCard>
+<SettingCard title='ASS subtitle styling' description='Keep fansub fonts/colors, scale them with your subtitle size, or force plain high-contrast subtitles.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='ASS subtitle styling'
+    options={SUBTITLE_ASS_OVERRIDE_OPTIONS}
+    bind:value={settings.subtitleAssOverride}
+  />
+</SettingCard>
+<SettingCard title='Jimaku API key (optional)' description='Optional key from jimaku.cc for searching Japanese anime subtitles directly inside the player (great for Dual Subtitles). AnimeTosho search works without a key.'>
+  <input
+    type='password'
+    class='form-control bg-dark w-260 mw-full'
+    placeholder='Optional Jimaku API key'
+    autocomplete='off'
+    bind:value={settings.jimakuApiKey}
+  />
+</SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
+<SettingCard title='Night Mode / Audio normalization' description='Off plays original audio. Balanced gently evens dialogue vs action; Night Mode keeps explosions and OPs quiet for late-night viewing.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Night Mode / Audio normalization'
+    options={AUDIO_NORM_OPTIONS}
+    bind:value={settings.audioNormMode}
+  />
+</SettingCard>
+<SettingCard title='Video aspect ratio' description='Override aspect ratio or crop/zoom to fill ultrawide or 4:3 displays (also switchable live in the player menu).'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Video aspect ratio'
+    options={VIDEO_ASPECT_OPTIONS}
+    bind:value={settings.playerVideoAspect}
+  />
+</SettingCard>
 <SettingCard title='Autoplay next episode' description='Play the next episode when one ends.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-autoplay' bind:checked={settings.playerAutoplay} />

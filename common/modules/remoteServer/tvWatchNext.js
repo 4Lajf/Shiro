@@ -6,6 +6,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { remoteLibraryEpisodes } from './client.js'
 
 let initialized = false
 let syncTimer = null
@@ -41,13 +42,57 @@ export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
   return out
 }
 
+export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextPrograms = [], cachedMedias = {}) {
+  const seen = new Set()
+  const out = []
+  const sortedRemote = [...(remoteEpisodes || [])]
+    .filter((e) => e && Number(e.anilistId) > 0)
+    .sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0))
+  for (const ep of sortedRemote) {
+    const mediaId = Number(ep.anilistId)
+    if (seen.has(mediaId)) continue
+    const media = cachedMedias?.[mediaId] || null
+    const title = media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || ep.name || ''
+    if (!title) continue
+    seen.add(mediaId)
+    out.push({
+      mediaId,
+      episode: Number(ep.episode) || 1,
+      title,
+      posterUrl: media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || ''
+    })
+    if (out.length >= 15) break
+  }
+  for (const item of watchNextPrograms || []) {
+    if (out.length >= 15) break
+    if (seen.has(item.mediaId)) continue
+    seen.add(item.mediaId)
+    out.push({
+      mediaId: item.mediaId,
+      episode: item.episode,
+      title: item.title,
+      posterUrl: item.posterUrl || ''
+    })
+  }
+  return out
+}
+
 export function scheduleTvWatchNextSync () {
-  if (!SUPPORTS.isTV || typeof ANDROID.syncTvWatchNext !== 'function') return
+  if (!SUPPORTS.isTV) return
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = setTimeout(() => {
     syncTimer = null
-    const programs = buildWatchNextPrograms(getAllAnimeProgress(), mediaCache.value || {})
-    ANDROID.syncTvWatchNext(programs).catch(() => {})
+    const cached = mediaCache.value || {}
+    const programs = buildWatchNextPrograms(getAllAnimeProgress(), cached)
+    if (typeof ANDROID.syncTvWatchNext === 'function') {
+      ANDROID.syncTvWatchNext(programs).catch(() => {})
+    }
+    if (typeof ANDROID.syncTvPreviewChannel === 'function') {
+      const channelPrograms = buildPreviewChannelPrograms(remoteLibraryEpisodes.value || [], programs, cached)
+      if (channelPrograms.length) {
+        ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiru — Library & Airing').catch(() => {})
+      }
+    }
   }, 2000)
   syncTimer.unref?.()
 }
@@ -56,5 +101,6 @@ export function initTvWatchNext () {
   if (initialized || !SUPPORTS.isTV) return
   initialized = true
   onAnimeProgressSaved(() => scheduleTvWatchNextSync())
+  remoteLibraryEpisodes.subscribe(() => scheduleTvWatchNextSync())
   scheduleTvWatchNextSync()
 }

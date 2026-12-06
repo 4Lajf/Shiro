@@ -26,6 +26,9 @@ export class BasePlayerEngine extends EventTarget {
   _subScale = 1
   _subPos = 100
   _shaderPreset = 'off'
+  _audioNormMode = 'off'
+  _videoAspect = 'auto'
+  _abLoop = { a: null, b: null }
   _matchFrameRate = true
   _destroyed = false
   _backendInfo = { backend: 'unknown', sharedTexture: false, hdrSupported: false }
@@ -85,6 +88,9 @@ export class BasePlayerEngine extends EventTarget {
   get subScale () { return this._subScale }
   get subPos () { return this._subPos }
   get shaderPreset () { return this._shaderPreset }
+  get audioNormMode () { return this._audioNormMode }
+  get videoAspect () { return this._videoAspect }
+  get abLoop () { return this._abLoop }
   get matchFrameRate () { return this._matchFrameRate }
 
   _setTimeBase (seconds) {
@@ -145,6 +151,10 @@ export class BasePlayerEngine extends EventTarget {
   async setVideoFit (_fit) {}
   async setDeband (_enabled) {}
   async setShaderPreset (_preset, _customShaders = []) {}
+  async setAudioNormMode (_mode) {}
+  async setVideoAspect (_aspect) {}
+  async frameStep (_dir = 1) {}
+  async setAbLoop (_action) {}
   async setMatchFrameRate (_enabled) {}
   async screenshot (_opts = { includeSubs: true }) { return null }
   async getStats () {

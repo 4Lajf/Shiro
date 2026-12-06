@@ -178,6 +178,75 @@ assert.equal(engine.shaderPreset, 'custom')
 await engine.setShaderPreset('invalid')
 assert.equal(engine.shaderPreset, 'off')
 
+// Night Mode / Audio norm, custom aspect ratio, frame-step, A-B loop
+await engine.setAudioNormMode('balanced')
+assert.equal(engine.audioNormMode, 'balanced')
+await engine.setAudioNormMode('night')
+assert.equal(engine.audioNormMode, 'night')
+await engine.setAudioNormMode('off')
+assert.equal(engine.audioNormMode, 'off')
+
+await engine.setVideoAspect('21:9')
+assert.equal(engine.videoAspect, '21:9')
+await engine.setVideoAspect('fill')
+assert.equal(engine.videoAspect, 'fill')
+await engine.setVideoAspect('auto')
+assert.equal(engine.videoAspect, 'auto')
+
+const tBeforeStep = engine.currentTime
+await engine.frameStep(1)
+assert.ok(engine.currentTime > tBeforeStep)
+await engine.setAbLoop('set-a')
+assert.ok(engine.abLoop.a != null && engine.abLoop.b == null)
+await engine.setAbLoop('set-b')
+assert.ok(engine.abLoop.b != null && engine.abLoop.b > engine.abLoop.a)
+await engine.setAbLoop('clear')
+assert.equal(engine.abLoop.a, null)
+
+// Per-show audio track memory
+{
+  const { formatRememberedAudioKey } = await import('../common/modules/player/trackMatcher.js')
+  const dubKey = formatRememberedAudioKey(normalizedTracks.audio[1])
+  assert.equal(pickPreferredAudioTrack(normalizedTracks.audio, 'jpn', dubKey), 2, 'remembers per-show audio track over global jpn preference')
+}
+
+// Online subtitle search (AnimeTosho + Jimaku)
+{
+  const { parseAnimeToshoAttachments, normalizeJimakuFiles, searchOnlineSubtitles, downloadOnlineSubtitle } = await import('../common/modules/player/subtitleSearch.js')
+  const tosho = parseAnimeToshoAttachments([
+    { id: 101, title: '[SubsPlease] Frieren - 01 (1080p)', subtitles_url: 'https://storage.animetosho.org/sub.ass', total_size: 1234 },
+    { id: 102, title: 'Archive sub', subtitles_url: 'https://storage.animetosho.org/sub.ass.xz' }
+  ], 1)
+  assert.equal(tosho.length, 1)
+  assert.equal(tosho[0].source, 'AnimeTosho')
+
+  const jimaku = normalizeJimakuFiles([
+    { name: 'Show.E02.ja.ass', url: 'https://jimaku.cc/f/2.ass', size: 900 },
+    { name: 'Show.E01.ja.ass', url: 'https://jimaku.cc/f/1.ass', size: 800 }
+  ], 1)
+  assert.equal(jimaku[0].name, 'Show.E01.ja.ass', 'prioritizes matching episode first')
+
+  const searchRes = await searchOnlineSubtitles({
+    anilistId: 154587,
+    title: 'Frieren',
+    episode: 1,
+    jimakuApiKey: 'test-key',
+    fetchImpl: async (url) => {
+      if (String(url).includes('entries/search')) return { ok: true, json: async () => [{ id: 55 }] }
+      if (String(url).includes('/files')) return { ok: true, json: async () => [{ name: 'Frieren.E01.ja.srt', url: 'https://jimaku.cc/1.srt', size: 500 }] }
+      return { ok: true, json: async () => [{ id: 9, title: 'Frieren 01', subtitles_url: 'https://animetosho.org/1.ass' }] }
+    }
+  })
+  assert.equal(searchRes.ok, true)
+  assert.equal(searchRes.results.length, 2)
+
+  const dl = await downloadOnlineSubtitle('https://animetosho.org/1.ass', {
+    fetchImpl: async () => ({ ok: true, text: async () => '[Script Info]\nTitle: Test\n' })
+  })
+  assert.equal(dl.ok, true)
+  assert.match(dl.content, /Script Info/)
+}
+
 await engine.setMatchFrameRate(false)
 assert.equal(engine.matchFrameRate, false)
 await engine.setMatchFrameRate(true)

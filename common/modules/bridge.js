@@ -127,8 +127,13 @@ const androidDefaults = {
   startWolRelay: async () => ({ ok: false, running: false }),
   stopWolRelay: async () => ({ ok: false, running: false }),
   getWolRelayStatus: async () => ({ ok: false, running: false, relayUrl: '' }),
+  getDeviceSetupStatus: async () => ({ ok: false, tailscaleInstalled: false, tailscaleConnected: false, batteryUnrestricted: false }),
+  openTailscaleSetup: async () => ({ ok: false }),
+  openBatterySettings: async () => ({ ok: false }),
+  openPowerSettings: async () => ({ ok: false }),
   scanQrCode: async () => ({ cancelled: true }),
-  syncTvWatchNext: async () => ({ ok: false })
+  syncTvWatchNext: async () => ({ ok: false }),
+  syncTvPreviewChannel: async () => ({ ok: false })
 }
 const electronDefaults = {
   exit: noopVoid,
@@ -187,6 +192,7 @@ const remoteHostDefaults = {
   getWolStatus: async () => ({ ok: false, mac: '', osReady: false, steps: [] }),
   autoConfigureWol: async () => ({ ok: false, error: 'Desktop only' }),
   sendWol: async () => ({ ok: false, error: 'Desktop only' }),
+  openSystemHelper: async () => ({ ok: false }),
   sendDownloadResult: noopVoid,
   onStatus: () => noopVoid,
   onDownloadRequest: () => noopVoid,

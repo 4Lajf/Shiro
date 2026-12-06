@@ -303,6 +303,11 @@ window.android = {
   startWolRelay: (opts) => RemoteDiscovery.startWolRelay(opts),
   stopWolRelay: () => RemoteDiscovery.stopWolRelay(),
   getWolRelayStatus: () => RemoteDiscovery.getWolRelayStatus(),
+  getDeviceSetupStatus: () => RemoteDiscovery.getDeviceSetupStatus(),
+  openTailscaleSetup: () => RemoteDiscovery.openTailscaleSetup(),
+  openBatterySettings: () => RemoteDiscovery.openBatterySettings(),
+  openPowerSettings: () => RemoteDiscovery.openPowerSettings(),
   scanQrCode: () => QrScanner.scan(),
-  syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs)
+  syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs),
+  syncTvPreviewChannel: (programs = [], channelTitle = 'Shiru — Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
 }

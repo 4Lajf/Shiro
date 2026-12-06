@@ -16,7 +16,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
 import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
-import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache } from './offlineCache.js'
+import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection } from './offlineCache.js'
 import {
   normalizeServerUrl,
   normalizeMacAddress,
@@ -365,6 +365,8 @@ function connectRemoteEvents (cfg) {
       markActiveBaseUrl(cfg, targetBase)
       remoteEventsConnected.set(true)
       sseBackoffMs = 1500
+      // Replay any offline watch progress accumulated while disconnected (e.g. phone in airplane mode).
+      replayOfflineProgressQueue().catch(() => {})
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buf = ''
@@ -452,10 +454,59 @@ export function queueRemoteProgressPush (rawEntry) {
   progressPushTimer.unref?.()
 }
 
+const OFFLINE_PROGRESS_QUEUE_KEY = 'offlineRemoteProgressQueue'
+
+function persistOfflineProgressQueue (entries = []) {
+  try {
+    const existing = cache.getEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY)
+    const map = new Map()
+    for (const e of Array.isArray(existing) ? existing : []) {
+      const clean = sanitizeProgressEntry(e)
+      if (!clean) continue
+      const key = clean.mediaId != null && clean.episode != null ? `id:${clean.mediaId}:${clean.episode}` : `name:${clean.name}`
+      map.set(key, clean)
+    }
+    for (const e of entries) {
+      const clean = sanitizeProgressEntry(e)
+      if (!clean) continue
+      const key = clean.mediaId != null && clean.episode != null ? `id:${clean.mediaId}:${clean.episode}` : `name:${clean.name}`
+      const prev = map.get(key)
+      if (!prev || clean.updatedAt >= prev.updatedAt) map.set(key, clean)
+    }
+    const list = [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 200)
+    cache.setEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY, list)
+  } catch {}
+}
+
+export async function replayOfflineProgressQueue () {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return { ok: false, replayed: 0 }
+  let stored = []
+  try {
+    const raw = cache.getEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY)
+    if (Array.isArray(raw)) stored = raw.map(sanitizeProgressEntry).filter(Boolean)
+  } catch {}
+  if (!stored.length) return { ok: true, replayed: 0 }
+  try {
+    await fetchRemoteJson(cfg, '/remote/v1/progress', {
+      method: 'POST',
+      token: cfg.token,
+      body: { entries: stored },
+      timeoutMs: 8_000
+    })
+    try { cache.setEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY, []) } catch {}
+    return { ok: true, replayed: stored.length }
+  } catch (err) {
+    debug('replayOfflineProgressQueue deferred:', err?.message || err)
+    return { ok: false, replayed: 0 }
+  }
+}
+
 export async function flushRemoteProgressPush () {
-  if (!pendingProgress.size) return { ok: true, pushed: 0 }
+  if (!pendingProgress.size) return replayOfflineProgressQueue()
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) {
+    persistOfflineProgressQueue([...pendingProgress.values()])
     pendingProgress.clear()
     return { ok: false, pushed: 0 }
   }
@@ -468,10 +519,13 @@ export async function flushRemoteProgressPush () {
       body: { entries },
       timeoutMs: 6_000
     })
+    replayOfflineProgressQueue().catch(() => {})
     return { ok: true, pushed: entries.length }
   } catch (err) {
-    debug('flushRemoteProgressPush failed:', err?.message || err)
-    return { ok: false, pushed: 0 }
+    // Persist unsent watch progress so offline mobile playback syncs automatically once back online.
+    persistOfflineProgressQueue(entries)
+    debug('flushRemoteProgressPush failed (queued offline):', err?.message || err)
+    return { ok: false, pushed: 0, queuedOffline: entries.length }
   }
 }
 
@@ -888,7 +942,15 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     return { ok: false, error: 'Remote episode unavailable' }
   }
   const activeBase = getActiveBaseUrl(cfg)
-  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token)
+  const prefQuality = String(settings.value?.remoteStreamQuality || 'auto').toLowerCase()
+  const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
+  const awayOrCellular = Boolean(remoteServerActiveUrl.value?.usingFallback) || isMeteredCellularConnection()
+  let streamQuality = 'original'
+  if (hostCanTranscode) {
+    if (prefQuality === '720p' || prefQuality === '480p') streamQuality = prefQuality
+    else if (prefQuality === 'auto' && awayOrCellular) streamQuality = '720p'
+  }
+  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, { quality: streamQuality })
   if (!streamUrl) return { ok: false, error: 'Invalid remote stream URL' }
 
   const remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
@@ -1020,4 +1082,38 @@ export function initRemoteServerClient () {
 
   remoteServerConfig.subscribe(syncTimer)
   onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
+
+  // Replay offline watch progress whenever network returns.
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => {
+      replayOfflineProgressQueue().catch(() => {})
+      refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    })
+  }
+
+  // Android battery hygiene: pause SSE & background polling when app moves to background,
+  // and immediately reconnect + sync when returning to foreground.
+  if (SUPPORTS.isAndroid && typeof ANDROID.onAppStateChange === 'function') {
+    let bgPaused = false
+    ANDROID.onAppStateChange(({ isActive }) => {
+      const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+      if (!remoteServerConfigured(cfg)) return
+      if (!isActive) {
+        bgPaused = true
+        disconnectRemoteEvents()
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+      } else if (bgPaused) {
+        bgPaused = false
+        connectRemoteEvents(cfg)
+        replayOfflineProgressQueue().catch(() => {})
+        refreshRemoteLibrary({ quiet: true }).catch(() => {})
+        syncRemoteProgress().catch(() => {})
+        pollTimer = setInterval(() => {
+          refreshRemoteLibrary({ quiet: true }).catch(() => {})
+          syncRemoteProgress().catch(() => {})
+        }, 180_000)
+        pollTimer.unref?.()
+      }
+    })
+  }
 }

@@ -265,6 +265,33 @@ export class MockEngineAdapter extends BasePlayerEngine {
     this._customShaders = Array.isArray(customShaders) ? [...customShaders] : []
   }
 
+  async setAudioNormMode (mode = 'off') {
+    this._audioNormMode = ['off', 'balanced', 'night'].includes(mode) ? mode : 'off'
+  }
+
+  async setVideoAspect (aspect = 'auto') {
+    this._videoAspect = ['auto', '16:9', '4:3', '21:9', 'fill'].includes(aspect) ? aspect : 'auto'
+  }
+
+  async frameStep (dir = 1) {
+    this._paused = true
+    const delta = dir < 0 ? -(1 / 24) : (1 / 24)
+    this._setTimeBase(Math.max(0, Math.min(this._duration || 9999, this.currentTime + delta)))
+  }
+
+  async setAbLoop (action = 'cycle') {
+    if (action === 'clear') {
+      this._abLoop = { a: null, b: null }
+    } else if (action === 'set-a' || (action === 'cycle' && this._abLoop.a == null)) {
+      this._abLoop = { a: this.currentTime, b: null }
+    } else if (action === 'set-b' || (action === 'cycle' && this._abLoop.b == null)) {
+      this._abLoop = { a: this._abLoop.a ?? 0, b: Math.max(this.currentTime, (this._abLoop.a ?? 0) + 0.25) }
+    } else {
+      this._abLoop = { a: null, b: null }
+    }
+    return this._abLoop
+  }
+
   async setMatchFrameRate (enabled) {
     this._matchFrameRate = !!enabled
   }
