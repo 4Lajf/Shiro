@@ -25,7 +25,7 @@ function constructChapters (results, duration) {
   const recap = chapters.find(({ text }) => text === 'RECAP')
   if (recap) recap.text = 'Recap'
 
-  chapters.sort((a, b) => a - b)
+  chapters.sort((a, b) => a.start - b.start)
   if ((chapters[0].start | 0) !== 0) {
     chapters.unshift({ start: 0, end: chapters[0].start, text: chapters[0].text === 'OP' ? 'Intro' : 'Episode' })
   }
@@ -70,8 +70,10 @@ const cloneChapters = (list) => (Array.isArray(list) ? list.map((c) => ({ ...c }
 async function getChaptersAniSkip (file, duration) {
   const idMal = Number(file?.media?.media?.idMal)
   const episode = Number(file?.media?.episode)
+  const durNum = Number(duration)
   if (!Number.isSafeInteger(idMal) || idMal <= 0 || !Number.isFinite(episode) || episode <= 0) return []
-  const roundedDur = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Math.round(Number(duration)) : 0
+  if (!Number.isFinite(durNum) || durNum <= 0) return []
+  const roundedDur = Math.round(durNum)
   const cacheKey = `${idMal}:${episode}:${roundedDur}`
   const hit = aniSkipCache.get(cacheKey)
   if (hit && Date.now() < hit.until) return cloneChapters(hit.chapters)

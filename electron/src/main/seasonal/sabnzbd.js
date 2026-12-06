@@ -1,6 +1,7 @@
 /**
  * SABnzbd / NZBGet handoff for NZB jobs.
  */
+import crypto from 'node:crypto'
 import Debug from 'debug'
 import { fetchRaw } from './http.js'
 import { nzbgetAuth, watchNzbJob as watchNzbJobWith, nzbJobOutcome as nzbJobOutcomeWith } from './nzbClientHistory.js'
@@ -24,6 +25,12 @@ const debug = Debug('ui:seasonal:sabnzbd')
 export async function enqueueNzb (opts) {
   const base = String(opts.url || '').replace(/\/$/, '')
   if (!base) return { ok: false, error: 'Download client URL not configured' }
+  try {
+    const u = new URL(base)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, error: 'Download client URL must use http or https' }
+  } catch {
+    return { ok: false, error: 'Invalid download client URL' }
+  }
 
   if (opts.client === 'nzbget') {
     return enqueueNzbGet(base, opts)
@@ -53,7 +60,7 @@ async function enqueueSabnzbd (base, opts) {
     params.set('name', opts.nzbUrl)
   } else if (opts.nzbContent) {
     // POST nzb as form field
-    const boundary = '----ShiruNzb' + Date.now()
+    const boundary = '----ShiruNzb' + crypto.randomBytes(16).toString('hex')
     const body =
       `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="nzbfile"; filename="${(opts.name || 'shiru').replace(/[^\w.-]+/g, '_')}.nzb"\r\n` +

@@ -19,6 +19,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { localList } from '@/modules/localList/index.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
 import { askConfirm } from '@/modules/confirmDialog.js'
+import { confirmCellularStream } from '@/modules/cellularGuard.js'
 import {
   normalizeServerUrl,
   normalizeMacAddress,
@@ -222,7 +223,18 @@ export function buildLocalSyncedProfile () {
   }
 }
 
-export function applyRemoteSyncedProfile (profile) {
+let dirtyLocalSettingKeys = new Set()
+
+function acceptServerUrlForBase (candidate, baseUrl) {
+  const norm = normalizeServerUrl(candidate)
+  if (!norm) return ''
+  try {
+    if (baseUrl && new URL(norm).origin === new URL(baseUrl).origin) return norm
+  } catch {}
+  return isPrivateOrTailscaleUrl(norm) ? norm : ''
+}
+
+export function applyRemoteSyncedProfile (profile, { skipKeys = null } = {}) {
   if (!profile || typeof profile !== 'object') return false
   if (settings.value?.remoteServer?.syncProfile === false) return false
   const remoteUpdatedAt = Number(profile.updatedAt) || 0
@@ -233,6 +245,7 @@ export function applyRemoteSyncedProfile (profile) {
   let themeChanged = false
   if (profile.settings && typeof profile.settings === 'object') {
     for (const key of SYNCED_SETTING_KEYS) {
+      if (skipKeys && skipKeys.has(key)) continue
       const incoming = profile.settings[key]
       if (incoming === undefined) continue
       if (key === 'presetTheme') {
@@ -285,11 +298,13 @@ export async function syncRemoteProfile ({ push = false } = {}) {
   if (!remoteServerConfigured(cfg)) return { ok: false }
   try {
     if (push) {
-      // Pull and merge server state first so a fresh or stale device never overwrites newer entries/deletes.
+      const localEditedKeys = new Set(dirtyLocalSettingKeys)
+      // Pull and merge server state first (without reverting locally edited scalar keys)
+      // so a fresh or stale device never overwrites newer entries/deletes or unrelated settings.
       try {
         const current = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
         if (current?.data?.profile?.updatedAt) {
-          applyRemoteSyncedProfile(current.data.profile)
+          applyRemoteSyncedProfile(current.data.profile, { skipKeys: localEditedKeys })
         }
       } catch {}
       const profile = buildLocalSyncedProfile()
@@ -303,7 +318,9 @@ export async function syncRemoteProfile ({ push = false } = {}) {
         if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile)
         return { ok: false, applied: false, error: 'Server has a newer profile', profile: data?.profile }
       }
-      try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', profile.updatedAt) } catch {}
+      for (const k of localEditedKeys) dirtyLocalSettingKeys.delete(k)
+      const ackUpdatedAt = Number(data?.profile?.updatedAt) || profile.updatedAt
+      try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', ackUpdatedAt) } catch {}
       return { ok: true, applied: true, profile: data?.profile }
     }
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
@@ -349,8 +366,7 @@ export async function controlRemoteDownload (hash, action) {
     const { data } = await fetchRemoteJson(cfg, `/remote/v1/downloads/${encodeURIComponent(hash)}/action`, {
       method: 'POST',
       token: cfg.token,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: { action },
       timeoutMs: 12_000
     })
     if (data?.ok) {
@@ -386,8 +402,7 @@ export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/screenshots', {
       method: 'POST',
       token: cfg.token,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ base64, filename }),
+      body: { base64, filename },
       timeoutMs: 25_000
     })
     return data || { ok: false, error: 'Upload failed' }
@@ -531,8 +546,12 @@ function connectRemoteEvents (cfg) {
 
   const startLoop = async () => {
     if (sseActiveKey !== key) return
-    const candidates = getCandidateUrls(cfg)
-    const targetBase = candidates[attemptIdx % Math.max(1, candidates.length)] || cfg.url
+    const candidates = [cfg.url, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx)
+    const preferred = getActiveBaseUrl(cfg)
+    const ordered = preferred && candidates.includes(preferred)
+      ? [preferred, ...candidates.filter((u) => u !== preferred)]
+      : candidates
+    const targetBase = ordered[attemptIdx % Math.max(1, ordered.length)] || cfg.url
     attemptIdx++
     const controller = new AbortController()
     sseAbort = controller
@@ -542,7 +561,13 @@ function connectRemoteEvents (cfg) {
       deviceName: ident.deviceName,
       deviceKind: ident.deviceKind
     })
+    let connectTimer = null
+    let authRejected = false
     try {
+      connectTimer = setTimeout(() => {
+        try { controller.abort() } catch {}
+      }, 8_000)
+      connectTimer.unref?.()
       const res = await fetch(`${targetBase}/remote/v1/events?${qs.toString()}`, {
         headers: {
           authorization: `Bearer ${cfg.token}`,
@@ -550,6 +575,13 @@ function connectRemoteEvents (cfg) {
         },
         signal: controller.signal
       })
+      clearTimeout(connectTimer)
+      connectTimer = null
+      if (res.status === 401 || res.status === 403) {
+        authRejected = true
+        remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access token was refused by the server.' }))
+        throw new Error(`SSE HTTP ${res.status}`)
+      }
       if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
       markActiveBaseUrl(cfg, targetBase)
       const isReconnect = attemptIdx > 1
@@ -593,9 +625,10 @@ function connectRemoteEvents (cfg) {
     } catch (err) {
       if (err?.name !== 'AbortError') debug('SSE stream disconnected:', err?.message || err)
     } finally {
+      if (connectTimer) { clearTimeout(connectTimer); connectTimer = null }
       if (sseAbort === controller) sseAbort = null
       remoteEventsConnected.set(false)
-      if (sseActiveKey === key) {
+      if (sseActiveKey === key && !authRejected) {
         const wait = sseBackoffMs
         sseBackoffMs = Math.min(30_000, Math.round(sseBackoffMs * 1.8))
         sseReconnectTimer = setTimeout(() => {
@@ -1120,13 +1153,13 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken) {
     // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
     let discoveredMac = normalizeMacAddress(data?.mac) || cfg.mac
     let discoveredFallback = cfg.fallbackUrl
-    const statusTs = normalizeServerUrl(data?.tailscaleUrl)
+    const statusTs = acceptServerUrlForBase(data?.tailscaleUrl, usedBase)
     if (statusTs && statusTs !== base && !discoveredFallback) discoveredFallback = statusTs
     if (!discoveredMac || !discoveredFallback) {
       try {
         const info = await fetchJson(`${usedBase}/remote/v1/info`, { timeoutMs: 3_000 })
         if (!discoveredMac && info?.mac) discoveredMac = normalizeMacAddress(info.mac) || discoveredMac
-        const ts = normalizeServerUrl(info?.tailscaleUrl)
+        const ts = acceptServerUrlForBase(info?.tailscaleUrl, usedBase)
         if (ts && ts !== base && !discoveredFallback) discoveredFallback = ts
       } catch {}
     }
@@ -1307,6 +1340,9 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   if (!remoteServerConfigured(cfg) || !remoteEp?.id) {
     return { ok: false, error: 'Remote episode unavailable' }
   }
+  if (!(await confirmCellularStream())) {
+    return { ok: false, cancelled: true }
+  }
   const activeBase = getActiveBaseUrl(cfg)
   const prefQuality = String(qualityOverride || settings.value?.remoteStreamQuality || 'auto').toLowerCase()
   const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
@@ -1422,7 +1458,28 @@ export function initRemoteServerClient () {
     }, 180_000)
     pollTimer.unref?.()
   }
+  let lastRelayKey = ''
+  const syncWolRelay = (cfg) => {
+    if (!SUPPORTS.isTV) return
+    const wantRelay = Boolean(remoteServerConfigured(cfg) && cfg.tvWolRelay && cfg.mac)
+    const relayKey = wantRelay ? `${cfg.token}|${cfg.mac}` : ''
+    if (relayKey === lastRelayKey) return
+    lastRelayKey = relayKey
+    if (!wantRelay) {
+      if (typeof ANDROID.stopWolRelay === 'function') ANDROID.stopWolRelay().catch(() => {})
+      return
+    }
+    if (typeof ANDROID.startWolRelay === 'function') {
+      deriveWolRelayToken(cfg.token).then((relayTok) => {
+        if (relayTok && lastRelayKey === relayKey) {
+          ANDROID.startWolRelay({ port: 8790, token: relayTok, mac: cfg.mac }).catch(() => {})
+        }
+      }).catch(() => {})
+    }
+  }
+
   const syncTimer = (cfg) => {
+    syncWolRelay(cfg)
     const key = remoteServerConfigured(cfg) ? `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}` : ''
     if (key === lastKey) return
     lastKey = key
@@ -1460,12 +1517,6 @@ export function initRemoteServerClient () {
       syncRemoteProfile({ push: false }).catch(() => {})
     }
     connectRemoteEvents(cfg)
-    // Auto-start opt-in Android TV Wake-on-LAN relay if enabled in settings.
-    if (SUPPORTS.isTV && settings.value?.remoteServer?.tvWolRelay && typeof ANDROID.startWolRelay === 'function') {
-      deriveWolRelayToken(cfg.token).then((relayTok) => {
-        if (relayTok) ANDROID.startWolRelay({ port: 8790, token: relayTok, mac: cfg.mac }).catch(() => {})
-      }).catch(() => {})
-    }
     // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds).
     startPollingTimer()
   }
@@ -1474,6 +1525,7 @@ export function initRemoteServerClient () {
   onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
 
   let lastClientProfileFp = syncedSettingsFingerprint(settings.value)
+  let lastSyncedValues = Object.fromEntries(SYNCED_SETTING_KEYS.map((k) => [k, JSON.stringify(settings.value?.[k])]))
   let clientProfilePushTimer = null
   const scheduleClientProfilePush = () => {
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
@@ -1491,8 +1543,16 @@ export function initRemoteServerClient () {
     const fp = syncedSettingsFingerprint(val)
     if (fp === lastClientProfileFp) return
     lastClientProfileFp = fp
-    if (applyingRemoteProfile) return
-    scheduleClientProfilePush()
+    const nextValues = Object.fromEntries(SYNCED_SETTING_KEYS.map((k) => [k, JSON.stringify(val?.[k])]))
+    if (!applyingRemoteProfile) {
+      for (const k of SYNCED_SETTING_KEYS) {
+        if (nextValues[k] !== lastSyncedValues[k]) dirtyLocalSettingKeys.add(k)
+      }
+      lastSyncedValues = nextValues
+      scheduleClientProfilePush()
+    } else {
+      lastSyncedValues = nextValues
+    }
   })
   localList.onChange?.(({ source }) => {
     if (source === 'local') scheduleClientProfilePush()

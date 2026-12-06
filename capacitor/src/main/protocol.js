@@ -10,11 +10,13 @@ export default class Protocol {
     alauth: token => this.sendToken(token),
     malauth: token => this.sendMalToken(token),
     anime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
+    show: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
     malanime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id, isMal: true }),
     torrent: (magnet, outside) => this.add(magnet, false, outside),
     search: id => this.play(id),
     syncplay: link => ipcWire.send('common:onLobbyInvite', { syncplay: true, query: link }),
     w2g: (link, outside) => ipcWire.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
+    home: () => ipcWire.send('common:onRequestPage', 'home'),
     player: () => ipcWire.send('common:onRequestPage', 'player'),
     schedule: () => ipcWire.send('common:onRequestPage', 'schedule'),
     donate: () => Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }),
@@ -23,20 +25,39 @@ export default class Protocol {
     changelog: () => Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' })
   }
 
-  protocolRx = /shiru:\/\/([a-z0-9]+)\/(.*)/i
+  protocolRx = /^shiru:\/\/([a-z0-9]+)\/(.*)$/i
+
+  windowReadyPromise = new Promise((resolve) => {
+    if (typeof ipcWire.once === 'function') ipcWire.once('common:windowReady', resolve)
+    else if (typeof ipcWire.on === 'function') {
+      const done = () => {
+        ipcWire.off?.('common:windowReady', done)
+        resolve()
+      }
+      ipcWire.on('common:windowReady', done)
+    } else resolve()
+  })
+
+  async dispatchIncomingUrl (url) {
+    if (!url || typeof url !== 'string') return
+    await Promise.all([loadingClient.promise, this.windowReadyPromise])
+    // A link that merely ends in .torrent (shiru://torrent/https://.../x.torrent) is a link, not a file to read (common/modules/ownLinks.js).
+    if ((!/^(magnet|shiru|https?):/i.test(url) && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) {
+      await this.handleTorrentFile(url).catch(() => {})
+    } else {
+      this.handleProtocol(url)
+    }
+  }
 
   constructor() {
     Capacitor.getLaunchUrl().then(res => {
       if (location.hash !== '#skipAlLogin') {
         location.hash = '#skipAlLogin'
-        if (res) this.handleProtocol(res.url)
+        if (res?.url) this.dispatchIncomingUrl(res.url).catch(() => {})
       } else location.hash = ''
-    })
-    Capacitor.addListener('appUrlOpen', async ({ url }) => {
-      await loadingClient.promise
-      // A link that merely ends in .torrent (shiru://torrent/https://.../x.torrent) is a link, not a file to read (common/modules/ownLinks.js).
-      if ((!/^(magnet|shiru|https?):/i.test(url) && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) this.handleTorrentFile(url)
-      else this.handleProtocol(url)
+    }).catch(() => {})
+    Capacitor.addListener('appUrlOpen', ({ url }) => {
+      this.dispatchIncomingUrl(url).catch(() => {})
     })
     ipcWire.on('common:handleProtocol', (event, data) => this.handleProtocol(data, true))
   }
@@ -50,17 +71,43 @@ export default class Protocol {
    * @param {string} fileUri - The URI to the .torrent file (supports file:// and content:// schemes)
    */
   async handleTorrentFile(fileUri) {
-    let path = fileUri
-    if (path.startsWith('file://')) path = path.replace('file://', '')
+    const MAX_TORRENT_BYTES = 25 * 1024 * 1024
+    let path = String(fileUri || '')
+    if (!path) return
+    if (path.startsWith('content://')) {
+      try {
+        const u = new URL(path)
+        const host = (u.hostname || '').toLowerCase()
+        if (host === 'watch.shiru' || host.startsWith('watch.shiru.')) return
+      } catch {
+        return
+      }
+    } else if (path.startsWith('file://')) {
+      try {
+        path = decodeURIComponent(path.slice('file://'.length))
+      } catch {
+        return
+      }
+      const norm = path.replace(/\/+/g, '/')
+      if (!norm.startsWith('/') || norm.includes('..') || /^\/(?:data\/(?:data|user|user_de)|proc)\//i.test(norm)) return
+      path = norm
+    }
+    try {
+      const info = await Filesystem.stat({ path })
+      if (info && typeof info.size === 'number' && info.size > MAX_TORRENT_BYTES) return
+    } catch {}
     const file = await Filesystem.readFile({ path })
-    this.add(file.data, true)
+    if (typeof file?.data === 'string' && file.data.length > Math.ceil((MAX_TORRENT_BYTES * 4) / 3) + 16) return
+    // Always treat external .torrent intents as outside so the user confirms before adding.
+    this.add(file.data, true, true)
   }
 
   /**
    * @param {string} line
    */
   sendToken(line) {
-    let token = line.split('access_token=')[1].split('&token_type')[0]
+    if (typeof line !== 'string') return
+    let token = line.split('access_token=')[1]?.split('&token_type')[0]
     if (token) {
       if (token.endsWith('/')) token = token.slice(0, -1)
       ipcWire.send('common:onProviderToken', 'anilist', { token })
@@ -71,12 +118,15 @@ export default class Protocol {
    * @param {string} line
    */
   sendMalToken(line) {
-    let code = line.split('code=')[1].split('&state')[0]
+    if (typeof line !== 'string') return
+    let code = line.split('code=')[1]?.split('&state')[0]
     let state = line.split('&state=')[1]
     if (code && state) {
       if (code.endsWith('/')) code = code.slice(0, -1)
       if (state.endsWith('/')) state = state.slice(0, -1)
-      if (state.includes('%')) state = decodeURIComponent(state)
+      if (state.includes('%')) {
+        try { state = decodeURIComponent(state) } catch { return }
+      }
       ipcWire.send('common:onProviderToken', 'myanimelist', { code, state })
     }
   }
@@ -100,15 +150,16 @@ export default class Protocol {
    * @param {string} text
    */
   handleProtocol(text, fromApp = false) {
+    if (typeof text !== 'string' || !text) return
     // Handle magnet links
-    if (text.startsWith('magnet:')) {
+    if (/^magnet:/i.test(text)) {
       this.add(text, false, !fromApp)
       return
     }
     // Handle QR/clipboard pairing links (`shiru://pair?url=...&code=123456`)
     if (/^shiru:\/\/pair\b/i.test(String(text || '').trim())) {
       import('@/modules/remoteServer/client.js')
-        .then(({ handlePairingLink }) => handlePairingLink(String(text).trim()))
+        .then(({ handlePairingLink }) => handlePairingLink(String(text).trim(), { fromApp }))
         .catch(() => {})
       return
     }
@@ -119,14 +170,20 @@ export default class Protocol {
         const q = (u.searchParams.get('q') || '').trim()
         if (q) {
           Promise.all([
-            import('@/routes/search/SearchPage.svelte'),
+            import('@/modules/sections.js'),
             import('@/modules/navigation.js')
-          ]).then(([{ search }, { page }]) => {
+          ]).then(([{ search, key }, { page }]) => {
             if (search && typeof search.update === 'function') search.update((s) => ({ ...(s || {}), search: q }))
+            if (key && typeof key.set === 'function') key.set({})
             page.navigateTo(page.SEARCH)
           }).catch(() => {})
         }
       } catch {}
+      return
+    }
+    // Handle Android TV Home deep links (`shiru://home`)
+    if (/^shiru:\/\/home(?:\/|\?|$)/i.test(String(text || '').trim())) {
+      ipcWire.send('common:onRequestPage', 'home')
       return
     }
     // Handle Android TV Watch Next deep links (`shiru://anime/154587?episode=3`)
@@ -135,7 +192,13 @@ export default class Protocol {
         const u = new URL(String(text).trim())
         const id = Number(u.pathname.replace(/^\/+/, '').split('/')[0])
         if (Number.isSafeInteger(id) && id > 0) {
-          ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
+          const epParam = u.searchParams.get('episode')
+          const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
+          if (Number.isFinite(epNum) && epNum > 0) {
+            ipcWire.send('common:onRequestPlay', { id: String(id), episode: epNum })
+          } else {
+            ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
+          }
           return
         }
       } catch {}
@@ -143,6 +206,11 @@ export default class Protocol {
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
-    if (match) this.protocolMap[match[1]]?.(match[2], !fromApp)
+    if (match) {
+      const key = match[1].toLowerCase()
+      if (Object.hasOwn(this.protocolMap, key)) {
+        this.protocolMap[key]?.(match[2], !fromApp)
+      }
+    }
   }
 }

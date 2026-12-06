@@ -14,10 +14,10 @@ import { LocalDiskFile, LocalFileServer, findSiblingSubtitles } from '@client/li
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
-import { basename, dirname, resolve as resolvePath } from 'node:path'
+import { basename, dirname, join as joinPath, resolve as resolvePath } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import Cache from '@client/lib/torrentcache.js'
-import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
+import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
 import DiskProof from '@client/lib/diskProof.js'
 import { placeState, savedEntryState, awayNotice } from '@client/lib/placeState.js'
@@ -419,6 +419,7 @@ export default class TorrentClient extends WebTorrent {
           date: currentTorrent?._cachedAt ? new Date(currentTorrent._cachedAt).toUTCString() : (currentTorrent?.date ?? (currentTorrent ? new Date(Date.now() - 1_000).toUTCString() : undefined)),
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
+          activePaths: currentTorrent ? this.activeFilePaths(currentTorrent) : [],
           ...this.otherFiles(currentTorrent),
           ...this.downloadState(currentTorrent),
           wholePackFallback: !!currentTorrent?._wholePackFallback
@@ -449,6 +450,7 @@ export default class TorrentClient extends WebTorrent {
             // Staging is where a batch spends its whole download, so this is the list that
             // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
             episodes: this.episodeRows(torrent),
+            activePaths: this.activeFilePaths(torrent),
             ...this.otherFiles(torrent),
             ...this.downloadState(torrent),
             wholePackFallback: !!torrent._wholePackFallback
@@ -476,6 +478,7 @@ export default class TorrentClient extends WebTorrent {
             // A finished download that is loaded lists its episodes too: one that finished between two reports (a small file,
             // a fast line) was never reported while it downloaded, and its opened row then showed the other files alone.
             episodes: this.episodeRows(torrent),
+            activePaths: this.activeFilePaths(torrent),
             ...this.otherFiles(torrent),
             ...this.downloadState(torrent)
           }
@@ -618,17 +621,28 @@ export default class TorrentClient extends WebTorrent {
    * @param {object} targetFile - File currently being processed.
    */
   async findSubtitleFiles(targetFile) {
+    const MAX_TORRENT_SUB_BYTES = 25 * 1024 * 1024
+    const TEXT_SUB_RX = /\.(ass|ssa|srt|vtt)$/i
     const currentTorrent = this.torrents.find(torrent => torrent.current)
     if (!currentTorrent?.files) return
     const videoFiles = currentTorrent.files.filter(file => videoRx.test(file.name))
     const videoName = targetFile.name.substring(0, targetFile.name.lastIndexOf('.')) || targetFile.name
     // array of subtitle files that match video name, or all subtitle files when only 1 vid file
-    const subfiles = currentTorrent.files.filter(file => subRx.test(file.name) && (videoFiles.length === 1 ? true : file.name.includes(videoName)))
+    const subfiles = currentTorrent.files.filter(file =>
+      TEXT_SUB_RX.test(file.name) &&
+      (Number(file.length ?? file.size) || 0) <= MAX_TORRENT_SUB_BYTES &&
+      (videoFiles.length === 1 ? true : file.name.includes(videoName))
+    )
     debug(`Found ${subfiles?.length} subtitle files`)
     for (const file of subfiles) {
-      const data = await file.arrayBuffer()
-      if (targetFile !== this.currentFile) return
-      this.dispatch('subtitleFile', { name: file.name, data: new Uint8Array(data) }, [data])
+      try {
+        const data = await file.arrayBuffer()
+        if (targetFile !== this.currentFile) return
+        if (data.byteLength > MAX_TORRENT_SUB_BYTES) continue
+        this.dispatch('subtitleFile', { name: file.name, data: new Uint8Array(data) }, [data])
+      } catch (err) {
+        debug('Failed to read torrent subtitle file:', file?.name, err?.message || err)
+      }
     }
   }
 
@@ -760,9 +774,43 @@ export default class TorrentClient extends WebTorrent {
     // A finished download from the shelf: its pause is in its row, and it stays in the finished list while it loads.
     const shelved = this.finished.get(infoHash)
     const paused = shelved ? !!shelved.paused : !!cache?.paused
+    // Filter out loopback/private/link-local/CGNAT tracker URLs from untrusted torrent/magnet metadata
+    // unless the user explicitly configured that exact tracker URL in Settings.
+    const isPrivateTrackerUrl = (rawUrl) => {
+      try {
+        const u = new URL(String(rawUrl || '').trim())
+        if (!['http:', 'https:', 'udp:', 'ws:', 'wss:'].includes(u.protocol)) return true
+        const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+        if (!host || host === 'localhost' || host.endsWith('.localhost')) return true
+        const ipv4 = host.startsWith('::ffff:') ? host.slice(7) : host
+        const m = ipv4.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+        if (m) {
+          const a = Number(m[1]), b = Number(m[2])
+          if (a === 0 || a === 10 || a === 127) return true
+          if (a === 169 && b === 254) return true
+          if (a === 172 && b >= 16 && b <= 31) return true
+          if (a === 192 && b === 168) return true
+          if (a === 100 && b >= 64 && b <= 127) return true
+          return false
+        }
+        if (host.includes(':')) {
+          if (host === '::' || host === '::1') return true
+          const first = parseInt(host.split(':')[0] || '0', 16)
+          if ((first & 0xfe00) === 0xfc00) return true // fc00::/7
+          if ((first & 0xffc0) === 0xfe80) return true // fe80::/10
+          if ((first & 0xffc0) === 0xfec0) return true // fec0::/10
+        }
+        return false
+      } catch {
+        return true
+      }
+    }
+    const userTrackerSet = new Set((this.settings.trackers || []).map(u => String(u || '').trim()))
+    const allowPrivateTrackers = this.settings.allowPrivateTrackers === true
+    const safeOwnTrackers = (list) => (list || []).filter(url => typeof url === 'string' && url && (allowPrivateTrackers || userTrackerSet.has(url.trim()) || !isPrivateTrackerUrl(url)))
     // A saved download asks the release's own trackers again, beside the list from Settings. (Reading a saved entry drops its
     // tracker list, so a restart used to leave a download with the Settings list alone.)
-    const ownTrackers = [cacheText(cache?.['announce-list'])].flat(2).filter(url => typeof url === 'string' && url)
+    const ownTrackers = safeOwnTrackers([cacheText(cache?.['announce-list'])].flat(2))
     const added = this.add(structuredClone(cache ?? id), {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
@@ -785,7 +833,7 @@ export default class TorrentClient extends WebTorrent {
     // loaded from its entry, it is treated as any other.
     added.once('infoHash', () => {
       const fromSettings = this.settings.trackers || []
-      const own = added.announce || []
+      const own = safeOwnTrackers(added.announce || [])
       added.announce = withoutRetiredTrackers(added.private
         // An entry saved by an older version holds the Settings list of its day as well; what is in that list now is taken out
         // (a private tracker the viewer also put into the Settings list goes with it).
@@ -847,8 +895,19 @@ export default class TorrentClient extends WebTorrent {
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
     })
     if (!torrent.ready) await new Promise(resolve => {
-      if (torrent.destroyed) return resolve()
-      torrent.once('ready', resolve)
+      if (torrent.destroyed || this.destroyed) return resolve()
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        torrent.removeListener('ready', done)
+        torrent.removeListener('close', done)
+        torrent.removeListener('error', done)
+        resolve()
+      }
+      torrent.once('ready', done)
+      torrent.once('close', done)
+      torrent.once('error', done)
     })
     if (this.destroyed || torrent.destroyed) return
 
@@ -1168,9 +1227,18 @@ export default class TorrentClient extends WebTorrent {
 
   /** Take a torrent out of the engine; resolves once its files are closed. */
   unloadTorrent (torrent) {
+    if (!torrent || torrent.destroyed || !this.torrents.includes(torrent)) return Promise.resolve()
     torrent._removal = true
     return new Promise(resolve => {
-      this.remove(torrent, { destroyStore: false }, () => resolve()).catch(() => resolve())
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        torrent.removeListener('close', done)
+        resolve()
+      }
+      torrent.once('close', done)
+      Promise.resolve(this.remove(torrent, { destroyStore: false }, done)).catch(done)
     })
   }
 
@@ -1560,6 +1628,21 @@ export default class TorrentClient extends WebTorrent {
     })
   }
 
+  activeFilePaths(torrent) {
+    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return []
+    const baseDir = torrent.path || this.torrentPath || ''
+    const keep = torrent._wantedFileIndexes instanceof Set ? torrent._wantedFileIndexes : null
+    const paths = []
+    for (let i = 0; i < torrent.files.length; i++) {
+      if (keep && !keep.has(i)) continue
+      const f = torrent.files[i]
+      if (!f?.path) continue
+      const onDisk = baseDir ? diskPath(baseDir, f.path) : f.path
+      if (onDisk) paths.push(onDisk)
+    }
+    return paths
+  }
+
   /**
    * Marks the torrent as complete, handles persistence or cache removal, and removes it from the client.
    *
@@ -1627,9 +1710,6 @@ export default class TorrentClient extends WebTorrent {
           } else if (files === 'gone') { // 'away' (its folder cannot be reached): nothing is deleted
             removedCount++
             await this.torrentCache.delete(torrent.infoHash)
-            // In its own folder only (AutoGrab's, or the folder a download gets when it names another download's file):
-            // in the folder from Settings a file of this name can be another download's.
-            await this.torrentCache.delete(torrent.name, this.folderOf(torrent))
           }
         }
         this.dispatch('rescan_done')
@@ -1706,7 +1786,7 @@ export default class TorrentClient extends WebTorrent {
           this.applySelectionAll()
           this.saveTorrent(torrent)
           if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
-            this.findSubtitleFiles(found)
+            this.findSubtitleFiles(found).catch(() => {})
           } else this.dispatch('externalReady')
         }
         break
@@ -1725,11 +1805,16 @@ export default class TorrentClient extends WebTorrent {
         }
         const targetUrl = isLocal ? this.currentLocalUrl : ('' + new URL(streamAddress(this.server, found.streamURL)))
         if (this.player && targetUrl) {
-          this.playerProcess = spawn(this.player, [targetUrl])
-          this.playerProcess.stdout.on('data', () => {})
-          this.playerProcess.once('close', () => {
+          const proc = spawn(this.player, [targetUrl], { stdio: 'ignore' })
+          this.playerProcess = proc
+          proc.once('error', (err) => {
+            if (this.playerProcess === proc) this.playerProcess = null
+            debug('External player spawn failed:', err?.message || err)
+            if (!this.destroyed) this.dispatch('warn', `Could not launch external player: ${err?.message || err}`)
+          })
+          proc.once('close', () => {
             if (this.destroyed) return
-            this.playerProcess = null
+            if (this.playerProcess === proc) this.playerProcess = null
             const seconds = (Date.now() - startTime) / 1000
             this.dispatch('externalWatched', seconds)
           })

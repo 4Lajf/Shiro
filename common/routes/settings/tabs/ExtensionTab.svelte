@@ -79,11 +79,23 @@
   let sourceUrl = ''
   async function addSource(source) {
     if (!source?.length && !sourceUrl?.length || pendingSource) return
+    const candidate = String(source || sourceUrl).trim()
+    if (!source && /^(?:[A-Za-z]:[\\/]|\/|extension:\/\/)/i.test(candidate) && typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function') {
+      failedSource = 'Use the "Local Folder" button to choose a local extension folder.'
+      return
+    }
     pendingSource = true
     failedSource = await extensionManager.addSource(source || sourceUrl)
     sourceUrl = ''
     updateAvailable()
     pendingSource = false
+  }
+
+  async function pickLocalExtensionFolder() {
+    if (pendingSource || typeof window === 'undefined' || typeof window.common?.pickExtensionFolder !== 'function') return
+    const res = await window.common.pickExtensionFolder('Choose an extension folder')
+    if (res?.cancelled || !res?.path) return
+    await addSource(res.path)
   }
 
   async function removeSource(sourceUrl, extensionSource = false) {
@@ -449,6 +461,9 @@
   {/if}
   <div class='input-group wm-1200 mb-20'>
     <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
+    {#if typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function'}
+      <button class='ml-10 btn btn-dark bg-dark-light border d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
+    {/if}
     <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>

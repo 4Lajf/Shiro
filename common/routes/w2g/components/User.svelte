@@ -1,7 +1,7 @@
 <script>
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { click } from '@/modules/lib/click.js'
-  import { getAvatar } from '@/modules/util.js'
+  import { getAvatar, sanitizePeerAvatarUrl } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
   import { ExternalLink } from 'lucide-svelte'
 
@@ -10,12 +10,12 @@
 </script>
 
 <div class='d-flex align-items-center pb-10'>
-  <SmartImage class='w-50 h-50 rounded-circle p-5 mt-auto' images={[user?.avatar?.medium, user?.picture, getAvatar(user?.id || 'Anonymous')]}/>
+  <SmartImage class='w-50 h-50 rounded-circle p-5 mt-auto' images={[sanitizePeerAvatarUrl(user?.avatar?.medium), sanitizePeerAvatarUrl(user?.picture), getAvatar(user?.id || 'Anonymous')]}/>
   <div class='font-size-18 line-height-normal pl-5'>
     {user?.name || 'Anonymous'}
   </div>
   {#if user?.name}
-    <span class='pointer text-primary d-flex align-items-center ml-auto' use:click={() => COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + (user.saidName ?? user.name))}>
+    <span class='pointer text-primary d-flex align-items-center ml-auto' use:click={() => COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(user.saidName ?? user.name))}>
       <ExternalLink size='2rem' />
     </span>
   {/if}

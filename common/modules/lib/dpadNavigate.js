@@ -6,7 +6,7 @@
  * dpadChoice.js.
  */
 import { chooseNext, CLOSE_CONTROL_SELECTOR, closeLeadsToEntry, openTabFor } from './dpadChoice.js'
-import { CONTROL_SELECTOR, OPEN_WINDOW_SELECTOR, topWindow, entryControl, stackZ } from './windowFocus.js'
+import { CONTROL_SELECTOR, OPEN_WINDOW_SELECTOR, topWindow, entryControl, stackZ, isElementShown } from './windowFocus.js'
 
 /** Controls that take the focus (click.js getKeyboardFocusableElements). @param {Element} root */
 function focusableIn (root) {
@@ -35,9 +35,9 @@ function focusControl (element) {
   if (isInput && !wasReadOnly) setTimeout(() => { field.readOnly = false })
 }
 
-/** Shown, its own or a parent's display and visibility both counted (WebView 105-120 knows the option only as checkVisibilityCSS).
+/** Shown, its own or a parent's display and visibility both counted (with fallback for WebView < 105).
  * @param {Element} el */
-const shownByStyle = (el) => el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })
+const shownByStyle = (el) => isElementShown(el)
 
 /**
  * A control's box as the arrows see it: one scrolled out of sight inside another list (not the one the focus is in) counts as at that

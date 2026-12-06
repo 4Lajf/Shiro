@@ -8,19 +8,27 @@
   import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
 
   const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
   const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
-  const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'manifest'))
+  const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
 
   async function applyImportedSettingsObj (imported) {
     if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error('Invalid settings backup')
-    if ('rssFeedsNew' in imported && !isTupleList(imported.rssFeedsNew)) delete imported.rssFeedsNew
-    if ('customSections' in imported && !isTupleList(imported.customSections)) delete imported.customSections
-    if ('presetTheme' in imported && !VALID_PRESET_THEMES.has(imported.presetTheme)) delete imported.presetTheme
-    if (imported.font && typeof imported.font === 'object' && typeof imported.font.name === 'string') {
-      imported.font = { ...imported.font, name: imported.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
+    const localSettings = cache.getEntry(caches.GENERAL, 'settings') || {}
+    const sanitized = { ...imported }
+    if ('rssFeedsNew' in sanitized && !isTupleList(sanitized.rssFeedsNew)) delete sanitized.rssFeedsNew
+    if ('customSections' in sanitized && !isTupleList(sanitized.customSections)) delete sanitized.customSections
+    if ('presetTheme' in sanitized && !VALID_PRESET_THEMES.has(sanitized.presetTheme)) delete sanitized.presetTheme
+    if (sanitized.font && typeof sanitized.font === 'object' && typeof sanitized.font.name === 'string') {
+      sanitized.font = { ...sanitized.font, name: sanitized.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
+    }
+    // Never let an imported backup overwrite machine-local executables, filesystem paths, DNS resolvers, extension sources, or custom CSS.
+    for (const localKey of DEVICE_LOCAL_SETTINGS_KEYS) {
+      if (localKey in localSettings) sanitized[localKey] = localSettings[localKey]
+      else delete sanitized[localKey]
     }
     // A backup carries no passwords or keys: the ones on this device stay.
-    await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(imported, cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets()))
+    await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(sanitized, localSettings, getExtSecrets()))
     location.reload()
   }
 

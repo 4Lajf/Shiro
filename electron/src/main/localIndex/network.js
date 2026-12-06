@@ -128,7 +128,7 @@ export function buildServerUrls ({ port, tailscaleIp = null, lanIp = null, expos
   const localUrl = `http://127.0.0.1:${p}`
   const tailscaleUrl = tailscaleIp && (exposeMode === 'lan' || (exposeMode === 'tailscale' && tailscaleAttached))
     ? `http://${tailscaleIp}:${p}`
-    : (tailscaleIp ? `http://${tailscaleIp}:${p}` : null)
+    : null
   const lanUrl = lanIp && exposeMode === 'lan' ? `http://${lanIp}:${p}` : null
   return { localUrl, tailscaleUrl, lanUrl }
 }

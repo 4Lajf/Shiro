@@ -12,7 +12,9 @@ await check('isPrivateOrReservedIp blocks loopback, RFC1918, link-local, Tailsca
   for (const blocked of [
     '127.0.0.1', '127.0.1.1', '10.0.0.1', '172.16.0.1', '172.31.255.254',
     '192.168.1.15', '169.254.169.254', '100.64.0.1', '100.117.224.46', '100.127.255.254',
-    '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:192.168.1.1'
+    '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', 'fec0::1',
+    '::ffff:127.0.0.1', '::ffff:192.168.1.1', '::127.0.0.1',
+    '64:ff9b::127.0.0.1', '64:ff9b:1::1', '2002:7f00:0001::1', '2001:0000::1', '100::1'
   ]) {
     assert.equal(isPrivateOrReservedIp(blocked), true, `expected ${blocked} to be blocked`)
   }
@@ -21,14 +23,55 @@ await check('isPrivateOrReservedIp blocks loopback, RFC1918, link-local, Tailsca
   }
 })
 
-await check('validateExtensionFetchUrl rejects non-http(s), localhost, single-label hosts, and private IPs', () => {
+await check('validateExtensionFetchUrl rejects non-http(s), localhost, trailing dots, single-label hosts, and private IPs', () => {
   assert.equal(validateExtensionFetchUrl('file:///etc/passwd').ok, false)
   assert.equal(validateExtensionFetchUrl('extension://foo/bar.js').ok, false)
   assert.equal(validateExtensionFetchUrl('http://localhost:8787/health.json').ok, false)
+  assert.equal(validateExtensionFetchUrl('http://localhost.:8787/health.json').ok, false)
+  assert.equal(validateExtensionFetchUrl('http://foo.localhost./x').ok, false)
+  assert.equal(validateExtensionFetchUrl('http://printer.local./x').ok, false)
+  assert.equal(validateExtensionFetchUrl('http://nas.lan/x').ok, false)
+  assert.equal(validateExtensionFetchUrl('http://router./admin').ok, false)
   assert.equal(validateExtensionFetchUrl('http://127.0.0.1:8787/health.json').ok, false)
   assert.equal(validateExtensionFetchUrl('http://100.117.224.46:8787/health.json').ok, false)
   assert.equal(validateExtensionFetchUrl('http://router/admin').ok, false)
   assert.equal(validateExtensionFetchUrl('https://example.com/feed.xml').ok, true)
+})
+
+await check('performExtensionFetch fails closed when DNS resolution throws or returns empty, sends credentials:omit, and cancels redirect bodies', async () => {
+  await assert.rejects(
+    performExtensionFetch('https://nxdomain.example.test/api', {}, {
+      lookupImpl: async () => { throw new Error('ENOTFOUND') },
+      fetchImpl: async () => { throw new Error('should not fetch') }
+    }),
+    /DNS resolution failed/i
+  )
+  await assert.rejects(
+    performExtensionFetch('https://empty.example.test/api', {}, {
+      lookupImpl: async () => [],
+      fetchImpl: async () => { throw new Error('should not fetch') }
+    }),
+    /returned no addresses/i
+  )
+  let cancelled = false
+  const seenInits = []
+  const out = await performExtensionFetch('https://public.example.test/r1', {}, {
+    lookupImpl: async () => [{ address: '93.184.216.34' }],
+    fetchImpl: async (url, init) => {
+      seenInits.push(init)
+      if (url.endsWith('/r1')) {
+        const body = new ReadableStream({
+          cancel () { cancelled = true }
+        })
+        return new Response(body, { status: 302, headers: { location: 'https://public.example.test/r2' } })
+      }
+      return new Response('ok', { status: 200 })
+    }
+  })
+  assert.equal(out.status, 200)
+  assert.equal(cancelled, true, 'unread redirect body must be cancelled')
+  assert.equal(seenInits[0].credentials, 'omit')
+  assert.equal(seenInits[1].credentials, 'omit')
 })
 
 await check('performExtensionFetch blocks DNS rebinding to private IPs', async () => {
@@ -77,6 +120,44 @@ await check('performExtensionFetch follows safe public redirects, strips cookie 
   assert.equal(new TextDecoder().decode(out.body), '<rss>ok</rss>')
   assert.ok(out.headers.some(([k, v]) => k.toLowerCase() === 'content-type' && v.includes('rss+xml')))
   assert.ok(!out.headers.some(([k]) => k.toLowerCase() === 'set-cookie'), 'response Set-Cookie stripped')
+})
+
+await check('performExtensionFetch strips Authorization on cross-origin redirect and caps streamed body without Content-Length', async () => {
+  const seen = []
+  await performExtensionFetch('https://origin-a.example.test/start', {
+    headers: { Authorization: 'Bearer secret-token', Accept: 'application/json' }
+  }, {
+    lookupImpl: async () => [{ address: '93.184.216.34' }],
+    fetchImpl: async (url, init) => {
+      seen.push({ url, headers: init.headers })
+      if (url.includes('origin-a.example.test')) {
+        return new Response('', { status: 302, headers: { location: 'https://origin-b.example.test/dest' } })
+      }
+      return new Response('{}', { status: 200 })
+    }
+  })
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0].headers.Authorization, 'Bearer secret-token')
+  assert.equal(seen[1].headers.Authorization, undefined, 'Authorization stripped on cross-origin hop')
+  assert.equal(seen[1].headers.Accept, 'application/json')
+
+  await assert.rejects(
+    performExtensionFetch('https://stream.example.test/huge', {}, {
+      lookupImpl: async () => [{ address: '93.184.216.34' }],
+      fetchImpl: async () => {
+        const chunk = new Uint8Array(1024 * 1024)
+        let sent = 0
+        const stream = new ReadableStream({
+          pull (controller) {
+            if (sent++ < 17) controller.enqueue(chunk)
+            else controller.close()
+          }
+        })
+        return new Response(stream, { status: 200 })
+      }
+    }),
+    /exceeds maximum allowed size/i
+  )
 })
 
 console.log(`extensionFetch.selftest: ${passed}/${passed} passed`)

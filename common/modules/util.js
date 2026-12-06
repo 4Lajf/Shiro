@@ -831,10 +831,8 @@ export function createListener(triggerClasses = []) {
   function removeListeners() {
     document.removeEventListener('mousedown', handleDown, true)
     document.removeEventListener('touchstart', handleDown, true)
-    if (!bounds) {
-      document.removeEventListener('mouseup', handleUp, true)
-      document.removeEventListener('touchend', handleUp, true)
-    }
+    document.removeEventListener('mouseup', handleUp, true)
+    document.removeEventListener('touchend', handleUp, true)
     handling = false
   }
 

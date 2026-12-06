@@ -2,11 +2,24 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { app } from 'electron'
 import Mpv from 'electron-libmpv'
 import * as libraryFs from '../libraryFs.js'
 import { resolveBundledLibmpvPath } from './controller.js'
 
-const THUMB_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-thumbs')
+let thumbTmpDirCache = ''
+function getThumbTmpDir () {
+  if (thumbTmpDirCache) return thumbTmpDirCache
+  try {
+    const base = app?.getPath?.('userData')
+    if (base) {
+      thumbTmpDirCache = path.join(base, 'tmp', 'mpv-thumbs')
+      return thumbTmpDirCache
+    }
+  } catch {}
+  thumbTmpDirCache = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-mpv-thumbs-'))
+  return thumbTmpDirCache
+}
 
 /**
  * Low-priority headless software `libmpv` thumbnailer for seekbar previews.
@@ -19,7 +32,10 @@ export class ElectronMpvThumbnailer {
   #currentTarget = ''
   #fileLoaded = false
   #destroyed = false
-  #queue = Promise.resolve()
+  #generation = 0
+  #pendingHover = null
+  #pendingBackground = null
+  #running = false
   #waiters = new Map()
 
   #ensureInit () {
@@ -109,17 +125,60 @@ export class ElectronMpvThumbnailer {
     return /^https?:\/\//i.test(cleaned) ? cleaned : ''
   }
 
-  getThumbnail ({ url = '', localPath = '', timeSec = 0 } = {}) {
+  getThumbnail ({ url = '', localPath = '', timeSec = 0, priority = 'hover' } = {}) {
     if (this.#destroyed) return Promise.resolve(null)
-    const task = this.#queue.then(() => this.#runThumbnail({ url, localPath, timeSec })).catch(() => null)
-    this.#queue = task.then(() => undefined, () => undefined)
-    return task
+    const gen = this.#generation
+    const isBg = priority === 'background'
+    return new Promise((resolve) => {
+      // Keep hover and background pre-warm in separate slots so background pre-warm
+      // never cancels an active hover request, while hover still coalesces latest-wins.
+      if (isBg) {
+        if (this.#pendingBackground) {
+          const prev = this.#pendingBackground
+          this.#pendingBackground = null
+          prev.resolve(null)
+        }
+        this.#pendingBackground = { url, localPath, timeSec, gen, resolve }
+      } else {
+        if (this.#pendingHover) {
+          const prev = this.#pendingHover
+          this.#pendingHover = null
+          prev.resolve(null)
+        }
+        this.#pendingHover = { url, localPath, timeSec, gen, resolve }
+      }
+      if (!this.#running) this.#drain()
+    })
   }
 
-  async #runThumbnail ({ url, localPath, timeSec }) {
-    if (this.#destroyed) return null
+  async #drain () {
+    if (this.#running) return
+    this.#running = true
+    try {
+      while (!this.#destroyed && (this.#pendingHover || this.#pendingBackground)) {
+        const job = this.#pendingHover || this.#pendingBackground
+        if (this.#pendingHover === job) this.#pendingHover = null
+        else this.#pendingBackground = null
+        let result = null
+        if (job.gen === this.#generation) {
+          try {
+            result = await this.#runThumbnail(job)
+          } catch {
+            result = null
+          }
+        }
+        job.resolve(result)
+      }
+    } finally {
+      this.#running = false
+      if ((this.#pendingHover || this.#pendingBackground) && !this.#destroyed) this.#drain()
+    }
+  }
+
+  async #runThumbnail ({ url, localPath, timeSec, gen }) {
+    if (this.#destroyed || gen !== this.#generation) return null
     const target = await this.#resolveTarget({ url, localPath })
-    if (!target || !this.#ensureInit()) return null
+    if (!target || gen !== this.#generation || !this.#ensureInit()) return null
 
     if (this.#currentTarget !== target || !this.#fileLoaded) {
       this.#currentTarget = target
@@ -128,19 +187,20 @@ export class ElectronMpvThumbnailer {
       this.#player.property('pause', true)
       this.#player.command('loadfile', target, 'replace')
       const ok = await loaded
-      if (!ok || this.#destroyed) return null
+      if (!ok || this.#destroyed || gen !== this.#generation) return null
     }
 
     const restarted = this.#waitFor('playback-restart', 2500)
     this.#player.command('seek', String(Math.max(0, Number(timeSec) || 0)), 'absolute+keyframes')
     await restarted
-    if (this.#destroyed) return null
+    if (this.#destroyed || gen !== this.#generation) return null
 
-    await fs.promises.mkdir(THUMB_TMP_DIR, { recursive: true })
-    const tmpPath = path.join(THUMB_TMP_DIR, `${crypto.randomUUID()}.jpg`)
+    const thumbDir = getThumbTmpDir()
+    await fs.promises.mkdir(thumbDir, { recursive: true, mode: 0o700 })
+    const tmpPath = path.join(thumbDir, `${crypto.randomUUID()}.jpg`)
     try {
       const rc = this.#player.commandSync('screenshot-to-file', tmpPath, 'video')
-      if (rc < 0 || !fs.existsSync(tmpPath)) return null
+      if (rc < 0 || !fs.existsSync(tmpPath) || gen !== this.#generation) return null
       const buf = await fs.promises.readFile(tmpPath)
       return { bytes: new Uint8Array(buf) }
     } finally {
@@ -148,9 +208,26 @@ export class ElectronMpvThumbnailer {
     }
   }
 
+  #clearPending () {
+    if (this.#pendingHover) {
+      const prev = this.#pendingHover
+      this.#pendingHover = null
+      prev.resolve(null)
+    }
+    if (this.#pendingBackground) {
+      const prev = this.#pendingBackground
+      this.#pendingBackground = null
+      prev.resolve(null)
+    }
+  }
+
   stop () {
+    this.#generation++
     this.#currentTarget = ''
     this.#fileLoaded = false
+    this.#clearPending()
+    this.#resolveWaiter('file-loaded', false)
+    this.#resolveWaiter('playback-restart', false)
     if (this.#player && this.#initialized) {
       try { this.#player.command('stop') } catch {}
     }
@@ -159,6 +236,8 @@ export class ElectronMpvThumbnailer {
   async destroy () {
     if (this.#destroyed) return
     this.#destroyed = true
+    this.#generation++
+    this.#clearPending()
     this.#resolveWaiter('file-loaded', false)
     this.#resolveWaiter('playback-restart', false)
     if (this.#player) {

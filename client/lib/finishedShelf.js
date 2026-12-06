@@ -303,7 +303,13 @@ export default class FinishedShelf {
         const hash = this.queue.shift()
         if (!hash) continue
         if (!this.rows.has(hash) || this.loaded().has(hash)) continue
-        await this.load(hash).catch(error => debug('Failed to load a finished download', error))
+        await Promise.race([
+          this.load(hash),
+          new Promise((resolve) => {
+            const t = setTimeout(resolve, 60_000)
+            t.unref?.()
+          })
+        ]).catch(error => debug('Failed to load a finished download', error))
         loadedAny = true
         // The pause comes after each load, so the rate holds however long a load takes.
         if (this.queue.length) await sleep(1_000 / this.loadsPerSecond)
@@ -333,6 +339,7 @@ export default class FinishedShelf {
   async shelve (torrent) {
     if (torrent._removal || torrent.destroyed) return
     await this.client.saveTorrent(torrent)
+    if (torrent._removal || torrent.destroyed || !torrent.seeding || torrent.current || torrent.staging) return
     await this.client.unloadTorrent(torrent)
     this.client.reportSoon()
   }
@@ -341,8 +348,10 @@ export default class FinishedShelf {
   async discard (hash) {
     const client = this.client
     const row = this.rows.get(hash)
-    const cache = await client.torrentCache.get(hash)
+    if (!row) return
     this.remove(hash)
+    const cache = await client.torrentCache.get(hash)
+    if (this.loaded().has(hash)) return
     await client.torrentCache.delete(hash)
     if (cache?.files) await removeTorrentFiles(row?.folder || client.folderOf(cache), cache.files)
     client.dispatch('untrack', hash)
@@ -382,6 +391,7 @@ export default class FinishedShelf {
         rows.push({
           infoHash: hash,
           name: row.name,
+          folder: row.folder,
           size: row.size,
           seeding: true,
           progress: 1,

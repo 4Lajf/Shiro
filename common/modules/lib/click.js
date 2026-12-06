@@ -201,6 +201,12 @@ export function focus(node, focusUpdate = noop) {
     })
     blurTimeout.unref?.()
   })
+  return {
+    destroy () {
+      clearTimeouts()
+      document.removeEventListener('pointerup', handleOutsideClick)
+    }
+  }
 }
 
 /**
@@ -342,6 +348,11 @@ export function hoverClick(node, [cb = noop, hoverUpdate = noop, rcb = noop]) {
       document.removeEventListener('pointerup', handleOutsideClick)
     }
   })
+  return {
+    destroy () {
+      document.removeEventListener('pointerup', handleOutsideClick)
+    }
+  }
 }
 
 /**

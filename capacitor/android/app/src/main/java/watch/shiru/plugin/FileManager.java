@@ -9,8 +9,6 @@ import android.os.Environment;
 import android.provider.Settings;
 
 import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.getcapacitor.JSArray;
@@ -18,6 +16,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.util.ArrayList;
@@ -26,30 +25,27 @@ import java.util.List;
 @CapacitorPlugin(name = "FileManager")
 public class FileManager extends Plugin {
 
-  private ActivityResultLauncher<Intent> folderPickerLauncher;
-  private PluginCall savedCall;
-  private ActivityResultLauncher<Intent> filePickerLauncher;
-  private PluginCall filePickerCall;
-
-  @Override
-  public void load() {
-    folderPickerLauncher = getActivity().registerForActivityResult(
-        new ActivityResultContracts.StartActivityForResult(),
-        this::handleFolderPickerResult
-    );
-    filePickerLauncher = getActivity().registerForActivityResult(
-        new ActivityResultContracts.StartActivityForResult(),
-        this::handleFilePickerResult
-    );
-  }
-
   @PluginMethod
   public void requestAllFilesAccess(PluginCall call) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       if (!Environment.isExternalStorageManager()) {
-        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-        intent.setData(Uri.parse("package:" + getActivity().getPackageName()));
-        getActivity().startActivity(intent);
+        try {
+          Activity activity = getActivity();
+          if (activity == null) {
+            call.reject("Activity unavailable");
+            return;
+          }
+          Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+          intent.setData(Uri.parse("package:" + activity.getPackageName()));
+          try {
+            activity.startActivity(intent);
+          } catch (android.content.ActivityNotFoundException fallbackNeeded) {
+            activity.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+          }
+        } catch (Exception error) {
+          call.reject("Unable to open All Files Access settings", error);
+          return;
+        }
       }
     }
     call.resolve();
@@ -68,36 +64,31 @@ public class FileManager extends Plugin {
 
   @PluginMethod
   public void pickFolder(PluginCall call) {
-    call.setKeepAlive(true);
-    savedCall = call;
-    folderPickerLauncher.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE));
+    try {
+      startActivityForResult(call, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "handleFolderPickerResult");
+    } catch (Exception error) {
+      call.reject("Unable to open folder picker", error);
+    }
   }
 
   @PluginMethod
   public void pickFiles(PluginCall call) {
-    if (filePickerCall != null) {
-      call.reject("File selection is already in progress");
-      return;
-    }
     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
     intent.addCategory(Intent.CATEGORY_OPENABLE);
     intent.setType("*/*");
     intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-    filePickerCall = call;
     try {
-      filePickerLauncher.launch(intent);
+      startActivityForResult(call, intent, "handleFilePickerResult");
     } catch (Exception error) {
-      filePickerCall = null;
       call.reject("Unable to open file picker", error);
     }
   }
 
-  private void handleFilePickerResult(ActivityResult result) {
-    PluginCall call = filePickerCall;
-    filePickerCall = null;
+  @ActivityCallback
+  private void handleFilePickerResult(PluginCall call, ActivityResult result) {
     if (call == null) return;
     JSArray files = new JSArray();
-    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+    if (result != null && result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
       Intent data = result.getData();
       List<Uri> uris = new ArrayList<>();
       ClipData clipData = data.getClipData();
@@ -105,7 +96,9 @@ public class FileManager extends Plugin {
         for (int i = 0; i < clipData.getItemCount(); i++) {
           uris.add(clipData.getItemAt(i).getUri());
         }
-      } else if (data.getData() != null) uris.add(data.getData());
+      } else if (data.getData() != null) {
+        uris.add(data.getData());
+      }
       for (Uri uri : uris) {
         if (uri == null) continue;
         DocumentFile documentFile = DocumentFile.fromSingleUri(getContext(), uri);
@@ -121,19 +114,21 @@ public class FileManager extends Plugin {
     call.resolve(response);
   }
 
-  private void handleFolderPickerResult(ActivityResult result) {
-    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+  @ActivityCallback
+  private void handleFolderPickerResult(PluginCall call, ActivityResult result) {
+    if (call == null) return;
+    if (result != null && result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
       Uri uri = result.getData().getData();
-      DocumentFile documentFile = DocumentFile.fromTreeUri(getContext(), uri);
+      DocumentFile documentFile = uri != null ? DocumentFile.fromTreeUri(getContext(), uri) : null;
       if (documentFile != null && documentFile.isDirectory()) {
         JSObject obj = new JSObject();
         obj.put("path", uri.toString());
-        savedCall.resolve(obj);
+        call.resolve(obj);
       } else {
-        savedCall.reject("Selected path is not a valid directory");
+        call.reject("Selected path is not a valid directory");
       }
     } else {
-      savedCall.reject("Folder selection was cancelled or an error occurred");
+      call.reject("Folder selection was cancelled or an error occurred");
     }
   }
 }

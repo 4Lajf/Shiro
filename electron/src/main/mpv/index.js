@@ -27,13 +27,15 @@ export function sanitizeScreenshotFilename (rawName = '') {
   return `${stem}${ext}`
 }
 
-export function resolveAllowedScreenshotDir (folder = '') {
+export async function resolveAllowedScreenshotDir (folder = '') {
   const trimmed = typeof folder === 'string' ? folder.trim() : ''
   if (trimmed) {
     const resolved = path.resolve(trimmed)
     const defaultDir = path.resolve(getDefaultScreenshotDir())
-    if (resolved === defaultDir || libraryFs.isPathInRegisteredRoots(resolved)) {
-      return resolved
+    if (resolved === defaultDir) return resolved
+    const check = await libraryFs.isPathInRegisteredRoots(resolved)
+    if (check?.allowed && check.resolvedPath) {
+      return check.resolvedPath
     }
   }
   return getDefaultScreenshotDir()
@@ -45,7 +47,7 @@ export async function saveScreenshotToDisk ({ bytes, base64, filename = '', fold
     : (typeof base64 === 'string' && base64.length ? Buffer.from(base64, 'base64') : null)
   if (!buf || !buf.byteLength) return { ok: false, error: 'Empty screenshot image' }
   if (buf.byteLength > 20 * 1024 * 1024) return { ok: false, error: 'Screenshot exceeds 20 MB limit' }
-  const targetDir = resolveAllowedScreenshotDir(folder)
+  const targetDir = await resolveAllowedScreenshotDir(folder)
   const safeName = sanitizeScreenshotFilename(filename)
   await fs.promises.mkdir(targetDir, { recursive: true })
   const ext = path.extname(safeName)

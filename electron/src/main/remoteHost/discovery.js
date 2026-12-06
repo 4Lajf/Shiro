@@ -18,11 +18,24 @@ export const DISCOVERY_MAGIC = 'SHIRU-DISCOVER-V1'
  *   log?: (...args: any[]) => void
  * }} opts
  */
+function isPrivateLanOrLoopback (ip) {
+  const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return false
+  const a = Number(m[1]), b = Number(m[2])
+  if (a === 10 || a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 169 && b === 254) return true
+  return false
+}
+
 export function createLanDiscoveryResponder (opts) {
   const listenPort = Number(opts?.port) || DISCOVERY_PORT
   const log = opts?.log || (() => {})
   /** @type {dgram.Socket | null} */
   let socket = null
+  const recentReplies = new Map()
 
   function start () {
     if (socket) return Promise.resolve(true)
@@ -42,6 +55,16 @@ export function createLanDiscoveryResponder (opts) {
         }
       })
       sock.on('message', (msg, rinfo) => {
+        if (!rinfo || !isPrivateLanOrLoopback(rinfo.address)) return
+        const now = Date.now()
+        const prev = recentReplies.get(rinfo.address) || 0
+        if (now - prev < 200) return
+        if (recentReplies.size > 256) {
+          for (const [k, ts] of recentReplies) {
+            if (now - ts >= 5000) recentReplies.delete(k)
+          }
+        }
+        recentReplies.set(rinfo.address, now)
         const text = msg.toString('utf8').trim()
         if (!text.startsWith(DISCOVERY_MAGIC)) return
         const info = opts.getAnnouncement?.()
@@ -52,8 +75,7 @@ export function createLanDiscoveryResponder (opts) {
           serverKind: info.serverKind || 'shiru-pc',
           serverName: info.serverName || 'Shiru PC',
           port: info.port,
-          url: info.url,
-          ...(info.tailscaleUrl ? { tailscaleUrl: info.tailscaleUrl } : {})
+          url: info.url
         }), 'utf8')
         try {
           sock.send(reply, rinfo.port, rinfo.address, () => {})
@@ -104,18 +126,19 @@ export function probeLanDiscovery ({ port = DISCOVERY_PORT, timeoutMs = 1200, ta
     timer.unref?.()
 
     sock.on('error', finish)
-    sock.on('message', (msg) => {
+    sock.on('message', (msg, rinfo) => {
       try {
         const data = JSON.parse(msg.toString('utf8'))
-        if (data?.ok && data?.url && typeof data.url === 'string') {
-          found.set(data.url, {
-            serverName: String(data.serverName || 'Shiru PC'),
-            serverKind: String(data.serverKind || 'shiru-pc'),
-            port: Number(data.port) || 8789,
-            url: data.url,
-            ...(data.tailscaleUrl ? { tailscaleUrl: data.tailscaleUrl } : {})
-          })
-        }
+        const senderIp = String(rinfo?.address || '').trim()
+        const portNum = Number(data?.port)
+        if (!data?.ok || !isPrivateLanOrLoopback(senderIp) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return
+        const safeUrl = `http://${senderIp}:${portNum}`
+        found.set(safeUrl, {
+          serverName: String(data.serverName || 'Shiru PC').slice(0, 80),
+          serverKind: String(data.serverKind || 'shiru-pc').slice(0, 40),
+          port: portNum,
+          url: safeUrl
+        })
       } catch {}
     })
     sock.bind(0, () => {

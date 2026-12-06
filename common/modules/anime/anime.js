@@ -73,7 +73,7 @@ export function play (media, episode, force = false) {
 
 export function handlePlay (id, episode, torrentOnly) {
   const cachedMedia = mediaCache.value[id]
-  if (!cachedMedia) return
+  if (!cachedMedia) return handleAnime({ id })
   const cachedEpisode = isValidNumber(episode) ? episode : cachedMedia?.mediaListEntry?.progress
   const desiredEpisode = (isValidNumber(episode) ? episode : cachedEpisode && cachedEpisode !== 0 ? cachedEpisode + 1 : cachedEpisode)
   if (torrentOnly) {
@@ -93,7 +93,7 @@ export async function handleAnime (detail) {
 
 export async function traceAnime (image) { // WAIT lookup logic
   let options
-  let url = `https://api.trace.moe/search?cutBorders&url=${image}`
+  let url = `https://api.trace.moe/search?cutBorders&url=${encodeURIComponent(image)}`
   if (image instanceof Blob) {
     options = {
       method: 'POST',
@@ -153,7 +153,7 @@ function constructChapters (results, duration) {
   const recap = chapters.find(({ text }) => text === 'RECAP')
   if (recap) recap.text = 'Recap'
 
-  chapters.sort((a, b) => a - b)
+  chapters.sort((a, b) => a.start - b.start)
   if ((chapters[0].start | 0) !== 0) {
     chapters.unshift({ start: 0, end: chapters[0].start, text: chapters[0].text === 'OP' ? 'Intro' : 'Episode' })
   }
@@ -172,7 +172,7 @@ function constructChapters (results, duration) {
   for (let i = 0, len = chapters.length - 2; i <= len; ++i) {
     const current = chapters[i]
     const next = chapters[i + 1]
-    if ((current.end | 0) !== (next.start | 0)) {
+    if ((current.end | 0) < (next.start | 0)) {
       chapters.push({
         start: current.end,
         end: next.start,
@@ -632,9 +632,6 @@ export const tagList = [
   'Primarily Teen Cast',
   'Pregnancy',
   'Prison',
-  'Primarily Animal Cast',
-  'Primarily Child Cast',
-  'Primarily Teen Cast',
   'Proxy Battle',
   'Psychosexual',
   'Puppetry',
@@ -780,6 +777,76 @@ export const tagList = [
   'Zoophilia'
   ] : [])
 ]
+
+const HENTAI_TAGS = [
+  'Ahegao',
+  'Anal Sex',
+  'Armpits',
+  'Ashikoki',
+  'Asphyxiation',
+  'Bondage',
+  'Boobjob',
+  'Cervix Penetration',
+  'Cheating',
+  'Cumflation',
+  'Cunnilingus',
+  'Deepthroat',
+  'Defloration',
+  'DILF',
+  'Double Penetration',
+  'Erotic Piercings',
+  'Facial',
+  'Feet',
+  'Fellatio',
+  'Femdom',
+  'Fisting',
+  'Flat Chest',
+  'Futanari',
+  'Group Sex',
+  'Hair Pulling',
+  'Handjob',
+  'Hypersexuality',
+  'Inseki',
+  'Irrumatio',
+  'Lactation',
+  'Large Breasts',
+  'Male Pregnancy',
+  'Masochism',
+  'Masturbation',
+  'Mating Press',
+  'MILF',
+  'Nakadashi',
+  'Netorare',
+  'Netorase',
+  'Netori',
+  'Pet Play',
+  'Prostitution',
+  'Public Sex',
+  'Rimjob',
+  'Scat',
+  'Scissoring',
+  'Sex Toys',
+  'Shimaidon',
+  'Squirting',
+  'Sumata',
+  'Tentacles',
+  'Threesome',
+  'Virginity',
+  'Vore',
+  'Voyeur',
+  'Zoophilia'
+]
+
+const BASE_GENRE_LIST = genreList.filter((g) => g !== 'Hentai')
+const BASE_TAG_LIST = tagList.filter((t) => !HENTAI_TAGS.includes(t))
+
+settings.subscribe((val) => {
+  const showHentai = val?.adult === 'hentai'
+  const nextGenres = showHentai ? [...BASE_GENRE_LIST.slice(0, 6), 'Hentai', ...BASE_GENRE_LIST.slice(6)] : BASE_GENRE_LIST
+  genreList.splice(0, genreList.length, ...nextGenres)
+  const nextTags = showHentai ? [...BASE_TAG_LIST, ...HENTAI_TAGS] : BASE_TAG_LIST
+  tagList.splice(0, tagList.length, ...nextTags)
+})
 
 export async function playMedia (media) {
   const zeroEpisode = await hasZeroEpisode(media)

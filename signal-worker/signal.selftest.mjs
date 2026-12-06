@@ -71,4 +71,42 @@ assert.equal(room.size(), 1)
 room.dropSocket(alice)
 assert.equal(room.size(), 0)
 
+// 5. Security hardening (C56): peer_id hijack rejected, 1 peer_id per socket per room, oversized message rejected.
+const carol = makeSocket()
+const mallory = makeSocket()
+room.handleMessage(carol, JSON.stringify({ action: 'announce', info_hash: hash, peer_id: 'carol-id' }))
+assert.equal(room.size(), 1)
+const hijackRes = room.handleMessage(mallory, JSON.stringify({ action: 'announce', info_hash: hash, peer_id: 'carol-id' }))
+assert.equal(hijackRes.ok, false)
+assert.match(mallory.sent[0]['failure reason'], /already registered/)
+// Single socket switching peer_id replaces its old slot rather than filling the room.
+room.handleMessage(carol, JSON.stringify({ action: 'announce', info_hash: hash, peer_id: 'carol-id-2' }))
+assert.equal(room.size(), 1)
+// Oversized frame is dropped.
+const hugeRes = room.handleMessage(mallory, 'x'.repeat(70 * 1024))
+assert.equal(hugeRes.ok, false)
+room.dropSocket(carol)
+assert.equal(room.size(), 0)
+
+// 6. Pre-parsed object payloads and >10 peer fan-out shuffling work without starving later peers.
+const peers = []
+for (let i = 0; i < 15; i++) {
+  const s = makeSocket()
+  peers.push(s)
+  room.handleMessage(s, { action: 'announce', info_hash: hash, peer_id: `peer-${String(i).padStart(2, '0')}` })
+}
+assert.equal(room.size(), 15)
+const lateJoiner = makeSocket()
+const offers = Array.from({ length: 10 }, (_, i) => ({ offer_id: `off-${i}`, offer: { type: 'offer', sdp: 'v=0' } }))
+const seenLaterPeer = new Set()
+for (let round = 0; round < 6; round++) {
+  room.handleMessage(lateJoiner, { action: 'announce', info_hash: hash, peer_id: 'late-joiner', offers })
+  for (let i = 10; i < 15; i++) {
+    if (peers[i].sent.some((m) => m.peer_id === 'late-joiner')) seenLaterPeer.add(i)
+  }
+}
+assert.ok(seenLaterPeer.size > 0, 'peers beyond index 10 must receive offers via random subset selection')
+for (const s of [...peers, lateJoiner]) room.dropSocket(s)
+assert.equal(room.size(), 0)
+
 console.log('w2g signal-worker selftest: ok')

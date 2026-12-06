@@ -72,7 +72,7 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
   const worker = new TorrentClient(ipc, freeSpace, 'node', {
     dht: false, torrentUTP: false, torrentPeX: false, maxConns: 20, downloadLimit: -1, uploadLimit: -1, torrentPort: 0, dhtPort: 0,
     // A player path makes "play in an external player" the path taken, so no media is parsed out of the synthetic bytes.
-    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, seedingLimit, playerPath: 'player',
+    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, allowPrivateTrackers: true, seedingLimit, playerPath: 'player',
     // The proof run of this start of the app, as the app's own settings carry it (torrent.js `clientSettings`).
     seasonalProofSessionId: proofSession
   }, null)

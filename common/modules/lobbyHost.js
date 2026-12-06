@@ -177,11 +177,24 @@ const wholeNumber = (value) => Number.isInteger(value) && value >= 1 && value < 
  * @param {{ subtle?: SubtleCrypto, known?: Map<string, boolean> }} [o] `known`: signatures already checked (kept by the caller)
  * @returns {Promise<string[] | null>} hosts[0] is the first term's host (the creator's key)
  */
+const MAX_KNOWN_SIGNATURES = 2_000
+const MAX_SIGNATURE_LEN = 256
+const MAX_PENDING_PER_PEER = 32
+
 export async function chainHosts (code, chain, { subtle = globalThis.crypto.subtle, known = new Map() } = {}) {
   const check = async (key, text, signature) => {
+    if (typeof signature !== 'string' || !signature || signature.length > MAX_SIGNATURE_LEN) return false
     const name = `${key}|${text}|${signature}`
-    if (!known.has(name)) known.set(name, await signedBy(key, text, signature, subtle))
-    return known.get(name)
+    if (known.get(name) === true) return true
+    const ok = await signedBy(key, text, signature, subtle)
+    if (ok) {
+      if (known.size >= MAX_KNOWN_SIGNATURES) {
+        const oldest = known.keys().next().value
+        if (oldest !== undefined) known.delete(oldest)
+      }
+      known.set(name, true)
+    }
+    return ok
   }
   if (!chain || !isKeyText(chain.creator) || !Array.isArray(chain.links) || chain.links.length > MOST_LINKS) return null
   if (!creatorOf(code) || await memberId(chain.creator, subtle) !== creatorOf(code)) return null
@@ -270,6 +283,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   /** One thing at a time: every step checks signatures, which waits. */
   let line = Promise.resolve()
   const queued = (step) => { line = line.then(step).catch(() => {}); return line }
+  /** @type {Map<any, number>} */
+  const pendingByPeer = new Map()
 
   const term = () => hosts.length
   const hostKey = () => hosts.at(-1) || null
@@ -574,61 +589,76 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
 
     /** A message of this module's kind from a connection. Anything unsigned, unproven or malformed changes nothing. */
     receive (peer, message) {
+      if (closed || !message || typeof message !== 'object') return line
+      const isBurstKind = message.kind === 'state' || message.kind === 'said'
+      if (isBurstKind) {
+        const inflight = pendingByPeer.get(peer) || 0
+        if (inflight >= MAX_PENDING_PER_PEER) return line
+        pendingByPeer.set(peer, inflight + 1)
+      }
       return queued(async () => {
-        if (closed || !message || typeof message !== 'object') return
-        const entry = peers.get(peer)
-        if (!entry) return
-        if (message.kind === 'hello') {
-          // Never this member's own key: it would be made to sign the proof for itself and have it handed back.
-          if (entry.key || !isKeyText(message.key) || message.key === key.publicKey || !isFreshNumber(message.nonce)) return
-          const id = await memberId(message.key, subtle)
-          if (id === key.id) return // the same key by its fingerprint, however it was spelled
-          entry.key = message.key
-          entry.id = id
-          entry.theirNonce = message.nonce
-          send(peer, { kind: 'proof', sig: await key.sign(proofText(code, key.id, entry.id, message.nonce)) })
-        } else if (message.kind === 'proof') {
-          if (entry.proven || !entry.key) return
-          if (!await signedBy(entry.key, proofText(code, entry.id, key.id, entry.nonce), message.sig, subtle)) return
-          entry.proven = true
-          // The proof answers the number of this member's hello: the other side was there when that was sent.
-          entry.freshAt = entry.at
-          if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, entry.at)
-          await hostSeen()
-          if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
-          if (iAmHost()) await signList()
-          tellAll()
-          // After this member's own state is on its way to it: what the caller sends a proven connection comes after.
-          onProven(peer, entry.id)
-        } else if (message.kind === 'state') {
-          if (!entry.proven) return
-          await takeState(peer, message)
-        } else if (message.kind === 'said') {
-          // A line of the member this connection proved to be: signed by that member's key, to THIS member, for the number
-          // this side gave the connection, so a line said to somebody else, or made by whoever carries the connection, is
-          // nobody's; and numbered, so an earlier line is not taken twice.
-          if (!entry.proven || typeof message.what !== 'string' || message.what.length > 32 || !wholeNumber(message.seq) || message.seq <= entry.got) return
-          let text
-          try { text = saidText(code, entry.id, key.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
-          if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
-          entry.got = message.seq
-          if (message.what === 'here') {
-            // The answer to a number this member asked on this connection: the other side was there when it was asked.
-            // A number never asked here, or answered before, counts for nothing. Nothing of it is for the caller.
-            const at = entry.asked.get(message.words)
-            if (at === undefined) return
-            entry.asked.delete(message.words)
-            entry.freshAt = Math.max(entry.freshAt, at)
-            entry.graced = false
-            if (entry.key === hostKey()) { hostSeenAt = Math.max(hostSeenAt, at); hostGraced = false }
-            return
+        try {
+          if (closed || !message || typeof message !== 'object') return
+          const entry = peers.get(peer)
+          if (!entry) return
+          if (message.kind === 'hello') {
+            // Never this member's own key: it would be made to sign the proof for itself and have it handed back.
+            if (entry.key || !isKeyText(message.key) || message.key === key.publicKey || !isFreshNumber(message.nonce)) return
+            const id = await memberId(message.key, subtle)
+            if (id === key.id) return // the same key by its fingerprint, however it was spelled
+            entry.key = message.key
+            entry.id = id
+            entry.theirNonce = message.nonce
+            send(peer, { kind: 'proof', sig: await key.sign(proofText(code, key.id, entry.id, message.nonce)) })
+          } else if (message.kind === 'proof') {
+            if (entry.proven || !entry.key) return
+            if (!await signedBy(entry.key, proofText(code, entry.id, key.id, entry.nonce), message.sig, subtle)) return
+            entry.proven = true
+            // The proof answers the number of this member's hello: the other side was there when that was sent.
+            entry.freshAt = entry.at
+            if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, entry.at)
+            await hostSeen()
+            if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
+            if (iAmHost()) await signList()
+            tellAll()
+            // After this member's own state is on its way to it: what the caller sends a proven connection comes after.
+            onProven(peer, entry.id)
+          } else if (message.kind === 'state') {
+            if (!entry.proven) return
+            await takeState(peer, message)
+          } else if (message.kind === 'said') {
+            // A line of the member this connection proved to be: signed by that member's key, to THIS member, for the number
+            // this side gave the connection, so a line said to somebody else, or made by whoever carries the connection, is
+            // nobody's; and numbered, so an earlier line is not taken twice.
+            if (!entry.proven || typeof message.what !== 'string' || message.what.length > 32 || !wholeNumber(message.seq) || message.seq <= entry.got) return
+            let text
+            try { text = saidText(code, entry.id, key.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
+            if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
+            entry.got = message.seq
+            if (message.what === 'here') {
+              // The answer to a number this member asked on this connection: the other side was there when it was asked.
+              // A number never asked here, or answered before, counts for nothing. Nothing of it is for the caller.
+              const at = entry.asked.get(message.words)
+              if (at === undefined) return
+              entry.asked.delete(message.words)
+              entry.freshAt = Math.max(entry.freshAt, at)
+              entry.graced = false
+              if (entry.key === hostKey()) { hostSeenAt = Math.max(hostSeenAt, at); hostGraced = false }
+              return
+            }
+            onSaid(peer, entry.id, message.what, message.words)
+          } else if (message.kind === 'ask') {
+            // "Are you there": answered with a signed "still here" carrying the number; twice a second at most for a connection.
+            if (!entry.proven || !isFreshNumber(message.n) || now() - entry.answeredAt < 500) return
+            entry.answeredAt = now()
+            await sayTo(peer, 'here', message.n)
           }
-          onSaid(peer, entry.id, message.what, message.words)
-        } else if (message.kind === 'ask') {
-          // "Are you there": answered with a signed "still here" carrying the number; twice a second at most for a connection.
-          if (!entry.proven || !isFreshNumber(message.n) || now() - entry.answeredAt < 500) return
-          entry.answeredAt = now()
-          await sayTo(peer, 'here', message.n)
+        } finally {
+          if (isBurstKind) {
+            const left = (pendingByPeer.get(peer) || 1) - 1
+            if (left <= 0) pendingByPeer.delete(peer)
+            else pendingByPeer.set(peer, left)
+          }
         }
       })
     },

@@ -44,7 +44,7 @@
   $: lastEpisode = (data?.episodeRange || data?.parseObject?.episodeRange)?.last || episodeRange?.last || (isValidNumber(data?.episode) && (data?.episode + (zeroEpisode ? 1 : 0))) || (media?.episodes === 1 && media?.episodes)
   $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   $: isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < lastEpisode
-  $: episodeThumbnail = ((data.similarity || ((!hasSpoiler || (media?.mediaListEntry?.progress >= lastEpisode || !['minimal', 'moderate', 'strict', 'hermit'].includes($settings.spoilers))))) && data.episodeData?.image) || media?.bannerImage || media?.coverImage.extraLarge || ' '
+  $: episodeThumbnail = ((data.similarity || ((!hasSpoiler || (media?.mediaListEntry?.progress >= lastEpisode || !['minimal', 'moderate', 'strict', 'hermit'].includes($settings.spoilers))))) && data.episodeData?.image) || media?.bannerImage || media?.coverImage?.extraLarge || ' '
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
@@ -162,12 +162,13 @@
       <Play class='mb-5 ml-5 pl-10 pb-10 z-10' fill='currentColor' size='3rem' />
       <div class='pr-15 pb-10 font-size-16 font-weight-medium z-10' class:hidden={isSpoiler && ['hermit'].includes($settings.spoilers)}>
         {#if media?.duration || data.episodeData?.length}
+          {@const unitDuration = media?.duration || data.episodeData?.length}
           {#if (data.episodeRange || data.parseObject?.episodeRange)}
-            {media.duration * (((data.episodeRange || data.parseObject?.episodeRange).last - (data.episodeRange || data.parseObject?.episodeRange).first) + 1)}m
+            {unitDuration * (((data.episodeRange || data.parseObject?.episodeRange).last - (data.episodeRange || data.parseObject?.episodeRange).first) + 1)}m
           {:else if episodeRange && isValidNumber(episodeRange.first) && isValidNumber(episodeRange.last)}
-            {media.duration * ((episodeRange.first - episodeRange.last) + 1)}m
+            {unitDuration * ((episodeRange.last - episodeRange.first) + 1)}m
           {:else}
-            {data.episodeData?.length || media.duration}m
+            {data.episodeData?.length || media?.duration}m
           {/if}
         {/if}
       </div>
@@ -237,7 +238,7 @@
             <AudioLabel {media} {data} banner={true} episode={true} />
           </div>
           {#if data.date}
-            {#if settings.value.cardAudio}
+            {#if $settings.cardAudio}
               <div class='text-muted font-size-12 title ml-5 mr-5 overflow-hidden'>
                 •
               </div>
@@ -246,7 +247,7 @@
               {timeSince}
             </div>
           {:else if data.similarity}
-            {#if settings.value.cardAudio}
+            {#if $settings.cardAudio}
               <div class='text-muted font-size-12 title ml-5 mr-5 overflow-hidden'>
                 •
               </div>

@@ -3,13 +3,22 @@
  *
  * Safety invariants:
  * - NEVER deletes active downloads, currently playing files, or pinned/favorited shows (when `keepFavorites` is true).
- * - Every file path is verified against `isAllowedPath` (`libraryFs.isAllowedVideoPathReal`) before unlinking.
+ * - Every file path is verified against `isAllowedPath` (`libraryFs.isAllowedDeletePathReal`) before unlinking.
  * - Supports `dryRun: true` previews so users can see exactly what would be freed before confirming.
  */
 import fs from 'node:fs/promises'
+import path from 'node:path'
 
 const DAY_MS = 86_400_000
+const RECENT_MTIME_GRACE_MS = 10 * 60_000
 const GIB = 1024 * 1024 * 1024
+
+function normComparePath (p) {
+  const s = String(p || '').trim()
+  if (!s) return ''
+  const resolved = path.resolve(s)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
 
 /**
  * Pure deterministic cleanup planner.
@@ -25,7 +34,7 @@ const GIB = 1024 * 1024 * 1024
  */
 export function planStorageCleanup (opts = {}) {
   const episodes = Array.isArray(opts.episodes) ? opts.episodes : []
-  const activeSet = new Set([...(opts.activePaths || [])].map((p) => String(p || '').toLowerCase()))
+  const activeSet = new Set([...(opts.activePaths || [])].map(normComparePath).filter(Boolean))
   const pinnedSet = new Set([...(opts.pinnedMediaIds || [])].map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0))
   const maxGb = Math.max(0, Number(opts.maxGb) || 0)
   const deleteWatchedDays = Math.max(0, Number(opts.deleteWatchedDays) || 0)
@@ -35,7 +44,9 @@ export function planStorageCleanup (opts = {}) {
   const totalBytesBefore = episodes.reduce((acc, e) => acc + Math.max(0, Number(e?.size) || 0), 0)
   const eligible = episodes.filter((e) => {
     if (!e?.path) return false
-    if (activeSet.has(String(e.path).toLowerCase())) return false
+    if (activeSet.has(normComparePath(e.path))) return false
+    const mtime = Number(e.mtime) || 0
+    if (mtime > 0 && (nowMs - mtime) < RECENT_MTIME_GRACE_MS) return false
     if (keepFavorites && e.mediaId != null && pinnedSet.has(Number(e.mediaId))) return false
     return true
   })
@@ -55,11 +66,13 @@ export function planStorageCleanup (opts = {}) {
     }
   }
 
-  // Pass 2: enforce `maxGb` cap — trim oldest watched episodes first, then oldest remaining eligible episodes
+  // Pass 2: enforce `maxGb` cap - trim oldest watched episodes first, then oldest remaining eligible episodes.
+  // Files with unknown age (`mtime <= 0`, such as freshly saved downloads not yet re-scanned) are skipped so
+  // they never sort ahead of genuinely old files.
   const maxBytes = maxGb > 0 ? maxGb * GIB : 0
   if (maxBytes > 0 && remainingBytes > maxBytes) {
     const ordered = eligible
-      .filter((e) => !chosen.has(e.path))
+      .filter((e) => !chosen.has(e.path) && (Number(e.mtime) || 0) > 0)
       .sort((a, b) => {
         if (Boolean(a.watched) !== Boolean(b.watched)) return a.watched ? -1 : 1
         return (Number(a.mtime) || 0) - (Number(b.mtime) || 0)
@@ -98,15 +111,39 @@ export function planStorageCleanup (opts = {}) {
 export async function executeStorageCleanup (opts) {
   const dryRun = opts?.dryRun === true
   const { plan, totalBytesBefore } = planStorageCleanup(opts)
+  const activeRealSet = new Set()
+  for (const p of (opts?.activePaths || [])) {
+    if (!p) continue
+    activeRealSet.add(normComparePath(p))
+    try {
+      const rp = await fs.realpath(String(p))
+      activeRealSet.add(normComparePath(rp))
+    } catch {}
+  }
   const deleted = []
   let freedBytes = 0
 
   for (const item of plan) {
     const check = await opts.isAllowedPath(item.path).catch(() => ({ allowed: false }))
     if (!check?.allowed || !check.realPath) continue
+    if (activeRealSet.has(normComparePath(check.realPath))) continue
+    let unlinkTarget = check.realPath
+    try {
+      const lst = await fs.lstat(item.path)
+      if (lst.isSymbolicLink()) {
+        // Unlink the symlink itself rather than deleting its target.
+        unlinkTarget = path.resolve(item.path)
+        if ((Date.now() - lst.mtimeMs) < RECENT_MTIME_GRACE_MS) continue
+      } else {
+        const st = await fs.stat(check.realPath)
+        if (!st || (Date.now() - st.mtimeMs) < RECENT_MTIME_GRACE_MS) continue
+      }
+    } catch {
+      continue
+    }
     if (!dryRun) {
       try {
-        await fs.unlink(check.realPath)
+        await fs.unlink(unlinkTarget)
         deleted.push({ path: item.path, name: item.name || '', size: item.size || 0, reason: item.reason })
         freedBytes += Math.max(0, Number(item.size) || 0)
       } catch {}

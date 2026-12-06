@@ -15,9 +15,16 @@ import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
 import android.content.res.Configuration;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
+import watch.shiru.plugin.ExtensionApprovals;
 import watch.shiru.plugin.FileManager;
 import watch.shiru.plugin.MediaSession;
 import watch.shiru.plugin.MpvPlayer;
@@ -42,6 +49,7 @@ public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     setIntent(normalizeVoiceSearchIntent(getIntent()));
+    registerPlugin(ExtensionApprovals.class);
     registerPlugin(FileManager.class);
     registerPlugin(MediaSession.class);
     registerPlugin(MpvPlayer.class);
@@ -61,16 +69,79 @@ public class MainActivity extends BridgeActivity {
     setupWebViewInsets();
     setupStatusBarOverlay();
 
+    getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+      @Override
+      public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        if (isBlockedCapacitorRequest(request, false)) {
+          return forbiddenResponse();
+        }
+        return super.shouldInterceptRequest(view, request);
+      }
+    });
+
     ServiceWorkerController swController = ServiceWorkerController.getInstance();
     swController.setServiceWorkerClient(new ServiceWorkerClient() {
       @Override
       public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-        if (request.getUrl().toString().contains("index.html")) {
-          request.getRequestHeaders().put("Accept", "text/html");
+        if (isBlockedCapacitorRequest(request, true)) {
+          return forbiddenResponse();
+        }
+        if (request != null && request.getUrl() != null && request.getUrl().toString().contains("index.html")) {
+          try {
+            request.getRequestHeaders().put("Accept", "text/html");
+          } catch (UnsupportedOperationException ignored) {}
         }
         return bridge.getLocalServer().shouldInterceptRequest(request);
       }
     });
+  }
+
+  private static boolean isBlockedCapacitorRequest(WebResourceRequest request, boolean fromWorker) {
+    if (request == null || request.getUrl() == null) return false;
+    String path = request.getUrl().getPath();
+    if (path == null) return false;
+    // Shiru never uses Capacitor's unrestricted local-file/content HTTP proxy; block it for all contexts
+    // so sandboxed extension Web Workers cannot read app-private SharedPreferences or WebView storage.
+    if (path.startsWith(Bridge.CAPACITOR_FILE_START) || path.startsWith(Bridge.CAPACITOR_CONTENT_START)) {
+      return true;
+    }
+    // Block CapacitorHttp's local fetch interceptor from Web Workers / ServiceWorkers and any request
+    // lacking a valid app-page Referer so untrusted extension code cannot bypass CORS or SSRF checks.
+    if (path.startsWith(Bridge.CAPACITOR_HTTP_INTERCEPTOR_START) || path.startsWith("/_capacitor_https_interceptor_")) {
+      if (fromWorker) return true;
+      String referer = null;
+      Map<String, String> headers = request.getRequestHeaders();
+      if (headers != null) {
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+          if ("referer".equalsIgnoreCase(entry.getKey())) {
+            referer = entry.getValue();
+            break;
+          }
+        }
+      }
+      if (referer == null || referer.trim().isEmpty()) {
+        return true;
+      }
+      String lower = referer.trim().toLowerCase();
+      if (lower.startsWith("blob:") || lower.endsWith(".js") || lower.contains(".js?")) {
+        return true;
+      }
+      if (!lower.startsWith("https://localhost/") && !lower.startsWith("http://localhost")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static WebResourceResponse forbiddenResponse() {
+    return new WebResourceResponse(
+      "text/plain",
+      "utf-8",
+      403,
+      "Forbidden",
+      null,
+      new ByteArrayInputStream("Forbidden".getBytes(StandardCharsets.UTF_8))
+    );
   }
 
   private static String mediaActionForKeyCode(int keyCode) {
@@ -117,6 +188,12 @@ public class MainActivity extends BridgeActivity {
   public void onPause() {
     MpvPlayer.onActivityPause();
     super.onPause();
+  }
+
+  @Override
+  public void onStop() {
+    MpvPlayer.onActivityStop();
+    super.onStop();
   }
 
   @Override

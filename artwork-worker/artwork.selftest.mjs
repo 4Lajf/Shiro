@@ -140,6 +140,48 @@ import {
   assert.equal(j3.source, 'search')
   assert.equal(j3.id, 999001)
   assert.equal(j3.logos[0].file_path, 'https://image.tmdb.org/t/p/original/seasonal.png')
+
+  // 6. Cache poisoning prevention (C57):
+  // (a) A title-less miss on an unmapped ID must NOT cache an empty response that blocks later titled lookups.
+  const rNoTitle = await handleRequest(
+    new Request('https://artwork.anithing.moe/v2/images/tmdb?anilist_id=888888'),
+    { TMDB_READ_TOKEN: 'eyJ.token.sig' },
+    null,
+    { fetchImpl: mockFetch, cache: mockCache, lookupRef }
+  )
+  assert.equal((await rNoTitle.json()).id, null)
+  assert.equal(rNoTitle.headers.get('cache-control'), 'no-store')
+  const rWithTitle = await handleRequest(
+    new Request('https://artwork.anithing.moe/v2/images/tmdb?anilist_id=888888&title=New%20Seasonal&year=2026&format=TV'),
+    { TMDB_READ_TOKEN: 'eyJ.token.sig' },
+    null,
+    { fetchImpl: mockFetch, cache: mockCache, lookupRef }
+  )
+  assert.equal((await rWithTitle.json()).id, 999001)
+
+  // (b) Search fallback is cached per (anilist_id, title, year, format), not bare anilist_id.
+  const rDifferentTitle = await handleRequest(
+    new Request('https://artwork.anithing.moe/v2/images/tmdb?anilist_id=888888&title=Other%20Title&year=2025&format=MOVIE'),
+    { TMDB_READ_TOKEN: 'eyJ.token.sig' },
+    null,
+    { fetchImpl: async () => new Response(JSON.stringify({ results: [] }), { status: 200 }), cache: mockCache, lookupRef }
+  )
+  assert.equal((await rDifferentTitle.json()).id, null)
+
+  // 7. Upstream network failures return clean JSON 502 with CORS headers instead of uncaught 500.
+  const rFail = await handleRequest(
+    new Request('https://artwork.anithing.moe/v2/images/tmdb?anilist_id=154587'),
+    { TMDB_READ_TOKEN: 'eyJ.token.sig' },
+    null,
+    {
+      fetchImpl: async () => { throw new Error('network down') },
+      cache: { match: async () => null, put: async () => {} },
+      lookupRef
+    }
+  )
+  assert.equal(rFail.status, 502)
+  assert.equal(rFail.headers.get('access-control-allow-origin'), '*')
+  assert.equal((await rFail.json()).error, 'tmdb 502')
 }
 
 console.log('artwork-worker selftest: PASS')

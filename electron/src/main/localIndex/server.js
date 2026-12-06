@@ -13,7 +13,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { openSeedStore, importSeed, normalizeSeedUrl } from './seedStore.js'
+import { openSeedStore, importSeed, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
@@ -82,7 +82,7 @@ async function queryAniList (query, variables, fetchImpl = fetch, state = null, 
 export async function fetchManifestMetadata (sourcesUrl, fetchImpl = fetch) {
   const safeUrl = normalizeSeedUrl(sourcesUrl)
   if (!safeUrl) return { seedUrl: '', seedMetaUrl: '', trackers: [] }
-  const res = await fetchImpl(safeUrl, { signal: AbortSignal.timeout(15_000) })
+  const res = await fetchSeedChecked(safeUrl, { signal: AbortSignal.timeout(15_000) }, fetchImpl)
   if (!res.ok) throw new Error(`Sources manifest HTTP ${res.status}`)
   const body = await res.json()
   const seedUrl = normalizeSeedUrl(body?.seedUrl || '')
@@ -460,6 +460,37 @@ export function createEmbeddedLocalIndexServer (opts) {
     return ageMs >= thresholdMs
   }
 
+  const MAX_QUEUE_LENGTH = 64
+
+  function parseEpisodeParam (raw) {
+    if (raw == null || raw === '') return 1
+    const ep = Number(raw)
+    if (!Number.isSafeInteger(ep) || ep < 1 || ep > 10000) return null
+    return ep
+  }
+
+  function isLoopbackRemote (req) {
+    const addr = String(req?.socket?.remoteAddress || '')
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+  }
+
+  function corsHeadersFor (req) {
+    const origin = String(req?.headers?.origin || '').trim()
+    if (!origin) return {}
+    if (
+      origin === 'file://' ||
+      origin === 'null' ||
+      /^(?:capacitor|ionic):\/\/localhost$/i.test(origin) ||
+      /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+    ) {
+      return {
+        'access-control-allow-origin': origin,
+        vary: 'Origin'
+      }
+    }
+    return {}
+  }
+
   function enqueue (id, ep, { media = null, fresh = false } = {}) {
     const key = `${id}:${ep}`
     if (fresh) {
@@ -471,6 +502,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
     }
     if (queue.some((q) => q.id === id && q.ep === ep)) return false
+    if (queue.length >= MAX_QUEUE_LENGTH) return false
     queue.push({ id, ep, media, fresh })
     drainQueue()
     return true
@@ -666,7 +698,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
     const headers = {
       'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
+      ...corsHeadersFor(req),
       'access-control-allow-methods': 'GET, POST, OPTIONS',
       'access-control-allow-headers': 'content-type',
       'x-content-type-options': 'nosniff',
@@ -685,7 +717,7 @@ export function createEmbeddedLocalIndexServer (opts) {
     const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
     const headers = {
       'content-type': 'application/json; charset=utf-8',
-      'access-control-allow-origin': '*',
+      ...corsHeadersFor(req),
       'access-control-expose-headers': 'x-local-cache, x-local-stale, x-local-age-sec',
       'cache-control': 'public, max-age=60',
       'x-content-type-options': 'nosniff',
@@ -713,9 +745,14 @@ export function createEmbeddedLocalIndexServer (opts) {
   }
 
   function requestOrigin (req) {
-    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http'
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || `127.0.0.1:${boundPort}`).split(',')[0].trim()
-    return `${proto}://${reqHost}`
+    const trustForwarded = isLoopbackRemote(req)
+    const rawProto = trustForwarded ? String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() : ''
+    const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'http'
+    const rawHost = trustForwarded
+      ? String(req.headers['x-forwarded-host'] || req.headers.host || `127.0.0.1:${boundPort}`).split(',')[0].trim()
+      : String(req.headers.host || `127.0.0.1:${boundPort}`).split(',')[0].trim()
+    const safeHost = /^[A-Za-z0-9.\-:\[\]]+$/.test(rawHost) ? rawHost : `127.0.0.1:${boundPort}`
+    return `${proto}://${safeHost}`
   }
 
   async function handleRequest (req, res) {
@@ -725,7 +762,7 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-          'access-control-allow-origin': '*',
+          ...corsHeadersFor(req),
           'access-control-allow-methods': 'GET, POST, OPTIONS',
           'access-control-allow-headers': 'content-type'
         })
@@ -733,10 +770,16 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       if (req.method === 'GET' && parts.length === 1 && (parts[0] === 'health.json' || parts[0] === 'healthz')) {
+        const status = getStatus()
+        // Never leak private LAN/Tailscale topology to cross-origin sandboxed/null-origin pages.
+        const origin = String(req?.headers?.origin || '').trim()
+        const safeStatus = origin === 'null'
+          ? { ...status, tailscaleIp: null, tailscaleInterface: null, tailscaleUrl: null, lanIp: null, lanUrl: null }
+          : status
         return sendJson(req, res, 200, {
           ok: true,
           mode: 'shiru-embedded',
-          ...getStatus()
+          ...safeStatus
         })
       }
 
@@ -793,7 +836,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           res.writeHead(200, {
             'content-type': 'application/javascript; charset=utf-8',
             'cache-control': 'no-cache',
-            'access-control-allow-origin': '*',
+            ...corsHeadersFor(req),
             'content-length': buf.length
           })
           return res.end(buf)
@@ -831,19 +874,47 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
       }
 
+      const ALLOWED_RESOLUTIONS = new Set(['', '2160', '1080', '720', '540', '480'])
+      const parseResolution = (raw) => {
+        if (raw === '') return ''
+        const s = String(raw || '1080').trim()
+        return ALLOWED_RESOLUTIONS.has(s) ? s : '1080'
+      }
+
       if (req.method === 'POST' && parts.length === 2 && parts[0] === 'rank' && parts[1] === 'stream') {
+        const ct = String(req.headers['content-type'] || '')
+        if (!/^application\/json\b/i.test(ct)) {
+          return sendJson(req, res, 415, { error: 'application/json content-type required' })
+        }
         const body = await readBody(req)
         const id = Number(body?.anilistId)
-        const ep = Number(body?.episode) || 1
-        const resolution = body?.prefs?.resolution === '' ? '' : String(body?.prefs?.resolution || '1080')
-        const fresh = body?.fresh === true
+        const ep = parseEpisodeParam(body?.episode)
+        const resolution = parseResolution(body?.prefs?.resolution)
+        let fresh = body?.fresh === true
         const swr = body?.swr !== false
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
+        const buildKey = `${id}:${ep}:${resolution}`
+        if (fresh) {
+          const epKey = `${id}:${ep}`
+          const now = nowFn()
+          const last = lastRevalidateAt.get(epKey) || 0
+          if (now - last < 10 * 60_000 && readCached(id, ep)) {
+            fresh = false
+          } else if (now - last >= 10 * 60_000) {
+            lastRevalidateAt.delete(epKey)
+            lastRevalidateAt.set(epKey, now)
+            if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
+          }
+        }
+        if (!inflight.has(buildKey) && inflight.size >= 8 && (fresh || !readCached(id, ep))) {
+          return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
+        }
         res.writeHead(200, {
           'content-type': 'application/x-ndjson; charset=utf-8',
           'cache-control': 'no-cache, no-transform',
-          'access-control-allow-origin': '*',
+          ...corsHeadersFor(req),
           'access-control-allow-methods': 'GET, POST, OPTIONS',
           'access-control-allow-headers': 'content-type',
           'x-content-type-options': 'nosniff'
@@ -854,9 +925,16 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
         }
         if (!fresh) {
-          const cached = readCached(id, ep)
-          if (cached) {
-            const cachedList = JSON.parse(cached.json)
+          let cached = null
+          let cachedList = null
+          try {
+            cached = readCached(id, ep)
+            if (cached) cachedList = JSON.parse(cached.json)
+          } catch {
+            cached = null
+            cachedList = null
+          }
+          if (cached && cachedList) {
             const stale = swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
             if (!stale) {
               writeLine({ type: 'done', list: cachedList })
@@ -867,8 +945,9 @@ export function createEmbeddedLocalIndexServer (opts) {
             // stays connected long enough (and always persist to disk for next time).
             writeLine({ type: 'partial', list: { ...cachedList, _swrStale: true }, stale: true })
             try {
+              // Always resolve media authoritatively via resolveMedia(id) to prevent cache poisoning.
               const refreshed = await buildEpisode(id, ep, {
-                media: body?.query?.media || null,
+                media: null,
                 resolution,
                 fresh: true
               })
@@ -882,7 +961,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
         try {
           const built = await buildEpisode(id, ep, {
-            media: body?.query?.media || null,
+            media: null,
             resolution,
             fresh,
             onProgress: (evt) => writeLine({ type: 'progress', ...evt }),
@@ -899,10 +978,11 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'rank') {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
-        const ep = Number(body?.episode) || 1
-        const resolution = body?.prefs?.resolution === '' ? '' : String(body?.prefs?.resolution || '1080')
+        const ep = parseEpisodeParam(body?.episode)
+        const resolution = parseResolution(body?.prefs?.resolution)
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
         const cached = readCached(id, ep)
         if (cached) {
           const stale = isEntryStale(cached, mediaStatus)
@@ -917,14 +997,18 @@ export function createEmbeddedLocalIndexServer (opts) {
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'requests') {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
-        const ep = Number(body?.episode) || 1
+        const ep = parseEpisodeParam(body?.episode)
         const fresh = body?.fresh === true
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
         if (!fresh) {
           const cached = readCached(id, ep)
           if (cached) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
         }
-        enqueue(id, ep, { fresh })
+        const queued = enqueue(id, ep, { fresh })
+        if (!queued && queue.length >= MAX_QUEUE_LENGTH) {
+          return sendJson(req, res, 429, { error: 'build queue is full', retryAfterSeconds: 10 })
+        }
         return sendJson(req, res, 202, {
           queued: true,
           retryAfterSeconds: 5,
@@ -935,6 +1019,10 @@ export function createEmbeddedLocalIndexServer (opts) {
 
       return sendJson(req, res, 404, { error: 'not found', mode: 'shiru-embedded' })
     } catch (err) {
+      if (res.headersSent) {
+        try { res.end() } catch {}
+        return
+      }
       return sendJson(req, res, 500, { error: String(err?.message || err) })
     }
   }
@@ -948,6 +1036,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
       const onListening = () => {
         srv.removeListener('error', onError)
+        srv.on('error', (err) => log('[localIndex] server error:', err?.message || err))
         const addr = srv.address()
         resolve({ server: srv, port: typeof addr === 'object' && addr ? addr.port : targetPort })
       }

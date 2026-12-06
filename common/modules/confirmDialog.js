@@ -54,7 +54,7 @@ export function askConfirm (opts) {
     /** @type {ConfirmRequest} */
     const request = {
       title: String(spec.title || 'Are you sure?'),
-      message: spec.message ? String(spec.message) : '',
+      message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : '',
       detail: spec.detail ? String(spec.detail) : '',
       confirmLabel: String(spec.confirmLabel || 'Confirm'),
       cancelLabel: String(spec.cancelLabel || 'Cancel'),

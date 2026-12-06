@@ -166,14 +166,29 @@ contextBridge.exposeInMainWorld('torrent', {
   },
   debug: (debug) => send('debug', debug),
   rescan: () => new Promise(resolve => {
-    once('rescan_done', resolve)
+    let settled = false
+    const onDone = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      listeners['rescan_done'] = (listeners['rescan_done'] || []).filter(fn => fn !== onDone)
+      resolve(result)
+    }
+    const timer = setTimeout(() => onDone(null), 60_000)
+    if (!listeners['rescan_done']) listeners['rescan_done'] = []
+    listeners['rescan_done'].push(onDone)
     send('rescan')
   }),
   scrape: (id, infoHashes) => new Promise(resolve => {
+    let settled = false
     const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
       listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
       resolve(result)
     }
+    const timer = setTimeout(() => finish(null), 30_000)
     function check(detail) {
       if (detail.id !== id) return
       finish(detail.result)

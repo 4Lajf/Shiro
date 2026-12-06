@@ -24,6 +24,8 @@ const IDLE_TIMEOUT_MS = 60_000
 
 /** Article bodies terminate with a lone dot on its own line. */
 const TERMINATOR = Buffer.from('\r\n.\r\n')
+const MAX_LINE_BYTES = 16 * 1024
+const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 /**
  * @param {string} message
@@ -66,7 +68,19 @@ export class NntpConnection {
   connect () {
     return new Promise((resolve, reject) => {
       const { host, tls: useTls = true } = this.opts
-      const port = Number(this.opts.port) || (useTls ? 563 : 119)
+      const port = this.opts.port != null && this.opts.port !== '' ? Number(this.opts.port) : (useTls ? 563 : 119)
+      if (!host || typeof host !== 'string' || /[\r\n\0\s]/.test(host)) {
+        return reject(nntpError('Invalid NNTP host', 'EINVAL'))
+      }
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        return reject(nntpError('Invalid NNTP port', 'EINVAL'))
+      }
+      if (this.opts.user != null && /[\r\n\0]/.test(String(this.opts.user))) {
+        return reject(nntpError('Invalid NNTP username', 'EINVAL'))
+      }
+      if (this.opts.pass != null && /[\r\n\0]/.test(String(this.opts.pass))) {
+        return reject(nntpError('Invalid NNTP password', 'EINVAL'))
+      }
       const onError = (e) => { this.destroy(); reject(e) }
 
       // The certificate is always checked. `ca` adds a certificate authority to trust besides the system's (the selftest's own
@@ -80,7 +94,16 @@ export class NntpConnection {
       socket.once('timeout', () => onError(nntpError('NNTP connect timed out', 'ETIMEDOUT')))
 
       // The greeting arrives unsolicited, so it is read as if it were a command reply.
-      this.pending = { resolve, reject, wantsBody: false, timer: null }
+      const greetingTimeoutMs = Number(this.opts.connectTimeoutMs) || CONNECT_TIMEOUT_MS
+      const greetingTimer = setTimeout(() => {
+        if (this.pending && this.pending.timer === greetingTimer) {
+          this.pending = null
+          this.destroy()
+          reject(nntpError('NNTP greeting timed out', 'ETIMEDOUT'))
+        }
+      }, greetingTimeoutMs)
+      greetingTimer.unref?.()
+      this.pending = { resolve, reject, wantsBody: false, timer: greetingTimer }
       socket.on('data', (chunk) => this.#onData(chunk))
       socket.once('close', () => {
         this.connected = false
@@ -88,6 +111,7 @@ export class NntpConnection {
           const p = this.pending
           this.pending = null
           clearTimeout(p.timer)
+          clearTimeout(p.deadlineTimer)
           p.reject(nntpError('NNTP connection closed', 'CONNECTION_CLOSED'))
         }
       })
@@ -134,13 +158,21 @@ export class NntpConnection {
     if (!this.socket || this.socket.destroyed) return Promise.reject(nntpError('NNTP not connected', 'CONNECTION_CLOSED'))
     if (this.pending) return Promise.reject(new Error('NNTP command already in flight'))
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const failTimeout = () => {
+        if (!this.pending) return
+        const p = this.pending
         this.pending = null
+        clearTimeout(p.timer)
+        clearTimeout(p.deadlineTimer)
         this.destroy()
         reject(nntpError(`NNTP command timed out: ${line.split(' ')[0]}`, 'ETIMEDOUT'))
-      }, this.idleTimeoutMs)
+      }
+      const timer = setTimeout(failTimeout, this.idleTimeoutMs)
       timer.unref?.()
-      this.pending = { resolve, reject, wantsBody, timer }
+      const deadlineMs = Math.max(this.idleTimeoutMs * 4, 120_000)
+      const deadlineTimer = setTimeout(failTimeout, deadlineMs)
+      deadlineTimer.unref?.()
+      this.pending = { resolve, reject, wantsBody, timer, deadlineTimer }
       // Credentials must never reach the log.
       debug(`> ${/^AUTHINFO (PASS|USER)/i.test(line) ? line.split(' ').slice(0, 2).join(' ') + ' ***' : line}`)
       this.socket.write(line + '\r\n')
@@ -177,6 +209,10 @@ export class NntpConnection {
       return
     }
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk
+    if (this.buffer.length > MAX_LINE_BYTES && (!p || !this.buffer.includes('\r\n'))) {
+      this.#failPending(nntpError('NNTP response line too large', 'RESPONSE_TOO_LARGE'))
+      return
+    }
     if (!p) return
 
     const nl = this.buffer.indexOf('\r\n')
@@ -209,6 +245,10 @@ export class NntpConnection {
     b.parts.push(chunk)
     const before = b.len
     b.len += chunk.length
+    if (b.len > MAX_BODY_BYTES) {
+      this.#failPending(nntpError('NNTP article body too large', 'RESPONSE_TOO_LARGE'))
+      return
+    }
     if (at < 0) {
       b.tail = Buffer.from(window.subarray(Math.max(0, window.length - (TERMINATOR.length - 1))))
       return
@@ -221,12 +261,25 @@ export class NntpConnection {
     this.#settle({ line: p.line, body: unstuffDots(body) })
   }
 
+  #failPending (err) {
+    const p = this.pending
+    this.pending = null
+    this.buffer = Buffer.alloc(0)
+    if (p) {
+      clearTimeout(p.timer)
+      clearTimeout(p.deadlineTimer)
+    }
+    this.destroy()
+    p?.reject?.(err)
+  }
+
   /** @param {{ line: string, body: Buffer | null }} value */
   #settle (value) {
     const p = this.pending
     this.pending = null
     if (!p) return
     clearTimeout(p.timer)
+    clearTimeout(p.deadlineTimer)
     p.resolve(value)
   }
 

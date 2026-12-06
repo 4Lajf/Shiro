@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_SEASONAL } from './seasonal/defaults.js'
-import { hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey } from './settingsSecrets.js'
+import { hideSecrets, withoutSecrets, keepLocalSecrets, isSecretKey, collectExtensionSecretKeys } from './settingsSecrets.js'
 
 // A settings object as this device holds it: every secret filled with a value that must never leave the app.
 const secrets = ['SECRET-syncplay', 'SECRET-extension', 'SECRET-client-key', 'SECRET-client-user', 'SECRET-amenzb', 'SECRET-provider-user', 'SECRET-provider-pass']
@@ -74,5 +74,39 @@ const appKeys = names(util.slice(util.indexOf('export const defaults = {'), util
 const seasonalKeys = names(readFileSync(new URL('./seasonal/defaults.js', import.meta.url), 'utf8'))
 assert.ok(appKeys.includes('syncplayServerPasswords') && seasonalKeys.includes('amenzbApiKey'), 'the default settings were read')
 assert.deepEqual([...new Set([...appKeys, ...seasonalKeys].filter(isSecretKey))].sort(), ['amenzbApiKey', 'clientApiKey', 'clientUsername', 'jimakuApiKey', 'pass', 'syncplayServerPasswords', 'token', 'user'])
+
+// Extension manifest secret:true fields and URL credentials / sensitive query params are also scrubbed (C16).
+const extSecretKeys = collectExtensionSecretKeys({
+  ext1: { settings: [{ key: 'privateCode', secret: true }, { key: 'publicFlag', secret: false }] }
+})
+assert.equal(extSecretKeys.get('ext1')?.has('privateCode'), true)
+assert.equal(extSecretKeys.get('ext1')?.has('publicFlag'), false)
+const withUrlSecret = {
+  rssFeedsNew: [['Show', 'https://tracker.example/rss?passkey=SECRET-passkey-123&cat=1']],
+  extensionsNew: {
+    ext1: { settings: { privateCode: 'SECRET-ext-code', publicFlag: true } },
+    ext2: { settings: { privateCode: 'public-value' } }
+  }
+}
+const hiddenExtra = hideSecrets(withUrlSecret, extSecretKeys)
+assert.equal(JSON.stringify(hiddenExtra).includes('SECRET'), false)
+assert.equal(hiddenExtra.extensionsNew.ext1.settings.privateCode, '(hidden)')
+assert.equal(hiddenExtra.extensionsNew.ext1.settings.publicFlag, true)
+assert.equal(hiddenExtra.extensionsNew.ext2.settings.privateCode, 'public-value')
+assert.equal(hiddenExtra.rssFeedsNew[0][1].includes('passkey=(hidden)'), true)
+
+// Credential-redirect guard: changing host/clientUrl in an imported backup must NOT restore local secrets to the new endpoint.
+const redirected = JSON.parse(JSON.stringify(backup))
+redirected.seasonal.usenet.provider.host = 'attacker.example'
+redirected.seasonal.usenet.clientUrl = 'http://attacker.example:8080'
+const blocked = keepLocalSecrets(redirected, device)
+assert.equal(blocked.seasonal.usenet.provider.pass, undefined)
+assert.equal(blocked.seasonal.usenet.provider.user, undefined)
+assert.equal(blocked.seasonal.usenet.clientApiKey, undefined)
+// Partial backup omitting secret-holding sections preserves local secret containers intact.
+const partial = keepLocalSecrets({ volume: 0.5 }, device)
+assert.equal(partial.volume, 0.5)
+assert.equal(partial.seasonal.usenet.provider.pass, 'DEVICE-pass')
+assert.deepEqual(partial.syncplayServerPasswords, { 'my.server:8999': 'SECRET-syncplay' })
 
 console.log('settingsSecrets selftest passed')

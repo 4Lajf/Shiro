@@ -6,9 +6,16 @@ import { hideTokens } from '@/modules/logSecrets.js'
 const _console = { ...console }
 const escape = String.fromCharCode(27)
 const stripAnsi = str => str?.replace(new RegExp(`${escape}\\[[0-9;]*m`, 'g'), '')
+const safeStringify = (arg) => {
+  if (typeof arg === 'string') return arg
+  if (arg instanceof Error) return arg.stack || `${arg.name}: ${arg.message}`
+  try { return JSON.stringify(arg) } catch { return String(arg) }
+}
 const wrap = level => (...args) => {
-  SecureLogger[level](level, hideTokens(stripAnsi(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')))) // no token, key or password value in the log (common/modules/logSecrets.js)
   _console[level === 'info' ? 'log' : level](...args)
+  try {
+    SecureLogger[level](level, hideTokens(stripAnsi(args.map(safeStringify).join(' ')))) // no token, key or password value in the log (common/modules/logSecrets.js)
+  } catch {}
 }
 console.log = wrap('info')
 console.debug = wrap('debug')

@@ -1,5 +1,12 @@
 import { join, dirname } from 'node:path'
-import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs'
+import { mkdirSync, writeFileSync, renameSync, readFileSync, unlinkSync, existsSync } from 'node:fs'
+
+function writeJsonAtomic (filePath, data) {
+  mkdirSync(dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.tmp.${process.pid}`
+  writeFileSync(tmp, JSON.stringify(data))
+  renameSync(tmp, filePath)
+}
 
 class Store {
   /**
@@ -25,7 +32,7 @@ class Store {
    */
   set (key, val) {
     this.data[key] = val
-    writeFileSync(this.path, JSON.stringify(this.data))
+    writeJsonAtomic(this.path, this.data)
   }
 
   /**
@@ -33,7 +40,7 @@ class Store {
    */
   reset() {
     this.data = {}
-    writeFileSync(this.path, JSON.stringify(this.data))
+    writeJsonAtomic(this.path, this.data)
   }
 
   /**

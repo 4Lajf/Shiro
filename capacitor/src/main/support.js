@@ -4,18 +4,20 @@
 // model, a lone "TV"), so a phone whose model merely contains the letters (au's HTV33) is not taken for a TV (review of 4 Dec).
 export const TV_AGENT = /Leanback|Android TV|\bAFT[A-Z]|\bTV\b/
 
+// An Android TV (its browser names itself one, or the screen has neither hover nor a pointer: a remote): episodes are streamed
+// there and nothing played is kept (owner rule R528, review of 4 Dec). The torrent engine reads this file outside the page,
+// where there is no matchMedia (and maybe no navigator), so both are looked for first.
+const isTV = typeof navigator !== 'undefined' && (TV_AGENT.test(navigator.userAgent) || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: none)').matches))
+
 export const SUPPORTS = {
   offscreenRender: false,
   update: false,
   angle: false,
   doh: false,
   discord: false,
-  keybinds: typeof navigator !== 'undefined' && TV_AGENT.test(navigator.userAgent),
+  keybinds: isTV,
   isAndroid: true,
-  // An Android TV (its browser names itself one, or the screen has neither hover nor a pointer: a remote): episodes are streamed
-  // there and nothing played is kept (owner rule R528, review of 4 Dec). The torrent engine reads this file outside the page,
-  // where there is no matchMedia (and maybe no navigator), so both are looked for first.
-  isTV: typeof navigator !== 'undefined' && (TV_AGENT.test(navigator.userAgent) || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: none)').matches)),
+  isTV,
   maxSeeding: 10,
   externalPlayer: false,
   permamentNAT: false // no way of safely closing app

@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import * as libraryFs from '../libraryFs.js'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob, nzbJobOutcome } from './sabnzbd.js'
 import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
@@ -42,11 +43,16 @@ export function registerSeasonalIpc (appCtx) {
    */
   const fromAppWindow = (event) => {
     const page = appCtx?.mainWindow
-    return !!page && !page.isDestroyed?.() && event?.sender === page.webContents
+    if (!page || page.isDestroyed?.() || event?.sender !== page.webContents) return false
+    if (event.senderFrame != null && event.senderFrame.parent !== null) return false
+    return true
   }
   const NOT_THE_APP = 'Only the app itself can start a download.'
 
-  ipcMain.handle('seasonal:getQueue', () => getGrabs().slice(0, 100))
+  ipcMain.handle('seasonal:getQueue', (_e) => {
+    if (!fromAppWindow(_e)) return []
+    return getGrabs().slice(0, 100)
+  })
 
   ipcMain.handle('seasonal:enqueueNzb', async (_e, opts = {}) => {
     if (!fromAppWindow(_e)) return { ok: false, error: NOT_THE_APP }
@@ -54,6 +60,10 @@ export function registerSeasonalIpc (appCtx) {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
         nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
+        // Never fall back to passing an uninspected raw nzbUrl if fetching returned empty.
+        if (!String(nzbContent || '').trim()) {
+          return { ok: false, error: FAILURE_TEXT.bad_nzb }
+        }
       }
       // An NZB that is too large, or not shaped like one, is not read and not handed on (nzbLimits.js).
       if (nzbContent && nzbProblem(nzbContent)) {
@@ -142,7 +152,13 @@ export function registerSeasonalIpc (appCtx) {
       const provider = opts.provider || {}
       if (!provider.host) return { ok: false, reason: 'no_provider', detail: FAILURE_TEXT.no_provider }
       // Never a temporary folder: with no download folder chosen the viewer is told before anything is fetched.
-      if (!String(opts.destDir || '').trim()) return { ok: false, reason: 'no_folder', detail: FAILURE_TEXT.no_folder }
+      const rawDestDir = String(opts.destDir || '').trim()
+      if (!rawDestDir) return { ok: false, reason: 'no_folder', detail: FAILURE_TEXT.no_folder }
+      // Restrict built-in Usenet downloads strictly to registered library/download roots.
+      const rootCheck = await libraryFs.isPathInRegisteredRoots(rawDestDir)
+      if (!rootCheck.allowed || !rootCheck.resolvedPath) {
+        return { ok: false, reason: 'cannot_write', detail: FAILURE_TEXT.cannot_write }
+      }
       let nzb = opts.nzbContent || ''
       if (!nzb && opts.nzbUrl) {
         try {
@@ -160,7 +176,7 @@ export function registerSeasonalIpc (appCtx) {
       if (refused) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
       const result = await downloadNzb({
         nzb,
-        destDir: opts.destDir,
+        destDir: rootCheck.resolvedPath,
         server: provider,
         ...(keep ? { selectedFiles: keep } : {}),
         onProgress,
@@ -187,6 +203,7 @@ export function registerSeasonalIpc (appCtx) {
   })
 
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {
+    if (!fromAppWindow(_e)) return { seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0, grabUpdatedAt: 0, grabNzbJob: null, nzbFailed: [], besideLost: null }
     const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
     return {
       // Asked with the episode, it answers for that episode: a pack taken for one episode is not "tried" for the next (ledger.js).
@@ -210,23 +227,27 @@ export function registerSeasonalIpc (appCtx) {
   })
 
   ipcMain.handle('seasonal:markSeen', (_e, item) => {
+    if (!fromAppWindow(_e)) return false
     markSeen(item || {})
     return true
   })
 
   ipcMain.handle('seasonal:upsertGrab', (_e, event) => {
+    if (!fromAppWindow(_e)) return false
     upsertGrab(event || {})
     broadcastQueue(appCtx)
     return true
   })
 
   ipcMain.handle('seasonal:dismissGrab', (_e, { anilistId, episode } = {}) => {
+    if (!fromAppWindow(_e)) return false
     if (anilistId != null && episode != null) dismissGrab(anilistId, episode)
     broadcastQueue(appCtx)
     return true
   })
 
   ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, infoHash, reason } = {}) => {
+    if (!fromAppWindow(_e)) return false
     // By torrent (the viewer removed it in Downloads): every episode AutoGrab took from it, or the one named.
     if (infoHash) declineGrabsOfHash(infoHash, { episode, reason })
     else if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
@@ -235,16 +256,19 @@ export function registerSeasonalIpc (appCtx) {
   })
 
   ipcMain.handle('seasonal:declineGrabs', (_e, items = []) => {
+    if (!fromAppWindow(_e)) return false
     if (declineGrabs(items)) broadcastQueue(appCtx)
     return true
   })
 
   ipcMain.handle('seasonal:undeclineGrab', (_e, { anilistId, episode } = {}) => {
+    if (!fromAppWindow(_e)) return false
     if (anilistId != null && episode != null) undeclineGrab(anilistId, episode)
     return true
   })
 
   ipcMain.handle('seasonal:pruneByProgress', (_e, progressById = {}) => {
+    if (!fromAppWindow(_e)) return false
     // Broadcast only when a row went: every broadcast makes the renderer recompute the decision queue and the posters.
     if (pruneGrabsByProgress(progressById || {})) broadcastQueue(appCtx)
     return true

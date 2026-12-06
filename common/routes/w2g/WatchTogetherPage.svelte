@@ -63,7 +63,10 @@
     w2g.addEventListener('index', ({ detail }) => w2gEmitter.dispatchEvent(new CustomEvent('setindex', { detail })))
     w2g.addEventListener('player', ({ detail }) => w2gEmitter.dispatchEvent(new CustomEvent('playerupdate', { detail: { time: detail.time, paused: detail.paused } })))
 
-    if (!code) invite()
+    if (!code) {
+      if (w2g.inviteLink) invite()
+      else w2g.ready?.then?.(() => { if (state.value === w2g) invite() })
+    }
     page.navigateTo(page.PLAYER)
   }
 

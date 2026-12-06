@@ -32,7 +32,7 @@ export async function confirmCellularStream () {
   if (!isMeteredCellular()) return true
   const ok = await askConfirm({
     title: 'Stream on mobile data?',
-    body: 'You are on a cellular connection. Streaming anime can use 500 MB–1.5 GB per episode.',
+    message: 'You are on a cellular connection. Streaming anime can use 500 MB–1.5 GB per episode.',
     confirmLabel: 'Stream anyway',
     cancelLabel: 'Cancel'
   })

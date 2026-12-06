@@ -5,7 +5,7 @@ import { LocalNotifications } from '@capacitor/local-notifications'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
-import { FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
+import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
@@ -28,6 +28,8 @@ if (typeof indexedDB === 'undefined') {
 
 // Expose native Android libmpv Capacitor plugin on window.mpv (same bridge shape as Desktop Electron).
 window.mpv = MpvPlayer
+// Native SharedPreferences-backed pin store out of reach of extension Web Workers.
+window.extensionApprovals = ExtensionApprovals
 
 const STREAMING_FG_ID = 1001
 ForegroundService.createNotificationChannel({
@@ -265,7 +267,11 @@ window.android = {
   requestFileAccess: async () => {
     if ((await Filesystem.requestPermissions()).publicStorage !== 'granted') return { granted: false, error: 'Shiru is not allowed to read and write in the download folder. Close this message to open the permission screen.' }
     else if (await FileManager.hasAllFilesAccess()) return { granted: true }
-    FileManager.requestAllFilesAccess()
+    try {
+      await FileManager.requestAllFilesAccess()
+    } catch {
+      return { granted: false, error: 'Unable to open "All files access" settings on this device.' }
+    }
     return new Promise((resolve) => {
       const listener = Capacitor.addListener('appStateChange', async (state) => {
         if (state.isActive) {
@@ -282,22 +288,23 @@ window.android = {
    * @param {string} url - The intent URL to launch externally.
    * @returns {Promise<void>} Resolves when the app returns and the service stops.
    */
-  launchExternal: (url) => {
-    ForegroundService.startForegroundService({
-      id: STREAMING_FG_ID,
-      title: 'External Playback',
-      body: 'Delivering Content To Your External Player',
-      smallIcon: 'ic_filled',
-      notificationChannelId: 'external-playback',
-      serviceType: ServiceType.MediaPlayback,
-      silent: true
-    })
-    return new Promise((resolve) => {
-      IntentUri.openUri({ url }).then(() => {
-        ForegroundService.stopForegroundService()
-        resolve()
+  launchExternal: async (url) => {
+    try {
+      await ForegroundService.startForegroundService({
+        id: STREAMING_FG_ID,
+        title: 'External Playback',
+        body: 'Delivering Content To Your External Player',
+        smallIcon: 'ic_filled',
+        notificationChannelId: 'external-playback',
+        serviceType: ServiceType.MediaPlayback,
+        silent: true
       })
-    })
+    } catch {}
+    try {
+      await IntentUri.openUri({ url })
+    } finally {
+      await ForegroundService.stopForegroundService().catch(() => {})
+    }
   },
   discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
   wakeOnLan: (mac) => RemoteDiscovery.wakeOnLan(mac),

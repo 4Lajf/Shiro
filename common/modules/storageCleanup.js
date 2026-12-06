@@ -5,8 +5,9 @@
  */
 import { REMOTE_HOST } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
-import { libraryDiskMap } from '@/modules/library/diskMap.js'
-import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
+import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
+import { stagingTorrents, seedingTorrents, loadedTorrent, untrack as untrackTorrent, pause as pauseTorrent } from '@/modules/torrent.js'
+import { files as activePlayerFiles } from '@/modules/navigation.js'
 import { getAllAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { mediaCache } from '@/modules/cache.js'
 
@@ -19,17 +20,24 @@ function buildCleanupPayload ({ dryRun = false } = {}) {
   const progressList = getAllAnimeProgress()
   const watchedById = new Map()
   for (const p of progressList) {
-    if (!p?.mediaId || p.episode == null || !p.safeduration) continue
+    if (!p?.mediaId || p.episode == null || !p.safeduration || p.estimatedDuration) continue
     if (p.currentTime / p.safeduration >= 0.85) {
       watchedById.set(`${p.mediaId}:${p.episode}`, Number(p.updatedAt) || 0)
     }
   }
 
   const activePaths = []
-  for (const t of [...(stagingTorrents.value || []), loadedTorrent.value].filter(Boolean)) {
+  for (const t of [...(stagingTorrents.value || []), ...(seedingTorrents.value || []), loadedTorrent.value].filter(Boolean)) {
+    for (const p of t.activePaths || []) {
+      if (typeof p === 'string' && p) activePaths.push(p)
+    }
     for (const f of t.files || []) {
       if (f?.path) activePaths.push(f.path)
     }
+  }
+  for (const pf of activePlayerFiles.value || []) {
+    if (typeof pf?.localPath === 'string' && pf.localPath) activePaths.push(pf.localPath)
+    if (typeof pf?.path === 'string' && pf.path) activePaths.push(pf.path)
   }
 
   const pinnedMediaIds = []
@@ -42,11 +50,31 @@ function buildCleanupPayload ({ dryRun = false } = {}) {
     if (!filePath || !entry) continue
     const mId = Number(entry.mediaId) || null
     const ep = entry.episode != null ? Number(entry.episode) : null
-    const key = mId && ep != null ? `${mId}:${ep}` : ''
-    const watchedAt = key && watchedById.has(key) ? watchedById.get(key) : 0
+    const spanLast = entry.span && Number.isFinite(Number(entry.span.last)) && ep != null && Number(entry.span.last) >= ep
+      ? Number(entry.span.last)
+      : ep
+    let watchedAt = 0
+    if (mId && ep != null && spanLast != null) {
+      if (spanLast === ep) {
+        const key = `${mId}:${ep}`
+        watchedAt = watchedById.has(key) ? watchedById.get(key) : 0
+      } else {
+        let allWatched = true
+        let latestAt = 0
+        for (let e = ep; e <= spanLast; e++) {
+          const key = `${mId}:${e}`
+          if (!watchedById.has(key)) {
+            allWatched = false
+            break
+          }
+          latestAt = Math.max(latestAt, watchedById.get(key) || 0)
+        }
+        if (allWatched) watchedAt = latestAt
+      }
+    }
     const media = mId ? mediaCache.value?.[mId] : null
     const listProgress = Number(media?.mediaListEntry?.progress) || 0
-    const watchedByList = ep != null && listProgress >= ep
+    const watchedByList = spanLast != null && listProgress >= spanLast
     episodes.push({
       path: filePath,
       mediaId: mId,
@@ -70,6 +98,35 @@ function buildCleanupPayload ({ dryRun = false } = {}) {
   }
 }
 
+function normalizeForCompare (p) {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function sanitizeFilename (name) {
+  return String(name || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '')
+}
+
+function handleDeletedPathsForShelvedTorrents (deletedPaths) {
+  if (!deletedPaths.length) return
+  const normDeleted = deletedPaths.map(normalizeForCompare).filter(Boolean)
+  for (const t of seedingTorrents.value || []) {
+    if (!t?.infoHash || !t.stopped || !t.folder || !t.name) continue
+    const base = normalizeForCompare(`${t.folder}/${t.name}`)
+    const sanitizedBase = normalizeForCompare(`${t.folder}/${sanitizeFilename(t.name)}`)
+    if (!base) continue
+    const exactHit = normDeleted.some((p) => p === base || (sanitizedBase && p === sanitizedBase))
+    if (exactHit) {
+      untrackTorrent(t.infoHash, { destroyStore: false }).catch(() => {})
+      continue
+    }
+    const insideHit = normDeleted.some((p) => p.startsWith(`${base}/`) || (sanitizedBase && p.startsWith(`${sanitizedBase}/`)))
+    if (insideHit && !t.paused) {
+      // Pause shelved multi-file batch so FinishedShelf rebalance won't re-load and re-download the deleted file.
+      pauseTorrent(t.infoHash).catch(() => {})
+    }
+  }
+}
+
 export async function runSmartStorageCleanup ({ dryRun = false } = {}) {
   if (!REMOTE_HOST.supported || typeof REMOTE_HOST.runStorageCleanup !== 'function') {
     return { ok: false, dryRun, deleted: [], freedBytes: 0 }
@@ -77,11 +134,11 @@ export async function runSmartStorageCleanup ({ dryRun = false } = {}) {
   const payload = buildCleanupPayload({ dryRun })
   const res = await REMOTE_HOST.runStorageCleanup(payload)
   if (!dryRun && res?.ok && Array.isArray(res.deleted) && res.deleted.length) {
-    libraryDiskMap.update((m) => {
-      const copy = { ...(m || {}) }
-      for (const item of res.deleted) delete copy[item.path]
-      return copy
-    })
+    const deletedPaths = res.deleted.map((item) => item?.path).filter(Boolean)
+    if (deletedPaths.length) {
+      removeDiskPaths(deletedPaths)
+      handleDeletedPathsForShelvedTorrents(deletedPaths)
+    }
   }
   return res
 }

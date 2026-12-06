@@ -318,7 +318,8 @@ export async function checkWolReadiness () {
 
   if (platform === 'win32') {
     try {
-      const safeName = interfaceName.replace(/'/g, "''")
+      // Escape all 5 PowerShell single-quote variants and strip control characters.
+      const safeName = String(interfaceName || '').replace(/[\r\n\0]/g, '').replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')
       const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
 $adapter = Get-NetAdapter -Name '${safeName}' | Select-Object -First 1
@@ -478,14 +479,16 @@ export async function autoConfigureWol () {
   }
 
   if (process.platform === 'win32') {
-    const safeName = before.interfaceName.replace(/'/g, "''")
-    const safeDesc = String(before.adapterDescription || '').replace(/'/g, "''")
+    const safeName = String(before.interfaceName || '').replace(/[\r\n\0]/g, '').replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')
     const elevatedCmd = [
-      `Set-NetAdapterPowerManagement -Name '${safeName}' -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue`,
-      `Set-NetAdapterAdvancedProperty -Name '${safeName}' -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -ErrorAction SilentlyContinue`,
-      safeDesc ? `powercfg /deviceenablewake '${safeDesc}'` : '',
+      `$adapter = Get-NetAdapter -Name '${safeName}' -ErrorAction SilentlyContinue | Select-Object -First 1`,
+      `if ($adapter) {`,
+      `  Set-NetAdapterPowerManagement -Name $adapter.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue`,
+      `  Set-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -ErrorAction SilentlyContinue`,
+      `  if ($adapter.InterfaceDescription) { & powercfg /deviceenablewake $adapter.InterfaceDescription }`,
+      `}`,
       `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' -Name 'HiberbootEnabled' -Value 0 -ErrorAction SilentlyContinue`
-    ].filter(Boolean).join('; ')
+    ].join('; ')
 
     try {
       const encoded = Buffer.from(elevatedCmd, 'utf16le').toString('base64')

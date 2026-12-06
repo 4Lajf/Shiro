@@ -1,8 +1,12 @@
 import { app, net, protocol, shell, ipcMain } from 'electron'
-import { readFile } from 'fs/promises'
+import { readFile, stat } from 'fs/promises'
+import { pathToFileURL } from 'url'
 import { development } from './util.js'
 import path from 'path'
 import { ownLinks, isLocalTorrentFile } from './ownLinks.js'
+import * as libraryFs from './libraryFs.js'
+
+const MAX_TORRENT_FILE_BYTES = 25 * 1024 * 1024
 
 if (process.defaultApp) {
   if (process.argv.length >= 2) {
@@ -54,22 +58,44 @@ export default class Protocol {
       else ipcMain.once('webtorrent-heartbeat', () => this.handleTorrentFile(path))
     })
 
-    // Handle locally loaded extensions (test extensions)
-    protocol.handle('extension', (request) => {
-      // Extract path after 'extension://'
-      let filePath = request.url.replace('extension://', '')
-      // Fix drive paths
-      if (/^[A-Z]\//i.test(filePath)) filePath = filePath.charAt(0) + ':' + filePath.slice(1)
-      else if (!/^[A-Za-z]:/.test(filePath)) filePath = '/' + filePath
-      return net.fetch('file://' + filePath)
+    // Handle locally loaded extensions (restricted to allowlisted folders and .js/.mjs/.json files)
+    protocol.handle('extension', async (request) => {
+      try {
+        let filePath = request.url.replace(/^extension:\/\//i, '').split(/[?#]/)[0]
+        try { filePath = decodeURIComponent(filePath) } catch {}
+        // Fix drive paths (e.g. `C/dir/ext.js` -> `C:/dir/ext.js`)
+        if (/^[A-Z]\//i.test(filePath)) filePath = filePath.charAt(0) + ':' + filePath.slice(1)
+        else if (!/^[A-Za-z]:/.test(filePath)) filePath = '/' + filePath
+        const extraRoots = [path.join(app.getPath('userData'), 'extensions')]
+        if (development) {
+          extraRoots.push(app.getAppPath(), process.cwd())
+        }
+        const check = await libraryFs.isAllowedExtensionPathReal(filePath, extraRoots)
+        if (check.notFound) return new Response('Not Found', { status: 404 })
+        if (!check.allowed || !check.realPath) return new Response('Forbidden', { status: 403 })
+        return net.fetch(pathToFileURL(check.realPath).href)
+      } catch {
+        return new Response('Forbidden', { status: 403 })
+      }
     })
 
     if (process.argv.length >= 2 && !process.defaultApp) {
-      ipcMain.on('webtorrent-heartbeat', () => {
+      const dispatchStartupArgs = () => {
+        if (!this.window || this.window.isDestroyed?.()) return
         for (const line of process.argv) {
           this.handleProtocol(line)
         }
-      })
+      }
+      const onStartupHeartbeat = () => {
+        if (!this.window || this.window.isDestroyed?.()) return
+        ipcMain.removeListener('webtorrent-heartbeat', onStartupHeartbeat)
+        if (this.window.webContents?.isLoading?.()) {
+          this.window.webContents.once('did-finish-load', dispatchStartupArgs)
+        } else {
+          dispatchStartupArgs()
+        }
+      }
+      ipcMain.on('webtorrent-heartbeat', onStartupHeartbeat)
     }
 
     app.on('second-instance', (event, commandLine) => {
@@ -85,13 +111,25 @@ export default class Protocol {
 
     // A decent hack to allow time for the webtorrent to startup before processing any potential arguments.
     ipcMain.once('webtorrent-heartbeat', () => {
-      if (!this.window) return
-      for (const arg of process.argv) {
-        if (isLocalTorrentFile(arg)) this.handleTorrentFile(arg)
+      const dispatchStartupTorrents = () => {
+        if (!this.window || this.window.isDestroyed?.()) return
+        for (const arg of process.argv) {
+          if (isLocalTorrentFile(arg)) this.handleTorrentFile(arg)
+        }
+      }
+      if (!this.window || this.window.isDestroyed?.()) return
+      if (this.window.webContents?.isLoading?.()) {
+        this.window.webContents.once('did-finish-load', dispatchStartupTorrents)
+      } else {
+        dispatchStartupTorrents()
       }
     })
 
-    ipcMain.on('common:handleProtocol', (event, text) => this.handleProtocol(text, true))
+    ipcMain.on('common:handleProtocol', (event, text) => {
+      if (!this.window || this.window.isDestroyed?.() || event?.sender !== this.window.webContents || event?.senderFrame?.parent !== null) return
+      if (typeof text !== 'string') return
+      this.handleProtocol(text, true)
+    })
   }
 
   /**
@@ -99,17 +137,22 @@ export default class Protocol {
    * @param {string} filePath - The path to the .torrent file
    */
   async handleTorrentFile(filePath) {
-    this.add(new Uint8Array(await readFile(filePath)))
+    try {
+      const info = await stat(filePath)
+      if (!info.isFile() || info.size > MAX_TORRENT_FILE_BYTES) return
+      this.add(new Uint8Array(await readFile(filePath)))
+    } catch {}
   }
 
   /**
    * @param {string} line
    */
   sendToken (line) {
-    let token = line.split('access_token=')[1].split('&token_type')[0]
+    if (typeof line !== 'string') return
+    let token = line.split('access_token=')[1]?.split('&token_type')[0]
     if (token) {
       if (token.endsWith('/')) token = token.slice(0, -1)
-      this.window.webContents.send('common:onProviderToken', 'anilist', { token })
+      this.window?.webContents?.send('common:onProviderToken', 'anilist', { token })
     }
   }
 
@@ -117,20 +160,24 @@ export default class Protocol {
    * @param {string} line
    */
   sendMalToken (line) {
-    let code = line.split('code=')[1].split('&state')[0]
+    if (typeof line !== 'string') return
+    let code = line.split('code=')[1]?.split('&state')[0]
     let state = line.split('&state=')[1]
     if (code && state) {
       if (code.endsWith('/')) code = code.slice(0, -1)
       if (state.endsWith('/')) state = state.slice(0, -1)
-      if (state.includes('%')) state = decodeURIComponent(state)
-      this.window.webContents.send('common:onProviderToken', 'myanimelist', { code, state })
-    } 
+      if (state.includes('%')) {
+        try { state = decodeURIComponent(state) } catch { return }
+      }
+      this.window?.webContents?.send('common:onProviderToken', 'myanimelist', { code, state })
+    }
   }
 
   /**
    * @param {string} id - The media id.
    */
   play(id) {
+    if (!this.window || this.window.isDestroyed?.()) return
     this.window.webContents.send('common:onRequestPlay', { id })
   }
 
@@ -138,6 +185,7 @@ export default class Protocol {
    * @param {string} magnet - The magnet link.
    */
   add(magnet, outside = false, own = null) { // outside: a link opened outside the app; the app asks first. own: the fingerprint the app's own notification button was shown for (common/modules/linkDownload.js)
+    if (!this.window || this.window.isDestroyed?.()) return
     this.window.webContents.send('torrent:onRequest', { magnet, ...(outside ? { outside: true } : {}), ...(own ? { own } : {}) })
   }
 
@@ -158,7 +206,7 @@ export default class Protocol {
    */
   handleProtocol (text, fromApp = false) {
     // Handle magnet links
-    if (!text) return
+    if (typeof text !== 'string' || !text) return
     if (text.startsWith("magnet:")) {
       this.add(text, !fromApp)
       return
@@ -166,7 +214,11 @@ export default class Protocol {
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
-    if (match) this.protocolMap[match[1]]?.(match[2], !fromApp)
+    if (match) {
+      try {
+        this.protocolMap[match[1]]?.(match[2], !fromApp)
+      } catch {}
+    }
     return match
   }
 }

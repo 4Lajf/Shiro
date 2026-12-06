@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile, spawnSync } from 'node:child_process'
+import * as libraryFs from '../libraryFs.js'
 
 let cachedTool = null
 let lastProbeAt = 0
@@ -61,9 +62,11 @@ export function buildSubtitleSyncArgs (tool, videoPath, subInPath, subOutPath) {
  */
 export async function autoSyncSubtitleContent ({ videoPath = '', subtitleContent = '', subtitleName = 'subtitle.ass' } = {}) {
   const cleanVideo = String(videoPath || '').trim()
-  if (!cleanVideo || !fs.existsSync(cleanVideo)) {
-    return { ok: false, error: 'Auto-sync requires a local video file on this PC.' }
+  const videoCheck = await libraryFs.isAllowedVideoPathReal(cleanVideo)
+  if (!videoCheck.allowed || !videoCheck.realPath) {
+    return { ok: false, error: 'Auto-sync requires an allowed local video file on this PC.' }
   }
+  const safeVideo = path.resolve(videoCheck.realPath)
   const text = String(subtitleContent || '')
   if (!text.trim() || text.length > 15 * 1024 * 1024) {
     return { ok: false, error: 'Subtitle content is empty or too large.' }
@@ -79,15 +82,14 @@ export async function autoSyncSubtitleContent ({ videoPath = '', subtitleContent
 
   const extMatch = String(subtitleName || '').match(/\.(ass|ssa|srt|vtt)$/i)
   const ext = extMatch ? extMatch[0].toLowerCase() : '.ass'
-  const tmpDir = path.join(os.tmpdir(), 'shiru-subsync')
-  await fs.promises.mkdir(tmpDir, { recursive: true })
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'shiru-subsync-'))
   const token = crypto.randomUUID()
   const inPath = path.join(tmpDir, `${token}-in${ext}`)
   const outPath = path.join(tmpDir, `${token}-out${ext}`)
 
   try {
     await fs.promises.writeFile(inPath, text, 'utf8')
-    const args = buildSubtitleSyncArgs(detected.tool, cleanVideo, inPath, outPath)
+    const args = buildSubtitleSyncArgs(detected.tool, safeVideo, inPath, outPath)
     await new Promise((resolve, reject) => {
       execFile(detected.path, args, { timeout: 90_000, windowsHide: true }, (err, _stdout, stderr) => {
         if (err) reject(new Error(String(stderr || err.message || err).trim().slice(0, 260)))
@@ -103,7 +105,6 @@ export async function autoSyncSubtitleContent ({ videoPath = '', subtitleContent
   } catch (err) {
     return { ok: false, error: String(err?.message || err) }
   } finally {
-    fs.promises.unlink(inPath).catch(() => {})
-    fs.promises.unlink(outPath).catch(() => {})
+    fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
 }

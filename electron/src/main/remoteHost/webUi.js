@@ -396,7 +396,8 @@ export function renderRemoteWebUiHtml ({ serverName = 'Shiru PC' } = {}) {
         const quality = $('qualitySelect').value;
         const isTranscode = quality !== 'original' && capabilities.transcode;
         const cur = isTranscode ? (transcodeBaseSec + (Number(v.currentTime) || 0)) : (Number(v.currentTime) || 0);
-        const dur = (Number.isFinite(v.duration) && v.duration > 60 && !isTranscode) ? v.duration : Math.max(1440, cur + 30);
+        const hasKnownDur = Number.isFinite(v.duration) && v.duration > 60 && !isTranscode;
+        const dur = hasKnownDur ? v.duration : Math.max(1440, cur + 30);
         if (isTranscode) {
           $('seekRange').max = String(Math.round(dur));
           $('seekRange').value = String(Math.round(cur));
@@ -412,6 +413,7 @@ export function renderRemoteWebUiHtml ({ serverName = 'Shiru PC' } = {}) {
               episode: currentEp.episode ?? null,
               currentTime: cur,
               safeduration: dur,
+              ...(hasKnownDur ? {} : { estimatedDuration: true }),
               updatedAt: Date.now()
             }]
           })

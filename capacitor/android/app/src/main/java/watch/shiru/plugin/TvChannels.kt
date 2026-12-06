@@ -18,6 +18,7 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Publishes Shiru's Continue Watching episodes to the Android TV / Google TV home screen
@@ -50,9 +51,10 @@ class TvChannels : Plugin() {
             return
         }
 
-        executor.execute {
-            var synced = 0
-            try {
+        try {
+            executor.execute {
+                var synced = 0
+                try {
                 val resolver = context.contentResolver
                 val existingByInternalId = mutableMapOf<String, Long>()
                 val projection = arrayOf(
@@ -143,6 +145,9 @@ class TvChannels : Plugin() {
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Watch Next unavailable"))
             }
         }
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject().put("ok", false).put("error", "Plugin shutting down"))
+        }
     }
 
     /**
@@ -159,9 +164,10 @@ class TvChannels : Plugin() {
             return
         }
 
-        executor.execute {
-            try {
-                val resolver = context.contentResolver
+        try {
+            executor.execute {
+                try {
+                    val resolver = context.contentResolver
                 val internalChannelId = "shiru:library-channel"
                 var channelId = -1L
 
@@ -247,6 +253,9 @@ class TvChannels : Plugin() {
                 Log.w(TAG, "Preview channel sync skipped: ${e.message}")
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Preview channel unavailable"))
             }
+        }
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject().put("ok", false).put("error", "Plugin shutting down"))
         }
     }
 

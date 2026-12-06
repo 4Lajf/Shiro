@@ -10,13 +10,26 @@ export function parseVersionFromTag (tag) {
   return semver.valid(cleaned) || null
 }
 
+const TRUSTED_APK_HOSTS = new Set(['github.com', 'objects.githubusercontent.com'])
+const KNOWN_ABI_TAG = /(arm64-v8a|armeabi-v7a|x86_64|(?<![a-z0-9])x86(?![a-z0-9_]))/i
+
+export function isTrustedApkDownloadUrl (rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''))
+    if (parsed.protocol !== 'https:') return false
+    return TRUSTED_APK_HOSTS.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
 /**
  * Pick the best downloadable `.apk` asset from a GitHub Release's `assets` list for `abi`.
  * Preference order:
  * 1. Release APK matching the device ABI (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`)
  * 2. Universal release APK
- * 3. Any non-debug `.apk` asset
- * 4. Any `.apk` asset as a final fallback
+ * 3. Generic release APK without a conflicting ABI tag
+ * Never falls back to debug APKs, non-GitHub/HTTP URLs, or mismatched-ABI APKs.
  *
  * @param {Array<{ name?: string, browser_download_url?: string }>} assets
  * @param {string} [abi='universal']
@@ -25,12 +38,12 @@ export function pickAndroidApkAsset (assets = [], abi = 'universal') {
   const apkAssets = (Array.isArray(assets) ? assets : []).filter((a) => {
     const url = String(a?.browser_download_url || '')
     const name = String(a?.name || url)
-    return /\.apk($|\?)/i.test(name) && /^https?:\/\//i.test(url)
+    return /\.apk($|\?)/i.test(name) && isTrustedApkDownloadUrl(url)
   })
   if (!apkAssets.length) return null
 
-  const nonDebug = apkAssets.filter((a) => !/\bdebug\b|-debug\.apk/i.test(String(a.name || a.browser_download_url || '')))
-  const pool = nonDebug.length ? nonDebug : apkAssets
+  const pool = apkAssets.filter((a) => !/\bdebug\b|-debug\.apk/i.test(String(a.name || a.browser_download_url || '')))
+  if (!pool.length) return null
   const normAbi = String(abi || 'universal').toLowerCase()
 
   if (normAbi && normAbi !== 'universal') {
@@ -39,7 +52,8 @@ export function pickAndroidApkAsset (assets = [], abi = 'universal') {
   }
   const universal = pool.find((a) => /universal|all-abi|fat/i.test(String(a.name || a.browser_download_url || '')))
   if (universal) return universal
-  return pool[0]
+  const genericNoAbi = pool.find((a) => !KNOWN_ABI_TAG.test(String(a.name || a.browser_download_url || '')))
+  return genericNoAbi || null
 }
 
 /**

@@ -364,17 +364,17 @@ class HistoryManager {
           if (closeOverlay()) return
         } catch {}
       }
-      if (document.fullscreenElement) {
-        debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
-        document.exitFullscreen()
-        return
-      }
       if (drawerOpen.value) {
         drawerOpen.set(false)
         return
       } else if (sidePanelClose.value && !modal.length) {
         // Back closes Library's side panel before leaving the page; a window open over it (Delete files?) is closed first, by goBack.
         sidePanelClose.value()
+        return
+      }
+      if (document.fullscreenElement && !modal.length) {
+        debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
+        document.exitFullscreen()
         return
       }
 
@@ -545,6 +545,7 @@ class HistoryManager {
   navigateTo(index, back = false) {
     debug('navigateTo called', JSON.stringify({ index, back }))
     if (index < 0 || index >= this.history.length) return
+    const prevIndex = this.currentIndex
     this.isNavigating = true
     this.currentIndex = index
     const state = this.history[index]
@@ -553,7 +554,7 @@ class HistoryManager {
     try {
       switch (state.type) {
         case 'page':
-          this.restorePage(state.value, back)
+          this.restorePage(state.value, back, prevIndex)
           break
         case 'modal':
           this.restoreModal(state.value)
@@ -647,10 +648,19 @@ class HistoryManager {
    * @param {string} value The page name to restore
    * @param {boolean} [back=false] Whether this restore is triggered by backward navigation
    */
-  restorePage(value, back = false) {
+  restorePage(value, back = false, prevIndex = -1) {
     debug('restorePage called', value, back)
-    if (value === 'player' && !hasActivePlayerSession()) back ? this.goBack(true) : this.goForward(true)
-    else {
+    if (value === 'player' && !hasActivePlayerSession()) {
+      const atIdx = this.currentIndex
+      if (back) {
+        this.goBack(true)
+      } else {
+        this.goForward(true)
+      }
+      if (this.currentIndex === atIdx && prevIndex >= 0 && prevIndex < this.history.length) {
+        this.currentIndex = prevIndex
+      }
+    } else {
       this.resetModals()
       this.setIgnoreNext(() => page.set(value))
     }

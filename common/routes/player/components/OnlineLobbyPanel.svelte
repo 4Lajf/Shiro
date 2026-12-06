@@ -5,6 +5,7 @@
   import { files as playerFiles } from '@/components/MediaHandler.svelte'
   import { state as lobbyState, leaveLobby, invite } from '@/routes/w2g/WatchTogetherPage.svelte'
   import { humanTime } from '@/modules/humanDate.js'
+  import { sanitizePeerAvatarUrl } from '@/modules/util.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { keepsArrowKey } from '@/modules/lib/dpadChoice.js'
   import {
@@ -83,12 +84,13 @@
   function groupMessages (list) {
     if (!list?.length) return []
     const grouped = []
-    for (const { message, user, type, date } of list.slice(-60)) {
+    for (const { message, user, memberId, type, date } of list.slice(-60)) {
+      const senderKey = memberId ?? user?.id
       const last = grouped[grouped.length - 1]
-      if (last && last.type === type && last.user?.id === user?.id) {
+      if (last && last.type === type && last.senderKey === senderKey) {
         last.messages.push(message)
       } else {
-        grouped.push({ user, messages: [message], type, date })
+        grouped.push({ user, senderKey, messages: [message], type, date })
       }
     }
     return grouped
@@ -100,12 +102,13 @@
   }
 
   function avatarUrl (user) {
-    return user?.avatar?.medium || user?.picture || ''
+    return sanitizePeerAvatarUrl(user?.avatar?.medium) || sanitizePeerAvatarUrl(user?.picture) || ''
   }
 
   function openProfile (user) {
     if (!user?.name) return
-    COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + (user.saidName ?? user.name))
+    const isAl = Boolean(sanitizePeerAvatarUrl(user?.avatar?.medium))
+    COMMON.openURI((isAl ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(String(user.saidName ?? user.name)))
   }
 
   function sendMessage () {

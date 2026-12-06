@@ -109,9 +109,11 @@
   async function handleRanged({ detail: { current, duration } }) {
       // Not for a file the server proved: what it holds is known (a joined file states its span, joinedFile.js). Guessed from its
       // length, episode 7 in a file five episodes long came out as "Episode 31 ~ 35".
-      if (duration && (duration > 120) && nowPlaying.value?.episode && nowPlaying.value?.media?.duration && !nowPlaying.value?.episodeRange && !current?.media?.seasonalRuntimeVerified) {
+      const startNowPlaying = nowPlaying.value
+      if (duration && (duration > 120) && startNowPlaying?.episode && startNowPlaying?.media?.duration && !startNowPlaying?.episodeRange && !current?.media?.seasonalRuntimeVerified) {
           // We need check the mappings to verify that the episode isn't actually an ultra-long premiere episode like "Oshi No Ko", Anilist doesn't differentiate these so we need to manually check.
-          const mappings = (!nowPlaying.value.media.episodes || nowPlaying.value.media.episodes <= 100) && (await getAniMappings(nowPlaying.value.media.id) || {})?.episodes
+          const mappings = (!startNowPlaying.media.episodes || startNowPlaying.media.episodes <= 100) && (await getAniMappings(startNowPlaying.media.id) || {})?.episodes
+          if (nowPlaying.value !== startNowPlaying) return
           const episode = mappings && (mappings[nowPlaying.value.episode] || Object.values(mappings)?.find(episode => ((episode.episode || episode.episodeNumber) && Number((episode.episode || episode.episodeNumber))) === Number(nowPlaying.value.episode) && episode.length > 1))
           debug(`Duration of the current media has changed, checking for multiple episodes in the video file for: ${JSON.stringify(nowPlaying.value.parseObject)}`)
           const mediaDuration = (episode?.length && episode.length * 60) || (nowPlaying.value.media.duration * 60)
@@ -152,17 +154,22 @@
       }
   }
 
+  let handleMediaSeq = 0
   async function handleMedia (opts, newPlaying) {
+    const seq = ++handleMediaSeq
     if (opts?.media || opts?.episode || opts?.parseObject) {
       const { media, episode, episodeRange, parseObject } = opts
       const zeroEpisode = media && await checkForZero(media)
+      if (seq !== handleMediaSeq) return
       const ep = (Number(episode || parseObject?.episode_number) === 0) || (zeroEpisode && !episode) ? 0 : (Number(episode || parseObject?.episode_number) || null)
       // The episode's title (`episodeTitle`, the one every surface shows): ani.zip's row, TVmaze's, AniList's
       // streaming episodes, then MyAnimeList's row (asked only when none has an English title; at most 3 s).
       let rows = null
       if (!newPlaying && media?.id && ep != null) {
         const mappings = await getAniMappings(media.id)
+        if (seq !== handleMediaSeq) return
         const tvmaze = mappings ? await loadTvmazeEpisodeTitles(media.id, mappings) : null
+        if (seq !== handleMediaSeq) return
         const episodes = withTvmazeTitles((mappings || {})?.episodes, tvmaze)
         // A first key titled `Episode 0` is the player's episode 0: its episode N is the key after N.
         // ani.zip sends `en`, `ja` and `x-jat`, never `jp` (owner 11-04: read the keys ani.zip sends), as hasZeroEpisode does.
@@ -174,6 +181,7 @@
       let foundEpisodeTitle = media && ep != null ? episodeTitle(titleSources, ['en']) : null
       if (!foundEpisodeTitle && media && ep != null) {
         const mal = !newPlaying && media.idMal && ep > 0 ? await malEpisode(media.idMal, ep) : null
+        if (seq !== handleMediaSeq) return
         foundEpisodeTitle = episodeTitle({ ...titleSources, mal })
       }
       if (!foundEpisodeTitle) foundEpisodeTitle = (media?.format === 'MOVIE' && (media?.episodes ?? 0) <= 1) ? 'The Movie' : ''

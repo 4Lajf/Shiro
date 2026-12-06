@@ -1,5 +1,6 @@
 import { chooseNext } from './dpadChoice.js'
 import { layerInfoOf, clippedBox } from './dpadNavigate.js'
+import { registerBackOverlay } from '@/modules/navigation.js'
 
 /**
  * A panel that opens from a control (the list editor's calendar and its status menu): drawn at the top of the page so no window
@@ -191,6 +192,11 @@ export function popover (node, options) {
 
   document.body.appendChild(node)
   open.push(entry)
+  const unregBack = registerBackOverlay(() => {
+    if (!onTop()) return false
+    entry.escape()
+    return true
+  })
   place()
   const resized = new ResizeObserver(place)
   resized.observe(node)
@@ -208,6 +214,7 @@ export function popover (node, options) {
       place()
     },
     destroy () {
+      unregBack()
       cancelAnimationFrame(frame)
       resized.disconnect()
       node.removeEventListener('keydown', key)

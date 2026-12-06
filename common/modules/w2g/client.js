@@ -108,9 +108,17 @@ export class W2GCoreClient extends EventTarget {
     if (this.inPage) this.#adapters.dismissNotice?.('lobby-not-downloaded')
   }
 
+  /** @param {{ message: string, user: any, memberId?: string, type: 'incoming' | 'outgoing' | 'notice', date: Date }} entry */
+  #appendMessage (entry) {
+    this.messages.update(messages => {
+      const next = [...messages, entry]
+      return next.length > 500 ? next.slice(-500) : next
+    })
+  }
+
   /** @param {string} line */
   #notice (line) {
-    this.messages.update(messages => [...messages, ({ message: line, user: { id: 'lobby-notice' }, type: 'notice', date: new Date() })])
+    this.#appendMessage({ message: line, user: { id: 'lobby-notice' }, memberId: 'lobby-notice', type: 'notice', date: new Date() })
     if (!this.inPage) this.#adapters.notify?.(line, { duration: 10_000 })
   }
 
@@ -340,12 +348,13 @@ export class W2GCoreClient extends EventTarget {
 
   message (message) {
     this.#debug(`message: ${message}`)
-    this.messages.update(messages => [...messages, ({
+    this.#appendMessage({
       message,
       user: this.#selfShown,
+      memberId: 'self',
       type: 'outgoing',
       date: new Date()
-    })])
+    })
     this.#sayToMembers('message', message)
   }
 
@@ -454,7 +463,14 @@ export class W2GCoreClient extends EventTarget {
 
   #onMsg (peer, data) {
     this.#debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
-    data = typeof data === 'string' ? JSON.parse(data) : data
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data)
+      } catch {
+        return
+      }
+    }
+    if (!data || typeof data !== 'object' || typeof data.type !== 'string') return
     this.#meet(peer)
 
     switch (data.type) {
@@ -469,7 +485,9 @@ export class W2GCoreClient extends EventTarget {
         break
       }
       case EventTypes.MediaIndexEvent: {
-        if (data.payload == null || !this.#host?.idOf(peer)) break
+        const senderId = this.#host?.idOf(peer)
+        if (!senderId || !this.peers.value[senderId]) break
+        if (!Number.isInteger(data.payload) || data.payload < 0 || data.payload >= 10_000) break
         if (this.index !== data.payload) {
           this.index = data.payload
           this.dispatchEvent(new CustomEvent('index', { detail: data.payload }))
@@ -498,7 +516,7 @@ export class W2GCoreClient extends EventTarget {
     } else if (what === 'message') {
       const row = this.peers.value[id]
       if (!row || typeof words !== 'string') return
-      this.messages.update(messages => [...messages, ({ message: words, user: row.user, type: 'incoming', date: new Date() })])
+      this.#appendMessage({ message: words, user: row.user, memberId: id, type: 'incoming', date: new Date() })
     } else if (what === 'reject') {
       const host = this.#host
       if (!host || id !== await host.hostId() || this.#destroyed) return

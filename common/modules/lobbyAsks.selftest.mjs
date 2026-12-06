@@ -375,7 +375,7 @@ await ok('the main process marks a lobby invite the viewer pasted in the app, an
   got = take()
   assert.deepEqual(got, [[CODE, false]], 'a second start with the link')
   assert.equal(asksFirst(got[0]), true)
-  electron.ipc.get('common:handleProtocol')({}, `shiru://w2g/${CODE}`)
+  electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: null } }, `shiru://w2g/${CODE}`)
   got = take()
   assert.deepEqual(got, [[CODE, true]], 'the viewer pasted it inside the app')
   assert.equal(asksFirst(got[0]), false, 'which joins without a question')

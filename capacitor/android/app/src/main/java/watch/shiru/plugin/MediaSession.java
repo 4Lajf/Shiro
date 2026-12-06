@@ -22,12 +22,14 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import watch.shiru.MainActivity;
 import watch.shiru.R;
@@ -306,33 +308,63 @@ public class MediaSession extends Plugin {
     notificationManager.createNotificationChannel(channel);
   }
 
+  private static final int MAX_ARTWORK_BYTES = 4 * 1024 * 1024;
+  private static final int MAX_ARTWORK_DIM = 512;
+
   private void loadArtwork(String source, int request) {
     if (source.isEmpty()) return;
-    artworkExecutor.execute(() -> {
-      Bitmap result = null;
-      HttpURLConnection connection = null;
-      try {
-        connection = (HttpURLConnection) new URL(source).openConnection();
-        connection.setConnectTimeout(5_000);
-        connection.setReadTimeout(5_000);
-        try (InputStream input = connection.getInputStream()) {
-          result = BitmapFactory.decodeStream(input);
+    if (!source.startsWith("https://") && !source.startsWith("http://")) return;
+    try {
+      artworkExecutor.execute(() -> {
+        Bitmap result = null;
+        HttpURLConnection connection = null;
+        try {
+          connection = (HttpURLConnection) new URL(source).openConnection();
+          connection.setConnectTimeout(5_000);
+          connection.setReadTimeout(5_000);
+          try (InputStream input = connection.getInputStream()) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = input.read(chunk)) != -1) {
+              total += n;
+              if (total > MAX_ARTWORK_BYTES) {
+                baos = null;
+                break;
+              }
+              baos.write(chunk, 0, n);
+            }
+            if (baos != null && baos.size() > 0) {
+              byte[] bytes = baos.toByteArray();
+              BitmapFactory.Options bounds = new BitmapFactory.Options();
+              bounds.inJustDecodeBounds = true;
+              BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+              int sample = 1;
+              while (bounds.outWidth / (sample * 2) >= MAX_ARTWORK_DIM && bounds.outHeight / (sample * 2) >= MAX_ARTWORK_DIM) {
+                sample *= 2;
+              }
+              BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+              decodeOpts.inSampleSize = sample;
+              result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+            }
+          }
+        } catch (Exception | OutOfMemoryError ignored) {
+          // The notification remains useful without remote artwork.
+        } finally {
+          if (connection != null) connection.disconnect();
         }
-      } catch (Exception ignored) {
-        // The notification remains useful without remote artwork.
-      } finally {
-        if (connection != null) connection.disconnect();
-      }
 
-      Bitmap loadedArtwork = result;
-      mainHandler.post(() -> {
-        if (active && request == artworkRequest && source.equals(artworkUrl)) {
-          artwork = loadedArtwork;
-          updateMetadata();
-          updateNotification();
-        }
+        Bitmap loadedArtwork = result;
+        mainHandler.post(() -> {
+          if (active && request == artworkRequest && source.equals(artworkUrl)) {
+            artwork = loadedArtwork;
+            updateMetadata();
+            updateNotification();
+          }
+        });
       });
-    });
+    } catch (RejectedExecutionException ignored) {}
   }
 
   private void notifyMediaAction(String action) {

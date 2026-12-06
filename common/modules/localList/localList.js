@@ -33,15 +33,167 @@ export function createLocalList ({ load, save, now = Date.now }) {
   const entries = { ...(kept?.entries || {}) }
   /** @type {any[]} */
   const events = Array.isArray(kept?.events) ? [...kept.events] : []
-  const persist = () => { try { save({ entries, events }) } catch {} }
+  /** Tombstones by AniList media id (epoch seconds). @type {Record<string, number>} */
+  const deleted = {}
+  if (kept?.deleted && typeof kept.deleted === 'object') {
+    for (const [k, v] of Object.entries(kept.deleted)) {
+      const id = int(k)
+      const sec = int(v)
+      if (id && sec) deleted[id] = sec
+    }
+  }
+  for (const ev of events) {
+    if (ev?.call === 'DeleteMediaListEntry') {
+      const id = int(ev?.variables?.mediaId)
+      const sec = int(Math.floor((Number(ev.at) || 0) / 1000))
+      if (id && sec && !entries[id] && sec > (deleted[id] || 0)) deleted[id] = sec
+    }
+  }
+  let clearedAt = int(kept?.clearedAt) || 0
+  /** @type {Set<(info: { source: 'local' | 'remote' }) => void>} */
+  const listeners = new Set()
+  const notify = (source) => {
+    for (const fn of listeners) {
+      try { fn({ source }) } catch {}
+    }
+  }
+  const persist = () => {
+    try {
+      save({ entries, events, deleted, clearedAt })
+    } catch (err) {
+      console.warn('[localList] failed to persist local watchlist:', err?.message || err)
+    }
+  }
 
   return {
+    /** Subscribe to list mutations (`{ source: 'local' | 'remote' }`). Returns unsubscribe function. */
+    onChange (fn) {
+      if (typeof fn !== 'function') return () => {}
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
     /** The entry kept for a show, or null. @param {number} mediaId */
     get: (mediaId) => entries[String(Number(mediaId))] || null,
     /** Every entry kept. */
     entries: () => Object.values(entries),
     /** Every change, oldest first, each in AniList's call shape. */
     events: () => events.slice(),
+    /** Compact serializable snapshot for cross-device remote profile sync (entries + delete markers + clearedAt). */
+    snapshot: () => ({ entries: { ...entries }, deleted: { ...deleted }, clearedAt }),
+    /**
+     * Merge a remote local-list snapshot into this device's list using newest timestamps per show,
+     * honoring remote deletions, local deletions, and whole-list clears.
+     * @param {{ entries?: Record<string, any>, deleted?: Record<string, number>, events?: any[], clearedAt?: number } | null} remote
+     * @returns {boolean} true if any local state changed
+     */
+    merge (remote) {
+      if (!remote || typeof remote !== 'object') return false
+      let changed = false
+
+      const remoteClearedAt = int(remote.clearedAt) || 0
+      if (remoteClearedAt > clearedAt) {
+        clearedAt = remoteClearedAt
+        changed = true
+        for (const k of Object.keys(entries)) {
+          if ((int(entries[k]?.updatedAt) || 0) <= clearedAt) {
+            delete entries[k]
+          }
+        }
+        for (const k of Object.keys(deleted)) {
+          if ((int(deleted[k]) || 0) <= clearedAt) delete deleted[k]
+        }
+      }
+
+      /** @type {Record<string, any>} */
+      const remoteEntries = {}
+      if (remote.entries && typeof remote.entries === 'object') {
+        for (const raw of Object.values(remote.entries)) {
+          const mediaId = int(raw?.mediaId ?? raw?.id)
+          if (!mediaId || !STATUSES.includes(raw?.status)) continue
+          remoteEntries[mediaId] = raw
+        }
+      }
+
+      /** @type {Record<string, number>} */
+      const remoteDeletes = {}
+      if (remote.deleted && typeof remote.deleted === 'object') {
+        for (const [k, v] of Object.entries(remote.deleted)) {
+          const id = int(k)
+          const sec = int(v)
+          if (id && sec && sec > (remoteDeletes[id] || 0)) remoteDeletes[id] = sec
+        }
+      }
+      if (Array.isArray(remote.events)) {
+        for (const ev of remote.events) {
+          if (ev?.call === 'DeleteMediaListEntry') {
+            const id = int(ev?.variables?.mediaId)
+            const sec = int(Math.floor((Number(ev.at) || 0) / 1000))
+            if (id && sec && sec > (remoteDeletes[id] || 0)) remoteDeletes[id] = sec
+          }
+        }
+      }
+
+      for (const [idStr, delSec] of Object.entries(remoteDeletes)) {
+        const remEntry = remoteEntries[idStr]
+        if (remEntry && (int(remEntry.updatedAt) || 0) > delSec) continue
+        if (delSec > clearedAt && delSec > (deleted[idStr] || 0)) {
+          deleted[idStr] = delSec
+          changed = true
+        }
+        const current = entries[idStr]
+        if (current && delSec >= (int(current.updatedAt) || 0)) {
+          delete entries[idStr]
+          events.push({ at: delSec * 1000, call: 'DeleteMediaListEntry', variables: { mediaId: Number(idStr) } })
+          changed = true
+        }
+      }
+
+      for (const [idStr, raw] of Object.entries(remoteEntries)) {
+        const mediaId = Number(idStr)
+        const remoteUpdatedAt = int(raw.updatedAt) || 0
+        if (clearedAt > 0 && remoteUpdatedAt <= clearedAt) continue
+        const localDel = int(deleted[idStr]) || 0
+        if (localDel > 0 && remoteUpdatedAt <= localDel) continue
+        const current = entries[idStr]
+        if (!current || remoteUpdatedAt > (int(current.updatedAt) || 0)) {
+          const entry = {
+            id: mediaId,
+            mediaId,
+            status: raw.status,
+            progress: int(raw.progress) ?? 0,
+            repeat: int(raw.repeat) ?? 0,
+            score: Number.isFinite(Number(raw.score)) ? Math.max(0, Math.min(10, Number(raw.score))) : 0,
+            startedAt: fuzzy(raw.startedAt),
+            completedAt: fuzzy(raw.completedAt),
+            customLists: Array.isArray(raw.customLists) ? raw.customLists.map(String) : [],
+            updatedAt: remoteUpdatedAt
+          }
+          entries[idStr] = entry
+          delete deleted[idStr]
+          events.push({
+            at: remoteUpdatedAt * 1000,
+            call: 'SaveMediaListEntry',
+            variables: {
+              mediaId,
+              status: entry.status,
+              progress: entry.progress,
+              repeat: entry.repeat,
+              scoreRaw: Math.round(entry.score * 10),
+              startedAt: entry.startedAt,
+              completedAt: entry.completedAt,
+              customLists: entry.customLists
+            }
+          })
+          changed = true
+        }
+      }
+
+      if (changed) {
+        persist()
+        notify('remote')
+      }
+      return changed
+    },
     /**
      * Save a show's entry, as the AniList client's `entry` does.
      * @param {{ id: number, status?: string, episode?: number, repeat?: number, score?: number, startedAt?: any, completedAt?: any, lists?: string[] }} v
@@ -52,6 +204,10 @@ export function createLocalList ({ load, save, now = Date.now }) {
       const before = entries[mediaId] || {}
       const status = STATUSES.includes(v.status) ? v.status : (before.status || 'CURRENT')
       const at = now()
+      const sec = Math.floor(at / 1000)
+      const prevDel = int(deleted[mediaId]) || 0
+      const updatedAt = Math.max(sec, prevDel ? prevDel + 1 : 0, clearedAt && sec <= clearedAt ? clearedAt + 1 : 0)
+      delete deleted[mediaId]
       const entry = {
         id: mediaId,
         mediaId,
@@ -63,20 +219,26 @@ export function createLocalList ({ load, save, now = Date.now }) {
         startedAt: v.startedAt !== undefined ? fuzzy(v.startedAt) : (before.startedAt ?? null),
         completedAt: v.completedAt !== undefined ? fuzzy(v.completedAt) : (before.completedAt ?? null),
         customLists: Array.isArray(v.lists) ? v.lists.map(String) : (before.customLists ?? []),
-        updatedAt: Math.floor(at / 1000)
+        updatedAt
       }
       entries[mediaId] = entry
       events.push({ at, call: 'SaveMediaListEntry', variables: { mediaId, status: entry.status, progress: entry.progress, repeat: entry.repeat, scoreRaw: Math.round(entry.score * 10), startedAt: entry.startedAt, completedAt: entry.completedAt, customLists: entry.customLists } })
       persist()
+      notify('local')
       return { data: { SaveMediaListEntry: { ...entry, customLists: entry.customLists.map((name) => ({ name, enabled: true })) } } }
     },
     /** Remove a show from the list, as the AniList client's `delete` does (its `idAni` is the entry's id: here the show's). */
     delete (v) {
       const mediaId = int(v?.idAni ?? v?.id)
       if (!mediaId || !entries[mediaId]) return { data: { DeleteMediaListEntry: { deleted: false } } }
+      const before = entries[mediaId]
+      const at = now()
+      const delSec = Math.max(Math.floor(at / 1000), int(before?.updatedAt) || 0)
       delete entries[mediaId]
-      events.push({ at: now(), call: 'DeleteMediaListEntry', variables: { mediaId } })
+      deleted[mediaId] = Math.max(int(deleted[mediaId]) || 0, delSec)
+      events.push({ at, call: 'DeleteMediaListEntry', variables: { mediaId } })
       persist()
+      notify('local')
       return { data: { DeleteMediaListEntry: { deleted: true } } }
     },
     /**
@@ -99,9 +261,18 @@ export function createLocalList ({ load, save, now = Date.now }) {
     },
     /** Delete everything kept (Settings, R344: "make possible to delete it in the settings"). */
     clear () {
+      const at = now()
+      let maxEntrySec = 0
+      for (const e of Object.values(entries)) {
+        const u = int(e?.updatedAt) || 0
+        if (u > maxEntrySec) maxEntrySec = u
+      }
+      clearedAt = Math.max(clearedAt, Math.floor(at / 1000), maxEntrySec)
       for (const k of Object.keys(entries)) delete entries[k]
+      for (const k of Object.keys(deleted)) delete deleted[k]
       events.length = 0
       persist()
+      notify('local')
     }
   }
 }

@@ -223,8 +223,9 @@ export function createRemoteHostServer (opts = {}) {
   let attachedTailscaleIp = null
   let tailscaleWatchTimer = null
 
-  /** @type {{ code: string, expiresAt: number } | null} */
+  /** @type {{ code: string, expiresAt: number, failedAttempts: number } | null} */
   let activePairing = null
+  const PAIR_CODE_MAX_GLOBAL_FAILS = 10
   /** @type {Map<string, { count: number, resetAt: number }>} */
   const pairFailures = new Map()
 
@@ -398,7 +399,7 @@ export function createRemoteHostServer (opts = {}) {
   function setProfileSnapshot (raw, notifyHost = false, preserveTimestamp = false) {
     const clean = sanitizeProfile(raw)
     if (!clean) return false
-    if (clean.updatedAt < profileSnapshot.updatedAt) return false
+    if (preserveTimestamp && clean.updatedAt < profileSnapshot.updatedAt) return false
     const mergedSettings = { ...(profileSnapshot.settings || {}), ...(clean.settings || {}) }
     if (profileSnapshot.settings?.showTrackPrefs || clean.settings?.showTrackPrefs) {
       mergedSettings.showTrackPrefs = mergeShowTrackPrefsMaps(profileSnapshot.settings?.showTrackPrefs, clean.settings?.showTrackPrefs)
@@ -406,7 +407,7 @@ export function createRemoteHostServer (opts = {}) {
     const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
     const nextUpdatedAt = preserveTimestamp
       ? clean.updatedAt
-      : Math.max(nowFn(), profileSnapshot.updatedAt + 1, clean.updatedAt)
+      : Math.max(nowFn(), profileSnapshot.updatedAt + 1)
     profileSnapshot = {
       updatedAt: nextUpdatedAt,
       settings: mergedSettings,
@@ -431,9 +432,7 @@ export function createRemoteHostServer (opts = {}) {
         serverName: st.serverName,
         serverKind: 'shiru-pc',
         port: st.port,
-        url: st.lanUrl || st.tailscaleUrl || st.localUrl,
-        tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
-        mac: st.mac || null
+        url: st.lanUrl || st.tailscaleUrl || st.localUrl
       }
     },
     log
@@ -452,7 +451,15 @@ export function createRemoteHostServer (opts = {}) {
     if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0) {
       return null
     }
-    return { name, mediaId, episode, currentTime: Math.min(currentTime, safeduration), safeduration, updatedAt }
+    return {
+      name,
+      mediaId,
+      episode,
+      currentTime: Math.min(currentTime, safeduration),
+      safeduration,
+      updatedAt,
+      ...(raw.estimatedDuration === true ? { estimatedDuration: true } : {})
+    }
   }
 
   function progressKey (entry) {
@@ -485,7 +492,10 @@ export function createRemoteHostServer (opts = {}) {
       try { opts.onProgressUpdate?.(changed) } catch {}
     }
     if (changed.length) {
-      broadcastSse('progress', { entries: changed })
+      const SSE_CHUNK = 500
+      for (let i = 0; i < changed.length; i += SSE_CHUNK) {
+        broadcastSse('progress', { entries: changed.slice(i, i + SSE_CHUNK) })
+      }
     }
     return changed
   }
@@ -500,14 +510,14 @@ export function createRemoteHostServer (opts = {}) {
       activePairing = null
       return null
     }
-    return { ...activePairing }
+    return { code: activePairing.code, expiresAt: activePairing.expiresAt }
   }
 
   function createPairingCode (ttlMs = 5 * 60_000) {
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
-    activePairing = { code, expiresAt: nowFn() + Math.max(30_000, Number(ttlMs) || 300_000) }
+    activePairing = { code, expiresAt: nowFn() + Math.max(30_000, Number(ttlMs) || 300_000), failedAttempts: 0 }
     emitStatus()
-    return { ...activePairing }
+    return { code: activePairing.code, expiresAt: activePairing.expiresAt }
   }
 
   function clearPairingCode () {
@@ -820,7 +830,9 @@ export function createRemoteHostServer (opts = {}) {
           'content-type': 'text/html; charset=utf-8',
           'content-length': bodyBuf.length,
           'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff'
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
         })
         if (req.method === 'HEAD') res.end()
         else res.end(bodyBuf)
@@ -865,7 +877,7 @@ export function createRemoteHostServer (opts = {}) {
         if (rec && now < rec.resetAt && rec.count >= PAIR_MAX_FAILS) {
           return sendJson(req, res, 429, { ok: false, error: 'Too many pairing attempts. Try again in a few minutes.' })
         }
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, 4096)
         const supplied = String(body?.code || '').replace(/\s+/g, '')
         const current = getActivePairingCode()
         if (!current || !constantTimeEqual(supplied, current.code)) {
@@ -873,6 +885,13 @@ export function createRemoteHostServer (opts = {}) {
             ? { count: rec.count + 1, resetAt: rec.resetAt }
             : { count: 1, resetAt: now + PAIR_FAIL_WINDOW_MS }
           pairFailures.set(clientKey, next)
+          if (activePairing) {
+            activePairing.failedAttempts = (activePairing.failedAttempts || 0) + 1
+            if (activePairing.failedAttempts >= PAIR_CODE_MAX_GLOBAL_FAILS) {
+              activePairing = null
+              emitStatus()
+            }
+          }
           return sendJson(req, res, 401, { ok: false, error: 'Invalid or expired pairing code.' })
         }
         activePairing = null
@@ -901,7 +920,8 @@ export function createRemoteHostServer (opts = {}) {
 
         if (parts.length === 4) {
           const quality = String(urlObj.searchParams.get('quality') || '').toLowerCase()
-          const startSec = Number(urlObj.searchParams.get('start')) || 0
+          const rawStart = Number(urlObj.searchParams.get('start'))
+          const startSec = Number.isFinite(rawStart) && rawStart > 0 ? Math.min(rawStart, 86400) : 0
           if ((quality === '720p' || quality === '480p' || quality === 'tv-compat') && detectFfmpegPath()) {
             const safePath = await resolveAllowedVideoPath(entry.path)
             if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
@@ -1080,9 +1100,9 @@ export function createRemoteHostServer (opts = {}) {
           return sendJson(req, res, 501, { ok: false, error: 'Remote download control is not enabled on this host' })
         }
         const hash = decodeURIComponent(parts[3] || '').trim()
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, 4096)
         const action = String(body?.action || '').trim().toLowerCase()
-        if (!hash || !['pause', 'resume', 'cancel'].includes(action)) {
+        if (!/^[a-f0-9]{40}$/i.test(hash) || !['pause', 'resume', 'cancel'].includes(action)) {
           return sendJson(req, res, 400, { ok: false, error: 'Invalid download hash or action (pause, resume, cancel)' })
         }
         const result = await opts.onDownloadAction({ hash, action })
@@ -1106,8 +1126,7 @@ export function createRemoteHostServer (opts = {}) {
         }
         return sendJson(req, res, 200, {
           ok: true,
-          filename: result.filename || '',
-          folder: result.folder || ''
+          filename: result.filename || ''
         })
       }
 
@@ -1179,7 +1198,7 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'cast') {
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, 64 * 1024)
         const command = String(body?.command || '').trim()
         if (!ALLOWED_CAST_COMMANDS.has(command)) {
           return sendJson(req, res, 400, { ok: false, error: 'Unsupported cast command' })

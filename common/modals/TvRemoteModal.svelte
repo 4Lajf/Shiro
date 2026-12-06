@@ -1,6 +1,8 @@
 <script>
+  import { onMount, tick } from 'svelte'
   import { X, Tv, Play, Pause, SkipBack, SkipForward, Rewind, FastForward, Volume2, Volume1, VolumeX, Square, Search, Send } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { remoteConnectedDevices, refreshRemoteDevices } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
@@ -9,6 +11,9 @@
   let selectedDeviceId = ''
   let searchQuery = ''
   let busy = false
+  let cardEl = null
+  let previousFocus = null
+  let wasOpen = false
 
   $: hostDevices = $remoteHostStatus?.connectedDevices || []
   $: clientDevices = $remoteConnectedDevices || []
@@ -21,18 +26,54 @@
   })()
   $: tvDevices = allDevices.filter((d) => d.deviceKind === 'tv')
   $: targetList = tvDevices.length ? tvDevices : allDevices
-  $: if (!selectedDeviceId && targetList.length) selectedDeviceId = targetList[0].deviceId
+  $: if (!targetList.length) {
+    selectedDeviceId = ''
+  } else if (!targetList.some((d) => d.deviceId === selectedDeviceId)) {
+    selectedDeviceId = targetList[0].deviceId
+  }
   $: seekSec = Number($settings?.playerSeek) || 5
   $: activeMedia = $nowPlaying?.media || null
   $: activeEp = $nowPlaying?.episode ?? null
 
-  $: if ($tvRemoteOpen) {
+  $: if ($tvRemoteOpen && !wasOpen) {
+    wasOpen = true
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     refreshRemoteDevices().catch(() => {})
+    tick().then(() => {
+      const target = cardEl?.querySelector('button:not([disabled]), input:not([disabled])')
+      target?.focus?.({ preventScroll: true })
+    })
+  } else if (!$tvRemoteOpen && wasOpen) {
+    wasOpen = false
+    if (previousFocus && previousFocus.isConnected) {
+      previousFocus.focus({ preventScroll: true })
+    }
+    previousFocus = null
   }
 
   function close () {
     tvRemoteOpen.set(false)
   }
+
+  onMount(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && $tvRemoteOpen) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    const unregBack = registerBackOverlay(() => {
+      if (!$tvRemoteOpen) return false
+      close()
+      return true
+    })
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      unregBack()
+    }
+  })
 
   async function send (command, payload = {}) {
     if (busy) return
@@ -52,6 +93,7 @@
   }
 
   async function sendCurrentEpisode () {
+    if (busy) return
     if ($localPlaybackSnapshot?.media?.id) {
       busy = true
       try {
@@ -73,7 +115,7 @@
 {#if $tvRemoteOpen}
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <div class='tv-remote-backdrop' role='dialog' aria-modal='true' aria-label='TV Remote Control' on:click|self={close}>
-    <div class='tv-remote-card'>
+    <div class='tv-remote-card' bind:this={cardEl}>
       <div class='tv-remote-head'>
         <div class='d-flex align-items-center' style='gap: 0.7rem;'>
           <Tv size='2rem' />

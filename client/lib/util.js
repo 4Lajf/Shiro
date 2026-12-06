@@ -121,13 +121,50 @@ export function fileHashFor(infoHash, name, size) {
  * @returns {Promise<string>} Hex-encoded info hash.
  * @throws {Error} If format is unsupported or data is invalid.
  */
+const MAX_TORRENT_DOWNLOAD_BYTES = 10 * 1024 * 1024
+
 export async function getInfoHash(input) {
   if (!input?.length) return null
   try {
-    if (typeof input === 'string' && input.startsWith('http')) {
-      const res = await fetch(input)
+    if (typeof input === 'string' && /^https?:\/\//i.test(input)) {
+      const res = await fetch(input, { signal: AbortSignal.timeout(15_000) })
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status}`)
-      input = new Uint8Array(await res.arrayBuffer())
+      const contentLen = Number(res.headers?.get?.('content-length'))
+      if (Number.isFinite(contentLen) && contentLen > MAX_TORRENT_DOWNLOAD_BYTES) {
+        res.body?.cancel?.().catch(() => {})
+        throw new Error('Torrent file exceeds 10 MB limit')
+      }
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader()
+        const chunks = []
+        let total = 0
+        try {
+          while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            if (!value) continue
+            total += value.byteLength
+            if (total > MAX_TORRENT_DOWNLOAD_BYTES) {
+              await reader.cancel().catch(() => {})
+              throw new Error('Torrent file exceeds 10 MB limit')
+            }
+            chunks.push(value)
+          }
+        } finally {
+          try { reader.releaseLock() } catch {}
+        }
+        const merged = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          merged.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        input = merged
+      } else {
+        const buf = new Uint8Array(await res.arrayBuffer())
+        if (buf.byteLength > MAX_TORRENT_DOWNLOAD_BYTES) throw new Error('Torrent file exceeds 10 MB limit')
+        input = buf
+      }
     }
     const parsed = await parseTorrent(input)
     if (!parsed.infoHash) throw new Error('Invalid torrent data or magnet link')

@@ -15,10 +15,19 @@ import { malRefreshVerdict, MAL_REFRESH_LATER, createSecondLook, askAniListWhoIs
 import Debug from 'debug'
 const debug = Debug('ui:settings')
 
+function safeParseLocalStorage (key, fallback) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : fallback
+  } catch {
+    return fallback
+  }
+}
+
 /** @type {{viewer: import('./providers/anilist/al.d.ts').Query<{Viewer: import('./providers/anilist/al.d.ts').Viewer}>, token: string, expires_in: number, reauth: boolean } | null} */
-export let alToken = JSON.parse(localStorage.getItem('ALviewer')) || null
+export let alToken = safeParseLocalStorage('ALviewer', null)
 /** @type {{viewer: import('./providers/myanimelist/mal.d.ts').Query<{Viewer: import('./providers/myanimelist/mal.d.ts').Viewer}>, token: string, refresh: string, refresh_in: number, reauth: boolean} | null} */
-export let malToken = JSON.parse(localStorage.getItem('MALviewer')) || null
+export let malToken = safeParseLocalStorage('MALviewer', null)
 
 export const debugStore = persisted('debug', '', { serializer: { parse: e => e, stringify: e => e }})
 
@@ -40,16 +49,22 @@ let scopedDefaults
 try {
   setDefaults()
 } catch (e) {
-  resetSettings()
+  storedSettings = { ...defaults }
+  setDefaults()
 }
 
 function setDefaults() {
+  const feeds = Array.isArray(storedSettings?.rssFeedsNew) && storedSettings.rssFeedsNew.every(Array.isArray) ? storedSettings.rssFeedsNew : defaults.rssFeedsNew
+  const custom = Array.isArray(storedSettings?.customSections) && storedSettings.customSections.every(Array.isArray) ? storedSettings.customSections : defaults.customSections
   scopedDefaults = {
-    homeSections: [...(storedSettings.rssFeedsNew || defaults.rssFeedsNew).map(([title]) => [title, ['N/A'], ['N/A']]), ['New on Shiru', ['N/A'], ['N/A']], ...(storedSettings.customSections || defaults.customSections).map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC', []], ['Sequels You Missed', 'POPULARITY_DESC', []], ['Planning List', 'POPULARITY_DESC', []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']]]
+    homeSections: [...feeds.map(([title]) => [title, ['N/A'], ['N/A']]), ['New on Shiru', ['N/A'], ['N/A']], ...custom.map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC', []], ['Sequels You Missed', 'POPULARITY_DESC', []], ['Planning List', 'POPULARITY_DESC', []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']]]
   }
 }
 
-const storedProfiles = JSON.parse(localStorage.getItem('profiles')) || []
+const storedProfiles = (() => {
+  const parsed = safeParseLocalStorage('profiles', [])
+  return Array.isArray(parsed) ? parsed : []
+})()
 
 /** @type {import('simple-store-svelte').Writable<string[]>} */
 export const sync = writable((cache.getEntry(caches.GENERAL, 'sync') || []).flatMap(id => typeof id === 'number' ? storedProfiles.filter(profile => profile?.viewer?.data?.Viewer?.id === id).map(getProfileKey) : [id]))
@@ -99,6 +114,10 @@ export function isAuthorized() {
 }
 
 window.addEventListener('paste', (event) => {
+  const target = event.target
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+    return
+  }
   const { clipboardData } = event
   if (clipboardData.items?.[0]) {
     if (clipboardData.items[0].type === 'text/plain' && clipboardData.items[0].kind === 'string') {
@@ -111,12 +130,14 @@ window.addEventListener('paste', (event) => {
           handleToken(token)
         }
       } else if (text.includes('code=') && text.includes('&state')) { // is a MyAnimeList authorization
-        let code = text.split('code=')[1].split('&state')[0]
+        let code = text.split('code=')[1]?.split('&state')[0]
         let state = text.split('&state=')[1]
         if (code && state) {
           if (code.endsWith('/')) code = code.slice(0, -1)
           if (state.endsWith('/')) state = state.slice(0, -1)
-          if (state.includes('%')) state = decodeURIComponent(state)
+          if (state.includes('%')) {
+            try { state = decodeURIComponent(state) } catch { return }
+          }
           // remove linefeed characters from the state
           code = code.replace(/(\r\n|\n|\r)/gm, '')
           state = state.replace(/(\r\n|\n|\r)/gm, '')
@@ -240,6 +261,13 @@ async function handleMalToken (code, state) {
     debug(`Failed to get the state and code from MyAnimeList.`)
     return
   }
+  const verifier = sessionStorage.getItem(state)
+  sessionStorage.removeItem(state)
+  if (!verifier) {
+    toast.error('Failed to sign in with MyAnimeList. Please try again.', { raw: 'Invalid or expired MyAnimeList OAuth state' })
+    debug('Rejected MyAnimeList OAuth callback with missing or unknown state verifier.')
+    return
+  }
   const response = await fetch('https://myanimelist.net/v1/oauth2/token', {
     method: 'POST',
     headers: {
@@ -249,7 +277,7 @@ async function handleMalToken (code, state) {
         client_id: clientID,
         grant_type: 'authorization_code',
         code: code,
-        code_verifier: sessionStorage.getItem(state)
+        code_verifier: verifier
     })
   })
   if (!response.ok) {
@@ -312,16 +340,17 @@ export async function refreshMalToken (token) {
   }
   const oauth = await response.json()
   const { malClient } = await import('./providers/myanimelist/myanimelist.js')
-  const viewer = await malClient.viewer(oauth.access_token)
+  const fetchedViewer = await malClient.viewer(oauth.access_token)
+  const hasValidViewer = Boolean(fetchedViewer?.data?.Viewer?.id)
   const refresh_in = Math.floor((Date.now() + 14 * 24 * 60 * 60 * 1000) / 1000)
   if (malToken?.token === token) {
-    malToken = { viewer: viewer, token: oauth.access_token, refresh: oauth.refresh_token, refresh_in: refresh_in, reauth: false }
+    malToken = { viewer: hasValidViewer ? fetchedViewer : malToken.viewer, token: oauth.access_token, refresh: oauth.refresh_token, refresh_in: refresh_in, reauth: false }
     localStorage.setItem('MALviewer', JSON.stringify(malToken))
   } else {
     profiles.update(profiles =>
         profiles.map(profile => {
           if (profile.token === token) {
-            return { viewer: viewer, token: oauth.access_token, refresh: oauth.refresh_token, refresh_in: refresh_in, reauth: false }
+            return { viewer: hasValidViewer ? fetchedViewer : profile.viewer, token: oauth.access_token, refresh: oauth.refresh_token, refresh_in: refresh_in, reauth: false }
           }
           return profile
         })
@@ -332,9 +361,11 @@ export async function refreshMalToken (token) {
 }
 
 export async function swapProfiles(profile, newProfile) {
+  await import('@/modules/player/volume.js').then((m) => m.flushVolumeSettings?.()).catch(() => {})
+  await cache.flush().catch(() => {})
   const currentProfile = isAuthorized()
   const isSameProfile = candidate => getProfileKey(candidate) === getProfileKey(profile)
-  if (!isAuthorized() && profile != null) await cache.abandon(profile.viewer.data.Viewer.id)
+  if (!isAuthorized() && profile != null) await cache.abandon(getProfileKey(profile), { preserveOld: false })
 
   if (profile == null && profiles.value.length > 0) {
     let firstProfile
@@ -354,7 +385,7 @@ export async function swapProfiles(profile, newProfile) {
       profiles.update(profiles => profiles.filter(p => !isSameProfile(p)))
     }
   } else {
-    await cache.abandon('default')
+    // Preserve signed-out account's IndexedDB and leave the guest ('default') profile untouched.
     localStorage.removeItem(alToken ? 'ALviewer' : 'MALviewer')
     alToken = null
     malToken = null

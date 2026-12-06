@@ -27,7 +27,14 @@ import http from 'http'
 
 const pendingResponses = new Map()
 export const youtubeServer = !development ? http.createServer((req, res) => {
-  const url = new URL(req.url, `http://localhost`)
+  let url
+  try {
+    url = new URL(req.url || '/', 'http://localhost')
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('Invalid URL')
+    return
+  }
   if (url.pathname === '/loaded') {
     const responseId = url.searchParams.get('id')
     const pendingRes = pendingResponses.get(responseId)
@@ -40,6 +47,11 @@ export const youtubeServer = !development ? http.createServer((req, res) => {
   }
   const pathParts = url.pathname.split('/').filter(Boolean)
   const videoId = pathParts[pathParts.length - 1]
+  if (!videoId || !/^[\w-]{6,20}$/.test(videoId)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('Invalid video ID')
+    return
+  }
   const params = url.searchParams.toString()
   const responseId = String(Date.now() + Math.random())
   res.writeHead(200, { 'Content-Type': 'text/html', 'Referrer-Policy': 'strict-origin-when-cross-origin' })

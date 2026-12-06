@@ -2,6 +2,7 @@
  * Shared electron.net text fetch for seasonal host clients.
  */
 import { net } from 'electron'
+import { assertPublicHttpUrl } from '../extensionFetch.js'
 
 /**
  * @param {number} ms
@@ -51,66 +52,105 @@ async function withRetries (fn, opts = {}) {
  *   longer than this is given up while it arrives (`provider_response_too_large`), never kept whole in memory
  * @returns {Promise<string>}
  */
-function fetchTextOnce (url, opts = {}) {
-  const timeoutMs = opts.timeoutMs ?? 15000
-  return new Promise((resolve, reject) => {
-    const request = net.request({ url, method: 'GET' })
-    request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
-    for (const [k, v] of Object.entries(opts.headers || {})) {
-      request.setHeader(k, v)
-    }
-    let body = ''
-    let bodyBytes = 0
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      try { request.abort() } catch (_) {}
-      reject(new Error(`timeout ${timeoutMs}ms`))
-    }, timeoutMs)
+const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
-    request.on('response', (response) => {
-      if (response.statusCode && response.statusCode >= 400) {
-        if (!settled) {
-          settled = true
-          clearTimeout(timer)
-          reject(new Error(`HTTP ${response.statusCode}`))
-        }
-        return
+async function fetchTextOnce (url, opts = {}) {
+  const timeoutMs = opts.timeoutMs ?? 15000
+  const maxResponseBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
+  const publicOnly = opts.publicOnly === true
+  const maxRedirects = 5
+  let currentUrl = url
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (publicOnly) {
+      const checked = await assertPublicHttpUrl(currentUrl)
+      currentUrl = checked.url
+    }
+    const result = await new Promise((resolve, reject) => {
+      const request = net.request({ url: currentUrl, method: 'GET', ...(publicOnly ? { redirect: 'manual' } : {}) })
+      request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
+      for (const [k, v] of Object.entries(opts.headers || {})) {
+        request.setHeader(k, v)
       }
-      response.on('data', (chunk) => {
+      const chunks = []
+      let bodyBytes = 0
+      let settled = false
+      const timer = setTimeout(() => {
         if (settled) return
-        bodyBytes += Buffer.byteLength(chunk)
-        if (opts.maxResponseBytes != null && bodyBytes > opts.maxResponseBytes) {
+        settled = true
+        try { request.abort() } catch (_) {}
+        reject(new Error(`timeout ${timeoutMs}ms`))
+      }, timeoutMs)
+
+      if (publicOnly) {
+        request.on('redirect', (_statusCode, _method, redirectUrl) => {
+          if (settled) return
           settled = true
           clearTimeout(timer)
           try { request.abort() } catch (_) {}
-          reject(new Error('provider_response_too_large'))
+          resolve({ redirectUrl })
+        })
+      }
+
+      request.on('response', (response) => {
+        if (publicOnly && response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers?.location) {
+          if (!settled) {
+            settled = true
+            clearTimeout(timer)
+            const loc = Array.isArray(response.headers.location) ? response.headers.location[0] : response.headers.location
+            resolve({ redirectUrl: new URL(String(loc), currentUrl).toString() })
+          }
           return
         }
-        body += chunk.toString()
+        if (response.statusCode && response.statusCode >= 400) {
+          if (!settled) {
+            settled = true
+            clearTimeout(timer)
+            reject(new Error(`HTTP ${response.statusCode}`))
+          }
+          return
+        }
+        response.on('data', (chunk) => {
+          if (settled) return
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          bodyBytes += buf.length
+          if (maxResponseBytes != null && bodyBytes > maxResponseBytes) {
+            settled = true
+            clearTimeout(timer)
+            try { request.abort() } catch (_) {}
+            reject(new Error('provider_response_too_large'))
+            return
+          }
+          chunks.push(buf)
+        })
+        response.on('end', () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve({ text: Buffer.concat(chunks).toString('utf8') })
+        })
+        response.on('error', (err) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          reject(err)
+        })
       })
-      response.on('end', () => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(body)
-      })
-      response.on('error', (err) => {
+      request.on('error', (err) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
         reject(err)
       })
+      request.end()
     })
-    request.on('error', (err) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(err)
-    })
-    request.end()
-  })
+    if (result.redirectUrl) {
+      if (hop === maxRedirects) throw new Error('Too many redirects')
+      currentUrl = new URL(result.redirectUrl, currentUrl).toString()
+      continue
+    }
+    return result.text
+  }
+  throw new Error('Too many redirects')
 }
 
 /**
@@ -130,6 +170,7 @@ export function fetchText (url, opts = {}) {
  */
 function fetchRawOnce (url, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? 15000
+  const maxResponseBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
   const method = opts.method || 'GET'
   return new Promise((resolve, reject) => {
     const request = net.request({ url, method })
@@ -137,7 +178,7 @@ function fetchRawOnce (url, opts = {}) {
     for (const [k, v] of Object.entries(opts.headers || {})) {
       request.setHeader(k, v)
     }
-    let body = ''
+    const chunks = []
     let bodyBytes = 0
     let settled = false
     const timer = setTimeout(() => {
@@ -151,21 +192,22 @@ function fetchRawOnce (url, opts = {}) {
       const status = response.statusCode || 0
       response.on('data', (chunk) => {
         if (settled) return
-        bodyBytes += Buffer.byteLength(chunk)
-        if (opts.maxResponseBytes != null && bodyBytes > opts.maxResponseBytes) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        bodyBytes += buf.length
+        if (maxResponseBytes != null && bodyBytes > maxResponseBytes) {
           settled = true
           clearTimeout(timer)
           try { request.abort() } catch (_) {}
           reject(new Error('provider_response_too_large'))
           return
         }
-        body += chunk.toString()
+        chunks.push(buf)
       })
       response.on('end', () => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        resolve({ status, body })
+        resolve({ status, body: Buffer.concat(chunks).toString('utf8') })
       })
       response.on('error', (err) => {
         if (settled) return

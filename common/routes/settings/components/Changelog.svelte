@@ -24,10 +24,8 @@
   export let updateChannel = writable(settings.value.updateChannel ?? 'stable')
   export let changeLog = writable(getChanges())
 
-  let initializedChannel = false
   uniqueStore(updateChannel).subscribe((channel) => {
-    if (initializedChannel) changeLog.set(getChanges())
-    initializedChannel = true
+    changeLog.set(getChanges())
     setTimeout(() => COMMON.setUpdateChannel(channel))
   })
 

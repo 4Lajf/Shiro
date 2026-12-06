@@ -29,6 +29,7 @@ import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
@@ -40,6 +41,7 @@ import java.security.MessageDigest;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -72,10 +74,99 @@ public class RemoteDiscovery extends Plugin {
   private volatile String relayToken = "";
   private volatile String relayDefaultMac = "";
 
+  private static boolean isPublicIpv4Bytes(byte[] b, int offset) {
+    int a = b[offset] & 0xFF;
+    int c = b[offset + 1] & 0xFF;
+    int d = b[offset + 2] & 0xFF;
+    if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
+    if (a == 100 && c >= 64 && c <= 127) return false; // CGNAT / Tailscale
+    if (a == 169 && c == 254) return false; // link-local / cloud metadata
+    if (a == 172 && c >= 16 && c <= 31) return false;
+    if (a == 192 && c == 168) return false;
+    if (a == 192 && c == 0 && (d == 0 || d == 2)) return false;
+    if (a == 198 && (c == 18 || c == 19)) return false;
+    if (a == 198 && c == 51 && d == 100) return false;
+    if (a == 203 && c == 0 && d == 113) return false;
+    return true;
+  }
+
+  private static boolean isPublicAddress(InetAddress addr) {
+    if (addr == null) return false;
+    if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+        || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+      return false;
+    }
+    byte[] raw = addr.getAddress();
+    if (raw == null) return false;
+    if (raw.length == 4) {
+      return isPublicIpv4Bytes(raw, 0);
+    }
+    if (raw.length == 16) {
+      int b0 = raw[0] & 0xFF;
+      int b1 = raw[1] & 0xFF;
+      if ((b0 & 0xFE) == 0xFC) return false; // ULA fc00::/7
+      if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false; // fe80::/10
+      if (b0 == 0xFF) return false; // multicast
+      // Check IPv4-mapped ::ffff:a.b.c.d or 6to4 / NAT64 prefixes
+      boolean v4Mapped = true;
+      for (int i = 0; i < 10; i++) {
+        if (raw[i] != 0) { v4Mapped = false; break; }
+      }
+      if (v4Mapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
+        return isPublicIpv4Bytes(raw, 12);
+      }
+      // NAT64 well-known prefix 64:ff9b::/96
+      if (b0 == 0x00 && b1 == 0x64 && (raw[2] & 0xFF) == 0xFF && (raw[3] & 0xFF) == 0x9B) {
+        boolean zeroMid = true;
+        for (int i = 4; i < 12; i++) {
+          if (raw[i] != 0) { zeroMid = false; break; }
+        }
+        if (zeroMid) return isPublicIpv4Bytes(raw, 12);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private void runOnExecutor(PluginCall call, Runnable task) {
+    try {
+      executor.execute(task);
+    } catch (RejectedExecutionException rejected) {
+      call.resolve(new JSObject().put("ok", false).put("error", "Plugin shutting down"));
+    }
+  }
+
+  @PluginMethod
+  public void checkPublicHost(PluginCall call) {
+    final String host = call.getString("host", "").trim();
+    if (host.isEmpty() || host.length() > 253) {
+      call.resolve(new JSObject().put("ok", false));
+      return;
+    }
+    runOnExecutor(call, () -> {
+      try {
+        InetAddress[] addrs = InetAddress.getAllByName(host);
+        if (addrs == null || addrs.length == 0) {
+          call.resolve(new JSObject().put("ok", false));
+          return;
+        }
+        for (InetAddress a : addrs) {
+          if (!isPublicAddress(a)) {
+            call.resolve(new JSObject().put("ok", false));
+            return;
+          }
+        }
+        call.resolve(new JSObject().put("ok", true));
+      } catch (Exception ignored) {
+        call.resolve(new JSObject().put("ok", false));
+      }
+    });
+  }
+
   @PluginMethod
   public void discover(PluginCall call) {
     final int timeoutMs = Math.max(400, Math.min(4000, call.getInt("timeoutMs", 1400)));
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       Map<String, JSObject> found = new LinkedHashMap<>();
       DatagramSocket socket = null;
       try {
@@ -117,21 +208,19 @@ public class RemoteDiscovery extends Plugin {
             JSONObject obj = new JSONObject(body);
             if (!obj.optBoolean("ok", false)) continue;
             int port = obj.optInt("port", 8789);
-            String url = obj.optString("url", "").trim();
-            if (url.isEmpty() && rx.getAddress() != null && !rx.getAddress().isLoopbackAddress()) {
-              String host = rx.getAddress().getHostAddress();
-              if (host != null && !host.isEmpty() && !host.contains(":")) {
-                url = "http://" + host + ":" + port;
-              }
-            }
-            if (url.isEmpty()) continue;
+            if (port < 1 || port > 65535) continue;
+            if (rx.getAddress() == null || rx.getAddress().isLoopbackAddress()) continue;
+            String host = rx.getAddress().getHostAddress();
+            if (host == null || host.isEmpty() || host.contains(":")) continue;
+            // Always construct the LAN URL from the verified UDP packet source IP rather than trusting a self-reported host.
+            String url = "http://" + host + ":" + port;
             JSObject entry = new JSObject();
             entry.put("serverName", obj.optString("serverName", "Shiru PC"));
             entry.put("serverKind", obj.optString("serverKind", "shiru-pc"));
             entry.put("port", port);
             entry.put("url", url);
             String tsUrl = obj.optString("tailscaleUrl", "").trim();
-            if (!tsUrl.isEmpty()) entry.put("tailscaleUrl", tsUrl);
+            if (isValidTailscaleUrl(tsUrl)) entry.put("tailscaleUrl", tsUrl);
             String mac = obj.optString("mac", "").trim();
             if (!mac.isEmpty()) entry.put("mac", mac);
             found.put(url, entry);
@@ -199,17 +288,45 @@ public class RemoteDiscovery extends Plugin {
 
   private String normalizeMacHex(String raw) {
     if (raw == null) return "";
-    String hex = raw.replaceAll("[^a-fA-F0-9]", "").toUpperCase();
+    String hex = raw.replaceAll("[^a-fA-F0-9]", "").toUpperCase(Locale.ROOT);
     if (hex.length() != 12 || "000000000000".equals(hex) || "FFFFFFFFFFFF".equals(hex)) return "";
     return hex;
   }
 
-  private String detectTailscaleIp() {
+  private boolean isValidTailscaleUrl(String raw) {
+    if (raw == null || raw.isEmpty() || raw.length() > 256) return false;
+    try {
+      java.net.URI u = java.net.URI.create(raw);
+      String scheme = u.getScheme();
+      if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+      String h = u.getHost();
+      if (h == null || h.isEmpty()) return false;
+      String lower = h.toLowerCase(Locale.ROOT);
+      if (lower.endsWith(".ts.net")) return true;
+      String[] parts = lower.split("\\.");
+      if (parts.length == 4) {
+        int a = Integer.parseInt(parts[0]);
+        int b = Integer.parseInt(parts[1]);
+        int c = Integer.parseInt(parts[2]);
+        int d = Integer.parseInt(parts[3]);
+        return a == 100 && b >= 64 && b <= 127 && c >= 0 && c <= 255 && d >= 0 && d <= 255;
+      }
+    } catch (Exception ignored) {}
+    return false;
+  }
+
+  private InetAddress detectTailscaleInetAddress() {
     try {
       Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
       while (ifaces != null && ifaces.hasMoreElements()) {
         NetworkInterface iface = ifaces.nextElement();
         if (!iface.isUp() || iface.isLoopback()) continue;
+        // Require a VPN/tunnel interface name so carrier cellular CGNAT (100.64.0.0/10 on rmnet/ccmni/wwan)
+        // is never mistaken for Tailscale or bound by the WoL relay.
+        String name = iface.getName() != null ? iface.getName().toLowerCase(Locale.ROOT) : "";
+        if (!(name.startsWith("tun") || name.startsWith("tailscale") || name.startsWith("utun") || name.startsWith("wg"))) {
+          continue;
+        }
         Enumeration<InetAddress> addrs = iface.getInetAddresses();
         while (addrs.hasMoreElements()) {
           InetAddress a = addrs.nextElement();
@@ -218,12 +335,17 @@ public class RemoteDiscovery extends Plugin {
           int b0 = b[0] & 0xFF;
           int b1 = b[1] & 0xFF;
           if (b0 == 100 && b1 >= 64 && b1 <= 127) {
-            return a.getHostAddress();
+            return a;
           }
         }
       }
     } catch (Exception ignored) {}
-    return "";
+    return null;
+  }
+
+  private String detectTailscaleIp() {
+    InetAddress addr = detectTailscaleInetAddress();
+    return addr != null ? addr.getHostAddress() : "";
   }
 
   private JSObject buildRelayStatus() {
@@ -248,32 +370,33 @@ public class RemoteDiscovery extends Plugin {
     if (t != null) t.interrupt();
   }
 
-  private void writeHttpJson(OutputStream out, int code, String statusText, String json) {
-    try {
-      byte[] body = json.getBytes(StandardCharsets.UTF_8);
-      String headers = "HTTP/1.1 " + code + " " + statusText + "\r\n"
-          + "Access-Control-Allow-Origin: *\r\n"
-          + "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
-          + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
-          + "Content-Type: application/json\r\n"
-          + "Content-Length: " + body.length + "\r\n"
-          + "Connection: close\r\n\r\n";
-      out.write(headers.getBytes(StandardCharsets.UTF_8));
-      out.write(body);
-      out.flush();
-    } catch (Exception ignored) {}
+  private static boolean isAllowedCorsOrigin(String origin) {
+    if (origin == null || origin.isEmpty()) return false;
+    String o = origin.trim();
+    if ("null".equals(o) || "file://".equals(o)) return true;
+    String lower = o.toLowerCase(Locale.ROOT);
+    if ("capacitor://localhost".equals(lower) || "ionic://localhost".equals(lower)) return true;
+    return lower.matches("^https?://(localhost|127\\.0\\.0\\.1)(:\\d{1,5})?$");
   }
 
-  private void writeCorsPreflight(OutputStream out) {
+  private void writeHttpJson(OutputStream out, int code, String statusText, String json) {
+    writeHttpJson(out, code, statusText, json, null);
+  }
+
+  private void writeHttpJson(OutputStream out, int code, String statusText, String json, String allowedOrigin) {
     try {
-      String headers = "HTTP/1.1 204 No Content\r\n"
-          + "Access-Control-Allow-Origin: *\r\n"
-          + "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
-          + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
-          + "Access-Control-Allow-Private-Network: true\r\n"
-          + "Content-Length: 0\r\n"
-          + "Connection: close\r\n\r\n";
-      out.write(headers.getBytes(StandardCharsets.UTF_8));
+      byte[] body = json.getBytes(StandardCharsets.UTF_8);
+      StringBuilder headers = new StringBuilder();
+      headers.append("HTTP/1.1 ").append(code).append(" ").append(statusText).append("\r\n");
+      if (allowedOrigin != null && !allowedOrigin.isEmpty()) {
+        headers.append("Access-Control-Allow-Origin: ").append(allowedOrigin).append("\r\n");
+        headers.append("Vary: Origin\r\n");
+      }
+      headers.append("Content-Type: application/json\r\n");
+      headers.append("Content-Length: ").append(body.length).append("\r\n");
+      headers.append("Connection: close\r\n\r\n");
+      out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+      out.write(body);
       out.flush();
     } catch (Exception ignored) {}
   }
@@ -309,6 +432,7 @@ public class RemoteDiscovery extends Plugin {
       String path = parts.length > 1 ? parts[1] : "/";
 
       String authHeader = "";
+      String originHeader = "";
       int contentLength = 0;
       int headerCount = 0;
       String line;
@@ -319,35 +443,51 @@ public class RemoteDiscovery extends Plugin {
         }
         int colon = line.indexOf(':');
         if (colon > 0) {
-          String key = line.substring(0, colon).trim().toLowerCase();
+          String key = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
           String val = line.substring(colon + 1).trim();
           if ("authorization".equals(key)) authHeader = val;
+          else if ("origin".equals(key)) originHeader = val;
           else if ("content-length".equals(key)) {
             try { contentLength = Math.max(0, Math.min(8192, Integer.parseInt(val))); } catch (Exception ignored) {}
           }
         }
       }
 
+      String corsOrigin = isAllowedCorsOrigin(originHeader) ? originHeader.trim() : null;
+
       if ("OPTIONS".equalsIgnoreCase(method)) {
-        writeCorsPreflight(out);
+        if (corsOrigin == null) {
+          writeHttpJson(out, 403, "Forbidden", "{\"ok\":false,\"error\":\"Origin not allowed\"}");
+          return;
+        }
+        String resp = "HTTP/1.1 204 No Content\r\n"
+            + "Access-Control-Allow-Origin: " + corsOrigin + "\r\n"
+            + "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
+            + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+            + "Access-Control-Max-Age: 600\r\n"
+            + "Vary: Origin\r\n"
+            + "Content-Length: 0\r\n"
+            + "Connection: close\r\n\r\n";
+        out.write(resp.getBytes(StandardCharsets.UTF_8));
+        out.flush();
         return;
       }
 
-      String suppliedToken = authHeader.toLowerCase().startsWith("bearer ")
+      String suppliedToken = authHeader.toLowerCase(Locale.ROOT).startsWith("bearer ")
           ? authHeader.substring(7).trim()
           : "";
       String expected = relayToken;
       if (expected.isEmpty() || !MessageDigest.isEqual(suppliedToken.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {
-        writeHttpJson(out, 401, "Unauthorized", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+        writeHttpJson(out, 401, "Unauthorized", "{\"ok\":false,\"error\":\"Unauthorized\"}", corsOrigin);
         return;
       }
 
-      if (!"POST".equalsIgnoreCase(method) || !path.startsWith("/wake")) {
-        writeHttpJson(out, 404, "Not Found", "{\"ok\":false,\"error\":\"Not found\"}");
+      if (!"POST".equalsIgnoreCase(method) || !("/wake".equals(path) || path.startsWith("/wake?"))) {
+        writeHttpJson(out, 404, "Not Found", "{\"ok\":false,\"error\":\"Not found\"}", corsOrigin);
         return;
       }
 
-      String body = "";
+      // Drain bounded request body if present.
       if (contentLength > 0) {
         byte[] buf = new byte[contentLength];
         int read = 0;
@@ -357,22 +497,16 @@ public class RemoteDiscovery extends Plugin {
           if (n <= 0) break;
           read += n;
         }
-        body = new String(buf, 0, read, StandardCharsets.UTF_8);
       }
 
-      String reqMac = "";
-      if (!body.isEmpty()) {
-        try {
-          reqMac = new JSONObject(body).optString("mac", "");
-        } catch (Exception ignored) {}
-      }
-      String hex = normalizeMacHex(!reqMac.isEmpty() ? reqMac : relayDefaultMac);
+      // Only wake the configured paired PC MAC address; ignore arbitrary caller-supplied MACs.
+      String hex = normalizeMacHex(relayDefaultMac);
       if (hex.isEmpty()) {
-        writeHttpJson(out, 400, "Bad Request", "{\"ok\":false,\"error\":\"Invalid MAC address\"}");
+        writeHttpJson(out, 400, "Bad Request", "{\"ok\":false,\"error\":\"No paired PC MAC configured\"}", corsOrigin);
         return;
       }
       int sent = sendMagicPacketHex(hex);
-      writeHttpJson(out, 200, "OK", "{\"ok\":" + (sent > 0) + ",\"sent\":" + sent + "}");
+      writeHttpJson(out, 200, "OK", "{\"ok\":" + (sent > 0) + ",\"sent\":" + sent + "}", corsOrigin);
     } catch (Exception ignored) {}
   }
 
@@ -387,7 +521,7 @@ public class RemoteDiscovery extends Plugin {
       return;
     }
 
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       int sent = sendMagicPacketHex(hex);
       JSObject res = new JSObject();
       res.put("ok", sent > 0);
@@ -408,14 +542,29 @@ public class RemoteDiscovery extends Plugin {
       call.resolve(res);
       return;
     }
+    if (defaultMac.isEmpty()) {
+      JSObject res = buildRelayStatus();
+      res.put("ok", false);
+      res.put("error", "Pair with your PC first so the relay knows its MAC address.");
+      call.resolve(res);
+      return;
+    }
 
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       stopRelayInternal();
+      InetAddress tsAddr = detectTailscaleInetAddress();
+      if (tsAddr == null) {
+        JSObject res = buildRelayStatus();
+        res.put("ok", false);
+        res.put("error", "Connect Tailscale on this TV before starting the remote WoL relay.");
+        call.resolve(res);
+        return;
+      }
       relayPort = port;
       relayToken = token.trim();
       relayDefaultMac = defaultMac;
       try {
-        final ServerSocket ss = new ServerSocket(port);
+        final ServerSocket ss = new ServerSocket(port, 16, tsAddr);
         relayServerSocket = ss;
         Thread t = new Thread(() -> {
           while (!ss.isClosed()) {
@@ -428,6 +577,7 @@ public class RemoteDiscovery extends Plugin {
               }
             } catch (Exception ignored) {
               if (ss.isClosed()) break;
+              try { Thread.sleep(100L); } catch (InterruptedException ie) { break; }
             }
           }
         }, "ShiruWolRelay");
@@ -448,7 +598,7 @@ public class RemoteDiscovery extends Plugin {
 
   @PluginMethod
   public void stopWolRelay(PluginCall call) {
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       stopRelayInternal();
       JSObject res = buildRelayStatus();
       res.put("ok", true);
@@ -458,7 +608,7 @@ public class RemoteDiscovery extends Plugin {
 
   @PluginMethod
   public void getWolRelayStatus(PluginCall call) {
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       JSObject res = buildRelayStatus();
       res.put("ok", true);
       call.resolve(res);
@@ -476,7 +626,7 @@ public class RemoteDiscovery extends Plugin {
 
   @PluginMethod
   public void getDeviceSetupStatus(PluginCall call) {
-    executor.execute(() -> {
+    runOnExecutor(call, () -> {
       Context ctx = getContext();
       boolean tailscaleInstalled = isPackageInstalled("com.tailscale.ipn");
       String tailscaleIp = detectTailscaleIp();

@@ -192,8 +192,12 @@ await ok('the main process marks a link from outside (opened by the system, a se
   electron.appEvents.get('second-instance')({}, ['shiru.exe', MAGNET])
   assert.deepEqual(take(), [{ magnet: MAGNET, outside: true }], 'a second start with the link')
   // The app's own request (the viewer pasted a magnet): not marked, added as before.
-  electron.ipc.get('common:handleProtocol')({}, MAGNET)
+  electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: null } }, MAGNET)
   assert.deepEqual(take(), [{ magnet: MAGNET }], 'what the viewer does inside the app is not asked about')
+  // Requests from other windows or subframes are ignored.
+  electron.ipc.get('common:handleProtocol')({ sender: {}, senderFrame: { parent: null } }, MAGNET)
+  electron.ipc.get('common:handleProtocol')({ sender: window.webContents, senderFrame: { parent: {} } }, MAGNET)
+  assert.deepEqual(take(), [], 'foreign senders and subframes cannot invoke common:handleProtocol')
 
   // The app's own "Watch Now" button in a notification. The system opens its address like any outside link, so before the
   // notification is shown the download link is swapped for a one-time pass (ownLinks.js, the main process's one set).

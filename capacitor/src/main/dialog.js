@@ -3,7 +3,7 @@ import { ipcWire } from './ipc.js'
 import { toast } from 'svelte-sonner'
 
 export default class Dialog {
-  STORAGE_TYPE_MAP = { primary: '/sdcard/', secondary: '/sdcard/'}
+  STORAGE_TYPE_MAP = { primary: '/sdcard/' }
 
   constructor(debug) {
     ipcWire.handle('common:pickFolder', async () => {
@@ -15,7 +15,8 @@ export default class Dialog {
       // One plain refusal for every folder the picker cannot use; what it expected goes to the log.
       const refuse = (why) => {
         console.debug('Folder not usable: ' + why)
-        return toast.error('This folder cannot be used', { description: 'Choose a folder on this device ("This device" or "Files"), not a cloud folder.' })
+        toast.error('This folder cannot be used', { description: 'Choose a folder on this device ("This device" or "Files"), not a cloud folder.' })
+        return { path: '' }
       }
 
       if (app !== 'com.android.externalstorage.documents') return refuse(`expected com.android.externalstorage.documents but got: ${app}`)
@@ -27,7 +28,7 @@ export default class Dialog {
         if (!/[a-z0-9]{4}-[a-z0-9]{4}/i.test(type)) return refuse('unsupported storage type: ' + type)
         base = `/storage/${type}/`
       }
-      return { path: base + path.join('') }
+      return { path: base + path.join(':') }
     })
     ipcWire.handle('common:exportLog', async () => {
       try {

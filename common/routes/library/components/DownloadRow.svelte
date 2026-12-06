@@ -316,7 +316,7 @@
     ...(canPause ? [{ label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
     ...(canResume ? [{ label: isPausedState ? 'Resume' : WORDS.startSharing, close: true, onSelect: () => resumeTorrent() }] : []),
     ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
-    ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(infoHash, true) }] : []),
+    ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(null, null, true) }] : []),
     ...(!completed && !current && !notLoaded && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: WORDS.stopSharing, close: true, onSelect: () => complete(infoHash) }] : []),
     ...(canSetPriority ? [
       { type: 'separator' },

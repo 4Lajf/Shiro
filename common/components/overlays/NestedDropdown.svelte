@@ -2,6 +2,8 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { fadeIn, fadeOut, baseFontSize } from '@/modules/util.js'
+  import { registerBackOverlay } from '@/modules/navigation.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { ChevronLeft, ChevronRight } from 'lucide-svelte'
 
   /**
@@ -67,6 +69,7 @@
   let activeAnimation = null
   let activeRaf = 0
   let activeObserver = null
+  let unregBack = null
   let listHeight = 0
   /** The whole height (rem) of the level shown, however tall: the list scrolls only when this is more than the panel gives it. */
   let naturalHeight = 0
@@ -173,11 +176,20 @@
     window.addEventListener('pointerdown', onOutsideClick, true)
     window.addEventListener('keydown', onEscapeKey, true)
     window.addEventListener('resize', onResize, true)
+    unregBack?.()
+    unregBack = registerBackOverlay(() => {
+      if (!isOpen) return false
+      if (depth > 0) drillBack(true)
+      else close()
+      return true
+    })
   }
 
   /** Closes the panel and removes all global event listeners. */
   function close() {
     cancelPendingTransition()
+    unregBack?.()
+    unregBack = null
     // A keyboard or TV remote in the menu goes back to what opened it, not to nothing (Back/Escape left it on the page body, 3 Dec).
     const hadFocus = !!panelEl?.contains(document.activeElement)
     isOpen = false
@@ -563,7 +575,8 @@
    */
   function onEscapeKey(event) {
     if (event.key !== 'Escape') return
-    event.stopPropagation()
+    event.preventDefault()
+    event.stopImmediatePropagation()
     depth > 0 ? drillBack() : close()
   }
 
@@ -574,7 +587,7 @@
    * @param {DropdownItem} item
    */
   function onKey(event, item) {
-    if (event.key === 'Enter' || event.key === ' ') {
+    if ((SUPPORTS.isAndroid && event.key === 'Enter') || event.key === ' ') {
       event.preventDefault()
       pick(item)
     } else if (event.key === 'ArrowRight' && item.children?.length) {
@@ -642,7 +655,7 @@
       <div bind:this={portEl} class='nd-port mw-0' style='height: {listHeight > renderPanelHeight ? renderPanelHeight : listHeight}rem;'>
         <div bind:this={trackEl} class='nd-track d-flex align-items-start will-transform' style='width: {stack.length * renderPanelWidth}rem;'>
           {#each stack as panel, panelIndex (panelIndex)}
-            <div class='nd-slide flex-shrink-0 mw-0' style='width: {renderPanelWidth}rem;' aria-hidden={panelIndex !== depth ? true : undefined}>
+            <div class='nd-slide flex-shrink-0 mw-0' style='width: {renderPanelWidth}rem;' aria-hidden={panelIndex !== depth ? true : undefined} inert={panelIndex !== depth || undefined}>
               <ul role='menu' class='nd-list overflow-y-auto overflow-x-hidden mw-0 py-5 m-0' class:sliding={isSliding} class:nd-fits={listFits}>
                 {#each filterItems(panel.items) as item, itemIndex (item.type === 'separator' ? `separator-${itemIndex}` : `${item.label ?? 'item'}-${itemIndex}`)}
                   {#if item.type === 'separator'}
@@ -660,6 +673,7 @@
                     <input
                       class='nd-input font-size-14 text-right text-truncate'
                       type='text'
+                      tabindex={panelIndex !== depth || item.disabled ? -1 : 0}
                       inputmode={item.inputmode}
                       pattern={item.pattern}
                       step={item.step}

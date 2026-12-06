@@ -31,7 +31,7 @@
 
   function openProfile (user) {
     if (!user?.name) return
-    COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + (user.saidName ?? user.name))
+    COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(user.saidName ?? user.name))
   }
 
   // Create Lobby and Join swap the landing cards for the lobby and take the pressed button with them: keyboard and remote focus goes

@@ -1,4 +1,5 @@
 import { generalDefaults, historyDefaults, extensionDefaults, notifyDefaults, isValidNumber, getRandomInt } from './util.js'
+import { getProfileKey } from './profileKey.js'
 import { writable } from 'simple-store-svelte'
 import equal from 'fast-deep-equal/es6'
 import rfdc from 'rfdc'
@@ -542,9 +543,54 @@ export function fromCache(cache, current, key = 'id') {
 /** @type {import('simple-store-svelte').Writable<Record<number, import('./providers/anilist/al.d.ts').Media>>} */
 export let mediaCache
 
+function resolveInitialCacheId () {
+  const safeParse = (k) => {
+    try {
+      const raw = localStorage.getItem(k)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  }
+  const viewer = safeParse('ALviewer') || safeParse('MALviewer')
+  const rawId = viewer?.viewer?.data?.Viewer?.id
+  if (rawId != null && rawId !== '') {
+    return { cacheID: getProfileKey(viewer), legacyNumericId: String(rawId) }
+  }
+  return { cacheID: 'default', legacyNumericId: null }
+}
+
+function mergeProgressLists (destList, srcList) {
+  const out = Array.isArray(destList) ? [...destList] : []
+  if (!Array.isArray(srcList) || !srcList.length) return out
+  const byKey = new Map()
+  const keyOf = (item) => (item?.mediaId != null && item?.episode != null) ? `m:${item.mediaId}:${item.episode}` : (item?.name ? `n:${item.name}` : null)
+  for (let i = 0; i < out.length; i++) {
+    const k = keyOf(out[i])
+    if (k) byKey.set(k, i)
+  }
+  for (const item of srcList) {
+    if (!item || typeof item !== 'object') continue
+    const k = keyOf(item)
+    if (!k) continue
+    const idx = byKey.get(k)
+    if (idx == null) {
+      byKey.set(k, out.length)
+      out.push(item)
+    } else if ((Number(item.updatedAt) || 0) > (Number(out[idx]?.updatedAt) || 0)) {
+      out[idx] = item
+    }
+  }
+  return out
+}
+
+const initialCacheIdentity = resolveInitialCacheId()
+
 class Cache {
   /** @type {string} */
-  cacheID = (JSON.parse(localStorage.getItem('ALviewer')) || JSON.parse(localStorage.getItem('MALviewer')))?.viewer?.data?.Viewer?.id || 'default'
+  cacheID = initialCacheIdentity.cacheID
+  /** @type {string | null} */
+  #legacyNumericId = initialCacheIdentity.legacyNumericId
   /** @type {import('simple-store-svelte').Writable<GeneralDefaults>} */
   general
   /** @type {import('simple-store-svelte').Writable<any>} */
@@ -816,6 +862,28 @@ class Cache {
     // Open shared DB first so any v1->v2 migration on the user DB finds it in openDBs.
     await open(SHARED_DB_NAME)
     await open(this.cacheID)
+    // One-time non-destructive migration from legacy numeric-only DB name (e.g. "12345") to provider-namespaced key ("anilist:12345").
+    if (this.#legacyNumericId && this.cacheID !== 'default' && this.cacheID !== this.#legacyNumericId) {
+      try {
+        const existingGeneral = await loadAll(this.cacheID, caches.GENERAL)
+        if (!Object.keys(existingGeneral).length) {
+          const dbs = typeof indexedDB?.databases === 'function' ? await indexedDB.databases() : null
+          const hasLegacy = !dbs || dbs.some((d) => d?.name === this.#legacyNumericId)
+          if (hasLegacy) {
+            const legacyStores = [caches.GENERAL, caches.NOTIFICATIONS, caches.HISTORY, caches.USER_LISTS]
+            for (const storeDef of legacyStores) {
+              try {
+                const legacyData = await loadAll(this.#legacyNumericId, storeDef)
+                const entries = Object.entries(legacyData)
+                if (entries.length) await putMany(this.cacheID, storeDef, entries)
+              } catch {}
+            }
+          }
+        }
+      } catch (err) {
+        debug(`Legacy DB migration skipped for ${this.cacheID}:`, err)
+      }
+    }
     const cacheTypes = [
       // USER DB
       { key: caches.GENERAL, writable: (data) => this.general = writable({ ...generalDefaults, ...deepClone(data) }) },
@@ -1152,17 +1220,30 @@ class Cache {
    * @param {string} newCacheID The ID of the new cache to which data should be transferred.
    * @returns {Promise<void>} Resolves when the data has been successfully transferred and the old cache purged.
    */
-  async abandon(newCacheID){
-    await purge(this.cacheID)
+  async abandon(newCacheID, { preserveOld = false } = {}){
+    const oldCacheID = this.cacheID
+    if (!newCacheID || newCacheID === oldCacheID) return
     this.cacheID = newCacheID
-    for (const value of [[caches.GENERAL, this.general.value], [caches.NOTIFICATIONS, this.notifications.value], [caches.HISTORY, this.history.value]]) {
-      for (const [key, keyValue] of Object.entries(value[1])) {
+    for (const [storeDef, storeData] of [[caches.GENERAL, this.general.value], [caches.NOTIFICATIONS, this.notifications.value], [caches.HISTORY, this.history.value]]) {
+      let existing = {}
+      try {
+        existing = await loadAll(newCacheID, storeDef)
+      } catch {}
+      for (const [key, keyValue] of Object.entries(storeData || {})) {
         try {
-          await putMany(newCacheID, value[0], [[key, keyValue]])
+          if (storeDef === caches.HISTORY && key === 'animeEpisodeProgress') {
+            const merged = mergeProgressLists(existing[key], keyValue)
+            await putMany(newCacheID, storeDef, [[key, merged]])
+          } else if (!(key in existing)) {
+            await putMany(newCacheID, storeDef, [[key, keyValue]])
+          }
         } catch (error) {
           debug(`IDB update failed for ${newCacheID}:${key}:`, error)
         }
       }
+    }
+    if (!preserveOld && oldCacheID === 'default') {
+      await purge(oldCacheID)
     }
   }
 

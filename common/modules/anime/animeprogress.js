@@ -50,11 +50,30 @@ function ensureIndex (data) {
 function write (data, rebuild = true) {
   if (rebuild) rebuildIndex(data)
   else indexedSource = data
-  cache.setEntry(caches.HISTORY, 'animeEpisodeProgress', data)
   animeProgressStore.set(data)
+  cache.setEntry(caches.HISTORY, 'animeEpisodeProgress', data)
 }
 
 const animeProgressStore = writable(read())
+
+export function refreshAnimeProgress () {
+  const next = read()
+  rebuildIndex(next)
+  animeProgressStore.set(next)
+}
+
+function bindHistoryStore () {
+  if (!cache?.history?.subscribe) return
+  cache.history.subscribe((hist) => {
+    const next = Array.isArray(hist?.animeEpisodeProgress) ? hist.animeEpisodeProgress : []
+    if (next !== animeProgressStore.value) {
+      rebuildIndex(next)
+      animeProgressStore.set(next)
+    }
+  })
+}
+if (cache?.history?.subscribe) bindHistoryStore()
+else cache?.isReady?.then?.(bindHistoryStore).catch(() => {})
 
 // Return an object with the progress of each episode in percent (0-100), keyed by episode number
 export function liveAnimeProgress (mediaId) {
@@ -95,6 +114,7 @@ export function getAnimeProgress ({ name, mediaId, episode }) {
 }
 
 const saveListeners = new Set()
+const mergeListeners = new Set()
 
 /**
  * Register a listener called whenever local episode playback progress is saved.
@@ -105,6 +125,16 @@ export function onAnimeProgressSaved (fn) {
   if (typeof fn !== 'function') return () => {}
   saveListeners.add(fn)
   return () => saveListeners.delete(fn)
+}
+
+/**
+ * Register a listener called whenever remote progress entries are merged locally.
+ * @param {(changedCount: number) => void} fn
+ */
+export function onAnimeProgressMerged (fn) {
+  if (typeof fn !== 'function') return () => {}
+  mergeListeners.add(fn)
+  return () => mergeListeners.delete(fn)
 }
 
 /** Return a shallow copy of all stored episode progress entries. */
@@ -135,22 +165,34 @@ export function mergeRemoteAnimeProgress (entries = []) {
       continue
     }
     const existing = (mediaId != null && episode != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined) || (name ? byNameIndex.get(name) : undefined)
+    const isEstimated = raw.estimatedDuration === true
     if (existing) {
       if (updatedAt <= (Number(existing.updatedAt) || 0)) continue
-      if (Math.abs((Number(existing.currentTime) || 0) - currentTime) < 0.5 && existing.safeduration === safeduration) {
+      if (Math.abs((Number(existing.currentTime) || 0) - currentTime) < 0.5 && existing.safeduration === safeduration && Boolean(existing.estimatedDuration) === isEstimated) {
         existing.updatedAt = updatedAt
         continue
       }
       existing.currentTime = currentTime
       existing.safeduration = safeduration
       existing.updatedAt = updatedAt
+      if (isEstimated) existing.estimatedDuration = true
+      else delete existing.estimatedDuration
       if (name && !existing.name) existing.name = name
       if (mediaId != null && existing.mediaId == null) existing.mediaId = mediaId
       if (episode != null && existing.episode == null) existing.episode = episode
       changed++
     } else {
-      const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: updatedAt, updatedAt }
+      const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: updatedAt, updatedAt, ...(isEstimated ? { estimatedDuration: true } : {}) }
       data.push(entry)
+      if (mediaId != null) {
+        let epMap = byMediaIndex.get(mediaId)
+        if (!epMap) {
+          epMap = new Map()
+          byMediaIndex.set(mediaId, epMap)
+        }
+        if (!epMap.has(episode)) epMap.set(episode, entry)
+      }
+      if (name && !byNameIndex.has(name)) byNameIndex.set(name, entry)
       changed++
     }
   }
@@ -159,6 +201,9 @@ export function mergeRemoteAnimeProgress (entries = []) {
     ? [...data].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, maxEntries)
     : data
   write(next, true)
+  for (const fn of mergeListeners) {
+    try { fn(changed) } catch {}
+  }
   return changed
 }
 
@@ -176,6 +221,7 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
     existing.currentTime = currentTime
     existing.safeduration = safeduration
     existing.updatedAt = now
+    delete existing.estimatedDuration
     savedEntry = existing
   } else {
     const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: now, updatedAt: now }

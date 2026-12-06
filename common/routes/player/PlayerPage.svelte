@@ -9,7 +9,7 @@
   import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte'
+  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte'
   import { createPlayerEngine } from '@/modules/player/engine.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
   import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
@@ -102,6 +102,7 @@
   let userPickedSub = false
   let pendingSidecarSubs = []
   let progressLoadedFor = null
+  let progressRestoredFor = null
 
   function setPaused (nextPaused) {
     const flag = !!nextPaused
@@ -122,11 +123,13 @@
   let transcodeFullDuration = 0
   let transcodeSeekTimer = null
   let transcodeSeekSeq = 0
+  let transcodeSeekPending = null
   $: isTranscodedStream = Boolean(current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality && current.remoteStreamQuality !== 'original')
 
   function getEffectiveTime () {
     const raw = Number(engine.currentTime)
     if (isTranscodedStream) {
+      if (transcodeSeekPending != null) return transcodeSeekPending
       return transcodeBaseTime + (Number.isFinite(raw) && raw >= 0 ? raw : 0)
     }
     return Number.isFinite(raw) ? raw : (Number(currentTime) || 0)
@@ -152,7 +155,7 @@
     currentTime = clamped
     targetTime = clamped
     if (isTranscodedStream && !externalPlayback && current?.remoteEpisodeId) {
-      transcodeBaseTime = clamped
+      transcodeSeekPending = clamped
       const seq = ++transcodeSeekSeq
       const quality = current.remoteStreamQuality
       const episodeId = current.remoteEpisodeId
@@ -162,7 +165,12 @@
       transcodeSeekTimer = setTimeout(async () => {
         if (seq !== transcodeSeekSeq || current !== targetFile) return
         const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped) })
-        if (!nextUrl) return
+        if (!nextUrl) {
+          if (seq === transcodeSeekSeq) transcodeSeekPending = null
+          return
+        }
+        transcodeBaseTime = clamped
+        transcodeSeekPending = null
         showBuffering(true)
         requeueCurrentSubtitles(targetFile)
         try {
@@ -348,7 +356,9 @@
     setPaused(detail.paused)
   }
   const onLobbySetIndex = ({ detail }) => {
-    playFile(detail)
+    if (Number.isInteger(detail) && detail >= 0 && detail < (videos?.length || 0)) {
+      playFile(detail)
+    }
   }
   w2gEmitter.addEventListener('playerupdate', onSyncplayPlayerUpdate)
   w2gEmitter.addEventListener('playlistindex', onSyncplayPlaylistIndex)
@@ -485,7 +495,7 @@
     }
   }
 
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -874,6 +884,7 @@
     duration = 0
     metadataLoadedFor = null
     progressLoadedFor = null
+    progressRestoredFor = null
     videoTracks = []
     audioTracks = []
     subTracks = []
@@ -893,6 +904,7 @@
       buffer = (file.localFile || file.remoteFile) ? 100 : 0
       clearTimeout(transcodeSeekTimer)
       transcodeSeekSeq += 1
+      transcodeSeekPending = null
       transcodeBaseTime = Number(file.transcodeStartSec) > 0 ? Number(file.transcodeStartSec) : 0
       transcodeFullDuration = 0
       currentTime = transcodeBaseTime
@@ -1038,30 +1050,40 @@
   }
 
   async function loadAnimeProgress () {
-    if (syncplayActive || !current || progressLoadedFor === current) return
+    if (!current) return
+    if (syncplayActive) {
+      progressRestoredFor = current
+      return
+    }
+    if (progressLoadedFor === current) return
     progressLoadedFor = current
     const file = current
-    const pullMediaId = current?.media?.media?.id || media?.media?.id
-    const pullEp = isValidNumber(current?.media?.episode) ? current.media.episode : (isValidNumber(media?.episode) ? media.episode : null)
-    if (remoteServerEnabled.value && pullMediaId && pullEp != null) {
-      await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp }).catch(() => {})
-    }
-    if (current !== file) return
-    let animeProgress
-    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
-    else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
-    if (!animeProgress || current !== file) return
+    try {
+      const pullMediaId = current?.media?.media?.id || media?.media?.id
+      const pullEp = isValidNumber(current?.media?.episode) ? current.media.episode : (isValidNumber(media?.episode) ? media.episode : null)
+      if (remoteServerEnabled.value && pullMediaId && pullEp != null) {
+        await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp }).catch(() => {})
+      }
+      if (current !== file) return
+      let animeProgress
+      if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
+      else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
+      if (!animeProgress || current !== file) return
 
-    skipNextProgress = true
-    const resumeAt = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
-    if (Math.abs(resumeAt - getEffectiveTime()) > (isTranscodedStream ? 8 : 1)) {
-      seekTo(resumeAt, 'exact')
+      skipNextProgress = true
+      const resumeAt = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
+      if (Math.abs(resumeAt - getEffectiveTime()) > (isTranscodedStream ? 8 : 1)) {
+        seekTo(resumeAt, 'exact')
+      }
+    } finally {
+      if (current === file) progressRestoredFor = file
     }
   }
 
   let skipNextProgress = false
   function saveAnimeProgress (error = false) {
     if (!error && (buffering || !engine.ready)) return
+    if (!error && !syncplayActive && progressRestoredFor !== current) return
     if (skipNextProgress) {
       skipNextProgress = false
       return
@@ -1286,13 +1308,15 @@
       return
     }
     subSyncBusy = true
+    const targetFile = current
     showGestureOsd('Auto-syncing subtitles...')
     try {
       const res = await MPV.syncSubtitle({
-        videoPath: current.path,
+        videoPath: targetFile.path,
         subtitleContent: lastExternalSub.content,
         subtitleName: lastExternalSub.name || 'Subtitle.srt'
       })
+      if (current !== targetFile) return
       if (res?.ok && res?.content) {
         const syncedName = lastExternalSub.name ? `[Synced] ${lastExternalSub.name}` : 'Synced.srt'
         lastExternalSub = { content: res.content, name: syncedName }
@@ -1403,6 +1427,13 @@
     if (upNextDismissed || upNextVisible || !hasNext || syncplayActive || lobbyState.value || sleepTimerMode === 'episode') return
     upNextVisible = true
     upNextCountdown = Math.max(3, Math.round(seconds))
+    if (SUPPORTS.isTV) {
+      immersed = false
+      tick().then(() => {
+        const entry = container?.querySelector?.('.up-next-card [data-dpad-entry]')
+        if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
+      })
+    }
     if (upNextTimer) clearInterval(upNextTimer)
     upNextTimer = setInterval(() => {
       if (paused || !upNextVisible) return
@@ -1449,6 +1480,7 @@
     tvCompatBanner = false
     clearTimeout(transcodeSeekTimer)
     transcodeSeekSeq += 1
+    transcodeSeekPending = null
     transcodeBaseTime = isTranscode ? resumeAt : 0
     // Mutate current in place so videos.indexOf(current) and progressLoadedFor === current stay valid.
     current.url = nextUrl
@@ -1742,6 +1774,13 @@
         if (isHi10p) {
           tvCompatReason = '10-bit H.264 video detected (often stutters on TV hardware)'
           tvCompatBanner = true
+          if (SUPPORTS.isTV) {
+            immersed = false
+            tick().then(() => {
+              const entry = container?.querySelector?.('.tv-compat-banner [data-dpad-entry]')
+              if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
+            })
+          }
         }
       }
       // 2. Dropped-frame auto-fallback for heavy Anime4K presets (>5% dropped over ~10s).
@@ -1765,6 +1804,11 @@
           } else if (SUPPORTS.isTV && current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' && !tvCompatBanner) {
             tvCompatReason = 'Dropped frames detected on TV'
             tvCompatBanner = true
+            immersed = false
+            tick().then(() => {
+              const entry = container?.querySelector?.('.tv-compat-banner [data-dpad-entry]')
+              if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
+            })
           }
         }
         lastDropSample = { dropped: Number(st.dropped) || 0, presented: Number(st.presented) || 0, at: now }
@@ -1818,10 +1862,12 @@
       return
     }
     // Decision #5: Android TV stays clean full-screen only — leaving the player pauses and hides video.
-    if (SUPPORTS.isTV && _page !== page.PLAYER && !paused && !$pictureInPicture) {
-      pagePaused = 2
-      setPaused(true)
-      syncAndroidViewport()
+    if (SUPPORTS.isTV && !$pictureInPicture && _page !== page.PLAYER) {
+      if (!paused) {
+        pagePaused = 2
+        setPaused(true)
+        syncAndroidViewport()
+      }
       return
     }
     if (buffer === 0 && pagePaused) {
@@ -2401,6 +2447,18 @@
       id: 'tv_blue_night',
       desc: 'Cycle Night Mode (Remote Blue)'
     },
+    Enter: {
+      fn: e => {
+        if (!SUPPORTS.isTV || !immersed || viewAnime) return
+        const active = document.activeElement
+        if (active && active !== document.body && active !== document.documentElement) return
+        e.stopImmediatePropagation()
+        e.preventDefault()
+        playPause()
+      },
+      id: 'tv_enter_play_pause',
+      desc: 'Play/Pause (TV Remote OK)'
+    },
     ArrowLeft: {
       fn: e => {
         if (viewAnime) return
@@ -2508,7 +2566,7 @@
   }
 
   function immersePlayer () {
-    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen) return
+    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen || upNextVisible || tvCompatBanner) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -2889,6 +2947,7 @@
       audioTracks = engine.tracks.audio
       subTracks = engine.tracks.sub
       activeSubId = engine.activeSubId
+      const effectiveDuration = (Number.isFinite(engine.duration) && engine.duration > 0) ? engine.duration : safeduration
       syncVideoTime()
       syncMediaSessionPosition()
       hideBuffering()
@@ -2896,7 +2955,7 @@
       flushPendingSidecarSubs(current)
       syncplayOnMetadata()
       thumbnails.start()
-      chapters?.load(current, safeduration)
+      chapters?.load(current, effectiveDuration)
       autoPlay()
       checkSubtitle()
       restoreShowSubtitleDelay()
@@ -3102,21 +3161,23 @@
       else if (command === 'volume' && Number.isFinite(Number(payload?.delta))) volume.adjust(Number(payload.delta) / 100, media)
     })
     const onOverlayEscape = (e) => {
+      const target = e.target
+      const inEditable = target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       if (seriesRateOpen && e.key === 'Escape') {
         e.preventDefault()
-        e.stopPropagation()
+        e.stopImmediatePropagation()
         closeSeriesRatingScreen()
         return
       }
-      if (episodeDrawerOpen && (e.key === 'Escape' || e.code === 'KeyE')) {
+      if (episodeDrawerOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyE'))) {
         e.preventDefault()
-        e.stopPropagation()
+        e.stopImmediatePropagation()
         closeEpisodeDrawer()
         return
       }
-      if (quickActionsOpen && (e.key === 'Escape' || e.code === 'KeyQ' || e.key === 'ContextMenu')) {
+      if (quickActionsOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyQ') || e.key === 'ContextMenu')) {
         e.preventDefault()
-        e.stopPropagation()
+        e.stopImmediatePropagation()
         closeQuickActions()
       }
     }

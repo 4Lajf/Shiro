@@ -105,7 +105,7 @@
         ...(current && infoHash ? [{
           label: 'Stop Playing',
           close: true,
-          onSelect: () => unload(infoHash, true)
+          onSelect: () => unload(null, null, true)
         }] : []),
         ...(!completed && !current && data.progress < 1 && settings.value.torrentPersist && infoHash ? [{
           label: 'Stop Download',

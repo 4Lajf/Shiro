@@ -24,7 +24,6 @@ export default class App {
   ready = NodeJS.whenReady()
 
   canNotify = false
-  handleNotify = false
   NOTIFICATION_FG_ID = 9001
   notifyTypes = [
     {
@@ -64,25 +63,33 @@ export default class App {
       level === 'error' ? console.error(message) : console.debug(message)
     })
 
+    let ipcListenerHandle = null
+    let hbListenerHandle = null
+    let reqListenerHandle = null
     ipcWire.handle('torrent:portRequest', async (event, settings) => {
+      try { (await ipcListenerHandle)?.remove?.() } catch {}
+      try { (await hbListenerHandle)?.remove?.() } catch {}
+      try { (await reqListenerHandle)?.remove?.() } catch {}
+      ipcListenerHandle = null
+      hbListenerHandle = null
+      reqListenerHandle = null
       const port = {
         onmessage: cb => {
-          NodeJS.addListener('ipc', ({ args }) => cb(args[0]))
+          ipcListenerHandle = NodeJS.addListener('ipc', ({ args }) => cb(args[0]))
         },
         postMessage: (data, b) => {
           NodeJS.send({ eventName: 'ipc', args: [{ data }] })
         }
       }
       await this.ready
-      this.handleNotify = true
       NodeJS.send({ eventName: 'port-init', args: [] })
       let stethoscope = true
       return new Promise(resolve => {
-        NodeJS.addListener('webtorrent-heartbeat', () => {
+        hbListenerHandle = NodeJS.addListener('webtorrent-heartbeat', () => {
           if (stethoscope) {
             stethoscope = false
             NodeJS.send({ eventName: 'main-heartbeat', args: [settings] })
-            NodeJS.addListener('torrentRequest', () => {
+            reqListenerHandle = NodeJS.addListener('torrentRequest', () => {
               NodeJS.send({ eventName: 'torrentPort', args: [] })
               resolve(port)
             })
@@ -96,25 +103,19 @@ export default class App {
     LocalNotifications.registerActionTypes({ types: this.notifyTypes })
     LocalNotifications.checkPermissions().then(value => {
       if (value?.display !== 'granted') {
-        try {
-          LocalNotifications.requestPermissions().then(() => this.canNotify = true)
-        } catch (error) {
-          console.debug(error)
-        }
+        LocalNotifications.requestPermissions()
+          .then(res => { this.canNotify = res?.display === 'granted' })
+          .catch(error => console.debug(error))
       } else this.canNotify = true
-    })
+    }).catch(() => {})
     LocalNotifications.addListener('localNotificationActionPerformed', (notification) => {
       const url = ['watch_anime', 'update_now'].includes(notification.actionId) ? notification.notification.extra?.buttons?.[0]?.activation : notification.notification.extra?.buttons?.[notification.notification.extra?.buttons?.length - 1]?.activation
       if (url) {
-        const checkInterval = setInterval(() => {
-          if (this.handleNotify) {
-            clearInterval(checkInterval)
-            // The app's own download button: handed over as the app's own, not as a link opened from outside (which is asked about
-            // or refused, common/modules/linkDownload.js).
-            if (/^shiru:\/\/torrent\//i.test(url)) this.protocol.handleProtocol(url, true)
-            else window.location.href = url
-          }
-        }, 50)
+        loadingClient.promise.then(() => {
+          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme).
+          if (/^shiru:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
+          else if (/^https?:\/\//i.test(url)) window.location.href = url
+        }).catch(() => {})
       }
     })
     ipcWire.on('common:notify', (event, opts) => {

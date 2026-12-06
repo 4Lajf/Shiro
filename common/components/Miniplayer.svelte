@@ -141,23 +141,28 @@
       handleDrag(event)
       document.body.addEventListener('touchmove', handleDrag, { passive: false })
       document.body.addEventListener('pointermove', handleDrag)
-      if (pointerId) node.setPointerCapture(pointerId)
+      if (pointerId != null) {
+        try { node.setPointerCapture(pointerId) } catch {}
+      }
       unshelve()
     }
 
-    function dragEnd({ clientX, clientY, pointerId, changedTouches }) {
+    function dragEnd({ clientX, clientY, pointerId, changedTouches } = {}) {
+      if (!dragging) return
       document.body.removeEventListener('touchmove', handleDrag)
       document.body.removeEventListener('pointermove', handleDrag)
       clampedLeft = 0
       dragging = false
       touchShelveTime = 0
       padding = tmppadding
-      const point = changedTouches?.[0] ?? { clientX, clientY }
+      const point = changedTouches?.[0] ?? { clientX: clientX ?? (window.innerWidth / 2), clientY: clientY ?? (window.innerHeight / 2) }
       const istop = window.innerHeight / 2 - point.clientY >= 0
       const isleft = window.innerWidth / 2 - point.clientX >= 0
       top = istop ? padding : `calc(100% - ${height})`
       left = isleft ? padding : `calc(100% - ${width})`
-      if (pointerId) node.releasePointerCapture(pointerId)
+      if (pointerId != null) {
+        try { node.releasePointerCapture(pointerId) } catch {}
+      }
       draggingPos = istop ? ' top' : ' bottom'
       draggingPos += isleft ? ' left' : ' right'
       dragId++
@@ -182,12 +187,22 @@
 
     node.addEventListener('pointerdown', dragStart)
     node.addEventListener('pointerup', dragEnd)
+    node.addEventListener('pointercancel', dragEnd)
+    node.addEventListener('lostpointercapture', dragEnd)
     node.addEventListener('touchend', dragEnd, { passive: false })
+    node.addEventListener('touchcancel', dragEnd, { passive: false })
     return {
       destroy() {
+        clearTimeout(timeout)
+        document.body.removeEventListener('touchmove', handleDrag)
+        document.body.removeEventListener('pointermove', handleDrag)
+        dragging = false
         node.removeEventListener('pointerdown', dragStart)
         node.removeEventListener('pointerup', dragEnd)
+        node.removeEventListener('pointercancel', dragEnd)
+        node.removeEventListener('lostpointercapture', dragEnd)
         node.removeEventListener('touchend', dragEnd)
+        node.removeEventListener('touchcancel', dragEnd)
       }
     }
   }
@@ -201,7 +216,9 @@
       startX = touches?.[0]?.clientX ?? clientX
       startRatio = widthRatio ?? minWidthRatio
       document.body.addEventListener('pointermove', handleResize)
-      if (pointerId) node.setPointerCapture(pointerId)
+      if (pointerId != null) {
+        try { node.setPointerCapture(pointerId) } catch {}
+      }
     }
 
     function handleResize({ clientX }) {
@@ -211,21 +228,32 @@
       width = `${pixelsToRem(widthRatio * window.innerWidth)}rem`
     }
 
-    function resizeEnd({ pointerId }) {
+    function resizeEnd({ pointerId } = {}) {
+      if (!resizing) return
       resizing = false
       document.body.removeEventListener('pointermove', handleResize)
-      if (pointerId) node.releasePointerCapture(pointerId)
+      if (pointerId != null) {
+        try { node.releasePointerCapture(pointerId) } catch {}
+      }
       cacheRatio()
     }
 
     node.addEventListener('pointerdown', resizeStart)
     node.addEventListener('pointerup', resizeEnd)
+    node.addEventListener('pointercancel', resizeEnd)
+    node.addEventListener('lostpointercapture', resizeEnd)
     node.addEventListener('touchend', resizeEnd, { passive: false })
+    node.addEventListener('touchcancel', resizeEnd, { passive: false })
     return {
       destroy() {
+        resizing = false
+        document.body.removeEventListener('pointermove', handleResize)
         node.removeEventListener('pointerdown', resizeStart)
         node.removeEventListener('pointerup', resizeEnd)
+        node.removeEventListener('pointercancel', resizeEnd)
+        node.removeEventListener('lostpointercapture', resizeEnd)
         node.removeEventListener('touchend', resizeEnd)
+        node.removeEventListener('touchcancel', resizeEnd)
       }
     }
   }
@@ -483,7 +511,7 @@
       aria-label={shelved ? 'Show miniplayer' : 'Shelve miniplayer'}
       on:focus={handleEdgeEnter}
       use:click|stopPropagation={handleShelfTap}
-      on:keydown={event => event.key === 'Enter' && handleShelfTap()}>
+      on:keydown={event => SUPPORTS.isAndroid && event.key === 'Enter' && handleShelfTap()}>
       <div class='shelf-grip d-flex flex-column align-items-center justify-content-center pointer-events-none'/>
     </div>
   {/if}

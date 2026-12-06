@@ -1,5 +1,68 @@
 import { expose, proxy } from 'comlink'
 
+// Lock down same-origin storage & cross-context channels (both own properties and prototype getters)
+// before any third-party extension module is imported so extension code running inside this Web Worker
+// cannot read or tamper with Shiru's IndexedDB settings/caches.
+const BLOCKED_WORKER_APIS = [
+  'indexedDB',
+  'webkitIndexedDB',
+  'IDBFactory',
+  'IDBDatabase',
+  'IDBOpenDBRequest',
+  'caches',
+  'CacheStorage',
+  'BroadcastChannel',
+  'Worker',
+  'SharedWorker',
+  'XMLHttpRequest',
+  'EventSource',
+  'WebSocket',
+  'importScripts'
+]
+for (const apiName of BLOCKED_WORKER_APIS) {
+  let target = globalThis
+  while (target && target !== Object.prototype) {
+    if (Object.prototype.hasOwnProperty.call(target, apiName)) {
+      try {
+        Object.defineProperty(target, apiName, { value: undefined, writable: false, configurable: false })
+      } catch {}
+    }
+    target = Object.getPrototypeOf(target)
+  }
+  try {
+    Object.defineProperty(globalThis, apiName, { value: undefined, writable: false, configurable: false })
+  } catch {}
+}
+// Guard globalThis.fetch before any extension module code evaluates so extension top-level
+// imports cannot hit Capacitor's local file/HTTP proxy routes.
+if (typeof globalThis.fetch === 'function') {
+  const rawWorkerFetch = globalThis.fetch.bind(globalThis)
+  globalThis.fetch = (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''))
+    try {
+      const parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
+      if (/^\/_capacitor_(file|content|https?_interceptor)_/i.test(parsed.pathname)) {
+        return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
+      }
+    } catch {}
+    return rawWorkerFetch(input, init)
+  }
+}
+try {
+  if (globalThis.navigator) {
+    let navTarget = globalThis.navigator
+    while (navTarget && navTarget !== Object.prototype) {
+      if (Object.prototype.hasOwnProperty.call(navTarget, 'storage')) {
+        try {
+          Object.defineProperty(navTarget, 'storage', { value: undefined, writable: false, configurable: false })
+        } catch {}
+      }
+      navTarget = Object.getPrototypeOf(navTarget)
+    }
+    Object.defineProperty(globalThis.navigator, 'storage', { value: undefined, writable: false, configurable: false })
+  }
+} catch {}
+
 /** @typedef {import('../../../extensions').TorrentQuery} Options */
 /** @typedef {import('../../../extensions').TorrentResult} Result */
 /** @typedef {import('../../../extensions/sources/abstract.js').default} AbstractSource */

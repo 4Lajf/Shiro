@@ -82,8 +82,10 @@ register('data:text/javascript,' + encodeURIComponent(hook))
 globalThis.fetch = async () => { throw new Error('stub network: fetch disabled') }
 
 const electron = await import(stubUrl)
+const libraryFs = await import('../libraryFs.js')
 const { registerSeasonalIpc } = await import('./ipc.js')
 const { makePost, startFakeServer } = await import('./nntpFake.testkit.mjs')
+libraryFs.addLibraryRoots([userData])
 
 try {
   // The app's own window: what it sends is its page's. `page.send` hands on to whichever test listens at the moment.
@@ -127,7 +129,7 @@ try {
 
   // A torrent the viewer removes in Downloads: the episodes AutoGrab took from it are not fetched again (as a file deleted in the
   // Library is not). A release already given up for moving nothing is left alone, so the next release still comes.
-  const call = (channel, arg) => electron.handlers.get(channel)({}, arg)
+  const call = (channel, arg) => electron.handlers.get(channel)(FROM_APP, arg)
   const flags = (anilistId, episode) => call('seasonal:ledgerFlags', { anilistId, episode })
   const taken = 'a'.repeat(40)
   const stuck = 'd'.repeat(40)
@@ -344,11 +346,16 @@ try {
     }
     assert.equal(electron.requests.length, before, 'the download program was not handed anything')
     // An NZB that keeps arriving is given up at the size the app reads, not kept whole: 32 MB, then one more piece.
-    const fetched = await enqueue(FROM_APP, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
+    const fetched = await enqueue(FROM_APP, { ...client, nzbUrl: 'https://93.184.216.34/too-big.nzb' })
     assert.equal(fetched.ok, false)
     assert.match(fetched.error, /provider_response_too_large/)
     assert.equal(electron.big.sent, 33, 'the request was given up at the first piece past 32 MB')
-    assert.deepEqual(electron.requests.slice(before), ['https://nzb.example/too-big.nzb'], 'and nothing was handed to the download program')
+    assert.deepEqual(electron.requests.slice(before), ['https://93.184.216.34/too-big.nzb'], 'and nothing was handed to the download program')
+    // Private/loopback NZB URLs are refused by the SSRF guard before reaching net.request.
+    const ssrf = await enqueue(FROM_APP, { ...client, nzbUrl: 'http://127.0.0.1:8789/secret.nzb' })
+    assert.equal(ssrf.ok, false)
+    assert.match(ssrf.error, /private|local|blocked/i)
+    assert.deepEqual(electron.requests.slice(before), ['https://93.184.216.34/too-big.nzb'], 'private NZB URL never triggered net.request')
   }
 
   // The built-in Usenet download through the window's channel, against a local fake server: progress reaches the window under the

@@ -21,6 +21,7 @@
   import { files as playerFiles, nowPlaying } from '@/components/MediaHandler.svelte'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
+  import { confirmDialog } from '@/modules/confirmDialog.js'
   import { plainSyncplayError } from '@/modules/plainWords.js'
   import {
     Plug,
@@ -401,13 +402,25 @@
 
     busy = true
     try {
-      const res = await connectSyncplay({
+      const connectOpts = {
         host: parsed.host,
         port: parsed.port,
         room: room.trim(),
         username: username.trim() || defaultUsername(),
         password
-      })
+      }
+      let res = await connectSyncplay(connectOpts)
+      if (!res?.ok && /cleartext/i.test(String(res?.error || '')) && password) {
+        const allow = await confirmDialog({
+          title: 'Unencrypted Syncplay server',
+          message: `${parsed.host}:${parsed.port} does not support TLS encryption. Send your room password without encryption anyway?`,
+          confirmLabel: 'Connect without TLS',
+          cancelLabel: 'Cancel'
+        })
+        if (allow) {
+          res = await connectSyncplay({ ...connectOpts, allowCleartext: true })
+        }
+      }
       if (!res?.ok) {
         console.error('Syncplay connect failed', res?.error)
         toast.error(plainSyncplayError(res?.error) || 'Could not connect to that server.', {

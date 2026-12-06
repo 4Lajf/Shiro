@@ -418,11 +418,11 @@ function decodeHtmlEntities (s) {
     .replace(/&#0*39;|&apos;/gi, "'")
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
       const n = Number.parseInt(h, 16)
-      return Number.isFinite(n) ? String.fromCodePoint(n) : ''
+      return Number.isInteger(n) && n >= 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : ''
     })
     .replace(/&#(\d+);/g, (_, n) => {
       const code = Number(n)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : ''
+      return Number.isInteger(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : ''
     })
 }
 

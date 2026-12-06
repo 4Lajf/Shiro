@@ -10,12 +10,15 @@ import { toast } from 'svelte-sonner'
 import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { buildRemoteStreamUrl, buildRemoteSubtitleUrl, normalizeRemoteServerConfig, remoteServerConfigured } from './protocol.js'
+import { normalizeRemoteServerConfig, normalizeServerUrl, remoteServerConfigured } from './protocol.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:offline-cache')
 const CACHE_KEY = 'offlineRemoteEpisodes'
 const OFFLINE_DIR = 'ShiruOffline'
+const SAFE_EPISODE_ID_RX = /^[A-Za-z0-9_-]{1,128}$/
+const ALLOWED_VIDEO_EXTS = new Set(['.mkv', '.mp4', '.webm', '.avi', '.mov', '.m4v', '.ts'])
+const ALLOWED_SUB_EXTS = new Set(['ass', 'ssa', 'srt', 'vtt', 'sub'])
 
 /** @type {import('simple-store-svelte').Writable<Record<string, any>>} */
 export const offlineEpisodes = writable({})
@@ -24,6 +27,24 @@ export const offlineDownloads = writable({})
 
 const activeAborts = new Map()
 let loaded = false
+let mapMutationChain = Promise.resolve()
+
+function withMapLock (fn) {
+  const next = mapMutationChain.then(fn, fn)
+  mapMutationChain = next.catch(() => {})
+  return next
+}
+
+export function isValidOfflineEpisodeId (id) {
+  return typeof id === 'string' && SAFE_EPISODE_ID_RX.test(id)
+}
+
+function isSafeOfflineRelPath (relPath) {
+  if (typeof relPath !== 'string' || !relPath.startsWith(`${OFFLINE_DIR}/`)) return false
+  if (relPath.includes('\\') || relPath.includes('..') || relPath.includes('\0')) return false
+  const rest = relPath.slice(OFFLINE_DIR.length + 1)
+  return Boolean(rest) && !rest.includes('/') && rest !== '.' && rest !== '..'
+}
 
 export function isOfflineCacheSupported () {
   return Boolean(SUPPORTS.isAndroid && !SUPPORTS.isTV)
@@ -49,6 +70,23 @@ export function initOfflineCache () {
     return
   }
   offlineEpisodes.set(readStoredMap())
+  // Sweep orphaned `.part` files left behind if the app was killed mid-download.
+  loadCapacitorFs().then(async (fsApi) => {
+    if (!fsApi?.Filesystem) return
+    const { Filesystem, Directory } = fsApi
+    try {
+      const listing = await Filesystem.readdir({ path: OFFLINE_DIR, directory: Directory.Data })
+      for (const entry of listing?.files || []) {
+        const name = typeof entry === 'string' ? entry : entry?.name
+        if (typeof name === 'string' && name.endsWith('.part')) {
+          const rel = `${OFFLINE_DIR}/${name}`
+          if (isSafeOfflineRelPath(rel)) {
+            try { await Filesystem.deleteFile({ path: rel, directory: Directory.Data }) } catch {}
+          }
+        }
+      }
+    } catch {}
+  }).catch(() => {})
 }
 
 export function getOfflineEpisodeById (episodeId) {
@@ -71,7 +109,13 @@ export function getOfflineEpisode (anilistId, episode) {
 
 function safeExt (name) {
   const match = String(name || '').match(/(\.[a-z0-9]{2,5})$/i)
-  return match ? match[1].toLowerCase() : '.mkv'
+  const ext = match ? match[1].toLowerCase() : '.mkv'
+  return ALLOWED_VIDEO_EXTS.has(ext) ? ext : '.mkv'
+}
+
+function safeSubExt (ext) {
+  const clean = String(ext || '').replace(/^\./, '').toLowerCase()
+  return ALLOWED_SUB_EXTS.has(clean) ? clean : 'ass'
 }
 
 async function loadCapacitorFs () {
@@ -101,8 +145,8 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   if (!isOfflineCacheSupported()) {
     return { ok: false, error: 'Offline caching is only available on mobile devices' }
   }
-  if (!remoteEp?.id) return { ok: false, error: 'Invalid remote episode' }
-  const id = String(remoteEp.id)
+  const id = String(remoteEp?.id || '')
+  if (!isValidOfflineEpisodeId(id)) return { ok: false, error: 'Invalid remote episode ID' }
   if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
 
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
@@ -111,25 +155,45 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const fsApi = await loadCapacitorFs()
   if (!fsApi?.Filesystem) return { ok: false, error: 'Android filesystem plugin unavailable' }
 
-  const streamUrl = buildRemoteStreamUrl(cfg.url, id, cfg.token)
+  let activeBase = cfg.url
+  try {
+    const clientMod = await import('./client.js')
+    if (typeof clientMod?.getActiveBaseUrl === 'function') {
+      activeBase = clientMod.getActiveBaseUrl(cfg) || cfg.url
+    }
+  } catch {}
+
+  const safeBase = normalizeServerUrl(activeBase)
+  const streamUrl = safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}` : ''
   if (!streamUrl) return { ok: false, error: 'Invalid stream URL' }
+
+  const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
+  const capBytes = maxGb * 1024 * 1024 * 1024
+  const expectedBytes = Number(remoteEp.size) || 0
+  if (expectedBytes > capBytes) {
+    return { ok: false, error: `Episode exceeds the ${maxGb} GB offline cache limit` }
+  }
 
   const { Filesystem, Directory, Encoding } = fsApi
   const relVideoPath = `${OFFLINE_DIR}/${id}${safeExt(remoteEp.name)}`
+  const partVideoPath = `${relVideoPath}.part`
   const controller = new AbortController()
   activeAborts.set(id, controller)
   offlineDownloads.update((m) => ({
     ...m,
-    [id]: { id, name: remoteEp.name || `Episode ${remoteEp.episode}`, progress: 0, receivedBytes: 0, totalBytes: Number(remoteEp.size) || 0 }
+    [id]: { id, name: remoteEp.name || `Episode ${remoteEp.episode}`, progress: 0, receivedBytes: 0, totalBytes: expectedBytes }
   }))
 
+  const savedSubs = []
+  const hadPriorRecord = Boolean(readStoredMap()[id])
+  let renamed = false
   try {
     try {
       await Filesystem.mkdir({ path: OFFLINE_DIR, directory: Directory.Data, recursive: true })
     } catch {}
-    // Remove any partial previous file
+    // Remove any leftover partial temp file
     try {
-      await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data })
+      await Filesystem.deleteFile({ path: partVideoPath, directory: Directory.Data })
     } catch {}
 
     const res = await fetch(streamUrl, {
@@ -138,7 +202,11 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     })
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
 
-    const totalBytes = Number(res.headers.get('content-length')) || Number(remoteEp.size) || 0
+    const totalBytes = Number(res.headers.get('content-length')) || expectedBytes || 0
+    if (totalBytes > capBytes) {
+      try { controller.abort() } catch {}
+      throw new Error(`Episode exceeds the ${maxGb} GB offline cache limit`)
+    }
     const reader = res.body.getReader()
     let receivedBytes = 0
     let firstWrite = true
@@ -149,10 +217,10 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       if (!chunkBytes.byteLength) return
       const b64 = uint8ToBase64(chunkBytes)
       if (firstWrite) {
-        await Filesystem.writeFile({ path: relVideoPath, directory: Directory.Data, data: b64 })
+        await Filesystem.writeFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
         firstWrite = false
       } else {
-        await Filesystem.appendFile({ path: relVideoPath, directory: Directory.Data, data: b64 })
+        await Filesystem.appendFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
       }
     }
 
@@ -161,6 +229,10 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       if (done) break
       if (!value || !value.byteLength) continue
       receivedBytes += value.byteLength
+      if (receivedBytes > capBytes) {
+        try { await reader.cancel() } catch {}
+        throw new Error(`Download exceeded the ${maxGb} GB offline cache limit`)
+      }
       const combined = new Uint8Array(buffer.byteLength + value.byteLength)
       combined.set(buffer, 0)
       combined.set(value, buffer.byteLength)
@@ -183,25 +255,37 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     }
     if (buffer.byteLength) await flushChunk(buffer)
 
+    if (receivedBytes <= 0 || (totalBytes > 0 && receivedBytes !== totalBytes)) {
+      throw new Error('Incomplete download')
+    }
+
+    // Atomically swap completed .part file into place
+    try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
+    await Filesystem.rename({ from: partVideoPath, to: relVideoPath, directory: Directory.Data })
+    renamed = true
+
     const uriRes = await Filesystem.getUri({ path: relVideoPath, directory: Directory.Data })
     const localUri = uriRes?.uri || ''
     const localPath = localUri.startsWith('file://') ? decodeURIComponent(localUri.replace(/^file:\/\//, '')) : localUri
 
     // Download sidecar subtitles alongside the video
-    const savedSubs = []
     for (const sub of remoteEp.subtitles || []) {
-      const subUrl = buildRemoteSubtitleUrl(cfg.url, id, sub.index, cfg.token)
+      const subIdx = Number(sub?.index)
+      if (!Number.isInteger(subIdx) || subIdx < 0 || subIdx > 255) continue
+      const subUrl = safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}/subtitles/${subIdx}` : ''
       if (!subUrl) continue
       try {
         const subRes = await fetch(subUrl, { headers: { authorization: `Bearer ${cfg.token}` }, signal: controller.signal })
         if (!subRes.ok) continue
         const subText = await subRes.text()
-        const relSubPath = `${OFFLINE_DIR}/${id}.sub${sub.index}.${sub.ext || 'ass'}`
+        const relSubPath = `${OFFLINE_DIR}/${id}.sub${subIdx}.${safeSubExt(sub.ext)}`
         await Filesystem.writeFile({ path: relSubPath, directory: Directory.Data, data: subText, encoding: Encoding.UTF8 })
         const subUriRes = await Filesystem.getUri({ path: relSubPath, directory: Directory.Data })
         const subPath = (subUriRes?.uri || '').replace(/^file:\/\//, '')
         savedSubs.push({ name: sub.name, relPath: relSubPath, path: decodeURIComponent(subPath) })
-      } catch {}
+      } catch (subErr) {
+        if (subErr?.name === 'AbortError' || controller.signal.aborted) throw subErr
+      }
     }
 
     const record = {
@@ -216,14 +300,24 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       subtitles: savedSubs,
       savedAt: Date.now()
     }
-    const next = readStoredMap()
-    next[id] = record
-    persistMap(next)
+    await withMapLock(() => {
+      const next = readStoredMap()
+      next[id] = record
+      persistMap(next)
+    })
     await enforceOfflineStorageCap(id)
     toast.success('Saved for offline viewing', { description: record.name })
     return { ok: true, record }
   } catch (err) {
-    try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
+    try { await Filesystem.deleteFile({ path: partVideoPath, directory: Directory.Data }) } catch {}
+    if (renamed && !hadPriorRecord) {
+      try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
+    }
+    for (const s of savedSubs) {
+      if (isSafeOfflineRelPath(s?.relPath)) {
+        try { await Filesystem.deleteFile({ path: s.relPath, directory: Directory.Data }) } catch {}
+      }
+    }
     if (err?.name !== 'AbortError') {
       debug('saveRemoteEpisodeOffline failed:', err)
       toast.error('Offline save failed', { description: String(err?.message || err) })
@@ -264,23 +358,41 @@ export function getOfflineCacheUsage () {
  * episodes (never deleting `protectId`) until total size fits under the cap.
  * @param {string} [protectId]
  */
+async function deleteRecordFiles (rec) {
+  if (!rec) return
+  const fsApi = await loadCapacitorFs()
+  if (!fsApi?.Filesystem) return
+  const { Filesystem, Directory } = fsApi
+  if (isSafeOfflineRelPath(rec.relPath)) {
+    try { await Filesystem.deleteFile({ path: rec.relPath, directory: Directory.Data }) } catch {}
+  }
+  for (const s of rec.subtitles || []) {
+    if (isSafeOfflineRelPath(s?.relPath)) {
+      try { await Filesystem.deleteFile({ path: s.relPath, directory: Directory.Data }) } catch {}
+    }
+  }
+}
+
 export async function enforceOfflineStorageCap (protectId = '') {
   if (!isOfflineCacheSupported()) return 0
   const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
   const capBytes = maxGb * 1024 * 1024 * 1024
-  const list = Object.values(readStoredMap()).sort((a, b) => (Number(a?.savedAt) || 0) - (Number(b?.savedAt) || 0))
-  let total = list.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
-  let removed = 0
-  for (const rec of list) {
-    if (total <= capBytes) break
-    if (!rec?.id || rec.id === protectId) continue
-    const ok = await removeOfflineEpisode(rec.id)
-    if (ok) {
+  return withMapLock(async () => {
+    const map = readStoredMap()
+    const list = Object.values(map).sort((a, b) => (Number(a?.savedAt) || 0) - (Number(b?.savedAt) || 0))
+    let total = list.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
+    let removed = 0
+    for (const rec of list) {
+      if (total <= capBytes) break
+      if (!rec?.id || rec.id === protectId) continue
+      await deleteRecordFiles(rec)
+      delete map[rec.id]
       total -= Number(rec.size) || 0
       removed++
     }
-  }
-  return removed
+    if (removed > 0) persistMap(map)
+    return removed
+  })
 }
 
 export async function clearAllOfflineEpisodes () {
@@ -297,22 +409,15 @@ export async function removeOfflineEpisode (episodeId) {
   const id = String(episodeId || '')
   if (!id) return false
   cancelOfflineDownload(id)
-  const map = readStoredMap()
-  const rec = map[id]
-  if (!rec) return false
-  const fsApi = await loadCapacitorFs()
-  if (fsApi?.Filesystem) {
-    const { Filesystem, Directory } = fsApi
-    try { await Filesystem.deleteFile({ path: rec.relPath, directory: Directory.Data }) } catch {}
-    for (const s of rec.subtitles || []) {
-      if (s?.relPath) {
-        try { await Filesystem.deleteFile({ path: s.relPath, directory: Directory.Data }) } catch {}
-      }
-    }
-  }
-  delete map[id]
-  persistMap(map)
-  return true
+  return withMapLock(async () => {
+    const latest = readStoredMap()
+    const rec = latest[id]
+    if (!rec) return false
+    await deleteRecordFiles(rec)
+    delete latest[id]
+    persistMap(latest)
+    return true
+  })
 }
 
 /** Auto-delete local offline copy once an episode finishes when `autoDeleteOfflineWatched` is enabled. */

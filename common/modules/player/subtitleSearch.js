@@ -8,6 +8,35 @@
  */
 
 const SUB_FILE_RX = /\.(ass|ssa|srt|vtt)(\.xz|\.gz)?$/i
+const MAX_SUBTITLE_BYTES = 15 * 1024 * 1024
+const FETCH_TIMEOUT_MS = 15_000
+
+async function readStreamTextWithCap (stream, maxBytes) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let total = 0
+  let text = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+    return { ok: true, content: text }
+  } catch (err) {
+    await reader.cancel().catch(() => {})
+    throw err
+  } finally {
+    try { reader.releaseLock() } catch {}
+  }
+}
 
 /**
  * Extract downloadable subtitle attachment candidates from an AnimeTosho JSON feed list.
@@ -114,7 +143,8 @@ export async function searchOnlineSubtitles ({
   if (cleanKey && Number.isSafeInteger(aid) && aid > 0) {
     try {
       const searchRes = await fetchImpl(`https://jimaku.cc/api/entries/search?anilist_id=${aid}`, {
-        headers: { Authorization: cleanKey }
+        headers: { Authorization: cleanKey },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
       })
       if (searchRes.ok) {
         const entries = await searchRes.json()
@@ -122,7 +152,8 @@ export async function searchOnlineSubtitles ({
         if (entryId) {
           const epParam = episode != null && Number.isFinite(Number(episode)) ? `?episode=${Number(episode)}` : ''
           const filesRes = await fetchImpl(`https://jimaku.cc/api/entries/${entryId}/files${epParam}`, {
-            headers: { Authorization: cleanKey }
+            headers: { Authorization: cleanKey },
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
           })
           if (filesRes.ok) {
             const files = await filesRes.json()
@@ -143,7 +174,9 @@ export async function searchOnlineSubtitles ({
     const epStr = episode != null && Number.isFinite(Number(episode)) ? ` ${String(Number(episode)).padStart(2, '0')}` : ''
     const q = encodeURIComponent(`${cleanTitle}${epStr}`.trim())
     try {
-      const res = await fetchImpl(`https://feed.animetosho.org/json?q=${q}`)
+      const res = await fetchImpl(`https://feed.animetosho.org/json?q=${q}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+      })
       if (res.ok) {
         const data = await res.json()
         results.push(...parseAnimeToshoAttachments(data, episode))
@@ -173,17 +206,25 @@ export async function downloadOnlineSubtitle (url, { fetchImpl = globalThis.fetc
   if (!/^https?:\/\//i.test(clean)) return { ok: false, error: 'Invalid subtitle URL' }
   if (typeof fetchImpl !== 'function') return { ok: false, error: 'Fetch unavailable' }
   try {
-    const res = await fetchImpl(clean)
+    const res = await fetchImpl(clean, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    const contentLength = Number(res.headers?.get?.('content-length'))
+    if (Number.isFinite(contentLength) && contentLength > MAX_SUBTITLE_BYTES) {
+      res.body?.cancel?.().catch(() => {})
+      return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
+    }
     let text = ''
-    if (/\.gz($|\?)/i.test(clean) && typeof DecompressionStream === 'function' && res.body) {
-      const ds = new DecompressionStream('gzip')
-      const decompressed = new Response(res.body.pipeThrough(ds))
-      text = await decompressed.text()
+    if (res.body && typeof res.body.getReader === 'function') {
+      const stream = (/\.gz($|\?)/i.test(clean) && typeof DecompressionStream === 'function')
+        ? res.body.pipeThrough(new DecompressionStream('gzip'))
+        : res.body
+      const readRes = await readStreamTextWithCap(stream, MAX_SUBTITLE_BYTES)
+      if (!readRes.ok) return readRes
+      text = readRes.content
     } else {
       text = await res.text()
     }
-    if (!text || text.length > 15 * 1024 * 1024 || text.includes('\0')) {
+    if (!text || text.length > MAX_SUBTITLE_BYTES || text.includes('\0')) {
       return { ok: false, error: 'Subtitle file is empty or binary' }
     }
     return { ok: true, content: text }

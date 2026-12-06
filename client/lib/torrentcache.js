@@ -1,8 +1,19 @@
-import { join } from 'path'
-import { mkdir, readFile, writeFile, unlink, access, readdir, truncate } from 'fs/promises'
+import { join, resolve, sep } from 'path'
+import { mkdir, readFile, writeFile, unlink, access, readdir, rename } from 'fs/promises'
+import { randomBytes } from 'crypto'
 import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
 import { protectWritePlace } from './writePlaces.js'
+
+function resolveSafeKeyPath (baseDir, key) {
+  if (typeof key !== 'string' || !key || key === '.' || key === '..' || key.includes('/') || key.includes('\\') || key.includes('\0')) {
+    return null
+  }
+  const base = resolve(baseDir)
+  const target = resolve(base, key)
+  if (!target.startsWith(base + sep)) return null
+  return target
+}
 
 export default class Cache {
 
@@ -14,6 +25,8 @@ export default class Cache {
     const targetPath = join(torrentPath, 'shiru-cache')
     protectWritePlace(targetPath) // No release writes into it, wherever the release itself is written (writePlaces.js).
     this.cacheFolder = mkdir(targetPath, { recursive: true }).then(() => targetPath)
+    /** @type {Map<string, Promise<void>>} */
+    this._writeLocks = new Map()
   }
 
   /**
@@ -24,12 +37,14 @@ export default class Cache {
   async get(key) {
     if (!key) return null
     try {
-      const data = await readFile(join(await this.cacheFolder, key))
+      const target = resolveSafeKeyPath(await this.cacheFolder, key)
+      if (!target) return null
+      const data = await readFile(target)
       if (!data.length) return null
       const parsed = await parseTorrent(data)
       const customFields = {}
-      for (const [key, value] of Object.entries(bencode.decode(data))) {
-        if (!(key in parsed)) customFields[key] = value
+      for (const [k, value] of Object.entries(bencode.decode(data))) {
+        if (!(k in parsed)) customFields[k] = value
       }
       const { announce, urlList, ...safeParsed } = { ...parsed, ...customFields }
       return safeParsed
@@ -46,7 +61,9 @@ export default class Cache {
   async getJSON(key) {
     if (!key) return null
     try {
-      const data = await readFile(join(await this.cacheFolder, key), 'utf8')
+      const target = resolveSafeKeyPath(await this.cacheFolder, key)
+      if (!target) return null
+      const data = await readFile(target, 'utf8')
       return data.length ? JSON.parse(data) : null
     } catch {
       return null
@@ -54,7 +71,7 @@ export default class Cache {
   }
 
   /**
-   * Encodes and writes a value to storage by key.
+   * Encodes and writes a value to storage by key atomically, serialized per key.
    * @param {string} key - The key (filename) to write.
    * @param {Object} value - The value to encode and store.
    * @param {boolean} bencoded - Whether the data should be bencoded or not, bencode is used by default.
@@ -63,18 +80,25 @@ export default class Cache {
   async set(key, value, bencoded = true) {
     const buffer = bencoded ? bencode.encode(value) : Buffer.from(JSON.stringify(value))
     if (!buffer.length) return
-    const path = join(await this.cacheFolder, key)
+    const dir = await this.cacheFolder
+    const target = resolveSafeKeyPath(dir, key)
+    if (!target) return
+    const prev = this._writeLocks.get(key) || Promise.resolve()
+    const next = prev.catch(() => {}).then(async () => {
+      const tmp = `${target}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
+      try {
+        await writeFile(tmp, buffer, { mode: 0o666 })
+        await rename(tmp, target)
+      } catch (error) {
+        await unlink(tmp).catch(() => {})
+        console.debug(error)
+      }
+    })
+    this._writeLocks.set(key, next)
     try {
-      await writeFile(path, buffer, { mode: 0o666, flag: 'r+' })
-      await truncate(path, buffer.length) // 'r+' keeps an older, longer entry's tail: a shorter one would not read back
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        try {
-          await writeFile(path, buffer, { mode: 0o666 })
-        } catch (error) {
-          console.debug(error)
-        }
-      } else console.debug(error)
+      await next
+    } finally {
+      if (this._writeLocks.get(key) === next) this._writeLocks.delete(key)
     }
   }
 
@@ -86,7 +110,10 @@ export default class Cache {
    */
   async delete(key, path = null) {
     try {
-      return await unlink(join(await path ?? await this.cacheFolder, key))
+      const base = await path ?? await this.cacheFolder
+      const target = resolveSafeKeyPath(base, key)
+      if (!target) return null
+      return await unlink(target)
     } catch {
       return null
     }
@@ -100,7 +127,10 @@ export default class Cache {
    */
   async exists(key, path = null) {
     try {
-      await access(join(await path ?? await this.cacheFolder, key))
+      const base = await path ?? await this.cacheFolder
+      const target = resolveSafeKeyPath(base, key)
+      if (!target) return false
+      await access(target)
       return true
     } catch {
       return false
@@ -114,7 +144,7 @@ export default class Cache {
   async *entries() {
     try {
       for (const file of (await readdir(await this.cacheFolder, { withFileTypes: true }))) {
-        if (!file.isDirectory()) {
+        if (!file.isDirectory() && !file.name.includes('.tmp.')) {
           const res = await this.get(file.name)
           if (res) yield res
         }
@@ -130,7 +160,9 @@ export default class Cache {
    */
   async list() {
     try {
-      return (await readdir(await this.cacheFolder, { withFileTypes: true })).filter(item => !item.isDirectory()).map(({ name }) => name)
+      return (await readdir(await this.cacheFolder, { withFileTypes: true }))
+        .filter(item => !item.isDirectory() && !item.name.includes('.tmp.'))
+        .map(({ name }) => name)
     } catch {
       return []
     }

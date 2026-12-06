@@ -15,12 +15,13 @@
  * one article per connection. Only a file whose every part passed its checksum and whose bytes cover exactly the size the post
  * declares is renamed to its real name; any failure or a cancel deletes the `.part`.
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import Debug from 'debug'
 import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
-import { repairFile } from './par2.js'
+import { repairFile, readPar2 } from './par2.js'
 import { isDangerousTorrentFileName, formatDangerousFilesMessage, writtenFileName } from '@/modules/torrentSafety.js'
 import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
@@ -31,6 +32,24 @@ const debug = Debug('ui:seasonal:usenetFetch')
 const DEFAULT_CONNECTIONS = 8
 /** The largest file taken from a post whose NZB lists no article sizes: 64 GiB. */
 const MAX_UNLISTED_FILE_BYTES = 64 * 1024 ** 3
+/** Cumulative PAR2 volume byte cap kept in memory during repair (128 MiB). */
+const MAX_PAR2_TOTAL_BYTES = 128 * 1024 * 1024
+/** Allowlisted file extensions for the built-in Usenet downloader. */
+const ALLOWED_USENET_EXT = new Set([
+  '.mkv', '.mp4', '.webm', '.m4v', '.mov', '.avi', '.ts', '.m2ts', '.wmv', '.flv', '.ogm', '.ogv',
+  '.ass', '.ssa', '.srt', '.vtt', '.sub', '.idx', '.sup', '.pgs', '.smi', '.mks',
+  '.mka', '.flac', '.opus', '.aac', '.ac3', '.eac3', '.dts', '.m4a', '.mp3', '.ogg', '.wav',
+  '.ttf', '.otf', '.woff', '.woff2', '.chapters',
+  '.par2', '.nfo', '.sfv', '.md5', '.txt', '.jpg', '.jpeg', '.png', '.webp', '.xml', '.bin'
+])
+
+function isAllowedUsenetFileName (name) {
+  const base = path.basename(String(name || '').trim())
+  if (!base || base.startsWith('.')) return false
+  if (isDangerousTorrentFileName(base)) return false
+  const ext = path.extname(base).toLowerCase()
+  return ALLOWED_USENET_EXT.has(ext)
+}
 
 /** A dropped connection retries the article it was fetching on a fresh connection this many times before the download fails. */
 export const ARTICLE_RETRIES = 2
@@ -133,12 +152,23 @@ export async function downloadNzb (opts) {
   if (!payload.length) return fail('bad_nzb')
   // Obfuscated posts are common and only resolve after extraction, which we do not do.
   if (payload.some((file) => /\.(?:rar|7z|zip|001)\b/i.test(file.subject))) return fail('needs_extraction')
-  // Every name is cleared before the first byte of any of them is fetched (the per-file gate below repeats it at write time).
-  const unsafe = payload.map((file) => path.basename(fileNameFromSubject(file.subject) || '')).filter((name) => name && isDangerousTorrentFileName(name))
-  if (unsafe.length) {
-    debug(`blocked unsafe NZB payload: ${unsafe.join(', ')}`)
-    return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage(unsafe) }
+  // Hard-block dangerous executables/scripts; skip benign unknown/extensionless sidecar entries if valid media remains.
+  const dangerous = payload.map((file) => path.basename(fileNameFromSubject(file.subject) || '')).filter((name) => name && isDangerousTorrentFileName(name))
+  if (dangerous.length) {
+    debug(`blocked dangerous NZB payload: ${dangerous.join(', ')}`)
+    return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage(dangerous) }
   }
+  const allowedPayload = payload.filter((file) => {
+    const name = path.basename(fileNameFromSubject(file.subject) || '')
+    return !name || isAllowedUsenetFileName(name)
+  })
+  if (!allowedPayload.length) {
+    const rejected = payload.map((file) => path.basename(fileNameFromSubject(file.subject) || '')).filter(Boolean)
+    debug(`blocked unsupported NZB payload: ${rejected.join(', ')}`)
+    return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage(rejected) }
+  }
+  payload.length = 0
+  payload.push(...allowedPayload)
   if (!opts.server?.host) return fail('no_provider')
   // The viewer's download folder, never a temporary one: with none chosen, say so before anything is fetched.
   const destDir = typeof opts.destDir === 'string' ? opts.destDir.trim() : ''
@@ -232,7 +262,7 @@ async function downloadNzbFile (file, opts, progress) {
    * Checked against the file name the writer would actually use, so it cannot disagree with what lands on disk.
    */
   const declaredName = path.basename(fileNameFromSubject(file.subject) || '')
-  if (declaredName && isDangerousTorrentFileName(declaredName)) {
+  if (declaredName && !isAllowedUsenetFileName(declaredName)) {
     debug(`blocked unsafe NZB payload: ${declaredName}`)
     return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([declaredName]) }
   }
@@ -244,7 +274,7 @@ async function downloadNzbFile (file, opts, progress) {
   // would read as a range, and is a legal filename character that must not be replaced ("Show - 01.mkv" stays as it is).
   const safe = path.basename(name).replace(/[<>:"|?*]/g, '_')
   // Re-checked after sanitising so what gets written is exactly what was cleared.
-  if (isDangerousTorrentFileName(safe)) {
+  if (!isAllowedUsenetFileName(safe)) {
     debug(`blocked unsafe NZB payload at write: ${safe}`)
     return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([safe]) }
   }
@@ -256,7 +286,7 @@ async function downloadNzbFile (file, opts, progress) {
   }
   const dest = path.join(opts.destDir, safe)
   if (path.dirname(path.resolve(dest)) !== path.resolve(opts.destDir)) return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([safe]) }
-  const partPath = `${dest}.part`
+  let partPath = `${dest}.part`
 
   const signal = opts.signal
   const segments = file.segments
@@ -292,13 +322,24 @@ async function downloadNzbFile (file, opts, progress) {
   if (signal?.aborted) return fail('aborted')
   signal?.addEventListener?.('abort', onAbort, { once: true })
 
+  const opener = opts.openFile || ((p, flags) => fs.promises.open(p, flags))
   /** @type {FileHandleLike | null} */
   let handle = null
   try {
-    handle = await (opts.openFile || ((p, flags) => fs.promises.open(p, flags)))(partPath, 'w')
+    handle = await opener(partPath, 'wx')
   } catch (e) {
-    signal?.removeEventListener?.('abort', onAbort)
-    return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')
+    if (e?.code === 'EEXIST') {
+      partPath = `${dest}.${crypto.randomBytes(4).toString('hex')}.part`
+      try {
+        handle = await opener(partPath, 'wx')
+      } catch (e2) {
+        signal?.removeEventListener?.('abort', onAbort)
+        return fail(reasonOfError(e2) === 'no_space' ? 'no_space' : 'cannot_write')
+      }
+    } else {
+      signal?.removeEventListener?.('abort', onAbort)
+      return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')
+    }
   }
 
   /** Each worker owns one connection, reused across articles — reconnecting per article is what makes naive implementations slow. */
@@ -415,7 +456,7 @@ async function downloadNzbFile (file, opts, progress) {
   }
   if (damagedReason && (!verdict || ['corrupt', 'incomplete'].includes(verdict.reason))) {
     const missing = missingParts || verdict?.missing || 0
-    return { ok: false, damaged: true, partPath, dest, name: safe, reason: damagedReason, detail: FAILURE_TEXT[damagedReason], ...(missing ? { missing } : {}) }
+    return { ok: false, damaged: true, partPath, dest, name: safe, sizeLimit, reason: damagedReason, detail: FAILURE_TEXT[damagedReason], ...(missing ? { missing } : {}) }
   }
   if (verdict) {
     await fs.promises.rm(partPath, { force: true }).catch(() => {})
@@ -453,8 +494,8 @@ async function repairDownload (damaged, par2, opts, progress) {
   const order = [...(own.length ? own : par2)].sort((a, b) => blocks(a) - blocks(b))
   /** @type {string[]} */
   const fetched = []
-  /** @type {Buffer[]} */
-  const buffers = []
+  const parsedSets = new Map()
+  let totalPar2Bytes = 0
   let result = null
   try {
     for (const file of order) {
@@ -463,8 +504,20 @@ async function repairDownload (damaged, par2, opts, progress) {
       // A repair file that could not be fetched whole is left out; the next one may do.
       if (!one.ok) continue
       fetched.push(one.path)
-      buffers.push(await fs.promises.readFile(one.path))
-      result = await repairFile({ filePath: damaged.partPath, fileName: damaged.name, par2: buffers })
+      const st = await fs.promises.stat(one.path).catch(() => null)
+      if (!st || totalPar2Bytes + st.size > MAX_PAR2_TOTAL_BYTES) {
+        debug('repair stopped: PAR2 volume size exceeds memory cap')
+        break
+      }
+      totalPar2Bytes += st.size
+      const volBuf = await fs.promises.readFile(one.path)
+      readPar2([volBuf], parsedSets)
+      result = await repairFile({
+        filePath: damaged.partPath,
+        fileName: damaged.name,
+        par2: parsedSets,
+        maxFileBytes: damaged.sizeLimit
+      })
       if (result.ok || result.reason === 'not_repairable') break
     }
   } catch (e) {

@@ -5,11 +5,25 @@
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { mediaCache } from '@/modules/cache.js'
-import { getAllAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged } from '@/modules/anime/animeprogress.js'
 import { remoteLibraryEpisodes } from './client.js'
 
+const PREVIEW_CHANNEL_STORAGE_KEY = 'shiru:tvHadPreviewChannelPrograms'
 let initialized = false
 let syncTimer = null
+let hadPreviewChannelPrograms = (() => {
+  try { return typeof localStorage !== 'undefined' && localStorage.getItem(PREVIEW_CHANNEL_STORAGE_KEY) === '1' } catch { return false }
+})()
+
+function setHadPreviewChannelPrograms (val) {
+  hadPreviewChannelPrograms = !!val
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (hadPreviewChannelPrograms) localStorage.setItem(PREVIEW_CHANNEL_STORAGE_KEY, '1')
+      else localStorage.removeItem(PREVIEW_CHANNEL_STORAGE_KEY)
+    }
+  } catch {}
+}
 
 export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
   const seenShow = new Set()
@@ -20,19 +34,21 @@ export function buildWatchNextPrograms (entries = [], cachedMedias = {}) {
   for (const e of sorted) {
     const mediaId = Number(e.mediaId)
     if (seenShow.has(mediaId)) continue
+    seenShow.add(mediaId)
     const dur = Number(e.safeduration) || 0
     const cur = Number(e.currentTime) || 0
-    // Skip episodes that are essentially finished (>= 94% watched)
+    // Skip episodes that are essentially finished (>= 94% watched); because the most recent
+    // entry for this show is already finished, do not resurface an older unfinished episode.
     if (dur > 0 && cur / dur >= 0.94) continue
     const media = cachedMedias?.[mediaId] || null
     const title = media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || e.name || ''
     if (!title) continue
-    seenShow.add(mediaId)
+    const epNum = Number(e.episode)
     out.push({
       mediaId,
-      episode: Number(e.episode) || 1,
+      episode: Number.isFinite(epNum) ? epNum : 1,
       title,
-      posterUrl: media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || '',
+      posterUrl: media?.coverImage?.extraLarge || media?.coverImage?.large || media?.bannerImage || '',
       currentTimeMs: Math.round(cur * 1000),
       durationMs: Math.round(dur * 1000),
       updatedAt: Number(e.updatedAt) || Date.now()
@@ -55,11 +71,12 @@ export function buildPreviewChannelPrograms (remoteEpisodes = [], watchNextProgr
     const title = media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || ep.name || ''
     if (!title) continue
     seen.add(mediaId)
+    const epNum = Number(ep.episode)
     out.push({
       mediaId,
-      episode: Number(ep.episode) || 1,
+      episode: Number.isFinite(epNum) ? epNum : 1,
       title,
-      posterUrl: media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || ''
+      posterUrl: media?.coverImage?.extraLarge || media?.coverImage?.large || media?.bannerImage || ''
     })
     if (out.length >= 15) break
   }
@@ -90,7 +107,11 @@ export function scheduleTvWatchNextSync () {
     if (typeof ANDROID.syncTvPreviewChannel === 'function') {
       const channelPrograms = buildPreviewChannelPrograms(remoteLibraryEpisodes.value || [], programs, cached)
       if (channelPrograms.length) {
+        setHadPreviewChannelPrograms(true)
         ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiru: Library & Airing').catch(() => {})
+      } else if (hadPreviewChannelPrograms) {
+        setHadPreviewChannelPrograms(false)
+        ANDROID.syncTvPreviewChannel([], 'Shiru: Library & Airing').catch(() => {})
       }
     }
   }, 2000)
@@ -101,6 +122,7 @@ export function initTvWatchNext () {
   if (initialized || !SUPPORTS.isTV) return
   initialized = true
   onAnimeProgressSaved(() => scheduleTvWatchNextSync())
+  onAnimeProgressMerged(() => scheduleTvWatchNextSync())
   remoteLibraryEpisodes.subscribe(() => scheduleTvWatchNextSync())
   scheduleTvWatchNextSync()
 }

@@ -74,6 +74,25 @@ export function entryControl (root, active, controls, isShown = () => true) {
 }
 
 /**
+ * Whether an element is visible by CSS (`display` and `visibility` on itself or an ancestor).
+ * Uses `checkVisibility` when present (WebView 105+), with a safe fallback for older Android TV WebViews.
+ * @param {Element} el
+ * @returns {boolean}
+ */
+export function isElementShown (el) {
+  if (!el) return false
+  if (typeof el.checkVisibility === 'function') {
+    return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })
+  }
+  const hasBoxes = typeof el.getClientRects === 'function' ? el.getClientRects().length > 0 : true
+  if (!hasBoxes) return false
+  if (typeof getComputedStyle === 'function') {
+    try { return getComputedStyle(el).visibility !== 'hidden' } catch {}
+  }
+  return true
+}
+
+/**
  * The window's controls the arrows count, in their order, visible ones only (for SoftModal's move into a window that opens).
  * @param {Element} root
  * @returns {HTMLElement[]}
@@ -83,7 +102,7 @@ export function windowControls (root) {
   // Hidden by visibility counts as hidden too (WebView 105-120 knows the option only as checkVisibilityCSS): an opening window
   // put the focus on a control no one could see (review of 3 Dec).
   return /** @type {HTMLElement[]} */ ([...root.querySelectorAll(CONTROL_SELECTOR)])
-    .filter((el) => !el.getAttribute('aria-hidden') && el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))
+    .filter((el) => !el.getAttribute('aria-hidden') && isElementShown(el))
 }
 
 /**

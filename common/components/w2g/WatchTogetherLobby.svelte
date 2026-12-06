@@ -153,12 +153,13 @@
   function groupMessages (list) {
     if (!list?.length) return []
     const grouped = []
-    for (const { message, user, type, date } of list.slice(-50)) {
+    for (const { message, user, memberId, type, date } of list.slice(-50)) {
+      const senderKey = memberId ?? user?.id
       const last = grouped[grouped.length - 1]
-      if (last && last.type === type && last.user?.id === user?.id) {
+      if (last && last.type === type && last.senderKey === senderKey) {
         last.messages.push(message)
       } else {
-        grouped.push({ user, messages: [message], type, date })
+        grouped.push({ user, senderKey, messages: [message], type, date })
       }
     }
     return grouped
@@ -169,8 +170,25 @@
     return label ? label.slice(0, 1).toUpperCase() : 'A'
   }
 
+  const TRUSTED_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
+  function sanitizeAvatarUrl (raw) {
+    if (typeof raw !== 'string') return ''
+    const trimmed = raw.trim()
+    if (!trimmed) return ''
+    if (/^\.\/[A-Za-z0-9._/-]+$/.test(trimmed)) return trimmed
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol !== 'https:') return ''
+      const host = parsed.hostname.toLowerCase()
+      if (TRUSTED_AVATAR_HOSTS.has(host) || host.endsWith('.anilist.co') || host.endsWith('.myanimelist.net')) {
+        return parsed.href
+      }
+    } catch {}
+    return ''
+  }
+
   function avatarUrl (user) {
-    return user?.avatar?.medium || user?.picture || ''
+    return sanitizeAvatarUrl(user?.avatar?.medium) || sanitizeAvatarUrl(user?.picture) || ''
   }
 
   function profileClick (user) {

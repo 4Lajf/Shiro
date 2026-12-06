@@ -142,11 +142,13 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
  */
 export function serveLibraryWatch (ipcMain, options = {}) {
   let page = null
+  const fromApp = typeof options.fromApp === 'function' ? options.fromApp : null
   const libraryWatch = makeLibraryWatch({
     ...options,
     onChange: () => { try { if (page && !page.isDestroyed?.()) page.send('common:onLibraryFoldersChanged') } catch (_) {} }
   })
   ipcMain.handle('common:watchLibraryFolders', (event, roots) => {
+    if (fromApp && !fromApp(event)) return 0
     page = event.sender
     return libraryWatch.set(roots).length
   })

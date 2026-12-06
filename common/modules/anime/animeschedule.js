@@ -161,7 +161,7 @@ class AnimeSchedule {
 
     async findNewNotifications() {
         for (const type of ['Dub', 'Sub', 'Hentai']) {
-            if (type === 'Hentai' && settings.value.adult !== 'hentai') return
+            if (type === 'Hentai' && settings.value.adult !== 'hentai') return []
             const key = `${type.toLowerCase()}Announce`
             const notifyKey = `announced${type}s`
             const airingListKey = `${type === 'Hentai' ? 'sub' : type.toLowerCase()}AiringLists`
@@ -191,7 +191,7 @@ class AnimeSchedule {
                     const isFollowing = () => {
                         if (!Helper.isAuthorized()) return false
                         const mediaList = Helper.isAniAuth()
-                            ? Helper.requireUserListBuckets(res).find(({ status }) => status === 'CURRENT' || status === 'REPEATING' || status === 'COMPLETED' || status === 'PAUSED' || status === 'PLANNING')?.entries
+                            ? Helper.requireUserListBuckets(res).filter(({ status }) => status === 'CURRENT' || status === 'REPEATING' || status === 'COMPLETED' || status === 'PAUSED' || status === 'PLANNING').flatMap((list) => list.entries || [])
                             : Helper.requireUserListBuckets(res).filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT') || node.my_list_status.is_rewatching || node.my_list_status.status === Helper.statusMap('COMPLETED') || node.my_list_status.status === Helper.statusMap('PAUSED') || node.my_list_status.status === Helper.statusMap('PLANNING'))
                         if (!mediaList) return false
                         return (cachedMedia?.relations?.edges?.map(edge => edge.node.id) || []).some(id => (Helper.isAniAuth() ? mediaList.map(({ media }) => media?.id) : mediaList.map(({ node }) => node.id)).includes(id))
@@ -287,8 +287,10 @@ class AnimeSchedule {
             }
             return { changed: false }
         })().catch((error) => {
-            this.manifestCache.promise = { changed: true, force: true }
+            const fallback = { changed: true, force: true }
+            if (this.manifestCache) this.manifestCache.promise = Promise.resolve(fallback)
             debug(`Failed to request last updated manifest, this is likely due to an outage and no cached data was found... allowing attempts to fetch direct from source.`, error)
+            return fallback
         })
         this.manifestCache = { promise, expiry: now + 60_000 }
         return promise
@@ -439,7 +441,7 @@ class AnimeSchedule {
 
         const results = this.structureResolveResults(items, type)
         if (type === 'Dub' || type === 'Sub' || type === 'Hentai') {
-            if (type === 'Hentai' && settings.value.adult !== 'hentai') return
+            if (type === 'Hentai' && settings.value.adult !== 'hentai') return []
             const lastNotified = cache.getEntry(caches.NOTIFICATIONS, `last${type}`)
             const newReleases = combinedItems?.data?.Page?.media?.filter(media => {
                 const airedAt = Math.floor(new Date(media.episode.airedAt).getTime() / 1_000)
@@ -516,7 +518,7 @@ class AnimeSchedule {
 
     async fromPending (result, i) {
         const array = await result
-        return array[i]
+        return array?.[i]
     }
 }
 

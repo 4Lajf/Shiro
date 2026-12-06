@@ -10,9 +10,10 @@
  * (usenetIndexers.js `keyedNzbUrl`), so a key handed over with another host's link goes nowhere.
  */
 import { MAX_NZB_CHARS } from '@/modules/seasonal/grab/nzbLimits.js'
+import { validateExtensionFetchUrl } from '../extensionFetch.js'
 import { app } from 'electron'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, indexerForUrl,
@@ -27,8 +28,11 @@ const usagePath = () => join(app.getPath('userData'), 'seasonal', 'indexer-usage
 export const indexerBudget = createIndexerBudget({
   load: () => JSON.parse(readFileSync(usagePath(), 'utf8')),
   save: (state) => {
+    const file = usagePath()
     mkdirSync(join(app.getPath('userData'), 'seasonal'), { recursive: true })
-    writeFileSync(usagePath(), JSON.stringify(state), 'utf8')
+    const tmp = `${file}.tmp.${process.pid}`
+    writeFileSync(tmp, JSON.stringify(state), 'utf8')
+    renameSync(tmp, file)
   }
 })
 
@@ -52,16 +56,18 @@ function dailyLimit (/** @type {string} */ indexer, /** @type {string} */ kind) 
 export async function fetchNzbContent (url, apikey) {
   const u = String(url || '')
   if (!u) throw new Error('missing nzb url')
+  const urlCheck = validateExtensionFetchUrl(u)
+  if (!urlCheck.ok) throw new Error(urlCheck.error || 'invalid nzb url')
   const indexer = indexerForUrl(u)
   // An NZB longer than the app reads (nzbLimits.js) is given up while it arrives.
-  if (!indexer) return fetchText(u, { maxResponseBytes: MAX_NZB_CHARS })
+  if (!indexer) return fetchText(u, { maxResponseBytes: MAX_NZB_CHARS, publicOnly: true })
   const key = `${indexer.id}|${stripApiKey(u)}`
   const cached = nzbCache.get(key)
   if (cached) return cached
   if (!indexerBudget.take(indexer.id, 'nzb')) throw dailyLimit(indexer.id, 'nzb')
   try {
     // One request per budget unit: a retry here would spend the indexer's own daily cap (ameNZB 100 NZB/day) without being counted.
-    const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0, maxResponseBytes: MAX_NZB_CHARS })
+    const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0, maxResponseBytes: MAX_NZB_CHARS, publicOnly: true })
     nzbCache.set(key, xml)
     return xml
   } catch (e) {

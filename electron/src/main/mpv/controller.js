@@ -92,6 +92,8 @@ export class ElectronMpvController {
   #lastTimeEmitAt = 0
   #lastFrameAt = 0
   #lastFrameDeltaMs = 0
+  #lastRequestedTarget = ''
+  #lastLoadedTarget = ''
   #tempFiles = new Set()
   #destroyed = false
 
@@ -274,9 +276,12 @@ export class ElectronMpvController {
       const trackList = this.#player.getRawProperty('track-list', 'node') || []
       const chapterList = this.#player.getRawProperty('chapter-list', 'node') || []
       const loadedPath = String(this.#player.getRawProperty('path', 'node') || '')
+      const reportedPath = (loadedPath && loadedPath === this.#lastLoadedTarget && this.#lastRequestedTarget)
+        ? this.#lastRequestedTarget
+        : loadedPath
       this.#sendEvent({
         type: 'file-loaded',
-        ...(loadedPath ? { path: loadedPath } : {}),
+        ...(reportedPath ? { path: reportedPath } : {}),
         duration,
         videoWidth: Number(vp.dw || vp.w) || 0,
         videoHeight: Number(vp.dh || vp.h) || 0,
@@ -344,6 +349,8 @@ export class ElectronMpvController {
     }
 
     this.#presentedFrames = 0
+    this.#lastRequestedTarget = (localPath && typeof localPath === 'string') ? localPath : String(url || '').trim()
+    this.#lastLoadedTarget = target
     this.#player.command('loadfile', target, 'replace')
     return { ok: true, target: localPath ? 'local' : 'http' }
   }

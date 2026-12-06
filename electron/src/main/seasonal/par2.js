@@ -98,9 +98,7 @@ const hex = (buf) => Buffer.from(buf).toString('hex')
  * Every packet whose own MD5 holds, from any number of `.par2` files, grouped by recovery set.
  * @param {Buffer[]} buffers
  */
-export function readPar2 (buffers) {
-  /** @type {Map<string, { main: any, files: Map<string, any>, ifsc: Map<string, Buffer[]>, recovery: Map<number, Buffer> }>} */
-  const sets = new Map()
+export function readPar2 (buffers, sets = new Map()) {
   const setOf = (id) => {
     let s = sets.get(id)
     if (!s) { s = { main: null, files: new Map(), ifsc: new Map(), recovery: new Map() }; sets.set(id, s) }
@@ -140,24 +138,32 @@ export function readPar2 (buffers) {
   return sets
 }
 
-/** Solve A x = b over GF(2^16): the inverse of a k-by-k matrix, or null when it has none. @param {number[][]} a */
-function invert (a) {
+/** Solve A x = b over GF(2^16): the inverse of a k-by-k matrix, or null when it has none. @param {number[][]} a @param {() => Promise<void>} [pause] */
+async function invert (a, pause) {
   const k = a.length
-  const m = a.map((row, i) => [...row, ...Array.from({ length: k }, (_, j) => (i === j ? 1 : 0))])
+  const m = a.map((row, i) => {
+    const line = new Uint16Array(2 * k)
+    for (let j = 0; j < k; j++) line[j] = row[j] & 0xffff
+    line[k + i] = 1
+    return line
+  })
   for (let c = 0; c < k; c++) {
     let p = c
     while (p < k && !m[p][c]) p++
     if (p === k) return null
     ;[m[c], m[p]] = [m[p], m[c]]
     const inv = gfDiv(1, m[c][c])
-    for (let j = 0; j < 2 * k; j++) m[c][j] = gfMul(m[c][j], inv)
+    const pivotRow = m[c]
+    for (let j = 0; j < 2 * k; j++) pivotRow[j] = gfMul(pivotRow[j], inv)
     for (let r = 0; r < k; r++) {
       if (r === c || !m[r][c]) continue
-      const f = m[r][c]
-      for (let j = 0; j < 2 * k; j++) m[r][j] ^= gfMul(f, m[c][j])
+      const row = m[r]
+      const f = row[c]
+      for (let j = 0; j < 2 * k; j++) row[j] ^= gfMul(f, pivotRow[j])
     }
+    if (pause && c % 4 === 3) await pause()
   }
-  return m.map((row) => row.slice(k))
+  return m.map((row) => row.subarray(k))
 }
 
 /**
@@ -166,16 +172,25 @@ function invert (a) {
  *   the file (matched against the set's own); `pause`: called between slices so a long repair does not hold the app
  * @returns {Promise<{ ok: true, repaired: number } | { ok: false, reason: 'not_repairable' } | { ok: false, reason: 'needs_more', damaged: number, have: number }>}
  */
-export async function repairFile ({ filePath, fileName, par2, pause = () => new Promise((resolve) => setImmediate(resolve)) }) {
-  const sets = [...readPar2(par2).values()].filter((s) => s.main && s.main.sliceSize > 0 && s.main.sliceSize % 4 === 0)
+const MAX_PAR2_SLICE_BYTES = 16 * 1024 * 1024
+const MAX_PAR2_SLICE_COUNT = 32_768
+const MAX_PAR2_REPAIR_SLICES = 1024
+const DEFAULT_MAX_PAR2_FILE_BYTES = 64 * 1024 * 1024 * 1024
+
+export async function repairFile ({ filePath, fileName, par2, maxFileBytes = DEFAULT_MAX_PAR2_FILE_BYTES, pause = () => new Promise((resolve) => setImmediate(resolve)) }) {
+  const sets = (par2 instanceof Map ? [...par2.values()] : [...readPar2(par2).values()])
+    .filter((s) => s.main && s.main.sliceSize > 0 && s.main.sliceSize % 4 === 0 && s.main.sliceSize <= MAX_PAR2_SLICE_BYTES)
   const want = String(fileName || '').toLowerCase()
   const set = sets.find((s) => s.main.ids.length === 1 && s.files.get(s.main.ids[0])?.name.toLowerCase() === want) ||
     (sets.length === 1 && sets[0].main.ids.length === 1 ? sets[0] : null)
   const desc = set && set.files.get(set.main.ids[0])
   const sliceMd5s = desc && set.ifsc.get(desc.id)
   const size = set?.main.sliceSize || 0
-  const count = desc ? Math.ceil(desc.length / size) : 0
-  if (!desc || !sliceMd5s || !count || sliceMd5s.length !== count || desc.length <= 0) return { ok: false, reason: 'not_repairable' }
+  const maxBytes = Number.isFinite(Number(maxFileBytes)) && Number(maxFileBytes) > 0 ? Number(maxFileBytes) : DEFAULT_MAX_PAR2_FILE_BYTES
+  const count = desc && size > 0 ? Math.ceil(desc.length / size) : 0
+  if (!desc || !sliceMd5s || !count || count > MAX_PAR2_SLICE_COUNT || sliceMd5s.length !== count || desc.length <= 0 || desc.length > maxBytes) {
+    return { ok: false, reason: 'not_repairable' }
+  }
 
   let repaired = 0
   const handle = await fs.promises.open(filePath, 'r+')
@@ -198,6 +213,7 @@ export async function repairFile ({ filePath, fileName, par2, pause = () => new 
       return (await fileMd5(filePath)).equals(desc.md5) ? { ok: true, repaired: 0 } : { ok: false, reason: 'not_repairable' }
     }
     const exponents = [...set.recovery.keys()].filter((e) => set.recovery.get(e).length === size).sort((a, b) => a - b)
+    if (damaged.length > MAX_PAR2_REPAIR_SLICES) return { ok: false, reason: 'not_repairable' }
     if (exponents.length < damaged.length) return { ok: false, reason: 'needs_more', damaged: damaged.length, have: exponents.length }
     const use = exponents.slice(0, damaged.length)
     const logs = constantLogs(count)
@@ -210,7 +226,7 @@ export async function repairFile ({ filePath, fileName, par2, pause = () => new 
       use.forEach((e, r) => mulAdd(acc[r], words, (logs[i] * e) % ORDER))
       await pause()
     }
-    const inv = invert(use.map((e) => damaged.map((i) => EXP[(logs[i] * e) % ORDER])))
+    const inv = await invert(use.map((e) => damaged.map((i) => EXP[(logs[i] * e) % ORDER])), pause)
     if (!inv) return { ok: false, reason: 'not_repairable' }
     for (let j = 0; j < damaged.length; j++) {
       const out = new Uint16Array(size >> 1)

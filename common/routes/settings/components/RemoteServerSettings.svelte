@@ -274,6 +274,24 @@
     }
   }
 
+  function selectDiscoveredServer (srv) {
+    if (!srv?.url) return
+    const curOrigin = (() => { try { return settings.remoteServer.url ? new URL(settings.remoteServer.url).origin : '' } catch { return '' } })()
+    const fbOrigin = (() => { try { return settings.remoteServer.fallbackUrl ? new URL(settings.remoteServer.fallbackUrl).origin : '' } catch { return '' } })()
+    const nextOrigin = (() => { try { return new URL(srv.url).origin } catch { return '' } })()
+    const samePairedServer = Boolean(nextOrigin && (nextOrigin === curOrigin || nextOrigin === fbOrigin))
+    if (settings.remoteServer.token && !samePairedServer) {
+      // Never send an existing paired token to a different newly-discovered host; force re-pairing.
+      settings.remoteServer.token = ''
+      settings.remoteServer.fallbackUrl = ''
+      settings.remoteServer.mac = ''
+    }
+    settings.remoteServer.url = srv.url
+    if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) settings.remoteServer.fallbackUrl = srv.tailscaleUrl
+    if (srv.mac) settings.remoteServer.mac = srv.mac
+    settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
+  }
+
   async function handleDiscover () {
     if (discoveringBusy) return
     discoveringBusy = true
@@ -281,13 +299,12 @@
       const list = await discoverRemoteServers()
       discoveredServers = list
       if (list.length === 1) {
-        settings.remoteServer.url = list[0].url
-        if (list[0].tailscaleUrl && list[0].tailscaleUrl !== list[0].url) {
-          settings.remoteServer.fallbackUrl = list[0].tailscaleUrl
+        if (!settings.remoteServer.token) {
+          selectDiscoveredServer(list[0])
+          toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
+        } else {
+          toast.success(`Found ${list[0].serverName}`, { description: `Tap the chip below to switch to ${list[0].url} and re-pair.` })
         }
-        if (list[0].mac) settings.remoteServer.mac = list[0].mac
-        settings.remoteServer.mode = list[0].serverKind === 'anime-release-index' ? 'custom' : 'pc'
-        toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
       } else if (list.length > 1) {
         toast.success(`Found ${list.length} Shiru servers on your network`)
       } else {
@@ -685,12 +702,7 @@
             <button
               type='button'
               class='btn btn-sm btn-secondary discovered-chip'
-              on:click={() => {
-                settings.remoteServer.url = srv.url
-                if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) settings.remoteServer.fallbackUrl = srv.tailscaleUrl
-                if (srv.mac) settings.remoteServer.mac = srv.mac
-                settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
-              }}
+              on:click={() => selectDiscoveredServer(srv)}
             >
               <span>{srv.serverName}</span>
               <span class='text-muted ml-5'>{srv.url.replace(/^https?:\/\//, '')}</span>

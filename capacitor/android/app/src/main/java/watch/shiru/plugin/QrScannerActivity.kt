@@ -45,6 +45,9 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private lateinit var surfaceView: SurfaceView
+    @Volatile private var surfaceReady = false
+    @Volatile private var resumed = false
+    @Volatile private var openingCamera = false
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
@@ -122,10 +125,15 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         startBackgroundThread()
+        if (surfaceReady && cameraDevice == null && ::surfaceView.isInitialized && surfaceView.holder.surface?.isValid == true) {
+            openCamera()
+        }
     }
 
     override fun onPause() {
+        resumed = false
         closeCamera()
         stopBackgroundThread()
         super.onPause()
@@ -147,22 +155,26 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
         openCamera()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
         closeCamera()
     }
 
     @SuppressLint("MissingPermission")
     private fun openCamera() {
+        if (openingCamera || cameraDevice != null || !resumed || !surfaceReady) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             setResult(RESULT_CANCELED)
             finish()
             return
         }
+        openingCamera = true
         try {
             val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             var cameraId: String? = null
@@ -178,6 +190,7 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
                 cameraId = manager.cameraIdList[0]
             }
             if (cameraId == null) {
+                openingCamera = false
                 setResult(RESULT_CANCELED)
                 finish()
                 return
@@ -189,71 +202,87 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
             val chosen = sizes.minByOrNull { kotlin.math.abs(it.width - 960) + kotlin.math.abs(it.height - 720) }
                 ?: Size(640, 480)
 
-            imageReader?.close()
+            try { imageReader?.close() } catch (_: Exception) {}
             imageReader = ImageReader.newInstance(chosen.width, chosen.height, ImageFormat.YUV_420_888, 2).apply {
                 setOnImageAvailableListener({ reader ->
-                    val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                     try {
-                        if (decoded.get()) return@setOnImageAvailableListener
-                        val yPlane = img.planes[0]
-                        val buf = yPlane.buffer
-                        val rowStride = yPlane.rowStride
-                        val w = img.width
-                        val h = img.height
-                        val data = ByteArray(w * h)
-                        if (rowStride == w) {
-                            buf.get(data, 0, data.size)
-                        } else {
-                            val row = ByteArray(rowStride)
-                            for (r in 0 until h) {
-                                val len = minOf(rowStride, buf.remaining())
-                                buf.get(row, 0, len)
-                                System.arraycopy(row, 0, data, r * w, minOf(w, len))
-                            }
-                        }
-                        val source = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
-                        val bitmap = BinaryBitmap(HybridBinarizer(source))
+                        val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                         try {
-                            val result = qrReader.decode(bitmap, decodeHints)
-                            val text = result?.text?.trim() ?: ""
-                            if (text.isNotEmpty() && decoded.compareAndSet(false, true)) {
-                                runOnUiThread {
-                                    setResult(RESULT_OK, Intent().putExtra(EXTRA_CONTENT, text))
-                                    finish()
+                            if (decoded.get()) return@setOnImageAvailableListener
+                            val yPlane = img.planes[0]
+                            val buf = yPlane.buffer
+                            val rowStride = yPlane.rowStride
+                            val w = img.width
+                            val h = img.height
+                            val data = ByteArray(w * h)
+                            if (rowStride == w) {
+                                buf.get(data, 0, data.size)
+                            } else {
+                                val row = ByteArray(rowStride)
+                                for (r in 0 until h) {
+                                    val len = minOf(rowStride, buf.remaining())
+                                    buf.get(row, 0, len)
+                                    System.arraycopy(row, 0, data, r * w, minOf(w, len))
                                 }
                             }
-                        } catch (_: Exception) {
-                            // No QR in this frame; continue scanning.
+                            val source = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
+                            val bitmap = BinaryBitmap(HybridBinarizer(source))
+                            try {
+                                val result = qrReader.decode(bitmap, decodeHints)
+                                val text = result?.text?.trim() ?: ""
+                                if (text.isNotEmpty() && decoded.compareAndSet(false, true)) {
+                                    runOnUiThread {
+                                        setResult(RESULT_OK, Intent().putExtra(EXTRA_CONTENT, text))
+                                        finish()
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                // No QR in this frame; continue scanning.
+                            } finally {
+                                qrReader.reset()
+                            }
                         } finally {
-                            qrReader.reset()
+                            try { img.close() } catch (_: Exception) {}
                         }
-                    } finally {
-                        img.close()
+                    } catch (_: Throwable) {
+                        // Guard background camera thread against IllegalStateException / race during close.
                     }
                 }, bgHandler)
             }
 
             manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    cameraDevice = camera
-                    startPreview(camera)
+                    runOnUiThread {
+                        openingCamera = false
+                        if (!resumed || !surfaceReady) {
+                            try { camera.close() } catch (_: Exception) {}
+                            return@runOnUiThread
+                        }
+                        cameraDevice = camera
+                        startPreview(camera)
+                    }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
-                    camera.close()
-                    cameraDevice = null
+                    openingCamera = false
+                    try { camera.close() } catch (_: Exception) {}
+                    runOnUiThread {
+                        if (cameraDevice === camera) cameraDevice = null
+                    }
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
-                    camera.close()
-                    cameraDevice = null
+                    openingCamera = false
+                    try { camera.close() } catch (_: Exception) {}
                     runOnUiThread {
+                        if (cameraDevice === camera) cameraDevice = null
                         setResult(RESULT_CANCELED)
                         finish()
                     }
                 }
             }, bgHandler)
         } catch (_: Exception) {
+            openingCamera = false
             setResult(RESULT_CANCELED)
             finish()
         }
@@ -261,7 +290,9 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
 
     private fun startPreview(camera: CameraDevice) {
         try {
+            if (!resumed || !surfaceReady) return
             val previewSurface = surfaceView.holder.surface
+            if (previewSurface == null || !previewSurface.isValid) return
             val readerSurface = imageReader?.surface ?: return
             val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(previewSurface)
@@ -271,6 +302,10 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
             @Suppress("DEPRECATION")
             camera.createCaptureSession(listOf(previewSurface, readerSurface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
+                    if (!resumed || !surfaceReady || cameraDevice == null) {
+                        try { session.close() } catch (_: Exception) {}
+                        return
+                    }
                     captureSession = session
                     try {
                         session.setRepeatingRequest(builder.build(), null, bgHandler)
@@ -293,11 +328,22 @@ class QrScannerActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun closeCamera() {
+        openingCamera = false
         try { captureSession?.close() } catch (_: Exception) {}
         captureSession = null
         try { cameraDevice?.close() } catch (_: Exception) {}
         cameraDevice = null
-        try { imageReader?.close() } catch (_: Exception) {}
+        val readerToClose = imageReader
         imageReader = null
+        if (readerToClose != null) {
+            val h = bgHandler
+            if (h != null && bgThread?.isAlive == true) {
+                h.post {
+                    try { readerToClose.close() } catch (_: Exception) {}
+                }
+            } else {
+                try { readerToClose.close() } catch (_: Exception) {}
+            }
+        }
     }
 }

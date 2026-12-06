@@ -98,6 +98,7 @@ export function normalizeRemoteServerConfig (raw) {
   const token = String(src.token || '').trim()
   const serverName = String(src.serverName || '').trim().slice(0, 80)
   const serverKind = src.serverKind === 'shiru-pc' || src.serverKind === 'anime-release-index' ? src.serverKind : ''
+  const deviceName = String(src.deviceName || '').trim().slice(0, 80)
   return {
     enabled: src.enabled === true,
     mode,
@@ -108,8 +109,11 @@ export function normalizeRemoteServerConfig (raw) {
     token,
     serverName,
     serverKind,
+    deviceName,
     preferRemoteStream: src.preferRemoteStream !== false,
-    autoWakeOnOpen: src.autoWakeOnOpen === true
+    autoWakeOnOpen: src.autoWakeOnOpen === true,
+    syncProfile: src.syncProfile !== false,
+    tvWolRelay: src.tvWolRelay === true
   }
 }
 

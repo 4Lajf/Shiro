@@ -408,10 +408,15 @@ export function attachRemoteHost (appCtx) {
     job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
   })
 
-  ipcMain.handle('remoteHost:setScreenshotFolder', (event, folder) => {
+  ipcMain.handle('remoteHost:setScreenshotFolder', async (event, folder) => {
     if (!fromApp(event)) return false
     const trimmed = typeof folder === 'string' ? folder.trim() : ''
-    screenshotFolder = trimmed && libraryFs.isPathInRegisteredRoots(trimmed) ? path.resolve(trimmed) : ''
+    if (!trimmed) {
+      screenshotFolder = ''
+      return true
+    }
+    const check = await libraryFs.isPathInRegisteredRoots(trimmed)
+    screenshotFolder = check?.allowed && check.resolvedPath ? check.resolvedPath : ''
     return true
   })
 

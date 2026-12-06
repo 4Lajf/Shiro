@@ -11,6 +11,10 @@ const FRIBB_URL = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/an
 const TMDB_API_BASE = 'https://api.themoviedb.org/3'
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/original'
 const FRIBB_TTL_MS = 6 * 60 * 60 * 1000
+const FRIBB_FAIL_COOLDOWN_MS = 60 * 1000
+const UPSTREAM_TIMEOUT_MS = 8_000
+const SEARCH_RATE_WINDOW_MS = 60_000
+const SEARCH_RATE_MAX_PER_IP = 30
 const CACHE_VERSION = 'v2'
 
 const CORS_HEADERS = {
@@ -19,9 +23,31 @@ const CORS_HEADERS = {
   'access-control-allow-headers': 'accept, content-type'
 }
 
-/** @type {Map<number, { id: number, mediaType: 'tv' | 'movie' }> | null} */
+/** @type {Map<number, { id: number, mediaType: 'tv' | 'movie', explicit?: boolean }> | null} */
 let idMap = null
 let idMapAt = 0
+let idMapFailedAt = 0
+/** @type {Promise<void> | null} */
+let idMapPromise = null
+/** @type {Map<string, { count: number, resetAt: number }>} */
+const searchRateByIp = new Map()
+
+function allowSearchFallback (request) {
+  const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local').split(',')[0].trim().slice(0, 64)
+  const now = Date.now()
+  if (searchRateByIp.size > 2000) {
+    for (const [k, v] of searchRateByIp) {
+      if (now >= v.resetAt) searchRateByIp.delete(k)
+    }
+  }
+  let bucket = searchRateByIp.get(ip)
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + SEARCH_RATE_WINDOW_MS }
+    searchRateByIp.set(ip, bucket)
+  }
+  bucket.count++
+  return bucket.count <= SEARCH_RATE_MAX_PER_IP
+}
 
 /**
  * Parse lookup query/path parameters from an incoming request URL.
@@ -136,6 +162,26 @@ function firstPositiveInt (val) {
   return Number.isSafeInteger(n) && n > 0 ? n : null
 }
 
+function parseFribbTmdbRefInternal (row) {
+  const raw = row?.themoviedb_id
+  if (raw == null) return null
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const tvId = firstPositiveInt(raw.tv)
+    const movieId = firstPositiveInt(raw.movie)
+    if (row.type === 'MOVIE') {
+      if (movieId) return { id: movieId, mediaType: 'movie', explicit: true }
+      if (tvId) return { id: tvId, mediaType: 'tv', explicit: true }
+    } else {
+      if (tvId) return { id: tvId, mediaType: 'tv', explicit: true }
+      if (movieId) return { id: movieId, mediaType: 'movie', explicit: true }
+    }
+    return null
+  }
+  const id = firstPositiveInt(raw)
+  if (!id) return null
+  return { id, mediaType: row.type === 'MOVIE' ? 'movie' : 'tv', explicit: false }
+}
+
 /**
  * Parse Fribb's `themoviedb_id` field, which can be `{ tv: 209867 }`, `{ movie: [372058] }`,
  * `{ movie: 372058 }`, or a bare numeric ID.
@@ -143,58 +189,75 @@ function firstPositiveInt (val) {
  * @returns {{ id: number, mediaType: 'tv' | 'movie' } | null}
  */
 export function parseFribbTmdbRef (row) {
-  const raw = row?.themoviedb_id
-  if (raw == null) return null
-  if (typeof raw === 'object' && !Array.isArray(raw)) {
-    const tvId = firstPositiveInt(raw.tv)
-    const movieId = firstPositiveInt(raw.movie)
-    if (row.type === 'MOVIE') {
-      if (movieId) return { id: movieId, mediaType: 'movie' }
-      if (tvId) return { id: tvId, mediaType: 'tv' }
-    } else {
-      if (tvId) return { id: tvId, mediaType: 'tv' }
-      if (movieId) return { id: movieId, mediaType: 'movie' }
-    }
-    return null
-  }
-  const id = firstPositiveInt(raw)
-  if (!id) return null
-  return { id, mediaType: row.type === 'MOVIE' ? 'movie' : 'tv' }
+  const parsed = parseFribbTmdbRefInternal(row)
+  return parsed ? { id: parsed.id, mediaType: parsed.mediaType } : null
 }
 
 async function getTmdbRef (anilistId, fetchImpl = fetch) {
-  if (!idMap || Date.now() - idMapAt > FRIBB_TTL_MS) {
-    const res = await fetchImpl(FRIBB_URL, { cf: { cacheTtl: 21600, cacheEverything: true } })
-    if (res.ok) {
-      const rows = await res.json()
-      const next = new Map()
-      for (const r of rows) {
-        const aId = Number(r?.anilist_id)
-        if (!Number.isSafeInteger(aId) || aId <= 0) continue
-        const ref = parseFribbTmdbRef(r)
-        if (ref) next.set(aId, ref)
-      }
-      idMap = next
-      idMapAt = Date.now()
+  const now = Date.now()
+  const needsRefresh = (!idMap || now - idMapAt > FRIBB_TTL_MS) && (now - idMapFailedAt > FRIBB_FAIL_COOLDOWN_MS)
+  if (needsRefresh) {
+    if (!idMapPromise) {
+      idMapPromise = (async () => {
+        try {
+          const res = await fetchImpl(FRIBB_URL, {
+            cf: { cacheTtl: 21600, cacheEverything: true },
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+          })
+          if (res.ok) {
+            const rows = await res.json()
+            if (Array.isArray(rows)) {
+              const next = new Map()
+              for (const r of rows) {
+                const aId = Number(r?.anilist_id)
+                if (!Number.isSafeInteger(aId) || aId <= 0) continue
+                const ref = parseFribbTmdbRefInternal(r)
+                if (ref) next.set(aId, ref)
+              }
+              idMap = next
+              idMapAt = Date.now()
+              idMapFailedAt = 0
+              return
+            }
+          }
+          idMapFailedAt = Date.now()
+        } catch {
+          idMapFailedAt = Date.now()
+        } finally {
+          idMapPromise = null
+        }
+      })()
     }
+    await idMapPromise
   }
-  return idMap?.get(Number(anilistId)) || null
+  return {
+    ref: idMap?.get(Number(anilistId)) || null,
+    idMapAvailable: Boolean(idMap && idMap.size > 0)
+  }
 }
 
 async function fetchTmdbImagesForRef (ref, token, fetchImpl = fetch) {
-  const tryOrder = ref.mediaType === 'movie' ? ['movie', 'tv'] : ['tv', 'movie']
+  // TMDB TV and Movie IDs are distinct numeric namespaces; only retry the opposite type
+  // for untyped bare numeric legacy Fribb entries (explicit === false).
+  const tryOrder = ref.explicit === false
+    ? (ref.mediaType === 'movie' ? ['movie', 'tv'] : ['tv', 'movie'])
+    : [ref.mediaType]
   for (const mediaType of tryOrder) {
     const { url, headers } = buildTmdbRequest(
       `/${mediaType}/${ref.id}/images`,
       { include_image_language: 'en,ja,null' },
       token
     )
-    const res = await fetchImpl(url, { headers })
-    if (res.ok) {
-      return { raw: await res.json(), mediaType }
-    }
-    if (res.status !== 404) {
-      return { errorStatus: res.status }
+    try {
+      const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) })
+      if (res.ok) {
+        return { raw: await res.json(), mediaType }
+      }
+      if (res.status !== 404) {
+        return { errorStatus: res.status }
+      }
+    } catch {
+      return { errorStatus: 502 }
     }
   }
   return { notFound: true }
@@ -209,12 +272,16 @@ async function searchTmdbFallback ({ title, year, preferMovie }, token, fetchImp
     else params.first_air_date_year = year
   }
   const { url, headers } = buildTmdbRequest(`/search/${mediaType}`, params, token)
-  const res = await fetchImpl(url, { headers })
-  if (!res.ok) return null
-  const json = await res.json()
-  const match = pickSearchMatch(json?.results, { year, mediaType })
-  if (!match?.id) return null
-  return { id: Number(match.id), mediaType }
+  try {
+    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) })
+    if (!res.ok) return null
+    const json = await res.json()
+    const match = pickSearchMatch(json?.results, { year, mediaType })
+    if (!match?.id) return null
+    return { id: Number(match.id), mediaType, explicit: true }
+  } catch {
+    return null
+  }
 }
 
 function jsonResponse (body, { status = 200, cacheControl = 'no-store' } = {}) {
@@ -238,7 +305,6 @@ function jsonResponse (body, { status = 200, cacheControl = 'no-store' } = {}) {
 export async function handleRequest (request, env, ctx, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetch
   const cache = deps.cache !== undefined ? deps.cache : (typeof caches !== 'undefined' ? caches.default : null)
-  const lookupRef = deps.lookupRef || ((id) => getTmdbRef(id, fetchImpl))
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS })
@@ -262,32 +328,66 @@ export async function handleRequest (request, env, ctx, deps = {}) {
     return jsonResponse({ error: 'missing TMDB_READ_TOKEN secret' }, { status: 500 })
   }
 
-  const cacheKey = new Request(`https://cache.anithing.local/${CACHE_VERSION}/images/tmdb?anilist_id=${anilistId}`)
-  if (cache) {
-    const hit = await cache.match(cacheKey)
-    if (hit) return hit
+  // Canonical Fribb mapping key (keyed strictly by anilist_id) vs query-scoped search-fallback key
+  // so an unmapped/spoofed ?title= or title-less request can never poison the canonical anilist_id entry.
+  const fribbCacheKey = new Request(`https://cache.anithing.local/${CACHE_VERSION}/images/tmdb?anilist_id=${anilistId}`)
+  const searchParams = new URLSearchParams({
+    anilist_id: String(anilistId),
+    title: title.toLowerCase(),
+    year: year ? String(year) : '',
+    movie: preferMovie ? '1' : '0'
+  })
+  const searchCacheKey = new Request(`https://cache.anithing.local/${CACHE_VERSION}/images/tmdb/search?${searchParams.toString()}`)
+
+  const putCache = async (key, response) => {
+    if (!cache) return
+    const put = cache.put(key, response.clone())
+    if (ctx?.waitUntil) ctx.waitUntil(put)
+    else await put
   }
 
-  let ref = await lookupRef(anilistId)
+  if (cache) {
+    const hit = await cache.match(fribbCacheKey)
+    if (hit) return hit
+    if (title) {
+      const searchHit = await cache.match(searchCacheKey)
+      if (searchHit) return searchHit
+    }
+  }
+
+  let ref = null
+  let idMapAvailable = true
+  if (deps.lookupRef) {
+    ref = await deps.lookupRef(anilistId)
+  } else {
+    const looked = await getTmdbRef(anilistId, fetchImpl)
+    ref = looked.ref
+    idMapAvailable = looked.idMapAvailable
+  }
+
   /** @type {'fribb' | 'search'} */
   let source = 'fribb'
   if (!ref && title) {
+    if (!allowSearchFallback(request)) {
+      return jsonResponse({ error: 'rate limited' }, { status: 429 })
+    }
     ref = await searchTmdbFallback({ title, year, preferMovie }, token, fetchImpl)
     source = 'search'
   }
 
   if (!ref) {
+    const canCacheMiss = idMapAvailable && Boolean(title)
     const empty = jsonResponse(
       { id: null, media_type: null, source: null, logos: [], backdrops: [], posters: [] },
-      { cacheControl: 'public, max-age=3600, s-maxage=3600' }
+      { cacheControl: canCacheMiss ? 'public, max-age=3600, s-maxage=3600' : 'no-store' }
     )
-    if (cache) {
-      const put = cache.put(cacheKey, empty.clone())
-      if (ctx?.waitUntil) ctx.waitUntil(put)
-      else await put
+    if (canCacheMiss) {
+      await putCache(searchCacheKey, empty)
     }
     return empty
   }
+
+  const targetCacheKey = source === 'fribb' ? fribbCacheKey : searchCacheKey
 
   const imgResult = await fetchTmdbImagesForRef(ref, token, fetchImpl)
   if (imgResult.errorStatus) {
@@ -298,11 +398,7 @@ export async function handleRequest (request, env, ctx, deps = {}) {
       { id: ref.id, media_type: ref.mediaType, source, logos: [], backdrops: [], posters: [] },
       { cacheControl: 'public, max-age=3600, s-maxage=3600' }
     )
-    if (cache) {
-      const put = cache.put(cacheKey, empty.clone())
-      if (ctx?.waitUntil) ctx.waitUntil(put)
-      else await put
-    }
+    await putCache(targetCacheKey, empty)
     return empty
   }
 
@@ -311,11 +407,7 @@ export async function handleRequest (request, env, ctx, deps = {}) {
   const out = jsonResponse(payload, {
     cacheControl: `public, max-age=86400, s-maxage=${edgeTtl}`
   })
-  if (cache) {
-    const put = cache.put(cacheKey, out.clone())
-    if (ctx?.waitUntil) ctx.waitUntil(put)
-    else await put
-  }
+  await putCache(targetCacheKey, out)
   return out
 }
 

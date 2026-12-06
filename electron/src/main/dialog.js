@@ -61,15 +61,42 @@ export default class Dialog {
         return { path }
       }
     })
-    ipcMain.handle('common:listVideoFiles', (_e, roots) => libraryFs.listVideoFiles(roots))
+    ipcMain.handle('common:pickExtensionFolder', async (event, title = 'Choose an extension folder') => {
+      if (!event?.sender || event.senderFrame?.parent !== null || !BrowserWindow.fromWebContents(event.sender)) {
+        return { cancelled: true, error: 'Unauthorized sender' }
+      }
+      const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openDirectory'] })
+      if (canceled || !filePaths.length) return { cancelled: true }
+      const folder = filePaths[0]
+      libraryFs.addExtensionRoots([folder])
+      return { path: folder }
+    })
+    const fromAppWindow = (event) => !!event?.sender && event.senderFrame?.parent === null && !!BrowserWindow.fromWebContents(event.sender)
+    ipcMain.handle('common:listVideoFiles', (event, roots) => fromAppWindow(event) ? libraryFs.listVideoFiles(roots) : [])
     // The Library's folders are watched (libraryWatch.js): the window that named them is told when a video appears or goes
     // there, with no file name; it lists the folders itself. Naming a folder here allows nothing else in it.
-    serveLibraryWatch(ipcMain)
+    serveLibraryWatch(ipcMain, { fromApp: fromAppWindow })
     // The viewer's hand-set date and time patterns, read once now and handed to the window when it asks (datePatterns.js).
     serveDatePatterns(ipcMain)
-    ipcMain.handle('common:deleteFiles', (_e, paths) => libraryFs.deleteFiles(paths))
-    ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
-    ipcMain.handle('common:pathExists', (_e, filePath) => libraryFs.pathExists(filePath))
+    ipcMain.handle('common:deleteFiles', (event, paths) => {
+      if (!fromAppWindow(event)) {
+        return { deleted: [], failed: [{ path: '', message: 'Unauthorized sender', code: libraryFs.NOT_ALLOWED }] }
+      }
+      return libraryFs.deleteFiles(paths)
+    })
+    ipcMain.handle('common:revealInFolder', (event, filePath) => {
+      if (!fromAppWindow(event)) return false
+      return libraryFs.revealInFolder(filePath)
+    })
+    ipcMain.handle('common:pathExists', async (event, filePath) => {
+      if (!fromAppWindow(event)) return true
+      if (typeof filePath !== 'string' || !filePath.trim()) return true
+      if (!libraryFs.isLexicallyInRegisteredRoots(filePath)) {
+        const vCheck = await libraryFs.isAllowedVideoPathReal(filePath)
+        if (!vCheck.allowed) return true
+      }
+      return libraryFs.pathExists(filePath)
+    })
     ipcMain.handle('common:diskSpace', () => libraryFs.diskSpace())
     ipcMain.handle('common:defaultDownloadFolder', () => libraryFs.defaultDownloadFolder())
     ipcMain.handle('common:exportLog', async () => {

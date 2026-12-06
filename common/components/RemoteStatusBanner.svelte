@@ -1,4 +1,5 @@
 <script>
+  import { onDestroy } from 'svelte'
   import { Power, Play, RefreshCw, X, Tv } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import {
@@ -15,12 +16,16 @@
   let waking = false
   let resuming = false
   let dismissedHandoffAt = 0
+  let nowTick = Date.now()
+  const expiryTimer = setInterval(() => { nowTick = Date.now() }, 60_000)
+  expiryTimer.unref?.()
+  onDestroy(() => clearInterval(expiryTimer))
 
   $: cfg = $remoteServerConfig
   $: st = $remoteServerState
   $: configured = remoteServerConfigured(cfg)
   $: canWake = Boolean(cfg?.mac || cfg?.wakeUrl)
-  $: showWakeBanner = configured && canWake && (st?.status === 'error' || (st?.status === 'connecting' && !$remoteEventsConnected))
+  $: showWakeBanner = configured && canWake && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
   $: serverLabel = remoteServerDisplayLabel(cfg, st)
 
   $: handoff = $remoteHandoffState
@@ -29,7 +34,7 @@
     configured &&
     handoff?.mediaId &&
     handoff.updatedAt !== dismissedHandoffAt &&
-    (Date.now() - (Number(handoff.updatedAt) || 0)) < 30 * 60_000
+    (nowTick - (Number(handoff.updatedAt) || 0)) < 30 * 60_000
   )
 
   function formatTime (sec) {

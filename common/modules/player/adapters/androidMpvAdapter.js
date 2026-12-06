@@ -80,6 +80,22 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
     MPV.setViewport(payload)
   }
 
+  #matchesLoadedTarget (reportedPath) {
+    const got = String(reportedPath || '').trim()
+    const want = String(this.#loadedUrl || '').trim()
+    if (!got || !want) return true
+    if (got === want) return true
+    const norm = (s) => {
+      let out = s
+      if (/^file:\/\//i.test(out)) {
+        out = out.replace(/^file:\/\/\/?/i, '')
+        try { out = decodeURIComponent(out) } catch {}
+      }
+      return out.replace(/\\/g, '/')
+    }
+    return norm(got) === norm(want)
+  }
+
   #handleMpvEvent (ev) {
     if (!ev || this._destroyed) return
     switch (ev.type) {
@@ -91,6 +107,7 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
         break
       case 'file-loaded': {
         if (this.#pendingStartFiles > 0 || (this.#loadGen > 0 && !this.#loadedUrl)) break
+        if (ev.path && !this.#matchesLoadedTarget(ev.path)) break
         this.#fileLoaded = true
         this._ready = true
         this._hasFrame = true
@@ -114,6 +131,7 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
         break
       }
       case 'playback-restart': {
+        if (this.#pendingStartFiles > 0) break
         if (Number.isFinite(ev.timePos)) this._setTimeBase(ev.timePos)
         const wasSeeking = this.#seeking
         this.#seeking = false
@@ -127,6 +145,7 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
       }
       case 'end-file': {
         if (ev.reason === 'eof' && !this._ended) {
+          if (this.#pendingStartFiles > 0) break
           const wasPaused = this._paused
           this._ended = true
           this._paused = true
@@ -147,6 +166,7 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
       }
       case 'property-change': {
         const { name, value } = ev
+        if (this.#pendingStartFiles > 0 && (name === 'time-pos' || name === 'duration' || name === 'eof-reached' || name === 'track-list' || name === 'chapter-list')) break
         if (name === 'time-pos' && typeof value === 'number' && Number.isFinite(value)) {
           this._setTimeBase(value)
           this._emit('timeupdate', { currentTime: value })

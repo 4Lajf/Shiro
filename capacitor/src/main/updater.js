@@ -5,9 +5,9 @@ import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
 import YAML from 'yaml'
-import { pickAndroidApkAsset, selectLatestGithubRelease } from './updaterCore.js'
+import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease } from './updaterCore.js'
 
-const versionCodes = { 'arm64-v8a': 1, 'armeabi-v7a': 2, 'x86': 3, 'universal': 4 }
+const versionCodes = { 'arm64-v8a': 1, 'armeabi-v7a': 2, 'x86_64': 3, 'universal': 4 }
 
 /**
  * Manages application updates for Capacitor/Android using APK downloads from GitHub.
@@ -37,7 +37,7 @@ export default class Updater {
   constructor(repoOwner, repoName) {
     this.repoOwner = repoOwner
     this.repoName = repoName
-    this.getInfo()
+    this.infoReady = this.getInfo().catch(() => {})
     ipcWire.on('common:checkForUpdates', (event, channel) => this.checkForUpdates(channel))
     ipcWire.on('common:setUpdateChannel', (event, channel) => this.setUpdateChannel(channel))
   }
@@ -75,6 +75,9 @@ export default class Updater {
     if (channel) this.updateChannel = channel
     if (!development) {
       try {
+        await this.infoReady
+        this.latestAssetUrl = null
+        this.latestHtmlUrl = null
         if (this.updateChannel === 'nightly') this.latestRelease = await this.getNightlyUpdate()
         else this.latestRelease = await this.getStableRelease()
         if (!this.latestRelease) {
@@ -206,6 +209,7 @@ export default class Updater {
     if (!this.latestRelease || !this.currentVersion) return false
     const current = semver.valid(this.currentVersion)
     const latest = semver.valid(this.latestRelease)
+    if (!current || !latest) return false
     if (semver.lt(latest, current)) return false
     if (this.updateChannel !== 'nightly' && semver.prerelease(this.latestRelease)) return false
     if (semver.gt(latest, current)) return true
@@ -245,6 +249,7 @@ export default class Updater {
   async install(forceRequestInstall = false) {
     if (!this.hasUpdate && forceRequestInstall) {
       try {
+        await this.infoReady
         clearInterval(this.availableInterval)
         this.updateAvailable = false
         this.hasUpdate = true
@@ -256,7 +261,7 @@ export default class Updater {
           downloadUrl = asset?.browser_download_url || null
           if (releaseInfo?.html_url) htmlUrl = releaseInfo.html_url
         }
-        if (!downloadUrl) {
+        if (!downloadUrl || !isTrustedApkDownloadUrl(downloadUrl)) {
           console.debug('Update file not found for version and architecture', this.latestRelease, this.versionCode)
           this.updateAborted()
           return false

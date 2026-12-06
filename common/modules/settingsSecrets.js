@@ -16,45 +16,137 @@ export function isSecretKey (key) {
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const isSet = (value) => value != null && value !== '' && !(typeof value === 'object' && !Object.keys(value).length)
 
-function copy (value, onSecret, onText) {
-  if (Array.isArray(value)) return value.map((entry) => copy(entry, onSecret, onText))
+const URL_QUERY_SECRET = /([?&](?:passkey|token|access_token|refresh_token|key|apikey|api_key|auth|sig|secret|password|passwd)(?:=|%3D))[^&#\s"'<>]+/gi
+
+function scrubUrlText (text, queryReplacement) {
+  return text
+    .replace(/:[/][/][^/@\s]+@/g, '://')
+    .replace(URL_QUERY_SECRET, `$1${queryReplacement}`)
+}
+
+/**
+ * Collects per-extension secret field keys declared with `secret: true` in cached extension manifests.
+ * @param {Record<string, any> | null | undefined} manifest
+ * @returns {Map<string, Set<string>>}
+ */
+export function collectExtensionSecretKeys (manifest) {
+  const map = new Map()
+  if (!isPlainObject(manifest)) return map
+  for (const [extKey, ext] of Object.entries(manifest)) {
+    if (!Array.isArray(ext?.settings)) continue
+    for (const field of ext.settings) {
+      if (field?.secret && typeof field.key === 'string' && field.key) {
+        let set = map.get(extKey)
+        if (!set) {
+          set = new Set()
+          map.set(extKey, set)
+        }
+        set.add(field.key.slice(0, 100))
+      }
+    }
+  }
+  return map
+}
+
+function isExtraSecret (key, extraSecretKeys, extKey) {
+  if (!extraSecretKeys) return false
+  if (extraSecretKeys instanceof Set) return extraSecretKeys.has(key)
+  if (extraSecretKeys instanceof Map && extKey) return extraSecretKeys.get(extKey)?.has(key) || false
+  return false
+}
+
+function copy (value, onSecret, onText, extraSecretKeys = null, path = []) {
+  if (Array.isArray(value)) return value.map((entry) => copy(entry, onSecret, onText, extraSecretKeys, path))
   if (typeof value === 'string') return onText(value)
   if (!isPlainObject(value)) return value
+  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
   const out = {}
   for (const [key, entry] of Object.entries(value)) {
-    if (isSecretKey(key)) onSecret(out, key, entry)
-    else out[key] = copy(entry, onSecret, onText)
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) onSecret(out, key, entry)
+    else out[key] = copy(entry, onSecret, onText, extraSecretKeys, [...path, key])
   }
   return out
 }
 
 /**
  * For the bug-report copy and the log: every secret that is set reads "(hidden)" (an empty one stays empty, so a report still
- * shows whether it was filled in), and a sign-in written into an address (`http://name:password@host`) is cut out of it.
+ * shows whether it was filled in), and a sign-in written into an address (`http://name:password@host` or `?passkey=...`) is cut out of it.
  */
-export function hideSecrets (settings) {
-  return copy(settings, (out, key, entry) => { out[key] = isSet(entry) ? '(hidden)' : entry }, (text) => text.replace(/:[/][/][^/@ ]+@/g, '://'))
+export function hideSecrets (settings, extraSecretKeys = null) {
+  return copy(
+    settings,
+    (out, key, entry) => { out[key] = isSet(entry) ? '(hidden)' : entry },
+    (text) => scrubUrlText(text, '(hidden)'),
+    extraSecretKeys
+  )
 }
 
 /** For a settings backup: the same settings with the secrets left out. */
-export function withoutSecrets (settings) {
-  return copy(settings, () => {}, (text) => text)
+export function withoutSecrets (settings, extraSecretKeys = null) {
+  return copy(settings, () => {}, (text) => scrubUrlText(text, ''), extraSecretKeys)
 }
 
 /**
  * For loading a backup: the backup's settings, with this device's own secrets put back in their places. A secret found in the
- * pasted text itself is never taken.
+ * pasted text itself is never taken. Query parameters inside user-supplied URLs (such as RSS/tracker lists) are left intact on
+ * import so backups don't lose non-secret URL parameters.
  */
-export function keepLocalSecrets (imported, local) {
-  const out = withoutSecrets(imported)
-  restore(out, local)
+export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
+  const out = copy(imported, () => {}, (text) => text, extraSecretKeys)
+  restore(out, local, extraSecretKeys)
   return out
 }
 
-function restore (out, local) {
+const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'host', 'port', 'clientUrl'])
+const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
+
+function normalizeComparableAddress (value) {
+  if (typeof value === 'string') return scrubUrlText(value.trim(), '')
+  return value
+}
+
+function containerAddressChanged (out, local, extKey) {
+  for (const [key, localVal] of Object.entries(local)) {
+    if (isSecretKey(key) || isExtraSecret(key, null, extKey)) continue
+    const isAddr = ADDRESS_KEYS.has(key) || (extKey && ADDRESS_KEY_PATTERN.test(key))
+    if (!isAddr) continue
+    if (!(key in out)) continue
+    if (normalizeComparableAddress(out[key]) !== normalizeComparableAddress(localVal)) {
+      return true
+    }
+  }
+  return false
+}
+
+function hasAnySecret (obj, extraSecretKeys = null, path = []) {
+  if (!isPlainObject(obj)) return false
+  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
+  for (const [key, entry] of Object.entries(obj)) {
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
+      if (isSet(entry)) return true
+    } else if (isPlainObject(entry) && hasAnySecret(entry, extraSecretKeys, [...path, key])) {
+      return true
+    }
+  }
+  return false
+}
+
+function restore (out, local, extraSecretKeys = null, path = []) {
   if (!isPlainObject(out) || !isPlainObject(local)) return
+  const extKey = path.length === 3 && path[0] === 'extensionsNew' && path[2] === 'settings' ? path[1] : null
+  const addrChanged = containerAddressChanged(out, local, extKey)
   for (const [key, entry] of Object.entries(local)) {
-    if (isSecretKey(key)) out[key] = entry
-    else restore(out[key], entry)
+    if (isSecretKey(key) || isExtraSecret(key, extraSecretKeys, extKey)) {
+      if (!addrChanged) out[key] = entry
+    } else if (isPlainObject(entry)) {
+      if (!isPlainObject(out[key])) {
+        // Partial backup omitted a section that holds local secrets: preserve the local section as-is.
+        if (hasAnySecret(entry, extraSecretKeys, [...path, key])) {
+          out[key] = structuredClone ? structuredClone(entry) : JSON.parse(JSON.stringify(entry))
+        }
+      } else {
+        restore(out[key], entry, extraSecretKeys, [...path, key])
+      }
+    }
   }
 }

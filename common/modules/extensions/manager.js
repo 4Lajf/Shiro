@@ -264,6 +264,15 @@ function resolveUrl(manifest, sourceUrl) {
  */
 const HAS_MODULE_IMPORT_RX = /(?:^|[;}\n])\s*(?:import\b|export\s*(?:\*|\{)[^'"]*from\s*['"])|\bimport\s*\(/
 
+function stripRemoteLocale (manifest) {
+  if (Array.isArray(manifest)) {
+    for (const entry of manifest) {
+      if (entry && typeof entry === 'object') delete entry.locale
+    }
+  }
+  return manifest
+}
+
 async function getManifest(urls, updateCheck = false) {
   let lastError = null
   let lastUrl = null
@@ -278,7 +287,7 @@ async function getManifest(urls, updateCheck = false) {
         }
         const manifest = await response.json()
         if (!Array.isArray(manifest)) throw new Error(`Invalid manifest from ${url}`)
-        return resolveUrl(manifest, url)
+        return resolveUrl(stripRemoteLocale(manifest), url)
       }
       if (isLocalPath(url) || url.startsWith('file:') || url.startsWith('extension:')) {
         const localeURL = (url.startsWith('extension:') ? url.replace(/^extension:/, 'file:') : url.startsWith('file:') ? url.replace(/^file:(?!\/{3})/, 'file:///') : `file:///${url.replace(/\\/g, '/')}`).replace(/^file:\/+/, 'file:///')
@@ -297,7 +306,7 @@ async function getManifest(urls, updateCheck = false) {
           const rawRes = await fetch(rawGhUrl, { cache: 'no-cache', signal: AbortSignal.timeout(15_000) })
           if (rawRes.ok) {
             const manifest = await rawRes.json()
-            if (Array.isArray(manifest)) return resolveUrl(manifest, url)
+            if (Array.isArray(manifest)) return resolveUrl(stripRemoteLocale(manifest), url)
           }
         } catch {}
       }
@@ -307,7 +316,7 @@ async function getManifest(urls, updateCheck = false) {
         error.status = response.status
         throw error
       }
-      return resolveUrl(await response.json(), url)
+      return resolveUrl(stripRemoteLocale(await response.json()), url)
     } catch (error) {
       lastError = error
       lastUrl = url
@@ -372,10 +381,13 @@ async function getExtension(name, urls, updateCheck = false) {
           let code = await response.text()
           if (code.includes('export * from') && code.includes('export { default } from')) {
             const match = code.match(/from\s+["']([^"']+)["']/)
-            if (match && match[1]) {
-              const moduleResponse = await fetch(`https://esm.sh${match[1]}`, { cache: 'reload', signal: AbortSignal.timeout(15_000) })
-              if (!moduleResponse.ok) throw new Error(`Failed to resolve module ${match[1]}`)
-              code = await moduleResponse.text()
+            if (match && match[1] && match[1].startsWith('/') && !match[1].startsWith('//')) {
+              const resolvedEsm = new URL(match[1], 'https://esm.sh')
+              if (resolvedEsm.origin === 'https://esm.sh') {
+                const moduleResponse = await fetch(resolvedEsm.toString(), { cache: 'reload', signal: AbortSignal.timeout(15_000) })
+                if (!moduleResponse.ok) throw new Error(`Failed to resolve module ${match[1]}`)
+                code = await moduleResponse.text()
+              }
             }
           }
           if (!code || code.trim().length === 0) throw new Error(`Failed to load extension code for url ${url}, extension code is empty`)
@@ -618,7 +630,11 @@ class ExtensionManager {
   async getExtensionCode(key, worker) {
     const generation = this.whenReady
     const extension = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
-    let newCode = await getExtension(extension?.name || extension?.id, getMainUrls(extension))
+    if (!extension) {
+      worker.terminate()
+      return
+    }
+    let newCode = await getExtension(extension.name || extension.id, getMainUrls(extension))
     newCode = await extensionPins.checkedCode(key, extension, newCode, this) // only the code the viewer added (extensionPins.js)
     if (this.whenReady !== generation) {
       worker.terminate()
@@ -631,7 +647,12 @@ class ExtensionManager {
         }
         try {
           if (this.#pendingWorkers.get(key) !== worker && this.activeWorkers.value[key] !== worker && this.inactiveWorkers.value[key] !== worker) return
-          const initialize = await worker.initialize(key, extension.type, newCode, { settings: settings.value.extensionsNew[key]?.settings ?? {}, bypassCORS: SUPPORTS.isAndroid })
+          const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
+          const initialize = await worker.initialize(key, extension.type, newCode, {
+            settings: settings.value.extensionsNew[key]?.settings ?? {},
+            bypassCORS: SUPPORTS.isAndroid,
+            desktopFetchBridge: hasDesktopFetch
+          })
           if (!settings.value.extensionsNew[key]?.enabled) {
             debug(`Extension ${key} was disabled during code fetch, terminating...`)
             worker.terminate()
@@ -801,6 +822,15 @@ class ExtensionManager {
             }
           }
           const extensionSources = { ...(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}) }
+          for (const extension of config) {
+            const key = getKey(extension)
+            const existing = extensionSources[key]
+            if (existing && (sourceId(existing) !== sourceId(extension) || Boolean(existing.locale) !== Boolean(extension.locale))) {
+              await printError('Extension key conflict', '', { message: `Extension ${extension.id} conflicts with an already installed source.` })
+              this.pending.delete(url)
+              return 'This extension conflicts with an already installed source.'
+            }
+          }
           config.forEach(extension => {
             const key = getKey(extension)
             extensionSources[key] = extension
@@ -890,7 +920,8 @@ class ExtensionManager {
           if (newCode && typeof newCode === 'string' && newCode.trim().length > 0) {
             modules[key] = newCode
             try {
-              if (!extension.locale) await cacheCode(extension, newCode)
+              const isLocal = typeof extension?.locale === 'string' && extension.locale.startsWith('extension://') && getMainUrls(extension).every(u => typeof u === 'string' && u.startsWith('extension://'))
+              if (!isLocal) await cacheCode(extension, newCode)
             } catch (error) {
               debug(`Failed to cache extension ${key}:`, error) // quiet, as before: the code still runs
             }
@@ -1115,7 +1146,8 @@ class ExtensionManager {
         const { oldId } = update
         let { latest } = update
         const current = currentExtensions[oldId]
-        if (latest.locale) return { update, ready: true }
+        const isLocalLatest = typeof latest?.locale === 'string' && latest.locale.startsWith('extension://') && getMainUrls(latest).every(u => typeof u === 'string' && u.startsWith('extension://'))
+        if (isLocalLatest) return { update, ready: true }
         try {
           if (sourceId(current) !== sourceId(latest)) {
             const destination = await getManifest(sourceUrls(latest), true)
@@ -1134,8 +1166,9 @@ class ExtensionManager {
           }
           let code = await getCachedCode(latest)
           let alreadyCached = !!code
+          const mainChanged = !equal(current.main, latest.main)
           const hasUnchangedUpdateCode = (current, latest, previousCode, nextCode) => latest.version !== current.version && typeof previousCode === 'string' && comparableCode(previousCode) === comparableCode(nextCode)
-          if (!code || hasUnchangedUpdateCode(current, latest, previousCode, code)) {
+          if (!code || mainChanged || hasUnchangedUpdateCode(current, latest, previousCode, code)) {
             code = await getExtension(latest.name || latest.id, getMainUrls(latest), true)
             if (hasUnchangedUpdateCode(current, latest, previousCode, code)) {
               // esm.sh can lag behind GitHub main; fall back to raw GitHub when a version bump returns stale esm.sh bytes.
@@ -1165,6 +1198,7 @@ class ExtensionManager {
             }
           }
           if (!alreadyCached) await cacheCode(latest, code)
+          else extensionPins.clearRenewal?.(oldId, getKey(latest))
           if (latest.version !== current.version && !previousCode) debug(`No previous cached code for ${oldId}; accepting candidate code without comparison`)
           return { update, ready: true }
         } catch (error) {
@@ -1257,10 +1291,42 @@ class ExtensionManager {
     try {
       const { hostname, protocol } = new URL(url)
       if (protocol !== 'http:' && protocol !== 'https:') return true
-      const cleanHostname = hostname.startsWith('[') ? hostname.slice(1, -1) : hostname
+      const cleanHostname = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').split('%')[0].toLowerCase()
+      if (!cleanHostname) return true
+      if (
+        cleanHostname === 'localhost' ||
+        cleanHostname.endsWith('.localhost') ||
+        cleanHostname.endsWith('.local') ||
+        cleanHostname.endsWith('.lan') ||
+        cleanHostname.endsWith('.internal') ||
+        cleanHostname.endsWith('.home.arpa')
+      ) return true
+      if (cleanHostname.startsWith('::ffff:')) {
+        const tail = cleanHostname.slice('::ffff:'.length)
+        if (is_ip_private(tail)) return true
+        const hexM = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
+        if (hexM) {
+          const hi = parseInt(hexM[1], 16)
+          const lo = parseInt(hexM[2], 16)
+          if (is_ip_private(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)) return true
+        }
+      }
       if (is_ip_private(cleanHostname)) return true
-      const { publicSuffix } = parse(cleanHostname)
-      return !publicSuffix
+      // Check IPv4 CGNAT / Tailscale (100.64.0.0/10), 0.0.0.0/8, multicast >= 224
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(cleanHostname)) {
+        const [a, b] = cleanHostname.split('.').map(Number)
+        if (a === 0 || (a === 100 && b >= 64 && b <= 127) || a >= 224) return true
+        return false
+      }
+      // IPv6 literals (loopback, unspecified, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8)
+      if (cleanHostname.includes(':')) {
+        if (cleanHostname === '::' || cleanHostname === '::1') return true
+        if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/.test(cleanHostname)) return true
+        return false
+      }
+      if (!cleanHostname.includes('.')) return true
+      const parsed = parse(cleanHostname)
+      return !parsed.publicSuffix || parsed.isIcann !== true
     } catch {
       return true
     }
@@ -1312,28 +1378,197 @@ class ExtensionManager {
       return
     }
 
-    try {
-      const response = await fetch(url, {
-        method: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(options?.method?.toUpperCase()) ? options.method.toUpperCase() : 'GET',
-        headers: options?.headers || {},
-        body: options?.body
-      })
+    const MAX_ANDROID_FETCH_BYTES = 10 * 1024 * 1024
+    const TIMEOUT_MS = 20_000
+    const method = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(options?.method?.toUpperCase())
+      ? options.method.toUpperCase()
+      : 'GET'
+    const controller = new AbortController()
+    let settled = false
+    const postOnce = (payload) => {
+      if (settled) return
+      settled = true
+      worker.postMessage({ type: 'RESULT', requestId, ...payload })
+    }
+    const timeoutId = setTimeout(() => {
+      try { controller.abort() } catch {}
+      postOnce({ error: 'Request timed out.' })
+    }, TIMEOUT_MS)
 
-      if (this.isPrivateOrLocal(response.url)) {
-        worker.postMessage({
-          type: 'RESULT',
-          requestId,
-          error: 'Access denied: request was redirected to a private or local network address.'
-        })
-        return
+    try {
+      const MAX_REDIRECTS = 5
+      const capHttp = (typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
+      const remoteDiscovery = (typeof window !== 'undefined' && window.Capacitor?.Plugins?.RemoteDiscovery) || null
+      const assertAndroidPublicDns = async (targetUrl) => {
+        if (this.isPrivateOrLocal(targetUrl)) {
+          throw new Error('Access denied: requests to private or local network addresses are not permitted.')
+        }
+        if (SUPPORTS.isAndroid && remoteDiscovery && typeof remoteDiscovery.checkPublicHost === 'function') {
+          const parsed = new URL(targetUrl)
+          const res = await remoteDiscovery.checkPublicHost({ host: parsed.hostname })
+          if (!res?.ok) {
+            throw new Error(res?.error || 'Access denied: hostname resolved to a private or local IP address.')
+          }
+        }
       }
 
-      const text = await response.text()
-      let json
-      try { json = JSON.parse(text) } catch { json = {} }
-      worker.postMessage({ type: 'RESULT', requestId, ok: response.ok, status: response.status, text, json })
+      let currentUrl = url
+      let currentMethod = method
+      let currentBody = options?.body
+      let currentHeaders = { ...(options?.headers || {}) }
+
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        await assertAndroidPublicDns(currentUrl)
+        if (settled) return
+
+        if (SUPPORTS.isAndroid && capHttp && typeof capHttp.request === 'function') {
+          const res = await capHttp.request({
+            url: currentUrl,
+            method: currentMethod,
+            headers: currentHeaders,
+            data: currentBody,
+            disableRedirects: true,
+            connectTimeout: 10_000,
+            readTimeout: TIMEOUT_MS,
+            responseType: 'text'
+          })
+          if (settled) return
+          const status = Number(res?.status) || 0
+          if (status >= 300 && status < 400) {
+            const locKey = Object.keys(res?.headers || {}).find((k) => k.toLowerCase() === 'location')
+            const loc = locKey ? res.headers[locKey] : ''
+            if (loc) {
+              if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
+              const prevOrigin = new URL(currentUrl).origin
+              currentUrl = new URL(loc, currentUrl).toString()
+              if (new URL(currentUrl).origin !== prevOrigin) {
+                const stripped = {}
+                for (const [k, v] of Object.entries(currentHeaders)) {
+                  if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
+                  stripped[k] = v
+                }
+                currentHeaders = stripped
+              }
+              if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
+                currentMethod = 'GET'
+                currentBody = undefined
+              }
+              continue
+            }
+          }
+          if (res?.url && this.isPrivateOrLocal(res.url)) {
+            postOnce({ error: 'Access denied: request was redirected to a private or local network address.' })
+            return
+          }
+          const text = typeof res?.data === 'string' ? res.data : (res?.data != null ? JSON.stringify(res.data) : '')
+          if (new TextEncoder().encode(text).byteLength > MAX_ANDROID_FETCH_BYTES) {
+            postOnce({ error: 'Response body exceeds maximum allowed size.' })
+            return
+          }
+          let json
+          try { json = JSON.parse(text) } catch { json = {} }
+          postOnce({ ok: status >= 200 && status < 300, status, text, json })
+          return
+        }
+
+        const response = await fetch(currentUrl, {
+          method: currentMethod,
+          headers: currentHeaders,
+          body: currentBody,
+          redirect: 'manual',
+          credentials: 'omit',
+          signal: controller.signal
+        })
+        if (settled) {
+          try { controller.abort() } catch {}
+          return
+        }
+
+        if (response.status >= 300 && response.status < 400) {
+          const loc = response.headers?.get?.('location')
+          if (loc) {
+            try { await response.body?.cancel?.() } catch {}
+            if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
+            const prevOrigin = new URL(currentUrl).origin
+            currentUrl = new URL(loc, currentUrl).toString()
+            if (new URL(currentUrl).origin !== prevOrigin) {
+              const stripped = {}
+              for (const [k, v] of Object.entries(currentHeaders)) {
+                if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
+                stripped[k] = v
+              }
+              currentHeaders = stripped
+            }
+            if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === 'POST')) {
+              currentMethod = 'GET'
+              currentBody = undefined
+            }
+            continue
+          }
+        }
+
+        if (response.url && this.isPrivateOrLocal(response.url)) {
+          controller.abort()
+          postOnce({ error: 'Access denied: request was redirected to a private or local network address.' })
+          return
+        }
+
+        const contentLen = Number(response.headers?.get?.('content-length') || 0)
+        if (contentLen > MAX_ANDROID_FETCH_BYTES) {
+          controller.abort()
+          postOnce({ error: 'Response body exceeds maximum allowed size.' })
+          return
+        }
+
+        let text = ''
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader()
+          const chunks = []
+          let total = 0
+          while (true) {
+            if (settled) {
+              try { await reader.cancel() } catch {}
+              return
+            }
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!value || !value.byteLength) continue
+            total += value.byteLength
+            if (total > MAX_ANDROID_FETCH_BYTES) {
+              try { await reader.cancel() } catch {}
+              controller.abort()
+              postOnce({ error: 'Response body exceeds maximum allowed size.' })
+              return
+            }
+            chunks.push(value)
+          }
+          const merged = new Uint8Array(total)
+          let offset = 0
+          for (const chunk of chunks) {
+            merged.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+          text = new TextDecoder().decode(merged)
+        } else {
+          const buf = new Uint8Array(await response.arrayBuffer())
+          if (settled) return
+          if (buf.byteLength > MAX_ANDROID_FETCH_BYTES) {
+            postOnce({ error: 'Response body exceeds maximum allowed size.' })
+            return
+          }
+          text = new TextDecoder().decode(buf)
+        }
+
+        let json
+        try { json = JSON.parse(text) } catch { json = {} }
+        postOnce({ ok: response.ok, status: response.status, text, json })
+        return
+      }
+      postOnce({ error: 'Too many redirects.' })
     } catch (error) {
-      worker.postMessage({ type: 'RESULT', requestId, error: error.message || 'unknown error' })
+      postOnce({ error: error?.message || 'unknown error' })
+    } finally {
+      clearTimeout(timeoutId)
     }
   }
 
@@ -1351,7 +1586,11 @@ class ExtensionManager {
       const urls = Array.isArray(config[prop]) ? config[prop] : [config[prop]]
       if (!urls.length || !urls.every(url => typeof url === 'string' && url.trim().length > 0)) return false
     }
-    if ('locale' in config && (typeof config.locale !== 'string' || !config.locale.trim())) return false
+    if ('locale' in config) {
+      if (typeof config.locale !== 'string' || !config.locale.startsWith('extension://')) return false
+      const mains = Array.isArray(config.main) ? config.main : [config.main]
+      if (!mains.every(url => typeof url === 'string' && url.startsWith('extension://'))) return false
+    }
     if ('settings' in config && !Array.isArray(config.settings)) return false
     if (Array.isArray(config.settings)) {
       return config.settings.every(setting => {

@@ -78,12 +78,16 @@
     import('@/modules/storageCleanup.js').then(({ initSmartStorageCleanup }) => initSmartStorageCleanup())
     // Household TV startup profile picker when 2+ profiles exist on Android TV.
     if (SUPPORTS.isTV) {
-      import('@/modules/settings.js').then(({ settings: appSettings, profiles: savedProfiles, alToken, malToken }) => {
-        const total = (alToken || malToken ? 1 : 0) + (savedProfiles.value?.length || 0)
-        if (appSettings.value?.tvProfilePicker !== false && total >= 2 && !modal.length) {
-          modal.open(modal.PROFILE, { tvPicker: true })
-        }
-      }).catch(() => {})
+      let alreadyPicked = false
+      try { alreadyPicked = sessionStorage.getItem('tvProfilePicked') === '1' } catch {}
+      if (!alreadyPicked) {
+        import('@/modules/settings.js').then(({ settings: appSettings, profiles: savedProfiles, alToken, malToken }) => {
+          const total = (alToken || malToken ? 1 : 0) + (savedProfiles.value?.length || 0)
+          if (appSettings.value?.tvProfilePicker !== false && total >= 2 && !modal.length) {
+            modal.open(modal.PROFILE, { tvPicker: true })
+          }
+        }).catch(() => {})
+      }
     }
   })
   onDestroy(() => {

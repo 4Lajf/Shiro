@@ -59,7 +59,10 @@ export function parseBuffer (buffer) {
     const line = part.trim()
     if (!line) continue
     try {
-      messages.push(JSON.parse(line))
+      const parsed = JSON.parse(line)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        messages.push(parsed)
+      }
     } catch (e) {
       debug('bad json line', line.slice(0, 120), e)
     }
@@ -198,6 +201,7 @@ export class SyncplayClient {
     this.room = room
     this.username = username
     this.#password = password
+    this.allowCleartext = Boolean(opts?.allowCleartext)
     this.lastError = ''
     this.motd = ''
     if (!isReconnect) {
@@ -331,6 +335,7 @@ export class SyncplayClient {
         room: this.room,
         username: this.username,
         password: this.#password,
+        allowCleartext: this.allowCleartext,
         autoReconnect: this.#autoReconnect,
         _isReconnect: true
       }).then((res) => {
@@ -360,7 +365,13 @@ export class SyncplayClient {
       }
       const { messages, rest } = parseBuffer(this.#buffer)
       this.#buffer = rest
-      for (const msg of messages) this.#handleMessage(msg)
+      for (const msg of messages) {
+        try {
+          this.#handleMessage(msg)
+        } catch (err) {
+          debug('malformed syncplay message ignored', err?.message || err)
+        }
+      }
     })
   }
 
@@ -663,6 +674,7 @@ export class SyncplayClient {
    */
   authenticateController (password, room = '') {
     if (!this.connected) return { ok: false, error: 'Not connected' }
+    if (!this.#tlsActive && !this.allowCleartext) return { ok: false, error: 'Controller authentication requires an encrypted TLS connection.' }
     const pass = String(password || '').trim()
     if (!pass) return { ok: false, error: 'Controller password is required' }
     this.#send({
@@ -805,12 +817,21 @@ export class SyncplayClient {
    * @param {object} msg
    */
   #handleMessage (msg) {
+    if (!msg || typeof msg !== 'object') return
     if (msg.TLS) {
+      if (this.#tlsActive || this.#helloOk) return
       const answer = msg.TLS.startTLS
       if (answer === true || answer === 'true' || (Array.isArray(answer) && answer.includes('true'))) {
         this.#upgradeTls()
+      } else if (this.#password && !this.allowCleartext) {
+        this.lastError = 'Server declined TLS encryption while a password is set. Refusing to send credentials in cleartext.'
+        this.#pushLog('error', this.lastError)
+        this.#emit('error', { message: this.lastError })
+        const finish = this.#pending?.finish
+        this.#teardownSocketOnly()
+        finish?.({ ok: false, error: this.lastError })
       } else {
-        // Server has no TLS — continue in cleartext (private servers)
+        // Server has no TLS — continue in cleartext (passwordless or explicitly opted-in private servers)
         debug('server declined TLS, sending Hello in cleartext')
         this.#sendHello()
       }
@@ -860,8 +881,17 @@ export class SyncplayClient {
 
     if (msg.Error) {
       const err = msg.Error?.message || 'Syncplay error'
-      // Official client retries without TLS when startTLS is mentioned before login
+      // Official client retries without TLS when startTLS is mentioned before login, unless a password is set without cleartext opt-in
       if (/startTLS/i.test(err) && !this.#helloOk) {
+        if (this.#password && !this.allowCleartext) {
+          this.lastError = 'Server rejected TLS encryption while a password is set. Refusing to send credentials in cleartext.'
+          this.#pushLog('error', this.lastError)
+          this.#emit('error', { message: this.lastError })
+          const finish = this.#pending?.finish
+          this.#teardownSocketOnly()
+          finish?.({ ok: false, error: this.lastError })
+          return
+        }
         debug('TLS rejected by server message, falling back to cleartext Hello')
         this.#sendHello()
         return
@@ -912,15 +942,23 @@ export class SyncplayClient {
    * @param {Record<string, any>} list
    */
   #ingestList (list) {
+    const MAX_USERS = 500
+    const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
     /** @type {Record<string, any>} */
     const users = {}
+    let count = 0
     for (const [roomName, roomUsers] of Object.entries(list || {})) {
-      for (const [name, info] of Object.entries(roomUsers || {})) {
-        users[name] = { ...info, room: roomName }
+      if (!roomUsers || typeof roomUsers !== 'object') continue
+      for (const [name, info] of Object.entries(roomUsers)) {
+        if (BAD_KEYS.has(name)) continue
+        if (count >= MAX_USERS) break
+        users[name] = { ...(info && typeof info === 'object' ? info : {}), room: roomName }
+        count++
         if (name === this.username && typeof info?.isReady === 'boolean') {
           this.isReady = info.isReady
         }
       }
+      if (count >= MAX_USERS) break
     }
     this.users = users
   }
@@ -929,9 +967,12 @@ export class SyncplayClient {
    * @param {Record<string, any>} set
    */
   #ingestSet (set) {
-    if (set.user) {
+    const MAX_USERS = 500
+    const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+    if (set.user && typeof set.user === 'object') {
       for (const [name, info] of Object.entries(set.user)) {
-        const prev = this.users[name]
+        if (BAD_KEYS.has(name)) continue
+        const prev = Object.hasOwn(this.users, name) ? this.users[name] : undefined
         const prevRoom = typeof prev?.room === 'object' ? prev.room?.name : prev?.room
         const nextRoom = typeof info?.room === 'object' ? info.room?.name : info?.room
         const targetRoom = nextRoom || prevRoom || ''
@@ -940,7 +981,8 @@ export class SyncplayClient {
           delete this.users[name]
           if (this.#helloOk && inThisRoom) this.#pushLog('system', `${name} left the room.`)
         } else {
-          const merged = { ...(prev || {}), ...info }
+          if (!prev && Object.keys(this.users).length >= MAX_USERS) continue
+          const merged = { ...(prev || {}), ...(info && typeof info === 'object' ? info : {}) }
           if (nextRoom) merged.room = nextRoom
           this.users[name] = merged
           if (this.#helloOk) {

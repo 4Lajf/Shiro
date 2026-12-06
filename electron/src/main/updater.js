@@ -36,14 +36,18 @@ export default class Updater {
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false
     if (this.isManualInstall && !development) autoUpdater.isUpdaterActive = () => true
+    const isFromApp = (event) => !!this.window && !this.window.isDestroyed() && event?.sender === this.window.webContents && !!event?.senderFrame && event.senderFrame.parent === null
     ipcMain.on('common:checkForUpdates', (event, channel) => {
-      if (this.destroyed || this.window?.isDestroyed?.()) return
+      if (!isFromApp(event) || this.destroyed || this.window?.isDestroyed?.()) return
       if (channel) this.updateChannel = channel
       autoUpdater.channel = this.updateChannel === 'nightly' ? 'beta' : 'latest'
       autoUpdater.allowPrerelease = this.updateChannel === 'nightly'
-      autoUpdater.checkForUpdates()
+      autoUpdater.checkForUpdates()?.catch?.(() => {})
     })
-    ipcMain.on('common:setUpdateChannel', (event, channel) => this.setUpdateChannel(channel))
+    ipcMain.on('common:setUpdateChannel', (event, channel) => {
+      if (!isFromApp(event)) return
+      this.setUpdateChannel(channel)
+    })
     autoUpdater.on('error', () => {
       if (this.destroyed || this.window?.isDestroyed?.()) return
       // A download that failed is no longer "downloading": the next check starts it again. It stayed set until the app was
@@ -55,7 +59,7 @@ export default class Updater {
       this.window.webContents.send('common:onUpdateAborted')
     })
     autoUpdater.on('update-available', (info) => {
-      if (this.destroyed || this.window?.isDestroyed?.() || this.skipUpdate(info.version)) return
+      if (this.destroyed || this.window?.isDestroyed?.() || this.skipUpdate(info.version) || this.refusedVersion === info.version) return
       else if (this.latestVersion !== info.version) {
         this.hasUpdate = false
         this.downloading = false
@@ -64,7 +68,7 @@ export default class Updater {
       }
       if (!this.downloading) {
         this.downloading = true
-        if (!this.isManualInstall) autoUpdater.downloadUpdate()
+        if (!this.isManualInstall) autoUpdater.downloadUpdate()?.catch?.(() => {})
         else this.hasUpdate = true
         this.availableInterval = setInterval(() => {
           if (this.destroyed || this.window?.isDestroyed?.()) return
@@ -100,11 +104,12 @@ export default class Updater {
     this.hasUpdate = false
     this.downloading = false
     this.latestVersion = null
+    this.refusedVersion = null
     clearInterval(this.availableInterval)
     clearInterval(this.downloadedInterval)
     autoUpdater.channel = this.updateChannel === 'nightly' ? 'beta' : 'latest'
     autoUpdater.allowPrerelease = this.updateChannel === 'nightly'
-    autoUpdater.checkForUpdates()
+    autoUpdater.checkForUpdates()?.catch?.(() => {})
   }
 
   /**
@@ -130,6 +135,8 @@ export default class Updater {
     const ok = (await answer.catch(() => ({ ok: false }))).ok === true
     if (!ok) {
       this.hasUpdate = false
+      this.downloading = false
+      if (this.latestVersion) this.refusedVersion = this.latestVersion
       clearInterval(this.availableInterval)
       clearInterval(this.downloadedInterval)
       if (!this.destroyed && !this.window?.isDestroyed?.()) this.window.webContents.send('common:onUpdateRefused', UPDATE_REFUSED)

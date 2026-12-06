@@ -37,7 +37,12 @@ const flags = [
   ['disk-cache-size', '500000000']
 ]
 for (const [flag, value] of keepingTheSandbox(flags)) app.commandLine.appendSwitch(flag, value)
-app.commandLine.appendSwitch('use-angle', store.get('angle') || 'default')
+const ALLOWED_ANGLES = new Set(['default', 'd3d11', 'd3d9', 'd3d11on12', 'gl', 'gles', 'metal', 'vulkan', 'swiftshader', 'warp'])
+const sanitizeAngle = (val) => {
+  const s = typeof val === 'string' ? val.trim().toLowerCase() : ''
+  return ALLOWED_ANGLES.has(s) ? s : 'default'
+}
+app.commandLine.appendSwitch('use-angle', sanitizeAngle(store.get('angle')))
 
 ipcMain.handle('common:getAppVersion', () => getAppVersion())
 // The app's one way to hand an address to the system: only a web address (http or https) is opened, never a file, a program or
@@ -46,8 +51,11 @@ export const openOutside = makeOpener(shell)
 // A notification's own buttons carry the app's `shiru://` links as well.
 export const openNotificationLink = makeOpener(shell, { appLinks: true })
 ipcMain.handle('common:openURI', (event, uri) => openOutside(uri))
-ipcMain.handle('electron:getAngle', () => store.get('angle') || 'default')
-ipcMain.on('electron:setAngle', (event, angle) => store.set('angle', angle))
+ipcMain.handle('electron:getAngle', () => sanitizeAngle(store.get('angle')))
+ipcMain.on('electron:setAngle', (event, angle) => {
+  if (!event?.sender || event.senderFrame?.parent !== null) return
+  store.set('angle', sanitizeAngle(angle))
+})
 ipcMain.on('electron:setDoH', (event, dns) => {
   try {
     app.configureHostResolver({

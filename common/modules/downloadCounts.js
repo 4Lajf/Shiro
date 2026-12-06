@@ -21,10 +21,10 @@ export function rowState (row) {
 }
 
 /**
- * @param {{ loaded?: any, staging?: any[], seeding?: any[] }} lists
+ * @param {{ loaded?: any, staging?: any[], seeding?: any[], completed?: any[] }} lists
  * @returns {{ downloading: number, paused: number, seeding: number, completed: number }} one count per torrent, however many lists hold it
  */
-export function downloadCounts ({ loaded, staging, seeding } = {}) {
+export function downloadCounts ({ loaded, staging, seeding, completed } = {}) {
   const counts = { downloading: 0, paused: 0, seeding: 0, completed: 0 }
   const seen = new Set()
   for (const row of [...(staging || []), ...(seeding || []), loaded]) {
@@ -32,6 +32,11 @@ export function downloadCounts ({ loaded, staging, seeding } = {}) {
     if (!state || seen.has(row.infoHash)) continue
     seen.add(row.infoHash)
     counts[state]++
+  }
+  for (const row of (completed || [])) {
+    if (!row?.infoHash || seen.has(row.infoHash)) continue
+    seen.add(row.infoHash)
+    counts.completed++
   }
   return counts
 }

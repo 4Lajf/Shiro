@@ -130,7 +130,7 @@ function evaluateSyncplayPagePresence (currentPage) {
     clearAwayDisconnect()
     return
   }
-  if (currentPage === page.PLAYER || syncplayPipActive) {
+  if (currentPage === page.PLAYER || currentPage === page.WATCH_TOGETHER || syncplayPipActive) {
     clearAwayDisconnect()
     return
   }
@@ -175,7 +175,7 @@ function evaluateSyncplayPagePresence (currentPage) {
     awayDisconnectTimer = null
     toast.dismiss(AWAY_TOAST_ID)
     const active = syncplayState.value
-    if ((active?.connected || active?.reconnecting) && page.value !== page.PLAYER && !syncplayPipActive) {
+    if ((active?.connected || active?.reconnecting) && page.value !== page.PLAYER && page.value !== page.WATCH_TOGETHER && !syncplayPipActive) {
       const name = active.room || roomName
       disconnectSyncplay().then(() => showDisconnectedWithRejoin(name))
     }
@@ -395,7 +395,8 @@ export async function connectSyncplay (opts) {
     port: opts.port || 8997,
     room: opts.room,
     username: opts.username || defaultUsername(),
-    password: opts.password || ''
+    password: opts.password || '',
+    allowCleartext: Boolean(opts.allowCleartext)
   }
   const res = await SYNCPLAY.connect(resolvedOpts)
   if (res?.ok) {

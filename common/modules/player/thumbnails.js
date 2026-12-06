@@ -67,7 +67,7 @@ export default class Thumbnails {
     this.#inFlight.clear()
   }
 
-  async #fetchIndex (index, token) {
+  async #fetchIndex (index, token, priority = 'hover') {
     if (this.#destroyed || !this.current || !this.engine || token !== this.#genToken) return ''
     if (this.#thumbnails.has(index)) return this.#thumbnails.get(index)
     if (this.#inFlight.has(index)) return this.#inFlight.get(index)
@@ -78,7 +78,7 @@ export default class Thumbnails {
 
     const job = (async () => {
       try {
-        const bytes = await this.engine.getThumbnail(source, timeSec, 200)
+        const bytes = await this.engine.getThumbnail(source, timeSec, 200, priority)
         if (this.#destroyed || token !== this.#genToken) return ''
         return this.#setThumbnail(index, bytes) || ''
       } catch (err) {
@@ -103,11 +103,15 @@ export default class Thumbnails {
     if (SUPPORTS.isAndroid) return
     const token = ++this.#genToken
     let index = 0
+    let retries = 0
     const step = async () => {
       if (this.#destroyed || !this.current || this.externalPlayback || token !== this.#genToken) return
       const duration = Number(this.engine?.duration || this.safeduration) || 0
       const bufferedDur = ((Number(this.buffer) || 0) / 100) * duration
-      while (this.#thumbnails.has(index)) index++
+      while (this.#thumbnails.has(index)) {
+        index++
+        retries = 0
+      }
       const targetTime = index * this.#interval
       if (targetTime >= duration) return
       if (targetTime > bufferedDur) {
@@ -115,10 +119,16 @@ export default class Thumbnails {
         this.#bgTimer.unref?.()
         return
       }
-      await this.#fetchIndex(index, token)
-      index++
+      const url = await this.#fetchIndex(index, token, 'background')
+      if (url) {
+        index++
+        retries = 0
+      } else if (++retries >= 3) {
+        index++
+        retries = 0
+      }
       if (token === this.#genToken && !this.#destroyed) {
-        this.#bgTimer = setTimeout(step, 60)
+        this.#bgTimer = setTimeout(step, url ? 60 : 250)
         this.#bgTimer.unref?.()
       }
     }
@@ -137,7 +147,7 @@ export default class Thumbnails {
     const targetTime = index * this.#interval
     const bufferedDur = ((Number(this.buffer) || 0) / 100) * this.safeduration
     if (!this.current.localFile && !this.current.remoteFile && targetTime > bufferedDur) return ''
-    return this.#fetchIndex(index, this.#genToken)
+    return this.#fetchIndex(index, this.#genToken, 'hover')
   }
 
   clear () {

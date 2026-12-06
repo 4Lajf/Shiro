@@ -10,6 +10,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { page, modal } from '@/modules/navigation.js'
 import { settings } from '@/modules/settings.js'
+import { setAnimeProgress } from '@/modules/anime/animeprogress.js'
 import {
   onRemoteCastCommand,
   remoteLibraryEpisodes,
@@ -49,10 +50,11 @@ async function handleIncomingCast (ev) {
     const query = String(payload.query || '').trim()
     if (query) {
       try {
-        const { search } = await import('@/routes/search/SearchPage.svelte')
+        const { search, key } = await import('@/modules/sections.js')
         if (search && typeof search.update === 'function') {
           search.update((s) => ({ ...(s || {}), search: query }))
         }
+        if (key && typeof key.set === 'function') key.set({})
       } catch {}
       page.navigateTo(page.SEARCH)
       toast.info(`Search from ${from}`, { description: query })
@@ -98,10 +100,27 @@ async function handleIncomingCast (ev) {
       return
     }
     if (media && episode != null) {
+      if (startSec > 0) {
+        const dur = Math.max(startSec + 60, (Number(media.duration) || 24) * 60)
+        setAnimeProgress({
+          name: `${media.title?.userPreferred || media.title?.romaji || `Anime ${media.id}`} - ${episode}`,
+          mediaId: media.id,
+          episode,
+          currentTime: startSec,
+          safeduration: dur
+        })
+      }
       toast.info(`Starting from ${from}`, { description: `${media.title?.userPreferred || ''} · Ep ${episode}`.trim() })
-      const { playAnime } = await import('@/components/MediaHandler.svelte')
-      if (typeof playAnime === 'function') playAnime(media, episode)
-      else modal.open(modal.ANIME_DETAILS, media)
+      const { playAnime } = await import('@/modals/torrent/TorrentModal.svelte')
+      if (typeof playAnime === 'function') {
+        playAnime(media, episode)
+        const snap = localPlaybackSnapshot.value
+        if (startSec > 0 && snap?.media?.id === media.id && Number(snap.episode) === Number(episode)) {
+          for (const fn of playerListeners) {
+            try { fn({ command: 'seek', payload: { position: startSec }, fromDeviceName: from }) } catch {}
+          }
+        }
+      } else modal.open(modal.ANIME_DETAILS, media)
     }
     return
   }
@@ -173,10 +192,26 @@ export async function resumeFromRemoteHandoff (handoff = null) {
     return playRemoteEpisode(remoteEp, { media, episode: ep, startSec })
   }
   if (media) {
-    remoteHandoffState.set(null)
-    const { playAnime } = await import('@/components/MediaHandler.svelte')
+    const { playAnime } = await import('@/modals/torrent/TorrentModal.svelte')
     if (typeof playAnime === 'function') {
+      if (startSec > 0) {
+        const dur = Math.max(startSec + 60, Number(h.duration) || (Number(media.duration) || 24) * 60)
+        setAnimeProgress({
+          name: `${media.title?.userPreferred || media.title?.romaji || `Anime ${media.id}`} - ${ep}`,
+          mediaId: media.id,
+          episode: ep,
+          currentTime: startSec,
+          safeduration: dur
+        })
+      }
+      remoteHandoffState.set(null)
       playAnime(media, ep)
+      const snap = localPlaybackSnapshot.value
+      if (startSec > 0 && snap?.media?.id === media.id && Number(snap.episode) === Number(ep)) {
+        for (const fn of playerListeners) {
+          try { fn({ command: 'seek', payload: { position: startSec }, fromDeviceName: h.fromDeviceName || 'Remote' }) } catch {}
+        }
+      }
       return { ok: true }
     }
   }

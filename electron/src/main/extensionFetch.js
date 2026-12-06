@@ -1,5 +1,8 @@
 import dns from 'node:dns/promises'
+import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
+import zlib from 'node:zlib'
 
 /**
  * Main-process CORS-free fetch proxy for extension Web Workers in packaged production Electron
@@ -62,7 +65,13 @@ export function isPrivateOrReservedIp (rawIp) {
     if (ip === '::' || ip === '::1') return true
     if (/^f[cd][0-9a-f]{2}:/.test(ip)) return true // fc00::/7 unique local
     if (/^fe[89ab][0-9a-f]:/.test(ip)) return true // fe80::/10 link-local
+    if (/^fe[c-f][0-9a-f]:/.test(ip)) return true // fec0::/10 deprecated site-local
     if (/^ff[0-9a-f]{2}:/.test(ip)) return true // multicast
+    if (/^::[0-9a-f.:]+$/.test(ip)) return true // ::/96 IPv4-compatible / unspecified tail
+    if (/^64:ff9b(?::1)?:/.test(ip)) return true // 64:ff9b::/96 & 64:ff9b:1::/48 NAT64
+    if (/^2002:/.test(ip)) return true // 2002::/16 6to4
+    if (/^2001:(?:0|0000)?(?:$|:)/.test(ip)) return true // 2001::/32 Teredo
+    if (/^100:(?:$|:)/.test(ip)) return true // 100::/64 discard-only
     return false
   }
 
@@ -84,9 +93,16 @@ export function validateExtensionFetchUrl (rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, error: 'Only http and https URLs are allowed' }
   }
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
   if (!host) return { ok: false, error: 'Missing hostname' }
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.home.arpa')
+  ) {
     return { ok: false, error: 'Access denied: private or local address' }
   }
   if (net.isIP(host)) {
@@ -102,6 +118,162 @@ export function validateExtensionFetchUrl (rawUrl) {
 }
 
 /**
+ * Validate URL and resolve DNS (failing closed on lookup failure or any private/reserved IP).
+ * Returns `{ url: string, parsed: URL, address: string | null }`.
+ * @param {string} targetUrl
+ * @param {{ lookupImpl?: (hostname: string, opts: { all: true }) => Promise<Array<{ address: string }>>, skipDnsCheck?: boolean }} [deps]
+ */
+export async function assertPublicHttpUrl (targetUrl, deps = {}) {
+  const lookupImpl = deps.lookupImpl || ((host, o) => dns.lookup(host, o))
+  const check = validateExtensionFetchUrl(targetUrl)
+  if (!check.ok) throw new Error(check.error)
+  const host = check.url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  if (net.isIP(host)) {
+    return { url: check.url.toString(), parsed: check.url, address: host }
+  }
+  if (deps.skipDnsCheck) {
+    return { url: check.url.toString(), parsed: check.url, address: null }
+  }
+  let resolved
+  try {
+    resolved = await lookupImpl(host, { all: true })
+  } catch (err) {
+    throw new Error(`DNS resolution failed for ${host}: ${err?.message || err}`)
+  }
+  if (!Array.isArray(resolved) || resolved.length === 0) {
+    throw new Error(`DNS resolution returned no addresses for ${host}`)
+  }
+  if (resolved.some((r) => isPrivateOrReservedIp(r?.address))) {
+    throw new Error('Access denied: hostname resolved to a private or local IP address')
+  }
+  const firstAddress = String(resolved[0]?.address || '').trim() || null
+  return { url: check.url.toString(), parsed: check.url, address: firstAddress }
+}
+
+/**
+ * Execute a single HTTP(S) hop pinned directly to a validated public IP address (eliminating DNS rebinding
+ * and never touching Electron's default session cookies).
+ * @param {URL} parsed
+ * @param {string} pinnedAddress
+ * @param {{ method: string, headers: Record<string, string>, body?: string | Uint8Array, signal: AbortSignal, maxBytes?: number }} init
+ */
+function pinnedHttpHop (parsed, pinnedAddress, init) {
+  const maxBytes = init.maxBytes || MAX_BODY_BYTES
+  const isHttps = parsed.protocol === 'https:'
+  const mod = isHttps ? https : http
+  const family = net.isIPv6(pinnedAddress) ? 6 : 4
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  const reqHeaders = { ...init.headers }
+  const lowerHeaderKeys = new Set(Object.keys(reqHeaders).map((k) => k.toLowerCase()))
+  if (!lowerHeaderKeys.has('accept-encoding')) reqHeaders['Accept-Encoding'] = 'gzip, deflate, br'
+  if (!lowerHeaderKeys.has('accept')) reqHeaders['Accept'] = '*/*'
+  if (!lowerHeaderKeys.has('user-agent')) {
+    reqHeaders['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const done = (err, value) => {
+      if (settled) return
+      settled = true
+      if (err) reject(err)
+      else resolve(value)
+    }
+
+    const req = mod.request({
+      protocol: parsed.protocol,
+      hostname: cleanHost,
+      port: parsed.port || (isHttps ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: init.method,
+      headers: reqHeaders,
+      ...(isHttps ? { servername: net.isIP(cleanHost) ? undefined : cleanHost } : {}),
+      lookup: (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, pinnedAddress, family)
+        if (opts && opts.all) return cb(null, [{ address: pinnedAddress, family }])
+        return cb(null, pinnedAddress, family)
+      },
+      signal: init.signal
+    }, (res) => {
+      const status = res.statusCode || 0
+      const statusText = res.statusMessage || ''
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(res.headers || {})) {
+        if (v == null) continue
+        if (Array.isArray(v)) {
+          for (const item of v) headers.append(k, String(item))
+        } else {
+          headers.set(k, String(v))
+        }
+      }
+
+      if (status >= 300 && status < 400 && headers.get('location')) {
+        res.resume()
+        res.destroy()
+        done(null, { ok: false, status, statusText, url: parsed.toString(), headers, bodyBytes: new Uint8Array(0) })
+        return
+      }
+
+      const contentLen = Number(headers.get('content-length') || 0)
+      if (contentLen > maxBytes) {
+        res.destroy()
+        done(new Error('Response body exceeds maximum allowed size'))
+        return
+      }
+
+      const encoding = String(headers.get('content-encoding') || '').trim().toLowerCase()
+      const hasEmptyBody = init.method === 'HEAD' || status === 204 || status === 304 || headers.get('content-length') === '0'
+      let stream = res
+      if (!hasEmptyBody) {
+        if (encoding === 'gzip' || encoding === 'x-gzip') {
+          stream = res.pipe(zlib.createGunzip())
+        } else if (encoding === 'deflate') {
+          stream = res.pipe(zlib.createInflate())
+        } else if (encoding === 'br') {
+          stream = res.pipe(zlib.createBrotliDecompress())
+        }
+      }
+
+      const chunks = []
+      let total = 0
+      const onError = (err) => {
+        try { res.destroy() } catch {}
+        done(err)
+      }
+      res.on('error', onError)
+      if (stream !== res) stream.on('error', onError)
+      stream.on('data', (chunk) => {
+        total += chunk.length
+        if (total > maxBytes) {
+          try { res.destroy() } catch {}
+          if (stream !== res) try { stream.destroy() } catch {}
+          done(new Error('Response body exceeds maximum allowed size'))
+          return
+        }
+        chunks.push(chunk)
+      })
+      stream.on('end', () => {
+        const bodyBytes = chunks.length ? new Uint8Array(Buffer.concat(chunks, total)) : new Uint8Array(0)
+        done(null, {
+          ok: status >= 200 && status < 300,
+          status,
+          statusText,
+          url: parsed.toString(),
+          headers,
+          bodyBytes
+        })
+      })
+    })
+
+    req.on('error', (err) => done(err))
+    if (init.body !== undefined && init.body !== null) {
+      req.write(typeof init.body === 'string' ? init.body : Buffer.from(init.body))
+    }
+    req.end()
+  })
+}
+
+/**
  * Perform a CORS-free public HTTP(S) fetch with SSRF + DNS-rebinding + redirect checks.
  *
  * @param {string} rawUrl
@@ -113,9 +285,10 @@ export function validateExtensionFetchUrl (rawUrl) {
  * }} [deps]
  */
 export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
-  const fetchImpl = deps.fetchImpl || fetch
-  const lookupImpl = deps.lookupImpl || ((host, o) => dns.lookup(host, o))
+  const fetchImpl = deps.fetchImpl || null
+  const proxyCheck = typeof deps.proxyCheck === 'function' ? deps.proxyCheck : null
   const timeoutMs = Math.max(1000, Math.min(60_000, Number(options?.timeoutMs) || DEFAULT_TIMEOUT_MS))
+  const maxBodyBytes = Math.max(1024, Math.min(MAX_BODY_BYTES, Number(options?.maxBodyBytes) || MAX_BODY_BYTES))
 
   const rawMethod = String(options?.method || 'GET').toUpperCase()
   const method = ALLOWED_METHODS.has(rawMethod) ? rawMethod : 'GET'
@@ -132,44 +305,63 @@ export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
 
   const body = (method === 'GET' || method === 'HEAD') ? undefined : (options?.body ?? undefined)
 
-  async function assertPublicTarget (targetUrl) {
-    const check = validateExtensionFetchUrl(targetUrl)
-    if (!check.ok) throw new Error(check.error)
-    const host = check.url.hostname.replace(/^\[|\]$/g, '')
-    if (!net.isIP(host) && !deps.skipDnsCheck) {
-      let resolved
-      try {
-        resolved = await lookupImpl(host, { all: true })
-      } catch {
-        // Let the underlying HTTP stack surface the real network/DNS error if resolution fails.
-        return check.url.toString()
-      }
-      if (Array.isArray(resolved) && resolved.some((r) => isPrivateOrReservedIp(r?.address))) {
-        throw new Error('Access denied: hostname resolved to a private or local IP address')
-      }
-    }
-    return check.url.toString()
-  }
-
-  let currentUrl = await assertPublicTarget(rawUrl)
+  let target = await assertPublicHttpUrl(rawUrl, deps)
+  let currentUrl = target.url
   let currentMethod = method
   let currentBody = body
+  let currentHeaders = { ...cleanHeaders }
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await fetchImpl(currentUrl, {
-      method: currentMethod,
-      headers: cleanHeaders,
-      body: currentBody,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs)
-    })
+    let res
+    const signal = AbortSignal.timeout(timeoutMs)
+    const shouldUseFetchImpl = fetchImpl && (!proxyCheck || await proxyCheck(currentUrl).catch(() => false))
+    if (shouldUseFetchImpl) {
+      res = await fetchImpl(currentUrl, {
+        method: currentMethod,
+        headers: currentHeaders,
+        body: currentBody,
+        redirect: 'manual',
+        credentials: 'omit',
+        signal
+      })
+    } else if (target.address) {
+      res = await pinnedHttpHop(target.parsed, target.address, {
+        method: currentMethod,
+        headers: currentHeaders,
+        body: currentBody,
+        signal,
+        maxBytes: maxBodyBytes
+      })
+    } else {
+      const fallbackFetch = fetchImpl || fetch
+      res = await fallbackFetch(currentUrl, {
+        method: currentMethod,
+        headers: currentHeaders,
+        body: currentBody,
+        redirect: 'manual',
+        credentials: 'omit',
+        signal
+      })
+    }
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers?.get?.('location')
       if (loc) {
+        try { await res.body?.cancel?.() } catch {}
         if (hop === MAX_REDIRECTS) throw new Error('Too many redirects')
+        const prevOrigin = new URL(currentUrl).origin
         const nextUrl = new URL(loc, currentUrl).toString()
-        currentUrl = await assertPublicTarget(nextUrl)
+        target = await assertPublicHttpUrl(nextUrl, deps)
+        currentUrl = target.url
+        if (new URL(currentUrl).origin !== prevOrigin) {
+          const stripped = {}
+          for (const [k, v] of Object.entries(currentHeaders)) {
+            const lower = k.toLowerCase()
+            if (lower === 'authorization' || lower === 'proxy-authorization') continue
+            stripped[k] = v
+          }
+          currentHeaders = stripped
+        }
         if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === 'POST')) {
           currentMethod = 'GET'
           currentBody = undefined
@@ -178,14 +370,43 @@ export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
       }
     }
 
-    const contentLen = Number(res.headers?.get?.('content-length') || 0)
-    if (contentLen > MAX_BODY_BYTES) {
-      throw new Error('Response body exceeds maximum allowed size')
-    }
+    let buf
+    if (res.bodyBytes instanceof Uint8Array) {
+      buf = res.bodyBytes
+    } else {
+      const contentLen = Number(res.headers?.get?.('content-length') || 0)
+      if (contentLen > maxBodyBytes) {
+        try { await res.body?.cancel?.() } catch {}
+        throw new Error('Response body exceeds maximum allowed size')
+      }
 
-    const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength > MAX_BODY_BYTES) {
-      throw new Error('Response body exceeds maximum allowed size')
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader()
+        const chunks = []
+        let total = 0
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value || !value.byteLength) continue
+          total += value.byteLength
+          if (total > maxBodyBytes) {
+            try { await reader.cancel() } catch {}
+            throw new Error('Response body exceeds maximum allowed size')
+          }
+          chunks.push(value)
+        }
+        buf = new Uint8Array(total)
+        let offset = 0
+        for (const c of chunks) {
+          buf.set(c, offset)
+          offset += c.byteLength
+        }
+      } else {
+        buf = new Uint8Array(await res.arrayBuffer())
+        if (buf.byteLength > maxBodyBytes) {
+          throw new Error('Response body exceeds maximum allowed size')
+        }
+      }
     }
 
     const headers = []
@@ -212,13 +433,17 @@ export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
 
 /**
  * Register the main-window-only `common:extensionFetch` IPC handler.
- * @param {{ ipcMain: { handle: Function }, fromApp: (event: any) => boolean, fetchImpl?: typeof fetch }} opts
+ * @param {{ ipcMain: { handle: Function }, fromApp: (event: any) => boolean, fetchImpl?: typeof fetch, lookupImpl?: Function, proxyCheck?: (url: string) => Promise<boolean> }} opts
  */
-export function registerExtensionFetch ({ ipcMain, fromApp, fetchImpl }) {
+export function registerExtensionFetch ({ ipcMain, fromApp, fetchImpl, lookupImpl, proxyCheck }) {
   ipcMain.handle('common:extensionFetch', async (event, url, options) => {
     if (!fromApp(event)) return { error: 'Unauthorized sender' }
     try {
-      return await performExtensionFetch(url, options, fetchImpl ? { fetchImpl } : undefined)
+      return await performExtensionFetch(url, options, {
+        ...(fetchImpl ? { fetchImpl } : {}),
+        ...(lookupImpl ? { lookupImpl } : {}),
+        ...(proxyCheck ? { proxyCheck } : {})
+      })
     } catch (err) {
       return { error: String(err?.message || err) }
     }

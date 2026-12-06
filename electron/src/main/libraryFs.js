@@ -10,6 +10,7 @@ async function getShell () {
 }
 
 export const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
+export const EXTENSION_EXT = new Set(['.js', '.mjs', '.json'])
 
 // Files explicitly chosen by the user through the native video picker (`common:pickVideoFile`).
 // Kept in-memory only and checked alongside `registeredRoots` for read-only local playback.
@@ -23,10 +24,14 @@ const pickedVideoFiles = new Set()
 // runs. No renderer-reachable IPC may add to this set — `listVideoFiles` walks
 // whatever roots the renderer asks it to scan, but must never widen this allowlist.
 const registeredRoots = new Set()
+// Main-owned allowlist for local extension directories chosen via `common:pickExtensionFolder`.
+// Kept strictly separate from `registeredRoots` so video/download folders are never code-loading roots.
+const extensionRoots = new Set()
 // Where the picked folders are kept between runs, so deleting still works after a restart: the main process's own
 // persist.json (`loadLibraryRoots`). A file the renderer cannot write.
 let rootStore = null
 const ROOTS_KEY = 'libraryRoots'
+const EXTENSION_ROOTS_KEY = 'extensionRoots'
 // The app's own download folder when none is picked (the engine writes there: client/lib/defaultDownloadDir.js), allowed from the
 // start and never saved: a viewer who set no folder still sees and frees what the app downloaded (coordinator 2026-11-10).
 export const DEFAULT_DOWNLOAD_DIR = path.resolve(defaultDownloadDir())
@@ -71,6 +76,19 @@ export function addLibraryRoots (roots = []) {
 }
 
 /**
+ * Merges picked local extension folders into the main-owned extension allowlist.
+ * Only call from trusted native picker paths (`common:pickExtensionFolder`).
+ */
+export function addExtensionRoots (roots = []) {
+  for (const r of resolveRoots(roots)) extensionRoots.add(r)
+  rootStore?.set(EXTENSION_ROOTS_KEY, [...extensionRoots])
+}
+
+export function getExtensionRoots () {
+  return [...extensionRoots]
+}
+
+/**
  * Called once at start by the main process: the folders picked in earlier runs are allowed again, and every later pick is
  * saved to the same store.
  * @param {{ get: (key: string) => any, set: (key: string, value: any) => void }} store
@@ -79,6 +97,8 @@ export function loadLibraryRoots (store) {
   rootStore = store
   const saved = store.get(ROOTS_KEY)
   for (const r of resolveRoots(Array.isArray(saved) ? saved.filter(s => typeof s === 'string') : [])) registeredRoots.add(r)
+  const savedExt = store.get(EXTENSION_ROOTS_KEY)
+  for (const r of resolveRoots(Array.isArray(savedExt) ? savedExt.filter(s => typeof s === 'string') : [])) extensionRoots.add(r)
 }
 
 /** The app's own download folder when none is set, for the Library to scan (read-only: it adds nothing). */
@@ -218,6 +238,131 @@ export async function listVideoFiles (roots = []) {
 }
 
 /**
+ * Symlink/junction-safe async check for delete/cleanup authorization: strictly requires the resolved
+ * realpath to be a video file inside a main-owned `registeredRoots` folder (never `pickedVideoFiles`).
+ * @param {string} filePath
+ * @returns {Promise<{ allowed: boolean, realPath?: string, notFound?: boolean }>}
+ */
+export async function isAllowedDeletePathReal (filePath) {
+  if (!filePath || typeof filePath !== 'string') return { allowed: false }
+  const resolved = path.resolve(filePath)
+  if (!VIDEO_EXT.has(path.extname(resolved).toLowerCase())) return { allowed: false }
+  let real
+  try {
+    real = await fs.realpath(resolved)
+  } catch (err) {
+    if (err?.code === 'ENOENT' && [...registeredRoots].some((root) => isInsideRoot(resolved, root))) {
+      return { allowed: false, notFound: true }
+    }
+    return { allowed: false }
+  }
+  if (!VIDEO_EXT.has(path.extname(real).toLowerCase())) return { allowed: false }
+  for (const root of registeredRoots) {
+    if (isInsideRoot(real, root)) return { allowed: true, realPath: real }
+    try {
+      const realRoot = await fs.realpath(root)
+      if (isInsideRoot(real, realRoot)) return { allowed: true, realPath: real }
+    } catch {}
+  }
+  return { allowed: false }
+}
+
+/**
+ * Symlink/junction-safe check for `extension://` local extension file loads.
+ * Only permits `.js`, `.mjs`, or `.json` files inside `extensionRoots` or explicitly provided extra roots.
+ * Video/download folders (`registeredRoots`) are intentionally excluded.
+ * @param {string} filePath
+ * @param {string[]} [extraRoots]
+ * @returns {Promise<{ allowed: boolean, realPath?: string, notFound?: boolean }>}
+ */
+export async function isAllowedExtensionPathReal (filePath, extraRoots = []) {
+  if (!filePath || typeof filePath !== 'string') return { allowed: false }
+  const resolved = path.resolve(filePath)
+  if (!EXTENSION_EXT.has(path.extname(resolved).toLowerCase())) return { allowed: false }
+  const roots = [...extensionRoots, ...resolveRoots(extraRoots)]
+  let real
+  try {
+    real = await fs.realpath(resolved)
+  } catch (err) {
+    if (err?.code === 'ENOENT' && roots.some((root) => isInsideRoot(resolved, root))) {
+      return { allowed: false, notFound: true }
+    }
+    return { allowed: false }
+  }
+  if (!EXTENSION_EXT.has(path.extname(real).toLowerCase())) return { allowed: false }
+  for (const root of roots) {
+    if (isInsideRoot(real, root)) return { allowed: true, realPath: real }
+    try {
+      const realRoot = await fs.realpath(root)
+      if (isInsideRoot(real, realRoot)) return { allowed: true, realPath: real }
+    } catch {}
+  }
+  return { allowed: false }
+}
+
+/**
+ * True if `filePath` is a Windows/POSIX UNC network path (`\\host\share` or `//host/share`).
+ * @param {string} filePath
+ */
+export function isUncPath (filePath) {
+  return typeof filePath === 'string' && /^(?:\\\\|\/\/)/.test(filePath.trim())
+}
+
+function isSameOrInsideRoot (targetPath, root) {
+  return normalizeForCompare(path.resolve(targetPath)) === normalizeForCompare(path.resolve(root)) || isInsideRoot(targetPath, root)
+}
+
+/**
+ * Synchronous lexical check against `registeredRoots`.
+ * Allows UNC paths only when the user explicitly registered a UNC library root.
+ * Safe to call when a drive or network share might currently be unplugged.
+ * @param {string} filePath
+ */
+export function isLexicallyInRegisteredRoots (filePath) {
+  if (!filePath || typeof filePath !== 'string') return false
+  const resolved = path.resolve(filePath)
+  return [...registeredRoots].some((root) => isSameOrInsideRoot(resolved, root))
+}
+
+/**
+ * Check whether a file or directory path resolves inside (or equals) one of `registeredRoots`
+ * (resolving symlinks/junctions on the nearest existing ancestor when the leaf does not exist yet).
+ * @param {string} filePath
+ * @returns {Promise<{ allowed: boolean, resolvedPath?: string }>}
+ */
+export async function isPathInRegisteredRoots (filePath) {
+  if (!filePath || typeof filePath !== 'string') return { allowed: false }
+  const resolved = path.resolve(filePath)
+  if (![...registeredRoots].some((root) => isSameOrInsideRoot(resolved, root))) return { allowed: false }
+  // Walk up to the nearest existing ancestor to catch symlink/junction escapes before creation.
+  let probe = resolved
+  const tail = []
+  let ancestorReal = null
+  for (let i = 0; i < 64; i++) {
+    try {
+      ancestorReal = await fs.realpath(probe)
+      break
+    } catch (err) {
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') return { allowed: false }
+      const parent = path.dirname(probe)
+      if (parent === probe) return { allowed: false }
+      tail.unshift(path.basename(probe))
+      probe = parent
+    }
+  }
+  if (!ancestorReal) return { allowed: false }
+  const effective = tail.length ? path.join(ancestorReal, ...tail) : ancestorReal
+  for (const root of registeredRoots) {
+    if (isSameOrInsideRoot(effective, root)) return { allowed: true, resolvedPath: effective }
+    try {
+      const realRoot = await fs.realpath(root)
+      if (isSameOrInsideRoot(effective, realRoot)) return { allowed: true, resolvedPath: effective }
+    } catch {}
+  }
+  return { allowed: false }
+}
+
+/**
  * Deletes files inside the picked folders only (`registeredRoots`, which only the main process controls). A file that is
  * already gone counts as deleted. `failed[].code` is `NOT_ALLOWED` for a path outside the picked folders, else the system's
  * own code (EBUSY, EPERM, ...).
@@ -232,7 +377,28 @@ export async function deleteFiles (paths = []) {
     await Promise.all(chunk.map(async (p) => {
       try {
         assertAllowed(p)
-        await fs.unlink(p)
+        const resolved = path.resolve(p)
+        const lst = await fs.lstat(resolved).catch(() => null)
+        if (lst?.isSymbolicLink?.()) {
+          // Broken or valid symlink directly inside a registered root: verify its parent directory is inside a root and unlink the link itself.
+          const parentReal = await fs.realpath(path.dirname(resolved)).catch(() => null)
+          const parentCheck = parentReal ? await isPathInRegisteredRoots(parentReal) : null
+          if (!parentCheck?.allowed) {
+            throw Object.assign(new Error('Path not under a registered library root'), { code: NOT_ALLOWED })
+          }
+          await fs.unlink(resolved)
+          deleted.push(p)
+          return
+        }
+        const check = await isAllowedDeletePathReal(p)
+        if (check.notFound) {
+          deleted.push(p)
+          return
+        }
+        if (!check.allowed || !check.realPath) {
+          throw Object.assign(new Error('Path not under a registered library root'), { code: NOT_ALLOWED })
+        }
+        await fs.unlink(check.realPath)
         deleted.push(p)
       } catch (e) {
         if (e.code === 'ENOENT') deleted.push(p)
@@ -268,8 +434,17 @@ export async function diskSpace () {
 }
 
 export async function revealInFolder (filePath) {
+  if (!filePath || typeof filePath !== 'string') return false
+  const videoCheck = await isAllowedVideoPathReal(filePath)
+  let target = videoCheck.allowed && videoCheck.realPath ? videoCheck.realPath : ''
+  if (!target) {
+    const rootCheck = await isPathInRegisteredRoots(filePath)
+    if (rootCheck.allowed && rootCheck.resolvedPath) target = rootCheck.resolvedPath
+  }
+  if (!target) return false
   const shell = await getShell()
-  shell.showItemInFolder(filePath)
+  shell.showItemInFolder(target)
+  return true
 }
 
 /**
@@ -286,6 +461,7 @@ export async function revealInFolder (filePath) {
  * @returns {Promise<boolean>}
  */
 export async function pathExists (filePath, { access = fs.access, stat = fs.stat } = {}) {
+  if (!filePath || typeof filePath !== 'string') return true
   try {
     await access(filePath)
     return true

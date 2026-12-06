@@ -174,13 +174,18 @@ export function remoteLoadsSentence (loads) {
   return `Shiru read this extension's code. ${found.join(' ')} ${CLOSING}`
 }
 
-/** What marks one version of an extension's description: its version and where its updates come from. @param {any} config */
-const stampOf = (config) => `${config?.version ?? ''}|${JSON.stringify([config?.update].flat())}`
+/** What marks one version of an extension's description: its version, update addresses, and main code URLs. @param {any} config */
+const stampOf = (config) => `${config?.version ?? ''}|${JSON.stringify([config?.update].flat())}|${JSON.stringify([config?.main].flat())}`
 const isCode = (code) => typeof code === 'string' && code.trim().length > 0
+const isLocalExtension = (ext) => {
+  if (!ext || typeof ext.locale !== 'string' || !ext.locale.startsWith('extension://')) return false
+  const mains = [ext.main].flat().filter(Boolean)
+  return mains.length === 0 || mains.every((u) => typeof u === 'string' && u.startsWith('extension://'))
+}
 /** The key the manager files an extension under (manager.js `getKey`). @param {any} source */
 const keyOf = (source) => (source?.locale || [source?.update]?.flat()?.[0]) + '/' + source?.id
-/** Whether a newer description keeps the code: the same version, update addresses, code files and key. @param {any} a @param {any} b */
-const sameCode = (a, b) => !!a && !!b && stampOf(a) === stampOf(b) && JSON.stringify([a.main].flat()) === JSON.stringify([b.main].flat()) && keyOf(a) === keyOf(b)
+/** Whether a newer description keeps the code: the same version, update addresses, code files, locale and key. @param {any} a @param {any} b */
+const sameCode = (a, b) => !!a && !!b && stampOf(a) === stampOf(b) && (a.locale || '') === (b.locale || '') && keyOf(a) === keyOf(b)
 
 /**
  * @param {{
@@ -274,8 +279,19 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
      * @param {string} key @param {any} extension its description @param {unknown} code @param {any} manager
      * @returns {Promise<any>}
      */
+    clearRenewal (oldId, newKey) {
+      if (oldId) {
+        renewing.delete(oldId)
+        taking.delete(oldId)
+      }
+      if (newKey) {
+        renewing.delete(newKey)
+        taken(newKey)
+      }
+    },
+
     async checkedCode (key, extension, code, manager) {
-      if (!isCode(code) || extension?.locale) return code
+      if (!isCode(code) || isLocalExtension(extension)) return code
       await ready()
       const fingerprint = await codeFingerprint(/** @type {string} */ (code))
       const held = pins()
@@ -344,7 +360,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
       const held = pins()
       let added = false
       for (const [key, extension] of Object.entries(extensions || {})) {
-        if (held[key] || extension?.locale) continue
+        if (held[key] || isLocalExtension(extension)) continue
         let code = null
         try { code = await stored(key) } catch (_) { code = null }
         if (!isCode(code)) continue
@@ -363,7 +379,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
      * @returns {Promise<any>}
      */
     async storedCode (key, extension, code) {
-      if (!isCode(code) || extension?.locale) return code
+      if (!isCode(code) || isLocalExtension(extension)) return code
       await ready()
       const pin = pins()[key]
       if (!pin) return outOfReach() && (read('extensionPinsState') || {}).stored === 'pinned' ? null : code

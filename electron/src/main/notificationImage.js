@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto'
  * @param {unknown} id @param {unknown} url
  * @returns {string} letters, digits and one dot
  */
-export function notificationImageName (id, url) {
+export function notificationImageName (id, url, wideScreen) {
   const address = String(url ?? '')
   const last = address.split(/[?#]/)[0].split(/[\\/]/).pop() || ''
   const ending = (/\.([A-Za-z0-9]{1,5})$/.exec(last)?.[1] || '').toLowerCase()
   const kept = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ending) ? ending : 'png'
-  return `${createHash('sha256').update(`${String(id ?? '')}\n${address}`).digest('hex').slice(0, 32)}.${kept}`
+  const variant = typeof wideScreen === 'boolean' ? `\n${wideScreen ? 'wide' : 'square'}` : ''
+  return `${createHash('sha256').update(`${String(id ?? '')}\n${address}${variant}`).digest('hex').slice(0, 32)}.${kept}`
 }

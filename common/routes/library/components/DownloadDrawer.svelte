@@ -177,7 +177,7 @@
   // The heading says what the rows say (downloadCounts.js): downloading, paused, seeding, and completed for a finished row the
   // seeding limit stopped. It counts every row the drawer lists from the player, the downloading list and the seeding list
   // (viewer walk 2026-11-10: "No downloads" above a 100 % Seeding row; engine walk: "1 seeding" above a row reading 26 % Paused).
-  $: counts = downloadCounts({ loaded: $loadedTorrent, staging: $stagingTorrents, seeding: $seedingTorrents })
+  $: counts = downloadCounts({ loaded: $loadedTorrent, staging: $stagingTorrents, seeding: $seedingTorrents, completed: $completedTorrents })
   $: activeDownloads = counts.downloading
   // At start the engine sends its lists a moment after the bar shows ($loadingSession ends when they came, torrent.js). Until then
   // "No downloads" would be wrong for a profile that has some (engine walk 2026-11-11: about 1 s with forty finished downloads on

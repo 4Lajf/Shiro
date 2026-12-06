@@ -128,6 +128,51 @@ await okAsync('a file that is already gone counts as deleted', async () => {
   assert.deepEqual(failed, [])
 })
 
+await okAsync('read-only picked video files cannot be deleted via isAllowedDeletePathReal, and deleteFiles blocks non-video extensions', async () => {
+  const pickedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-picked-'))
+  const pickedVideo = path.join(pickedDir, 'picked.mkv')
+  const nonVideoInside = path.join(tmpRoot, 'notes.txt')
+  await fs.writeFile(pickedVideo, 'x')
+  await fs.writeFile(nonVideoInside, 'keep')
+  try {
+    libraryFs.registerPickedVideoFile(pickedVideo)
+    assert.equal((await libraryFs.isAllowedVideoPathReal(pickedVideo)).allowed, true, 'playback allowed for picked video')
+    assert.equal((await libraryFs.isAllowedDeletePathReal(pickedVideo)).allowed, false, 'delete denied for read-only picked video')
+    const { deleted, failed } = await libraryFs.deleteFiles([nonVideoInside])
+    assert.deepEqual(deleted, [])
+    assert.equal(failed.length, 1)
+    assert.equal(failed[0].code, libraryFs.NOT_ALLOWED)
+    await fs.access(nonVideoInside)
+  } finally {
+    await fs.rm(pickedDir, { recursive: true, force: true })
+    await fs.rm(nonVideoInside, { force: true })
+  }
+})
+
+await okAsync('isAllowedExtensionPathReal allows only .js/.mjs/.json inside allowed roots', async () => {
+  const extDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-ext-root-'))
+  const goodJs = path.join(extDir, 'index.js')
+  const badSecret = path.join(extDir, 'secret.env')
+  const outsideJs = path.join(outsideRoot, 'outside.js')
+  const videoFolderJs = path.join(tmpRoot, 'sneaky.js')
+  await fs.writeFile(goodJs, 'export default {}')
+  await fs.writeFile(badSecret, 'SECRET=1')
+  await fs.writeFile(outsideJs, 'export default {}')
+  await fs.writeFile(videoFolderJs, 'export default {}')
+  try {
+    assert.equal((await libraryFs.isAllowedExtensionPathReal(goodJs, [extDir])).allowed, true)
+    assert.equal((await libraryFs.isAllowedExtensionPathReal(badSecret, [extDir])).allowed, false)
+    assert.equal((await libraryFs.isAllowedExtensionPathReal(outsideJs, [extDir])).allowed, false)
+    assert.equal((await libraryFs.isAllowedExtensionPathReal(videoFolderJs)).allowed, false, 'video library roots are not extension roots')
+    libraryFs.addExtensionRoots([extDir])
+    assert.equal((await libraryFs.isAllowedExtensionPathReal(goodJs)).allowed, true, 'addExtensionRoots unlocks local extension dir')
+  } finally {
+    await fs.rm(extDir, { recursive: true, force: true })
+    await fs.rm(outsideJs, { force: true })
+    await fs.rm(videoFolderJs, { force: true })
+  }
+})
+
 console.log('picked folders are kept between runs')
 const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-store-'))
 const laterRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-later-'))
@@ -151,6 +196,25 @@ await okAsync("a folder picked now is written to the store for the next run; the
   assert.ok(reread.includes(path.resolve(laterRoot)))
   assert.ok(!reread.includes(libraryFs.DEFAULT_DOWNLOAD_DIR))
   assert.ok(reread.includes(path.resolve(savedRoot)), 'earlier folders are kept')
+})
+
+await okAsync('picked extension folders are persisted and reloaded across restarts', async () => {
+  const persistedExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-ext-persist-'))
+  const preExistingExtDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-ext-reload-'))
+  try {
+    // 1. Verify addExtensionRoots writes to the store
+    libraryFs.addExtensionRoots([persistedExtDir])
+    const savedExts = new Store(storeDir, 'persist.json', {}).get('extensionRoots')
+    assert.ok(Array.isArray(savedExts) && savedExts.includes(path.resolve(persistedExtDir)))
+    // 2. Verify loadLibraryRoots genuinely reloads a folder that was NOT added in-memory yet
+    assert.equal(libraryFs.getExtensionRoots().includes(path.resolve(preExistingExtDir)), false)
+    new Store(storeDir, 'persist.json', {}).set('extensionRoots', [...savedExts, preExistingExtDir, 42, null])
+    libraryFs.loadLibraryRoots(new Store(storeDir, 'persist.json', {}))
+    assert.ok(libraryFs.getExtensionRoots().includes(path.resolve(preExistingExtDir)))
+  } finally {
+    await fs.rm(persistedExtDir, { recursive: true, force: true })
+    await fs.rm(preExistingExtDir, { recursive: true, force: true })
+  }
 })
 
 // Owner 2026-11-11: "doing anything as final is scary". The Library forgot every file it could not reach at a start (a drive not

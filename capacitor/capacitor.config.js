@@ -11,7 +11,7 @@ const config = {
       keystorePassword: '',
       keystoreAlias: 'watch.shiru'
     },
-    webContentsDebuggingEnabled: true
+    webContentsDebuggingEnabled: isDev
   },
   plugins: {
     SplashScreen: {

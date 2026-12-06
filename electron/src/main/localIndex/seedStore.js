@@ -8,9 +8,54 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
+import { assertPublicHttpUrl } from '../extensionFetch.js'
 
 const HEX40 = /^[0-9a-f]{40}$/i
 const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
+const MAX_SEED_DOWNLOAD_BYTES = 1024 * 1024 * 1024 // 1 GiB compressed
+const MAX_TAR_STREAM_BYTES = 4 * 1024 * 1024 * 1024 // 4 GiB total decompressed stream
+const MAX_RECORD_BYTES = 8 * 1024 * 1024
+
+function isLoopbackUrl (raw) {
+  try {
+    const u = new URL(String(raw || '').trim())
+    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Fetch a remote seed/manifest URL while enforcing `assertPublicHttpUrl` on every redirect hop.
+ * Explicit loopback URLs (`http(s)://127.0.0.1|localhost|::1`) are permitted only as the initial
+ * target (for local self-tests or local mirrors); public URLs can never redirect to private/loopback IPs.
+ * @param {string} startUrl
+ * @param {RequestInit} [init]
+ * @param {typeof fetch} [fetchImpl]
+ */
+export async function fetchSeedChecked (startUrl, init = {}, fetchImpl = fetch) {
+  const allowLoopbackInitial = isLoopbackUrl(startUrl)
+  let currentUrl = startUrl
+  for (let hop = 0; hop <= 5; hop++) {
+    const checkLoopback = hop === 0 && allowLoopbackInitial
+    if (!checkLoopback) {
+      const checked = await assertPublicHttpUrl(currentUrl)
+      currentUrl = checked.url
+    }
+    const res = await fetchImpl(currentUrl, { ...init, redirect: 'manual' })
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.('location')
+      if (!loc) return res
+      try { await res.body?.cancel?.() } catch {}
+      if (hop === 5) throw new Error('Too many redirects')
+      currentUrl = new URL(loc, currentUrl).toString()
+      continue
+    }
+    return res
+  }
+  throw new Error('Too many redirects')
+}
 
 /**
  * Validate a remote manifest/seed URL. Allows `https:` always, and `http:` only for loopback
@@ -80,9 +125,18 @@ export async function extractTarStream (stream, outDir, wanted = new Set([ANSWER
     extracted.push(target.rel)
   }
 
+const MAX_TAR_META_BYTES = 64 * 1024
+const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
+
+  let totalExtractedBytes = 0
+  let totalStreamBytes = 0
   try {
     for await (const chunk of stream) {
       if (opts.signal?.aborted) throw new Error('Seed import cancelled')
+      totalStreamBytes += chunk.length
+      if (totalStreamBytes > MAX_TAR_STREAM_BYTES) {
+        throw new Error('Seed archive exceeds maximum decompressed stream size')
+      }
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
 
       while (buf.length > 0) {
@@ -92,10 +146,18 @@ export async function extractTarStream (stream, outDir, wanted = new Set([ANSWER
           buf = buf.subarray(take)
           remaining -= take
           if (currentFile?.kind === 'file') {
+            totalExtractedBytes += take
+            if (totalExtractedBytes > MAX_TAR_EXTRACTED_BYTES) {
+              throw new Error('Seed archive exceeds maximum extracted size')
+            }
             if (!currentFile.ws.write(slice)) {
               await new Promise((r) => currentFile.ws.once('drain', r))
             }
           } else if (currentFile?.kind === 'meta') {
+            currentFile.bytes += take
+            if (currentFile.bytes > MAX_TAR_META_BYTES) {
+              throw new Error('Seed archive metadata entry too large')
+            }
             currentFile.chunks.push(Buffer.from(slice))
           }
           if (remaining === 0) {
@@ -135,14 +197,21 @@ export async function extractTarStream (stream, outDir, wanted = new Set([ANSWER
         const typeByte = header[156]
         const type = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
         const sizeStr = header.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim()
+        if (sizeStr && !/^[0-7]+$/.test(sizeStr)) {
+          throw new Error('Invalid tar entry size')
+        }
         const size = sizeStr ? parseInt(sizeStr, 8) : 0
+        if (!Number.isSafeInteger(size) || size < 0) {
+          throw new Error('Invalid tar entry size')
+        }
         const nameRaw = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '')
         const prefixRaw = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '')
         const defaultName = prefixRaw ? `${prefixRaw}/${nameRaw}` : nameRaw
         const rel = normalizeRel(nextPaxPath || nextLongName || defaultName)
 
         if (type === 'L' || type === 'x') {
-          currentFile = { kind: 'meta', type, chunks: [] }
+          if (size > MAX_TAR_META_BYTES) throw new Error('Seed archive metadata entry too large')
+          currentFile = { kind: 'meta', type, chunks: [], bytes: 0 }
           remaining = size
           pad = (512 - (size % 512)) % 512
           continue
@@ -263,10 +332,17 @@ export async function importSeed ({
 
   onProgress?.({ phase: 'meta', percent: 0, downloadedBytes: 0, totalBytes: 0, message: 'Checking index version…' })
 
+  const combineSignal = (timeoutMs) => {
+    const timeoutSig = AbortSignal.timeout(timeoutMs)
+    if (!signal) return timeoutSig
+    if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeoutSig])
+    return signal
+  }
+
   let remoteMeta = null
   if (safeMetaUrl) {
     try {
-      const r = await fetchImpl(safeMetaUrl, { signal: signal || AbortSignal.timeout(15000) })
+      const r = await fetchSeedChecked(safeMetaUrl, { signal: combineSignal(15000) }, fetchImpl)
       if (r.ok) remoteMeta = await r.json()
     } catch (err) {
       if (signal?.aborted) throw new Error('Seed import cancelled')
@@ -292,10 +368,14 @@ export async function importSeed ({
 
   const t0 = Date.now()
   log(`downloading seed from ${safeSeedUrl} ...`)
-  const res = await fetchImpl(safeSeedUrl, { signal: signal || AbortSignal.timeout(1800_000) })
+  const res = await fetchSeedChecked(safeSeedUrl, { signal: combineSignal(1800_000) }, fetchImpl)
   if (!res.ok || !res.body) throw new Error(`Index download failed: HTTP ${res.status}`)
 
   const headerLen = Number(res.headers?.get?.('content-length') || 0)
+  if (headerLen > MAX_SEED_DOWNLOAD_BYTES) {
+    try { await res.body?.cancel?.() } catch {}
+    throw new Error('Index archive exceeds maximum download size')
+  }
   const totalBytes = headerLen > 0 ? headerLen : (Number(remoteMeta?.bytes) || 0)
 
   const hash = crypto.createHash('sha256')
@@ -304,6 +384,10 @@ export async function importSeed ({
   const nodeStream = Readable.fromWeb(res.body)
   nodeStream.on('data', (chunk) => {
     bytes += chunk.length
+    if (bytes > MAX_SEED_DOWNLOAD_BYTES) {
+      nodeStream.destroy(new Error('Index archive exceeds maximum download size'))
+      return
+    }
     hash.update(chunk)
     const now = Date.now()
     if (onProgress && now - lastEmit >= 150) {
@@ -324,62 +408,88 @@ export async function importSeed ({
   if (typeof zlib.createZstdDecompress !== 'function') {
     throw new Error('This runtime does not support zstd decompression')
   }
+  const stageDir = fs.mkdtempSync(path.join(dir, '.seed-stage-'))
+  const stagedAnswersFile = path.join(stageDir, ANSWERS_REL)
+  const stagedIndexFile = path.join(stageDir, 'answers.idx.json')
   const zstd = zlib.createZstdDecompress()
-  const extracted = await extractTarStream(nodeStream.pipe(zstd), dir, new Set([ANSWERS_REL]), { signal })
-  const sha256 = hash.digest('hex')
-
-  if (remoteMeta?.sha256 && remoteMeta.sha256 !== sha256) {
-    throw new Error(`Index integrity check failed (SHA-256 mismatch)`)
+  const onAbort = () => {
+    const err = new Error('Seed import cancelled')
+    try { nodeStream.destroy(err) } catch {}
+    try { zstd.destroy(err) } catch {}
   }
-  if (!extracted.includes(ANSWERS_REL) || !fs.existsSync(answersFile)) {
-    throw new Error(`Index archive did not contain ${ANSWERS_REL}`)
-  }
-
-  onProgress?.({
-    phase: 'indexing',
-    percent: 95,
-    downloadedBytes: bytes,
-    totalBytes: totalBytes || bytes,
-    message: 'Indexing episodes…'
+  nodeStream.on('error', (err) => {
+    try { zstd.destroy(err) } catch {}
   })
+  if (signal) {
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  }
+  try {
+    const extracted = await extractTarStream(nodeStream.pipe(zstd), stageDir, new Set([ANSWERS_REL]), { signal })
+    const sha256 = hash.digest('hex')
 
-  const idx = await buildAnswersIndex(answersFile, indexFile, {
-    signal,
-    onProgress: (p) => {
-      onProgress?.({
-        phase: 'indexing',
-        percent: 95 + Math.round((p.percent || 0) * 0.05),
-        downloadedBytes: bytes,
-        totalBytes: totalBytes || bytes,
-        episodesIndexed: p.episodesIndexed,
-        message: `Indexing episodes… (${Number(p.episodesIndexed || 0).toLocaleString()})`
-      })
+    if (remoteMeta?.sha256 && remoteMeta.sha256 !== sha256) {
+      throw new Error(`Index integrity check failed (SHA-256 mismatch)`)
     }
-  })
+    if (!extracted.includes(ANSWERS_REL) || !fs.existsSync(stagedAnswersFile)) {
+      throw new Error(`Index archive did not contain ${ANSWERS_REL}`)
+    }
 
-  const meta = {
-    seedUrl: safeSeedUrl,
-    sha256,
-    bytes,
-    generatedAt: remoteMeta?.generatedAt || null,
-    importedAt: new Date().toISOString(),
-    elapsedSec: Math.round((Date.now() - t0) / 1000),
-    ...idx
+    onProgress?.({
+      phase: 'indexing',
+      percent: 95,
+      downloadedBytes: bytes,
+      totalBytes: totalBytes || bytes,
+      message: 'Indexing episodes…'
+    })
+
+    const idx = await buildAnswersIndex(stagedAnswersFile, stagedIndexFile, {
+      signal,
+      onProgress: (p) => {
+        onProgress?.({
+          phase: 'indexing',
+          percent: 95 + Math.round((p.percent || 0) * 0.05),
+          downloadedBytes: bytes,
+          totalBytes: totalBytes || bytes,
+          episodesIndexed: p.episodesIndexed,
+          message: `Indexing episodes… (${Number(p.episodesIndexed || 0).toLocaleString()})`
+        })
+      }
+    })
+
+    const answersSize = fs.statSync(stagedAnswersFile).size
+    fs.mkdirSync(path.dirname(answersFile), { recursive: true })
+    fs.renameSync(stagedAnswersFile, answersFile)
+    fs.renameSync(stagedIndexFile, indexFile)
+
+    const meta = {
+      seedUrl: safeSeedUrl,
+      sha256,
+      bytes,
+      answersSize,
+      generatedAt: remoteMeta?.generatedAt || null,
+      importedAt: new Date().toISOString(),
+      elapsedSec: Math.round((Date.now() - t0) / 1000),
+      ...idx
+    }
+    const tmpMeta = `${metaFile}.tmp.${process.pid}`
+    fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2) + '\n')
+    fs.renameSync(tmpMeta, metaFile)
+
+    onProgress?.({
+      phase: 'ready',
+      percent: 100,
+      downloadedBytes: bytes,
+      totalBytes: totalBytes || bytes,
+      episodesIndexed: idx.episodesIndexed,
+      message: `Ready · ${idx.episodesIndexed.toLocaleString()} episodes indexed`
+    })
+    log(`ready: ${idx.episodesIndexed} episodes indexed (${idx.withRows} with rows) in ${meta.elapsedSec}s`)
+    return { skipped: false, ...meta }
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort)
+    try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch {}
   }
-  const tmpMeta = `${metaFile}.tmp.${process.pid}`
-  fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2) + '\n')
-  fs.renameSync(tmpMeta, metaFile)
-
-  onProgress?.({
-    phase: 'ready',
-    percent: 100,
-    downloadedBytes: bytes,
-    totalBytes: totalBytes || bytes,
-    episodesIndexed: idx.episodesIndexed,
-    message: `Ready · ${idx.episodesIndexed.toLocaleString()} episodes indexed`
-  })
-  log(`ready: ${idx.episodesIndexed} episodes indexed (${idx.withRows} with rows) in ${meta.elapsedSec}s`)
-  return { skipped: false, ...meta }
 }
 
 function appendTrackers (link, trackers = []) {
@@ -473,6 +583,13 @@ export function openSeedStore (seedDir) {
       index = new Map(Object.entries(parsed))
       fd = fs.openSync(answersFile, 'r')
       if (fs.existsSync(metaFile)) meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+      if (Number.isSafeInteger(meta?.answersSize) && meta.answersSize > 0) {
+        const actualSize = fs.fstatSync(fd).size
+        if (actualSize !== meta.answersSize) {
+          close()
+          return false
+        }
+      }
       return true
     } catch {
       close()
@@ -493,7 +610,7 @@ export function openSeedStore (seedDir) {
     const loc = index.get(`${anilistId}:${episode}`)
     if (!loc) return null
     const [offset, length] = loc
-    if (!(length > 0)) return null
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length <= 0 || length > MAX_RECORD_BYTES) return null
     const buf = Buffer.allocUnsafe(length)
     const n = fs.readSync(fd, buf, 0, length, offset)
     if (n !== length) return null

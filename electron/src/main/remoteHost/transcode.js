@@ -141,9 +141,10 @@ export function getDetectedVideoEncoder () {
  * @returns {string[] | null}
  */
 export function buildFfmpegTranscodeArgs (filePath, quality, startSec = 0, { encoder = 'libx264' } = {}) {
-  const profile = TRANSCODE_PROFILES[quality]
+  const profile = Object.hasOwn(TRANSCODE_PROFILES, quality) ? TRANSCODE_PROFILES[quality] : null
   if (!profile || !filePath) return null
-  const start = Math.max(0, Number(startSec) || 0)
+  const rawStart = Number(startSec)
+  const start = Number.isFinite(rawStart) && rawStart > 0 ? Math.min(rawStart, 86400) : 0
   const enc = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'libx264'].includes(encoder) ? encoder : 'libx264'
 
   const args = ['-hide_banner', '-loglevel', 'error']
@@ -187,21 +188,18 @@ export function buildFfmpegTranscodeArgs (filePath, quality, startSec = 0, { enc
  * Stream a transcoded Matroska response directly from `ffmpeg` stdout to `res`,
  * enforcing concurrency limits and terminating `ffmpeg` immediately on client disconnect.
  */
-export function streamTranscodedEpisode (req, res, filePath, { quality = '720p', startSec = 0, ffmpegPath = '' } = {}) {
+export function streamTranscodedEpisode (req, res, filePath, { quality = '720p', startSec = 0, ffmpegPath = '', onDone = null } = {}) {
   const bin = ffmpegPath || detectFfmpegPath()
   if (!bin || !TRANSCODE_PROFILES[quality]) return false
-
-  // Evict oldest active transcode if limit reached so rapid seeks/restarts never pile up ffmpeg processes.
-  while (activeProcs.size >= MAX_CONCURRENT_TRANSCODES) {
-    const oldest = activeProcs.values().next().value
-    if (!oldest) break
-    activeProcs.delete(oldest)
-    try { oldest.kill('SIGKILL') } catch {}
-  }
 
   const encoder = getDetectedVideoEncoder()
   const args = buildFfmpegTranscodeArgs(filePath, quality, startSec, { encoder })
   if (!args) return false
+
+  if (req.destroyed || res.destroyed || res.writableEnded) {
+    try { onDone?.() } catch {}
+    return true
+  }
 
   res.writeHead(200, {
     'Content-Type': 'video/x-matroska',
@@ -211,20 +209,42 @@ export function streamTranscodedEpisode (req, res, filePath, { quality = '720p',
   })
   if (req.method === 'HEAD') {
     res.end()
+    try { onDone?.() } catch {}
+    return true
+  }
+
+  // Evict oldest active transcode only when we are actually spawning a new ffmpeg process.
+  while (activeProcs.size >= MAX_CONCURRENT_TRANSCODES) {
+    const oldest = activeProcs.values().next().value
+    if (!oldest) break
+    activeProcs.delete(oldest)
+    try { oldest.kill('SIGKILL') } catch {}
+  }
+
+  if (req.destroyed || res.destroyed || res.writableEnded) {
+    try { onDone?.() } catch {}
     return true
   }
 
   const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'] })
   activeProcs.add(proc)
-  const killChild = () => {
+  let notifiedDone = false
+  const finish = () => {
     activeProcs.delete(proc)
+    if (!notifiedDone) {
+      notifiedDone = true
+      try { onDone?.() } catch {}
+    }
+  }
+  const killChild = () => {
+    finish()
     try {
       if (!proc.killed) proc.kill('SIGKILL')
     } catch {}
   }
   req.on('close', killChild)
   res.on('close', killChild)
-  proc.on('close', () => activeProcs.delete(proc))
+  proc.on('close', finish)
   proc.on('error', () => {
     killChild()
     try { res.end() } catch {}

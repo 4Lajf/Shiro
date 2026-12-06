@@ -22,7 +22,7 @@ export default class Debug {
   constructor () {
     ipcMain.handle('common:resetLog', async () => ({ success: await log.transports.file.getFile().clear() }))
     ipcMain.handle('common:getDeviceInfo', async () => {
-      const { model, speed } = os.cpus()[0]
+      const { model = 'Unknown', speed = 0 } = os.cpus()[0] || {}
       return {
         features: app.getGPUFeatureStatus(),
         info: await app.getGPUInfo('complete'),

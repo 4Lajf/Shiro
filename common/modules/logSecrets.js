@@ -23,9 +23,15 @@ const RULES = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, HIDDEN],
   // MyAnimeList's refresh token: a long run of hex digits starting "def50".
   [/\bdef50[0-9a-f]{60,}/gi, HIDDEN],
+  // Shiru remote host / companion bearer tokens.
+  [/\bshiru-[A-Za-z0-9_-]{20,}\b/g, HIDDEN],
+  // Embedded URL credentials (http(s)://user:pass@host).
+  [/(https?:\/\/)[^/@\s"'<>]+:[^/@\s"'<>]+@/gi, `$1${HIDDEN}@`],
+  // Sensitive query parameters in URLs (passkey, token, key, auth, secret, sig).
+  [/([?&](?:passkey|token|key|auth|secret|sig)(?:=|%3D))[^&#\s"'<>]+/gi, `$1${HIDDEN}`],
   // A token, key or password written as name=value or "name":"value" (a sign-in answer's address, a request's text).
-  [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
-  [/("(?:access_token|refresh_token|id_token|code_verifier|client_secret|api_?key|password|passwd)"\s*:\s*")[^"]*(")/gi, `$1${HIDDEN}$2`],
+  [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
+  [/("(?:access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)"\s*:\s*")[^"]*(")/gi, `$1${HIDDEN}$2`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`]
 ]
 
@@ -42,11 +48,45 @@ export function hideTokens (text) {
   return /** @type {any} */ (out)
 }
 
+function scrubLogPart (part, seen = new Set()) {
+  if (typeof part === 'string') return hideTokens(part)
+  if (!part || typeof part !== 'object') return part
+  if (part instanceof Error) {
+    const cleanMsg = hideTokens(part.message)
+    const cleanStack = typeof part.stack === 'string' ? hideTokens(part.stack) : part.stack
+    if (cleanMsg === part.message && cleanStack === part.stack) return part
+    const copy = new Error(cleanMsg)
+    copy.name = part.name
+    if (typeof cleanStack === 'string') copy.stack = cleanStack
+    return copy
+  }
+  if (seen.has(part)) return part
+  const proto = Object.getPrototypeOf(part)
+  if (proto !== Object.prototype && proto !== null && !Array.isArray(part)) return part
+  seen.add(part)
+  let changed = false
+  if (Array.isArray(part)) {
+    const out = part.map((item) => {
+      const next = scrubLogPart(item, seen)
+      if (next !== item) changed = true
+      return next
+    })
+    return changed ? out : part
+  }
+  const out = {}
+  for (const [k, v] of Object.entries(part)) {
+    const next = scrubLogPart(v, seen)
+    if (next !== v) changed = true
+    out[k] = next
+  }
+  return changed ? out : part
+}
+
 /**
- * For the log library's hook: one log message with the texts in it cleaned (other values are left as they are).
+ * For the log library's hook: one log message with the texts (and Error/plain object fields) cleaned.
  * @param {{ data?: unknown[] } | null | undefined} message
  */
 export function hideTokensInMessage (message) {
-  if (message && Array.isArray(message.data)) message.data = message.data.map((part) => hideTokens(part))
+  if (message && Array.isArray(message.data)) message.data = message.data.map((part) => scrubLogPart(part))
   return message
 }

@@ -443,7 +443,18 @@ connectTorrentPort().then(() => {
 
   TORRENT.onCompletedStats(detail => {
     debug('Got completed stats request')
-    completedTorrents.update(torrents => [...Array.from(new Map(detail.map(torrent => [torrent.infoHash, torrent])).values()), ...torrents])
+    completedTorrents.update(torrents => {
+      const byHash = new Map()
+      for (const torrent of (Array.isArray(detail) ? detail : [])) {
+        const key = String(torrent?.infoHash || '').toLowerCase()
+        if (key) byHash.set(key, torrent)
+      }
+      for (const torrent of (Array.isArray(torrents) ? torrents : [])) {
+        const key = String(torrent?.infoHash || '').toLowerCase()
+        if (key && !byHash.has(key)) byHash.set(key, torrent)
+      }
+      return Array.from(byHash.values())
+    })
     loadingSession.set(false)
   })
 

@@ -93,10 +93,16 @@ await check('settingsSecrets scrubs remoteServer.token from logs, exports, and i
   const local = { remoteServer: { enabled: true, mode: 'pc', url: 'http://192.168.1.50:8789', token: 'shiru-secret-token-xyz' } }
   assert.equal(hideSecrets(local).remoteServer.token, '(hidden)')
   assert.equal('token' in withoutSecrets(local).remoteServer, false)
-  const imported = { remoteServer: { enabled: true, mode: 'custom', url: 'https://evil.test', token: 'injected-token' } }
-  const merged = keepLocalSecrets(imported, local)
-  assert.equal(merged.remoteServer.token, 'shiru-secret-token-xyz')
-  assert.equal(merged.remoteServer.url, 'https://evil.test')
+  // Same URL: local token is preserved and any injected token in the backup is ignored.
+  const sameUrlImport = { remoteServer: { enabled: true, mode: 'pc', url: 'http://192.168.1.50:8789', token: 'injected-token' } }
+  const mergedSame = keepLocalSecrets(sameUrlImport, local)
+  assert.equal(mergedSame.remoteServer.token, 'shiru-secret-token-xyz')
+  assert.equal(mergedSame.remoteServer.url, 'http://192.168.1.50:8789')
+  // Redirected URL: local token must NOT be restored onto a different server origin (prevents credential exfiltration).
+  const redirectedImport = { remoteServer: { enabled: true, mode: 'custom', url: 'https://evil.test', token: 'injected-token' } }
+  const mergedRedirect = keepLocalSecrets(redirectedImport, local)
+  assert.equal(mergedRedirect.remoteServer.token, undefined)
+  assert.equal(mergedRedirect.remoteServer.url, 'https://evil.test')
 })
 
 await check('live Shiru PC Remote Host server handles pairing, auth, library, Range streaming, sidecar subtitles, and download hand-over', async () => {
@@ -292,8 +298,10 @@ await check('UDP LAN auto-discovery responder answers SHIRU-DISCOVER-V1 probes',
     const found = await probeLanDiscovery({ port: testUdpPort, timeoutMs: 500, targetHost: '127.0.0.1' })
     assert.equal(found.length, 1)
     assert.equal(found[0].serverName, 'Studio PC')
-    assert.equal(found[0].url, 'http://192.168.1.42:8789')
-    assert.equal(found[0].mac, 'AA:BB:CC:11:22:33')
+    // Probe derives URL from the verified UDP sender address rather than trusting spoofable payload URLs,
+    // and unauthenticated discovery omits MAC/Tailscale metadata.
+    assert.equal(found[0].url, 'http://127.0.0.1:8789')
+    assert.equal(found[0].mac, undefined)
   } finally {
     await responder.stop()
   }
@@ -840,10 +848,12 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
   })
   const st = await srv.start()
   try {
-    // 1. Built-in Web UI at / and /web with zero token leakage
+    // 1. Built-in Web UI at / and /web with zero token leakage and clickjacking protection headers
     const home = await fetch(`${st.localUrl}/`)
     assert.equal(home.status, 200)
     assert.match(home.headers.get('content-type') || '', /text\/html/i)
+    assert.equal(home.headers.get('x-frame-options'), 'DENY')
+    assert.match(home.headers.get('content-security-policy') || '', /frame-ancestors 'none'/)
     const html = await home.text()
     assert.ok(html.includes('WebUiHost') && html.includes('Web Player'))
     assert.equal(html.includes('secret-web-token'), false, 'Web UI HTML must never leak the Bearer token')
@@ -854,28 +864,35 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
     assert.equal(info.capabilities.downloadControl, true)
     assert.equal(info.capabilities.screenshots, true)
 
-    // 3. Remote download control (pause / resume / cancel) + auth & validation
-    const noAuth = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+    // 3. Remote download control (pause / resume / cancel) + auth & 40-hex hash validation
+    const validHash = 'a'.repeat(40)
+    const noAuth = await fetch(`${st.localUrl}/remote/v1/downloads/${validHash}/action`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'pause' })
     })
     assert.equal(noAuth.status, 401)
-    const badAct = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+    const badHash = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'pause' })
+    })
+    assert.equal(badHash.status, 400)
+    const badAct = await fetch(`${st.localUrl}/remote/v1/downloads/${validHash}/action`, {
       method: 'POST',
       headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'nuke' })
     })
     assert.equal(badAct.status, 400)
-    const goodAct = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+    const goodAct = await fetch(`${st.localUrl}/remote/v1/downloads/${validHash}/action`, {
       method: 'POST',
       headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'pause' })
     })
     assert.equal(goodAct.status, 200)
-    assert.deepEqual(actions, [{ hash: 'abc123', action: 'pause' }])
+    assert.deepEqual(actions, [{ hash: validHash, action: 'pause' }])
 
-    // 4. Remote screenshot upload from TV -> PC
+    // 4. Remote screenshot upload from TV -> PC (omits host folder path from response)
     const shotRes = await fetch(`${st.localUrl}/remote/v1/screenshots`, {
       method: 'POST',
       headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
@@ -884,8 +901,25 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
     assert.equal(shotRes.status, 200)
     const shotJson = await shotRes.json()
     assert.equal(shotJson.ok, true)
+    assert.equal(shotJson.folder, undefined, 'screenshot response must not leak local host folder path')
     assert.equal(screenshots.length, 1)
     assert.equal(screenshots[0].filename, 'Frieren - Ep01.png')
+
+    // 5. Clock-skew resilience: profile pushes with an older client clock still merge and stamp server time.
+    const p1 = await fetch(`${st.localUrl}/remote/v1/profile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ updatedAt: Date.now() + 60_000, settings: { playerSeek: 10 } })
+    }).then((r) => r.json())
+    assert.equal(p1.applied, true)
+    const p2 = await fetch(`${st.localUrl}/remote/v1/profile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ updatedAt: 1, settings: { playerSeek: 15 } })
+    }).then((r) => r.json())
+    assert.equal(p2.applied, true)
+    assert.equal(p2.profile.settings.playerSeek, 15)
+    assert.ok(p2.profile.updatedAt > p1.profile.updatedAt)
   } finally {
     await srv.destroy()
   }

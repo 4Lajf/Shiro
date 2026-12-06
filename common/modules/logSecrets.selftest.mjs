@@ -46,7 +46,10 @@ ok('a token, key or password is hidden in whatever line shows it', () => {
     [`GET https://indexer.example/api?t=get&id=5&apikey=0123456789abcdef0123 failed`, '0123456789abcdef0123'],
     [`nntp login password=hunter2hunter2 refused`, 'hunter2hunter2'],
     [`token in the open ${ACCESS} mid-line`, ACCESS],
-    [`refresh token alone ${REFRESH}`, REFRESH]
+    [`refresh token alone ${REFRESH}`, REFRESH],
+    ['remote token shiru-AbCdEf0123456789_xyz12345 leaked', 'shiru-AbCdEf0123456789_xyz12345'],
+    ['GET https://user:supersecret@tracker.example/rss?passkey=myPassKey999 failed', 'supersecret'],
+    ['GET https://user:supersecret@tracker.example/rss?passkey=myPassKey999 failed', 'myPassKey999']
   ]
   for (const [line, secret] of cases) {
     const clean = hideTokens(line)
@@ -76,6 +79,17 @@ ok('the hook cleans the texts of one log message and keeps its other parts', () 
   assert.equal(out, message)
   assert.deepEqual(out.data, ['updated to token (hidden) with the refresh token (hidden)', 7, error, 'Bearer (hidden)'])
   assert.equal(hideTokensInMessage(null), null)
+
+  // Errors and plain objects carrying secrets are also scrubbed without mutating clean Error references.
+  const leakyErr = new Error(`request failed with Bearer ${ODD}`)
+  const leakyObj = { url: `https://user:supersecret@tracker.example/rss?passkey=${ODD}`, nested: { token: ACCESS } }
+  const msg2 = { level: 'error', data: [leakyErr, leakyObj] }
+  hideTokensInMessage(msg2)
+  assert.ok(!String(msg2.data[0].message).includes(ODD))
+  assert.ok(!String(msg2.data[0].stack).includes(ODD))
+  assert.ok(!JSON.stringify(msg2.data[1]).includes('supersecret'))
+  assert.ok(!JSON.stringify(msg2.data[1]).includes(ODD))
+  assert.ok(!JSON.stringify(msg2.data[1]).includes(ACCESS))
 })
 
 // The app's log library itself (its Node build), with the hook attached the way electron/src/main/debugger.js attaches it.

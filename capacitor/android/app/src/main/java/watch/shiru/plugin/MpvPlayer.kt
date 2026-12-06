@@ -12,6 +12,7 @@ import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -135,6 +136,13 @@ vec4 hook() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val shaderExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val thumbLock = Any()
+
+    @Volatile
+    private var destroyed: Boolean = false
+    @Volatile
+    private var assetsCopied: Boolean = false
 
     private var mpv: MPV? = null
     private var thumbMpv: MPV? = null
@@ -158,6 +166,10 @@ vec4 hook() {
     private var duckedFromVolume: Double? = null
     private var noisyRegistered: Boolean = false
 
+    @Volatile
+    private var lastLoadedRawTarget: String = ""
+    @Volatile
+    private var lastLoadedCanonicalTarget: String = ""
     private var lastTimeEmitMs: Long = 0L
     private var currentVolume: Double = 100.0
     private var isPlaying: Boolean = false
@@ -287,7 +299,16 @@ vec4 hook() {
 
     private fun ensureMpv(): MPV {
         mpv?.let { return it }
-        Utils.copyAssets(context)
+        if (!assetsCopied) {
+            assetsCopied = true
+            try {
+                ioExecutor.execute {
+                    try { Utils.copyAssets(context) } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                try { Utils.copyAssets(context) } catch (_: Exception) {}
+            }
+        }
         val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
         val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
         val player = MPV(context, configDir.absolutePath, cacheDir.absolutePath)
@@ -573,45 +594,59 @@ vec4 hook() {
         }
     }
 
-    private fun isAllowedMediaTarget(target: String): Boolean {
+    private fun normalizeAllowedMediaTarget(target: String): String? {
         val trimmed = target.trim()
-        if (trimmed.isEmpty() || trimmed.length > 4096) return false
-        if (trimmed.any { it == '\r' || it == '\n' || it == '\u0000' }) return false
+        if (trimmed.isEmpty() || trimmed.length > 4096) return null
+        if (trimmed.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         val lower = trimmed.lowercase()
         if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("content://")) {
-            return true
+            return trimmed
         }
-        val path = if (lower.startsWith("file://")) trimmed.removePrefix("file://") else trimmed
-        if (!path.startsWith("/")) return false
+        val rawPath = if (lower.startsWith("file://")) {
+            val parsed = try { Uri.parse(trimmed) } catch (_: Exception) { return null }
+            if (!parsed.authority.isNullOrEmpty()) return null
+            val beforeQuery = trimmed.substring("file://".length).substringBefore('?').substringBefore('#')
+            try { Uri.decode(beforeQuery) } catch (_: Exception) { return null }
+        } else {
+            trimmed
+        }
+        if (rawPath.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
+        val path = rawPath.replace(Regex("/+"), "/")
+        if (!path.startsWith("/")) return null
         val segments = path.split('/')
-        if (segments.any { it == ".." }) return false
+        if (segments.any { it == ".." }) return null
+        val canonical = try { File(path).canonicalPath } catch (_: Exception) { return null }
         val dataDir = try { context.applicationInfo.dataDir } catch (_: Exception) { null }
         if (!dataDir.isNullOrEmpty()) {
-            val canonical = try { File(path).canonicalPath } catch (_: Exception) { return false }
             val blockedRoots = listOf(
                 File(dataDir, "shared_prefs").canonicalPath,
                 File(dataDir, "databases").canonicalPath,
                 File(dataDir, "app_webview").canonicalPath,
                 File(dataDir, "no_backup").canonicalPath
             )
-            if (blockedRoots.any { canonical == it || canonical.startsWith("$it/") }) return false
+            if (blockedRoots.any { canonical == it || canonical.startsWith("$it/") }) return null
         }
-        return true
+        return canonical
+    }
+
+    private fun isAllowedMediaTarget(target: String): Boolean {
+        return normalizeAllowedMediaTarget(target) != null
     }
 
     @PluginMethod
     fun load(call: PluginCall) {
         val url = call.getString("url", "")?.trim() ?: ""
         val localPath = call.getString("localPath", "")?.trim() ?: ""
-        val target = if (url.isNotEmpty()) url else localPath
+        val rawTarget = if (url.isNotEmpty()) url else localPath
+        val target = normalizeAllowedMediaTarget(rawTarget)
         val startTime = call.getDouble("startTime", 0.0) ?: 0.0
         val headers = call.getObject("headers")
 
-        if (target.isEmpty() || !isAllowedMediaTarget(target)) {
+        if (rawTarget.isEmpty() || target == null) {
             val res = JSObject()
             res.put("ok", false)
             res.put("code", "unsupported")
-            res.put("error", if (target.isEmpty()) "Empty media source" else "Unsupported media source")
+            res.put("error", if (rawTarget.isEmpty()) "Empty media source" else "Unsupported media source")
             call.resolve(res)
             return
         }
@@ -634,6 +669,8 @@ vec4 hook() {
                 }
                 player.setPropertyBoolean("pause", true)
                 player.setPropertyString("start", if (startTime > 0.0) startTime.toString() else "none")
+                lastLoadedRawTarget = rawTarget
+                lastLoadedCanonicalTarget = target
                 player.command("loadfile", target, "replace")
                 val res = JSObject()
                 res.put("ok", true)
@@ -652,10 +689,14 @@ vec4 hook() {
     fun stop(call: PluginCall) {
         try {
             thumbExecutor.execute {
-                try { thumbMpv?.command("stop") } catch (_: Exception) {}
-                thumbLoadedTarget = ""
-                thumbLoadingTarget = ""
-                thumbLoadingSinceMs = 0L
+                synchronized(thumbLock) {
+                    if (!destroyed) {
+                        try { thumbMpv?.command("stop") } catch (_: Exception) {}
+                    }
+                    thumbLoadedTarget = ""
+                    thumbLoadingTarget = ""
+                    thumbLoadingSinceMs = 0L
+                }
             }
         } catch (_: Exception) {}
         mainHandler.post {
@@ -858,21 +899,36 @@ vec4 hook() {
             call.resolve(JSObject().put("ok", false))
             return
         }
-        mainHandler.post {
-            try {
-                var safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
-                val lower = safeName.lowercase()
-                if (ALLOWED_SUB_EXTS.none { lower.endsWith(it) }) safeName = "$safeName.ass"
-                val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
-                val file = File(subDir, "${UUID.randomUUID()}-$safeName")
-                file.writeText(content, Charsets.UTF_8)
-                tempSubFiles.add(file)
-                val title = safeName.substringBeforeLast('.')
-                mpv?.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
-                call.resolve(JSObject().put("ok", true))
-            } catch (e: Exception) {
-                call.resolve(JSObject().put("ok", false).put("error", e.message))
+        try {
+            ioExecutor.execute {
+                try {
+                    var safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
+                    val lower = safeName.lowercase()
+                    if (ALLOWED_SUB_EXTS.none { lower.endsWith(it) }) safeName = "$safeName.ass"
+                    val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
+                    val file = File(subDir, "${UUID.randomUUID()}-$safeName")
+                    file.writeText(content, Charsets.UTF_8)
+                    val title = safeName.substringBeforeLast('.')
+                    mainHandler.post {
+                        if (destroyed || mpv == null) {
+                            try { file.delete() } catch (_: Exception) {}
+                            call.resolve(JSObject().put("ok", false))
+                            return@post
+                        }
+                        try {
+                            tempSubFiles.add(file)
+                            mpv?.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
+                            call.resolve(JSObject().put("ok", true))
+                        } catch (e: Exception) {
+                            call.resolve(JSObject().put("ok", false).put("error", e.message))
+                        }
+                    }
+                } catch (e: Exception) {
+                    call.resolve(JSObject().put("ok", false).put("error", e.message))
+                }
             }
+        } catch (e: Exception) {
+            call.resolve(JSObject().put("ok", false).put("error", e.message))
         }
     }
 
@@ -908,23 +964,30 @@ vec4 hook() {
         val includeSubs = call.getBoolean("includeSubs", true) ?: true
         mainHandler.post {
             val player = mpv
-            if (player == null) {
+            if (player == null || destroyed) {
                 call.resolve(JSObject())
                 return@post
             }
             val tmpFile = File(context.cacheDir, "shot-${UUID.randomUUID()}.png")
             try {
                 player.command("screenshot-to-file", tmpFile.absolutePath, if (includeSubs) "subtitles" else "video")
-                if (tmpFile.exists() && tmpFile.length() > 0) {
-                    val b64 = Base64.encodeToString(tmpFile.readBytes(), Base64.NO_WRAP)
-                    call.resolve(JSObject().put("base64", b64))
-                } else {
-                    call.resolve(JSObject())
+                ioExecutor.execute {
+                    try {
+                        if (tmpFile.exists() && tmpFile.length() > 0) {
+                            val b64 = Base64.encodeToString(tmpFile.readBytes(), Base64.NO_WRAP)
+                            call.resolve(JSObject().put("base64", b64))
+                        } else {
+                            call.resolve(JSObject())
+                        }
+                    } catch (_: Exception) {
+                        call.resolve(JSObject())
+                    } finally {
+                        try { tmpFile.delete() } catch (_: Exception) {}
+                    }
                 }
             } catch (_: Exception) {
-                call.resolve(JSObject())
-            } finally {
                 try { tmpFile.delete() } catch (_: Exception) {}
+                call.resolve(JSObject())
             }
         }
     }
@@ -933,17 +996,23 @@ vec4 hook() {
     fun getThumbnail(call: PluginCall) {
         val url = call.getString("url", "")?.trim() ?: ""
         val localPath = call.getString("localPath", "")?.trim() ?: ""
-        val target = if (url.isNotEmpty()) url else localPath
+        val rawTarget = if (url.isNotEmpty()) url else localPath
+        val target = normalizeAllowedMediaTarget(rawTarget)
         val timeSec = (call.getDouble("timeSec", 0.0) ?: 0.0).coerceAtLeast(0.0)
         val width = (call.getInt("width", 200) ?: 200).coerceIn(64, 480)
 
-        if (target.isEmpty() || !isAllowedMediaTarget(target)) {
+        if (rawTarget.isEmpty() || target == null) {
             call.resolve(JSObject())
             return
         }
 
         try {
         thumbExecutor.execute {
+            synchronized(thumbLock) {
+            if (destroyed) {
+                call.resolve(JSObject())
+                return@synchronized
+            }
             try {
                 val thumb = thumbMpv ?: run {
                     val cfg = File(context.filesDir, "mpv-thumb").apply { mkdirs() }
@@ -983,7 +1052,7 @@ vec4 hook() {
                     }
                     if (!loaded) {
                         call.resolve(JSObject())
-                        return@execute
+                        return@synchronized
                     }
                     thumbLoadedTarget = target
                     thumbLoadingTarget = ""
@@ -1007,6 +1076,7 @@ vec4 hook() {
                 }
             } catch (_: Exception) {
                 call.resolve(JSObject())
+            }
             }
         }
         } catch (_: RejectedExecutionException) {
@@ -1152,6 +1222,11 @@ vec4 hook() {
                     mainHandler.post { applySurfaceFrameRate(attachedSurface) }
                 }
                 ev.put("type", "file-loaded")
+                val loadedPath = player?.getPropertyString("path") ?: ""
+                if (loadedPath.isNotEmpty()) {
+                    val reported = if (loadedPath == lastLoadedCanonicalTarget && lastLoadedRawTarget.isNotEmpty()) lastLoadedRawTarget else loadedPath
+                    ev.put("path", reported)
+                }
                 ev.put("duration", player?.getPropertyDouble("duration") ?: 0.0)
                 ev.put("videoWidth", vp?.get("dw")?.asInt() ?: vp?.get("w")?.asInt() ?: 0)
                 ev.put("videoHeight", vp?.get("dh")?.asInt() ?: vp?.get("h")?.asInt() ?: 0)
@@ -1547,14 +1622,18 @@ vec4 hook() {
     }
 
     override fun handleOnDestroy() {
+        destroyed = true
         cleanupTempSubs()
         abandonAudioFocus()
         updateScreenWakeLock(false)
         thumbExecutor.shutdownNow()
         shaderExecutor.shutdownNow()
+        ioExecutor.shutdownNow()
         try { thumbExecutor.awaitTermination(1500, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
-        try { thumbMpv?.close() } catch (_: Exception) {}
-        thumbMpv = null
+        synchronized(thumbLock) {
+            try { thumbMpv?.close() } catch (_: Exception) {}
+            thumbMpv = null
+        }
         detachActiveSurface()
         mpv?.removeObserver(this)
         try { mpv?.close() } catch (_: Exception) {}

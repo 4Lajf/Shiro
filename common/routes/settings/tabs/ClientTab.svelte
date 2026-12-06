@@ -36,9 +36,10 @@
       }
       const ok = await askConfirm({
         title: `Delete ${count} episode${count === 1 ? '' : 's'}?`,
-        body: `This will permanently remove ${count} episode${count === 1 ? '' : 's'} (${freed}) matching your storage cleanup rules.`,
+        message: `This will permanently remove ${count} episode${count === 1 ? '' : 's'} (${freed}) matching your storage cleanup rules.`,
         confirmLabel: 'Delete now',
-        cancelLabel: 'Cancel'
+        cancelLabel: 'Cancel',
+        danger: true
       })
       if (!ok) return
       const res = await runSmartStorageCleanup({ dryRun: false })
@@ -187,10 +188,10 @@
   </SettingCard>
 {/if}
 <SettingCard title='Torrent port' description='Network port for downloads. 0 picks one by itself.'>
-  <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='DHT port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
-  <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='Use DHT' description='Find people who have a file without a tracker. Turn off for private trackers; off finds far fewer people.'>
   <div class='custom-switch fit-content'>

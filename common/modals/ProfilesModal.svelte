@@ -67,13 +67,18 @@
     }
   }
 
+  let signInAttemptSeq = 0
+
   async function linkAccount(uri) {
     if (!uri) return
+    const attempt = ++signInAttemptSeq
     // The answer to this sign-in is taken only because the viewer started it here (signInGate.js; security audit 2026-11-11).
     signInGate.started(uri)
     COMMON.linkAccount(uri).then(tokenUri => {
+      if (attempt !== signInAttemptSeq) return
       if (tokenUri) COMMON.handleProtocol(tokenUri)
     }).catch(error => {
+      if (attempt !== signInAttemptSeq) return
       signInGate.ended()
       if (error.message?.match('common:failedAccount')) {
         toast.error('Sign-in cancelled', {
@@ -101,6 +106,10 @@
    */
   export let kit = null
 
+  $: if ($modal[modal.PROFILE]) {
+    currentProfile.set(alToken || malToken)
+  }
+
   $: viewCurrent = kit ? (kit.currentProfile ?? null) : $currentProfile
   $: viewProfiles = kit ? (kit.profiles ?? []) : $profiles
   $: viewSync = kit ? (kit.sync ?? []) : $sync
@@ -114,6 +123,7 @@
   ]
 
   function handleTvSelect (entry) {
+    try { sessionStorage.setItem('tvProfilePicked', '1') } catch {}
     if (!entry?.active && entry?.profile) switchProfile(entry.profile)
     close()
   }
@@ -123,6 +133,9 @@
   }
 
   function close() {
+    if (viewTvPicker) {
+      try { sessionStorage.setItem('tvProfilePicked', '1') } catch {}
+    }
     if (kit) {
       kit.onAction?.('close')
       return
@@ -257,7 +270,7 @@
   <div class='d-flex flex-column align-items-start' style={`min-height: ${viewProfiles.length > 1 ? `10rem` : `0`}`}>
     <div class='d-flex flex-column align-items-center overflow-y-auto scrollbar-none px-10 my-3' style={`min-height: ${viewProfiles.length > 1 ? `10rem` : `0`}; margin-left: -1rem; margin-right: -1rem; width: calc(100% + 2rem)`}>
       {#each viewProfiles as profile (getProfileKey(profile))}
-        <button type='button' class='profile-item {profile.reauth ? `authenticate` : ``} box text-left pointer border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1' class:not-reactive={!$reactive} use:click={() => handleSwitch(profile)}>
+        <div role='button' tabindex='0' class='profile-item {profile.reauth ? `authenticate` : ``} box text-left pointer border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1' class:not-reactive={!$reactive} use:click={() => handleSwitch(profile)} on:keydown={(e) => { if (e.key === ' ' && e.target === e.currentTarget) { e.preventDefault(); handleSwitch(profile) } }}>
           <div class='d-flex align-items-center flex-wrap'>
             <SmartImage class='h-50 w-50 ml-10 mt-5 mb-5 mr-10 rounded-circle bg-transparent' images={[profile.viewer.data.Viewer.avatar?.large, profile.viewer.data.Viewer.avatar?.medium, profile.viewer.data.Viewer.picture, `./${getAvatar(profile.viewer.data.Viewer.id)}`]}/>
             <img class='ml-5 auth-icon rounded-circle' src={isAniProfile(profile) ? './anilist_icon.png' : './myanimelist_icon.png'} alt={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'} title={isAniProfile(profile) ? 'Logged in with AniList' : 'Logged in with MyAnimeList'}>
@@ -266,10 +279,10 @@
           <div class='controls d-flex align-items-center flex-wrap ml-10'>
             <button type='button' tabindex='-1' class='position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/>
             {#if !profile.reauth}
-              <button type='button' class='custom-switch fit-content bg-transparent border-0 z-1' title="Also update this profile's list" use:click|stopPropagation>
+              <div class='custom-switch fit-content bg-transparent border-0 z-1' title="Also update this profile's list" on:click|stopPropagation on:keydown|stopPropagation>
                 <input type='checkbox' id='sync-{getProfileKey(profile)}' checked={viewSync.includes(getProfileKey(profile))} use:click={() => handleToggleSync(profile)} />
                 <label for='sync-{getProfileKey(profile)}'><br/></label>
-              </button>
+              </div>
             {:else}
               <button type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
                 <ClockAlert size='2.2rem' />
@@ -279,7 +292,7 @@
               <LogOut size='2.2rem' />
             </button>
           </div>
-        </button>
+        </div>
       {/each}
     </div>
     {#if viewShowSignIn && viewProfiles.length < 5}
