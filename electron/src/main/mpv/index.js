@@ -2,6 +2,7 @@ import { dialog, ipcMain, shell } from 'electron'
 import log from 'electron-log'
 import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
+import { detectSubtitleSyncTool, autoSyncSubtitleContent } from './subtitleSync.js'
 
 /**
  * Attach Shiru's main-process `libmpv` IPC handlers to the Electron `App` instance.
@@ -126,6 +127,21 @@ export function attachMpv (appInstance) {
     controller.shaderManager.listShaders()
     const err = await shell.openPath(controller.shaderManager.shaderRoot)
     return !err
+  })
+
+  ipcMain.handle('mpv:getAudioDevices', (event) => {
+    if (!fromMainApp(event)) return []
+    return controller.getAudioDevices()
+  })
+
+  ipcMain.handle('mpv:checkSubSync', (event) => {
+    if (!fromMainApp(event)) return { available: false, tool: '' }
+    return detectSubtitleSyncTool()
+  })
+
+  ipcMain.handle('mpv:syncSubtitle', async (event, opts) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    return autoSyncSubtitleContent(opts || {})
   })
 
   appInstance.mpv = {

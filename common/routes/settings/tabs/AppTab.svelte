@@ -62,7 +62,7 @@
 </script>
 <script>
   import { capitalize, defaults } from '@/modules/util.js'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { updateState } from '@/modals/UpdateModal.svelte'
   import { platformMap } from '@/routes/settings/SettingsPage.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -114,6 +114,33 @@
 
   export let version = ''
   export let settings
+
+  let loginItem = { supported: false, openAtLogin: false, startMinimized: false }
+  let loginItemBusy = false
+
+  onMount(async () => {
+    if (!SUPPORTS.isAndroid && typeof ELECTRON.getLoginItem === 'function') {
+      try {
+        const st = await ELECTRON.getLoginItem()
+        if (st) loginItem = st
+      } catch {}
+    }
+  })
+
+  async function updateLoginItem (openAtLogin, startMinimized) {
+    if (loginItemBusy) return
+    loginItemBusy = true
+    try {
+      const res = await ELECTRON.setLoginItem({ openAtLogin, startMinimized })
+      if (res?.ok) {
+        loginItem = { ...loginItem, openAtLogin: res.openAtLogin, startMinimized: res.startMinimized }
+      } else {
+        toast.error('Could not update startup setting', { description: res?.error || '' })
+      }
+    } finally {
+      loginItemBusy = false
+    }
+  }
 
   function resetSettings () {
     ELECTRON.setAngle(defaults.angle)
@@ -167,6 +194,34 @@
 </SettingCard>
 
 {#if !SUPPORTS.isAndroid}
+  {#if loginItem.supported}
+    <SettingCard title='Launch on system startup' description='Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.'>
+      <div class='d-flex flex-column' style='gap: 0.65rem;'>
+        <div class='custom-switch fit-content'>
+          <input
+            type='checkbox'
+            id='launch-on-login'
+            checked={loginItem.openAtLogin}
+            disabled={loginItemBusy}
+            on:change={(e) => updateLoginItem(e.currentTarget.checked, loginItem.startMinimized || e.currentTarget.checked)}
+          />
+          <label for='launch-on-login'>{loginItem.openAtLogin ? 'On' : 'Off'}</label>
+        </div>
+        {#if loginItem.openAtLogin}
+          <div class='custom-switch fit-content'>
+            <input
+              type='checkbox'
+              id='start-minimized-tray'
+              checked={loginItem.startMinimized}
+              disabled={loginItemBusy}
+              on:change={(e) => updateLoginItem(true, e.currentTarget.checked)}
+            />
+            <label for='start-minimized-tray' class='font-size-12 text-muted'>Start minimized to system tray</label>
+          </div>
+        {/if}
+      </div>
+    </SettingCard>
+  {/if}
   <SettingCard title='Exit action' description='What the close button does.'>
     <div>
       <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />

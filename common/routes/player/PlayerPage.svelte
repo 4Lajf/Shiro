@@ -1,7 +1,7 @@
 <script>
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache } from '@/modules/cache.js'
-  import { page, modal, playPage } from '@/modules/navigation.js'
+  import { page, modal, playPage, registerBackOverlay } from '@/modules/navigation.js'
   import { getAnimeProgress, setAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -20,7 +20,7 @@
   import Chapters from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
-  import { remoteServerEnabled, remoteLibraryEpisodes, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, remoteLibraryEpisodes, remoteEpisodesByMedia, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice } from '@/modules/remoteServer/tvCast.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
@@ -48,7 +48,7 @@
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { ANIME4K_RELEASE, getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send } from 'lucide-svelte'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2 } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
 
@@ -116,11 +116,47 @@
     return clamped
   }
 
+  let transcodeBaseTime = 0
+  let transcodeFullDuration = 0
+  let transcodeSeekTimer = null
+  let transcodeSeekSeq = 0
+  $: isTranscodedStream = Boolean(current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality && current.remoteStreamQuality !== 'original')
+
+  function getEffectiveTime () {
+    const raw = Number(engine.currentTime)
+    if (isTranscodedStream) {
+      return transcodeBaseTime + (Number.isFinite(raw) && raw >= 0 ? raw : 0)
+    }
+    return Number.isFinite(raw) ? raw : (Number(currentTime) || 0)
+  }
+
   function seekTo (seconds, mode = 'exact') {
     const target = Math.max(0, Number(seconds) || 0)
     const clamped = safeduration > 0 ? Math.min(safeduration, target) : target
     currentTime = clamped
     targetTime = clamped
+    if (isTranscodedStream && !externalPlayback && current?.remoteEpisodeId) {
+      transcodeBaseTime = clamped
+      const seq = ++transcodeSeekSeq
+      const quality = current.remoteStreamQuality
+      const episodeId = current.remoteEpisodeId
+      const targetFile = current
+      const shouldResume = !paused
+      clearTimeout(transcodeSeekTimer)
+      transcodeSeekTimer = setTimeout(async () => {
+        if (seq !== transcodeSeekSeq || current !== targetFile) return
+        const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped) })
+        if (!nextUrl) return
+        showBuffering(true)
+        try {
+          await engine.load({ url: nextUrl, localPath: '', startTime: 0 })
+          if (seq === transcodeSeekSeq && current === targetFile && shouldResume) {
+            engine.play().catch(() => {})
+          }
+        } catch {}
+      }, 120)
+      return clamped
+    }
     engine.seek(clamped, mode).catch(() => {})
     return clamped
   }
@@ -313,6 +349,7 @@
     clearTimeout(immerseTimeout)
     clearTimeout(immerseMicroTimer)
     clearTimeout(bufferTimeout)
+    clearTimeout(transcodeSeekTimer)
     if (chapters) {
       chapters.destroy()
       chapters = null
@@ -407,8 +444,8 @@
 
   export let miniplayer = false
   $: viewAnime = $modal[modal.ANIME_DETAILS]
-  // Not while a Watch Together or Syncplay panel has focus: its arrow keys move between its controls, not seek (look of 3 Dec).
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  // Not while a Watch Together or Syncplay panel or Quick Actions / Episode Drawer / Series Rating / TV Remote overlay is open: arrows move controls, not seek.
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -435,7 +472,14 @@
   let externalPlayerReady = false
   let launchedExternal = false
   $: externalPlayback = !syncplayActive && ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
-  $: safeduration = externalPlayback ? ((current?.media?.media?.duration || (current?.media?.media?.format && durationMap[current?.media?.media?.format]) || 24) * 60) : (isFinite(duration) ? duration : currentTime)
+  $: fallbackMediaDuration = ((current?.media?.media?.duration || media?.media?.duration || ((current?.media?.media?.format || media?.media?.format) && durationMap[current?.media?.media?.format || media?.media?.format]) || 24) * 60)
+  $: safeduration = externalPlayback
+    ? fallbackMediaDuration
+    : (isTranscodedStream
+        ? (transcodeFullDuration > 60
+            ? transcodeFullDuration
+            : ((isFinite(duration) && duration > 60 && transcodeBaseTime === 0) ? duration : Math.max(fallbackMediaDuration, transcodeBaseTime + (isFinite(duration) ? duration : 0))))
+        : (isFinite(duration) ? duration : currentTime))
   $: {
     if (hidden) setDiscordRPC(media, engine.currentTime)
     else setDiscordRPC(media, (paused && ($page !== page.PLAYER)))
@@ -454,8 +498,67 @@
   let activeAudioNormEffective = 'off'
   let touchLocked = false
   let quickActionsOpen = false
+  let episodeDrawerOpen = false
+  let seriesRateOpen = false
+  let seriesRateStars = 0
+  let seriesRateHover = 0
+  let seriesRateSaving = false
+  const ratedSeriesPrompted = new Set()
+  let audioDevices = []
+  let lastExternalSub = { content: '', name: '' }
+  let subSyncBusy = false
+  let subSyncTool = ''
   let tvCompatBanner = false
   let tvCompatReason = ''
+  let videoHeightPx = 1080
+
+  const TONE_MAPPING_LABELS = { auto: 'Auto', 'bt.2446a': 'BT.2446a', spline: 'Spline', reinhard: 'Reinhard', clip: 'Clip' }
+  const EQ_STEPS = [-20, -10, -5, 0, 5, 10, 20]
+  const SERIES_SCORE_LABELS = {
+    0: 'Tap a star to rate (1 to 10)',
+    1: '1 / 10 (Appalling)',
+    2: '2 / 10 (Horrible)',
+    3: '3 / 10 (Very Bad)',
+    4: '4 / 10 (Bad)',
+    5: '5 / 10 (Average)',
+    6: '6 / 10 (Fine)',
+    7: '7 / 10 (Good)',
+    8: '8 / 10 (Very Good)',
+    9: '9 / 10 (Great)',
+    10: '10 / 10 (Masterpiece)'
+  }
+
+  async function refreshAudioDevices () {
+    if (SUPPORTS.isAndroid || !engineMounted) return
+    try {
+      const list = await engine.getAudioDevices()
+      if (Array.isArray(list) && list.length) audioDevices = list
+    } catch {}
+  }
+
+  function resetVideoEq () {
+    $settings.playerVideoBrightness = 0
+    $settings.playerVideoContrast = 0
+    $settings.playerVideoSaturation = 0
+    $settings.playerVideoGamma = 0
+    $settings.playerToneMapping = 'auto'
+    showGestureOsd('Picture settings reset')
+  }
+
+  $: activeAudioDeviceLabel = (() => {
+    const id = $settings.playerAudioDevice || 'auto'
+    if (id === 'auto') return 'Auto'
+    const match = audioDevices.find((d) => d.name === id)
+    return match?.description || id
+  })()
+
+  $: hasCustomPictureEq = Boolean(
+    Number($settings.playerVideoBrightness) ||
+    Number($settings.playerVideoContrast) ||
+    Number($settings.playerVideoSaturation) ||
+    Number($settings.playerVideoGamma) ||
+    (($settings.playerToneMapping || 'auto') !== 'auto')
+  )
 
   // Keep fitWidth cleanly derived from unified Zoom / Aspect setting (prevents panscan fights on Android/TV).
   $: fitWidth = ($settings.playerVideoAspect || 'auto') === 'fill'
@@ -469,7 +572,7 @@
   }
   $: if (engineMounted) {
     engine.setSubtitleStyle({
-      font: $settings.font?.family || $settings.font?.name || '',
+      font: SUPPORTS.isAndroid ? ($settings.androidSubtitleFont || '') : ($settings.font?.family || $settings.font?.name || ''),
       missingFont: $settings.missingFont !== false,
       disableBlur: !!$settings.disableSubtitleBlur,
       scale: Number($settings.subtitleScale) || 1,
@@ -477,6 +580,20 @@
       bgOpacity: Number($settings.subtitleBgOpacity) || 0,
       assOverride: $settings.subtitleAssOverride || 'no'
     }).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setVideoEq({
+      brightness: Number($settings.playerVideoBrightness) || 0,
+      contrast: Number($settings.playerVideoContrast) || 0,
+      saturation: Number($settings.playerVideoSaturation) || 0,
+      gamma: Number($settings.playerVideoGamma) || 0
+    }).catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setToneMapping($settings.playerToneMapping || 'auto').catch(() => {})
+  }
+  $: if (engineMounted && !SUPPORTS.isAndroid) {
+    engine.setAudioDevice($settings.playerAudioDevice || 'auto').catch(() => {})
   }
   $: if (engineMounted) {
     const requestedAudioNorm = (Boolean(src) && !externalPlayback) ? ($settings.audioNormMode || 'off') : 'off'
@@ -493,12 +610,13 @@
   $: if (engineMounted && !SUPPORTS.isAndroid) {
     engine.setSmoothMotion(Boolean(src) && !externalPlayback && Boolean($settings.playerSmoothMotion)).catch(() => {})
   }
+  $: if (!src) videoHeightPx = 1080
   $: if (engineMounted) {
     const requestedShader = (Boolean(src) && !externalPlayback && !compareOriginalShader) ? ($settings.playerShaderPreset || 'off') : 'off'
     engine.setShaderPreset(
       requestedShader,
       Array.isArray($settings.playerCustomShaders) ? $settings.playerCustomShaders : [],
-      { quality: $settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq'), videoHeight: engine.videoHeight || 1080 }
+      { quality: $settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq'), videoHeight: videoHeightPx || 1080 }
     ).catch(() => {})
   }
   $: if (media?.media?.id && src && !externalPlayback) {
@@ -507,7 +625,7 @@
       episode: media.episode ?? 1,
       currentTime,
       duration: safeduration,
-      getCurrentTime: () => Number(engine.currentTime ?? currentTime) || 0,
+      getCurrentTime: () => getEffectiveTime(),
       pause: () => setPaused(true),
       saveProgressNow: () => saveAnimeProgress()
     })
@@ -676,6 +794,7 @@
           const content = await res.text()
           if (!content?.trim() || current !== file) continue
           payload = { content, name: sub.name || 'Subtitle.ass' }
+          if (!lastExternalSub.content) lastExternalSub = { content, name: payload.name }
         }
         await engine.addExternalSubtitle(payload, false)
       } catch (e) {
@@ -710,8 +829,12 @@
     if (file) {
       thumbnails.clear()
       buffer = (file.localFile || file.remoteFile) ? 100 : 0
-      currentTime = 0
-      targetTime = 0
+      clearTimeout(transcodeSeekTimer)
+      transcodeSeekSeq += 1
+      transcodeBaseTime = Number(file.transcodeStartSec) > 0 ? Number(file.transcodeStartSec) : 0
+      transcodeFullDuration = 0
+      currentTime = transcodeBaseTime
+      targetTime = transcodeBaseTime
       skipNextProgress = false
       currentSkippable = null
       completed = false
@@ -719,12 +842,14 @@
       subDelayText = ''
       audioDelay = 0
       activeSecondarySubId = 'no'
+      lastExternalSub = { content: '', name: '' }
       abLoopState = { a: null, b: null }
       compareOriginalShader = false
       tvCompatBanner = false
       tvCompatReason = ''
       lastDropSample = { dropped: 0, presented: 0, at: 0 }
       upNextDismissed = false
+      seriesRateOpen = false
       clearUpNext()
       if (chapters) {
         chapters.destroy()
@@ -865,7 +990,9 @@
 
     skipNextProgress = true
     const resumeAt = Math.max(animeProgress.currentTime - 5, 0) // Load 5 seconds before
-    seek(resumeAt - engine.currentTime)
+    if (Math.abs(resumeAt - getEffectiveTime()) > (isTranscodedStream ? 8 : 1)) {
+      seekTo(resumeAt, 'exact')
+    }
   }
 
   let skipNextProgress = false
@@ -881,7 +1008,7 @@
       targetTime = 0
       if (engine.ready) engine.seek(0, 'exact').catch(() => {})
     }
-    const pos = error ? 0 : engine.currentTime
+    const pos = error ? 0 : getEffectiveTime()
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
     else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: pos, safeduration })
   }
@@ -1061,11 +1188,60 @@
       return
     }
     const added = await engine.addExternalSubtitle({ content: dl.content, name: item.name || 'Online.ass' }, !asSecondary).catch(() => null)
+    if (!asSecondary) {
+      lastExternalSub = { content: dl.content, name: item.name || 'Online.ass' }
+    }
     if (asSecondary && added?.id) {
       selectSecondarySubtitle(added.id)
       showGestureOsd(`Dual sub loaded: ${item.name}`)
     } else if (added) {
       showGestureOsd(`Subtitle loaded: ${item.name}`)
+    }
+  }
+
+  async function autoSyncSubtitleTiming () {
+    if (SUPPORTS.isAndroid || subSyncBusy) return
+    if (!lastExternalSub.content) {
+      toast.info('Load an external or online subtitle first', {
+        description: 'Add a subtitle file or download one from Online Subtitles, then run Auto-Sync.'
+      })
+      return
+    }
+    if (!current?.path) {
+      toast.info('Auto-sync requires a local video file on disk', {
+        description: 'You can still fine-tune timing with Subtitle Delay (Shift + , / .).'
+      })
+      return
+    }
+    subSyncBusy = true
+    showGestureOsd('Auto-syncing subtitles...')
+    try {
+      const res = await MPV.syncSubtitle({
+        videoPath: current.path,
+        subtitleContent: lastExternalSub.content,
+        subtitleName: lastExternalSub.name || 'Subtitle.srt'
+      })
+      if (res?.ok && res?.content) {
+        const syncedName = lastExternalSub.name ? `[Synced] ${lastExternalSub.name}` : 'Synced.srt'
+        lastExternalSub = { content: res.content, name: syncedName }
+        subDelay = 0
+        await engine.addExternalSubtitle({ content: res.content, name: syncedName }, true)
+        showGestureOsd(`Subtitles synced (${res.tool || 'auto'})`)
+        toast.success('Subtitles auto-synced', {
+          description: `Aligned timing with ${res.tool || 'auto-sync tool'}.`,
+          duration: 5_000
+        })
+      } else {
+        showGestureOsd('Auto-sync unavailable')
+        toast.warning('Could not auto-sync subtitles', {
+          description: res?.error || 'Install ffsubsync or alass on your PC to enable automatic subtitle timing sync.',
+          duration: 9_000
+        })
+      }
+    } catch (e) {
+      toast.error('Auto-sync failed', { description: e?.message || 'Unexpected error' })
+    } finally {
+      subSyncBusy = false
     }
   }
 
@@ -1075,10 +1251,11 @@
   function cycleAudioTrack () {
     if (!audioTracks.length) return
     const idx = audioTracks.findIndex((t) => t.selected)
-    const next = audioTracks[(idx + 1) % audioTracks.length]
+    const nextIdx = (idx + 1) % audioTracks.length
+    const next = audioTracks[nextIdx]
     if (next) {
       selectAudio(next.id, true)
-      showGestureOsd(`Audio: ${trackLabelAt(next, idx)}`)
+      showGestureOsd(`Audio: ${trackLabelAt(audioTracks, nextIdx, 'language', 'label')}`)
     }
   }
 
@@ -1175,13 +1352,13 @@
     const curSkipKind = curCh ? chapters?.isChapterSkippable(curCh) : null
     // NEVER show Up Next while inside an Ending / Outro / Credits chapter!
     if (curSkipKind === 'Ending' || curSkipKind === 'Outro' || curSkipKind === 'Credits') return
-    const allChapters = chapters?.sanitise($chapters, safeduration) || []
-    const edChapter = allChapters.find((c) => {
+    const rawChapters = Array.isArray($chapters) ? $chapters : []
+    const edChapter = rawChapters.find((c) => {
       const k = chapters?.isChapterSkippable(c)
       return k === 'Ending' || k === 'Outro' || k === 'Credits'
     })
     if (edChapter) {
-      const edEndSec = (edChapter.end || 0) / 1000
+      const edEndSec = (Number(edChapter.end) || 0) / 1000
       if (live >= edEndSec && remaining <= 15 && remaining > 1) {
         triggerUpNext(Math.min(10, Math.ceil(remaining)))
       }
@@ -1190,16 +1367,177 @@
     }
   }
 
-  // Reload current remote episode as 8-bit TV-compatible H.264 stream from PC at the exact timestamp.
-  async function reloadTvCompatibleStream () {
+  // Switch current remote episode between Original, 720p, 480p, or TV-Compatible stream at the exact timestamp.
+  async function switchRemoteStreamQuality (quality = 'tv-compat') {
     if (!current?.remoteEpisodeId) return
-    const resumeAt = Math.max(0, Math.floor(Number(engine.currentTime ?? currentTime) || 0))
-    const compatUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality: 'tv-compat', startSec: resumeAt })
-    if (!compatUrl) return
+    const resumeAt = Math.max(0, Math.floor(getEffectiveTime()))
+    const isTranscode = quality !== 'original'
+    const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0 })
+    if (!nextUrl) return
     tvCompatBanner = false
-    current = { ...current, url: compatUrl, remoteStreamQuality: 'tv-compat' }
-    showGestureOsd('Switching to TV-friendly stream...')
-    await engine.load({ url: compatUrl, localPath: '', startTime: 0 })
+    clearTimeout(transcodeSeekTimer)
+    transcodeSeekSeq += 1
+    transcodeBaseTime = isTranscode ? resumeAt : 0
+    current = { ...current, url: nextUrl, remoteStreamQuality: quality, transcodeStartSec: isTranscode ? resumeAt : 0 }
+    const labelMap = { original: 'Original quality', '720p': '720p stream', '480p': '480p stream', 'tv-compat': 'TV-friendly stream' }
+    showGestureOsd(`Switching to ${labelMap[quality] || quality}...`)
+    await engine.load({ url: nextUrl, localPath: '', startTime: isTranscode ? 0 : resumeAt })
+  }
+
+  async function reloadTvCompatibleStream () {
+    return switchRemoteStreamQuality('tv-compat')
+  }
+
+  // In-player Episode Switcher Drawer
+  $: drawerEpisodes = (() => {
+    const curMedia = media?.media || null
+    const watchedProgress = Number((curMedia?.id ? ($mediaCache[curMedia.id] || curMedia) : curMedia)?.mediaListEntry?.progress) || 0
+    if (Array.isArray(videos) && videos.length > 1) {
+      return videos.map((file, idx) => {
+        const parsedEp = Number(file?.media?.episode)
+        const epNum = Number.isFinite(parsedEp) && parsedEp >= 0 ? parsedEp : (idx + 1)
+        return {
+          key: `file-${idx}-${file?.name || idx}`,
+          ep: epNum,
+          title: file?.media?.episodeTitle || AnimeResolver.cleanFileName(file?.name || '') || `Episode ${epNum}`,
+          active: file === current,
+          watched: watchedProgress > 0 && epNum <= watchedProgress,
+          onPc: Boolean(file?.remoteFile || file?.localFile),
+          file
+        }
+      })
+    }
+    if (!curMedia?.id) return []
+    const remoteList = $remoteEpisodesByMedia?.get?.(curMedia.id) || []
+    const remoteEpSet = new Set(remoteList.map((r) => Number(r.episode)).filter((n) => Number.isFinite(n)))
+    const maxRemoteEp = remoteEpSet.size ? Math.max(...remoteEpSet) : 0
+    const airedMax = Number(curMedia?.nextAiringEpisode?.episode) > 1 ? (Number(curMedia.nextAiringEpisode.episode) - 1) : 0
+    const total = Math.max(
+      Number(getMediaMaxEp(curMedia)) || 0,
+      Number(curMedia?.episodes) || 0,
+      airedMax,
+      maxRemoteEp,
+      Number(media?.episode) || 0
+    )
+    const cap = Math.min(Math.max(total, 0), 2000)
+    const items = []
+    const curEp = Number(media?.episode)
+    for (let ep = 1; ep <= cap; ep += 1) {
+      items.push({
+        key: `ep-${curMedia.id}-${ep}`,
+        ep,
+        title: `Episode ${ep}`,
+        active: Number.isFinite(curEp) && curEp === ep,
+        watched: watchedProgress > 0 && ep <= watchedProgress,
+        onPc: remoteEpSet.has(ep),
+        file: null
+      })
+    }
+    return items
+  })()
+
+  function closeEpisodeDrawer () {
+    if (!episodeDrawerOpen) return
+    episodeDrawerOpen = false
+    resetImmerse()
+  }
+
+  function selectDrawerEpisode (item) {
+    if (!item) return
+    closeEpisodeDrawer()
+    if (item.file) {
+      if (item.file !== current) handleCurrent(item.file)
+      return
+    }
+    if (!media?.media) return
+    if (Number(media?.episode) === item.ep) return
+    if (!tryPlayRemoteEpisode(media.media, item.ep)) {
+      playAnime(media.media, item.ep)
+    }
+  }
+
+  // End-of-Series Full Rating Screen (AniList / MAL / Local List)
+  $: seriesCompletedTodayLabel = (() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  })()
+
+  function shouldPromptSeriesRating () {
+    if (miniplayer || syncplayActive || lobbyState.value || !Helper.keepsList()) return false
+    const targetMedia = media?.media
+    if (!targetMedia?.id || ratedSeriesPrompted.has(targetMedia.id)) return false
+    const totalEps = Number(targetMedia.episodes) || 0
+    const finishedEp = Number(lastEpisodePlaying(media) || media?.episode || 0)
+    const isFinalEpisode = (totalEps > 0 && finishedEp >= totalEps && targetMedia.status !== 'RELEASING') ||
+      (targetMedia.format === 'MOVIE' && totalEps <= 1)
+    if (!isFinalEpisode) return false
+    const cached = $mediaCache[targetMedia.id] || targetMedia
+    const entry = cached?.mediaListEntry
+    if (entry?.status === 'COMPLETED' && Number(entry?.score) > 0) return false
+    return true
+  }
+
+  function openSeriesRatingScreen (force = false) {
+    const targetMedia = media?.media
+    if (!targetMedia?.id) return
+    if (!force && !shouldPromptSeriesRating()) return
+    ratedSeriesPrompted.add(targetMedia.id)
+    const cached = $mediaCache[targetMedia.id] || targetMedia
+    const existingScore = Number(cached?.mediaListEntry?.score) || 0
+    seriesRateStars = existingScore > 10 ? Math.round(existingScore / 10) : Math.max(0, Math.min(10, Math.round(existingScore)))
+    seriesRateHover = 0
+    seriesRateSaving = false
+    quickActionsOpen = false
+    episodeDrawerOpen = false
+    seriesRateOpen = true
+    immersed = false
+  }
+
+  function closeSeriesRatingScreen () {
+    if (!seriesRateOpen) return
+    seriesRateOpen = false
+    resetImmerse()
+  }
+
+  async function saveSeriesRating () {
+    const targetMedia = media?.media
+    if (!targetMedia?.id || seriesRateSaving) return
+    seriesRateSaving = true
+    try {
+      const now = new Date()
+      const finalEp = Number(targetMedia.episodes) || Number(lastEpisodePlaying(media) || media?.episode || 1) || 1
+      const score10 = Math.max(0, Math.min(10, Math.round(Number(seriesRateStars) || 0)))
+      const variables = {
+        id: targetMedia.id,
+        idMal: targetMedia.idMal,
+        status: 'COMPLETED',
+        episode: finalEp,
+        score: Helper.isAniAuth() ? score10 * 10 : score10,
+        completedAt: {
+          year: now.getFullYear(),
+          month: now.getMonth() + 1,
+          day: now.getDate()
+        }
+      }
+      const res = await Helper.entry(targetMedia, variables)
+      if (res) {
+        const scoreLabel = score10 > 0 ? ` (${score10}/10)` : ''
+        toast.success(`Marked Completed${scoreLabel}`, {
+          description: `${anilistClient.title(targetMedia)} · Completed on ${seriesCompletedTodayLabel}`,
+          duration: 6_000
+        })
+        seriesRateOpen = false
+        resetImmerse()
+      } else {
+        toast.error('Could not save rating to list', {
+          description: 'Please check your connection or list login and try again.'
+        })
+      }
+    } catch (e) {
+      toast.error('Could not save rating to list', { description: e?.message || 'Unexpected error' })
+    } finally {
+      seriesRateSaving = false
+    }
   }
 
   // Periodic health check: auto-fallback heavy Anime4K if frames drop, and detect Hi10P on TV.
@@ -1221,7 +1559,15 @@
       // 2. Dropped-frame auto-fallback for heavy Anime4K presets (>5% dropped over ~10s).
       if (lastDropSample.at && (now - lastDropSample.at) >= 9_500) {
         const dDropped = Math.max(0, (Number(st.dropped) || 0) - lastDropSample.dropped)
-        const dPresented = Math.max(0, (Number(st.presented) || 0) - lastDropSample.presented)
+        let dPresented = Math.max(0, (Number(st.presented) || 0) - lastDropSample.presented)
+        if (dPresented === 0) {
+          const fps = Number(st.fps) || 0
+          const elapsedSec = (now - lastDropSample.at) / 1000
+          const speed = Number(st.speed) || 1
+          if (fps > 0 && elapsedSec > 0) {
+            dPresented = Math.max(0, Math.round(fps * elapsedSec * speed) - dDropped)
+          }
+        }
         const total = dDropped + dPresented
         if (total >= 120 && (dDropped / total) > 0.05) {
           const curPreset = getShaderPreset($settings.playerShaderPreset || 'off')
@@ -1254,7 +1600,7 @@
   function handleMouseUp () {
     const resumePaused = wasPaused
     wasPaused = null
-    const willSeek = Math.abs(targetTime - (engine.currentTime ?? currentTime)) > 0.05
+    const willSeek = Math.abs(targetTime - getEffectiveTime()) > 0.05
     if (willSeek && Number.isFinite(targetTime)) {
       seekTo(targetTime, 'exact')
     } else {
@@ -1445,7 +1791,13 @@
       }
       return
     }
-    if ($settings.playerAutoplay && !syncplayActive && !lobbyState.value) playNext()
+    if ($settings.playerAutoplay && !syncplayActive && !lobbyState.value && hasNext) {
+      playNext()
+      return
+    }
+    if (!hasNext && shouldPromptSeriesRating()) {
+      openSeriesRatingScreen(false)
+    }
   }
   function playNext (fromAutoSkip = false) {
     clearUpNext()
@@ -1496,7 +1848,7 @@
     if (!externalPlayback) document.fullscreenElement ? document.exitFullscreen() : document.querySelector('.content-wrapper').requestFullscreen()
   }
   function skip (isAuto = false) {
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     const ch = chapters?.findChapter(liveTime)
     let nextTime
     if (ch) {
@@ -1536,7 +1888,7 @@
   }
   function seek (time) {
     if (externalPlayback) return
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     seekTo(Math.max(0, liveTime + time), 'exact')
   }
   function forward () {
@@ -1685,6 +2037,17 @@
       id: 'eye',
       type: 'icon',
       desc: 'Toggle Now Playing'
+    },
+    KeyE: {
+      fn: () => {
+        if (viewAnime || miniplayer || !drawerEpisodes.length) return
+        if (episodeDrawerOpen) closeEpisodeDrawer()
+        else { quickActionsOpen = false; episodeDrawerOpen = true }
+      },
+      icon: ListOrdered,
+      id: 'episode_drawer',
+      type: 'icon',
+      desc: 'Toggle Episode List'
     },
     KeyH: {
       fn: () => {
@@ -1925,8 +2288,14 @@
     }
   })
 
+  function closeQuickActions () {
+    if (!quickActionsOpen) return
+    quickActionsOpen = false
+    resetImmerse()
+  }
+
   function immersePlayer () {
-    if (emptyWatchStage) return
+    if (emptyWatchStage || quickActionsOpen || episodeDrawerOpen || seriesRateOpen) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -1989,14 +2358,14 @@
   }
   function syncVideoTime () {
     if (externalPlayback) return
-    const next = engine.currentTime
+    const next = getEffectiveTime()
     if (Number.isFinite(next) && next !== currentTime) currentTime = next
   }
 
   function syncMediaSessionPosition () {
     if (!navigator.mediaSession?.setPositionState) return
     const dur = Math.max(0, Number(safeduration) || 0)
-    const pos = Math.max(0, Math.min(dur, Number(engine.currentTime ?? currentTime) || 0))
+    const pos = Math.max(0, Math.min(dur, getEffectiveTime()))
     // MediaSession.setPositionState rejects playbackRate === 0 with a TypeError; use playbackState for paused.
     const rate = Math.max(0.01, Number(playbackRate) || 1)
     try {
@@ -2016,7 +2385,7 @@
   $: updateAndroidMediaSession(media, !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), paused, safeduration, playbackRate, hasLast, hasNext)
 
   function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
-    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const liveTime = getEffectiveTime()
     ANDROID.setMediaSession?.({
       active,
       playing: active && !isPaused,
@@ -2259,6 +2628,7 @@
       const content = await file.text()
       if (!content?.trim()) return toast.error('Not a subtitle file')
       userPickedSub = true
+      lastExternalSub = { content, name: file.name }
       await engine.addExternalSubtitle({ content, name: file.name }, true)
       toast.success('Subtitles added')
     } catch {
@@ -2277,9 +2647,15 @@
 
     const onLoadedMetadata = () => {
       if (destroyed) return
-      if (Number.isFinite(engine.duration) && engine.duration > 0) duration = engine.duration
+      if (Number.isFinite(engine.duration) && engine.duration > 0) {
+        duration = engine.duration
+        if (isTranscodedStream && transcodeBaseTime === 0 && engine.duration > 60) {
+          transcodeFullDuration = engine.duration
+        }
+      }
       if (engine.videoWidth > 0 && engine.videoHeight > 0) {
         videoAspect = `${engine.videoWidth} / ${engine.videoHeight}`
+        videoHeightPx = engine.videoHeight
       }
       videoTracks = engine.tracks.video
       audioTracks = engine.tracks.audio
@@ -2338,7 +2714,7 @@
           mediaId: media.media.id,
           episode: media.episode ?? 1,
           title: media.title || media.media?.title?.userPreferred || '',
-          currentTime: Number(engine.currentTime ?? currentTime) || 0,
+          currentTime: getEffectiveTime(),
           duration: safeduration || 0,
           paused: true
         }).catch(() => {})
@@ -2347,6 +2723,7 @@
     }
     const onSeeked = () => {
       if (destroyed) return
+      ended = engine.ended
       syncVideoTime()
       updatew2g({ type: 'seeked' })
       syncMediaSessionPosition()
@@ -2387,8 +2764,18 @@
       checkError(detail)
     }
 
+    const onVideoResize = ({ detail }) => {
+      if (destroyed) return
+      const w = Number(detail?.videoWidth) || 0
+      const h = Number(detail?.videoHeight) || 0
+      if (w > 0 && h > 0) {
+        videoAspect = `${w} / ${h}`
+        videoHeightPx = h
+      }
+    }
     const engineListeners = [
       ['loadedmetadata', onLoadedMetadata],
+      ['videoresize', onVideoResize],
       ['durationchange', onDurationChange],
       ['timeupdate', onTimeUpdate],
       ['play', onPlay],
@@ -2422,6 +2809,9 @@
     const clipboardSubs = attachClipboardSubtitles(async (source, select = true) => {
       if (destroyed || !src || externalPlayback) return
       userPickedSub = true
+      if (typeof source?.content === 'string' && source.content.trim()) {
+        lastExternalSub = { content: source.content, name: source.name || 'Clipboard.srt' }
+      }
       await engine.addExternalSubtitle(source, select)
       toast.success('Subtitles added')
     })
@@ -2430,9 +2820,15 @@
       if (destroyed) return
       engineMounted = true
       syncAndroidViewport()
+      refreshAudioDevices()
     }).catch((err) => {
       debug('libmpv mount failed:', err)
     })
+    if (!SUPPORTS.isAndroid) {
+      MPV.checkSubSync().then((res) => {
+        if (!destroyed && res?.available) subSyncTool = res.tool || 'auto'
+      }).catch(() => {})
+    }
 
     if (SUPPORTS.isAndroid && typeof ResizeObserver !== 'undefined' && viewportEl) {
       viewportResizeObserver = new ResizeObserver(() => syncAndroidViewport())
@@ -2477,10 +2873,45 @@
       else if (command === 'mute') volume.toggleMute()
       else if (command === 'volume' && Number.isFinite(Number(payload?.delta))) volume.adjust(Number(payload.delta) / 100, media)
     })
+    const onOverlayEscape = (e) => {
+      if (seriesRateOpen && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closeSeriesRatingScreen()
+        return
+      }
+      if (episodeDrawerOpen && (e.key === 'Escape' || e.code === 'KeyE')) {
+        e.preventDefault()
+        e.stopPropagation()
+        closeEpisodeDrawer()
+        return
+      }
+      if (quickActionsOpen && (e.key === 'Escape' || e.code === 'KeyQ' || e.key === 'ContextMenu')) {
+        e.preventDefault()
+        e.stopPropagation()
+        closeQuickActions()
+      }
+    }
+    window.addEventListener('keydown', onOverlayEscape, true)
+    const unregQuickActionsBack = registerBackOverlay(() => {
+      if (seriesRateOpen) {
+        closeSeriesRatingScreen()
+        return true
+      }
+      if (episodeDrawerOpen) {
+        closeEpisodeDrawer()
+        return true
+      }
+      if (!quickActionsOpen) return false
+      closeQuickActions()
+      return true
+    })
     const healthInterval = setInterval(() => { checkPlaybackHealth() }, 5_000)
     healthInterval.unref?.()
     return () => {
       destroyed = true
+      window.removeEventListener('keydown', onOverlayEscape, true)
+      unregQuickActionsBack()
       clearInterval(healthInterval)
       clearUpNext()
       clearSleepTimer()
@@ -2767,11 +3198,11 @@
     {/if}
     {#if quickActionsOpen && !miniplayer && !externalPlayback}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={() => { quickActionsOpen = false }}>
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
         <div class='quick-actions-panel'>
           <div class='d-flex align-items-center justify-content-between mb-10'>
             <strong class='font-size-16 text-white'>Quick Actions</strong>
-            <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close Quick Actions' on:click={() => { quickActionsOpen = false }}>
+            <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close Quick Actions' on:click={closeQuickActions}>
               <X size='1.6rem' />
             </button>
           </div>
@@ -2834,13 +3265,126 @@
               <span class='qa-title'>Decoding</span>
               <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
             </button>
+            {#if drawerEpisodes.length}
+              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); episodeDrawerOpen = true }}>
+                <ListOrdered size='2rem' />
+                <span class='qa-title'>Episodes</span>
+                <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
+              </button>
+            {/if}
             {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
-              <button type='button' class='qa-tile' on:click={() => { quickActionsOpen = false; handoffPlaybackToDevice() }}>
+              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
                 <Send size='2rem' />
                 <span class='qa-title'>Continue on TV</span>
                 <span class='qa-val'>Live handoff</span>
               </button>
             {/if}
+          </div>
+        </div>
+      </div>
+    {/if}
+    {#if episodeDrawerOpen && !miniplayer}
+      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Episodes' on:click|self={closeEpisodeDrawer}>
+        <div class='episode-drawer d-flex flex-column'>
+          <div class='d-flex align-items-center justify-content-between pb-10 mb-10 border-bottom border-secondary'>
+            <div class='mw-0'>
+              <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || 'Episodes'}</strong>
+              <span class='font-size-12 text-muted'>{drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}</span>
+            </div>
+            <button type='button' class='btn btn-secondary btn-sm btn-square flex-shrink-0' aria-label='Close Episodes' on:click={closeEpisodeDrawer}>
+              <X size='1.6rem' />
+            </button>
+          </div>
+          <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
+            {#each drawerEpisodes as item (item.key)}
+              <button
+                type='button'
+                class='episode-row d-flex align-items-center justify-content-between text-left'
+                class:ep-active={item.active}
+                data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
+                on:click={() => selectDrawerEpisode(item)}
+              >
+                <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
+                  <span class='ep-num flex-shrink-0'>Ep {item.ep}</span>
+                  <span class='font-size-13 text-truncate'>{item.title}</span>
+                </div>
+                <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
+                  {#if item.onPc}
+                    <span class='badge badge-secondary font-size-10'>Ready</span>
+                  {/if}
+                  {#if item.active}
+                    <span class='badge badge-primary font-size-10'>Playing</span>
+                  {:else if item.watched}
+                    <CheckCircle2 size='1.4rem' class='text-success' />
+                  {/if}
+                </div>
+              </button>
+            {/each}
+          </div>
+        </div>
+      </div>
+    {/if}
+    {#if seriesRateOpen && !miniplayer && media?.media}
+      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
+        <div class='series-rate-card d-flex flex-column align-items-center text-center'>
+          <div class='d-flex align-items-center justify-content-between w-full mb-10'>
+            <span class='badge badge-success font-size-12 px-10 py-5'>Series Completed</span>
+            <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
+              <X size='1.6rem' />
+            </button>
+          </div>
+          {#if media.media.coverImage?.large || media.media.coverImage?.medium}
+            <img
+              src={media.media.coverImage.large || media.media.coverImage.medium}
+              alt={anilistClient.title(media.media)}
+              class='series-rate-poster mb-10'
+            />
+          {/if}
+          <h4 class='font-weight-bold text-white mb-5 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
+          <div class='font-size-12 text-muted mb-15'>
+            How would you rate this series? Saving marks it Completed with today's date.
+          </div>
+          <div class='series-stars-row d-flex align-items-center justify-content-center flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
+            {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
+              {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
+              <button
+                type='button'
+                class='series-star-btn'
+                class:star-filled={filled}
+                role='radio'
+                aria-checked={seriesRateStars === starVal}
+                aria-label={`${starVal} of 10 stars`}
+                data-dpad-entry={starVal === (seriesRateStars || 8) && SUPPORTS.isTV ? '' : undefined}
+                on:mouseenter={() => { seriesRateHover = starVal }}
+                on:mouseleave={() => { seriesRateHover = 0 }}
+                on:focus={() => { seriesRateHover = starVal }}
+                on:blur={() => { seriesRateHover = 0 }}
+                on:click={() => { seriesRateStars = starVal }}
+              >
+                <Star size='2.2rem' fill={filled ? 'currentColor' : 'none'} />
+                <span class='font-size-10'>{starVal}</span>
+              </button>
+            {/each}
+          </div>
+          <div class='font-size-14 font-weight-semi-bold text-white mb-15'>
+            {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
+          </div>
+          <div class='d-flex flex-wrap align-items-center justify-content-center mb-15 font-size-12 text-muted' style='gap: 0.75rem;'>
+            <span class='badge badge-secondary px-10 py-5'>Status: Completed</span>
+            <span class='badge badge-secondary px-10 py-5'>Completed: {seriesCompletedTodayLabel}</span>
+            {#if media.media.episodes}
+              <span class='badge badge-secondary px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
+            {/if}
+          </div>
+          <div class='d-flex align-items-center justify-content-center w-full' style='gap: 0.85rem;'>
+            <button type='button' class='btn btn-primary font-weight-bold px-20' disabled={seriesRateSaving} on:click={saveSeriesRating}>
+              {seriesRateSaving ? 'Saving...' : (seriesRateStars > 0 ? `Save ${seriesRateStars}/10 & Complete` : 'Mark Completed')}
+            </button>
+            <button type='button' class='btn btn-secondary px-15' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
+              Skip
+            </button>
           </div>
         </div>
       </div>
@@ -3016,8 +3560,13 @@
           <Lock size='2rem' strokeWidth={2.2} />
         </span>
       {/if}
+      {#if !externalPlayback && !miniplayer && drawerEpisodes.length}
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Episodes [E]' use:click={() => { if (episodeDrawerOpen) closeEpisodeDrawer(); else { quickActionsOpen = false; episodeDrawerOpen = true } }}>
+          <ListOrdered size='2.2rem' strokeWidth={2.2} />
+        </span>
+      {/if}
       {#if !externalPlayback && !miniplayer}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Quick Actions [Q]' use:click={() => { quickActionsOpen = !quickActionsOpen }}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Quick Actions [Q]' use:click={() => { if (quickActionsOpen) closeQuickActions(); else { episodeDrawerOpen = false; quickActionsOpen = true } }}>
           <SlidersVertical size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
@@ -3067,6 +3616,73 @@
                 }))
               },
               {
+                icon: Sun,
+                label: 'Picture & HDR',
+                value: hasCustomPictureEq ? 'Custom' : 'Default',
+                children: [
+                  {
+                    label: 'HDR Tone-Mapping',
+                    value: TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto',
+                    children: [
+                      { id: 'auto', label: 'Auto (mpv default)' },
+                      { id: 'bt.2446a', label: 'BT.2446a (accurate HDR)' },
+                      { id: 'spline', label: 'Spline (balanced)' },
+                      { id: 'reinhard', label: 'Reinhard (brighter)' },
+                      { id: 'clip', label: 'Clip (off)' }
+                    ].map((opt) => ({
+                      label: opt.label,
+                      value: ($settings.playerToneMapping || 'auto') === opt.id ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerToneMapping = opt.id; showGestureOsd(`Tone-Mapping: ${TONE_MAPPING_LABELS[opt.id]}`) }
+                    }))
+                  },
+                  {
+                    label: 'Brightness',
+                    value: Number($settings.playerVideoBrightness) ? `${Number($settings.playerVideoBrightness) > 0 ? '+' : ''}${Number($settings.playerVideoBrightness)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoBrightness) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoBrightness = val; showGestureOsd(`Brightness: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Contrast',
+                    value: Number($settings.playerVideoContrast) ? `${Number($settings.playerVideoContrast) > 0 ? '+' : ''}${Number($settings.playerVideoContrast)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoContrast) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoContrast = val; showGestureOsd(`Contrast: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Saturation',
+                    value: Number($settings.playerVideoSaturation) ? `${Number($settings.playerVideoSaturation) > 0 ? '+' : ''}${Number($settings.playerVideoSaturation)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoSaturation) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoSaturation = val; showGestureOsd(`Saturation: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Gamma',
+                    value: Number($settings.playerVideoGamma) ? `${Number($settings.playerVideoGamma) > 0 ? '+' : ''}${Number($settings.playerVideoGamma)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoGamma) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoGamma = val; showGestureOsd(`Gamma: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Reset Picture Settings',
+                    onSelect: () => resetVideoEq()
+                  }
+                ]
+              },
+              {
                 icon: Contrast,
                 label: 'Deband Video',
                 value: $settings.playerDeband ? 'On' : 'Off',
@@ -3092,11 +3708,22 @@
                 value: $settings.playerSmoothMotion ? 'On' : 'Off',
                 onSelect: () => { $settings.playerSmoothMotion = !$settings.playerSmoothMotion; showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`) }
               }] : []),
-              ...(current?.remoteFile && current?.remoteEpisodeId && current?.remoteStreamQuality !== 'tv-compat' ? [{
+              ...(current?.remoteFile && current?.remoteEpisodeId ? [{
                 icon: Tv,
-                label: 'Stream TV-Friendly Version',
-                close: true,
-                onSelect: () => reloadTvCompatibleStream()
+                label: 'Stream Quality',
+                value: current.remoteStreamQuality === 'tv-compat' ? 'TV-Friendly' : (current.remoteStreamQuality || 'original'),
+                children: [
+                  { id: 'original', label: 'Original (direct)' },
+                  { id: '720p', label: '720p (transcode)' },
+                  { id: '480p', label: '480p (low data)' },
+                  { id: 'tv-compat', label: 'TV-Friendly (8-bit H.264)' }
+                ].map((q) => ({
+                  label: q.label,
+                  value: (current.remoteStreamQuality || 'original') === q.id ? '✓' : undefined,
+                  valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                  close: true,
+                  onSelect: () => switchRemoteStreamQuality(q.id)
+                }))
               }] : [])
             ]
           }] : []),
@@ -3149,7 +3776,34 @@
                     onSelect: () => { audioDelay = 0 }
                   }
                 ]
-              }
+              },
+              ...(!SUPPORTS.isAndroid ? [{
+                icon: Headphones,
+                label: 'Audio Output (PC)',
+                value: activeAudioDeviceLabel.slice(0, 18),
+                children: [
+                  ...(audioDevices.length
+                    ? audioDevices.map((dev) => ({
+                        label: dev.description || dev.name,
+                        value: ($settings.playerAudioDevice || 'auto') === dev.name ? '✓' : undefined,
+                        valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                        onSelect: () => {
+                          $settings.playerAudioDevice = dev.name
+                          showGestureOsd(`Audio Output: ${dev.description || dev.name}`)
+                        }
+                      }))
+                    : [{
+                        label: 'Auto (System Default)',
+                        value: '✓',
+                        valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                        onSelect: () => { $settings.playerAudioDevice = 'auto' }
+                      }]),
+                  {
+                    label: 'Refresh Audio Devices',
+                    onSelect: () => { refreshAudioDevices(); showGestureOsd('Refreshing audio devices...') }
+                  }
+                ]
+              }] : [])
             ]
           }] : []),
           ...(!externalPlayback ? [{
@@ -3234,6 +3888,19 @@
                 label: onlineSubsLoading ? 'Searching online subs...' : 'Search Online Subtitles',
                 value: onlineSubResults.length ? `${onlineSubResults.length}` : undefined,
                 onSelect: () => runOnlineSubSearch()
+              }] : []),
+              ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
+                icon: Wand2,
+                label: subSyncBusy ? 'Auto-syncing subtitles...' : 'Auto-Sync Subtitles (PC)',
+                value: subSyncTool || undefined,
+                close: true,
+                onSelect: () => autoSyncSubtitleTiming()
+              }] : []),
+              ...(media?.media?.id && Helper.keepsList() ? [{
+                icon: Star,
+                label: 'Rate Series',
+                close: true,
+                onSelect: () => openSeriesRatingScreen(true)
               }] : []),
               ...(!externalPlayback ? [{
                 icon: ScreenShare,
@@ -3434,6 +4101,13 @@
                       onSelect: () => selectSecondarySubtitle(track.id)
                     }))
                   ]
+                }] : []),
+                ...(!SUPPORTS.isAndroid ? [{
+                  icon: Wand2,
+                  label: subSyncBusy ? 'Auto-syncing...' : 'Auto-Sync Timing (PC)',
+                  value: subSyncTool || undefined,
+                  close: true,
+                  onSelect: () => autoSyncSubtitleTiming()
                 }] : []),
                 {
                   icon: FilePlus2,
@@ -4525,5 +5199,87 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .episode-drawer-backdrop {
+    background: rgba(8, 10, 14, 0.56);
+    backdrop-filter: blur(4px);
+  }
+  .episode-drawer {
+    width: min(35rem, 90vw);
+    height: 100%;
+    background: rgba(18, 21, 28, 0.97);
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 1.4rem;
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.6);
+  }
+  .episode-row {
+    width: 100%;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.65rem;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(30, 35, 46, 0.72);
+    color: #fff;
+    cursor: pointer;
+    gap: 0.6rem;
+  }
+  .episode-row:hover, .episode-row:focus-visible {
+    background: rgba(78, 132, 235, 0.3);
+    border-color: rgba(120, 175, 255, 0.8);
+    outline: none;
+  }
+  .episode-row.ep-active {
+    background: rgba(65, 118, 220, 0.34);
+    border-color: rgba(110, 168, 255, 0.85);
+  }
+  .ep-num {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: rgba(160, 200, 255, 0.95);
+    min-width: 4.2rem;
+  }
+  .series-rate-card {
+    width: min(50rem, calc(100% - 3rem));
+    max-height: calc(100% - 3rem);
+    overflow-y: auto;
+    background: rgba(18, 21, 28, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 1.1rem;
+    padding: 1.8rem;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+  }
+  .series-rate-poster {
+    width: 9.5rem;
+    height: 13.5rem;
+    object-fit: cover;
+    border-radius: 0.65rem;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  }
+  .series-stars-row {
+    gap: 0.35rem;
+  }
+  .series-star-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    padding: 0.45rem 0.55rem;
+    border-radius: 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(32, 36, 46, 0.8);
+    color: rgba(255, 255, 255, 0.45);
+    cursor: pointer;
+    min-width: 3.6rem;
+  }
+  .series-star-btn.star-filled {
+    color: #f5b942;
+    border-color: rgba(245, 185, 66, 0.55);
+    background: rgba(245, 185, 66, 0.14);
+  }
+  .series-star-btn:hover, .series-star-btn:focus-visible {
+    color: #ffd166;
+    border-color: rgba(255, 209, 102, 0.9);
+    background: rgba(245, 185, 66, 0.24);
+    outline: none;
   }
 </style>

@@ -132,6 +132,8 @@ const androidDefaults = {
   openBatterySettings: async () => ({ ok: false }),
   openPowerSettings: async () => ({ ok: false }),
   scanQrCode: async () => ({ cancelled: true }),
+  startVoiceSearch: async () => ({ cancelled: true, query: '' }),
+  notifyNewRemoteEpisode: async () => false,
   syncTvWatchNext: async () => ({ ok: false }),
   syncTvPreviewChannel: async () => ({ ok: false })
 }
@@ -159,7 +161,9 @@ const electronDefaults = {
   clearPresence: noopVoid,
   showTextContextMenu: noopVoid,
   onSelectContextText: noopVoid,
-  getYouTube: async () => 'https://www.youtube-nocookie.com'
+  getYouTube: async () => 'https://www.youtube-nocookie.com',
+  getLoginItem: async () => ({ supported: false, openAtLogin: false, startMinimized: false }),
+  setLoginItem: async () => ({ ok: false })
 }
 const localIndexDefaults = {
   supported: false,
@@ -223,6 +227,12 @@ const mpvDefaults = {
   importShaderContent: async () => ({ ok: false, error: 'Not supported on this platform' }),
   deleteCustomShader: async () => ({ ok: false }),
   openShadersFolder: async () => false,
+  getAudioDevices: async () => [],
+  checkSubSync: async () => ({ available: false, tool: '' }),
+  syncSubtitle: async () => ({ ok: false, error: 'Auto-sync is only available on desktop PC' }),
+  listSubtitleFonts: async () => ({ ok: false, fonts: [] }),
+  importSubtitleFont: async () => ({ ok: false, error: 'Not supported on this platform' }),
+  deleteSubtitleFont: async () => ({ ok: false }),
   enterPiP: async () => ({ entered: false }),
   onEvent: () => noopVoid,
   onFrameRendered: () => noopVoid

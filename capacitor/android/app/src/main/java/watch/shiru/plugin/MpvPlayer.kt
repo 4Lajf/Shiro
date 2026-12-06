@@ -112,10 +112,13 @@ vec4 hook() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val thumbExecutor = Executors.newSingleThreadExecutor()
+    private val shaderExecutor = Executors.newSingleThreadExecutor()
 
     private var mpv: MPV? = null
     private var thumbMpv: MPV? = null
     private var thumbLoadedTarget: String = ""
+    private var thumbLoadingTarget: String = ""
+    private var thumbLoadingSinceMs: Long = 0L
 
     private var surfaceView: SurfaceView? = null
     private var miniTextureView: TextureView? = null
@@ -272,9 +275,11 @@ vec4 hook() {
         player.setOptionString("ao", "audiotrack,opensles")
         player.setOptionString("audio-channels", "auto-safe")
         player.setOptionString("volume-max", "300")
-        player.setOptionString("keep-open", "no")
+        player.setOptionString("keep-open", "yes")
         player.setOptionString("idle", "yes")
+        val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
         player.setOptionString("embeddedfonts", "yes")
+        player.setOptionString("sub-fonts-dir", fontsDir.absolutePath)
         player.setOptionString("sub-auto", "no")
         player.setOptionString("sub-ass-override", "no")
         player.setOptionString("sub-font", "Roboto")
@@ -294,6 +299,7 @@ vec4 hook() {
         player.observeProperty("time-pos", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         player.observeProperty("duration", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         player.observeProperty("pause", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        player.observeProperty("eof-reached", MPV.mpvFormat.MPV_FORMAT_FLAG)
         player.observeProperty("paused-for-cache", MPV.mpvFormat.MPV_FORMAT_FLAG)
         player.observeProperty("speed", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         player.observeProperty("track-list", MPV.mpvFormat.MPV_FORMAT_NODE)
@@ -588,6 +594,14 @@ vec4 hook() {
 
     @PluginMethod
     fun stop(call: PluginCall) {
+        try {
+            thumbExecutor.execute {
+                try { thumbMpv?.command("stop") } catch (_: Exception) {}
+                thumbLoadedTarget = ""
+                thumbLoadingTarget = ""
+                thumbLoadingSinceMs = 0L
+            }
+        } catch (_: Exception) {}
         mainHandler.post {
             cleanupTempSubs()
             mpv?.command("stop")
@@ -654,6 +668,24 @@ vec4 hook() {
                 if (name == "shiru-hwdec-mode") {
                     val mode = raw?.toString() ?: "auto"
                     player.setPropertyString("hwdec", if (mode == "software") "no" else "mediacodec-copy")
+                    call.resolve()
+                    return@post
+                }
+                if (name == "shiru-video-eq") {
+                    val eq = raw as? org.json.JSONObject
+                    if (eq != null) {
+                        if (eq.has("brightness")) player.setPropertyInt("brightness", eq.optInt("brightness", 0).coerceIn(-100, 100))
+                        if (eq.has("contrast")) player.setPropertyInt("contrast", eq.optInt("contrast", 0).coerceIn(-100, 100))
+                        if (eq.has("saturation")) player.setPropertyInt("saturation", eq.optInt("saturation", 0).coerceIn(-100, 100))
+                        if (eq.has("gamma")) player.setPropertyInt("gamma", eq.optInt("gamma", 0).coerceIn(-100, 100))
+                    }
+                    call.resolve()
+                    return@post
+                }
+                if (name == "shiru-tone-mapping") {
+                    val tm = raw?.toString() ?: "auto"
+                    val clean = if (tm in listOf("auto", "bt.2446a", "spline", "reinhard", "clip")) tm else "auto"
+                    player.setPropertyString("tone-mapping", clean)
                     call.resolve()
                     return@post
                 }
@@ -826,13 +858,36 @@ vec4 hook() {
                     }
                 }
                 if (thumbLoadedTarget != target) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val failed = thumb.getPropertyBoolean("idle-active") == true || (now - thumbLoadingSinceMs) > 15_000L
+                    if (thumbLoadingTarget != target || failed) {
+                        thumbLoadedTarget = ""
+                        thumbLoadingTarget = target
+                        thumbLoadingSinceMs = now
+                        thumb.setPropertyBoolean("pause", true)
+                        thumb.command("loadfile", target, "replace")
+                    }
+                    var loaded = false
+                    for (attempt in 0 until 20) {
+                        val dur = thumb.getPropertyDouble("duration") ?: 0.0
+                        if (dur > 0.0) {
+                            loaded = true
+                            break
+                        }
+                        Thread.sleep(50)
+                    }
+                    if (!loaded) {
+                        call.resolve(JSObject())
+                        return@execute
+                    }
                     thumbLoadedTarget = target
-                    thumb.setPropertyBoolean("pause", true)
-                    thumb.command("loadfile", target, "replace")
-                    Thread.sleep(350)
+                    thumbLoadingTarget = ""
                 }
                 thumb.command("seek", timeSec.toString(), "absolute+keyframes")
-                Thread.sleep(150)
+                for (attempt in 0 until 8) {
+                    if (thumb.getPropertyBoolean("seeking") != true) break
+                    Thread.sleep(30)
+                }
                 val tmpFile = File(context.cacheDir, "thumb-${UUID.randomUUID()}.jpg")
                 try {
                     thumb.command("screenshot-to-file", tmpFile.absolutePath, "video")
@@ -934,6 +989,9 @@ vec4 hook() {
             isPlaying = !value
             updateScreenWakeLock(isPlaying)
             if (isPlaying) mainHandler.post { requestAudioFocus() }
+        } else if (property == "eof-reached" && value) {
+            isPlaying = false
+            updateScreenWakeLock(false)
         }
         emitProperty(property, value)
     }
@@ -1174,7 +1232,7 @@ vec4 hook() {
 
     @PluginMethod
     fun listShaders(call: PluginCall) {
-        thumbExecutor.execute {
+        shaderExecutor.execute {
             call.resolve(buildShaderInventory())
         }
     }
@@ -1242,7 +1300,7 @@ vec4 hook() {
 
     @PluginMethod
     fun removeAnime4K(call: PluginCall) {
-        thumbExecutor.execute {
+        shaderExecutor.execute {
             try { shaderAnime4kDir().deleteRecursively() } catch (_: Exception) {}
             call.resolve(buildShaderInventory())
         }
@@ -1252,7 +1310,7 @@ vec4 hook() {
     fun importShaderContent(call: PluginCall) {
         val safe = sanitizeShaderName(call.getString("name", ""))
         val content = call.getString("content", "") ?: ""
-        thumbExecutor.execute {
+        shaderExecutor.execute {
             if (safe.isEmpty() || !isValidGlsl(content)) {
                 call.resolve(
                     buildShaderInventory()
@@ -1270,10 +1328,77 @@ vec4 hook() {
         }
     }
 
+    private fun subtitleFontsDir(): File = File(context.filesDir, "fonts").apply { mkdirs() }
+
+    private fun sanitizeFontName(raw: String?): String {
+        val base = File(raw ?: "").name.replace(Regex("[^\\w.\\-() ]+"), "_").trim()
+        if (base.isEmpty() || base == "." || base == "..") return ""
+        val lower = base.lowercase()
+        if (!lower.endsWith(".ttf") && !lower.endsWith(".otf") && !lower.endsWith(".ttc")) return ""
+        return base.take(120)
+    }
+
+    private fun buildFontInventory(): JSObject {
+        val arr = JSArray()
+        (subtitleFontsDir().listFiles() ?: emptyArray())
+            .filter { it.isFile && (it.name.endsWith(".ttf", true) || it.name.endsWith(".otf", true) || it.name.endsWith(".ttc", true)) }
+            .sortedBy { it.name }
+            .forEach { f ->
+                arr.put(
+                    JSObject()
+                        .put("name", f.name)
+                        .put("family", f.name.substringBeforeLast('.'))
+                        .put("size", f.length())
+                )
+            }
+        return JSObject().put("ok", true).put("fonts", arr)
+    }
+
+    @PluginMethod
+    fun listSubtitleFonts(call: PluginCall) {
+        shaderExecutor.execute {
+            call.resolve(buildFontInventory())
+        }
+    }
+
+    @PluginMethod
+    fun importSubtitleFont(call: PluginCall) {
+        val safe = sanitizeFontName(call.getString("name", ""))
+        val base64 = call.getString("base64", "") ?: ""
+        shaderExecutor.execute {
+            if (safe.isEmpty() || base64.isEmpty()) {
+                call.resolve(buildFontInventory().put("ok", false).put("error", "Select a .ttf, .otf, or .ttc font file"))
+                return@execute
+            }
+            try {
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                if (bytes.isEmpty() || bytes.size > 24 * 1024 * 1024) {
+                    call.resolve(buildFontInventory().put("ok", false).put("error", "Font file is empty or larger than 24 MB"))
+                    return@execute
+                }
+                File(subtitleFontsDir(), safe).writeBytes(bytes)
+                call.resolve(buildFontInventory().put("importedName", safe).put("family", safe.substringBeforeLast('.')))
+            } catch (e: Exception) {
+                call.resolve(buildFontInventory().put("ok", false).put("error", e.message ?: "Could not import font"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun deleteSubtitleFont(call: PluginCall) {
+        val safe = sanitizeFontName(call.getString("name", ""))
+        shaderExecutor.execute {
+            if (safe.isNotEmpty()) {
+                try { File(subtitleFontsDir(), safe).delete() } catch (_: Exception) {}
+            }
+            call.resolve(buildFontInventory())
+        }
+    }
+
     @PluginMethod
     fun deleteCustomShader(call: PluginCall) {
         val safe = sanitizeShaderName(call.getString("name", ""))
-        thumbExecutor.execute {
+        shaderExecutor.execute {
             if (safe.isNotEmpty()) {
                 try { File(shaderCustomDir(), safe).delete() } catch (_: Exception) {}
             }
@@ -1286,6 +1411,8 @@ vec4 hook() {
         abandonAudioFocus()
         updateScreenWakeLock(false)
         thumbExecutor.shutdownNow()
+        shaderExecutor.shutdownNow()
+        try { thumbExecutor.awaitTermination(1500, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
         try { thumbMpv?.close() } catch (_: Exception) {}
         thumbMpv = null
         detachActiveSurface()

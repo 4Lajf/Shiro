@@ -430,5 +430,34 @@ await engine.destroy()
   }
 }
 
+// 9. Video EQ, HDR tone-mapping, PC audio output devices, subtitle auto-sync args, and new setting defaults
+{
+  const eqEngine = new MockEngineAdapter()
+  await eqEngine.mount(null)
+  await eqEngine.setVideoEq({ brightness: 15, contrast: -10, saturation: 20, gamma: -5 })
+  assert.deepEqual(eqEngine._videoEq, { brightness: 15, contrast: -10, saturation: 20, gamma: -5 })
+  await eqEngine.setToneMapping('bt.2446a')
+  assert.equal(eqEngine._toneMapping, 'bt.2446a')
+  await eqEngine.setAudioDevice('wasapi/{test-device}')
+  assert.equal(eqEngine._audioDevice, 'wasapi/{test-device}')
+  const devs = await eqEngine.getAudioDevices()
+  assert.ok(Array.isArray(devs) && devs.some((d) => d.name === 'auto'))
+
+  const { buildSubtitleSyncArgs, detectSubtitleSyncTool } = await import('../electron/src/main/mpv/subtitleSync.js')
+  assert.deepEqual(buildSubtitleSyncArgs('alass', '/v.mkv', '/in.ass', '/out.ass'), ['/v.mkv', '/in.ass', '/out.ass'])
+  assert.deepEqual(buildSubtitleSyncArgs('ffsubsync', '/v.mkv', '/in.srt', '/out.srt'), ['/v.mkv', '-i', '/in.srt', '-o', '/out.srt'])
+  const probe = detectSubtitleSyncTool()
+  assert.equal(typeof probe.available, 'boolean')
+  assert.equal(typeof probe.tool, 'string')
+
+  const { defaults } = await import('../common/modules/util.js')
+  assert.equal(defaults.remoteNotifyNewEpisodes, false, 'PC new episode phone notifications must default OFF')
+  assert.equal(defaults.offlineMaxGb, 5)
+  assert.equal(defaults.playerAudioDevice, 'auto')
+  assert.equal(defaults.playerToneMapping, 'auto')
+  assert.equal(defaults.playerVideoBrightness, 0)
+  assert.equal(defaults.androidSubtitleFont, '')
+}
+
 console.log('mpv-engine-selftest: ok')
 process.exit(0)

@@ -15,6 +15,7 @@
   import { page } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { ANDROID } from '@/modules/bridge.js'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import Helper from '@/modules/providers/helper.js'
@@ -202,6 +203,23 @@
     }
   }
 
+  let voiceSearching = false
+  async function handleVoiceSearch () {
+    if (voiceSearching || search.disableSearch) return
+    voiceSearching = true
+    try {
+      const res = await ANDROID.startVoiceSearch('Search anime by voice')
+      if (res?.ok && res?.query) {
+        search.search = res.query
+        form?.dispatchEvent(new Event('input', { bubbles: true }))
+      } else if (res?.unavailable) {
+        toast.info('Voice search unavailable', { description: 'Install Google Speech Services on this device to use voice search.' })
+      }
+    } finally {
+      voiceSearching = false
+    }
+  }
+
   function changeCardMode(type) {
     $settings.cards = type
     form.dispatchEvent(new Event('input', { bubbles: true }))
@@ -255,6 +273,20 @@
           data-option='search'
           disabled={search.disableSearch}
           placeholder='Search anime…'/>
+        {#if SUPPORTS.isAndroid && !search.disableSearch}
+          <div class='input-group-append'>
+            <button
+              type='button'
+              class='btn btn-square bg-dark-light border-0 d-flex align-items-center justify-content-center'
+              title='Voice search'
+              aria-label='Voice search'
+              disabled={voiceSearching}
+              on:click={handleVoiceSearch}
+            >
+              <Mic size='1.8rem' class={voiceSearching ? 'text-primary' : ''} />
+            </button>
+          </div>
+        {/if}
       </div>
     </div>
     <div class='col-lg col-sm-4 col-6 p-10 z-4 d-flex {advancedSearch} flex-column justify-content-end'>

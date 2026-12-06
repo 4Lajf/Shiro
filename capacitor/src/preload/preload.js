@@ -1,6 +1,7 @@
 import { App as Capacitor } from '@capacitor/app'
 import { Toast } from '@capacitor/toast'
 import { Browser } from '@capacitor/browser'
+import { LocalNotifications } from '@capacitor/local-notifications'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
@@ -308,6 +309,27 @@ window.android = {
   openBatterySettings: () => RemoteDiscovery.openBatterySettings(),
   openPowerSettings: () => RemoteDiscovery.openPowerSettings(),
   scanQrCode: () => QrScanner.scan(),
+  startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscovery.startVoiceSearch(prompt),
+  notifyNewRemoteEpisode: async ({ title = 'New episode ready on PC', body = '' } = {}) => {
+    try {
+      const perm = await LocalNotifications.checkPermissions()
+      if (perm?.display !== 'granted') {
+        const req = await LocalNotifications.requestPermissions()
+        if (req?.display !== 'granted') return false
+      }
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: Math.floor(Date.now() % 2147480000),
+          title: String(title).slice(0, 100),
+          body: String(body).slice(0, 220),
+          smallIcon: 'ic_filled'
+        }]
+      })
+      return true
+    } catch {
+      return false
+    }
+  },
   syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs),
   syncTvPreviewChannel: (programs = [], channelTitle = 'Shiru: Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
 }

@@ -77,7 +77,7 @@ function safeExt (name) {
 async function loadCapacitorFs () {
   try {
     const mod = await import('@capacitor/filesystem')
-    return { Filesystem: mod.Filesystem, Directory: mod.Directory }
+    return { Filesystem: mod.Filesystem, Directory: mod.Directory, Encoding: mod.Encoding }
   } catch {
     return null
   }
@@ -114,7 +114,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const streamUrl = buildRemoteStreamUrl(cfg.url, id, cfg.token)
   if (!streamUrl) return { ok: false, error: 'Invalid stream URL' }
 
-  const { Filesystem, Directory } = fsApi
+  const { Filesystem, Directory, Encoding } = fsApi
   const relVideoPath = `${OFFLINE_DIR}/${id}${safeExt(remoteEp.name)}`
   const controller = new AbortController()
   activeAborts.set(id, controller)
@@ -197,7 +197,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
         if (!subRes.ok) continue
         const subText = await subRes.text()
         const relSubPath = `${OFFLINE_DIR}/${id}.sub${sub.index}.${sub.ext || 'ass'}`
-        await Filesystem.writeFile({ path: relSubPath, directory: Directory.Data, data: subText })
+        await Filesystem.writeFile({ path: relSubPath, directory: Directory.Data, data: subText, encoding: Encoding.UTF8 })
         const subUriRes = await Filesystem.getUri({ path: relSubPath, directory: Directory.Data })
         const subPath = (subUriRes?.uri || '').replace(/^file:\/\//, '')
         savedSubs.push({ name: sub.name, relPath: relSubPath, path: decodeURIComponent(subPath) })
@@ -219,6 +219,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     const next = readStoredMap()
     next[id] = record
     persistMap(next)
+    await enforceOfflineStorageCap(id)
     toast.success('Saved for offline viewing', { description: record.name })
     return { ok: true, record }
   } catch (err) {
@@ -241,6 +242,55 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
 export function cancelOfflineDownload (episodeId) {
   const ctrl = activeAborts.get(String(episodeId || ''))
   if (ctrl) ctrl.abort()
+}
+
+export function cancelAllOfflineDownloads () {
+  for (const ctrl of activeAborts.values()) {
+    try { ctrl.abort() } catch {}
+  }
+  activeAborts.clear()
+}
+
+export function getOfflineCacheUsage () {
+  const map = readStoredMap()
+  const list = Object.values(map)
+  const usedBytes = list.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
+  const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
+  return { count: list.length, usedBytes, capBytes: maxGb * 1024 * 1024 * 1024, maxGb }
+}
+
+/**
+ * Enforce the phone offline storage cap (`settings.offlineMaxGb`) by pruning the oldest saved
+ * episodes (never deleting `protectId`) until total size fits under the cap.
+ * @param {string} [protectId]
+ */
+export async function enforceOfflineStorageCap (protectId = '') {
+  if (!isOfflineCacheSupported()) return 0
+  const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
+  const capBytes = maxGb * 1024 * 1024 * 1024
+  const list = Object.values(readStoredMap()).sort((a, b) => (Number(a?.savedAt) || 0) - (Number(b?.savedAt) || 0))
+  let total = list.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
+  let removed = 0
+  for (const rec of list) {
+    if (total <= capBytes) break
+    if (!rec?.id || rec.id === protectId) continue
+    const ok = await removeOfflineEpisode(rec.id)
+    if (ok) {
+      total -= Number(rec.size) || 0
+      removed++
+    }
+  }
+  return removed
+}
+
+export async function clearAllOfflineEpisodes () {
+  cancelAllOfflineDownloads()
+  const ids = Object.keys(readStoredMap())
+  let removed = 0
+  for (const id of ids) {
+    if (await removeOfflineEpisode(id)) removed++
+  }
+  return removed
 }
 
 export async function removeOfflineEpisode (episodeId) {

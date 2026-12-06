@@ -148,8 +148,36 @@ export default class App {
     // The window shows only the app's own page: no new windows, and a link never takes this window (which holds the app's controls)
     // to another page. A web link opens in the system browser instead (windowGuard.js; security audit 2026-11-11).
     guardAppWindow(this.mainWindow.webContents, openOutside)
-    if (development) this.mainWindow.once('ready-to-show', () => this.showAndFocus(true))
-    else ipcMain.on('common:windowReady', () => this.showAndFocus(true)) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
+    const startMinimized = process.argv.includes('--minimized')
+    if (development) this.mainWindow.once('ready-to-show', () => { if (!startMinimized) this.showAndFocus(true) })
+    else ipcMain.on('common:windowReady', () => { if (!startMinimized) this.showAndFocus(true) }) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
+    ipcMain.handle('electron:getLoginItem', () => {
+      try {
+        const s = app.getLoginItemSettings({ args: ['--minimized'] })
+        const args = Array.isArray(s.launchItems) ? s.launchItems.flatMap((i) => i.args || []) : []
+        return {
+          supported: process.platform === 'win32' || process.platform === 'darwin',
+          openAtLogin: Boolean(s.openAtLogin),
+          startMinimized: Boolean(s.openAsHidden || args.includes('--minimized'))
+        }
+      } catch {
+        return { supported: false, openAtLogin: false, startMinimized: false }
+      }
+    })
+    ipcMain.handle('electron:setLoginItem', (_event, opts = {}) => {
+      try {
+        const openAtLogin = Boolean(opts?.openAtLogin)
+        const minimized = Boolean(opts?.startMinimized)
+        app.setLoginItemSettings({
+          openAtLogin,
+          openAsHidden: openAtLogin && minimized,
+          args: openAtLogin && minimized ? ['--minimized'] : []
+        })
+        return { ok: true, openAtLogin, startMinimized: openAtLogin && minimized }
+      } catch (err) {
+        return { ok: false, error: String(err?.message || err) }
+      }
+    })
     ipcMain.on('electron:openTorrentDevTools', () => this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:openDevTools', ({ sender }) => sender.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:showTextContextMenu', ({ sender }, { editable, textField, hasSelection, canUndo, canRedo }) => {
@@ -265,27 +293,34 @@ export default class App {
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
     ipcMain.on('common:notify', async (e, opts) => {
-      opts = ownLinks.mark(opts) // its own download buttons become one-time passes (common/modules/ownLinks.js)
-      opts.icon = opts.icon ? ((await this.getImage(opts.id, opts.icon)) || this.icon) : this.icon
-      let notification
-      if (process.platform === 'win32') {
-        opts.heroImg &&= await this.getImage(opts.id, opts.heroImg, true)
-        opts.inlineImg &&= await this.getImage(opts.id, opts.inlineImg)
-        notification = new Notification({ toastXml: toXmlString(opts) })
-      } else {
-        const simpleOpts = { title: opts.title, body: opts.message, icon: opts.icon }
-        if (process.platform === 'darwin' && opts.button && opts.button.length) simpleOpts.actions = opts.button.map(button => ({ type: 'button', text: button.text }))
-        notification = new Notification(simpleOpts)
-        notification.on('click', () => {
-          if (opts.activation?.launch) openNotificationLink(opts.activation.launch) // a web address or the app's own link, nothing else
-        })
-        if (process.platform === 'darwin') {
-          notification.on('action', (event, index) => {
-            if (opts.button && opts.button[index]) openNotificationLink(opts.button[index].activation)
-          })
+      try {
+        opts = ownLinks.mark(opts) // its own download buttons become one-time passes (common/modules/ownLinks.js)
+        const safeGetImage = async (id, url, wideScreen = false) => {
+          try { return await this.getImage(id, url, wideScreen) } catch { return null }
         }
+        opts.icon = opts.icon ? ((await safeGetImage(opts.id, opts.icon)) || this.icon) : this.icon
+        let notification
+        if (process.platform === 'win32') {
+          if (opts.heroImg) opts.heroImg = await safeGetImage(opts.id, opts.heroImg, true)
+          if (opts.inlineImg) opts.inlineImg = await safeGetImage(opts.id, opts.inlineImg)
+          notification = new Notification({ toastXml: toXmlString(opts) })
+        } else {
+          const simpleOpts = { title: opts.title, body: opts.message, icon: opts.icon }
+          if (process.platform === 'darwin' && opts.button && opts.button.length) simpleOpts.actions = opts.button.map(button => ({ type: 'button', text: button.text }))
+          notification = new Notification(simpleOpts)
+          notification.on('click', () => {
+            if (opts.activation?.launch) openNotificationLink(opts.activation.launch) // a web address or the app's own link, nothing else
+          })
+          if (process.platform === 'darwin') {
+            notification.on('action', (event, index) => {
+              if (opts.button && opts.button[index]) openNotificationLink(opts.button[index].activation)
+            })
+          }
+        }
+        notification.show()
+      } catch (err) {
+        log.warn('[notify] failed to show notification:', err?.message || err)
       }
-      notification.show()
     })
 
     if (process.platform === 'win32') {
@@ -497,14 +532,48 @@ export default class App {
     })
 
     let authWindow
+    let authRejectPrev = null
+    let authResolveCurrent = null
     ipcMain.handle('common:linkAccount', (event, url) => {
+      let parsedUrl
+      try {
+        parsedUrl = new URL(String(url || ''))
+      } catch {
+        return Promise.reject(new Error('common:failedAccount'))
+      }
+      const allowedHosts = new Set(['anilist.co', 'www.anilist.co', 'myanimelist.net', 'www.myanimelist.net'])
+      if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
+        return Promise.reject(new Error('common:failedAccount'))
+      }
       return new Promise((resolve, reject) => {
-        if (authWindow && !authWindow.isDestroyed()) {
-          authWindow.loadURL(url).catch(reject)
-          authWindow.once('close', () => reject(new Error('common:failedAccount')))
-          return
+        if (authRejectPrev) {
+          try { authRejectPrev(new Error('common:failedAccount')) } catch {}
+          authRejectPrev = null
+          authResolveCurrent = null
         }
         let settled = false
+        const settleResolve = (val) => {
+          if (settled) return
+          settled = true
+          authRejectPrev = null
+          authResolveCurrent = null
+          resolve(val)
+        }
+        const settleReject = (err) => {
+          if (settled) return
+          settled = true
+          authRejectPrev = null
+          authResolveCurrent = null
+          reject(err)
+        }
+        authRejectPrev = settleReject
+        authResolveCurrent = settleResolve
+
+        if (authWindow && !authWindow.isDestroyed()) {
+          authWindow.loadURL(parsedUrl.toString()).catch(settleReject)
+          authWindow.focus()
+          return
+        }
         const partitionName = 'common:linkAccount'
         authWindow = new BrowserWindow({
           width: 480,
@@ -522,8 +591,8 @@ export default class App {
           autoHideMenuBar: true
         })
         authWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-        authWindow.webContents.on('did-finish-load', () => authWindow.show())
-        authWindow.webContents.on('did-start-loading', () => authWindow.webContents.insertCSS
+        authWindow.webContents.on('did-finish-load', () => authWindow?.show())
+        authWindow.webContents.on('did-start-loading', () => authWindow?.webContents?.insertCSS
           (`
             ::-webkit-scrollbar {
               width: 6px;
@@ -539,20 +608,19 @@ export default class App {
             }
           `))
         authWindow.on('close', () => {
-          if (settled) return
           session.fromPartition(partitionName).clearStorageData()
-          reject(new Error('common:failedAccount'))
+          if (authRejectPrev) authRejectPrev(new Error('common:failedAccount'))
         })
-        authWindow.webContents.on('will-redirect', (event, url) => {
-          if (url.startsWith('shiru:')) {
-            settled = true
-            event.preventDefault()
+        authWindow.webContents.on('will-redirect', (ev, redirectUrl) => {
+          if (/^shiru:\/\/(alauth|malauth)\//i.test(String(redirectUrl || ''))) {
+            ev.preventDefault()
+            const done = authResolveCurrent
             authWindow.destroy()
             session.fromPartition(partitionName).clearStorageData()
-            resolve(url)
+            if (done) done(redirectUrl)
           }
         })
-        authWindow.loadURL(url).catch(reject)
+        authWindow.loadURL(parsedUrl.toString()).catch(settleReject)
       })
     })
 
@@ -727,12 +795,12 @@ export default class App {
   async getImage(id, url, wideScreen) {
     const cacheKey = `${id}_${url}_${wideScreen}`
     if (this.imageCache.has(cacheKey)) return this.imageCache.get(cacheKey)
-    const res = await fetch(url)
+    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) })
+    if (!res.ok) return null
     const arrayBuffer = await res.arrayBuffer()
     const imagePath = join(this.imageDir, notificationImageName(id, url)) // a name the app makes, nothing of the address (notificationImage.js)
     const image = await Jimp.read(Buffer.from(arrayBuffer))
     const { width, height } = image.bitmap
-    this.imageCache.set(cacheKey, imagePath)
     if (wideScreen) {
       let adjWidth, adjHeight
       if (width / height > (16 / 9)) {
@@ -747,6 +815,7 @@ export default class App {
       const squareRatio = Math.min(width, height)
       await image.crop((width - squareRatio) / 2, (height - squareRatio) / 2, squareRatio, squareRatio).resize(128, 128, Jimp.RESIZE_BEZIER).writeAsync(imagePath)
     }
+    this.imageCache.set(cacheKey, imagePath)
     const timeout = setTimeout(() => {
       this.timeouts.delete(timeout)
       fs.unlink(imagePath, (error) => {

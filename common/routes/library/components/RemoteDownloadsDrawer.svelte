@@ -1,6 +1,7 @@
 <script>
-  import { ChevronUp, ChevronDown, RefreshCw, Play, Server, Download, Trash2, Check, HardDriveDownload } from 'lucide-svelte'
+  import { ChevronUp, ChevronDown, RefreshCw, Play, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
+  import { settings } from '@/modules/settings.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import {
@@ -18,13 +19,22 @@
     offlineEpisodes,
     offlineDownloads,
     saveRemoteEpisodeOffline,
-    removeOfflineEpisode
+    removeOfflineEpisode,
+    cancelOfflineDownload,
+    cancelAllOfflineDownloads,
+    clearAllOfflineEpisodes
   } from '@/modules/remoteServer/offlineCache.js'
 
   let expanded = false
   let refreshing = false
 
   $: activeList = $remoteActiveDownloads || []
+  $: offlineQueueList = Object.values($offlineDownloads || {})
+  $: offlineSavedList = Object.values($offlineEpisodes || {})
+  $: offlineUsedBytes = offlineSavedList.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
+  $: offlineCapGb = Math.max(1, Math.min(100, Number($settings?.offlineMaxGb) || 5))
+  $: offlineCapBytes = offlineCapGb * 1024 * 1024 * 1024
+  $: offlineUsedPct = Math.min(100, Math.round((offlineUsedBytes / Math.max(1, offlineCapBytes)) * 100))
   $: savedList = [...($remoteLibraryEpisodes || [])]
     .sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0))
     .slice(0, 24)
@@ -117,6 +127,45 @@
 
     {#if expanded}
       <div class='remote-panel'>
+        {#if canCacheOffline && (offlineQueueList.length > 0 || offlineSavedList.length > 0)}
+          <div class='remote-group'>
+            <div class='remote-group-head justify-content-between'>
+              <div class='d-flex align-items-center' style='gap: 0.45rem;'>
+                <HardDriveDownload size='1.4rem' />
+                <span>Phone offline cache: {fastPrettyBytes(offlineUsedBytes)} / {offlineCapGb} GB ({offlineSavedList.length} ep{offlineSavedList.length === 1 ? '' : 's'})</span>
+              </div>
+              <div class='d-flex align-items-center' style='gap: 0.4rem;'>
+                {#if offlineQueueList.length > 1}
+                  <button type='button' class='btn btn-sm btn-secondary py-2 px-8' on:click={cancelAllOfflineDownloads}>Cancel all</button>
+                {/if}
+                {#if offlineSavedList.length > 0}
+                  <button type='button' class='btn btn-sm btn-danger py-2 px-8' on:click={async () => {
+                    const ok = await askConfirm({ title: 'Clear offline cache?', body: `Delete all ${offlineSavedList.length} offline episodes from this phone?`, confirmLabel: 'Clear', cancelLabel: 'Cancel' })
+                    if (ok) await clearAllOfflineEpisodes()
+                  }}>Clear</button>
+                {/if}
+              </div>
+            </div>
+            <div class='remote-progress-track mb-5'>
+              <div class='remote-progress-fill' style='width: {offlineUsedPct}%'></div>
+            </div>
+            {#each offlineQueueList as q (q.id)}
+              {@const pct = Math.min(100, Math.max(0, Math.round((Number(q.progress) || 0) * 100)))}
+              <div class='remote-row'>
+                <div class='remote-row-info mw-0 flex-1'>
+                  <div class='remote-row-name text-truncate'>Saving: {q.name}</div>
+                  <div class='remote-progress-track'>
+                    <div class='remote-progress-fill' style='width: {pct}%'></div>
+                  </div>
+                </div>
+                <span class='remote-row-meta flex-shrink-0'>{pct}%</span>
+                <button type='button' class='remote-action-btn remote-action-danger' title='Cancel transfer' aria-label='Cancel transfer' on:click={() => cancelOfflineDownload(q.id)}>
+                  <X size='1.4rem' />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
         {#if activeList.length}
           <div class='remote-group'>
             <div class='remote-group-head'>

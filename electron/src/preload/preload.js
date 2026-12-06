@@ -296,6 +296,7 @@ contextBridge.exposeInMainWorld('common', {
     return ipcRenderer.invoke('common:openDroppedVideo', filePath)
   },
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
+  pickExtensionFolder: (title) => ipcRenderer.invoke('common:pickExtensionFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
   // The Library's folders are watched by the main process; the page is told when a video appears or goes there.
   watchLibraryFolders: (roots) => ipcRenderer.invoke('common:watchLibraryFolders', roots),
@@ -401,7 +402,9 @@ contextBridge.exposeInMainWorld('electron', {
   clearPresence: () => ipcRenderer.send('electron:clearPresence'),
   showTextContextMenu: (options) => ipcRenderer.send('electron:showTextContextMenu', options),
   onSelectContextText: (callback) => ipcRenderer.on('electron:onSelectContextText', callback),
-  getYouTube: () => ipcRenderer.invoke('electron:getYouTube')
+  getYouTube: () => ipcRenderer.invoke('electron:getYouTube'),
+  getLoginItem: () => ipcRenderer.invoke('electron:getLoginItem'),
+  setLoginItem: (opts) => ipcRenderer.invoke('electron:setLoginItem', opts)
 })
 
 contextBridge.exposeInMainWorld('seasonal', {
@@ -597,6 +600,9 @@ contextBridge.exposeInMainWorld('mpv', {
   importShaders: () => ipcRenderer.invoke('mpv:importShaders'),
   deleteCustomShader: (name) => ipcRenderer.invoke('mpv:deleteCustomShader', name),
   openShadersFolder: () => ipcRenderer.invoke('mpv:openShadersFolder'),
+  getAudioDevices: () => ipcRenderer.invoke('mpv:getAudioDevices'),
+  checkSubSync: () => ipcRenderer.invoke('mpv:checkSubSync'),
+  syncSubtitle: (opts) => ipcRenderer.invoke('mpv:syncSubtitle', opts),
   onEvent: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on('mpv:event', handler)

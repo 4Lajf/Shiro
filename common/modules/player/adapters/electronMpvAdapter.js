@@ -152,12 +152,13 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
         break
       }
       case 'end-file': {
-        if (ev.reason === 'eof') {
+        if (ev.reason === 'eof' && !this._ended) {
+          const wasPaused = this._paused
           this._ended = true
           this._paused = true
           if (this._duration > 0) this._setTimeBase(this._duration)
           this._emit('timeupdate', { currentTime: this.currentTime })
-          this._emit('pause')
+          if (!wasPaused) this._emit('pause')
           this._emit('ended')
         } else if (ev.reason === 'error') {
           const msg = String(ev.error || 'Playback failed')
@@ -191,6 +192,18 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
             this._emit(value ? 'pause' : 'play')
             if (!value && !this._buffering) this._emit('playing')
           }
+        } else if (name === 'eof-reached' && typeof value === 'boolean') {
+          if (value && !this._ended) {
+            const wasPaused = this._paused
+            this._ended = true
+            this._paused = true
+            if (this._duration > 0) this._setTimeBase(this._duration)
+            this._emit('timeupdate', { currentTime: this.currentTime })
+            if (!wasPaused) this._emit('pause')
+            this._emit('ended')
+          } else if (!value && this._ended) {
+            this._ended = false
+          }
         } else if (name === 'paused-for-cache' && typeof value === 'boolean') {
           if (this._buffering !== value) {
             this._setTimeBase(this.currentTime)
@@ -212,8 +225,10 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
           const w = Number(value.dw || value.w) || 0
           const h = Number(value.dh || value.h) || 0
           if (w > 0 && h > 0) {
+            const changed = this._videoWidth !== w || this._videoHeight !== h
             this._videoWidth = w
             this._videoHeight = h
+            if (changed) this._emit('videoresize', { videoWidth: w, videoHeight: h })
           }
         }
         break
@@ -275,7 +290,7 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     const target = Math.max(0, Number(seconds) || 0)
     const clamped = this._duration > 0 ? Math.min(this._duration, target) : target
     this.#seeking = true
-    this._ended = false
+    if (!(this._duration > 0) || clamped < this._duration - 0.25) this._ended = false
     this._setTimeBase(clamped)
     const flags = mode === 'keyframes' ? 'absolute+keyframes' : 'absolute+exact'
     await MPV.command('seek', String(clamped), flags)
@@ -440,6 +455,27 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     await MPV.setProperty('shiru-smooth-motion', !!enabled)
   }
 
+  async setVideoEq (eq = {}) {
+    await MPV.setProperty('shiru-video-eq', eq)
+  }
+
+  async setToneMapping (mode = 'auto') {
+    const clean = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip'].includes(mode) ? mode : 'auto'
+    this._toneMapping = clean
+    await MPV.setProperty('shiru-tone-mapping', clean)
+  }
+
+  async setAudioDevice (device = 'auto') {
+    const clean = String(device || 'auto').trim() || 'auto'
+    this._audioDevice = clean
+    await MPV.setProperty('shiru-audio-device', clean)
+  }
+
+  async getAudioDevices () {
+    const list = await MPV.getAudioDevices().catch(() => [])
+    return Array.isArray(list) ? list : []
+  }
+
   async frameStep (dir = 1) {
     await MPV.command(dir < 0 ? 'frame-back-step' : 'frame-step')
   }
@@ -521,13 +557,14 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     }
   }
 
-  async getThumbnail (source, timeSec, width = 200) {
+  async getThumbnail (source, timeSec, width = 200, priority = 'hover') {
     if (!source) return null
     const res = await MPV.getThumbnail({
       url: source.url || '',
       localPath: source.localPath || '',
       timeSec: Math.max(0, Number(timeSec) || 0),
-      width: Math.max(64, Math.min(480, Math.round(Number(width) || 200)))
+      width: Math.max(64, Math.min(480, Math.round(Number(width) || 200))),
+      priority: priority === 'background' ? 'background' : 'hover'
     })
     if (res?.bytes) return new Uint8Array(res.bytes)
     return null

@@ -279,6 +279,25 @@ export class MockEngineAdapter extends BasePlayerEngine {
     this._smoothMotion = !!enabled
   }
 
+  async setVideoEq (eq = {}) {
+    this._videoEq = { ...(this._videoEq || {}), ...eq }
+  }
+
+  async setToneMapping (mode = 'auto') {
+    this._toneMapping = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip'].includes(mode) ? mode : 'auto'
+  }
+
+  async setAudioDevice (device = 'auto') {
+    this._audioDevice = String(device || 'auto')
+  }
+
+  async getAudioDevices () {
+    return [
+      { name: 'auto', description: 'System default' },
+      { name: 'wasapi/headphones', description: 'Headphones' }
+    ]
+  }
+
   async setVideoAspect (aspect = 'auto') {
     const mapped = aspect === 'fit' ? 'auto' : aspect
     this._videoAspect = ['auto', '16:9', '4:3', 'fill'].includes(mapped) ? mapped : 'auto'

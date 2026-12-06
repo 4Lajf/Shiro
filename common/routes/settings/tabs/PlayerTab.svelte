@@ -94,6 +94,88 @@
     { value: 'software', label: 'Software (fix green frames / artifacts)' }
   ]
 
+  const TONE_MAPPING_OPTIONS = [
+    { value: 'auto', label: 'Auto (mpv default)' },
+    { value: 'bt.2446a', label: 'BT.2446a (accurate HDR to SDR)' },
+    { value: 'spline', label: 'Spline (balanced highlights)' },
+    { value: 'reinhard', label: 'Reinhard (brighter midtones)' },
+    { value: 'clip', label: 'Clip (no tone mapping)' }
+  ]
+
+  let androidFonts = []
+  let androidFontBusy = false
+  let androidFontInput = null
+
+  $: androidFontOptions = [
+    { value: '', label: 'Default (Embedded MKV + System)' },
+    ...androidFonts.map((f) => ({ value: f.family, label: `${f.family} (${f.name})` }))
+  ]
+
+  async function refreshAndroidFonts () {
+    if (!SUPPORTS.isAndroid) return
+    try {
+      const res = await MPV.listSubtitleFonts()
+      if (res?.ok && Array.isArray(res.fonts)) {
+        androidFonts = res.fonts
+      }
+    } catch {}
+  }
+
+  function readFileAsBase64 (file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const str = typeof reader.result === 'string' ? reader.result : ''
+        const idx = str.indexOf(',')
+        resolve(idx >= 0 ? str.slice(idx + 1) : str)
+      }
+      reader.onerror = () => reject(reader.error || new Error('Could not read file'))
+      reader.readAsDataURL(file)
+    })
+  }
+
+  async function handleAndroidFontFiles (event) {
+    const files = Array.from(event?.currentTarget?.files || [])
+    if (!files.length) return
+    androidFontBusy = true
+    const imported = []
+    const rejected = []
+    try {
+      for (const file of files) {
+        const base64 = await readFileAsBase64(file)
+        const res = await MPV.importSubtitleFont({ name: file.name, base64 })
+        if (res?.ok && res?.importedName) {
+          imported.push(res.family || res.importedName)
+          if (Array.isArray(res.fonts)) androidFonts = res.fonts
+        } else {
+          rejected.push(`${file.name}: ${res?.error || 'Could not import font'}`)
+        }
+      }
+      await refreshAndroidFonts()
+      if (imported.length) {
+        if (!settings.androidSubtitleFont) settings.androidSubtitleFont = imported[0]
+        toast.success(`Imported ${imported.length} subtitle font${imported.length === 1 ? '' : 's'}`, {
+          description: 'Available for plain subtitles alongside embedded MKV fonts.',
+          duration: 5_000
+        })
+      }
+      if (rejected.length) {
+        toast.warning('Some font files were skipped', { description: rejected.join(' · '), duration: 7_000 })
+      }
+    } finally {
+      androidFontBusy = false
+      if (event?.currentTarget) event.currentTarget.value = ''
+    }
+  }
+
+  async function deleteAndroidFontFile (font) {
+    if (!font?.name) return
+    const res = await MPV.deleteSubtitleFont(font.name)
+    if (Array.isArray(res?.fonts)) androidFonts = res.fonts
+    else await refreshAndroidFonts()
+    if (settings.androidSubtitleFont === font.family) settings.androidSubtitleFont = ''
+  }
+
   let shaderInventory = {
     supported: false,
     anime4kInstalled: false,
@@ -118,6 +200,8 @@
   $: activeCustomList = Array.isArray(settings.playerCustomShaders) ? settings.playerCustomShaders : []
   $: previewSubFontSize = `${Math.max(11, Math.min(26, Math.round(15 * (Number(settings.subtitleScale) || 1))))}px`
   $: previewSubBg = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, Number(settings.subtitleBgOpacity) || 0))})`
+  $: previewSubPos = Math.max(0, Math.min(100, Math.round(Number(settings.subtitlePos ?? 100))))
+  $: previewSubBottomPct = Math.max(4, Math.min(82, (100 - previewSubPos) * 0.78 + 6))
 
   async function refreshShaderInventory () {
     try {
@@ -318,9 +402,13 @@
         })
       for (const font of grouped[family]) rules.push(`@font-face { font-family: 'lfa-${font.fullName}'; src: local('${font.fullName}'); }`)
     }
-    const style = document.createElement('style')
+    let style = document.getElementById('shiru-local-fonts-all')
+    if (!style) {
+      style = document.createElement('style')
+      style.id = 'shiru-local-fonts-all'
+      document.head.appendChild(style)
+    }
     style.textContent = rules.join('\n')
-    document.head.appendChild(style)
     fontFamilies.set(grouped)
   }
   async function changeFont(event) {
@@ -363,11 +451,16 @@
 
   onMount(() => {
     refreshShaderInventory()
+    refreshAndroidFonts()
     if (!settings.missingFont || !supportsLocalFonts) removeFont()
     else if (settings.font?.name) {
-      const style = document.createElement('style')
+      let style = document.getElementById('shiru-local-fonts-selected')
+      if (!style) {
+        style = document.createElement('style')
+        style.id = 'shiru-local-fonts-selected'
+        document.head.appendChild(style)
+      }
       style.textContent = `@font-face { font-family: 'lfa-${settings.font.name}'; src: local('${settings.font.name}'); }`
-      document.head.appendChild(style)
     }
   })
 </script>
@@ -424,6 +517,45 @@
     </div>
   </SettingCard>
 {/if}
+{#if SUPPORTS.isAndroid}
+  <SettingCard title='Subtitle fonts (Android)' description='Fonts embedded inside MKV files are loaded automatically by libmpv. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
+    <div class='d-flex flex-column gap-10 mw-full w-400'>
+      <div class='font-size-12 text-muted'>
+        MKV embedded fonts: <strong class='text-success'>Automatic</strong> (preserved even during server transcoding)
+      </div>
+      {#if !SUPPORTS.isTV}
+        <div class='d-flex flex-wrap align-items-center gap-10'>
+          <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
+          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
+            <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
+          </button>
+        </div>
+      {/if}
+      {#if androidFonts.length}
+        <SelectMenu
+          variant='control'
+          class='bg-dark mw-full w-full'
+          label='Fallback subtitle font'
+          options={androidFontOptions}
+          bind:value={settings.androidSubtitleFont}
+        />
+        <div class='d-flex flex-column gap-5'>
+          {#each androidFonts as f (f.name)}
+            <div class='d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light border border-secondary'>
+              <div class='mw-0 text-truncate font-size-12'>
+                <span class='font-weight-semi-bold'>{f.family}</span>
+                <span class='text-muted ml-5'>({f.name})</span>
+              </div>
+              <button type='button' class='btn btn-square btn-sm btn-danger flex-shrink-0' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
+                <Trash2 size='1.3rem' />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+{/if}
 <SettingCard title='Fast subtitle rendering' description='Skip subtitle blur to reduce lag. Edges look sharper.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-sub-blur' bind:checked={settings.disableSubtitleBlur} />
@@ -457,12 +589,30 @@
     bind:value={settings.subtitleAssOverride}
   />
 </SettingCard>
-<SettingCard title='Subtitle preview' description='Live preview of how subtitles look with your current size, box, and styling settings.'>
+<SettingCard title='Subtitle vertical position' description='Move subtitles up or down on screen (100% is default bottom, lower values lift subtitles higher).'>
+  <div class='d-flex align-items-center gap-10 mw-full w-300'>
+    <input
+      type='range'
+      min='0'
+      max='100'
+      step='1'
+      aria-label='Subtitle vertical position'
+      class='flex-grow-1'
+      value={previewSubPos}
+      on:input={(e) => { settings.subtitlePos = Number(e.currentTarget.value) }}
+    />
+    <span class='font-size-12 text-nowrap' style='min-width: 3.8rem; text-align: right'>{previewSubPos}%</span>
+    {#if previewSubPos !== 100}
+      <button type='button' class='btn btn-sm btn-secondary' on:click={() => { settings.subtitlePos = 100 }}>Reset</button>
+    {/if}
+  </div>
+</SettingCard>
+<SettingCard title='Subtitle preview' description='Live preview of how subtitles look with your current size, position, box, and styling settings.'>
   <div class='sub-preview-frame'>
     <div
       class='sub-preview-text'
       class:sub-preview-plain={settings.subtitleAssOverride === 'force'}
-      style='font-size: {previewSubFontSize}; background: {previewSubBg};'
+      style='font-size: {previewSubFontSize}; background: {previewSubBg}; bottom: {previewSubBottomPct}%;'
     >
       "We will meet again at the end of the journey."
     </div>
@@ -510,6 +660,15 @@
     label='Hardware decoding'
     options={HWDEC_OPTIONS}
     bind:value={settings.playerHwdecMode}
+  />
+</SettingCard>
+<SettingCard title='HDR tone-mapping' description='Controls how HDR anime is mapped onto SDR monitors and TVs (also switchable live in the player Picture & HDR menu).'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='HDR tone-mapping'
+    options={TONE_MAPPING_OPTIONS}
+    bind:value={settings.playerToneMapping}
   />
 </SettingCard>
 {#if !SUPPORTS.isAndroid}
@@ -751,6 +910,7 @@
     min-width: 0;
   }
   .sub-preview-frame {
+    position: relative;
     width: min(36rem, 100%);
     aspect-ratio: 16 / 9;
     border-radius: 0.6rem;
@@ -764,6 +924,12 @@
     box-shadow: inset 0 -24px 36px rgba(0, 0, 0, 0.35);
   }
   .sub-preview-text {
+    position: absolute;
+    left: 1rem;
+    right: 1rem;
+    margin: 0 auto;
+    width: fit-content;
+    max-width: calc(100% - 2rem);
     color: #fff;
     font-weight: 700;
     text-align: center;
@@ -771,6 +937,7 @@
     padding: 0.25rem 0.65rem;
     border-radius: 0.35rem;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+    transition: bottom 120ms ease;
   }
   .sub-preview-text.sub-preview-plain {
     font-family: system-ui, -apple-system, sans-serif;

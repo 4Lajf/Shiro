@@ -16,6 +16,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
 import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
+import { localList } from '@/modules/localList/index.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection } from './offlineCache.js'
 import {
   normalizeServerUrl,
@@ -129,12 +130,50 @@ let sseBackoffMs = 1500
 const castListeners = new Set()
 
 const SYNCED_SETTING_KEYS = [
-  'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+  'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
   'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
   'playerChapterSkip', 'showTrackPrefs',
-  'trustedGroups', 'titleLanguage', 'theme'
+  'titleLang', 'presetTheme'
 ]
+const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+let applyingRemoteProfile = false
+
+export function isApplyingRemoteProfile () {
+  return applyingRemoteProfile
+}
+
+export function syncedSettingsFingerprint (s = settings.value) {
+  const src = s || {}
+  const picked = {}
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (src[key] !== undefined) picked[key] = src[key]
+  }
+  return JSON.stringify(picked)
+}
+
+function mergeShowTrackPrefs (localMap, remoteMap) {
+  const base = (localMap && typeof localMap === 'object' && !Array.isArray(localMap)) ? { ...localMap } : {}
+  if (!remoteMap || typeof remoteMap !== 'object' || Array.isArray(remoteMap)) {
+    return { merged: base, changed: false }
+  }
+  let changed = false
+  for (const [id, rv] of Object.entries(remoteMap)) {
+    if (!rv || typeof rv !== 'object') continue
+    const lv = base[id]
+    const rAt = Number(rv.updatedAt) || 0
+    const lAt = Number(lv?.updatedAt) || 0
+    if (!lv || rAt > lAt) {
+      base[id] = {
+        audio: typeof rv.audio === 'string' ? rv.audio : undefined,
+        sub: typeof rv.sub === 'string' ? rv.sub : undefined,
+        updatedAt: rAt
+      }
+      changed = true
+    }
+  }
+  return { merged: base, changed }
+}
 
 function getClientDeviceIdentity () {
   let id = ''
@@ -165,11 +204,20 @@ export function buildLocalSyncedProfile () {
   for (const key of SYNCED_SETTING_KEYS) {
     if (s[key] !== undefined) picked[key] = s[key]
   }
-  const localList = cache.getEntry(caches.GENERAL, 'localList') || null
+  let localListSnap = null
+  try {
+    const snap = localList.snapshot()
+    const hasEntries = snap?.entries && Object.keys(snap.entries).length > 0
+    const hasDeletes = snap?.deleted && Object.keys(snap.deleted).length > 0
+    const hasCleared = Number(snap?.clearedAt) > 0
+    if (hasEntries || hasDeletes || hasCleared) {
+      localListSnap = snap
+    }
+  } catch {}
   return {
     updatedAt: Date.now(),
     settings: picked,
-    localList
+    localList: localListSnap
   }
 }
 
@@ -181,17 +229,47 @@ export function applyRemoteSyncedProfile (profile) {
   if (remoteUpdatedAt <= 0 || remoteUpdatedAt <= lastApplied) return false
   const nextSettings = { ...(settings.value || {}) }
   let changed = false
+  let themeChanged = false
   if (profile.settings && typeof profile.settings === 'object') {
     for (const key of SYNCED_SETTING_KEYS) {
-      if (profile.settings[key] !== undefined && JSON.stringify(nextSettings[key]) !== JSON.stringify(profile.settings[key])) {
-        nextSettings[key] = profile.settings[key]
+      const incoming = profile.settings[key]
+      if (incoming === undefined) continue
+      if (key === 'presetTheme') {
+        if (typeof incoming !== 'string' || !VALID_SYNCED_THEMES.has(incoming)) continue
+        if (nextSettings[key] !== incoming) {
+          nextSettings[key] = incoming
+          changed = true
+          themeChanged = true
+        }
+        continue
+      }
+      if (key === 'showTrackPrefs') {
+        const res = mergeShowTrackPrefs(nextSettings[key], incoming)
+        if (res.changed) {
+          nextSettings[key] = res.merged
+          changed = true
+        }
+        continue
+      }
+      if (JSON.stringify(nextSettings[key]) !== JSON.stringify(incoming)) {
+        nextSettings[key] = incoming
         changed = true
       }
     }
   }
-  if (changed) settings.value = nextSettings
-  if (profile.localList && typeof profile.localList === 'object') {
-    try { cache.setEntry(caches.GENERAL, 'localList', profile.localList) } catch {}
+  applyingRemoteProfile = true
+  try {
+    if (changed) settings.value = nextSettings
+    if (themeChanged) {
+      import('@/modules/themes.js').then(({ setStyle }) => setStyle()).catch(() => {})
+    }
+    if (profile.localList && typeof profile.localList === 'object') {
+      try {
+        if (localList.merge(profile.localList)) changed = true
+      } catch {}
+    }
+  } finally {
+    applyingRemoteProfile = false
   }
   try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', remoteUpdatedAt) } catch {}
   return changed
@@ -206,6 +284,13 @@ export async function syncRemoteProfile ({ push = false } = {}) {
   if (!remoteServerConfigured(cfg)) return { ok: false }
   try {
     if (push) {
+      // Pull and merge server state first so a fresh or stale device never overwrites newer entries/deletes.
+      try {
+        const current = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
+        if (current?.data?.profile?.updatedAt) {
+          applyRemoteSyncedProfile(current.data.profile)
+        }
+      } catch {}
       const profile = buildLocalSyncedProfile()
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', {
         method: 'POST',
@@ -213,8 +298,12 @@ export async function syncRemoteProfile ({ push = false } = {}) {
         body: { profile },
         timeoutMs: 7_000
       })
+      if (data?.applied === false) {
+        if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile)
+        return { ok: false, applied: false, error: 'Server has a newer profile', profile: data?.profile }
+      }
       try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', profile.updatedAt) } catch {}
-      return { ok: true, applied: !!data?.applied, profile: data?.profile }
+      return { ok: true, applied: true, profile: data?.profile }
     }
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
     if (data?.profile?.updatedAt) {
@@ -858,15 +947,19 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken) {
   remoteServerState.update((s) => ({ ...s, status: 'checking', error: '' }))
   try {
     const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
-    // Opportunistically refresh MAC & Tailscale fallback URL from /info without blocking failure.
-    let discoveredMac = cfg.mac
+    // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
+    let discoveredMac = normalizeMacAddress(data?.mac) || cfg.mac
     let discoveredFallback = cfg.fallbackUrl
-    try {
-      const info = await fetchJson(`${usedBase}/remote/v1/info`, { timeoutMs: 3_000 })
-      if (info?.mac) discoveredMac = normalizeMacAddress(info.mac) || discoveredMac
-      const ts = normalizeServerUrl(info?.tailscaleUrl)
-      if (ts && ts !== base && !discoveredFallback) discoveredFallback = ts
-    } catch {}
+    const statusTs = normalizeServerUrl(data?.tailscaleUrl)
+    if (statusTs && statusTs !== base && !discoveredFallback) discoveredFallback = statusTs
+    if (!discoveredMac || !discoveredFallback) {
+      try {
+        const info = await fetchJson(`${usedBase}/remote/v1/info`, { timeoutMs: 3_000 })
+        if (!discoveredMac && info?.mac) discoveredMac = normalizeMacAddress(info.mac) || discoveredMac
+        const ts = normalizeServerUrl(info?.tailscaleUrl)
+        if (ts && ts !== base && !discoveredFallback) discoveredFallback = ts
+      } catch {}
+    }
     const serverName = String(data?.serverName || cfg.serverName || '')
     const serverKind = String(data?.serverKind || cfg.serverKind || '')
     remoteServerState.set({
@@ -898,9 +991,38 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken) {
  * Refresh the list of episodes saved on the remote server (`GET /remote/v1/library`).
  * @param {{ quiet?: boolean }} [opts]
  */
+let knownRemoteEpisodeIds = null
+
+function notifyNewlyArrivedEpisodes (episodes, serverLabel) {
+  if (!Array.isArray(episodes)) return
+  if (knownRemoteEpisodeIds === null) {
+    knownRemoteEpisodeIds = new Set(episodes.map((e) => e.id).filter(Boolean))
+    return
+  }
+  const newlyAdded = episodes.filter((e) => e?.id && !knownRemoteEpisodeIds.has(e.id))
+  for (const e of episodes) {
+    if (e?.id) knownRemoteEpisodeIds.add(e.id)
+  }
+  if (!newlyAdded.length || !settings.value?.remoteNotifyNewEpisodes) return
+  const first = newlyAdded[0]
+  const epLabel = first.episode != null ? `Episode ${first.episode}` : (first.name || 'New episode')
+  const title = newlyAdded.length === 1
+    ? `Ready on ${serverLabel}: ${epLabel}`
+    : `${newlyAdded.length} new episodes ready on ${serverLabel}`
+  const body = newlyAdded.length === 1
+    ? (first.name || 'Tap to stream or save offline.')
+    : `${first.name || epLabel} and ${newlyAdded.length - 1} more ready to stream.`
+  if (SUPPORTS.isAndroid && typeof ANDROID.notifyNewRemoteEpisode === 'function') {
+    ANDROID.notifyNewRemoteEpisode({ title, body }).catch(() => {})
+  } else {
+    toast.info(title, { description: body })
+  }
+}
+
 export async function refreshRemoteLibrary ({ quiet = true } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) {
+    knownRemoteEpisodeIds = null
     remoteLibraryEpisodes.set([])
     remoteActiveDownloads.set([])
     return { ok: false, reason: 'unconfigured' }
@@ -913,6 +1035,7 @@ export async function refreshRemoteLibrary ({ quiet = true } = {}) {
       const activeDownloads = Array.isArray(data?.activeDownloads) ? data.activeDownloads : []
       remoteLibraryEpisodes.set(episodes)
       remoteActiveDownloads.set(activeDownloads)
+      notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value))
       remoteServerState.update((s) => ({
         ...s,
         status: 'connected',
@@ -1056,6 +1179,7 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     remoteEpisodeId: remoteEp.id,
     remoteStreamQuality: streamQuality,
     ...(streamQuality === 'original' && resumeAt > 0 ? { startTime: resumeAt } : {}),
+    ...(streamQuality !== 'original' && resumeAt > 0 ? { transcodeStartSec: resumeAt } : {}),
     remoteSubtitles,
     ...(media
       ? {
@@ -1169,6 +1293,31 @@ export function initRemoteServerClient () {
 
   remoteServerConfig.subscribe(syncTimer)
   onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
+
+  let lastClientProfileFp = syncedSettingsFingerprint(settings.value)
+  let clientProfilePushTimer = null
+  const scheduleClientProfilePush = () => {
+    const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+    if (!remoteServerConfigured(cfg) || cfg.syncProfile === false) return
+    if (clientProfilePushTimer) clearTimeout(clientProfilePushTimer)
+    clientProfilePushTimer = setTimeout(() => {
+      clientProfilePushTimer = null
+      const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+      if (!remoteServerConfigured(latestCfg) || latestCfg.syncProfile === false) return
+      syncRemoteProfile({ push: true }).catch(() => {})
+    }, 1500)
+    clientProfilePushTimer.unref?.()
+  }
+  settings.subscribe((val) => {
+    const fp = syncedSettingsFingerprint(val)
+    if (fp === lastClientProfileFp) return
+    lastClientProfileFp = fp
+    if (applyingRemoteProfile) return
+    scheduleClientProfilePush()
+  })
+  localList.onChange?.(({ source }) => {
+    if (source === 'local') scheduleClientProfilePush()
+  })
 
   // Replay offline watch progress whenever network returns.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

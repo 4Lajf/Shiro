@@ -900,7 +900,22 @@
     </div>
   </SettingCard>
 
+  <SettingCard title='Notify when new episodes finish on PC' description='Shows a notification on this device when your PC finishes downloading a new episode (off by default).'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='remote-notify-new' bind:checked={settings.remoteNotifyNewEpisodes} />
+      <label for='remote-notify-new'>{settings.remoteNotifyNewEpisodes ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+    <SettingCard title='Phone offline storage cap' description='Maximum space Shiru can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
+      <div class='input-group w-140 mw-full'>
+        <ClampedNumber bind:bindTo={settings.offlineMaxGb} min={1} max={100} class='form-control text-right bg-dark' />
+        <div class='input-group-append'>
+          <span class='input-group-text bg-dark'>GB</span>
+        </div>
+      </div>
+    </SettingCard>
     <SettingCard title='Smart download next episodes on Wi-Fi' description='Automatically caches the next unwatched episodes from your PC/server while on home Wi-Fi for offline commutes.'>
       <div class='d-flex flex-wrap align-items-center gap-10'>
         <div class='custom-switch fit-content'>

@@ -63,7 +63,8 @@ export const RemoteDiscovery = {
   },
   openTailscaleSetup: () => RemoteDiscoveryPlugin.openTailscaleSetup().catch(() => ({ ok: false })),
   openBatterySettings: () => RemoteDiscoveryPlugin.openBatterySettings().catch(() => ({ ok: false })),
-  openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false }))
+  openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),
+  startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' }))
 }
 
 const QrScannerPlugin = registerPlugin('QrScanner')
@@ -130,6 +131,9 @@ export const MpvPlayer = {
   removeAnime4K: () => MpvPlayerPlugin.removeAnime4K(),
   importShaderContent: (opts) => MpvPlayerPlugin.importShaderContent(opts),
   deleteCustomShader: (name) => MpvPlayerPlugin.deleteCustomShader({ name }),
+  listSubtitleFonts: () => MpvPlayerPlugin.listSubtitleFonts().catch(() => ({ ok: false, fonts: [] })),
+  importSubtitleFont: (opts) => MpvPlayerPlugin.importSubtitleFont(opts),
+  deleteSubtitleFont: (name) => MpvPlayerPlugin.deleteSubtitleFont({ name }),
   enterPiP: (opts = {}) => MpvPlayerPlugin.enterPiP(opts),
   onEvent: (callback) => {
     let removed = false

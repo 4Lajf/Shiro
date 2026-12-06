@@ -14,6 +14,21 @@ const MODULE_DIR = typeof __dirname !== 'undefined'
 
 const SUB_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-subs')
 const SHOT_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-shots')
+const SUB_FILE_EXT = new Set(['.ass', '.ssa', '.srt', '.vtt', '.sub', '.sup', '.idx'])
+const ALLOWED_COMMANDS = new Set(['seek', 'sub-add', 'frame-step', 'frame-back-step'])
+const ALLOWED_PROPERTIES = new Set([
+  'pause', 'speed', 'volume', 'mute', 'aid', 'vid', 'sid',
+  'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos',
+  'sub-delay', 'audio-delay', 'sub-font', 'sub-font-provider',
+  'sub-ass-style-overrides', 'sub-scale', 'sub-pos', 'sub-back-color',
+  'sub-ass-override', 'video-aspect-override', 'panscan',
+  'ab-loop-a', 'ab-loop-b', 'deband'
+])
+const ALLOWED_GET_PROPERTIES = new Set([
+  ...ALLOWED_PROPERTIES,
+  'track-list', 'chapter-list', 'duration', 'time-pos', 'eof-reached',
+  'video-params', 'demuxer-cache-duration', 'estimated-vf-fps', 'container-fps'
+])
 
 function platformLibName (platform = process.platform) {
   if (platform === 'win32') return 'libmpv-2.dll'
@@ -123,13 +138,17 @@ export class ElectronMpvController {
     this.#initInfo = res
     if (!res?.ok) {
       this.#log?.error?.('[mpv] initialize failed:', res?.error || res)
+      try { this.#player?.destroy?.() } catch {}
+      this.#player = null
       return res || { ok: false, error: 'libmpv initialization failed' }
     }
 
     this.#initialized = true
+    try { this.#player.property('keep-open', 'yes') } catch {}
     this.#player.observeProperty('time-pos', 'double')
     this.#player.observeProperty('duration', 'double')
     this.#player.observeProperty('pause', 'flag')
+    this.#player.observeProperty('eof-reached', 'flag')
     this.#player.observeProperty('paused-for-cache', 'flag')
     this.#player.observeProperty('speed', 'double')
     this.#player.observeProperty('track-list', 'node')
@@ -317,7 +336,37 @@ export class ElectronMpvController {
 
   command (...args) {
     if (!this.#player || !this.#initialized || !args.length) return -1
-    return this.#player.command(...args.map((a) => String(a)))
+    const strArgs = args.map((a) => String(a))
+    const cmd = strArgs[0]
+    if (!ALLOWED_COMMANDS.has(cmd)) return -1
+    if (cmd === 'sub-add') {
+      const target = String(strArgs[1] || '').trim()
+      if (!target) return -1
+      if (!/^https?:\/\//i.test(target)) {
+        let realTarget
+        try {
+          realTarget = fs.realpathSync(path.resolve(target))
+        } catch {
+          return -1
+        }
+        if (!SUB_FILE_EXT.has(path.extname(realTarget).toLowerCase())) return -1
+        const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+        const normReal = norm(realTarget)
+        const allowedRoots = [SUB_TMP_DIR, ...libraryFs.getRegisteredRoots()]
+        const inAllowed = allowedRoots.some((root) => {
+          const candidates = [root]
+          try { candidates.push(fs.realpathSync(root)) } catch {}
+          return candidates.some((cand) => {
+            const r = norm(cand)
+            const prefix = r.endsWith(path.sep) ? r : r + path.sep
+            return normReal.startsWith(prefix)
+          })
+        })
+        if (!inAllowed) return -1
+        strArgs[1] = realTarget
+      }
+    }
+    return this.#player.command(...strArgs)
   }
 
   setProperty (name, value) {
@@ -354,7 +403,39 @@ export class ElectronMpvController {
       }
       return 0
     }
-    return this.#player.property(String(name), value)
+    if (name === 'shiru-video-eq') {
+      const eq = value && typeof value === 'object' ? value : {}
+      const clampEq = (v) => Math.max(-100, Math.min(100, Math.round(Number(v) || 0)))
+      if (eq.brightness !== undefined) this.#player.property('brightness', clampEq(eq.brightness))
+      if (eq.contrast !== undefined) this.#player.property('contrast', clampEq(eq.contrast))
+      if (eq.saturation !== undefined) this.#player.property('saturation', clampEq(eq.saturation))
+      if (eq.gamma !== undefined) this.#player.property('gamma', clampEq(eq.gamma))
+      return 0
+    }
+    if (name === 'shiru-tone-mapping') {
+      const mode = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip'].includes(String(value)) ? String(value) : 'auto'
+      return this.#player.property('tone-mapping', mode)
+    }
+    if (name === 'shiru-audio-device') {
+      const dev = String(value || 'auto').trim() || 'auto'
+      return this.#player.property('audio-device', dev)
+    }
+    const propName = String(name)
+    if (!ALLOWED_PROPERTIES.has(propName)) return -1
+    return this.#player.property(propName, value)
+  }
+
+  getAudioDevices () {
+    if (!this.#player || !this.#initialized) return []
+    try {
+      const raw = this.#player.getRawProperty('audio-device-list', 'node')
+      if (!Array.isArray(raw)) return []
+      return raw
+        .filter((d) => d && typeof d.name === 'string')
+        .map((d) => ({ name: d.name, description: String(d.description || d.name) }))
+    } catch {
+      return []
+    }
   }
 
   #applyAudioFilters ({ mode = 'off', dialogueBoost = false } = {}) {
@@ -396,7 +477,9 @@ export class ElectronMpvController {
 
   getProperty (name, format = 'node') {
     if (!this.#player || !this.#initialized || !name) return null
-    return this.#player.getRawProperty(String(name), format)
+    const propName = String(name)
+    if (!ALLOWED_GET_PROPERTIES.has(propName)) return null
+    return this.#player.getRawProperty(propName, format)
   }
 
   async addSubtitleContent ({ content = '', name = 'Subtitle.ass', select = true } = {}) {

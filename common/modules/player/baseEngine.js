@@ -158,6 +158,10 @@ export class BasePlayerEngine extends EventTarget {
   async setVideoAspect (_aspect) {}
   async setHwdecMode (_mode) {}
   async setSmoothMotion (_enabled) {}
+  async setVideoEq (_eq) {}
+  async setToneMapping (_mode) {}
+  async setAudioDevice (_dev) {}
+  async getAudioDevices () { return [] }
   async setScreenBrightness (_level) {}
   async frameStep (_dir = 1) {}
   async setAbLoop (_action) {}

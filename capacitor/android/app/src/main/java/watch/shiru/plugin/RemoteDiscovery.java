@@ -1,5 +1,6 @@
 package watch.shiru.plugin;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -7,18 +8,23 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+
+import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -36,8 +42,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Native Android/Android TV UDP LAN discovery, Wake-on-LAN sender, and opt-in Tailscale WoL HTTP relay.
@@ -47,8 +57,15 @@ public class RemoteDiscovery extends Plugin {
 
   private static final int DISCOVERY_PORT = 41235;
   private static final int DEFAULT_WOL_RELAY_PORT = 8790;
+  private static final int MAX_HEADER_LINE_BYTES = 4096;
+  private static final int MAX_HEADER_COUNT = 64;
+  private static final long MAX_REQUEST_MS = 5000L;
   private static final byte[] DISCOVERY_PAYLOAD = "SHIRU-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
+  private final ExecutorService relayPool = new ThreadPoolExecutor(
+      2, 4, 30L, TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(8)
+  );
   private volatile ServerSocket relayServerSocket = null;
   private volatile Thread relayThread = null;
   private volatile int relayPort = DEFAULT_WOL_RELAY_PORT;
@@ -235,6 +252,9 @@ public class RemoteDiscovery extends Plugin {
     try {
       byte[] body = json.getBytes(StandardCharsets.UTF_8);
       String headers = "HTTP/1.1 " + code + " " + statusText + "\r\n"
+          + "Access-Control-Allow-Origin: *\r\n"
+          + "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
+          + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
           + "Content-Type: application/json\r\n"
           + "Content-Length: " + body.length + "\r\n"
           + "Connection: close\r\n\r\n";
@@ -244,12 +264,45 @@ public class RemoteDiscovery extends Plugin {
     } catch (Exception ignored) {}
   }
 
+  private void writeCorsPreflight(OutputStream out) {
+    try {
+      String headers = "HTTP/1.1 204 No Content\r\n"
+          + "Access-Control-Allow-Origin: *\r\n"
+          + "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
+          + "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+          + "Access-Control-Allow-Private-Network: true\r\n"
+          + "Content-Length: 0\r\n"
+          + "Connection: close\r\n\r\n";
+      out.write(headers.getBytes(StandardCharsets.UTF_8));
+      out.flush();
+    } catch (Exception ignored) {}
+  }
+
+  private String readBoundedLine(InputStream in, long deadlineMs) throws Exception {
+    ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+    int b;
+    while (true) {
+      if (System.currentTimeMillis() > deadlineMs) throw new SocketTimeoutException("Request deadline exceeded");
+      b = in.read();
+      if (b == -1) {
+        return buf.size() == 0 ? null : buf.toString(StandardCharsets.UTF_8.name());
+      }
+      if (b == '\n') break;
+      if (b != '\r') {
+        if (buf.size() >= MAX_HEADER_LINE_BYTES) throw new IllegalArgumentException("Header line too long");
+        buf.write(b);
+      }
+    }
+    return buf.toString(StandardCharsets.UTF_8.name());
+  }
+
   private void handleRelayClient(Socket client) {
     try (Socket s = client) {
-      s.setSoTimeout(3000);
-      BufferedReader reader = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+      long deadlineMs = System.currentTimeMillis() + MAX_REQUEST_MS;
+      s.setSoTimeout(2500);
+      BufferedInputStream in = new BufferedInputStream(s.getInputStream(), 2048);
       OutputStream out = s.getOutputStream();
-      String reqLine = reader.readLine();
+      String reqLine = readBoundedLine(in, deadlineMs);
       if (reqLine == null || reqLine.isEmpty()) return;
       String[] parts = reqLine.split(" ");
       String method = parts.length > 0 ? parts[0] : "";
@@ -257,8 +310,13 @@ public class RemoteDiscovery extends Plugin {
 
       String authHeader = "";
       int contentLength = 0;
+      int headerCount = 0;
       String line;
-      while ((line = reader.readLine()) != null && !line.isEmpty()) {
+      while ((line = readBoundedLine(in, deadlineMs)) != null && !line.isEmpty()) {
+        if (++headerCount > MAX_HEADER_COUNT) {
+          writeHttpJson(out, 431, "Request Header Fields Too Large", "{\"ok\":false,\"error\":\"Too many headers\"}");
+          return;
+        }
         int colon = line.indexOf(':');
         if (colon > 0) {
           String key = line.substring(0, colon).trim().toLowerCase();
@@ -268,6 +326,11 @@ public class RemoteDiscovery extends Plugin {
             try { contentLength = Math.max(0, Math.min(8192, Integer.parseInt(val))); } catch (Exception ignored) {}
           }
         }
+      }
+
+      if ("OPTIONS".equalsIgnoreCase(method)) {
+        writeCorsPreflight(out);
+        return;
       }
 
       String suppliedToken = authHeader.toLowerCase().startsWith("bearer ")
@@ -286,14 +349,15 @@ public class RemoteDiscovery extends Plugin {
 
       String body = "";
       if (contentLength > 0) {
-        char[] buf = new char[contentLength];
+        byte[] buf = new byte[contentLength];
         int read = 0;
         while (read < contentLength) {
-          int n = reader.read(buf, read, contentLength - read);
+          if (System.currentTimeMillis() > deadlineMs) throw new SocketTimeoutException("Body read deadline exceeded");
+          int n = in.read(buf, read, contentLength - read);
           if (n <= 0) break;
           read += n;
         }
-        body = new String(buf, 0, read);
+        body = new String(buf, 0, read, StandardCharsets.UTF_8);
       }
 
       String reqMac = "";
@@ -357,7 +421,11 @@ public class RemoteDiscovery extends Plugin {
           while (!ss.isClosed()) {
             try {
               Socket client = ss.accept();
-              new Thread(() -> handleRelayClient(client), "ShiruWolRelayClient").start();
+              try {
+                relayPool.execute(() -> handleRelayClient(client));
+              } catch (RejectedExecutionException rejected) {
+                try { client.close(); } catch (Exception ignoredClose) {}
+              }
             } catch (Exception ignored) {
               if (ss.isClosed()) break;
             }
@@ -490,9 +558,37 @@ public class RemoteDiscovery extends Plugin {
     }
   }
 
+  @PluginMethod
+  public void startVoiceSearch(PluginCall call) {
+    try {
+      Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+      intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+      intent.putExtra(RecognizerIntent.EXTRA_PROMPT, call.getString("prompt", "Search anime by voice"));
+      startActivityForResult(call, intent, "handleVoiceSearchResult");
+    } catch (Exception e) {
+      call.resolve(new JSObject()
+          .put("ok", false)
+          .put("unavailable", true)
+          .put("error", "Voice search is not available on this device."));
+    }
+  }
+
+  @ActivityCallback
+  private void handleVoiceSearchResult(PluginCall call, ActivityResult result) {
+    if (call == null) return;
+    if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+      call.resolve(new JSObject().put("ok", false).put("cancelled", true).put("query", ""));
+      return;
+    }
+    java.util.ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+    String query = (matches != null && !matches.isEmpty() && matches.get(0) != null) ? matches.get(0).trim() : "";
+    call.resolve(new JSObject().put("ok", !query.isEmpty()).put("cancelled", query.isEmpty()).put("query", query));
+  }
+
   @Override
   protected void handleOnDestroy() {
     stopRelayInternal();
+    relayPool.shutdownNow();
     executor.shutdownNow();
     super.handleOnDestroy();
   }
