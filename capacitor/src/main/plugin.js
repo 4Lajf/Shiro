@@ -25,6 +25,13 @@ export const RemoteDiscovery = {
     } catch {
       return []
     }
+  },
+  wakeOnLan: async (mac) => {
+    try {
+      return await RemoteDiscoveryPlugin.wakeOnLan({ mac })
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
   }
 }
 

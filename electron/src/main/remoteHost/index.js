@@ -6,6 +6,7 @@ import { app, ipcMain } from 'electron'
 import log from 'electron-log'
 import { createRemoteHostServer, generateRemoteToken } from './server.js'
 import { probeLanDiscovery } from './discovery.js'
+import { checkWolReadiness, autoConfigureWol, sendWakeOnLanPacket } from './wol.js'
 import { sanitizePort, sanitizeExposeMode } from '../localIndex/network.js'
 import { executeStorageCleanup } from '../storageCleanup.js'
 import * as libraryFs from '../libraryFs.js'
@@ -262,6 +263,21 @@ export function attachRemoteHost (appCtx) {
   ipcMain.handle('remoteHost:discoverLan', async (event) => {
     if (!fromApp(event)) return []
     return probeLanDiscovery({ timeoutMs: 1400 })
+  })
+
+  ipcMain.handle('remoteHost:getWolStatus', async (event) => {
+    if (!fromApp(event)) return { ok: false }
+    return checkWolReadiness()
+  })
+
+  ipcMain.handle('remoteHost:autoConfigureWol', async (event) => {
+    if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
+    return autoConfigureWol()
+  })
+
+  ipcMain.handle('remoteHost:sendWol', async (event, mac) => {
+    if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
+    return sendWakeOnLanPacket(mac)
   })
 
   ipcMain.handle('remoteHost:runStorageCleanup', async (event, opts = {}) => {

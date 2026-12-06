@@ -21,6 +21,7 @@ import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
 import { createLanDiscoveryResponder } from './discovery.js'
+import { detectLanMacAddress } from './wol.js'
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
@@ -331,7 +332,8 @@ export function createRemoteHostServer (opts = {}) {
         serverKind: 'shiru-pc',
         port: st.port,
         url: st.lanUrl || st.tailscaleUrl || st.localUrl,
-        tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null
+        tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
+        mac: st.mac || null
       }
     },
     log
@@ -494,6 +496,7 @@ export function createRemoteHostServer (opts = {}) {
       tailscaleAttached,
       lanIp: net.lanIp,
       lanUrl: urls.lanUrl,
+      mac: detectLanMacAddress().mac || null,
       pairing: getActivePairingCode(),
       episodesCount: episodesById.size,
       activeDownloadsCount: activeDownloads.length,
@@ -660,11 +663,15 @@ export function createRemoteHostServer (opts = {}) {
 
       // 1. Unauthenticated discovery / info
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'info') {
+        const st = getStatus()
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
+          lanUrl: st.lanUrl || null,
+          tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
+          mac: st.mac || null,
           capabilities: {
             download: typeof opts.onDownloadRequest === 'function',
             stream: true,
@@ -673,6 +680,7 @@ export function createRemoteHostServer (opts = {}) {
             events: true,
             profile: true,
             cast: true,
+            wol: Boolean(st.mac),
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           }
         })
@@ -699,12 +707,16 @@ export function createRemoteHostServer (opts = {}) {
         activePairing = null
         pairFailures.delete(clientKey)
         emitStatus()
+        const st = getStatus()
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
-          token
+          token,
+          lanUrl: st.lanUrl || null,
+          tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
+          mac: st.mac || null
         })
       }
 

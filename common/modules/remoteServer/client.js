@@ -19,6 +19,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache } from './offlineCache.js'
 import {
   normalizeServerUrl,
+  normalizeMacAddress,
   normalizeRemoteServerConfig,
   remoteServerConfigured,
   remoteServerDisplayLabel,
@@ -61,6 +62,56 @@ export const remoteEpisodesByMedia = derived(remoteLibraryEpisodes, ($eps) => in
 export const remoteConnectedDevices = writable([])
 /** Whether the live SSE push channel is connected. */
 export const remoteEventsConnected = writable(false)
+/** Active reachable base URL (automatically fails over between Primary LAN URL and Backup/Tailscale URL). */
+export const remoteServerActiveUrl = writable({ url: '', usingFallback: false })
+
+let stickyBaseUrl = ''
+
+export function getCandidateUrls (cfg) {
+  const list = []
+  if (stickyBaseUrl && (stickyBaseUrl === cfg.url || (cfg.fallbackUrl && stickyBaseUrl === cfg.fallbackUrl))) {
+    list.push(stickyBaseUrl)
+  }
+  if (cfg.url && !list.includes(cfg.url)) list.push(cfg.url)
+  if (cfg.fallbackUrl && !list.includes(cfg.fallbackUrl)) list.push(cfg.fallbackUrl)
+  return list
+}
+
+export function getActiveBaseUrl (cfg) {
+  return getCandidateUrls(cfg)[0] || cfg.url || ''
+}
+
+function markActiveBaseUrl (cfg, usedUrl) {
+  if (!usedUrl) return
+  stickyBaseUrl = usedUrl
+  remoteServerActiveUrl.set({
+    url: usedUrl,
+    usingFallback: Boolean(cfg.fallbackUrl && usedUrl === cfg.fallbackUrl && cfg.url && usedUrl !== cfg.url)
+  })
+}
+
+async function fetchRemoteJson (cfg, apiPath, opts = {}) {
+  const candidates = getCandidateUrls(cfg)
+  if (!candidates.length) throw new Error('No remote server URL configured')
+  let lastErr = null
+  for (let i = 0; i < candidates.length; i++) {
+    const base = candidates[i]
+    // Use a shorter timeout on the first candidate when a backup URL exists so failover feels instant.
+    const timeoutMs = (i === 0 && candidates.length > 1)
+      ? Math.min(Number(opts.timeoutMs) || 7_000, 3_500)
+      : (opts.timeoutMs || 10_000)
+    try {
+      const data = await fetchJson(`${base}${apiPath}`, { ...opts, timeoutMs })
+      markActiveBaseUrl(cfg, base)
+      return { data, base }
+    } catch (err) {
+      lastErr = err
+      // HTTP auth/application errors mean the host answered — do not hide them by retrying another URL.
+      if (err?.status && err.status >= 400 && err.status < 500) throw err
+    }
+  }
+  throw lastErr || new Error('Could not reach remote server')
+}
 
 let pollTimer = null
 let initialized = false
@@ -153,7 +204,7 @@ export async function syncRemoteProfile ({ push = false } = {}) {
   try {
     if (push) {
       const profile = buildLocalSyncedProfile()
-      const data = await fetchJson(`${cfg.url}/remote/v1/profile`, {
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', {
         method: 'POST',
         token: cfg.token,
         body: { profile },
@@ -162,7 +213,7 @@ export async function syncRemoteProfile ({ push = false } = {}) {
       try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', profile.updatedAt) } catch {}
       return { ok: true, applied: !!data?.applied, profile: data?.profile }
     }
-    const data = await fetchJson(`${cfg.url}/remote/v1/profile`, { token: cfg.token, timeoutMs: 7_000 })
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
     if (data?.profile?.updatedAt) {
       applyRemoteSyncedProfile(data.profile)
     }
@@ -181,7 +232,7 @@ export async function deleteRemoteEpisode (episodeId) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !episodeId) return { ok: false, error: 'Not connected' }
   try {
-    await fetchJson(`${cfg.url}/remote/v1/library/${encodeURIComponent(episodeId)}`, {
+    await fetchRemoteJson(cfg, `/remote/v1/library/${encodeURIComponent(episodeId)}`, {
       method: 'DELETE',
       token: cfg.token,
       timeoutMs: 10_000
@@ -200,7 +251,7 @@ export async function refreshRemoteDevices () {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (remoteServerConfigured(cfg)) {
     try {
-      const data = await fetchJson(`${cfg.url}/remote/v1/devices`, { token: cfg.token, timeoutMs: 6_000 })
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/devices', { token: cfg.token, timeoutMs: 6_000 })
       const list = Array.isArray(data?.devices) ? data.devices : []
       remoteConnectedDevices.set(list)
       return list
@@ -223,12 +274,13 @@ export async function sendCastCommand ({ command, payload = {}, targetDeviceId =
   }
   if (remoteServerConfigured(cfg)) {
     try {
-      return await fetchJson(`${cfg.url}/remote/v1/cast`, {
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/cast', {
         method: 'POST',
         token: cfg.token,
         body,
         timeoutMs: 6_000
       })
+      return data
     } catch (err) {
       return { ok: false, error: String(err?.message || err) }
     }
@@ -280,14 +332,18 @@ function disconnectRemoteEvents () {
 }
 
 function connectRemoteEvents (cfg) {
-  const key = `${cfg.url}|${cfg.token}`
+  const key = `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}`
   if (sseActiveKey === key && sseAbort) return
   disconnectRemoteEvents()
   sseActiveKey = key
   sseBackoffMs = 1500
+  let attemptIdx = 0
 
   const startLoop = async () => {
     if (sseActiveKey !== key) return
+    const candidates = getCandidateUrls(cfg)
+    const targetBase = candidates[attemptIdx % Math.max(1, candidates.length)] || cfg.url
+    attemptIdx++
     const controller = new AbortController()
     sseAbort = controller
     const ident = getClientDeviceIdentity()
@@ -297,7 +353,7 @@ function connectRemoteEvents (cfg) {
       deviceKind: ident.deviceKind
     })
     try {
-      const res = await fetch(`${cfg.url}/remote/v1/events?${qs.toString()}`, {
+      const res = await fetch(`${targetBase}/remote/v1/events?${qs.toString()}`, {
         headers: {
           authorization: `Bearer ${cfg.token}`,
           accept: 'text/event-stream'
@@ -305,6 +361,7 @@ function connectRemoteEvents (cfg) {
         signal: controller.signal
       })
       if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
+      markActiveBaseUrl(cfg, targetBase)
       remoteEventsConnected.set(true)
       sseBackoffMs = 1500
       const reader = res.body.getReader()
@@ -361,7 +418,7 @@ export async function syncRemoteProgress (filter = {}) {
   if (!filter.mediaId && lastProgressSyncAt > 0) params.set('since', String(Math.max(0, lastProgressSyncAt - 5000)))
   const qs = params.toString()
   try {
-    const data = await fetchJson(`${cfg.url}/remote/v1/progress${qs ? `?${qs}` : ''}`, {
+    const { data } = await fetchRemoteJson(cfg, `/remote/v1/progress${qs ? `?${qs}` : ''}`, {
       token: cfg.token,
       timeoutMs: 6_000
     })
@@ -404,7 +461,7 @@ export async function flushRemoteProgressPush () {
   const entries = [...pendingProgress.values()]
   pendingProgress.clear()
   try {
-    await fetchJson(`${cfg.url}/remote/v1/progress`, {
+    await fetchRemoteJson(cfg, '/remote/v1/progress', {
       method: 'POST',
       token: cfg.token,
       body: { entries },
@@ -432,7 +489,8 @@ export async function discoverRemoteServers () {
       serverKind: String(item.serverKind || 'shiru-pc'),
       port: Number(item.port) || 8789,
       url,
-      ...(item.tailscaleUrl ? { tailscaleUrl: normalizeServerUrl(item.tailscaleUrl) } : {})
+      ...(item.tailscaleUrl ? { tailscaleUrl: normalizeServerUrl(item.tailscaleUrl) } : {}),
+      ...(item.mac ? { mac: normalizeMacAddress(item.mac) } : {})
     })
   }
   try {
@@ -462,13 +520,40 @@ export async function discoverRemoteServers () {
 }
 
 /**
+ * Send a Wake-on-LAN magic packet to the configured Shiru PC MAC address.
+ * @param {string} [macOverride]
+ */
+export async function wakeRemotePc (macOverride = '') {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const mac = normalizeMacAddress(macOverride || cfg.mac)
+  if (!mac) {
+    return { ok: false, error: 'No Wake-on-LAN MAC address saved yet. Re-pair or enter the PC MAC address.' }
+  }
+  try {
+    if (SUPPORTS.isAndroid && typeof ANDROID.wakeOnLan === 'function') {
+      return await ANDROID.wakeOnLan(mac)
+    }
+    if (REMOTE_HOST.supported && typeof REMOTE_HOST.sendWol === 'function') {
+      return await REMOTE_HOST.sendWol(mac)
+    }
+    return { ok: false, error: 'Wake-on-LAN is only available on Android/TV and Desktop.' }
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+/**
  * Handle a `shiru://pair?url=...&code=...` URI (from QR code scan or clipboard paste).
+ * Also captures optional `fallback` (Tailscale URL) and `mac` (Wake-on-LAN) parameters.
  * @param {string} uri
  */
 export async function handlePairingLink (uri) {
   const parsed = parsePairingUri(uri)
   if (!parsed) return { ok: false, error: 'Invalid pairing link' }
-  const res = await pairWithRemoteServer(parsed.url, parsed.code)
+  const res = await pairWithRemoteServer(parsed.url, parsed.code, {
+    fallbackUrl: parsed.fallbackUrl,
+    mac: parsed.mac
+  })
   if (res.ok) toast.success(`Paired with ${res.serverName || 'PC'}`)
   else toast.error('Pairing failed', { description: res.error })
   return res
@@ -531,43 +616,68 @@ export async function probeRemoteServer (rawUrl) {
  * @param {string} rawUrl
  * @param {string} code
  */
-export async function pairWithRemoteServer (rawUrl, code) {
+export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   const base = normalizeServerUrl(rawUrl)
   if (!base) return { ok: false, error: 'Enter the PC server address first.' }
   const cleanCode = String(code || '').replace(/\s+/g, '')
   if (!/^\d{6}$/.test(cleanCode)) return { ok: false, error: 'Enter the 6-digit pairing code shown on your PC.' }
-  try {
-    const data = await fetchJson(`${base}/remote/v1/pair`, {
-      method: 'POST',
-      body: { code: cleanCode },
-      timeoutMs: 8_000
-    })
-    if (!data?.ok || !data?.token) {
-      return { ok: false, error: data?.error || 'Pairing failed.' }
+  const candidates = [base]
+  const extraFallback = normalizeServerUrl(extra?.fallbackUrl)
+  if (extraFallback && extraFallback !== base) candidates.push(extraFallback)
+
+  let data = null
+  let connectedBase = base
+  let lastErr = null
+  for (const cand of candidates) {
+    try {
+      data = await fetchJson(`${cand}/remote/v1/pair`, {
+        method: 'POST',
+        body: { code: cleanCode },
+        timeoutMs: 8_000
+      })
+      connectedBase = cand
+      break
+    } catch (err) {
+      lastErr = err
+      if (err?.status && err.status >= 400 && err.status < 500) break
     }
-    const prev = normalizeRemoteServerConfig(settings.value?.remoteServer)
-    settings.value = {
-      ...settings.value,
-      remoteServer: {
-        ...prev,
-        enabled: true,
-        mode: data.serverKind === 'anime-release-index' ? 'custom' : 'pc',
-        url: base,
-        token: data.token,
-        serverName: String(data.serverName || prev.serverName || ''),
-        serverKind: String(data.serverKind || 'shiru-pc')
-      }
-    }
-    await testRemoteServerConnection(base, data.token)
-    await refreshRemoteLibrary({ quiet: true })
-    return { ok: true, serverName: data.serverName, serverKind: data.serverKind }
-  } catch (err) {
-    return { ok: false, error: err?.name === 'AbortError' ? 'Connection timed out.' : String(err?.message || err) }
   }
+  if (!data) {
+    return { ok: false, error: lastErr?.name === 'AbortError' ? 'Connection timed out.' : String(lastErr?.message || 'Pairing failed.') }
+  }
+  if (!data?.ok || !data?.token) {
+    return { ok: false, error: data?.error || 'Pairing failed.' }
+  }
+  const prev = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const primaryUrl = normalizeServerUrl(data.lanUrl) || connectedBase
+  const detectedTailscale = normalizeServerUrl(data.tailscaleUrl) || extraFallback || prev.fallbackUrl
+  const fallbackUrl = detectedTailscale && detectedTailscale !== primaryUrl
+    ? detectedTailscale
+    : (connectedBase !== primaryUrl ? connectedBase : '')
+  const mac = normalizeMacAddress(data.mac || extra?.mac || prev.mac)
+  settings.value = {
+    ...settings.value,
+    remoteServer: {
+      ...prev,
+      enabled: true,
+      mode: data.serverKind === 'anime-release-index' ? 'custom' : 'pc',
+      url: primaryUrl,
+      fallbackUrl,
+      mac,
+      token: data.token,
+      serverName: String(data.serverName || prev.serverName || ''),
+      serverKind: String(data.serverKind || 'shiru-pc')
+    }
+  }
+  markActiveBaseUrl({ url: primaryUrl, fallbackUrl }, connectedBase)
+  await testRemoteServerConnection(primaryUrl, data.token)
+  await refreshRemoteLibrary({ quiet: true })
+  return { ok: true, serverName: data.serverName, serverKind: data.serverKind }
 }
 
 /**
  * Verify authentication and read server capabilities/status (`GET /remote/v1/status`).
+ * Automatically fails over between primary LAN URL and fallback/Tailscale URL.
  * @param {string} [overrideUrl]
  * @param {string} [overrideToken]
  */
@@ -578,9 +688,19 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken) {
   if (!base) return { ok: false, error: 'Enter a valid server address.' }
   if (!token) return { ok: false, error: 'Enter an access token or pair with a 6-digit code.' }
 
+  const effectiveCfg = { ...cfg, url: base, token }
   remoteServerState.update((s) => ({ ...s, status: 'checking', error: '' }))
   try {
-    const data = await fetchJson(`${base}/remote/v1/status`, { token, timeoutMs: 7_000 })
+    const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
+    // Opportunistically refresh MAC & Tailscale fallback URL from /info without blocking failure.
+    let discoveredMac = cfg.mac
+    let discoveredFallback = cfg.fallbackUrl
+    try {
+      const info = await fetchJson(`${usedBase}/remote/v1/info`, { timeoutMs: 3_000 })
+      if (info?.mac) discoveredMac = normalizeMacAddress(info.mac) || discoveredMac
+      const ts = normalizeServerUrl(info?.tailscaleUrl)
+      if (ts && ts !== base && !discoveredFallback) discoveredFallback = ts
+    } catch {}
     const serverName = String(data?.serverName || cfg.serverName || '')
     const serverKind = String(data?.serverKind || cfg.serverKind || '')
     remoteServerState.set({
@@ -592,14 +712,13 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken) {
       counts: data?.counts || { episodes: 0, activeDownloads: 0 },
       lastSyncedAt: Date.now()
     })
-    // Persist detected server name/kind if changed
-    if (serverName !== cfg.serverName || serverKind !== cfg.serverKind) {
+    if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || discoveredMac !== cfg.mac || discoveredFallback !== cfg.fallbackUrl) {
       settings.value = {
         ...settings.value,
-        remoteServer: { ...cfg, url: base, token, serverName, serverKind }
+        remoteServer: { ...cfg, url: base, fallbackUrl: discoveredFallback, mac: discoveredMac, token, serverName, serverKind }
       }
     }
-    return { ok: true, data }
+    return { ok: true, data, usedBase }
   } catch (err) {
     const msg = err?.status === 401
       ? 'Access token was refused by the server.'
@@ -623,7 +742,7 @@ export async function refreshRemoteLibrary ({ quiet = true } = {}) {
   if (inFlightLibrary) return inFlightLibrary
   inFlightLibrary = (async () => {
     try {
-      const data = await fetchJson(`${cfg.url}/remote/v1/library`, { token: cfg.token, timeoutMs: 10_000 })
+      const { data } = await fetchRemoteJson(cfg, '/remote/v1/library', { token: cfg.token, timeoutMs: 10_000 })
       const episodes = Array.isArray(data?.episodes) ? data.episodes : []
       const activeDownloads = Array.isArray(data?.activeDownloads) ? data.activeDownloads : []
       remoteLibraryEpisodes.set(episodes)
@@ -664,7 +783,7 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
   }
   const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
   try {
-    const data = await fetchJson(`${cfg.url}/remote/v1/downloads`, {
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/downloads', {
       method: 'POST',
       token: cfg.token,
       body: payload,
@@ -720,12 +839,13 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   if (!remoteServerConfigured(cfg) || !remoteEp?.id) {
     return { ok: false, error: 'Remote episode unavailable' }
   }
-  const streamUrl = buildRemoteStreamUrl(cfg.url, remoteEp.id, cfg.token)
+  const activeBase = getActiveBaseUrl(cfg)
+  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token)
   if (!streamUrl) return { ok: false, error: 'Invalid remote stream URL' }
 
   const remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
     name: s.name,
-    url: buildRemoteSubtitleUrl(cfg.url, remoteEp.id, s.index, cfg.token)
+    url: buildRemoteSubtitleUrl(activeBase, remoteEp.id, s.index, cfg.token)
   })).filter((s) => !!s.url)
 
   const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
@@ -809,7 +929,7 @@ export function initRemoteServerClient () {
 
   let lastKey = ''
   const syncTimer = (cfg) => {
-    const key = remoteServerConfigured(cfg) ? `${cfg.url}|${cfg.token}` : ''
+    const key = remoteServerConfigured(cfg) ? `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}` : ''
     if (key === lastKey) return
     lastKey = key
     if (pollTimer) {

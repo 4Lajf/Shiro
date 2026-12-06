@@ -299,6 +299,7 @@ window.android = {
     })
   },
   discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
+  wakeOnLan: (mac) => RemoteDiscovery.wakeOnLan(mac),
   scanQrCode: () => QrScanner.scan(),
   syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs)
 }

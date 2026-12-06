@@ -258,3 +258,17 @@ export function initRemoteHostBridge () {
     }
   }).catch(() => {})
 }
+
+export async function getWolStatus () {
+  if (!REMOTE_HOST.supported || typeof REMOTE_HOST.getWolStatus !== 'function') {
+    return { ok: false, mac: '', osReady: false, steps: [] }
+  }
+  return REMOTE_HOST.getWolStatus()
+}
+
+export async function autoConfigureWol () {
+  if (!REMOTE_HOST.supported || typeof REMOTE_HOST.autoConfigureWol !== 'function') {
+    return { ok: false, error: 'Desktop only' }
+  }
+  return REMOTE_HOST.autoConfigureWol()
+}

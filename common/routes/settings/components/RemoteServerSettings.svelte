@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv, Wifi, QrCode, CloudUpload } from 'lucide-svelte'
+  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv, Wifi, QrCode, CloudUpload, Power, Wrench, ChevronDown, ChevronUp } from 'lucide-svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
@@ -13,10 +13,13 @@
     refreshRemoteHostStatus,
     configureRemoteHost,
     createRemotePairingCode,
-    regenerateRemoteToken
+    regenerateRemoteToken,
+    getWolStatus,
+    autoConfigureWol
   } from '@/modules/remoteServer/hostBridge.js'
   import {
     remoteServerState,
+    remoteServerActiveUrl,
     remoteConnectedDevices,
     remoteEventsConnected,
     pairWithRemoteServer,
@@ -24,10 +27,11 @@
     refreshRemoteLibrary,
     discoverRemoteServers,
     handlePairingLink,
-    syncRemoteProfile
+    syncRemoteProfile,
+    wakeRemotePc
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
-  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
+  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
   export let settings
@@ -39,7 +43,7 @@
   ]
   const MODE_OPTIONS = [
     { value: 'pc', label: 'Shiru on PC' },
-    { value: 'custom', label: 'Custom server (anime-release-index)' }
+    { value: 'custom', label: 'External server / NAS (anime-release-index)' }
   ]
 
   // Ensure settings.remoteServer always exists before binding.
@@ -62,6 +66,10 @@
   let discoveringBusy = false
   let scanningQrBusy = false
   let syncingProfileBusy = false
+  let wolStatus = null
+  let wolBusy = false
+  let wolGuideOpen = false
+  let wakingBusy = false
   let discoveredServers = []
   let showClientToken = false
   let nowTick = Date.now()
@@ -131,10 +139,59 @@
     ? `${host.pairing.code.slice(0, 3)} ${host.pairing.code.slice(3)}`
     : ''
   $: pairingTargetUrl = host?.lanUrl || (host?.tailscaleAttached ? host?.tailscaleUrl : '') || host?.localUrl || ''
+  $: pairingFallbackUrl = host?.lanUrl && host?.tailscaleUrl && (host?.tailscaleAttached || host?.exposeMode === 'lan') ? host.tailscaleUrl : ''
   $: pairingUri = host?.pairing?.code && pairRemainingSec > 0 && pairingTargetUrl
-    ? buildPairingUri(pairingTargetUrl, host.pairing.code)
+    ? buildPairingUri(pairingTargetUrl, host.pairing.code, { fallbackUrl: pairingFallbackUrl, mac: host?.mac || wolStatus?.mac || '' })
     : ''
   $: pairingQrSrc = pairingUri ? qrSvgDataUri(pairingUri) : ''
+
+  async function refreshWol () {
+    if (!REMOTE_HOST.supported) return
+    try {
+      wolStatus = await getWolStatus()
+    } catch {}
+  }
+
+  async function handleAutoConfigureWol () {
+    if (wolBusy) return
+    wolBusy = true
+    try {
+      const res = await autoConfigureWol()
+      if (res?.status) wolStatus = res.status
+      else await refreshWol()
+      if (res?.ok) {
+        toast.success('Wake-on-LAN configured', { description: res.message || 'OS settings are ready. Keep BIOS Wake on PCI-E enabled.' })
+      } else {
+        wolGuideOpen = true
+        toast.warning('Manual Wake-on-LAN step needed', { description: res?.error || 'Follow the setup guide below.' })
+      }
+    } finally {
+      wolBusy = false
+    }
+  }
+
+  async function handleWakePc () {
+    if (wakingBusy) return
+    wakingBusy = true
+    try {
+      const mac = normalizeMacAddress(settings.remoteServer.mac)
+      const res = await wakeRemotePc(mac)
+      if (!res?.ok) {
+        toast.error('Could not send Wake-on-LAN packet', { description: res?.error || 'Check the MAC address and Wi-Fi connection.' })
+        return
+      }
+      toast.success('Wake-on-LAN signal sent', { description: `Sent magic packet to ${mac}. Checking connection in 6 seconds…` })
+      setTimeout(async () => {
+        const check = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
+        if (check.ok) {
+          await refreshRemoteLibrary({ quiet: true })
+          toast.success(`${check.data?.serverName || 'PC'} is awake and connected`)
+        }
+      }, 6_000)
+    } finally {
+      wakingBusy = false
+    }
+  }
 
   async function handleDiscover () {
     if (discoveringBusy) return
@@ -144,6 +201,10 @@
       discoveredServers = list
       if (list.length === 1) {
         settings.remoteServer.url = list[0].url
+        if (list[0].tailscaleUrl && list[0].tailscaleUrl !== list[0].url) {
+          settings.remoteServer.fallbackUrl = list[0].tailscaleUrl
+        }
+        if (list[0].mac) settings.remoteServer.mac = list[0].mac
         settings.remoteServer.mode = list[0].serverKind === 'anime-release-index' ? 'custom' : 'pc'
         toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
       } else if (list.length > 1) {
@@ -173,6 +234,7 @@
       hostExpose = st.config?.exposeMode || st.exposeMode || 'lan'
       hostName = st.config?.serverName || st.serverName || ''
     }
+    refreshWol()
   }
 
   async function toggleHost (enabled) {
@@ -425,6 +487,35 @@
       </div>
     </SettingCard>
 
+    <SettingCard title='Wake-on-LAN (wake this PC from TV/phone)' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
+      <div class='d-flex flex-column gap-10 mw-full w-450'>
+        <div class='d-flex flex-wrap align-items-center gap-10'>
+          {#if wolStatus?.osReady}
+            <span class='badge badge-success py-5 px-10'>OS Ready{wolStatus.mac ? ` · ${wolStatus.mac}` : ''}</span>
+          {:else if wolStatus}
+            <span class='badge badge-warning py-5 px-10'>Needs setup{wolStatus.mac ? ` · ${wolStatus.mac}` : ''}</span>
+          {/if}
+          {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady}
+            <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={wolBusy} on:click={handleAutoConfigureWol}>
+              <Wrench size='1.4rem' />
+              <span>{wolBusy ? 'Configuring…' : 'Auto-configure Wake-on-LAN'}</span>
+            </button>
+          {/if}
+          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => { wolGuideOpen = !wolGuideOpen }}>
+            {#if wolGuideOpen}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
+            <span>Setup guide</span>
+          </button>
+        </div>
+        {#if wolGuideOpen && wolStatus?.steps?.length}
+          <div class='rounded p-10 bg-dark-light border border-secondary font-size-12 d-flex flex-column gap-5'>
+            {#each wolStatus.steps as step, idx}
+              <div><strong>{idx + 1}.</strong> <span class='text-muted'>{step}</span></div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </SettingCard>
+
     {#if onlineDevices.length}
       <SettingCard title='Connected devices' description={onlineDevices.map((d) => `${d.deviceName} (${d.deviceKind})`).join(' · ')}>
         <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>
@@ -481,6 +572,8 @@
               class='btn btn-sm btn-secondary discovered-chip'
               on:click={() => {
                 settings.remoteServer.url = srv.url
+                if (srv.tailscaleUrl && srv.tailscaleUrl !== srv.url) settings.remoteServer.fallbackUrl = srv.tailscaleUrl
+                if (srv.mac) settings.remoteServer.mac = srv.mac
                 settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
               }}
             >
@@ -492,6 +585,39 @@
       {/if}
     </div>
   </SettingCard>
+
+  <SettingCard title='Away / Tailscale backup URL (optional)' description='Automatic failover address for the same PC or NAS when you are away from home Wi-Fi (filled in automatically when pairing if Tailscale is active).'>
+    <div class='d-flex flex-column gap-5 mw-full w-400'>
+      <input
+        type='url'
+        class='form-control bg-dark mw-full text-truncate'
+        placeholder='http://100.x.y.z:8789'
+        bind:value={settings.remoteServer.fallbackUrl}
+      />
+      {#if clientState.status === 'connected' && $remoteServerActiveUrl?.url}
+        <span class='font-size-12 text-muted'>
+          Active route: <strong>{$remoteServerActiveUrl.usingFallback ? 'Backup / Tailscale' : 'Primary LAN'}</strong> ({$remoteServerActiveUrl.url.replace(/^https?:\/\//, '')})
+        </span>
+      {/if}
+    </div>
+  </SettingCard>
+
+  {#if settings.remoteServer.mode === 'pc'}
+    <SettingCard title='Wake-on-LAN MAC address' description='Filled in automatically when pairing with your PC so this device can wake your sleeping PC over home Wi-Fi.'>
+      <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-400'>
+        <input
+          type='text'
+          class='form-control bg-dark flex-1 mw-0 text-truncate'
+          placeholder='AA:BB:CC:DD:EE:FF'
+          bind:value={settings.remoteServer.mac}
+        />
+        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={wakingBusy || !normalizeMacAddress(settings.remoteServer.mac)} on:click={handleWakePc}>
+          <Power size='1.5rem' />
+          <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
+        </button>
+      </div>
+    </SettingCard>
+  {/if}
 
   {#if settings.remoteServer.mode === 'pc'}
     <SettingCard title='Pair with 6-digit code' description='Press "Show pairing code" on your PC, then enter the 6 digits here to connect automatically.'>
@@ -553,6 +679,12 @@
         <RefreshCw size='1.6rem' />
         <span>{refreshingBusy ? 'Refreshing…' : 'Refresh library'}</span>
       </button>
+      {#if clientState.status === 'error' && normalizeMacAddress(settings.remoteServer.mac)}
+        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={wakingBusy} on:click={handleWakePc}>
+          <Power size='1.6rem' />
+          <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
+        </button>
+      {/if}
     </div>
   </SettingCard>
 

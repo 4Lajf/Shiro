@@ -261,7 +261,7 @@ await check('live Shiru PC Remote Host server handles pairing, auth, library, Ra
 await check('QR pairing URI round-trip and SVG matrix encoding', () => {
   const uri = buildPairingUri('http://192.168.1.50:8789/', '482915')
   assert.equal(uri, 'shiru://pair?url=http%3A%2F%2F192.168.1.50%3A8789&code=482915')
-  assert.deepEqual(parsePairingUri(uri), { url: 'http://192.168.1.50:8789', code: '482915' })
+  assert.deepEqual(parsePairingUri(uri), { url: 'http://192.168.1.50:8789', code: '482915', fallbackUrl: '', mac: '' })
   assert.equal(parsePairingUri('shiru://pair?url=ftp://bad&code=123456'), null)
 
   const matrix = encodeQrMatrix(uri)
@@ -568,6 +568,82 @@ await check('smart storage cleanup planner protects favourites/active files and 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
+})
+
+await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readiness inspection', async () => {
+  const { normalizeMacAddress, buildMagicPacket, detectLanMacAddress, computeBroadcastTargets, checkWolReadiness } = await import('../electron/src/main/remoteHost/wol.js')
+  assert.equal(normalizeMacAddress('aa-bb-cc-dd-ee-ff'), 'AA:BB:CC:DD:EE:FF')
+  assert.equal(normalizeMacAddress('00:00:00:00:00:00'), '')
+  assert.equal(normalizeMacAddress('not-a-mac'), '')
+
+  const pkt = buildMagicPacket('01:23:45:67:89:ab')
+  assert.equal(pkt.length, 102)
+  assert.deepEqual([...pkt.subarray(0, 6)], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+  assert.deepEqual([...pkt.subarray(6, 12)], [0x01, 0x23, 0x45, 0x67, 0x89, 0xab])
+  assert.deepEqual([...pkt.subarray(96, 102)], [0x01, 0x23, 0x45, 0x67, 0x89, 0xab])
+
+  const detected = detectLanMacAddress({
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.42', netmask: '255.255.255.0', mac: 'aa:bb:cc:11:22:33' }],
+    Tailscale: [{ family: 'IPv4', internal: false, address: '100.100.10.2', netmask: '255.255.255.255', mac: '00:00:00:00:00:00' }]
+  })
+  assert.equal(detected.mac, 'AA:BB:CC:11:22:33')
+  assert.equal(detected.interfaceName, 'Ethernet')
+  const bcasts = computeBroadcastTargets({
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.42', netmask: '255.255.255.0' }]
+  })
+  assert.ok(bcasts.includes('255.255.255.255') && bcasts.includes('192.168.1.255'))
+
+  const readiness = await checkWolReadiness()
+  assert.equal(readiness.ok, true)
+  assert.ok(Array.isArray(readiness.steps) && readiness.steps.length >= 1)
+})
+
+await check('pairing URI and config preserve LAN primary, Tailscale fallback, and WoL MAC', () => {
+  const uri = buildPairingUri('http://192.168.1.15:8789', '123456', {
+    fallbackUrl: 'http://100.117.224.46:8789',
+    mac: 'aa:bb:cc:dd:ee:ff'
+  })
+  const parsed = parsePairingUri(uri)
+  assert.equal(parsed?.url, 'http://192.168.1.15:8789')
+  assert.equal(parsed?.code, '123456')
+  assert.equal(parsed?.fallbackUrl, 'http://100.117.224.46:8789')
+  assert.equal(parsed?.mac, 'AA:BB:CC:DD:EE:FF')
+
+  const cfg = normalizeRemoteServerConfig({
+    enabled: true,
+    url: 'http://192.168.1.15:8789/',
+    fallbackUrl: 'http://100.117.224.46:8789/',
+    mac: 'aa-bb-cc-dd-ee-ff',
+    token: 'tok'
+  })
+  assert.equal(cfg.url, 'http://192.168.1.15:8789')
+  assert.equal(cfg.fallbackUrl, 'http://100.117.224.46:8789')
+  assert.equal(cfg.mac, 'AA:BB:CC:DD:EE:FF')
+})
+
+await check('Android GitHub Releases updater picks best ABI/universal APK and respects stable vs nightly', async () => {
+  const { parseVersionFromTag, pickAndroidApkAsset, selectLatestGithubRelease } = await import('../capacitor/src/main/updaterCore.js')
+  assert.equal(parseVersionFromTag('v6.9.0'), '6.9.0')
+  assert.equal(parseVersionFromTag('6.9.0-beta.1'), '6.9.0-beta.1')
+
+  const assets = [
+    { name: 'Shiru-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-debug.apk' },
+    { name: 'Shiru-v6.9.0-universal.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-universal.apk' },
+    { name: 'Shiru-v6.9.0-arm64-v8a.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-arm64-v8a.apk' }
+  ]
+  assert.match(pickAndroidApkAsset(assets, 'arm64-v8a').name, /arm64-v8a/)
+  assert.match(pickAndroidApkAsset(assets, 'x86_64').name, /universal/)
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://example.com/app-release.apk' }], 'arm64-v8a').name, 'app-release.apk')
+
+  const releases = [
+    { tag_name: 'v6.10.0-beta.1', prerelease: true, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.10.0-beta.1', assets },
+    { tag_name: 'v6.9.0', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.0', assets },
+    { tag_name: 'v6.9.1', prerelease: false, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.9.1', assets: [] } // no APK attached
+  ]
+  const stablePick = selectLatestGithubRelease(releases, { channel: 'stable', abi: 'arm64-v8a' })
+  assert.equal(stablePick?.version, '6.9.0')
+  const nightlyPick = selectLatestGithubRelease(releases, { channel: 'nightly', abi: 'arm64-v8a' })
+  assert.equal(nightlyPick?.version, '6.10.0-beta.1')
 })
 
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

@@ -199,6 +199,15 @@
 
 <h4 class='mb-10 font-weight-bold'>Home screen</h4>
 
+{#if SUPPORTS.isTV}
+  <SettingCard title="Ask who's watching on startup" description='Shows a TV profile picker when Shiru opens if two or more profiles are signed in.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='tv-profile-picker' checked={settings.tvProfilePicker !== false} on:change={(e) => { settings.tvProfilePicker = e.currentTarget.checked }} />
+      <label for='tv-profile-picker'>{settings.tvProfilePicker !== false ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
+
 {#if Helper.isAuthorized()}
   <SettingCard title='Hide my anime' description='Hide shows already on your list from the default home sections.'>
     <div class='custom-switch fit-content'>

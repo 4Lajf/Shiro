@@ -17,11 +17,24 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   /** @type {'pc' | 'custom'} */
   mode: 'pc',
   url: '',
+  fallbackUrl: '',
+  mac: '',
   token: '',
   serverName: '',
   serverKind: '',
   preferRemoteStream: true
 })
+
+/**
+ * Normalize a MAC address to `AA:BB:CC:DD:EE:FF` or return `''` if invalid.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeMacAddress (raw) {
+  const hex = String(raw || '').trim().replace(/[^a-fA-F0-9]/g, '').toUpperCase()
+  if (hex.length !== 12 || hex === '000000000000' || hex === 'FFFFFFFFFFFF') return ''
+  return hex.match(/.{2}/g).join(':')
+}
 
 /**
  * Normalize and validate a remote server base URL (`http://` or `https://`).
@@ -56,6 +69,9 @@ export function normalizeRemoteServerConfig (raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
   const mode = src.mode === 'custom' ? 'custom' : 'pc'
   const url = normalizeServerUrl(src.url)
+  const rawFallback = normalizeServerUrl(src.fallbackUrl)
+  const fallbackUrl = rawFallback && rawFallback !== url ? rawFallback : ''
+  const mac = normalizeMacAddress(src.mac)
   const token = String(src.token || '').trim()
   const serverName = String(src.serverName || '').trim().slice(0, 80)
   const serverKind = src.serverKind === 'shiru-pc' || src.serverKind === 'anime-release-index' ? src.serverKind : ''
@@ -63,6 +79,8 @@ export function normalizeRemoteServerConfig (raw) {
     enabled: src.enabled === true,
     mode,
     url,
+    fallbackUrl,
+    mac,
     token,
     serverName,
     serverKind,
@@ -269,21 +287,28 @@ export function findRemoteEpisode (episodes, anilistId, episode) {
 
 /**
  * Build a `shiru://pair?url=...&code=...` pairing URI for QR codes and clipboard hand-off.
+ * Optionally includes `fallback` (Tailscale URL) and `mac` (Wake-on-LAN) for zero-typing setup.
  * @param {string} baseUrl
  * @param {string} code
+ * @param {{ fallbackUrl?: string | null, mac?: string | null }} [extra]
  * @returns {string}
  */
-export function buildPairingUri (baseUrl, code) {
+export function buildPairingUri (baseUrl, code, extra = {}) {
   const base = normalizeServerUrl(baseUrl)
   const cleanCode = String(code || '').replace(/\s+/g, '')
   if (!base || !/^\d{6}$/.test(cleanCode)) return ''
-  return `shiru://pair?url=${encodeURIComponent(base)}&code=${cleanCode}`
+  let uri = `shiru://pair?url=${encodeURIComponent(base)}&code=${cleanCode}`
+  const fb = normalizeServerUrl(extra?.fallbackUrl)
+  if (fb && fb !== base) uri += `&fallback=${encodeURIComponent(fb)}`
+  const mac = normalizeMacAddress(extra?.mac)
+  if (mac) uri += `&mac=${encodeURIComponent(mac)}`
+  return uri
 }
 
 /**
  * Parse a `shiru://pair?url=...&code=...` URI.
  * @param {unknown} raw
- * @returns {{ url: string, code: string } | null}
+ * @returns {{ url: string, code: string, fallbackUrl: string, mac: string } | null}
  */
 export function parsePairingUri (raw) {
   const text = String(raw || '').trim()
@@ -293,7 +318,10 @@ export function parsePairingUri (raw) {
     const url = normalizeServerUrl(u.searchParams.get('url'))
     const code = String(u.searchParams.get('code') || '').replace(/\s+/g, '')
     if (!url || !/^\d{6}$/.test(code)) return null
-    return { url, code }
+    const rawFb = normalizeServerUrl(u.searchParams.get('fallback'))
+    const fallbackUrl = rawFb && rawFb !== url ? rawFb : ''
+    const mac = normalizeMacAddress(u.searchParams.get('mac'))
+    return { url, code, fallbackUrl, mac }
   } catch {
     return null
   }

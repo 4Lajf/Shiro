@@ -1,9 +1,11 @@
 import ApkUpdater from 'cordova-plugin-apkupdater'
+import { Browser } from '@capacitor/browser'
 import { development } from './util.js'
 import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
 import YAML from 'yaml'
+import { pickAndroidApkAsset, selectLatestGithubRelease } from './updaterCore.js'
 
 const versionCodes = { 'arm64-v8a': 1, 'armeabi-v7a': 2, 'x86': 3, 'universal': 4 }
 
@@ -23,6 +25,8 @@ export default class Updater {
   currentVersion
   versionCode
   latestRelease
+  latestAssetUrl = null
+  latestHtmlUrl = null
   updateChannel = 'stable'
 
   /**
@@ -72,7 +76,15 @@ export default class Updater {
     if (!development) {
       try {
         if (this.updateChannel === 'nightly') this.latestRelease = await this.getNightlyUpdate()
-        else this.latestRelease = YAML.parse(await (await fetch(`https://github.com/${this.repoOwner}/${this.repoName}/releases/latest/download/latest-android.yml`)).text()).version
+        else this.latestRelease = await this.getStableRelease()
+        if (!this.latestRelease) {
+          const gh = await this.getGithubApiRelease(this.updateChannel)
+          if (gh) {
+            this.latestRelease = gh.version
+            this.latestAssetUrl = gh.assetUrl
+            this.latestHtmlUrl = gh.htmlUrl
+          }
+        }
         if (this.isOutdated() && !this.updateAvailable && !this.hasUpdate) {
           this.startUpdatePolling()
         }
@@ -81,6 +93,25 @@ export default class Updater {
       }
     } else {
       console.debug('Skip checkForUpdates because application is not packed and dev update config is not forced')
+    }
+  }
+
+  /**
+   * Fallback to GitHub Releases API so any standard GitHub Release containing a signed `.apk`
+   * works automatically without requiring a separate `latest-android.yml` file.
+   * @param {'stable' | 'nightly'} channel
+   */
+  async getGithubApiRelease(channel = 'stable') {
+    try {
+      const response = await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases?per_page=15`, {
+        headers: { Accept: 'application/vnd.github+json' }
+      })
+      if (!response.ok) return null
+      const releases = await response.json()
+      return selectLatestGithubRelease(releases, { channel, abi: this.versionCode || 'universal' })
+    } catch (error) {
+      console.debug('Failed to fetch GitHub Releases API', error)
+      return null
     }
   }
 
@@ -190,6 +221,8 @@ export default class Updater {
     this.hasUpdate = false
     this.updateAvailable = false
     this.latestRelease = null
+    this.latestAssetUrl = null
+    this.latestHtmlUrl = null
     clearInterval(this.availableInterval)
     this.checkForUpdates()
   }
@@ -215,15 +248,20 @@ export default class Updater {
         clearInterval(this.availableInterval)
         this.updateAvailable = false
         this.hasUpdate = true
-        const releaseInfo = await (await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases/tags/v${this.latestRelease}`)).json()
-        const regex = new RegExp(`${semver.valid(releaseInfo.tag_name)}.*${this.versionCode}`, 'i')
-        const asset = releaseInfo?.assets?.find(asset => regex.test(asset.browser_download_url))
-        if (!asset) {
-          console.debug('Update file not found for version and architecture', this.latestRelease, releaseInfo.tag_name, this.versionCode)
+        let downloadUrl = this.latestAssetUrl
+        let htmlUrl = this.latestHtmlUrl || `https://github.com/${this.repoOwner}/${this.repoName}/releases/tag/v${this.latestRelease}`
+        if (!downloadUrl) {
+          const releaseInfo = await (await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/releases/tags/v${this.latestRelease}`)).json()
+          const asset = pickAndroidApkAsset(releaseInfo?.assets, this.versionCode || 'universal')
+          downloadUrl = asset?.browser_download_url || null
+          if (releaseInfo?.html_url) htmlUrl = releaseInfo.html_url
+        }
+        if (!downloadUrl) {
+          console.debug('Update file not found for version and architecture', this.latestRelease, this.versionCode)
           this.updateAborted()
           return false
         }
-        await ApkUpdater.download(asset.browser_download_url, {
+        await ApkUpdater.download(downloadUrl, {
           onDownloadProgress: (progress) => {
             console.debug(progress)
             ipcWire.emit('common:onUpdateProgress', progress.progress ?? 0)
@@ -235,7 +273,14 @@ export default class Updater {
               setTimeout(() => this.updateAborted(true), 1_500).unref?.()
             }
           })
-          ApkUpdater.install(console.error, console.error)
+          ApkUpdater.install(
+            () => {},
+            (installErr) => {
+              console.error('ApkUpdater.install failed, opening release page fallback:', installErr)
+              Browser.open({ url: htmlUrl }).catch(() => {})
+              this.updateAborted(true)
+            }
+          )
         }, (error) => {
           console.debug('Failed to download update', error)
           this.updateAborted()

@@ -930,6 +930,7 @@ export const defaults = {
   playerShaderPreset: 'off',
   playerCustomShaders: [],
   playerMatchFrameRate: SUPPORTS.isTV,
+  tvProfilePicker: true,
   playerSkip: false,
   playerTitleTop: true,
   playerTorrentStats: true,

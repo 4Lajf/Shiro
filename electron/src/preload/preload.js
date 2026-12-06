@@ -471,6 +471,9 @@ contextBridge.exposeInMainWorld('remoteHost', {
   sendCast: (msg) => ipcRenderer.invoke('remoteHost:sendCast', msg),
   runStorageCleanup: (opts) => ipcRenderer.invoke('remoteHost:runStorageCleanup', opts),
   discoverLan: () => ipcRenderer.invoke('remoteHost:discoverLan'),
+  getWolStatus: () => ipcRenderer.invoke('remoteHost:getWolStatus'),
+  autoConfigureWol: () => ipcRenderer.invoke('remoteHost:autoConfigureWol'),
+  sendWol: (mac) => ipcRenderer.invoke('remoteHost:sendWol', mac),
   sendDownloadResult: (msg) => ipcRenderer.send('remoteHost:downloadResult', msg),
   onStatus: (callback) => {
     const handler = (_event, status) => callback(status)

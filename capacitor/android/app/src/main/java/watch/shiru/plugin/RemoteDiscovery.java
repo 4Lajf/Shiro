@@ -95,6 +95,8 @@ public class RemoteDiscovery extends Plugin {
             entry.put("url", url);
             String tsUrl = obj.optString("tailscaleUrl", "").trim();
             if (!tsUrl.isEmpty()) entry.put("tailscaleUrl", tsUrl);
+            String mac = obj.optString("mac", "").trim();
+            if (!mac.isEmpty()) entry.put("mac", mac);
             found.put(url, entry);
           } catch (SocketTimeoutException ignored) {
             // Keep listening until overall deadline expires.
@@ -112,6 +114,66 @@ public class RemoteDiscovery extends Plugin {
       JSObject result = new JSObject();
       result.put("servers", list);
       call.resolve(result);
+    });
+  }
+
+  @PluginMethod
+  public void wakeOnLan(PluginCall call) {
+    final String rawMac = call.getString("mac", "");
+    final String hex = rawMac == null ? "" : rawMac.replaceAll("[^a-fA-F0-9]", "").toUpperCase();
+    if (hex.length() != 12 || "000000000000".equals(hex) || "FFFFFFFFFFFF".equals(hex)) {
+      JSObject res = new JSObject();
+      res.put("ok", false);
+      res.put("error", "Invalid MAC address");
+      call.resolve(res);
+      return;
+    }
+
+    executor.execute(() -> {
+      byte[] macBytes = new byte[6];
+      for (int i = 0; i < 6; i++) {
+        macBytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+      }
+      byte[] packet = new byte[102];
+      for (int i = 0; i < 6; i++) packet[i] = (byte) 0xFF;
+      for (int i = 0; i < 16; i++) System.arraycopy(macBytes, 0, packet, 6 + i * 6, 6);
+
+      int sent = 0;
+      DatagramSocket socket = null;
+      try {
+        socket = new DatagramSocket();
+        socket.setBroadcast(true);
+        Set<InetAddress> targets = new HashSet<>();
+        try { targets.add(InetAddress.getByName("255.255.255.255")); } catch (Exception ignored) {}
+        try {
+          Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+          while (ifaces != null && ifaces.hasMoreElements()) {
+            NetworkInterface iface = ifaces.nextElement();
+            if (!iface.isUp() || iface.isLoopback()) continue;
+            for (InterfaceAddress addr : iface.getInterfaceAddresses()) {
+              InetAddress bcast = addr.getBroadcast();
+              if (bcast != null) targets.add(bcast);
+            }
+          }
+        } catch (Exception ignored) {}
+
+        for (InetAddress target : targets) {
+          try {
+            socket.send(new DatagramPacket(packet, packet.length, target, 9));
+            sent++;
+          } catch (Exception ignored) {}
+        }
+      } catch (Exception ignored) {
+      } finally {
+        if (socket != null) {
+          try { socket.close(); } catch (Exception ignored) {}
+        }
+      }
+
+      JSObject res = new JSObject();
+      res.put("ok", sent > 0);
+      res.put("sent", sent);
+      call.resolve(res);
     });
   }
 

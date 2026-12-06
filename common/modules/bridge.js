@@ -123,6 +123,7 @@ const androidDefaults = {
   requestFileAccess: async () => ({ granted: true }),
   launchExternal: noopAsyncVoid,
   discoverRemoteServers: async () => [],
+  wakeOnLan: async () => ({ ok: false, error: 'Wake-on-LAN unavailable' }),
   scanQrCode: async () => ({ cancelled: true }),
   syncTvWatchNext: async () => ({ ok: false })
 }
@@ -180,6 +181,9 @@ const remoteHostDefaults = {
   sendCast: async () => ({ ok: false, error: 'Desktop only' }),
   runStorageCleanup: async () => ({ ok: false, deleted: [], freedBytes: 0 }),
   discoverLan: async () => [],
+  getWolStatus: async () => ({ ok: false, mac: '', osReady: false, steps: [] }),
+  autoConfigureWol: async () => ({ ok: false, error: 'Desktop only' }),
+  sendWol: async () => ({ ok: false, error: 'Desktop only' }),
   sendDownloadResult: noopVoid,
   onStatus: () => noopVoid,
   onDownloadRequest: () => noopVoid,

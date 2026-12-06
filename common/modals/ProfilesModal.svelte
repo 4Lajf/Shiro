@@ -104,9 +104,23 @@
   $: viewCurrent = kit ? (kit.currentProfile ?? null) : $currentProfile
   $: viewProfiles = kit ? (kit.profiles ?? []) : $profiles
   $: viewSync = kit ? (kit.sync ?? []) : $sync
+  $: viewTvPicker = !kit && Boolean($modal[modal.PROFILE]?.data?.tvPicker) && Boolean(viewCurrent || viewProfiles.length)
   $: viewShowSignIn = kit
     ? (kit.showSignInButtons ?? (!viewCurrent && !viewProfiles.length))
-    : ($modal[modal.PROFILE]?.data || (!viewCurrent && !viewProfiles.length))
+    : ($modal[modal.PROFILE]?.data === true || (!viewCurrent && !viewProfiles.length))
+  $: tvPickerProfiles = [
+    ...(viewCurrent ? [{ profile: viewCurrent, active: true }] : []),
+    ...viewProfiles.map((profile) => ({ profile, active: false }))
+  ]
+
+  function handleTvSelect (entry) {
+    if (!entry?.active && entry?.profile) switchProfile(entry.profile)
+    close()
+  }
+
+  function openManageFromTvPicker () {
+    modal.open(modal.PROFILE, false)
+  }
 
   function close() {
     if (kit) {
@@ -181,7 +195,38 @@
   }
 </script>
 
-<SoftModal class='w-auto mw-350 profile-safe-height d-flex justify-content-center flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-30 pb-md-wh-30 mx-20 rounded' showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
+<SoftModal class='{viewTvPicker ? "w-auto mw-700" : "w-auto mw-350"} profile-safe-height d-flex justify-content-center flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-30 pb-md-wh-30 mx-20 rounded' showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
+  {#if viewTvPicker}
+    <div class='d-flex flex-column align-items-center py-20'>
+      <h3 class='font-weight-bold mb-5'>Who's watching?</h3>
+      <p class='text-muted font-size-14 mb-20'>Pick a profile to load their watchlist and progress.</p>
+      <div class='tv-profile-grid d-flex flex-wrap justify-content-center gap-20 mb-20'>
+        {#each tvPickerProfiles as entry (getProfileKey(entry.profile))}
+          {@const viewer = entry.profile?.viewer?.data?.Viewer}
+          <button
+            type='button'
+            class='tv-profile-tile d-flex flex-column align-items-center p-15 rounded border-0 pointer'
+            class:tv-profile-active={entry.active}
+            data-dpad-entry={entry.active ? '' : undefined}
+            use:click={() => handleTvSelect(entry)}
+          >
+            <div class='position-relative mb-10'>
+              <SmartImage class='h-100 w-100 rounded-circle' images={[viewer?.avatar?.large, viewer?.avatar?.medium, viewer?.picture, `./${getAvatar(viewer?.id)}`]} />
+              <img class='tv-auth-badge rounded-circle' src={isAniProfile(entry.profile) ? './anilist_icon.png' : './myanimelist_icon.png'} alt='' />
+            </div>
+            <div class='font-size-16 font-weight-bold text-truncate mw-150'>{viewer?.name || 'Profile'}</div>
+            {#if entry.active}
+              <span class='font-size-12 text-primary mt-2'>Current</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+      <div class='d-flex gap-10'>
+        <button type='button' class='btn btn-secondary' use:click={openManageFromTvPicker}>Manage profiles</button>
+        <button type='button' class='btn btn-secondary' use:click={close}>Continue</button>
+      </div>
+    </div>
+  {:else}
   <div class='d-flex flex-row'>
     {#if !viewCurrent && !viewProfiles.length}
       <h5 class='modal-title mt-20 mr-auto'>Sign in</h5>
@@ -275,9 +320,32 @@
       </button>
     {/if}
   </div>
+  {/if}
 </SoftModal>
 
 <style>
+  .tv-profile-tile {
+    background: var(--dark-color-light);
+    min-width: 14rem;
+    transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  }
+  .tv-profile-tile:focus-visible,
+  .tv-profile-tile:hover {
+    background: var(--dark-color-very-light);
+    transform: scale(1.05);
+    box-shadow: 0 0 0 2px var(--accent-color, #4f8cff);
+  }
+  .tv-profile-active {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+  }
+  .tv-auth-badge {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    height: 2.2rem;
+    width: 2.2rem;
+    border: 2px solid var(--dark-color);
+  }
   @media (hover: hover) and (pointer: fine) {
     .p-button:hover {
       background: var(--dark-color-light) !important;
