@@ -1,7 +1,14 @@
 import { BasePlayerEngine } from '../baseEngine.js'
-import { getShaderPreset } from '../shaders.js'
+import { resolveShaderPresetSpec } from '../shaders.js'
 import { MPV } from '@/modules/bridge.js'
 import { normalizeMpvTrackList, normalizeMpvChapterList } from '../trackMatcher.js'
+
+function resolveEffectiveAudioNorm (mode) {
+  const clean = ['off', 'balanced', 'night', 'auto-night'].includes(mode) ? mode : 'off'
+  if (clean !== 'auto-night') return clean
+  const hour = new Date().getHours()
+  return (hour >= 22 || hour < 7) ? 'night' : 'off'
+}
 
 /**
  * Electron Desktop `PlayerEngine` adapter backed by `electron-libmpv` + Electron 45 `sharedTexture`
@@ -222,6 +229,9 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     this.#loadedUrl = source.localPath || source.url
     this._buffering = true
     this._emit('buffering', { buffering: true })
+    // Clear any leftover A-B loop from a previous episode.
+    MPV.setProperty('ab-loop-a', 'no').catch?.(() => {})
+    MPV.setProperty('ab-loop-b', 'no').catch?.(() => {})
 
     const res = await MPV.load({
       url: source.url || '',
@@ -314,6 +324,7 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
 
   async addExternalSubtitle (source, select = true) {
     if (!source) return null
+    const prevIds = new Set(this._tracks.sub.map((t) => t.id))
     const flags = select ? 'select' : 'auto'
     if (source.content != null) {
       await MPV.addSubtitleContent({
@@ -321,15 +332,30 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
         name: String(source.name || 'Subtitle.ass'),
         select: !!select
       })
-      return true
+    } else {
+      const target = source.path || source.url
+      if (!target) return null
+      const title = source.name ? String(source.name).replace(/\.[^.]+$/, '') : ''
+      const args = ['sub-add', target, flags]
+      if (title) args.push(title)
+      await MPV.command(...args)
     }
-    const target = source.path || source.url
-    if (!target) return null
-    const title = source.name ? String(source.name).replace(/\.[^.]+$/, '') : ''
-    const args = ['sub-add', target, flags]
-    if (title) args.push(title)
-    await MPV.command(...args)
-    return true
+    // Wait briefly for mpv to expose the newly added subtitle track ID so callers can target it (e.g. Dual Sub).
+    for (let i = 0; i < 6; i++) {
+      const rawTracks = await MPV.getProperty('track-list', 'node').catch(() => null)
+      if (Array.isArray(rawTracks)) {
+        const normalized = normalizeMpvTrackList(rawTracks)
+        const added = normalized.sub.find((t) => !prevIds.has(t.id))
+        if (added) {
+          this._tracks = normalized
+          this._emit('trackschange', this._tracks)
+          return added
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    }
+    const fallback = this._tracks.sub.find((t) => !prevIds.has(t.id)) || this._tracks.sub[this._tracks.sub.length - 1]
+    return fallback || { ok: true }
   }
 
   async setSubtitleDelay (seconds) {
@@ -373,11 +399,12 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
   }
 
   async setVideoFit (fit) {
-    await MPV.setProperty('panscan', fit === 'cover' ? 1.0 : 0.0)
+    return this.setVideoAspect(fit === 'cover' ? 'fill' : 'auto')
   }
 
   async setVideoAspect (aspect = 'auto') {
-    const clean = ['auto', '16:9', '4:3', '21:9', 'fill'].includes(aspect) ? aspect : 'auto'
+    const mapped = aspect === 'fit' ? 'auto' : aspect
+    const clean = ['auto', '16:9', '4:3', 'fill'].includes(mapped) ? mapped : 'auto'
     this._videoAspect = clean
     if (clean === 'fill') {
       await MPV.setProperty('video-aspect-override', '-1')
@@ -391,10 +418,26 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     }
   }
 
-  async setAudioNormMode (mode = 'off') {
-    const clean = ['off', 'balanced', 'night'].includes(mode) ? mode : 'off'
+  async setAudioNormMode (mode = 'off', opts = {}) {
+    const clean = ['off', 'balanced', 'night', 'auto-night'].includes(mode) ? mode : 'off'
     this._audioNormMode = clean
-    await MPV.setProperty('shiru-audio-norm', clean)
+    const effective = resolveEffectiveAudioNorm(clean)
+    const rc = await MPV.setProperty('shiru-audio-norm', {
+      mode: effective,
+      dialogueBoost: Boolean(opts?.dialogueBoost)
+    })
+    return { applied: rc === undefined || rc >= 0, effective }
+  }
+
+  async setHwdecMode (mode = 'auto') {
+    const clean = mode === 'software' ? 'software' : 'auto'
+    this._hwdecMode = clean
+    await MPV.setProperty('shiru-hwdec-mode', clean)
+  }
+
+  async setSmoothMotion (enabled) {
+    this._smoothMotion = !!enabled
+    await MPV.setProperty('shiru-smooth-motion', !!enabled)
   }
 
   async frameStep (dir = 1) {
@@ -414,8 +457,10 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
       await MPV.setProperty('ab-loop-a', now)
       await MPV.setProperty('ab-loop-b', 'no')
     } else if (action === 'set-b' || (action === 'cycle' && this._abLoop.b == null)) {
-      const b = Math.max(now, (this._abLoop.a ?? 0) + 0.25)
-      this._abLoop = { a: this._abLoop.a ?? 0, b }
+      const a = this._abLoop.a ?? 0
+      const b = Math.max(now, a + 0.25)
+      if (this._abLoop.a == null) await MPV.setProperty('ab-loop-a', a)
+      this._abLoop = { a, b }
       await MPV.setProperty('ab-loop-b', b)
     } else {
       this._abLoop = { a: null, b: null }
@@ -429,11 +474,20 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     await MPV.setProperty('deband', !!enabled)
   }
 
-  async setShaderPreset (preset = 'off', customShaders = []) {
-    const def = getShaderPreset(preset)
+  async setShaderPreset (preset = 'off', customShaders = [], opts = {}) {
+    const spec = resolveShaderPresetSpec(preset, {
+      quality: opts?.quality === 'hq' ? 'hq' : 'fast',
+      videoHeight: Number(opts?.videoHeight) || this._videoHeight || 1080
+    })
     const list = Array.isArray(customShaders) ? customShaders.filter((x) => typeof x === 'string' && x.trim()) : []
-    this._shaderPreset = def.id
-    await MPV.setProperty('shiru-shader-preset', { preset: def.id, customShaders: list })
+    this._shaderPreset = spec.preset.id
+    await MPV.setProperty('shiru-shader-preset', {
+      preset: spec.preset.id,
+      customShaders: list,
+      quality: spec.tier,
+      videoHeight: Number(opts?.videoHeight) || this._videoHeight || 1080
+    })
+    return spec
   }
 
   async setMatchFrameRate (enabled) {

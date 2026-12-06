@@ -86,7 +86,7 @@ export const TvChannels = {
       return { ok: false }
     }
   },
-  syncPreviewChannel: async (programs = [], channelTitle = 'Shiru — Library & Airing') => {
+  syncPreviewChannel: async (programs = [], channelTitle = 'Shiru: Library & Airing') => {
     try {
       return await TvChannelsPlugin.syncPreviewChannel({ programs, channelTitle })
     } catch {

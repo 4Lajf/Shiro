@@ -70,7 +70,7 @@
               onAnswer: (go) => {
                 lastAction = go
                   ? `Confirmed sign-in to ${baseKit.localListWarning.service} (preview)`
-                  : 'Cancelled sign-in — keeping local list (preview)'
+                  : 'Cancelled sign-in: keeping local list (preview)'
               }
             }
           : null,

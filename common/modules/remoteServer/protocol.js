@@ -108,7 +108,8 @@ export function normalizeRemoteServerConfig (raw) {
     token,
     serverName,
     serverKind,
-    preferRemoteStream: src.preferRemoteStream !== false
+    preferRemoteStream: src.preferRemoteStream !== false,
+    autoWakeOnOpen: src.autoWakeOnOpen === true
   }
 }
 
@@ -154,7 +155,7 @@ export function buildRemoteStreamUrl (baseUrl, episodeId, token, opts = {}) {
   if (!base || !id || !tok) return ''
   let url = `${base}/remote/v1/stream/${id}?token=${tok}`
   const q = String(opts?.quality || '').toLowerCase()
-  if (q === '720p' || q === '480p') url += `&quality=${q}`
+  if (q === '720p' || q === '480p' || q === 'tv-compat') url += `&quality=${q}`
   const start = Number(opts?.startSec)
   if (Number.isFinite(start) && start > 0) url += `&start=${Math.floor(start)}`
   return url

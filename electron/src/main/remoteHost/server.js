@@ -238,11 +238,13 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
   const sseClients = new Map()
   const MAX_SSE_CLIENTS = 24
+  /** Last reported active playback for 1-tap cross-device handoff ("Continue from TV/PC"). */
+  let lastHandoff = null
   const SYNCED_SETTING_KEYS = new Set([
     'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
     'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
-    'playerAutocompleteThreshold', 'playerDeband', 'subtitleScale', 'subtitlePos',
-    'playerShaderPreset', 'playerMatchFrameRate', 'playerChapterSkip',
+    'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
+    'playerChapterSkip', 'showTrackPrefs',
     'trustedGroups', 'titleLanguage', 'theme'
   ])
   const ALLOWED_CAST_COMMANDS = new Set([
@@ -261,6 +263,19 @@ export function createRemoteHostServer (opts = {}) {
           cleanSettings[k] = typeof v === 'string' ? v.slice(0, 200) : v
         } else if (Array.isArray(v)) {
           cleanSettings[k] = v.slice(0, 100).map((x) => (typeof x === 'string' ? x.slice(0, 120) : x))
+        } else if (k === 'showTrackPrefs' && v && typeof v === 'object' && !Array.isArray(v)) {
+          const map = {}
+          let count = 0
+          for (const [mk, mv] of Object.entries(v)) {
+            if (++count > 500 || !mv || typeof mv !== 'object') continue
+            const idKey = String(mk).slice(0, 32)
+            map[idKey] = {
+              audio: typeof mv.audio === 'string' ? mv.audio.slice(0, 120) : undefined,
+              sub: typeof mv.sub === 'string' ? mv.sub.slice(0, 120) : undefined,
+              updatedAt: Number(mv.updatedAt) || 0
+            }
+          }
+          cleanSettings[k] = map
         }
       }
     }
@@ -733,7 +748,7 @@ export function createRemoteHostServer (opts = {}) {
         if (parts.length === 4) {
           const quality = String(urlObj.searchParams.get('quality') || '').toLowerCase()
           const startSec = Number(urlObj.searchParams.get('start')) || 0
-          if ((quality === '720p' || quality === '480p') && detectFfmpegPath()) {
+          if ((quality === '720p' || quality === '480p' || quality === 'tv-compat') && detectFfmpegPath()) {
             const ok = streamTranscodedEpisode(req, res, entry.path, { quality, startSec })
             if (ok) return
           }
@@ -920,7 +935,36 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'devices') {
-        return sendJson(req, res, 200, { ok: true, devices: listConnectedDevices() })
+        return sendJson(req, res, 200, { ok: true, devices: listConnectedDevices(), handoff: lastHandoff })
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'handoff') {
+        return sendJson(req, res, 200, { ok: true, handoff: lastHandoff })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'handoff') {
+        const body = await readJsonBody(req)
+        const mediaId = Number(body?.mediaId)
+        const episode = Number(body?.episode)
+        if (!Number.isSafeInteger(mediaId) || mediaId <= 0) {
+          lastHandoff = null
+          broadcastSse('handoff', { handoff: null })
+          return sendJson(req, res, 200, { ok: true, handoff: null })
+        }
+        lastHandoff = {
+          mediaId,
+          episode: Number.isFinite(episode) && episode > 0 ? episode : 1,
+          title: String(body?.title || '').trim().slice(0, 140),
+          currentTime: Math.max(0, Number(body?.currentTime) || 0),
+          duration: Math.max(0, Number(body?.duration) || 0),
+          paused: Boolean(body?.paused),
+          deviceId: String(body?.deviceId || '').trim().slice(0, 80),
+          deviceName: String(body?.deviceName || 'Shiru Device').trim().slice(0, 80),
+          deviceKind: String(body?.deviceKind || 'desktop').trim().slice(0, 24),
+          updatedAt: nowFn()
+        }
+        broadcastSse('handoff', { handoff: lastHandoff }, (c) => !lastHandoff.deviceId || c.deviceId !== lastHandoff.deviceId)
+        return sendJson(req, res, 200, { ok: true, handoff: lastHandoff })
       }
 
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'cast') {

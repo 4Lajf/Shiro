@@ -817,7 +817,7 @@
             class:is-ready={isReady}
             class:not-ready={!isReady}
             disabled={!connected}
-            title={isReady ? 'You are ready — click to mark not ready' : 'You are not ready — click to mark ready'}
+            title={isReady ? 'You are ready (click to mark not ready)' : 'You are not ready (click to mark ready)'}
             on:click={(e) => { e.currentTarget?.blur?.(); toggleReady() }}
           >
             {#if isReady}

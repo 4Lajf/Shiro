@@ -735,6 +735,15 @@
       />
     </SettingCard>
 
+    {#if normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl)}
+      <SettingCard title='Auto-wake PC when opening Shiru' description='Automatically sends a Wake-on-LAN or Remote Wake signal on startup if your PC appears asleep.'>
+        <div class='custom-switch fit-content'>
+          <input type='checkbox' id='remote-auto-wake' bind:checked={settings.remoteServer.autoWakeOnOpen} />
+          <label for='remote-auto-wake'>{settings.remoteServer.autoWakeOnOpen ? 'On' : 'Off'}</label>
+        </div>
+      </SettingCard>
+    {/if}
+
     {#if SUPPORTS.isAndroid}
       <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : 'One-click shortcuts to install/open Tailscale and adjust Android power & battery settings.'}>
         <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-450'>

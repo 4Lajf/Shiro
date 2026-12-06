@@ -299,7 +299,7 @@
                         Only this PC can reach the local index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
                       {:else if exposeMode === 'tailscale'}
                         {#if tailscaleIp}
-                          Reachable on this PC and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code> — never exposed on public Wi-Fi.
+                          Reachable on this PC and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code>, never exposed on public Wi-Fi.
                         {:else}
                           Tailscale wasn't detected yet. The server will bind locally and attach automatically once Tailscale connects.
                         {/if}

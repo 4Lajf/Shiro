@@ -8,6 +8,7 @@
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { isOfflineCacheSupported, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
   import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -52,6 +53,38 @@
   let metaRetry = null
   /** @type {Set<number>} */
   let grabbingEps = new Set()
+  let savingOfflineShow = false
+
+  $: remoteShowEps = media?.id ? ($remoteEpisodesByMedia.get(media.id) || []) : []
+  $: canSaveShowOffline = isOfflineCacheSupported() && $remoteServerEnabled && remoteShowEps.length > 0
+
+  async function saveNextEpisodesOffline () {
+    if (savingOfflineShow || !media?.id) return
+    const watched = Number(card?.watched) || 0
+    const candidates = remoteShowEps
+      .filter((e) => Number(e.episode) > watched && !getOfflineEpisode(media.id, Number(e.episode)))
+      .sort((a, b) => Number(a.episode) - Number(b.episode))
+      .slice(0, 3)
+    const picks = candidates.length
+      ? candidates
+      : remoteShowEps.filter((e) => !getOfflineEpisode(media.id, Number(e.episode))).slice(0, 3)
+    if (!picks.length) {
+      toast.info('All available episodes are already saved offline')
+      return
+    }
+    savingOfflineShow = true
+    try {
+      let saved = 0
+      for (const ep of picks) {
+        const res = await saveRemoteEpisodeOffline(ep, { mediaTitle: title })
+        if (res?.ok) saved++
+      }
+      if (saved) toast.success(`Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing`, { description: title })
+      else toast.error('Could not save episodes offline')
+    } finally {
+      savingOfflineShow = false
+    }
+  }
 
   onDestroy(() => {
     clearTimeout(metaFetchTimer)
@@ -509,6 +542,12 @@
           <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
             <span>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
+          </button>
+          {/if}
+          {#if canSaveShowOffline}
+          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' disabled={savingOfflineShow} on:click={saveNextEpisodesOffline}>
+            <Download size='1.5rem' />
+            <span>{savingOfflineShow ? 'Saving offline...' : 'Save next 3 offline'}</span>
           </button>
           {/if}
           <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>

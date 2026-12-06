@@ -324,24 +324,65 @@ export class ElectronMpvController {
     if (!this.#player || !this.#initialized || !name) return -1
     if (name === 'shiru-shader-preset') {
       if (value && typeof value === 'object') {
-        return this.#applyShaderPreset(String(value.preset || 'off'), Array.isArray(value.customShaders) ? value.customShaders : [])
+        return this.#applyShaderPreset(
+          String(value.preset || 'off'),
+          Array.isArray(value.customShaders) ? value.customShaders : [],
+          { quality: value.quality === 'hq' ? 'hq' : 'fast', videoHeight: Number(value.videoHeight) || 1080 }
+        )
       }
-      return this.#applyShaderPreset(String(value || 'off'), [])
+      return this.#applyShaderPreset(String(value || 'off'), [], {})
     }
     if (name === 'shiru-audio-norm') {
-      const mode = String(value || 'off')
-      if (mode === 'balanced') return this.#player.property('af', 'lavfi=[dynaudnorm=f=250:g=31:m=3]')
-      if (mode === 'night') return this.#player.property('af', 'lavfi=[dynaudnorm=f=150:g=15:m=8]')
-      return this.#player.property('af', '')
+      const cfg = (value && typeof value === 'object')
+        ? { mode: String(value.mode || 'off'), dialogueBoost: Boolean(value.dialogueBoost) }
+        : { mode: String(value || 'off'), dialogueBoost: false }
+      return this.#applyAudioFilters(cfg)
+    }
+    if (name === 'shiru-hwdec-mode') {
+      const mode = String(value || 'auto')
+      return this.#player.property('hwdec', mode === 'software' ? 'no' : 'auto-safe')
+    }
+    if (name === 'shiru-smooth-motion') {
+      const enabled = Boolean(value)
+      if (enabled) {
+        this.#player.property('video-sync', 'display-resample')
+        this.#player.property('interpolation', true)
+        this.#player.property('tscale', 'oversample')
+      } else {
+        this.#player.property('interpolation', false)
+        this.#player.property('video-sync', 'audio')
+      }
+      return 0
     }
     return this.#player.property(String(name), value)
   }
 
-  #applyShaderPreset (preset, customShaders = []) {
+  #applyAudioFilters ({ mode = 'off', dialogueBoost = false } = {}) {
     if (!this.#player || !this.#initialized) return -1
-    const resolved = this.shaderManager.resolveShaderChain(preset, customShaders)
+    // Remove only Shiru's labeled filters so user/mpv filters stay intact.
+    try { this.#player.command('af', 'remove', '@shiru_norm') } catch {}
+    try { this.#player.command('af', 'remove', '@shiru_dialogue') } catch {}
+    let rc = 0
+    if (mode === 'balanced') {
+      rc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]')
+    } else if (mode === 'night') {
+      rc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]')
+    }
+    if (rc < 0) {
+      this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=${mode}, rc=${rc})`)
+    }
+    if (dialogueBoost) {
+      const drc = this.#player.command('af', 'add', '@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]')
+      if (drc < 0) this.#log?.warn?.(`[mpv] dialogue boost filter failed to apply (rc=${drc})`)
+    }
+    return rc
+  }
+
+  #applyShaderPreset (preset, customShaders = [], opts = {}) {
+    if (!this.#player || !this.#initialized) return -1
+    const resolved = this.shaderManager.resolveShaderChain(preset, customShaders, opts)
     if (resolved.missingAnime4K) {
-      this.#log?.warn?.(`[mpv] preset "${preset}" requires Anime4K v4; using built-in clarity fallback until installed`)
+      this.#log?.warn?.(`[mpv] preset "${preset}" requires Anime4K v4; using Light Sharpen fallback until installed`)
     }
     this.#player.property('sharpen', Number(resolved.sharpen) || 0)
     if (resolved.files.length) {

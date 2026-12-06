@@ -129,7 +129,8 @@
              show a read-only remote downloads & saved-episodes drawer instead of a local DownloadDrawer. -->
         {#if !SUPPORTS.isTV}
           <DownloadDrawer appLevel />
-        {:else if $remoteServerEnabled}
+        {/if}
+        {#if $remoteServerEnabled && (SUPPORTS.isTV || SUPPORTS.isAndroid)}
           <RemoteDownloadsDrawer />
         {/if}
       </div>

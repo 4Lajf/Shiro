@@ -14,7 +14,10 @@ import {
   onRemoteCastCommand,
   remoteLibraryEpisodes,
   playRemoteEpisode,
-  sendCastCommand
+  sendCastCommand,
+  flushRemoteProgressPush,
+  publishPlaybackHandoff,
+  remoteHandoffState
 } from './client.js'
 import { findRemoteEpisode } from './protocol.js'
 import Debug from 'debug'
@@ -22,6 +25,8 @@ import Debug from 'debug'
 const debug = Debug('ui:tv-cast')
 
 export const tvRemoteOpen = writable(false)
+/** Live local player snapshot registered by PlayerPage for 1-tap Handoff ("Continue on TV"). */
+export const localPlaybackSnapshot = writable(null)
 
 /** @type {Set<(cmd: { command: string, payload: any, fromDeviceName: string }) => void>} */
 const playerListeners = new Set()
@@ -86,9 +91,10 @@ async function handleIncomingCast (ev) {
       } catch {}
     }
 
+    const startSec = Math.max(0, Number(payload.startTime) || 0)
     if (remoteEp) {
-      toast.info(`Playing from ${from}`, { description: payload.title || remoteEp.name })
-      await playRemoteEpisode(remoteEp, { media, episode })
+      toast.info(`Continuing from ${from}`, { description: payload.title || remoteEp.name })
+      await playRemoteEpisode(remoteEp, { media, episode, startSec })
       return
     }
     if (media && episode != null) {
@@ -112,6 +118,69 @@ export function initTvCastReceiver () {
   onRemoteCastCommand((ev) => {
     handleIncomingCast(ev).catch((err) => debug('cast handler error:', err))
   })
+}
+
+/**
+ * True 1-tap Live Handoff: flushes the exact current timestamp, pauses local playback,
+ * and opens the episode on the target TV/device at that exact second.
+ */
+export async function handoffPlaybackToDevice (targetDeviceId = '') {
+  const snap = localPlaybackSnapshot.value
+  if (!snap?.media?.id) return { ok: false, error: 'Nothing is playing right now' }
+  const currentTime = Math.max(0, Number(snap.getCurrentTime?.() ?? snap.currentTime) || 0)
+  const duration = Math.max(0, Number(snap.duration) || 0)
+  const title = snap.media.title?.userPreferred || snap.media.title?.romaji || ''
+  try { snap.pause?.() } catch {}
+  try { snap.saveProgressNow?.() } catch {}
+  await flushRemoteProgressPush().catch(() => {})
+  await publishPlaybackHandoff({
+    mediaId: snap.media.id,
+    episode: snap.episode ?? 1,
+    title,
+    currentTime,
+    duration,
+    paused: true
+  }).catch(() => {})
+  const res = await castToTv('playEpisode', {
+    anilistId: snap.media.id,
+    episode: snap.episode ?? 1,
+    title,
+    startTime: currentTime
+  }, targetDeviceId)
+  if (res?.ok) {
+    toast.success('Handed off to TV', { description: `${title}${snap.episode != null ? ` · Ep ${snap.episode}` : ''}` })
+  }
+  return res
+}
+
+/**
+ * Reverse 1-tap Live Handoff: pull active playback reported by TV/PC onto this device at exact timestamp.
+ */
+export async function resumeFromRemoteHandoff (handoff = null) {
+  const h = handoff || remoteHandoffState.value
+  if (!h?.mediaId) return { ok: false }
+  const ep = Number(h.episode) || 1
+  const startSec = Math.max(0, Number(h.currentTime) || 0)
+  let media = null
+  try {
+    const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
+    const res = await anilistClient.searchIDSingle({ id: Number(h.mediaId) })
+    media = res?.data?.Media || null
+  } catch {}
+  const remoteEp = findRemoteEpisode(remoteLibraryEpisodes.value, Number(h.mediaId), ep)
+  if (remoteEp) {
+    remoteHandoffState.set(null)
+    return playRemoteEpisode(remoteEp, { media, episode: ep, startSec })
+  }
+  if (media) {
+    remoteHandoffState.set(null)
+    const { playAnime } = await import('@/components/MediaHandler.svelte')
+    if (typeof playAnime === 'function') {
+      playAnime(media, ep)
+      return { ok: true }
+    }
+  }
+  return { ok: false }
 }
 
 /**

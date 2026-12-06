@@ -14,6 +14,8 @@
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
+  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
@@ -92,6 +94,7 @@
   let activeStatus = 'CURRENT'
   let activeInitialized = false
   let searchText = ''
+  let offlineOnly = false
   /** @type {SortKey} */
   let sortKey = 'title'
   let sortAsc = true
@@ -472,7 +475,11 @@
     else toast.success(`Deleted ${formatBytes(freed)}`, { description: [free.trim(), notAgainLine(markedCount)].filter(Boolean).join(' ') || undefined, duration: markedCount ? 9000 : 6000 })
   }
 
-  $: filteredCards = filterCards(cards, searchText, cardMeta)
+  $: offlineList = Object.values($offlineEpisodes || {})
+  $: offlineMediaIds = new Set(offlineList.map((e) => Number(e?.anilistId)).filter((n) => Number.isFinite(n) && n > 0))
+  $: if (offlineOnly && !offlineMediaIds.size) offlineOnly = false
+
+  $: filteredCards = filterCards(offlineOnly ? allCards.filter((c) => offlineMediaIds.has(Number(c.media.id))) : cards, searchText, cardMeta)
     .slice()
     .sort((a, b) => {
       // Shows with episodes on disk first in each tab (always, since the settings cut of 2026-11-10).
@@ -788,6 +795,21 @@
   </div>
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+    <RemoteStatusBanner />
+    {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+      <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
+        <button
+          type='button'
+          class='btn btn-sm {offlineOnly ? "btn-primary" : "bg-dark-light text-muted"} shadow-none border-0'
+          on:click={() => { offlineOnly = !offlineOnly }}
+        >
+          Offline on phone ({offlineList.length} ep{offlineList.length === 1 ? '' : 's'})
+        </button>
+        {#if offlineOnly}
+          <span class='font-size-12 text-muted'>Showing shows saved on this phone for airplane mode.</span>
+        {/if}
+      </div>
+    {/if}
     {#if usesTemporaryFolder($appSettings)}
       <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice; signed
          in or not (a signed-out viewer downloads too). -->

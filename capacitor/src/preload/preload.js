@@ -309,5 +309,5 @@ window.android = {
   openPowerSettings: () => RemoteDiscovery.openPowerSettings(),
   scanQrCode: () => QrScanner.scan(),
   syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs),
-  syncTvPreviewChannel: (programs = [], channelTitle = 'Shiru — Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
+  syncTvPreviewChannel: (programs = [], channelTitle = 'Shiru: Library & Airing') => TvChannels.syncPreviewChannel(programs, channelTitle)
 }

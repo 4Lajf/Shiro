@@ -90,7 +90,7 @@ export function scheduleTvWatchNextSync () {
     if (typeof ANDROID.syncTvPreviewChannel === 'function') {
       const channelPrograms = buildPreviewChannelPrograms(remoteLibraryEpisodes.value || [], programs, cached)
       if (channelPrograms.length) {
-        ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiru — Library & Airing').catch(() => {})
+        ANDROID.syncTvPreviewChannel(channelPrograms, 'Shiru: Library & Airing').catch(() => {})
       }
     }
   }, 2000)

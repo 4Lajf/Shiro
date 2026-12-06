@@ -3,9 +3,12 @@ package watch.shiru.plugin
 import android.annotation.SuppressLint
 import android.content.ContentUris
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.util.Log
 import androidx.tvprovider.media.tv.Channel
+import androidx.tvprovider.media.tv.ChannelLogoUtils
 import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
@@ -100,6 +103,7 @@ class TvChannels : Plugin() {
 
                     if (posterUrl.startsWith("http://") || posterUrl.startsWith("https://")) {
                         builder.setPosterArtUri(Uri.parse(posterUrl))
+                        builder.setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_2_3)
                     }
                     if (durationMs > 0L) {
                         builder.setDurationMillis(durationMs.toInt())
@@ -142,14 +146,14 @@ class TvChannels : Plugin() {
     }
 
     /**
-     * Publishes a dedicated Shiru Home Screen Preview Channel row ("Shiru — Library & Airing")
+     * Publishes a dedicated Shiru Home Screen Preview Channel row ("Shiru: Library & Airing")
      * on Android TV / Google TV launchers alongside the system Watch Next row.
      */
     @SuppressLint("RestrictedApi")
     @PluginMethod
     fun syncPreviewChannel(call: PluginCall) {
         val items = call.getArray("programs")
-        val channelTitle = call.getString("channelTitle", "Shiru — Library & Airing") ?: "Shiru — Library & Airing"
+        val channelTitle = call.getString("channelTitle", "Shiru: Library & Airing") ?: "Shiru: Library & Airing"
         if (!isLeanbackDevice() || items == null) {
             call.resolve(JSObject().put("ok", false).put("supported", isLeanbackDevice()))
             return
@@ -188,6 +192,16 @@ class TvChannels : Plugin() {
                     val insertedUri = resolver.insert(TvContractCompat.Channels.CONTENT_URI, channel.toContentValues())
                     if (insertedUri != null) {
                         channelId = ContentUris.parseId(insertedUri)
+                        try {
+                            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+                            val w = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 160
+                            val h = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 160
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(bmp)
+                            drawable.setBounds(0, 0, canvas.width, canvas.height)
+                            drawable.draw(canvas)
+                            ChannelLogoUtils.storeChannelLogo(context, channelId, bmp)
+                        } catch (_: Exception) {}
                         TvContractCompat.requestChannelBrowsable(context, channelId)
                     }
                 }
@@ -222,6 +236,7 @@ class TvChannels : Plugin() {
 
                     if (posterUrl.startsWith("http://") || posterUrl.startsWith("https://")) {
                         builder.setPosterArtUri(Uri.parse(posterUrl))
+                        builder.setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_2_3)
                     }
                     resolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, builder.build().toContentValues())
                     synced++

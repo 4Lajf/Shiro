@@ -18,25 +18,38 @@ export function parseAnimeToshoAttachments (entries = [], episode = null) {
   const out = []
   const seen = new Set()
   const epNum = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
+  const pushCandidate = (rawUrl, rawLabel, idSuffix, size = 0, lang = 'eng') => {
+    const url = String(rawUrl || '').trim()
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return
+    // Accept plain-text subtitle files and gzip-compressed subtitle files (skip raw .7z/.xz archives that need external tools).
+    if (!/\.(ass|ssa|srt|vtt)(\.gz)?($|\?)/i.test(url)) return
+    seen.add(url)
+    const ext = (url.match(/\.(ass|ssa|srt|vtt)(?=\.gz|$|\?)/i)?.[1] || 'ass').toLowerCase()
+    const cleanTitle = String(rawLabel || '').trim()
+    out.push({
+      id: `tosho:${idSuffix}`,
+      source: 'AnimeTosho',
+      name: `${cleanTitle.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
+      label: cleanTitle.slice(0, 90) || 'AnimeTosho subtitle',
+      lang: lang || 'eng',
+      url,
+      gzipped: /\.gz($|\?)/i.test(url),
+      size: Number(size) || 0
+    })
+  }
   for (const item of Array.isArray(entries) ? entries : []) {
     if (!item || typeof item !== 'object') continue
     const title = String(item.title || '').trim()
-    const url = String(item.subtitles_url || '').trim()
-    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue
-    // Only include direct plain-text subtitle attachments (skip `.xz`/`.7z`/`.zip` archives unless plain text).
-    if (!/\.(ass|ssa|srt|vtt)($|\?)/i.test(url)) continue
-    seen.add(url)
-    const ext = (url.match(/\.(ass|ssa|srt|vtt)(?=$|\?)/i)?.[1] || 'ass').toLowerCase()
-    out.push({
-      id: `tosho:${item.id || out.length}`,
-      source: 'AnimeTosho',
-      name: `${title.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
-      label: title.slice(0, 90) || 'AnimeTosho subtitle',
-      lang: 'eng',
-      url,
-      size: Number(item.total_size) || 0
-    })
-    if (out.length >= 12) break
+    if (item.subtitles_url) {
+      pushCandidate(item.subtitles_url, title, `${item.id || out.length}`, item.total_size)
+    }
+    if (Array.isArray(item.attachments)) {
+      for (let i = 0; i < item.attachments.length; i++) {
+        const att = item.attachments[i]
+        pushCandidate(att?.url, att?.name || title, `${item.id || out.length}-a${i}`, att?.size || item.total_size, att?.lang)
+      }
+    }
+    if (out.length >= 16) break
   }
   return out
 }
@@ -162,7 +175,14 @@ export async function downloadOnlineSubtitle (url, { fetchImpl = globalThis.fetc
   try {
     const res = await fetchImpl(clean)
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
-    const text = await res.text()
+    let text = ''
+    if (/\.gz($|\?)/i.test(clean) && typeof DecompressionStream === 'function' && res.body) {
+      const ds = new DecompressionStream('gzip')
+      const decompressed = new Response(res.body.pipeThrough(ds))
+      text = await decompressed.text()
+    } else {
+      text = await res.text()
+    }
     if (!text || text.length > 15 * 1024 * 1024 || text.includes('\0')) {
       return { ok: false, error: 'Subtitle file is empty or binary' }
     }

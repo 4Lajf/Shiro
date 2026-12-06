@@ -259,18 +259,29 @@ export class MockEngineAdapter extends BasePlayerEngine {
     this.#deband = !!enabled
   }
 
-  async setShaderPreset (preset = 'off', customShaders = []) {
+  async setShaderPreset (preset = 'off', customShaders = [], _opts = {}) {
     const def = getShaderPreset(preset)
     this._shaderPreset = def.id
     this._customShaders = Array.isArray(customShaders) ? [...customShaders] : []
+    return { preset: def }
   }
 
-  async setAudioNormMode (mode = 'off') {
-    this._audioNormMode = ['off', 'balanced', 'night'].includes(mode) ? mode : 'off'
+  async setAudioNormMode (mode = 'off', _opts = {}) {
+    this._audioNormMode = ['off', 'balanced', 'night', 'auto-night'].includes(mode) ? mode : 'off'
+    return { applied: true, effective: this._audioNormMode }
+  }
+
+  async setHwdecMode (mode = 'auto') {
+    this._hwdecMode = mode === 'software' ? 'software' : 'auto'
+  }
+
+  async setSmoothMotion (enabled) {
+    this._smoothMotion = !!enabled
   }
 
   async setVideoAspect (aspect = 'auto') {
-    this._videoAspect = ['auto', '16:9', '4:3', '21:9', 'fill'].includes(aspect) ? aspect : 'auto'
+    const mapped = aspect === 'fit' ? 'auto' : aspect
+    this._videoAspect = ['auto', '16:9', '4:3', 'fill'].includes(mapped) ? mapped : 'auto'
   }
 
   async frameStep (dir = 1) {

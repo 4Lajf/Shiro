@@ -291,7 +291,7 @@
               </div>
               {#if isLesser}
                 <div class='notice-text mt-4'>
-                  Upgrading from an earlier version — <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>view previous releases</button>.
+                  Upgrading from an earlier version? <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
                 </div>
               {/if}
             </div>

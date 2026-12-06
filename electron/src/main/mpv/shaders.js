@@ -5,7 +5,7 @@ import zlib from 'node:zlib'
 import {
   ANIME4K_RELEASE,
   BUILTIN_GLSL_SHADERS,
-  getShaderPreset,
+  resolveShaderPresetSpec,
   parseGlslDescription,
   isValidGlslShaderText
 } from '../../../../common/modules/player/shaders.js'
@@ -116,7 +116,11 @@ export function createShaderManager (rootDir) {
     try {
       fs.mkdirSync(builtinDir, { recursive: true })
       const filePath = path.join(builtinDir, filename)
-      if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, source, 'utf8')
+      let current = ''
+      try {
+        if (fs.existsSync(filePath)) current = fs.readFileSync(filePath, 'utf8')
+      } catch {}
+      if (current !== source) fs.writeFileSync(filePath, source, 'utf8')
       return filePath
     } catch {
       return ''
@@ -178,10 +182,12 @@ export function createShaderManager (rootDir) {
       if (typeof fetchImpl !== 'function') {
         return { ok: false, error: 'Fetch is unavailable in this environment' }
       }
-      const res = await fetchImpl(ANIME4K_RELEASE.url, {
+      const fetchOpts = {
         headers: { 'User-Agent': 'Shiru-ShaderManager' },
         redirect: 'follow'
-      })
+      }
+      if (typeof AbortSignal?.timeout === 'function') fetchOpts.signal = AbortSignal.timeout(25000)
+      const res = await fetchImpl(ANIME4K_RELEASE.url, fetchOpts)
       if (!res.ok) {
         return { ok: false, error: `Could not download Anime4K (HTTP ${res.status})` }
       }
@@ -269,18 +275,17 @@ export function createShaderManager (rootDir) {
   }
 
   /**
-   * Resolve a preset ID (and optional ordered custom shader filenames) into mpv shader paths + sharpen amount.
+   * Resolve a preset ID (and optional ordered custom shader filenames + quality/height) into mpv shader paths + sharpen amount.
    * @param {string} presetId
    * @param {string[]} [customShaderNames]
-   * @returns {{ presetId: string, sharpen: number, files: string[], missingAnime4K: boolean }}
+   * @param {{ quality?: 'fast' | 'hq', videoHeight?: number }} [opts]
+   * @returns {{ presetId: string, modeLabel: string, sharpen: number, files: string[], missingAnime4K: boolean }}
    */
-  function resolveShaderChain (presetId, customShaderNames = []) {
-    const preset = getShaderPreset(presetId)
+  function resolveShaderChain (presetId, customShaderNames = [], opts = {}) {
+    const spec = resolveShaderPresetSpec(presetId, opts)
+    const preset = spec.preset
     if (preset.id === 'off') {
-      return { presetId: 'off', sharpen: 0, files: [], missingAnime4K: false }
-    }
-    if (preset.id === 'sharpen') {
-      return { presetId: 'sharpen', sharpen: preset.sharpen, files: [], missingAnime4K: false }
+      return { presetId: 'off', modeLabel: '', sharpen: 0, files: [], missingAnime4K: false }
     }
     if (preset.isCustom) {
       ensureDirs()
@@ -296,26 +301,28 @@ export function createShaderManager (rootDir) {
         const a4kPath = path.join(anime4kDir, safe)
         if (fs.existsSync(a4kPath)) files.push(a4kPath)
       }
-      return { presetId: 'custom', sharpen: 0, files, missingAnime4K: false }
+      return { presetId: 'custom', modeLabel: 'Custom', sharpen: 0, files, missingAnime4K: false }
     }
-    if (preset.requiresAnime4K) {
-      const files = preset.anime4kFiles.map((f) => path.join(anime4kDir, f)).filter((p) => fs.existsSync(p))
-      if (files.length === preset.anime4kFiles.length) {
-        return { presetId: preset.id, sharpen: 0, files, missingAnime4K: false }
+    if (spec.requiresAnime4K) {
+      const files = spec.anime4kFiles.map((f) => path.join(anime4kDir, f)).filter((p) => fs.existsSync(p))
+      if (files.length === spec.anime4kFiles.length) {
+        return { presetId: preset.id, modeLabel: spec.modeLabel, sharpen: 0, files, missingAnime4K: false }
       }
-      // Graceful fallback when Anime4K is not installed yet so playback never breaks.
+      // Graceful fallback when Anime4K is not installed yet (same light shader as Android).
       const fallback = ensureBuiltinShader('shiru-anime-fast.glsl')
       return {
         presetId: preset.id,
-        sharpen: 0.15,
+        modeLabel: 'Light Sharpen (Anime4K not installed)',
+        sharpen: 0,
         files: fallback ? [fallback] : [],
         missingAnime4K: true
       }
     }
-    const files = (preset.builtinFiles || []).map((f) => ensureBuiltinShader(f)).filter(Boolean)
+    const files = (spec.builtinFiles || []).map((f) => ensureBuiltinShader(f)).filter(Boolean)
     return {
       presetId: preset.id,
-      sharpen: Number(preset.sharpen) || 0,
+      modeLabel: preset.shortLabel,
+      sharpen: Number(spec.sharpen) || 0,
       files,
       missingAnime4K: false
     }

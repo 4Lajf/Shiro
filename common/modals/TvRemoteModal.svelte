@@ -4,7 +4,7 @@
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { remoteConnectedDevices, refreshRemoteDevices } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
-  import { tvRemoteOpen, castToTv } from '@/modules/remoteServer/tvCast.js'
+  import { tvRemoteOpen, castToTv, handoffPlaybackToDevice, localPlaybackSnapshot } from '@/modules/remoteServer/tvCast.js'
 
   let selectedDeviceId = ''
   let searchQuery = ''
@@ -52,6 +52,15 @@
   }
 
   async function sendCurrentEpisode () {
+    if ($localPlaybackSnapshot?.media?.id) {
+      busy = true
+      try {
+        await handoffPlaybackToDevice(selectedDeviceId)
+      } finally {
+        busy = false
+      }
+      return
+    }
     if (!activeMedia?.id) return
     await send('playEpisode', {
       anilistId: activeMedia.id,
@@ -100,7 +109,7 @@
       {#if activeMedia?.id}
         <button type='button' class='btn btn-primary w-full d-flex align-items-center justify-content-center' style='gap: 0.6rem;' disabled={!targetList.length || busy} on:click={sendCurrentEpisode}>
           <Send size='1.5rem' />
-          <span class='text-truncate'>Play on TV: {activeMedia.title?.userPreferred || activeMedia.title?.romaji || 'Current'}{#if activeEp != null} · Ep {activeEp}{/if}</span>
+          <span class='text-truncate'>Continue on TV: {activeMedia.title?.userPreferred || activeMedia.title?.romaji || 'Current'}{#if activeEp != null} · Ep {activeEp}{/if}</span>
         </button>
       {/if}
 

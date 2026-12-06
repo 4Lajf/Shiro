@@ -219,7 +219,7 @@ export function recommendRemoteWakeStrategy (ctx = {}) {
       id: 'router-wol',
       badge: 'Best $0 option',
       title: `Use your ${router.vendor} router`,
-      detail: `Your router (${router.vendor}) supports built-in Wake-on-LAN or Tailscale directly on the router — wake your PC from anywhere with zero extra hardware.`
+      detail: `Your router (${router.vendor}) supports built-in Wake-on-LAN or Tailscale directly on the router, so you can wake your PC from anywhere with zero extra hardware.`
     })
   }
 
@@ -255,9 +255,9 @@ export function recommendRemoteWakeStrategy (ctx = {}) {
 
   let headline = ''
   if (router.kind === 'prosumer') {
-    headline = `Detected ${router.vendor} router — you can wake this PC at home directly and away via your router with $0 extra hardware.`
+    headline = `Detected ${router.vendor} router: you can wake this PC at home directly and away via your router with $0 extra hardware.`
   } else if (router.kind === 'isp') {
-    headline = `Detected ${router.vendor} — waking at home works over Wi-Fi; waking away from home needs either an always-on Tailscale relay (e.g. TV box/Pi) or a $10 smart plug.`
+    headline = `Detected ${router.vendor}: waking at home works over Wi-Fi; waking away from home needs either an always-on Tailscale relay (e.g. TV box/Pi) or a $10 smart plug.`
   } else {
     headline = `Home Wi-Fi wake works directly once OS + BIOS WoL are enabled. For waking away from home, use a Tailscale LAN relay or a smart plug.`
   }
@@ -273,7 +273,7 @@ export function recommendRemoteWakeStrategy (ctx = {}) {
 function buildWindowsGuide ({ interfaceName = 'Ethernet', isWifi = false, osReady = false, fastStartupEnabled = false } = {}) {
   const steps = []
   if (isWifi) {
-    steps.push(`Your active connection ("${interfaceName}") is Wi-Fi. Most PCs only support Wake-on-LAN over wired Ethernet — plug in an Ethernet cable if waking doesn't respond.`)
+    steps.push(`Your active connection ("${interfaceName}") is Wi-Fi. Most PCs only support Wake-on-LAN over wired Ethernet; plug in an Ethernet cable if waking doesn't respond.`)
   }
   if (!osReady) {
     steps.push(`Windows Device Manager: Open Device Manager → Network adapters → right-click "${interfaceName}" → Properties → Power Management → check "Allow this device to wake the computer" and "Only allow a magic packet to wake the computer".`)
@@ -497,7 +497,7 @@ export async function autoConfigureWol () {
         needsManualSetup: !after.osReady,
         message: after.osReady
           ? `Wake-on-LAN enabled on ${after.interfaceName}! Make sure BIOS "Wake on PCI-E" is also enabled.`
-          : 'Adapter did not report Wake-on-LAN as enabled after elevation — follow the setup guide below.',
+          : 'Adapter did not report Wake-on-LAN as enabled after elevation. Follow the setup guide below.',
         status: after
       }
     } catch (err) {

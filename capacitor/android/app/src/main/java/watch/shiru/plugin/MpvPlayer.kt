@@ -58,7 +58,7 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
         private const val BUILTIN_FAST_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Quick Line Clarity
+//!DESC Shiru Light Sharpen v2
 vec4 hook() {
   float c = HOOKED_texOff(0).x;
   float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -67,7 +67,7 @@ vec4 hook() {
   float w = HOOKED_texOff(vec2(-1.0, 0.0)).x;
   float blur = 0.25 * (n + s + e + w);
   float edge = c - blur;
-  float strength = 0.42 * smoothstep(0.012, 0.06, abs(edge));
+  float strength = 0.45 * smoothstep(0.012, 0.06, abs(edge));
   return vec4(clamp(c + edge * strength, 0.0, 1.0), 0.0, 0.0, 1.0);
 }
 """
@@ -633,6 +633,17 @@ vec4 hook() {
                 call.resolve()
                 return@post
             }
+            if (name == "shiru-screen-brightness") {
+                val level = (raw as? Number)?.toFloat() ?: -1f
+                val act = activity
+                if (act != null) {
+                    val lp = act.window.attributes
+                    lp.screenBrightness = if (level < 0f) -1f else level.coerceIn(0.02f, 1.0f)
+                    act.window.attributes = lp
+                }
+                call.resolve()
+                return@post
+            }
             val player = mpv
             if (player != null) {
                 if (name == "shiru-shader-preset") {
@@ -640,14 +651,25 @@ vec4 hook() {
                     call.resolve()
                     return@post
                 }
+                if (name == "shiru-hwdec-mode") {
+                    val mode = raw?.toString() ?: "auto"
+                    player.setPropertyString("hwdec", if (mode == "software") "no" else "mediacodec-copy")
+                    call.resolve()
+                    return@post
+                }
                 if (name == "shiru-audio-norm") {
-                    val mode = raw?.toString() ?: "off"
-                    val af = when (mode) {
-                        "balanced" -> "lavfi=[dynaudnorm=f=250:g=31:m=3]"
-                        "night" -> "lavfi=[dynaudnorm=f=150:g=15:m=8]"
-                        else -> ""
+                    val obj = raw as? org.json.JSONObject
+                    val mode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
+                    val dialogueBoost = obj?.optBoolean("dialogueBoost", false) ?: false
+                    try { player.command("af", "remove", "@shiru_norm") } catch (_: Exception) {}
+                    try { player.command("af", "remove", "@shiru_dialogue") } catch (_: Exception) {}
+                    when (mode) {
+                        "balanced" -> player.command("af", "add", "@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]")
+                        "night" -> player.command("af", "add", "@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]")
                     }
-                    player.setPropertyString("af", af)
+                    if (dialogueBoost) {
+                        player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
+                    }
                     call.resolve()
                     return@post
                 }
@@ -1030,7 +1052,10 @@ vec4 hook() {
         }
         return try {
             val file = File(shaderBuiltinDir(), name)
-            if (!file.exists()) file.writeText(src, Charsets.UTF_8)
+            val existing = if (file.exists()) {
+                try { file.readText(Charsets.UTF_8) } catch (_: Exception) { "" }
+            } else ""
+            if (existing != src) file.writeText(src, Charsets.UTF_8)
             file
         } catch (_: Exception) {
             null
@@ -1133,7 +1158,7 @@ vec4 hook() {
                     }
                 }
             }
-        } else if (preset == "anime4k-fast") {
+        } else if (preset == "light-sharpen" || preset == "anime4k-fast" || preset == "sharpen") {
             ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
         } else if (preset == "anime4k-hq") {
             ensureBuiltinShaderFile("shiru-anime-hq.glsl")?.let { resolvedPaths.add(it.absolutePath) }
@@ -1156,7 +1181,7 @@ vec4 hook() {
 
     @PluginMethod
     fun installAnime4K(call: PluginCall) {
-        thumbExecutor.execute {
+        Thread({
             try {
                 val conn = (URL(ANIME4K_URL).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
@@ -1167,7 +1192,7 @@ vec4 hook() {
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     call.resolve(JSObject().put("ok", false).put("error", "Could not download Anime4K (HTTP $code)"))
-                    return@execute
+                    return@Thread
                 }
                 val bytes = conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
@@ -1175,7 +1200,7 @@ vec4 hook() {
                 val shaHex = digest.joinToString("") { "%02x".format(it) }
                 if (shaHex != ANIME4K_SHA256) {
                     call.resolve(JSObject().put("ok", false).put("error", "Anime4K checksum mismatch"))
-                    return@execute
+                    return@Thread
                 }
                 val a4kDir = shaderAnime4kDir()
                 var written = 0
@@ -1212,7 +1237,7 @@ vec4 hook() {
             } catch (e: Exception) {
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Failed to install Anime4K"))
             }
-        }
+        }, "shiru-anime4k-dl").start()
     }
 
     @PluginMethod

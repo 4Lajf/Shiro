@@ -65,6 +65,8 @@ export const remoteConnectedDevices = writable([])
 export const remoteEventsConnected = writable(false)
 /** Active reachable base URL (automatically fails over between Primary LAN URL and Backup/Tailscale URL). */
 export const remoteServerActiveUrl = writable({ url: '', usingFallback: false })
+/** Latest active playback reported by another paired device for 1-tap Live Handoff ("Continue here"). */
+export const remoteHandoffState = writable(null)
 
 let stickyBaseUrl = ''
 
@@ -107,7 +109,7 @@ async function fetchRemoteJson (cfg, apiPath, opts = {}) {
       return { data, base }
     } catch (err) {
       lastErr = err
-      // HTTP auth/application errors mean the host answered — do not hide them by retrying another URL.
+      // HTTP auth/application errors mean the host answered; do not hide them by retrying another URL.
       if (err?.status && err.status >= 400 && err.status < 500) throw err
     }
   }
@@ -129,8 +131,8 @@ const castListeners = new Set()
 const SYNCED_SETTING_KEYS = [
   'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
-  'playerAutocompleteThreshold', 'playerDeband', 'subtitleScale', 'subtitlePos',
-  'playerShaderPreset', 'playerMatchFrameRate', 'playerChapterSkip',
+  'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
+  'playerChapterSkip', 'showTrackPrefs',
   'trustedGroups', 'titleLanguage', 'theme'
 ]
 
@@ -255,10 +257,45 @@ export async function refreshRemoteDevices () {
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/devices', { token: cfg.token, timeoutMs: 6_000 })
       const list = Array.isArray(data?.devices) ? data.devices : []
       remoteConnectedDevices.set(list)
+      const ident = getClientDeviceIdentity()
+      if (data?.handoff && data.handoff.deviceId !== ident.deviceId) {
+        remoteHandoffState.set(data.handoff)
+      }
       return list
     } catch {}
   }
   return remoteConnectedDevices.value || []
+}
+
+/**
+ * Publish this device's current playback state so another paired device (TV / phone / PC)
+ * can offer a 1-tap "Continue here" Live Handoff banner.
+ */
+export async function publishPlaybackHandoff ({ mediaId, episode, title = '', currentTime = 0, duration = 0, paused = false } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return { ok: false }
+  const ident = getClientDeviceIdentity()
+  try {
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/handoff', {
+      method: 'POST',
+      token: cfg.token,
+      body: {
+        mediaId,
+        episode,
+        title,
+        currentTime: Math.max(0, Number(currentTime) || 0),
+        duration: Math.max(0, Number(duration) || 0),
+        paused: Boolean(paused),
+        deviceId: ident.deviceId,
+        deviceName: ident.deviceName,
+        deviceKind: ident.deviceKind
+      },
+      timeoutMs: 4_000
+    })
+    return data || { ok: true }
+  } catch {
+    return { ok: false }
+  }
 }
 
 /**
@@ -315,6 +352,12 @@ function handleSseEvent (eventName, rawData) {
   }
   if (eventName === 'profile') {
     if (data?.profile) applyRemoteSyncedProfile(data.profile)
+    return
+  }
+  if (eventName === 'handoff') {
+    const ident = getClientDeviceIdentity()
+    const h = data?.handoff || null
+    if (!h || h.deviceId !== ident.deviceId) remoteHandoffState.set(h)
     return
   }
   if (eventName === 'cast' && data?.command) {
@@ -478,7 +521,10 @@ function persistOfflineProgressQueue (entries = []) {
   } catch {}
 }
 
+let replayingOfflineQueue = false
+
 export async function replayOfflineProgressQueue () {
+  if (replayingOfflineQueue) return { ok: true, replayed: 0 }
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) return { ok: false, replayed: 0 }
   let stored = []
@@ -487,6 +533,7 @@ export async function replayOfflineProgressQueue () {
     if (Array.isArray(raw)) stored = raw.map(sanitizeProgressEntry).filter(Boolean)
   } catch {}
   if (!stored.length) return { ok: true, replayed: 0 }
+  replayingOfflineQueue = true
   try {
     await fetchRemoteJson(cfg, '/remote/v1/progress', {
       method: 'POST',
@@ -494,11 +541,28 @@ export async function replayOfflineProgressQueue () {
       body: { entries: stored },
       timeoutMs: 8_000
     })
-    try { cache.setEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY, []) } catch {}
+    // Only remove entries whose key & timestamp were already delivered, preserving anything queued mid-flight.
+    const sentAtByKey = new Map()
+    for (const e of stored) {
+      const k = e.mediaId != null && e.episode != null ? `id:${e.mediaId}:${e.episode}` : `name:${e.name}`
+      sentAtByKey.set(k, Math.max(sentAtByKey.get(k) || 0, e.updatedAt || 0))
+    }
+    try {
+      const currentRaw = cache.getEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY)
+      const current = Array.isArray(currentRaw) ? currentRaw.map(sanitizeProgressEntry).filter(Boolean) : []
+      const remaining = current.filter((e) => {
+        const k = e.mediaId != null && e.episode != null ? `id:${e.mediaId}:${e.episode}` : `name:${e.name}`
+        const sentAt = sentAtByKey.get(k)
+        return sentAt == null || (e.updatedAt || 0) > sentAt
+      })
+      cache.setEntry(caches.GENERAL, OFFLINE_PROGRESS_QUEUE_KEY, remaining)
+    } catch {}
     return { ok: true, replayed: stored.length }
   } catch (err) {
     debug('replayOfflineProgressQueue deferred:', err?.message || err)
     return { ok: false, replayed: 0 }
+  } finally {
+    replayingOfflineQueue = false
   }
 }
 
@@ -910,17 +974,25 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
  * @param {any} remoteEp Entry from `remoteLibraryEpisodes`
  * @param {{ media?: any, episode?: number | null, navigate?: boolean }} [opts]
  */
-export async function playRemoteEpisode (remoteEp, { media = null, episode = null, navigate = true } = {}) {
+export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0 } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !episodeId) return ''
+  const activeBase = getActiveBaseUrl(cfg)
+  return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec })
+}
+
+export async function playRemoteEpisode (remoteEp, { media = null, episode = null, navigate = true, startSec = 0, qualityOverride = '' } = {}) {
   const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : Number(remoteEp?.episode)
   // Prefer locally cached offline copy on mobile when available (zero network/cellular usage).
   const offlineHit = getOfflineEpisodeById(remoteEp?.id) || (media?.id && Number.isFinite(ep) ? getOfflineEpisode(media.id, ep) : null)
-  if (offlineHit?.localPath) {
+  if (offlineHit?.localPath && !qualityOverride) {
     const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
     nowPlaying.set({
       remoteFile: false,
       localFile: true,
       ...(media ? { media } : {}),
-      ...(Number.isFinite(ep) ? { episode: ep } : {})
+      ...(Number.isFinite(ep) ? { episode: ep } : {}),
+      ...(Number(startSec) > 0 ? { startTime: Number(startSec) } : {})
     })
     files.set([{
       name: offlineHit.name || remoteEp?.name || `Episode ${ep}.mkv`,
@@ -930,6 +1002,7 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
       length: Number(offlineHit.size) || 0,
       localFile: true,
       offlineCached: true,
+      ...(Number(startSec) > 0 ? { startTime: Number(startSec) } : {}),
       remoteSubtitles: (offlineHit.subtitles || []).map((s) => ({ name: s.name, path: s.path })),
       ...(media ? { media: { media, episode: Number.isFinite(ep) ? ep : null, seasonalRuntimeVerified: true } } : {})
     }])
@@ -942,15 +1015,20 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     return { ok: false, error: 'Remote episode unavailable' }
   }
   const activeBase = getActiveBaseUrl(cfg)
-  const prefQuality = String(settings.value?.remoteStreamQuality || 'auto').toLowerCase()
+  const prefQuality = String(qualityOverride || settings.value?.remoteStreamQuality || 'auto').toLowerCase()
   const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
-  const awayOrCellular = Boolean(remoteServerActiveUrl.value?.usingFallback) || isMeteredCellularConnection()
+  // On Wi-Fi / LAN / fast Tailscale Wi-Fi, keep original stream; auto-downscale only on metered cellular links.
+  const meteredCellular = isMeteredCellularConnection()
   let streamQuality = 'original'
   if (hostCanTranscode) {
-    if (prefQuality === '720p' || prefQuality === '480p') streamQuality = prefQuality
-    else if (prefQuality === 'auto' && awayOrCellular) streamQuality = '720p'
+    if (prefQuality === '720p' || prefQuality === '480p' || prefQuality === 'tv-compat') streamQuality = prefQuality
+    else if (prefQuality === 'auto' && meteredCellular) streamQuality = '720p'
   }
-  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, { quality: streamQuality })
+  const resumeAt = Math.max(0, Number(startSec) || 0)
+  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
+    quality: streamQuality,
+    startSec: streamQuality !== 'original' ? resumeAt : 0
+  })
   if (!streamUrl) return { ok: false, error: 'Invalid remote stream URL' }
 
   const remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
@@ -964,7 +1042,8 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     remoteFile: true,
     localFile: true,
     ...(media ? { media } : {}),
-    ...(Number.isFinite(ep) ? { episode: ep } : {})
+    ...(Number.isFinite(ep) ? { episode: ep } : {}),
+    ...(resumeAt > 0 ? { startTime: resumeAt } : {})
   })
 
   const fileObj = {
@@ -975,6 +1054,8 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     remoteFile: true,
     localFile: true,
     remoteEpisodeId: remoteEp.id,
+    remoteStreamQuality: streamQuality,
+    ...(streamQuality === 'original' && resumeAt > 0 ? { startTime: resumeAt } : {}),
     remoteSubtitles,
     ...(media
       ? {
@@ -1061,8 +1142,14 @@ export function initRemoteServerClient () {
       })
       return
     }
-    testRemoteServerConnection(cfg.url, cfg.token).catch(() => {})
+    testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
+      // Optional zero-friction auto-wake when Shiru opens and the PC is asleep.
+      if (!res?.ok && cfg.autoWakeOnOpen && (cfg.mac || cfg.wakeUrl)) {
+        wakeRemotePc().catch(() => {})
+      }
+    }).catch(() => {})
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    refreshRemoteDevices().catch(() => {})
     syncRemoteProgress().catch(() => {})
     if (settings.value?.remoteServer?.syncProfile !== false) {
       syncRemoteProfile({ push: false }).catch(() => {})
@@ -1093,12 +1180,14 @@ export function initRemoteServerClient () {
 
   // Android battery hygiene: pause SSE & background polling when app moves to background,
   // and immediately reconnect + sync when returning to foreground.
+  // Note: Capacitor preload passes a boolean `isActive` (accept both boolean and `{ isActive }`).
   if (SUPPORTS.isAndroid && typeof ANDROID.onAppStateChange === 'function') {
     let bgPaused = false
-    ANDROID.onAppStateChange(({ isActive }) => {
+    ANDROID.onAppStateChange((state) => {
+      const active = typeof state === 'boolean' ? state : Boolean(state?.isActive)
       const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
       if (!remoteServerConfigured(cfg)) return
-      if (!isActive) {
+      if (!active) {
         bgPaused = true
         disconnectRemoteEvents()
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null }

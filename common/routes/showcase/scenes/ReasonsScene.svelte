@@ -35,7 +35,7 @@
               <td><span class='code'>{row.code}</span></td>
               <td class='row-label'>{row.label}</td>
               <td class='row-muted'>{row.summary}</td>
-              {#if state === 'reasons'}<td class='row-muted'>{row.list === row.label ? '—' : row.list}</td>{/if}
+              {#if state === 'reasons'}<td class='row-muted'>{row.list === row.label ? '-' : row.list}</td>{/if}
             </tr>
           {/each}
         </tbody>

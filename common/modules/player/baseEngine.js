@@ -91,6 +91,8 @@ export class BasePlayerEngine extends EventTarget {
   get audioNormMode () { return this._audioNormMode }
   get videoAspect () { return this._videoAspect }
   get abLoop () { return this._abLoop }
+  get hwdecMode () { return this._hwdecMode || 'auto' }
+  get smoothMotion () { return Boolean(this._smoothMotion) }
   get matchFrameRate () { return this._matchFrameRate }
 
   _setTimeBase (seconds) {
@@ -115,6 +117,7 @@ export class BasePlayerEngine extends EventTarget {
     this._chapters = []
     this._secondarySubId = 'no'
     this._audioDelay = 0
+    this._abLoop = { a: null, b: null }
   }
 
   _emit (type, detail = undefined) {
@@ -150,9 +153,12 @@ export class BasePlayerEngine extends EventTarget {
   async setSubtitleStyle (_opts) {}
   async setVideoFit (_fit) {}
   async setDeband (_enabled) {}
-  async setShaderPreset (_preset, _customShaders = []) {}
-  async setAudioNormMode (_mode) {}
+  async setShaderPreset (_preset, _customShaders = [], _opts = {}) {}
+  async setAudioNormMode (_mode, _opts = {}) {}
   async setVideoAspect (_aspect) {}
+  async setHwdecMode (_mode) {}
+  async setSmoothMotion (_enabled) {}
+  async setScreenBrightness (_level) {}
   async frameStep (_dir = 1) {}
   async setAbLoop (_action) {}
   async setMatchFrameRate (_enabled) {}

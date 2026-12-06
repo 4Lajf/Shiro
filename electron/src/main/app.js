@@ -76,7 +76,7 @@ export default class App {
         symbolColor: '#eee',
         height: 28
       } } : {}),
-    ...(instanceLabel ? { title: `Shiru — ${instanceLabel}` } : {}),
+    ...(instanceLabel ? { title: `Shiru (${instanceLabel})` } : {}),
     backgroundColor: '#17191c',
     autoHideMenuBar: true,
     webPreferences: {
@@ -783,7 +783,7 @@ export default class App {
   setTrayMenu() {
     if (this.destroyed || !this.tray || this.tray.isDestroyed()) return
     this.tray.setContextMenu(Menu.buildFromTemplate([
-      { label: instanceLabel ? `Shiru — ${instanceLabel}` : 'Shiru', enabled: false },
+      { label: instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru', enabled: false },
       ...(this.ready ? [
           { type: 'separator' },
           { label: 'Show', click: () => this.showAndFocus() },

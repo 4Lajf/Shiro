@@ -1,7 +1,8 @@
 /**
  * Shared catalog of built-in, Anime4K v4.0.1, and custom mpv GLSL shader presets.
- * Descriptions are written in plain language so users can pick a preset without
- * memorizing Anime4K mode letters or mpv shader flags.
+ * Everyday presets avoid shader jargon and auto-select the matching Anime4K mode
+ * from the episode's resolution; individual upstream modes remain available behind
+ * an opt-in Advanced toggle.
  */
 
 export const ANIME4K_RELEASE = Object.freeze({
@@ -11,11 +12,11 @@ export const ANIME4K_RELEASE = Object.freeze({
   sizeLabel: '776 KB'
 })
 
-// Built-in lightweight zero-download mpv GLSL hooks.
+// Built-in lightweight zero-download mpv GLSL hook (works identically on OpenGL, gpu-next, PC, Android, and TV).
 export const BUILTIN_GLSL_SHADERS = Object.freeze({
   'shiru-anime-fast.glsl': `//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Quick Line Clarity
+//!DESC Shiru Light Sharpen v2
 vec4 hook() {
   float c = HOOKED_texOff(0).x;
   float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -24,13 +25,13 @@ vec4 hook() {
   float w = HOOKED_texOff(vec2(-1.0, 0.0)).x;
   float blur = 0.25 * (n + s + e + w);
   float edge = c - blur;
-  float strength = 0.42 * smoothstep(0.012, 0.06, abs(edge));
+  float strength = 0.45 * smoothstep(0.012, 0.06, abs(edge));
   return vec4(clamp(c + edge * strength, 0.0, 1.0), 0.0, 0.0, 1.0);
 }
 `,
   'shiru-anime-hq.glsl': `//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Quick Line Darken
+//!DESC Shiru Light Sharpen Plus v2
 vec4 hook() {
   float c  = HOOKED_texOff(0).x;
   float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -43,201 +44,74 @@ vec4 hook() {
   float sw = HOOKED_texOff(vec2(-1.0,  1.0)).x;
   float avg = (n + s + e + w) * 0.15 + (ne + nw + se + sw) * 0.10;
   float diff = c - avg;
-  float sharp = clamp(c + diff * 0.65 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
-  float lineDark = max(0.0, avg - c);
-  float outLuma = clamp(sharp - lineDark * 0.14 * smoothstep(0.04, 0.16, lineDark), 0.0, 1.0);
-  return vec4(outLuma, 0.0, 0.0, 1.0);
+  float sharp = clamp(c + diff * 0.55 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
+  return vec4(sharp, 0.0, 0.0, 1.0);
 }
 `
 })
 
-/**
- * Every video enhancement preset with plain-language explanations and exact mpv shader chains.
- * Official Anime4K Mode A/B/C/A+A/B+B/C+A chains match bloc97/Anime4K v4.0.1 mpv templates.
- */
-export const SHADER_PRESETS = Object.freeze([
-  {
-    id: 'off',
-    group: 'Built-in',
-    label: 'Original (Off)',
-    shortLabel: 'Off',
-    gpuLoad: 'None',
-    requiresAnime4K: false,
-    summary: 'Plays the video exactly as encoded, with no extra sharpening or upscaling.',
-    bestFor: 'Native resolution playback or saving battery.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: []
-  },
-  {
-    id: 'sharpen',
-    group: 'Built-in',
-    label: 'Crisp Sharpen',
-    shortLabel: 'Crisp Sharpen',
-    gpuLoad: 'Light',
-    requiresAnime4K: false,
-    summary: 'Subtle built-in sharpening filter. Makes soft edges slightly crisper with almost no extra GPU work.',
-    bestFor: 'Any device (including TVs & phones) when you just want a light sharpness boost.',
-    sharpen: 0.4,
-    builtinFiles: [],
-    anime4kFiles: []
-  },
-  {
-    id: 'anime4k-fast',
-    group: 'Built-in',
-    label: 'Quick Line Clarity (Built-in)',
-    shortLabel: 'Quick Clarity',
-    gpuLoad: 'Light',
-    requiresAnime4K: false,
-    summary: 'Lightweight edge-clarity GLSL shader built into Shiru. Gently sharpens anime outlines with zero extra downloads.',
-    bestFor: 'Integrated GPUs, phones, and TVs when you want cleaner anime lines right away.',
-    sharpen: 0.15,
-    builtinFiles: ['shiru-anime-fast.glsl'],
-    anime4kFiles: []
-  },
-  {
-    id: 'anime4k-hq',
-    group: 'Built-in',
-    label: 'Quick Line Darken (Built-in)',
-    shortLabel: 'Quick Line Darken',
-    gpuLoad: 'Light',
-    requiresAnime4K: false,
-    summary: 'Built-in GLSL shader that sharpens edges and lightly deepens dark ink lines for extra pop.',
-    bestFor: 'Slightly washed-out or soft encodes without needing Anime4K.',
-    sharpen: 0.1,
-    builtinFiles: ['shiru-anime-hq.glsl'],
-    anime4kFiles: []
-  },
-  {
-    id: 'a4k-a-fast',
-    group: 'Anime4K v4 (Balanced)',
-    label: 'Anime4K: Modern 1080p — Balanced (Mode A)',
-    shortLabel: 'Anime4K 1080p (Balanced)',
-    gpuLoad: 'Medium',
-    requiresAnime4K: true,
-    summary: 'Best all-round Anime4K preset. Cleans compression blur and sharpens lines while upscaling to your screen.',
-    bestFor: 'Most modern 1080p seasonal anime on laptops, desktops, or fast Android devices.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+// Official bloc97/Anime4K v4.0.1 mpv shader chains by mode and performance tier.
+// Upstream resolution guidance: A = 1080p, B = 720p, C = 480p / low-res,
+// and A+A / B+B / C+A are stronger restoration variants of each.
+export const ANIME4K_MODE_CHAINS = Object.freeze({
+  A: Object.freeze({
+    label: 'Mode A (1080p)',
+    fast: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Restore_CNN_M.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl',
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
-  },
-  {
-    id: 'a4k-b-fast',
-    group: 'Anime4K v4 (Balanced)',
-    label: 'Anime4K: Soft / 720p & Older — Balanced (Mode B)',
-    shortLabel: 'Anime4K Soft/720p (Balanced)',
-    gpuLoad: 'Medium',
-    requiresAnime4K: true,
-    summary: 'Gentler restoration that cleans compression noise and aliasing without making lines look overly sharp.',
-    bestFor: '720p streams, older anime, or shows with delicate shading and softer line art.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
-      'Anime4K_Clamp_Highlights.glsl',
-      'Anime4K_Restore_CNN_Soft_M.glsl',
-      'Anime4K_Upscale_CNN_x2_M.glsl',
-      'Anime4K_AutoDownscalePre_x2.glsl',
-      'Anime4K_AutoDownscalePre_x4.glsl',
-      'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
-  },
-  {
-    id: 'a4k-c-fast',
-    group: 'Anime4K v4 (Balanced)',
-    label: 'Anime4K: Clean Blu-ray / Denoise — Balanced (Mode C)',
-    shortLabel: 'Anime4K Blu-ray (Balanced)',
-    gpuLoad: 'Medium',
-    requiresAnime4K: true,
-    summary: 'Lightly denoises and upscales already-clean high-quality sources without altering the original line style.',
-    bestFor: 'Clean Blu-ray rips and high-bitrate releases that already look sharp.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
-      'Anime4K_Clamp_Highlights.glsl',
-      'Anime4K_Upscale_Denoise_CNN_x2_M.glsl',
-      'Anime4K_AutoDownscalePre_x2.glsl',
-      'Anime4K_AutoDownscalePre_x4.glsl',
-      'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
-  },
-  {
-    id: 'a4k-a-hq',
-    group: 'Anime4K v4 (High Quality)',
-    label: 'Anime4K: Modern 1080p — High Quality (Mode A HQ)',
-    shortLabel: 'Anime4K 1080p (HQ)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'Uses the larger neural restoration models for cleaner details and sharper upscaling on modern 1080p anime.',
-    bestFor: 'Desktop PCs with a dedicated GPU (GTX 1060 / RX 580 / Apple Silicon or newer).',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ]),
+    hq: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Restore_CNN_VL.glsl',
       'Anime4K_Upscale_CNN_x2_VL.glsl',
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl'
-    ]
-  },
-  {
-    id: 'a4k-b-hq',
-    group: 'Anime4K v4 (High Quality)',
-    label: 'Anime4K: Soft / 720p & Older — High Quality (Mode B HQ)',
-    shortLabel: 'Anime4K Soft/720p (HQ)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'High-detail soft restoration that repairs older or 720p video while keeping fine textures natural.',
-    bestFor: 'Dedicated GPUs watching older TV rips, 720p encodes, or painterly art styles.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ])
+  }),
+  B: Object.freeze({
+    label: 'Mode B (720p)',
+    fast: Object.freeze([
+      'Anime4K_Clamp_Highlights.glsl',
+      'Anime4K_Restore_CNN_Soft_M.glsl',
+      'Anime4K_Upscale_CNN_x2_M.glsl',
+      'Anime4K_AutoDownscalePre_x2.glsl',
+      'Anime4K_AutoDownscalePre_x4.glsl',
+      'Anime4K_Upscale_CNN_x2_S.glsl'
+    ]),
+    hq: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Restore_CNN_Soft_VL.glsl',
       'Anime4K_Upscale_CNN_x2_VL.glsl',
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl'
-    ]
-  },
-  {
-    id: 'a4k-c-hq',
-    group: 'Anime4K v4 (High Quality)',
-    label: 'Anime4K: Clean Blu-ray / Denoise — High Quality (Mode C HQ)',
-    shortLabel: 'Anime4K Blu-ray (HQ)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'Maximum-clarity neural upscaling and subtle denoising for pristine sources on a strong GPU.',
-    bestFor: 'Clean 1080p Blu-ray rips displayed on 1440p or 4K monitors.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ])
+  }),
+  C: Object.freeze({
+    label: 'Mode C (480p / Denoise)',
+    fast: Object.freeze([
+      'Anime4K_Clamp_Highlights.glsl',
+      'Anime4K_Upscale_Denoise_CNN_x2_M.glsl',
+      'Anime4K_AutoDownscalePre_x2.glsl',
+      'Anime4K_AutoDownscalePre_x4.glsl',
+      'Anime4K_Upscale_CNN_x2_S.glsl'
+    ]),
+    hq: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Upscale_Denoise_CNN_x2_VL.glsl',
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl'
-    ]
-  },
-  {
-    id: 'a4k-aa-fast',
-    group: 'Anime4K v4 (Strong Fix)',
-    label: 'Anime4K: Rescue Blurry Streams (Mode A+A)',
-    shortLabel: 'Anime4K Blurry Fix (A+A)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'Runs line restoration twice to rescue heavily compressed or blurry web streams. Makes lines noticeably bolder.',
-    bestFor: 'Low-bitrate web encodes or blurry shows that need aggressive sharpening.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ])
+  }),
+  AA: Object.freeze({
+    label: 'Mode A+A (1080p Heavy)',
+    fast: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Restore_CNN_M.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl',
@@ -245,20 +119,20 @@ export const SHADER_PRESETS = Object.freeze([
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
-  },
-  {
-    id: 'a4k-bb-fast',
-    group: 'Anime4K v4 (Strong Fix)',
-    label: 'Anime4K: Rescue Soft / 480p Anime (Mode B+B)',
-    shortLabel: 'Anime4K 480p Fix (B+B)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'Double soft-restoration pass designed for older 480p/DVD or very fuzzy 720p anime.',
-    bestFor: 'Classic SD / 480p anime and noisy older transfers.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ]),
+    hq: Object.freeze([
+      'Anime4K_Clamp_Highlights.glsl',
+      'Anime4K_Restore_CNN_VL.glsl',
+      'Anime4K_Upscale_CNN_x2_VL.glsl',
+      'Anime4K_Restore_CNN_M.glsl',
+      'Anime4K_AutoDownscalePre_x2.glsl',
+      'Anime4K_AutoDownscalePre_x4.glsl',
+      'Anime4K_Upscale_CNN_x2_M.glsl'
+    ])
+  }),
+  BB: Object.freeze({
+    label: 'Mode B+B (720p Heavy)',
+    fast: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Restore_CNN_Soft_M.glsl',
       'Anime4K_Upscale_CNN_x2_M.glsl',
@@ -266,38 +140,229 @@ export const SHADER_PRESETS = Object.freeze([
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Restore_CNN_Soft_S.glsl',
       'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
-  },
-  {
-    id: 'a4k-ca-fast',
-    group: 'Anime4K v4 (Strong Fix)',
-    label: 'Anime4K: Denoise + Sharp Lines (Mode C+A)',
-    shortLabel: 'Anime4K Denoise + Sharp (C+A)',
-    gpuLoad: 'Heavy',
-    requiresAnime4K: true,
-    summary: 'Cleans video grain and noise first, then sharpens and restores anime lines.',
-    bestFor: 'Grainy or noisy encodes where you still want crisp outlines.',
-    sharpen: 0,
-    builtinFiles: [],
-    anime4kFiles: [
+    ]),
+    hq: Object.freeze([
+      'Anime4K_Clamp_Highlights.glsl',
+      'Anime4K_Restore_CNN_Soft_VL.glsl',
+      'Anime4K_Upscale_CNN_x2_VL.glsl',
+      'Anime4K_AutoDownscalePre_x2.glsl',
+      'Anime4K_AutoDownscalePre_x4.glsl',
+      'Anime4K_Restore_CNN_Soft_M.glsl',
+      'Anime4K_Upscale_CNN_x2_M.glsl'
+    ])
+  }),
+  CA: Object.freeze({
+    label: 'Mode C+A (480p Heavy)',
+    fast: Object.freeze([
       'Anime4K_Clamp_Highlights.glsl',
       'Anime4K_Upscale_Denoise_CNN_x2_M.glsl',
       'Anime4K_AutoDownscalePre_x2.glsl',
       'Anime4K_AutoDownscalePre_x4.glsl',
       'Anime4K_Restore_CNN_S.glsl',
       'Anime4K_Upscale_CNN_x2_S.glsl'
-    ]
+    ]),
+    hq: Object.freeze([
+      'Anime4K_Clamp_Highlights.glsl',
+      'Anime4K_Upscale_Denoise_CNN_x2_VL.glsl',
+      'Anime4K_AutoDownscalePre_x2.glsl',
+      'Anime4K_AutoDownscalePre_x4.glsl',
+      'Anime4K_Restore_CNN_M.glsl',
+      'Anime4K_Upscale_CNN_x2_M.glsl'
+    ])
+  })
+})
+
+export const SHADER_PERFORMANCE_OPTIONS = Object.freeze([
+  { id: 'fast', label: 'Fast (laptops, phones & TV)', shortLabel: 'Fast' },
+  { id: 'hq', label: 'Best (gaming PC)', shortLabel: 'Best' }
+])
+
+/**
+ * Full catalog of everyday + opt-in advanced presets.
+ * Everyday users only see the 4 core picks (`everyday: true`) plus `custom` once imported.
+ */
+export const SHADER_PRESETS = Object.freeze([
+  {
+    id: 'off',
+    group: 'Everyday',
+    everyday: true,
+    advanced: false,
+    label: 'Off',
+    shortLabel: 'Off',
+    gpuLoad: 'None',
+    costDots: '○○○',
+    requiresAnime4K: false,
+    summary: 'Original untouched picture with no extra sharpening or upscaling.',
+    bestFor: 'Best for battery life or keeping the exact original look.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: []
+  },
+  {
+    id: 'light-sharpen',
+    group: 'Everyday',
+    everyday: true,
+    advanced: false,
+    label: 'Light Sharpen',
+    shortLabel: 'Light Sharpen',
+    gpuLoad: 'Light',
+    costDots: '●○○',
+    requiresAnime4K: false,
+    summary: 'Gentle built-in edge crispness with zero download.',
+    bestFor: 'Safe on phones, Android TVs, and laptops.',
+    sharpen: 0,
+    builtinFiles: ['shiru-anime-fast.glsl'],
+    anime4kFiles: []
+  },
+  {
+    id: 'a4k-auto',
+    group: 'Everyday',
+    everyday: true,
+    advanced: false,
+    label: 'Anime4K: Auto',
+    shortLabel: 'Anime4K: Auto',
+    gpuLoad: 'Medium',
+    costDots: '●●○',
+    requiresAnime4K: true,
+    autoMode: 'standard',
+    summary: 'Cleans compression blur and sharpens anime lines for bigger screens. Automatically adapts to 1080p, 720p, or older video.',
+    bestFor: 'Recommended everyday choice on PC.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.A.fast]
+  },
+  {
+    id: 'a4k-heavy',
+    group: 'Everyday',
+    everyday: true,
+    advanced: false,
+    label: 'Anime4K: Heavy',
+    shortLabel: 'Anime4K: Heavy',
+    gpuLoad: 'Heavy',
+    costDots: '●●●',
+    requiresAnime4K: true,
+    autoMode: 'heavy',
+    summary: 'Stronger restoration for blurry, older, or low-bitrate episodes.',
+    bestFor: 'Older 480p/720p shows or heavily compressed streams on PC.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.AA.fast]
+  },
+  {
+    id: 'a4k-mode-a',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode A (1080p)',
+    shortLabel: 'Mode A (1080p)',
+    gpuLoad: 'Medium',
+    costDots: '●●○',
+    requiresAnime4K: true,
+    fixedMode: 'A',
+    summary: 'Standard Anime4K restoration and upscaling tuned for modern 1080p anime.',
+    bestFor: 'Modern 1080p seasonal releases.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.A.fast]
+  },
+  {
+    id: 'a4k-mode-b',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode B (720p)',
+    shortLabel: 'Mode B (720p)',
+    gpuLoad: 'Medium',
+    costDots: '●●○',
+    requiresAnime4K: true,
+    fixedMode: 'B',
+    summary: 'Softer restoration for 720p releases and delicate line art.',
+    bestFor: '720p video and older TV transfers.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.B.fast]
+  },
+  {
+    id: 'a4k-mode-c',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode C (480p / Denoise)',
+    shortLabel: 'Mode C (480p)',
+    gpuLoad: 'Medium',
+    costDots: '●●○',
+    requiresAnime4K: true,
+    fixedMode: 'C',
+    summary: 'Upscaling with denoising for 480p/SD sources or video that needs noise cleanup without heavy line sharpening.',
+    bestFor: '480p DVD rips or noisy sources.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.C.fast]
+  },
+  {
+    id: 'a4k-mode-aa',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode A+A (1080p Heavy)',
+    shortLabel: 'Mode A+A',
+    gpuLoad: 'Heavy',
+    costDots: '●●●',
+    requiresAnime4K: true,
+    fixedMode: 'AA',
+    summary: 'Double-pass restoration for blurry or heavily compressed 1080p streams.',
+    bestFor: 'Low-bitrate 1080p web streams on a capable PC GPU.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.AA.fast]
+  },
+  {
+    id: 'a4k-mode-bb',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode B+B (720p Heavy)',
+    shortLabel: 'Mode B+B',
+    gpuLoad: 'Heavy',
+    costDots: '●●●',
+    requiresAnime4K: true,
+    fixedMode: 'BB',
+    summary: 'Double soft-restoration pass for fuzzy 720p or older shows.',
+    bestFor: 'Soft 720p and older anime on a capable PC GPU.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.BB.fast]
+  },
+  {
+    id: 'a4k-mode-ca',
+    group: 'Individual Anime4K Modes',
+    everyday: false,
+    advanced: true,
+    label: 'Anime4K: Mode C+A (480p Heavy)',
+    shortLabel: 'Mode C+A',
+    gpuLoad: 'Heavy',
+    costDots: '●●●',
+    requiresAnime4K: true,
+    fixedMode: 'CA',
+    summary: 'Denoises grain first, then restores and sharpens lines.',
+    bestFor: 'Grainy 480p/SD or noisy encodes.',
+    sharpen: 0,
+    builtinFiles: [],
+    anime4kFiles: [...ANIME4K_MODE_CHAINS.CA.fast]
   },
   {
     id: 'custom',
-    group: 'Custom GLSL',
-    label: 'Custom GLSL Shader Chain',
-    shortLabel: 'Custom GLSL',
+    group: 'Custom Shaders',
+    everyday: false,
+    advanced: true,
+    label: 'Custom Shaders',
+    shortLabel: 'Custom Shaders',
     gpuLoad: 'Varies',
+    costDots: '●●○',
     requiresAnime4K: false,
     isCustom: true,
-    summary: 'Runs your own imported .glsl mpv shaders (such as FSRCNNX, KrigBilateral, SSimSuperRes, or custom mixes) in order.',
-    bestFor: 'Power users who want to import and stack their own mpv GLSL shader files.',
+    summary: 'Runs your own imported .glsl shader files in order.',
+    bestFor: 'Power users importing shaders like FSRCNNX, KrigBilateral, or custom chains.',
     sharpen: 0,
     builtinFiles: [],
     anime4kFiles: []
@@ -306,12 +371,125 @@ export const SHADER_PRESETS = Object.freeze([
 
 const PRESET_BY_ID = new Map(SHADER_PRESETS.map((p) => [p.id, p]))
 
+const LEGACY_PRESET_MAP = Object.freeze({
+  sharpen: 'light-sharpen',
+  'anime4k-fast': 'light-sharpen',
+  'anime4k-hq': 'light-sharpen',
+  'a4k-a-fast': 'a4k-auto',
+  'a4k-a-hq': 'a4k-auto',
+  'a4k-b-fast': 'a4k-mode-b',
+  'a4k-b-hq': 'a4k-mode-b',
+  'a4k-c-fast': 'a4k-mode-c',
+  'a4k-c-hq': 'a4k-mode-c',
+  'a4k-aa-fast': 'a4k-heavy',
+  'a4k-bb-fast': 'a4k-mode-bb',
+  'a4k-ca-fast': 'a4k-mode-ca'
+})
+
 /**
- * Look up a shader preset definition by ID, defaulting cleanly to `off`.
+ * Migrate legacy preset IDs cleanly to the simplified catalog.
+ * @param {string} id
+ * @returns {string}
+ */
+export function normalizeShaderPresetId (id) {
+  const key = String(id || 'off').trim()
+  if (PRESET_BY_ID.has(key)) return key
+  if (LEGACY_PRESET_MAP[key]) return LEGACY_PRESET_MAP[key]
+  return 'off'
+}
+
+/**
+ * Detect whether a preset ID is an advanced/individual mode (so Settings can auto-reveal Advanced if chosen).
+ * @param {string} id
+ * @returns {boolean}
+ */
+export function isAdvancedShaderPreset (id) {
+  const preset = getShaderPreset(id)
+  return Boolean(preset?.advanced && !preset?.isCustom)
+}
+
+/**
+ * Look up a shader preset definition by ID (accepts legacy IDs), defaulting cleanly to `off`.
  * @param {string} id
  */
 export function getShaderPreset (id) {
-  return PRESET_BY_ID.get(String(id || 'off')) || SHADER_PRESETS[0]
+  const normalized = normalizeShaderPresetId(id)
+  return PRESET_BY_ID.get(normalized) || SHADER_PRESETS[0]
+}
+
+/**
+ * Pick the upstream Anime4K mode key from episode height when using `a4k-auto` or `a4k-heavy`.
+ * @param {'standard' | 'heavy'} autoMode
+ * @param {number} [videoHeight]
+ * @returns {'A' | 'B' | 'C' | 'AA' | 'BB' | 'CA'}
+ */
+export function pickAutoAnime4KMode (autoMode, videoHeight = 1080) {
+  const h = Number(videoHeight) || 1080
+  if (autoMode === 'heavy') {
+    if (h >= 900) return 'AA'
+    if (h >= 600) return 'BB'
+    return 'CA'
+  }
+  if (h >= 900) return 'A'
+  if (h >= 600) return 'B'
+  return 'C'
+}
+
+/**
+ * Resolve any preset ID + performance tier + video height into its concrete shader file list and display metadata.
+ * @param {string} presetId
+ * @param {{ quality?: 'fast' | 'hq', videoHeight?: number }} [opts]
+ */
+export function resolveShaderPresetSpec (presetId, { quality = 'fast', videoHeight = 1080 } = {}) {
+  const raw = String(presetId || 'off')
+  const preset = getShaderPreset(raw)
+  // Legacy `-hq` IDs keep `hq` quality if caller didn't explicitly pass a tier.
+  const tier = quality === 'hq' || (!quality && /-hq$/.test(raw)) ? 'hq' : 'fast'
+
+  if (!preset.requiresAnime4K) {
+    return {
+      preset,
+      modeKey: null,
+      modeLabel: '',
+      tier,
+      anime4kFiles: [],
+      builtinFiles: preset.builtinFiles || [],
+      sharpen: Number(preset.sharpen) || 0,
+      requiresAnime4K: false,
+      isHeavy: false
+    }
+  }
+
+  const modeKey = preset.autoMode
+    ? pickAutoAnime4KMode(preset.autoMode, videoHeight)
+    : (preset.fixedMode || 'A')
+  const modeDef = ANIME4K_MODE_CHAINS[modeKey] || ANIME4K_MODE_CHAINS.A
+  const files = tier === 'hq' ? modeDef.hq : modeDef.fast
+  const isHeavy = tier === 'hq' || modeKey.length === 2
+
+  return {
+    preset,
+    modeKey,
+    modeLabel: modeDef.label,
+    tier,
+    anime4kFiles: [...files],
+    builtinFiles: [],
+    sharpen: 0,
+    requiresAnime4K: true,
+    isHeavy
+  }
+}
+
+/**
+ * Return the list of presets to show in Settings or the in-player quick switcher.
+ * @param {{ showAdvanced?: boolean, hasCustomShaders?: boolean }} [opts]
+ */
+export function getVisibleShaderPresets ({ showAdvanced = false, hasCustomShaders = false } = {}) {
+  return SHADER_PRESETS.filter((p) => {
+    if (p.everyday) return true
+    if (p.isCustom) return Boolean(showAdvanced || hasCustomShaders)
+    return Boolean(showAdvanced)
+  })
 }
 
 /**

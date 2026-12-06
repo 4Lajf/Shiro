@@ -6,7 +6,14 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { click } from '@/modules/lib/click.js'
   import { COMMON, MPV } from '@/modules/bridge.js'
-  import { SHADER_PRESETS, ANIME4K_RELEASE, getShaderPreset } from '@/modules/player/shaders.js'
+  import {
+    ANIME4K_RELEASE,
+    SHADER_PERFORMANCE_OPTIONS,
+    getShaderPreset,
+    getVisibleShaderPresets,
+    isAdvancedShaderPreset,
+    normalizeShaderPresetId
+  } from '@/modules/player/shaders.js'
   import { writable } from 'simple-store-svelte'
   import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Sparkles, CheckCircle2 } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
@@ -69,17 +76,22 @@
   ]
 
   const AUDIO_NORM_OPTIONS = [
-    { value: 'off', label: 'Original (Off)' },
-    { value: 'balanced', label: 'Balanced (Gentle)' },
-    { value: 'night', label: 'Night Mode (Strong)' }
+    { value: 'off', label: 'Off (original mix)' },
+    { value: 'balanced', label: 'Balanced (even dialogue & action)' },
+    { value: 'night', label: 'Night (quiet rooms)' },
+    { value: 'auto-night', label: 'Auto (10 PM to 7 AM)' }
   ]
 
   const VIDEO_ASPECT_OPTIONS = [
-    { value: 'auto', label: 'Auto (Original)' },
-    { value: '16:9', label: '16:9 Widescreen' },
-    { value: '4:3', label: '4:3 Classic' },
-    { value: '21:9', label: '21:9 Ultrawide' },
-    { value: 'fill', label: 'Fill / Zoom to Screen' }
+    { value: 'auto', label: 'Fit (original)' },
+    { value: 'fill', label: 'Fill screen (crop edges)' },
+    { value: '16:9', label: 'Stretch to 16:9' },
+    { value: '4:3', label: 'Stretch to 4:3' }
+  ]
+
+  const HWDEC_OPTIONS = [
+    { value: 'auto', label: 'Auto (hardware)' },
+    { value: 'software', label: 'Software (fix green frames / artifacts)' }
   ]
 
   let shaderInventory = {
@@ -92,13 +104,20 @@
   let shaderBusy = false
   let glslFileInput = null
 
-  $: SHADER_PRESET_OPTIONS = SHADER_PRESETS.map((p) => ({
+  $: showAdvancedShaders = Boolean(settings.playerShaderAdvanced || isAdvancedShaderPreset(settings.playerShaderPreset))
+  $: visiblePresets = getVisibleShaderPresets({
+    showAdvanced: showAdvancedShaders,
+    hasCustomShaders: shaderInventory.customShaders.length > 0
+  })
+  $: SHADER_PRESET_OPTIONS = visiblePresets.map((p) => ({
     value: p.id,
-    label: p.requiresAnime4K && !shaderInventory.anime4kInstalled ? `${p.label} (needs Anime4K)` : p.label,
-    group: p.group
+    label: p.requiresAnime4K && !shaderInventory.anime4kInstalled ? `${p.label} (needs download)` : p.label,
+    group: showAdvancedShaders ? p.group : undefined
   }))
   $: activeShaderPreset = getShaderPreset(settings.playerShaderPreset)
   $: activeCustomList = Array.isArray(settings.playerCustomShaders) ? settings.playerCustomShaders : []
+  $: previewSubFontSize = `${Math.max(11, Math.min(26, Math.round(15 * (Number(settings.subtitleScale) || 1))))}px`
+  $: previewSubBg = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, Number(settings.subtitleBgOpacity) || 0))})`
 
   async function refreshShaderInventory () {
     try {
@@ -122,11 +141,12 @@
       const res = await MPV.installAnime4K()
       if (res?.ok && res?.anime4kInstalled) {
         await refreshShaderInventory()
-        if (!settings.playerShaderPreset || settings.playerShaderPreset === 'off' || settings.playerShaderPreset === 'anime4k-fast') {
-          settings.playerShaderPreset = 'a4k-a-fast'
+        const norm = normalizeShaderPresetId(settings.playerShaderPreset)
+        if (!norm || norm === 'off' || norm === 'light-sharpen') {
+          settings.playerShaderPreset = 'a4k-auto'
         }
         toast.success(`Anime4K v${res.anime4kVersion || ANIME4K_RELEASE.version} installed`, {
-          description: `${res.anime4kCount || 37} official GLSL shaders ready. Pick any Anime4K preset above.`,
+          description: `${res.anime4kCount || 37} official shaders ready. Anime4K: Auto is ready to use.`,
           duration: 6_000
         })
       } else {
@@ -437,6 +457,17 @@
     bind:value={settings.subtitleAssOverride}
   />
 </SettingCard>
+<SettingCard title='Subtitle preview' description='Live preview of how subtitles look with your current size, box, and styling settings.'>
+  <div class='sub-preview-frame'>
+    <div
+      class='sub-preview-text'
+      class:sub-preview-plain={settings.subtitleAssOverride === 'force'}
+      style='font-size: {previewSubFontSize}; background: {previewSubBg};'
+    >
+      "We will meet again at the end of the journey."
+    </div>
+  </div>
+</SettingCard>
 <SettingCard title='Jimaku API key (optional)' description='Optional key from jimaku.cc for searching Japanese anime subtitles directly inside the player (great for Dual Subtitles). AnimeTosho search works without a key.'>
   <input
     type='password'
@@ -448,24 +479,47 @@
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
-<SettingCard title='Night Mode / Audio normalization' description='Off plays original audio. Balanced gently evens dialogue vs action; Night Mode keeps explosions and OPs quiet for late-night viewing.'>
+<SettingCard title='Night Mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-220 w-220'
-    label='Night Mode / Audio normalization'
+    class='bg-dark mw-260 w-260'
+    label='Night Mode (volume leveling)'
     options={AUDIO_NORM_OPTIONS}
     bind:value={settings.audioNormMode}
   />
 </SettingCard>
-<SettingCard title='Video aspect ratio' description='Override aspect ratio or crop/zoom to fill ultrawide or 4:3 displays (also switchable live in the player menu).'>
+<SettingCard title='Dialogue boost' description='Boosts vocal clarity for 5.1 surround tracks played through TV or phone speakers.'>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='player-dialogue-boost' bind:checked={settings.audioDialogueBoost} />
+    <label for='player-dialogue-boost'>{settings.audioDialogueBoost ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
+<SettingCard title='Zoom & aspect ratio' description='Fit to screen, crop edges to fill ultrawide displays, or stretch to a fixed ratio (also switchable live in the player).'>
   <SelectMenu
     variant='control'
     class='bg-dark mw-220 w-220'
-    label='Video aspect ratio'
+    label='Zoom & aspect ratio'
     options={VIDEO_ASPECT_OPTIONS}
     bind:value={settings.playerVideoAspect}
   />
 </SettingCard>
+<SettingCard title='Hardware decoding' description='Auto uses your GPU or TV video decoder. Switch to Software if a video shows green frames or glitches.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='Hardware decoding'
+    options={HWDEC_OPTIONS}
+    bind:value={settings.playerHwdecMode}
+  />
+</SettingCard>
+{#if !SUPPORTS.isAndroid}
+  <SettingCard title='Smooth motion (PC)' description='Reduces 23.976 fps judder on 60 Hz and 144 Hz monitors using mpv frame interpolation.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='player-smooth-motion' bind:checked={settings.playerSmoothMotion} />
+      <label for='player-smooth-motion'>{settings.playerSmoothMotion ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 <SettingCard title='Autoplay next episode' description='Play the next episode when one ends.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-autoplay' bind:checked={settings.playerAutoplay} />
@@ -508,51 +562,68 @@
     <label for='player-deband'>{settings.playerDeband ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Video enhancement' description='Real-time libmpv sharpening, Anime4K neural upscaling, and custom .glsl shaders. Also switchable live from the player menu.'>
+<SettingCard title='Picture enhancement' description='Make anime look sharper. Anime4K uses your graphics card; on TVs and phones, stick to Off or Light Sharpen. Saved per device.'>
   <div class='d-flex flex-column gap-10 mw-full w-450'>
     <SelectMenu
       variant='control'
       class='bg-dark mw-full w-full'
-      label='Video enhancement'
+      label='Picture enhancement'
       options={SHADER_PRESET_OPTIONS}
-      bind:value={settings.playerShaderPreset}
+      value={normalizeShaderPresetId(settings.playerShaderPreset)}
+      on:change={(e) => { settings.playerShaderPreset = e.detail }}
     />
+    {#if activeShaderPreset.requiresAnime4K && !SUPPORTS.isTV}
+      <div class='d-flex align-items-center justify-content-between gap-10'>
+        <span class='font-size-12 text-muted'>Performance tier</span>
+        <SelectMenu
+          variant='control'
+          class='bg-dark mw-240 w-240'
+          label='Performance tier'
+          options={SHADER_PERFORMANCE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+          bind:value={settings.playerShaderQuality}
+        />
+      </div>
+    {/if}
     <div class='shader-guide rounded p-10 bg-dark-light border border-secondary'>
       <div class='d-flex align-items-center justify-content-between gap-10 mb-5'>
         <strong class='font-size-14'>{activeShaderPreset.label}</strong>
-        <span class='badge {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU load: {activeShaderPreset.gpuLoad}</span>
+        <span class='badge {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU: {activeShaderPreset.costDots} {activeShaderPreset.gpuLoad}</span>
       </div>
       <div class='font-size-12 text-muted'>{activeShaderPreset.summary}</div>
       <div class='font-size-12 mt-5'><span class='font-weight-semi-bold'>Best for:</span> <span class='text-muted'>{activeShaderPreset.bestFor}</span></div>
-      {#if activeShaderPreset.requiresAnime4K && !shaderInventory.anime4kInstalled && shaderInventory.supported}
+      {#if SUPPORTS.isTV && activeShaderPreset.requiresAnime4K}
+        <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiru will fall back to Light Sharpen if frames drop.</div>
+      {/if}
+      {#if shaderInventory.supported}
         <div class='mt-10 pt-10 border-top border-secondary d-flex flex-wrap align-items-center justify-content-between gap-10'>
-          <span class='font-size-12 text-warning'>Anime4K v{ANIME4K_RELEASE.version} is not installed yet — using Shiru's built-in clarity shader until you install it.</span>
-          <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
-            <Download size='1.4rem' /><span>{shaderBusy ? 'Installing…' : `Install Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel})`}</span>
-          </button>
+          {#if shaderInventory.anime4kInstalled}
+            <span class='badge badge-success d-inline-flex align-items-center gap-5 py-5 px-10'>
+              <CheckCircle2 size='1.4rem' />
+              <span>Anime4K v{shaderInventory.anime4kVersion} ready ({shaderInventory.anime4kCount} shaders)</span>
+            </span>
+            <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Remove Anime4K</button>
+          {:else}
+            <span class='font-size-12 {activeShaderPreset.requiresAnime4K ? "text-warning" : "text-muted"}'>
+              {activeShaderPreset.requiresAnime4K
+                ? `Download Anime4K (${ANIME4K_RELEASE.sizeLabel}) to activate this mode (currently using Light Sharpen).`
+                : `Optional: download official Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel}, verified).`}
+            </span>
+            <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
+              <Download size='1.4rem' /><span>{shaderBusy ? 'Downloading...' : `Download Anime4K (${ANIME4K_RELEASE.sizeLabel})`}</span>
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='player-shader-advanced' bind:checked={settings.playerShaderAdvanced} />
+      <label for='player-shader-advanced' class='font-size-12 text-muted'>Show individual Anime4K modes & custom shaders</label>
+    </div>
   </div>
 </SettingCard>
-{#if shaderInventory.supported}
-  <SettingCard title='Anime4K & custom GLSL shaders' description='One-click install for official Anime4K v4.0.1 shaders (SHA-256 verified) or import any mpv .glsl shader like FSRCNNX or KrigBilateral.'>
+{#if shaderInventory.supported && showAdvancedShaders && !SUPPORTS.isTV}
+  <SettingCard title='Custom .glsl shaders' description='Import any mpv .glsl shader file (like FSRCNNX or KrigBilateral) and arrange your shader order.'>
     <div class='d-flex flex-column gap-10 mw-full w-450'>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
-        {#if shaderInventory.anime4kInstalled}
-          <span class='badge badge-success d-inline-flex align-items-center gap-5 py-5 px-10'>
-            <CheckCircle2 size='1.4rem' />
-            <span>Anime4K v{shaderInventory.anime4kVersion} installed ({shaderInventory.anime4kCount} shaders)</span>
-          </span>
-          <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Uninstall Anime4K</button>
-        {:else}
-          <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
-            <Sparkles size='1.6rem' />
-            <span>{shaderBusy ? 'Installing Anime4K…' : `Install Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel})`}</span>
-          </button>
-        {/if}
-      </div>
-
       <div class='d-flex flex-wrap align-items-center gap-10'>
         {#if SUPPORTS.isAndroid}
           <input type='file' accept='.glsl,.hook,text/plain' multiple class='d-none' bind:this={glslFileInput} on:change={handleAndroidGlslFiles} />
@@ -571,7 +642,7 @@
 
       {#if shaderInventory.customShaders.length}
         <div class='d-flex flex-column gap-5 mt-5'>
-          <div class='font-size-12 text-muted'>Custom GLSL chain (checked shaders run top-to-bottom when "Custom GLSL Shader Chain" is selected):</div>
+          <div class='font-size-12 text-muted'>Checked shaders run top-to-bottom when "Custom Shaders" is selected:</div>
           {#each shaderInventory.customShaders as sh (sh.name)}
             {@const enabled = activeCustomList.includes(sh.name)}
             {@const orderIdx = activeCustomList.indexOf(sh.name)}
@@ -678,5 +749,31 @@
   .external-player-group > input {
     flex: 1 1 12rem;
     min-width: 0;
+  }
+  .sub-preview-frame {
+    width: min(36rem, 100%);
+    aspect-ratio: 16 / 9;
+    border-radius: 0.6rem;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0.9rem 1.2rem;
+    background: linear-gradient(180deg, #3c6ea8 0%, #7da7d9 48%, #2e3b4e 72%, #181c24 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 -24px 36px rgba(0, 0, 0, 0.35);
+  }
+  .sub-preview-text {
+    color: #fff;
+    font-weight: 700;
+    text-align: center;
+    line-height: 1.3;
+    padding: 0.25rem 0.65rem;
+    border-radius: 0.35rem;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+  }
+  .sub-preview-text.sub-preview-plain {
+    font-family: system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.01em;
   }
 </style>

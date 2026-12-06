@@ -60,7 +60,7 @@ export const INSTALLATION_SCREENS = [
     id: 'first-launch-fresh',
     label: 'First launch: fresh',
     group: 'First launch',
-    title: 'First-launch setup — fresh desktop install',
+    title: 'First-launch setup: fresh desktop install',
     when: 'Shown once on a new desktop install before any folder or automatic-download choice is saved.',
     component: 'first-launch',
     kit: () => ({
@@ -76,7 +76,7 @@ export const INSTALLATION_SCREENS = [
     id: 'first-launch-configured',
     label: 'First launch: configured',
     group: 'First launch',
-    title: 'First-launch setup — folder chosen & auto-download on',
+    title: 'First-launch setup: folder chosen & auto-download on',
     when: 'After picking a download folder and turning Automatic downloads on, ready to Save & continue.',
     component: 'first-launch',
     kit: () => ({
@@ -92,7 +92,7 @@ export const INSTALLATION_SCREENS = [
     id: 'first-launch-picking',
     label: 'First launch: picking',
     group: 'First launch',
-    title: 'First-launch setup — folder picker open',
+    title: 'First-launch setup: folder picker open',
     when: 'While the system folder picker is open; folder and footer buttons stay disabled until it returns.',
     component: 'first-launch',
     kit: () => ({
@@ -108,7 +108,7 @@ export const INSTALLATION_SCREENS = [
     id: 'first-launch-folder-only',
     label: 'First launch: folder only',
     group: 'First launch',
-    title: 'First-launch setup — download folder only',
+    title: 'First-launch setup: download folder only',
     when: 'Desktop configuration when automatic-download records are unavailable; only the folder row is shown.',
     component: 'first-launch',
     kit: () => ({
@@ -124,7 +124,7 @@ export const INSTALLATION_SCREENS = [
     id: 'first-launch-android',
     label: 'First launch: Android',
     group: 'First launch',
-    title: 'First-launch setup — Android build',
+    title: 'First-launch setup: Android build',
     when: 'Shown on Android installs, where file access is handled separately and only Automatic downloads is asked.',
     component: 'first-launch',
     kit: () => ({
@@ -140,7 +140,7 @@ export const INSTALLATION_SCREENS = [
     id: 'folder-prompt',
     label: 'Download folder',
     group: 'Download folder',
-    title: 'Where should downloads go? — with temp path',
+    title: 'Where should downloads go?: with temp path',
     when: 'Shown before the first download if the viewer skipped first-launch setup or cleared their folder in Settings.',
     component: 'download-folder',
     kit: () => ({
@@ -152,7 +152,7 @@ export const INSTALLATION_SCREENS = [
     id: 'folder-prompt-no-path',
     label: 'Folder: no temp path',
     group: 'Download folder',
-    title: 'Where should downloads go? — fallback copy',
+    title: 'Where should downloads go?: fallback copy',
     when: 'Fallback wording when the system temporary folder path has not resolved yet.',
     component: 'download-folder',
     kit: () => ({
@@ -164,7 +164,7 @@ export const INSTALLATION_SCREENS = [
     id: 'folder-prompt-busy',
     label: 'Folder: picking',
     group: 'Download folder',
-    title: 'Where should downloads go? — picker open',
+    title: 'Where should downloads go?: picker open',
     when: 'While the system folder picker is open; both actions are disabled until a folder is chosen or cancelled.',
     component: 'download-folder',
     kit: () => ({
@@ -176,7 +176,7 @@ export const INSTALLATION_SCREENS = [
     id: 'sign-in-fresh',
     label: 'Sign in: fresh',
     group: 'Account setup',
-    title: 'Sign in — new install without accounts',
+    title: 'Sign in: new install without accounts',
     when: 'Opened from the sidebar or settings on a new install when linking AniList or MyAnimeList for the first time.',
     component: 'sign-in',
     kit: () => ({
@@ -191,7 +191,7 @@ export const INSTALLATION_SCREENS = [
     id: 'sign-in-local-warning',
     label: 'Sign in: local list',
     group: 'Account setup',
-    title: 'Sign in — local list handoff warning',
+    title: 'Sign in: local list handoff warning',
     when: 'Shown when signing in to AniList or MyAnimeList after keeping a signed-out list on this PC.',
     component: 'sign-in',
     kit: () => ({
@@ -217,7 +217,7 @@ export const INSTALLATION_SCREENS = [
     id: 'update-ready',
     label: 'Update: ready',
     group: 'App updates',
-    title: 'App update — downloaded and ready to install',
+    title: 'App update: downloaded and ready to install',
     when: 'Shown on desktop once an update installer has been downloaded and verified for installation on restart.',
     component: 'update',
     kit: () => updateWindowKit('stable')
@@ -226,7 +226,7 @@ export const INSTALLATION_SCREENS = [
     id: 'update-installing',
     label: 'Update: installing',
     group: 'App updates',
-    title: 'App update — applying installer (65%)',
+    title: 'App update: applying installer (65%)',
     when: 'Shown while the desktop update is actively installing before Shiru restarts.',
     component: 'update',
     kit: () => updateWindowKit('updating')
@@ -235,7 +235,7 @@ export const INSTALLATION_SCREENS = [
     id: 'update-manual',
     label: 'Update: manual',
     group: 'App updates',
-    title: 'App update — manual download (Flatpak / macOS)',
+    title: 'App update: manual download (Flatpak / macOS)',
     when: 'Shown on platforms that cannot self-update, guiding the user to download the installer from GitHub.',
     component: 'update',
     kit: () => updateWindowKit('flatpak')
@@ -244,7 +244,7 @@ export const INSTALLATION_SCREENS = [
     id: 'update-android',
     label: 'Update: Android APK',
     group: 'App updates',
-    title: 'App update — Android APK download (40%)',
+    title: 'App update: Android APK download (40%)',
     when: 'Shown on Android while downloading the APK installer from GitHub releases.',
     component: 'update',
     kit: () => updateWindowKit('android-downloading')

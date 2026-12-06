@@ -2,6 +2,7 @@
   import HomeSection from '@/routes/home/components/HomeSection.svelte'
   import ReleasesHomeSection from '@/routes/home/components/ReleasesHomeSection.svelte'
   import Banner from '@/components/banner/Banner.svelte'
+  import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import SeasonalSections from '@/routes/home/components/SeasonalSections.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
@@ -64,6 +65,7 @@
 <div class='h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
   <Banner data={$bannerData} />
   <div class='home-body'>
+    <RemoteStatusBanner />
     <!-- One Home for everyone (owner 2026-11-10): the banner, adaptive top sections (Today / Continue Watching / New episodes), then discovery rows. -->
     <SeasonalSections hasReleases={hasSlottedReleases}>
       <svelte:fragment slot='releases'>

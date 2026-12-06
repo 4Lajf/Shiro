@@ -469,17 +469,36 @@ await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /dev
       headers: auth,
       body: JSON.stringify({
         updatedAt: Date.now() + 1000,
-        settings: { playerSeek: 10, subtitleScale: 1.3, secretToken: 'MUST_NOT_PASS' }
+        settings: {
+          playerSeek: 10,
+          playerShaderPreset: 'a4k-heavy',
+          subtitleScale: 1.3,
+          showTrackPrefs: { 154587: { audio: 'jpn|0', sub: 'eng|0', updatedAt: 123 } },
+          secretToken: 'MUST_NOT_PASS'
+        }
       })
     }).then((r) => r.json())
     assert.equal(profRes.ok, true)
     assert.equal(profRes.applied, true)
     assert.equal(profRes.profile.settings.playerSeek, 10)
-    assert.equal(profRes.profile.settings.subtitleScale, 1.3)
+    assert.equal(profRes.profile.settings.playerShaderPreset, undefined, 'shader preset must remain per-device')
+    assert.equal(profRes.profile.settings.subtitleScale, undefined, 'subtitleScale must remain per-device')
+    assert.equal(profRes.profile.settings.showTrackPrefs['154587'].audio, 'jpn|0')
     assert.equal(profRes.profile.settings.secretToken, undefined)
     assert.equal(hostProfileUpdates.length, 1)
     const profEv = await waitForEvent('profile')
     assert.equal(profEv?.data?.profile?.settings?.playerSeek, 10)
+
+    // 4b. Live Handoff publishes active playback & broadcasts SSE handoff event
+    const handoffRes = await fetch(`${base}/remote/v1/handoff`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ mediaId: 154587, episode: 3, title: 'Frieren', currentTime: 420, duration: 1440, deviceId: 'pc-1', deviceName: 'Desktop PC' })
+    }).then((r) => r.json())
+    assert.equal(handoffRes.ok, true)
+    assert.equal(handoffRes.handoff.currentTime, 420)
+    const handoffEv = await waitForEvent('handoff')
+    assert.equal(handoffEv?.data?.handoff?.mediaId, 154587)
 
     // 5. Remote delete removes episode & broadcasts library SSE
     const libBefore = await fetch(`${base}/remote/v1/library`, { headers: auth }).then((r) => r.json())
@@ -610,11 +629,13 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
 
   const { buildFfmpegTranscodeArgs } = await import('../electron/src/main/remoteHost/transcode.js')
   const ffArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', '720p', 95)
-  assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && ffArgs.includes('libx264') && ffArgs.includes('pipe:1'))
+  assert.ok(ffArgs.includes('-ss') && ffArgs.includes('95') && ffArgs.includes('-copyts') && ffArgs.includes('libx264') && ffArgs.includes('matroska') && ffArgs.includes('0:s?') && ffArgs.includes('0:t?') && ffArgs.includes('pipe:1'))
+  const nvencArgs = buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'tv-compat', 0, { encoder: 'h264_nvenc' })
+  assert.ok(nvencArgs.includes('h264_nvenc') && nvencArgs.includes('matroska'))
   assert.equal(buildFfmpegTranscodeArgs('C:\\anime\\ep01.mkv', 'invalid'), null)
   assert.equal(
-    buildRemoteStreamUrl('http://100.1.2.3:8789', 'ep1', 'tok', { quality: '720p', startSec: 42 }),
-    'http://100.1.2.3:8789/remote/v1/stream/ep1?token=tok&quality=720p&start=42'
+    buildRemoteStreamUrl('http://100.1.2.3:8789', 'ep1', 'tok', { quality: 'tv-compat', startSec: 42 }),
+    'http://100.1.2.3:8789/remote/v1/stream/ep1?token=tok&quality=tv-compat&start=42'
   )
   assert.equal(hideSecrets({ jimakuApiKey: 'secret-jimaku-key' }).jimakuApiKey, '(hidden)')
 })
