@@ -1,8 +1,67 @@
-import { dialog, ipcMain, shell } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { app, dialog, ipcMain, shell } from 'electron'
 import log from 'electron-log'
 import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
 import { detectSubtitleSyncTool, autoSyncSubtitleContent } from './subtitleSync.js'
+import * as libraryFs from '../libraryFs.js'
+
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
+
+export function getDefaultScreenshotDir () {
+  try {
+    return path.join(app.getPath('pictures'), 'Shiru')
+  } catch {
+    return path.join(app.getPath('userData'), 'screenshots')
+  }
+}
+
+export function sanitizeScreenshotFilename (rawName = '') {
+  const base = path.basename(String(rawName || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim()
+  let stem = base.replace(/\.(png|jpe?g|webp)$/i, '').replace(/[. ]+$/, '').slice(0, 120) || `Shiru-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  if (WINDOWS_RESERVED_STEM.test(stem)) stem = `_${stem}`
+  const extMatch = base.match(/\.(png|jpe?g|webp)$/i)
+  const ext = extMatch ? extMatch[0].toLowerCase() : '.png'
+  return `${stem}${ext}`
+}
+
+export function resolveAllowedScreenshotDir (folder = '') {
+  const trimmed = typeof folder === 'string' ? folder.trim() : ''
+  if (trimmed) {
+    const resolved = path.resolve(trimmed)
+    const defaultDir = path.resolve(getDefaultScreenshotDir())
+    if (resolved === defaultDir || libraryFs.isPathInRegisteredRoots(resolved)) {
+      return resolved
+    }
+  }
+  return getDefaultScreenshotDir()
+}
+
+export async function saveScreenshotToDisk ({ bytes, base64, filename = '', folder = '' } = {}) {
+  const buf = bytes instanceof Uint8Array
+    ? Buffer.from(bytes)
+    : (typeof base64 === 'string' && base64.length ? Buffer.from(base64, 'base64') : null)
+  if (!buf || !buf.byteLength) return { ok: false, error: 'Empty screenshot image' }
+  if (buf.byteLength > 20 * 1024 * 1024) return { ok: false, error: 'Screenshot exceeds 20 MB limit' }
+  const targetDir = resolveAllowedScreenshotDir(folder)
+  const safeName = sanitizeScreenshotFilename(filename)
+  await fs.promises.mkdir(targetDir, { recursive: true })
+  const ext = path.extname(safeName)
+  const stem = safeName.slice(0, -ext.length)
+  let finalPath = path.join(targetDir, safeName)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      await fs.promises.writeFile(finalPath, buf, { flag: 'wx' })
+      return { ok: true, path: finalPath, filename: path.basename(finalPath), folder: targetDir }
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err
+      finalPath = path.join(targetDir, `${stem}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${ext}`)
+    }
+  }
+  return { ok: false, error: 'Could not allocate unique screenshot filename' }
+}
 
 /**
  * Attach Shiru's main-process `libmpv` IPC handlers to the Electron `App` instance.
@@ -132,6 +191,20 @@ export function attachMpv (appInstance) {
   ipcMain.handle('mpv:getAudioDevices', (event) => {
     if (!fromMainApp(event)) return []
     return controller.getAudioDevices()
+  })
+
+  ipcMain.handle('mpv:getSubtitleText', (event) => {
+    if (!fromMainApp(event)) return { primary: '', secondary: '' }
+    return controller.getSubtitleText()
+  })
+
+  ipcMain.handle('mpv:saveScreenshot', async (event, opts) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    try {
+      return await saveScreenshotToDisk(opts || {})
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
   })
 
   ipcMain.handle('mpv:checkSubSync', (event) => {

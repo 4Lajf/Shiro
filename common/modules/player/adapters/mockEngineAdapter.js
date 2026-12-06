@@ -298,6 +298,22 @@ export class MockEngineAdapter extends BasePlayerEngine {
     ]
   }
 
+  async setAudioChannels (mode = 'auto') {
+    this._audioChannels = ['auto', 'stereo', 'mono'].includes(mode) ? mode : 'auto'
+  }
+
+  async setAudioEq (preset = 'flat') {
+    this._audioEq = ['flat', 'vocal', 'bass', 'cinema', 'soft'].includes(preset) ? preset : 'flat'
+  }
+
+  async setSecondarySubStyle (opts = {}) {
+    this._secondarySubStyle = { ...(this._secondarySubStyle || {}), ...(opts || {}) }
+  }
+
+  async getSubtitleText () {
+    return { primary: this._mockSubText || 'Sample subtitle line', secondary: this._mockSecondarySubText || '' }
+  }
+
   async setVideoAspect (aspect = 'auto') {
     const mapped = aspect === 'fit' ? 'auto' : aspect
     this._videoAspect = ['auto', '16:9', '4:3', 'fill'].includes(mapped) ? mapped : 'auto'

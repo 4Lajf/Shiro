@@ -12,8 +12,18 @@ const MODULE_DIR = typeof __dirname !== 'undefined'
   ? __dirname
   : path.dirname(fileURLToPath(import.meta.url))
 
-const SUB_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-subs')
-const SHOT_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-shots')
+const MAX_SUBTITLE_CONTENT_BYTES = 15 * 1024 * 1024
+function privateTmpDir (subdir) {
+  try {
+    const base = app?.getPath?.('userData')
+    if (base) return path.join(base, 'tmp', subdir)
+  } catch {}
+  return fs.mkdtempSync(path.join(os.tmpdir(), `shiru-${subdir}-`))
+}
+let subTmpDirCache = ''
+let shotTmpDirCache = ''
+const getSubTmpDir = () => (subTmpDirCache ||= privateTmpDir('mpv-subs'))
+const getShotTmpDir = () => (shotTmpDirCache ||= privateTmpDir('mpv-shots'))
 const SUB_FILE_EXT = new Set(['.ass', '.ssa', '.srt', '.vtt', '.sub', '.sup', '.idx'])
 const ALLOWED_COMMANDS = new Set(['seek', 'sub-add', 'frame-step', 'frame-back-step'])
 const ALLOWED_PROPERTIES = new Set([
@@ -40,7 +50,8 @@ function platformLibName (platform = process.platform) {
  * Locate the SHA-256 verified bundled `libmpv` shared library in packaged or dev builds.
  */
 export function resolveBundledLibmpvPath () {
-  if (process.env.ELECTRON_LIBMPV_PATH && fs.existsSync(process.env.ELECTRON_LIBMPV_PATH)) {
+  const isPackaged = Boolean(app?.isPackaged)
+  if (!isPackaged && process.env.ELECTRON_LIBMPV_PATH && fs.existsSync(process.env.ELECTRON_LIBMPV_PATH)) {
     return process.env.ELECTRON_LIBMPV_PATH
   }
   const key = `${process.platform}-${process.arch}`
@@ -48,11 +59,13 @@ export function resolveBundledLibmpvPath () {
   const candidates = [
     path.join(process.resourcesPath || '', 'mpv', key, libName),
     path.join(process.resourcesPath || '', 'mpv', libName),
-    path.join(app.getAppPath(), 'resources', 'mpv', key, libName),
-    path.join(MODULE_DIR, '..', 'resources', 'mpv', key, libName),
-    path.join(MODULE_DIR, '..', '..', '..', 'resources', 'mpv', key, libName),
-    path.join(process.cwd(), 'electron', 'resources', 'mpv', key, libName),
-    path.join(process.cwd(), 'resources', 'mpv', key, libName)
+    ...(isPackaged ? [] : [
+      path.join(app.getAppPath(), 'resources', 'mpv', key, libName),
+      path.join(MODULE_DIR, '..', 'resources', 'mpv', key, libName),
+      path.join(MODULE_DIR, '..', '..', '..', 'resources', 'mpv', key, libName),
+      path.join(process.cwd(), 'electron', 'resources', 'mpv', key, libName),
+      path.join(process.cwd(), 'resources', 'mpv', key, libName)
+    ])
   ]
   for (const cand of candidates) {
     if (cand && fs.existsSync(cand)) return cand
@@ -205,18 +218,23 @@ export class ElectronMpvController {
       }
 
       this.#inFlightTransfer = true
-      sharedTexture.sendSharedTexture(
-        {
-          frame: this.#win.webContents.mainFrame,
-          importedSharedTexture: imported
-        },
-        { width: frame.width, height: frame.height, frameSeq }
-      ).catch(() => {
-        // Renderer navigated or detached mid-frame; release cleanly.
-      }).finally(() => {
+      try {
+        Promise.resolve(sharedTexture.sendSharedTexture(
+          {
+            frame: this.#win.webContents.mainFrame,
+            importedSharedTexture: imported
+          },
+          { width: frame.width, height: frame.height, frameSeq }
+        )).catch(() => {
+          // Renderer navigated or detached mid-frame; release cleanly.
+        }).finally(() => {
+          this.#inFlightTransfer = false
+          try { imported.release() } catch {}
+        })
+      } catch {
         this.#inFlightTransfer = false
         try { imported.release() } catch {}
-      })
+      }
       return
     }
 
@@ -255,8 +273,10 @@ export class ElectronMpvController {
       const vp = this.#player.getRawProperty('video-params', 'node') || {}
       const trackList = this.#player.getRawProperty('track-list', 'node') || []
       const chapterList = this.#player.getRawProperty('chapter-list', 'node') || []
+      const loadedPath = String(this.#player.getRawProperty('path', 'node') || '')
       this.#sendEvent({
         type: 'file-loaded',
+        ...(loadedPath ? { path: loadedPath } : {}),
         duration,
         videoWidth: Number(vp.dw || vp.w) || 0,
         videoHeight: Number(vp.dh || vp.h) || 0,
@@ -352,7 +372,7 @@ export class ElectronMpvController {
         if (!SUB_FILE_EXT.has(path.extname(realTarget).toLowerCase())) return -1
         const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
         const normReal = norm(realTarget)
-        const allowedRoots = [SUB_TMP_DIR, ...libraryFs.getRegisteredRoots()]
+        const allowedRoots = [getSubTmpDir(), ...libraryFs.getRegisteredRoots()]
         const inAllowed = allowedRoots.some((root) => {
           const candidates = [root]
           try { candidates.push(fs.realpathSync(root)) } catch {}
@@ -420,9 +440,58 @@ export class ElectronMpvController {
       const dev = String(value || 'auto').trim() || 'auto'
       return this.#player.property('audio-device', dev)
     }
+    if (name === 'shiru-audio-channels') {
+      const ch = ['stereo', 'mono'].includes(String(value)) ? String(value) : 'auto-safe'
+      return this.#player.property('audio-channels', ch)
+    }
+    if (name === 'shiru-audio-eq') {
+      return this.#applyAudioEqPreset(String(value || 'flat'))
+    }
+    if (name === 'shiru-secondary-sub-style') {
+      const opts = value && typeof value === 'object' ? value : {}
+      if (opts.pos !== undefined) {
+        const pos = Math.max(0, Math.min(100, Math.round(Number(opts.pos))))
+        this.#player.property('secondary-sub-pos', pos)
+      }
+      if (opts.assOverride !== undefined) {
+        const ov = ['no', 'scale', 'force'].includes(String(opts.assOverride)) ? String(opts.assOverride) : 'no'
+        this.#player.property('secondary-sub-ass-override', ov)
+      }
+      return 0
+    }
     const propName = String(name)
     if (!ALLOWED_PROPERTIES.has(propName)) return -1
     return this.#player.property(propName, value)
+  }
+
+  getSubtitleText () {
+    if (!this.#player || !this.#initialized) return { primary: '', secondary: '' }
+    const readStr = (prop) => {
+      try {
+        const v = this.#player.getRawProperty(prop, 'string')
+        return typeof v === 'string' ? v.trim() : ''
+      } catch {
+        return ''
+      }
+    }
+    return {
+      primary: readStr('sub-text'),
+      secondary: readStr('secondary-sub-text')
+    }
+  }
+
+  #applyAudioEqPreset (preset = 'flat') {
+    if (!this.#player || !this.#initialized) return -1
+    try { this.#player.command('af', 'remove', '@shiru_eq') } catch {}
+    const filters = {
+      vocal: '@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]',
+      bass: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]',
+      cinema: '@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]',
+      soft: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]'
+    }
+    const chain = filters[preset]
+    if (!chain) return 0
+    return this.#player.command('af', 'add', chain)
   }
 
   getAudioDevices () {
@@ -484,10 +553,15 @@ export class ElectronMpvController {
 
   async addSubtitleContent ({ content = '', name = 'Subtitle.ass', select = true } = {}) {
     if (!this.#player || !this.#initialized || !content) return { ok: false }
-    await fs.promises.mkdir(SUB_TMP_DIR, { recursive: true })
-    const safe = sanitizeFilename(name, 'Subtitle.ass')
-    const tmpPath = path.join(SUB_TMP_DIR, `${crypto.randomUUID()}-${safe}`)
-    await fs.promises.writeFile(tmpPath, String(content), 'utf8')
+    const text = String(content)
+    if (Buffer.byteLength(text, 'utf8') > MAX_SUBTITLE_CONTENT_BYTES) return { ok: false, error: 'Subtitle content exceeds 15 MB limit' }
+    const subDir = getSubTmpDir()
+    await fs.promises.mkdir(subDir, { recursive: true, mode: 0o700 })
+    let safe = sanitizeFilename(name, 'Subtitle.ass')
+    const ext = path.extname(safe).toLowerCase()
+    if (!SUB_FILE_EXT.has(ext)) safe = `${safe.replace(/\.[^.]+$/, '') || 'Subtitle'}.ass`
+    const tmpPath = path.join(subDir, `${crypto.randomUUID()}-${safe}`)
+    await fs.promises.writeFile(tmpPath, text, 'utf8')
     this.#tempFiles.add(tmpPath)
     const title = safe.replace(/\.[^.]+$/, '')
     this.#player.command('sub-add', tmpPath, select ? 'select' : 'auto', title)
@@ -496,8 +570,9 @@ export class ElectronMpvController {
 
   async screenshot ({ includeSubs = true } = {}) {
     if (!this.#player || !this.#initialized) return null
-    await fs.promises.mkdir(SHOT_TMP_DIR, { recursive: true })
-    const tmpPath = path.join(SHOT_TMP_DIR, `${crypto.randomUUID()}.png`)
+    const shotDir = getShotTmpDir()
+    await fs.promises.mkdir(shotDir, { recursive: true, mode: 0o700 })
+    const tmpPath = path.join(shotDir, `${crypto.randomUUID()}.png`)
     try {
       const code = this.#player.commandSync('screenshot-to-file', tmpPath, includeSubs ? 'subtitles' : 'video')
       if (code < 0 || !fs.existsSync(tmpPath)) return null

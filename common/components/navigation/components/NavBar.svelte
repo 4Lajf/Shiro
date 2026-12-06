@@ -29,7 +29,7 @@
    *
    * @type {Record<string, number>}
    */
-  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, DONATE: 11, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
+  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.HISTORY]: 7, [page.WATCH_TOGETHER]: 8, [page.UI_SHOWCASE]: 9, UPDATE_DOWNLOADING: 10, UPDATE_READY: 11, DONATE: 12, [modal.PROFILE]: 13, [page.SETTINGS]: 14 }
 
   /** @type {number} */
   let navbarSize = 768
@@ -53,6 +53,7 @@
       page.SCHEDULE,
       ...($settings.syncplay || COMMON.getPlatformInfo().development) ? [page.WATCH_TOGETHER] : [],
       page.TORRENT_MANAGER,
+      page.HISTORY,
       ...(COMMON.getPlatformInfo().development ? [page.UI_SHOWCASE] : []),
     ]
     const append = [

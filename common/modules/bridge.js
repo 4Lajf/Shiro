@@ -163,7 +163,9 @@ const electronDefaults = {
   onSelectContextText: noopVoid,
   getYouTube: async () => 'https://www.youtube-nocookie.com',
   getLoginItem: async () => ({ supported: false, openAtLogin: false, startMinimized: false }),
-  setLoginItem: async () => ({ ok: false })
+  setLoginItem: async () => ({ ok: false }),
+  updateTrayStatus: noopVoid,
+  onTrayAction: () => noopVoid
 }
 const localIndexDefaults = {
   supported: false,
@@ -198,8 +200,11 @@ const remoteHostDefaults = {
   sendWol: async () => ({ ok: false, error: 'Desktop only' }),
   openSystemHelper: async () => ({ ok: false }),
   sendDownloadResult: noopVoid,
+  sendDownloadActionResult: noopVoid,
+  setScreenshotFolder: async () => false,
   onStatus: () => noopVoid,
   onDownloadRequest: () => noopVoid,
+  onDownloadAction: () => noopVoid,
   onProgressUpdate: () => noopVoid,
   onProfileUpdate: () => noopVoid,
   onEpisodeDeleted: () => noopVoid
@@ -228,6 +233,8 @@ const mpvDefaults = {
   deleteCustomShader: async () => ({ ok: false }),
   openShadersFolder: async () => false,
   getAudioDevices: async () => [],
+  getSubtitleText: async () => ({ primary: '', secondary: '' }),
+  saveScreenshot: async () => ({ ok: false, error: 'Not supported on this platform' }),
   checkSubSync: async () => ({ available: false, tool: '' }),
   syncSubtitle: async () => ({ ok: false, error: 'Auto-sync is only available on desktop PC' }),
   listSubtitleFonts: async () => ({ ok: false, fonts: [] }),

@@ -162,6 +162,10 @@ export class BasePlayerEngine extends EventTarget {
   async setToneMapping (_mode) {}
   async setAudioDevice (_dev) {}
   async getAudioDevices () { return [] }
+  async setAudioChannels (_mode) {}
+  async setAudioEq (_preset) {}
+  async setSecondarySubStyle (_opts) {}
+  async getSubtitleText () { return { primary: '', secondary: '' } }
   async setScreenBrightness (_level) {}
   async frameStep (_dir = 1) {}
   async setAbLoop (_action) {}

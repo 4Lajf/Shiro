@@ -45,6 +45,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.zip.ZipInputStream
 
 @CapacitorPlugin(name = "MpvPlayer")
@@ -56,6 +57,22 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         private const val ANIME4K_URL = "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip"
         private const val ANIME4K_SHA256 = "139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7"
         private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
+        private const val MAX_SUBTITLE_CONTENT_BYTES = 15 * 1024 * 1024
+        private val HEADER_NAME_RX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+        private val ALLOWED_SUB_EXTS = setOf(".ass", ".ssa", ".srt", ".vtt", ".sub", ".sup", ".idx")
+        private val ALLOWED_COMMANDS = setOf("seek", "sub-add", "frame-step", "frame-back-step")
+        private val ALLOWED_SET_PROPERTIES = setOf(
+            "pause", "speed", "volume", "mute", "aid", "vid", "sid",
+            "secondary-sid", "secondary-sub-visibility", "secondary-sub-pos",
+            "sub-delay", "audio-delay", "sub-font", "sub-font-provider",
+            "sub-ass-style-overrides", "sub-scale", "sub-pos", "sub-back-color",
+            "sub-ass-override", "video-aspect-override", "panscan",
+            "ab-loop-a", "ab-loop-b", "deband"
+        )
+        private val ALLOWED_GET_PROPERTIES = ALLOWED_SET_PROPERTIES + setOf(
+            "track-list", "chapter-list", "duration", "time-pos", "eof-reached",
+            "video-params", "demuxer-cache-duration", "estimated-vf-fps", "container-fps"
+        )
         private const val BUILTIN_FAST_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
 //!DESC Shiru Light Sharpen v2
@@ -97,6 +114,11 @@ vec4 hook() {
         @JvmStatic
         fun onActivityPause() {
             instance.get()?.handleActivityPause()
+        }
+
+        @JvmStatic
+        fun onActivityStop() {
+            instance.get()?.handleActivityStop()
         }
 
         @JvmStatic
@@ -157,6 +179,10 @@ vec4 hook() {
             AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 hasAudioFocus = false
+                duckedFromVolume?.let { prev ->
+                    player.setPropertyDouble("volume", prev)
+                    duckedFromVolume = null
+                }
                 player.setPropertyBoolean("pause", true)
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -420,6 +446,10 @@ vec4 hook() {
     }
 
     private fun abandonAudioFocus() {
+        duckedFromVolume?.let { prev ->
+            try { mpv?.setPropertyDouble("volume", prev) } catch (_: Exception) {}
+            duckedFromVolume = null
+        }
         val am = audioManager ?: return
         if (hasAudioFocus) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -543,6 +573,32 @@ vec4 hook() {
         }
     }
 
+    private fun isAllowedMediaTarget(target: String): Boolean {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty() || trimmed.length > 4096) return false
+        if (trimmed.any { it == '\r' || it == '\n' || it == '\u0000' }) return false
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("content://")) {
+            return true
+        }
+        val path = if (lower.startsWith("file://")) trimmed.removePrefix("file://") else trimmed
+        if (!path.startsWith("/")) return false
+        val segments = path.split('/')
+        if (segments.any { it == ".." }) return false
+        val dataDir = try { context.applicationInfo.dataDir } catch (_: Exception) { null }
+        if (!dataDir.isNullOrEmpty()) {
+            val canonical = try { File(path).canonicalPath } catch (_: Exception) { return false }
+            val blockedRoots = listOf(
+                File(dataDir, "shared_prefs").canonicalPath,
+                File(dataDir, "databases").canonicalPath,
+                File(dataDir, "app_webview").canonicalPath,
+                File(dataDir, "no_backup").canonicalPath
+            )
+            if (blockedRoots.any { canonical == it || canonical.startsWith("$it/") }) return false
+        }
+        return true
+    }
+
     @PluginMethod
     fun load(call: PluginCall) {
         val url = call.getString("url", "")?.trim() ?: ""
@@ -551,11 +607,11 @@ vec4 hook() {
         val startTime = call.getDouble("startTime", 0.0) ?: 0.0
         val headers = call.getObject("headers")
 
-        if (target.isEmpty()) {
+        if (target.isEmpty() || !isAllowedMediaTarget(target)) {
             val res = JSObject()
             res.put("ok", false)
             res.put("code", "unsupported")
-            res.put("error", "Empty media source")
+            res.put("error", if (target.isEmpty()) "Empty media source" else "Unsupported media source")
             call.resolve(res)
             return
         }
@@ -564,17 +620,17 @@ vec4 hook() {
             try {
                 cleanupTempSubs()
                 val player = ensureMpv()
+                player.command("change-list", "http-header-fields", "clr", "")
                 if (headers != null && headers.length() > 0) {
-                    val entries = mutableListOf<String>()
                     val keys = headers.keys()
                     while (keys.hasNext()) {
-                        val k = keys.next()
-                        val v = headers.optString(k, "")
-                        if (k.isNotEmpty() && v.isNotEmpty()) entries.add("$k: $v")
+                        val k = keys.next().trim()
+                        val v = headers.optString(k, "").trim()
+                        if (k.isNotEmpty() && v.isNotEmpty() && HEADER_NAME_RX.matches(k)
+                            && !v.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                            player.command("change-list", "http-header-fields", "append", "$k: $v")
+                        }
                     }
-                    player.setPropertyString("http-header-fields", entries.joinToString(","))
-                } else {
-                    player.setPropertyString("http-header-fields", "")
                 }
                 player.setPropertyBoolean("pause", true)
                 player.setPropertyString("start", if (startTime > 0.0) startTime.toString() else "none")
@@ -625,6 +681,14 @@ vec4 hook() {
             return
         }
         val args = Array(arr.length()) { i -> arr.optString(i, "") }
+        if (!ALLOWED_COMMANDS.contains(args[0])) {
+            call.resolve()
+            return
+        }
+        if (args[0] == "sub-add" && (args.size < 2 || !isAllowedMediaTarget(args[1]))) {
+            call.resolve()
+            return
+        }
         mainHandler.post {
             mpv?.command(*args)
             call.resolve()
@@ -689,6 +753,40 @@ vec4 hook() {
                     call.resolve()
                     return@post
                 }
+                if (name == "shiru-audio-channels") {
+                    val ch = raw?.toString() ?: "auto"
+                    val clean = if (ch == "stereo" || ch == "mono") ch else "auto-safe"
+                    player.setPropertyString("audio-channels", clean)
+                    call.resolve()
+                    return@post
+                }
+                if (name == "shiru-audio-eq") {
+                    val preset = raw?.toString() ?: "flat"
+                    try { player.command("af", "remove", "@shiru_eq") } catch (_: Exception) {}
+                    when (preset) {
+                        "vocal" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]")
+                        "bass" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]")
+                        "cinema" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]")
+                        "soft" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
+                    }
+                    call.resolve()
+                    return@post
+                }
+                if (name == "shiru-secondary-sub-style") {
+                    val obj = raw as? org.json.JSONObject
+                    if (obj != null) {
+                        if (obj.has("pos")) {
+                            player.setPropertyInt("secondary-sub-pos", obj.optInt("pos", 5).coerceIn(0, 100))
+                        }
+                        if (obj.has("assOverride")) {
+                            val ov = obj.optString("assOverride", "no")
+                            val clean = if (ov in listOf("no", "scale", "force")) ov else "no"
+                            player.setPropertyString("secondary-sub-ass-override", clean)
+                        }
+                    }
+                    call.resolve()
+                    return@post
+                }
                 if (name == "shiru-audio-norm") {
                     val obj = raw as? org.json.JSONObject
                     val mode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
@@ -702,6 +800,10 @@ vec4 hook() {
                     if (dialogueBoost) {
                         player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
                     }
+                    call.resolve()
+                    return@post
+                }
+                if (!ALLOWED_SET_PROPERTIES.contains(name)) {
                     call.resolve()
                     return@post
                 }
@@ -736,7 +838,7 @@ vec4 hook() {
         mainHandler.post {
             val res = JSObject()
             val player = mpv
-            if (player != null && name.isNotEmpty()) {
+            if (player != null && name.isNotEmpty() && ALLOWED_GET_PROPERTIES.contains(name)) {
                 if (format == "string") {
                     res.put("value", player.getPropertyString(name))
                 } else {
@@ -752,13 +854,15 @@ vec4 hook() {
         val content = call.getString("content", "") ?: ""
         val name = call.getString("name", "Subtitle.ass") ?: "Subtitle.ass"
         val select = call.getBoolean("select", true) ?: true
-        if (content.isEmpty()) {
+        if (content.isEmpty() || content.length > MAX_SUBTITLE_CONTENT_BYTES) {
             call.resolve(JSObject().put("ok", false))
             return
         }
         mainHandler.post {
             try {
-                val safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
+                var safeName = File(name).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Subtitle.ass" }
+                val lower = safeName.lowercase()
+                if (ALLOWED_SUB_EXTS.none { lower.endsWith(it) }) safeName = "$safeName.ass"
                 val subDir = File(context.cacheDir, "shiru-subs").apply { mkdirs() }
                 val file = File(subDir, "${UUID.randomUUID()}-$safeName")
                 file.writeText(content, Charsets.UTF_8)
@@ -833,11 +937,12 @@ vec4 hook() {
         val timeSec = (call.getDouble("timeSec", 0.0) ?: 0.0).coerceAtLeast(0.0)
         val width = (call.getInt("width", 200) ?: 200).coerceIn(64, 480)
 
-        if (target.isEmpty()) {
+        if (target.isEmpty() || !isAllowedMediaTarget(target)) {
             call.resolve(JSObject())
             return
         }
 
+        try {
         thumbExecutor.execute {
             try {
                 val thumb = thumbMpv ?: run {
@@ -904,6 +1009,9 @@ vec4 hook() {
                 call.resolve(JSObject())
             }
         }
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject())
+        }
     }
 
     @PluginMethod
@@ -945,6 +1053,15 @@ vec4 hook() {
         }
     }
 
+    private fun handleActivityStop() {
+        val act = activity
+        val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
+        if (!pip && isPlaying) {
+            pausedByLifecycle = true
+            mpv?.setPropertyBoolean("pause", true)
+        }
+    }
+
     private fun handleActivityResume() {
         if (pausedByLifecycle) {
             pausedByLifecycle = false
@@ -953,6 +1070,9 @@ vec4 hook() {
 
     private fun handlePiPChanged(inPiP: Boolean) {
         inPiPMode = inPiP
+        if (inPiP) {
+            currentMode = "pip"
+        }
         if (inPiP && viewportVisible) {
             mainHandler.post {
                 val sv = surfaceView ?: return@post
@@ -1230,18 +1350,27 @@ vec4 hook() {
         }
     }
 
+    private fun runOnShaderExecutor(call: PluginCall, task: () -> Unit) {
+        try {
+            shaderExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            call.resolve(JSObject().put("ok", false).put("error", "Player shutting down"))
+        }
+    }
+
     @PluginMethod
     fun listShaders(call: PluginCall) {
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             call.resolve(buildShaderInventory())
         }
     }
 
     @PluginMethod
     fun installAnime4K(call: PluginCall) {
-        Thread({
+        runOnShaderExecutor(call) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(ANIME4K_URL).openConnection() as HttpURLConnection).apply {
+                conn = (URL(ANIME4K_URL).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15000
                     readTimeout = 30000
@@ -1250,15 +1379,14 @@ vec4 hook() {
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     call.resolve(JSObject().put("ok", false).put("error", "Could not download Anime4K (HTTP $code)"))
-                    return@Thread
+                    return@runOnShaderExecutor
                 }
                 val bytes = conn.inputStream.use { it.readBytes() }
-                conn.disconnect()
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                 val shaHex = digest.joinToString("") { "%02x".format(it) }
                 if (shaHex != ANIME4K_SHA256) {
                     call.resolve(JSObject().put("ok", false).put("error", "Anime4K checksum mismatch"))
-                    return@Thread
+                    return@runOnShaderExecutor
                 }
                 val a4kDir = shaderAnime4kDir()
                 var written = 0
@@ -1294,13 +1422,15 @@ vec4 hook() {
                 call.resolve(buildShaderInventory().put("installedCount", written))
             } catch (e: Exception) {
                 call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Failed to install Anime4K"))
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
             }
-        }, "shiru-anime4k-dl").start()
+        }
     }
 
     @PluginMethod
     fun removeAnime4K(call: PluginCall) {
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             try { shaderAnime4kDir().deleteRecursively() } catch (_: Exception) {}
             call.resolve(buildShaderInventory())
         }
@@ -1310,14 +1440,14 @@ vec4 hook() {
     fun importShaderContent(call: PluginCall) {
         val safe = sanitizeShaderName(call.getString("name", ""))
         val content = call.getString("content", "") ?: ""
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             if (safe.isEmpty() || !isValidGlsl(content)) {
                 call.resolve(
                     buildShaderInventory()
                         .put("ok", false)
                         .put("error", "File is not a valid mpv .glsl shader")
                 )
-                return@execute
+                return@runOnShaderExecutor
             }
             try {
                 File(shaderCustomDir(), safe).writeText(content, Charsets.UTF_8)
@@ -1355,8 +1485,18 @@ vec4 hook() {
     }
 
     @PluginMethod
+    fun getSubtitleText(call: PluginCall) {
+        mainHandler.post {
+            val player = mpv
+            val primary = try { player?.getPropertyString("sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
+            val secondary = try { player?.getPropertyString("secondary-sub-text")?.trim() ?: "" } catch (_: Exception) { "" }
+            call.resolve(JSObject().put("primary", primary).put("secondary", secondary))
+        }
+    }
+
+    @PluginMethod
     fun listSubtitleFonts(call: PluginCall) {
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             call.resolve(buildFontInventory())
         }
     }
@@ -1365,16 +1505,16 @@ vec4 hook() {
     fun importSubtitleFont(call: PluginCall) {
         val safe = sanitizeFontName(call.getString("name", ""))
         val base64 = call.getString("base64", "") ?: ""
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             if (safe.isEmpty() || base64.isEmpty()) {
                 call.resolve(buildFontInventory().put("ok", false).put("error", "Select a .ttf, .otf, or .ttc font file"))
-                return@execute
+                return@runOnShaderExecutor
             }
             try {
                 val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                 if (bytes.isEmpty() || bytes.size > 24 * 1024 * 1024) {
                     call.resolve(buildFontInventory().put("ok", false).put("error", "Font file is empty or larger than 24 MB"))
-                    return@execute
+                    return@runOnShaderExecutor
                 }
                 File(subtitleFontsDir(), safe).writeBytes(bytes)
                 call.resolve(buildFontInventory().put("importedName", safe).put("family", safe.substringBeforeLast('.')))
@@ -1387,7 +1527,7 @@ vec4 hook() {
     @PluginMethod
     fun deleteSubtitleFont(call: PluginCall) {
         val safe = sanitizeFontName(call.getString("name", ""))
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             if (safe.isNotEmpty()) {
                 try { File(subtitleFontsDir(), safe).delete() } catch (_: Exception) {}
             }
@@ -1398,7 +1538,7 @@ vec4 hook() {
     @PluginMethod
     fun deleteCustomShader(call: PluginCall) {
         val safe = sanitizeShaderName(call.getString("name", ""))
-        shaderExecutor.execute {
+        runOnShaderExecutor(call) {
             if (safe.isNotEmpty()) {
                 try { File(shaderCustomDir(), safe).delete() } catch (_: Exception) {}
             }

@@ -102,6 +102,33 @@
     { value: 'clip', label: 'Clip (no tone mapping)' }
   ]
 
+  const AUDIO_CHANNELS_OPTIONS = [
+    { value: 'auto', label: 'Auto (keep source channels)' },
+    { value: 'stereo', label: 'Stereo (2.0 downmix)' },
+    { value: 'mono', label: 'Mono (single earbud / speaker)' }
+  ]
+
+  const AUDIO_EQ_OPTIONS = [
+    { value: 'flat', label: 'Flat (Off)' },
+    { value: 'vocal', label: 'Vocal Clarity' },
+    { value: 'bass', label: 'Bass Boost' },
+    { value: 'cinema', label: 'Cinema (punchy)' },
+    { value: 'soft', label: 'Soft (reduced highs & bass)' }
+  ]
+
+  const SECONDARY_SUB_POS_OPTIONS = [
+    { value: 5, label: 'Top (5%)' },
+    { value: 12, label: 'Upper (12%)' },
+    { value: 85, label: 'Above Primary (85%)' }
+  ]
+
+  async function pickScreenshotFolder () {
+    const res = await COMMON.pickFolder('Choose folder for screenshots')
+    if (!res?.cancelled && res?.path) {
+      settings.screenshotFolder = String(res.path).trim()
+    }
+  }
+
   let androidFonts = []
   let androidFontBusy = false
   let androidFontInput = null
@@ -360,19 +387,20 @@
   const fontFamilies = writable({})
   let foundFonts = null
   let fontsLoaded = false
+  const sanitizeCssFontName = (name) => String(name || '').replace(/['"\\{};\r\n<>]/g, '').slice(0, 128)
   let selectedFont = settings.font?.name ?? ''
 
   $: fontMenuOptions = [
     { value: '', label: 'Roboto Medium', group: 'Default', style: 'font-family: Roboto' },
     ...(settings.font?.name && !Object.keys($fontFamilies).length
-      ? [{ value: settings.font.name, label: settings.font.name, group: settings.font.family ?? 'Current', style: `font-family: 'lfa-${settings.font.name}'` }]
+      ? [{ value: settings.font.name, label: settings.font.name, group: settings.font.family ?? 'Current', style: `font-family: 'lfa-${sanitizeCssFontName(settings.font.name)}'` }]
       : []),
     ...Object.entries($fontFamilies).flatMap(([familyName, variants]) =>
       variants.map(({ fullName }) => ({
         value: fullName,
         label: fullName,
         group: familyName,
-        style: `font-family: 'lfa-${fullName}'`
+        style: `font-family: 'lfa-${sanitizeCssFontName(fullName)}'`
       }))
     )
   ]
@@ -400,7 +428,10 @@
           if (b.variationName === 'Regular') return 1
           return a.variationName.localeCompare(b.variationName)
         })
-      for (const font of grouped[family]) rules.push(`@font-face { font-family: 'lfa-${font.fullName}'; src: local('${font.fullName}'); }`)
+      for (const font of grouped[family]) {
+        const safeName = sanitizeCssFontName(font.fullName)
+        if (safeName) rules.push(`@font-face { font-family: 'lfa-${safeName}'; src: local('${safeName}'); }`)
+      }
     }
     let style = document.getElementById('shiru-local-fonts-all')
     if (!style) {
@@ -460,7 +491,8 @@
         style.id = 'shiru-local-fonts-selected'
         document.head.appendChild(style)
       }
-      style.textContent = `@font-face { font-family: 'lfa-${settings.font.name}'; src: local('${settings.font.name}'); }`
+      const safeName = sanitizeCssFontName(settings.font.name)
+      style.textContent = safeName ? `@font-face { font-family: 'lfa-${safeName}'; src: local('${safeName}'); }` : ''
     }
   })
 </script>
@@ -496,7 +528,7 @@
       <SelectMenu
         variant='control'
         class='bg-dark mw-0 radius-right-0'
-        style={settings.font?.name ? `font-family: 'lfa-${settings.font.name}'` : 'font-family: Roboto'}
+        style={settings.font?.name ? `font-family: 'lfa-${sanitizeCssFontName(settings.font.name)}'` : 'font-family: Roboto'}
         label='Default subtitle font'
         options={fontMenuOptions}
         bind:value={selectedFont}
@@ -627,6 +659,24 @@
     bind:value={settings.jimakuApiKey}
   />
 </SettingCard>
+<SettingCard title='Dual subtitle position' description='Where the secondary subtitle track appears when Dual Subtitles are enabled.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Dual subtitle position'
+    options={SECONDARY_SUB_POS_OPTIONS}
+    bind:value={settings.secondarySubPos}
+  />
+</SettingCard>
+<SettingCard title='Dual subtitle styling' description='How the secondary subtitle track handles ASS fonts and styles.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='Dual subtitle styling'
+    options={SUBTITLE_ASS_OVERRIDE_OPTIONS}
+    bind:value={settings.secondarySubAssOverride}
+  />
+</SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
 <SettingCard title='Night Mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
@@ -644,6 +694,55 @@
     <label for='player-dialogue-boost'>{settings.audioDialogueBoost ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+<SettingCard title='Audio channel mix' description='Downmix 5.1 surround to Stereo (2.0) or Mono (great when using one earbud).'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='Audio channel mix'
+    options={AUDIO_CHANNELS_OPTIONS}
+    bind:value={settings.playerAudioChannels}
+  />
+</SettingCard>
+<SettingCard title='Audio equalizer preset' description='Quick tone presets for vocals, bass, or softer late-night listening.'>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-260 w-260'
+    label='Audio equalizer preset'
+    options={AUDIO_EQ_OPTIONS}
+    bind:value={settings.playerAudioEq}
+  />
+</SettingCard>
+<SettingCard title='Include subtitles in screenshots' description='When off, screenshots capture a clean frame without subtitles (you can also pick Clean Screenshot in the player menu).'>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='player-screenshot-subs' bind:checked={settings.screenshotIncludeSubs} />
+    <label for='player-screenshot-subs'>{settings.screenshotIncludeSubs ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
+{#if !SUPPORTS.isAndroid}
+  <SettingCard title='Save screenshots to folder' description='Automatically save PNG screenshots to disk (also receives screenshots taken from your paired TV or phone).'>
+    <div class='d-flex flex-column gap-10 mw-full w-400'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='player-screenshot-disk' bind:checked={settings.screenshotSaveToDisk} />
+        <label for='player-screenshot-disk'>{settings.screenshotSaveToDisk ? 'On' : 'Off'}</label>
+      </div>
+      {#if settings.screenshotSaveToDisk}
+        <div class='input-group external-player-group'>
+          <div class='input-group-prepend'>
+            <button type='button' use:click={pickScreenshotFolder} class='btn btn-secondary d-flex align-items-center gap-5'>
+              <FolderOpen size='1.5rem' /><span>Folder</span>
+            </button>
+          </div>
+          <input type='text' class='form-control bg-dark text-truncate mw-0' readonly value={settings.screenshotFolder || ''} placeholder='Default (Pictures/Shiru)' />
+          {#if settings.screenshotFolder}
+            <div class='input-group-append'>
+              <button type='button' use:click={() => { settings.screenshotFolder = '' }} class='btn btn-danger px-10'>Reset</button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+{/if}
 <SettingCard title='Zoom & aspect ratio' description='Fit to screen, crop edges to fill ultrawide displays, or stretch to a fixed ratio (also switchable live in the player).'>
   <SelectMenu
     variant='control'

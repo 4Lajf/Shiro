@@ -3,23 +3,70 @@
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
-  import { hideSecrets, withoutSecrets, keepLocalSecrets } from '@/modules/settingsSecrets.js'
+  import { hideSecrets, withoutSecrets, keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
   import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
+
+  const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+  const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
+  const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'manifest'))
+
+  async function applyImportedSettingsObj (imported) {
+    if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error('Invalid settings backup')
+    if ('rssFeedsNew' in imported && !isTupleList(imported.rssFeedsNew)) delete imported.rssFeedsNew
+    if ('customSections' in imported && !isTupleList(imported.customSections)) delete imported.customSections
+    if ('presetTheme' in imported && !VALID_PRESET_THEMES.has(imported.presetTheme)) delete imported.presetTheme
+    if (imported.font && typeof imported.font === 'object' && typeof imported.font.name === 'string') {
+      imported.font = { ...imported.font, name: imported.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
+    }
+    // A backup carries no passwords or keys: the ones on this device stay.
+    await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(imported, cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets()))
+    location.reload()
+  }
 
   async function importSettings() {
     try {
       const imported = JSON.parse(await navigator.clipboard.readText())
-      if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error('The clipboard holds no settings')
-      // A backup carries no passwords or keys: the ones on this device stay.
-      await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(imported, cache.getEntry(caches.GENERAL, 'settings')))
-      location.reload()
+      await applyImportedSettingsObj(imported)
     } catch (error) {
       toast.error('Import failed', {
         raw: error,
         description: 'The clipboard does not hold copied settings.',
         duration: 5_000
       })
+    }
+  }
+
+  function exportSettingsFile (extSecrets) {
+    try {
+      const data = JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), extSecrets), null, 2) + '\n'
+      const blob = new Blob([data], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 4_000)
+      toast.success('Settings exported to file', { description: 'Passwords and keys were omitted for safety.' })
+    } catch (error) {
+      toast.error('Export failed', { raw: error })
+    }
+  }
+
+  async function importSettingsFile (event) {
+    const file = event?.currentTarget?.files?.[0]
+    if (!file) return
+    try {
+      const imported = JSON.parse(await file.text())
+      await applyImportedSettingsObj(imported)
+    } catch (error) {
+      toast.error('Import failed', {
+        raw: error,
+        description: 'Choose a valid Shiru settings .json backup file.',
+        duration: 5_000
+      })
+    } finally {
+      if (event?.currentTarget) event.currentTarget.value = ''
     }
   }
 
@@ -117,6 +164,7 @@
 
   let loginItem = { supported: false, openAtLogin: false, startMinimized: false }
   let loginItemBusy = false
+  let settingsFileInput = null
 
   onMount(async () => {
     if (!SUPPORTS.isAndroid && typeof ELECTRON.getLoginItem === 'function') {
@@ -157,7 +205,7 @@
 
   let unsubscribeDebug
   unsubscribeDebug = debugStore.subscribe(value => {
-    if (value && debugPrev === '') setTimeout(() => debug('Current Settings: ', JSON.stringify(hideSecrets(settings))))
+    if (value && debugPrev === '') setTimeout(() => debug('Current Settings: ', JSON.stringify(hideSecrets(settings, getExtSecrets()))))
     debugPrev = value
   })
 
@@ -171,7 +219,7 @@
         platform: COMMON.getPlatformInfo().platform,
         userAgent: navigator.userAgent,
         support: SUPPORTS,
-        settings: hideSecrets(settings)
+        settings: hideSecrets(settings, getExtSecrets())
       }
       copyToClipboard(JSON.stringify(deviceInfo, null, 2), 'device info')
     })
@@ -252,11 +300,18 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults. Passwords and keys are left out of the copy, and loading settings keeps the ones on this device.'>
-  <div class='d-inline-flex flex-column'>
-    <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'))), 'settings')} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to Clipboard</span></button>
-    <button use:click={importSettings} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from Clipboard</span></button>
-    <ConfirmButton click={() => resetSettings()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+<SettingCard title='Settings backup' description='Export or import settings as a .json file or via clipboard, or reset them to defaults. Passwords and keys are left out of backups, and importing keeps the ones on this device.'>
+  <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
+    <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
+    <div class='d-flex flex-wrap' style='gap: 0.45rem;'>
+      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to File (.json)</span></button>
+      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from File</span></button>
+    </div>
+    <div class='d-flex flex-wrap' style='gap: 0.45rem;'>
+      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary btn-sm flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy to Clipboard</span></button>
+      <button use:click={importSettings} class='btn btn-secondary btn-sm flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste from Clipboard</span></button>
+    </div>
+    <ConfirmButton click={() => resetSettings()} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
     </ConfirmButton>
   </div>

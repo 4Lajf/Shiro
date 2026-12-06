@@ -29,6 +29,8 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
   #seeking = false
   #lastViewportKey = ''
   #transparentActive = false
+  #loadGen = 0
+  #pendingStartFiles = 0
 
   #setTransparentSurface (active) {
     const next = !!active
@@ -82,11 +84,13 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
     if (!ev || this._destroyed) return
     switch (ev.type) {
       case 'start-file':
+        if (this.#pendingStartFiles > 0) this.#pendingStartFiles--
         this.#fileLoaded = false
         this._ready = false
         this._ended = false
         break
       case 'file-loaded': {
+        if (this.#pendingStartFiles > 0 || (this.#loadGen > 0 && !this.#loadedUrl)) break
         this.#fileLoaded = true
         this._ready = true
         this._hasFrame = true
@@ -131,6 +135,7 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
           if (!wasPaused) this._emit('pause')
           this._emit('ended')
         } else if (ev.reason === 'error') {
+          this.#pendingStartFiles = 0
           const msg = String(ev.error || 'Playback failed')
           let code = 'unknown'
           if (/network|http|connect|timeout|eof|io/i.test(msg)) code = 'network'
@@ -207,6 +212,8 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
 
   async load (source) {
     if (!source || (!source.url && !source.localPath)) return this.stop()
+    const gen = ++this.#loadGen
+    this.#pendingStartFiles = 1
     this._resetMediaState()
     this.#fileLoaded = false
     this.#seeking = false
@@ -223,6 +230,8 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
       startTime: Number(source.startTime) > 0 ? Number(source.startTime) : 0
     })
     if (res && res.ok === false) {
+      if (gen === this.#loadGen) this.#pendingStartFiles = 0
+      if (gen !== this.#loadGen || this._destroyed) return
       this._buffering = false
       this._emit('buffering', { buffering: false })
       this._emit('error', { code: res.code || 'unsupported', message: res.error || 'Could not load video' })
@@ -230,6 +239,8 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
   }
 
   async stop () {
+    this.#loadGen++
+    this.#pendingStartFiles = 0
     this.#loadedUrl = ''
     this.#fileLoaded = false
     this.#seeking = false
@@ -334,8 +345,8 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
       }
       await new Promise((resolve) => setTimeout(resolve, 60))
     }
-    const fallback = this._tracks.sub.find((t) => !prevIds.has(t.id)) || this._tracks.sub[this._tracks.sub.length - 1]
-    return fallback || { ok: true }
+    const fallback = this._tracks.sub.find((t) => !prevIds.has(t.id))
+    return fallback || null
   }
 
   async setSubtitleDelay (seconds) {
@@ -481,6 +492,30 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
   async setMatchFrameRate (enabled) {
     this._matchFrameRate = !!enabled
     await MPV.setProperty('shiru-match-frame-rate', !!enabled)
+  }
+
+  async setAudioChannels (mode = 'auto') {
+    const clean = ['auto', 'stereo', 'mono'].includes(mode) ? mode : 'auto'
+    this._audioChannels = clean
+    await MPV.setProperty('shiru-audio-channels', clean)
+  }
+
+  async setAudioEq (preset = 'flat') {
+    const clean = ['flat', 'vocal', 'bass', 'cinema', 'soft'].includes(preset) ? preset : 'flat'
+    this._audioEq = clean
+    await MPV.setProperty('shiru-audio-eq', clean)
+  }
+
+  async setSecondarySubStyle (opts = {}) {
+    await MPV.setProperty('shiru-secondary-sub-style', opts || {})
+  }
+
+  async getSubtitleText () {
+    const res = await MPV.getSubtitleText().catch(() => null)
+    return {
+      primary: typeof res?.primary === 'string' ? res.primary : '',
+      secondary: typeof res?.secondary === 'string' ? res.secondary : ''
+    }
   }
 
   async enterPiP () {

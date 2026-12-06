@@ -20,6 +20,11 @@ export const CARD_DELETE = 'Delete list on this PC'
 export const CONFIRM_TEXT = "Delete the list kept on this PC? This can't be undone."
 export const CONFIRM_GO = 'Delete'
 export const CONFIRM_STOP = 'Cancel'
+export const EXPORT_XML = 'Export MAL XML'
+export const EXPORT_JSON = 'Export JSON'
+export const IMPORT_LIST = 'Import MAL XML / JSON'
+export const IMPORTING_LIST = 'Importing...'
+export const CARD_EMPTY = 'No entries saved locally yet.'
 
 /**
  * The card's count line, "{n} shows · {m} episodes watched": every show kept, and the episodes watched across them.

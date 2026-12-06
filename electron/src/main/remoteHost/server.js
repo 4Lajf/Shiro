@@ -23,6 +23,8 @@ import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUr
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
 import { detectFfmpegPath, streamTranscodedEpisode } from './transcode.js'
+import { renderRemoteWebUiHtml } from './webUi.js'
+import { validateExtensionFetchUrl } from '../extensionFetch.js'
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
@@ -126,12 +128,14 @@ export function sanitizeDownloadRequest (raw) {
   const magnet = typeof raw.magnet === 'string' && /^magnet:\?xt=urn:btih:/i.test(raw.magnet.trim())
     ? raw.magnet.trim().slice(0, 8192)
     : ''
-  const torrentUrl = typeof raw.torrentUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.torrentUrl.trim())
+  const rawTorrentUrl = typeof raw.torrentUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.torrentUrl.trim())
     ? raw.torrentUrl.trim()
     : ''
-  const nzbUrl = typeof raw.nzbUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.nzbUrl.trim())
+  const torrentUrl = rawTorrentUrl && validateExtensionFetchUrl(rawTorrentUrl).ok ? rawTorrentUrl : ''
+  const rawNzbUrl = typeof raw.nzbUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.nzbUrl.trim())
     ? raw.nzbUrl.trim()
     : ''
+  const nzbUrl = rawNzbUrl && validateExtensionFetchUrl(rawNzbUrl).ok ? rawNzbUrl : ''
   const torrentBase64 = typeof raw.torrentBase64 === 'string' && /^[A-Za-z0-9+/=\r\n]{16,}$/.test(raw.torrentBase64.trim())
     ? raw.torrentBase64.replace(/\s+/g, '')
     : ''
@@ -229,9 +233,27 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Array<{ id: string, anilistId: number | null, episode: number | null, name: string, hash: string, progress: number, status: string, speed: number }>} */
   let activeDownloads = []
   let libraryUpdatedAt = 0
-  /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number }>} */
+  /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number, receivedAt: number }>} */
   const progressByKey = new Map()
+  let lastProgressReceiptAt = 0
   const MAX_PROGRESS_ENTRIES = 5000
+  /** Ref-counted active stream / transcode file paths so cleanup & remote delete never unlink an active stream. */
+  const activeStreamPaths = new Map()
+  function acquireStreamPath (p) {
+    if (!p) return () => {}
+    activeStreamPaths.set(p, (activeStreamPaths.get(p) || 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = (activeStreamPaths.get(p) || 1) - 1
+      if (next <= 0) activeStreamPaths.delete(p)
+      else activeStreamPaths.set(p, next)
+    }
+  }
+  function getActiveStreamPaths () {
+    return [...activeStreamPaths.keys()]
+  }
   /** Synced non-secret user preferences & signed-out local list snapshot. */
   let profileSnapshot = { updatedAt: 0, settings: {}, localList: null }
   /** Active authenticated SSE connections (`GET /remote/v1/events`). */
@@ -241,11 +263,11 @@ export function createRemoteHostServer (opts = {}) {
   /** Last reported active playback for 1-tap cross-device handoff ("Continue from TV/PC"). */
   let lastHandoff = null
   const SYNCED_SETTING_KEYS = new Set([
-    'videoQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+    'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
     'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
     'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
     'playerChapterSkip', 'showTrackPrefs',
-    'trustedGroups', 'titleLanguage', 'theme'
+    'titleLang', 'presetTheme'
   ])
   const ALLOWED_CAST_COMMANDS = new Set([
     'play', 'pause', 'toggle', 'seek', 'seekRelative', 'volume', 'mute',
@@ -265,9 +287,11 @@ export function createRemoteHostServer (opts = {}) {
           cleanSettings[k] = v.slice(0, 100).map((x) => (typeof x === 'string' ? x.slice(0, 120) : x))
         } else if (k === 'showTrackPrefs' && v && typeof v === 'object' && !Array.isArray(v)) {
           const map = {}
-          let count = 0
-          for (const [mk, mv] of Object.entries(v)) {
-            if (++count > 500 || !mv || typeof mv !== 'object') continue
+          const sorted = Object.entries(v)
+            .filter(([, mv]) => mv && typeof mv === 'object')
+            .sort((a, b) => (Number(b[1].updatedAt) || 0) - (Number(a[1].updatedAt) || 0))
+            .slice(0, 500)
+          for (const [mk, mv] of sorted) {
             const idKey = String(mk).slice(0, 32)
             map[idKey] = {
               audio: typeof mv.audio === 'string' ? mv.audio.slice(0, 120) : undefined,
@@ -304,8 +328,8 @@ export function createRemoteHostServer (opts = {}) {
 
   function writeSse (res, eventName, data) {
     try {
-      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
-      return true
+      if (res.destroyed || res.writableEnded) return false
+      return res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`) !== false
     } catch {
       return false
     }
@@ -319,21 +343,81 @@ export function createRemoteHostServer (opts = {}) {
         delivered++
       } else {
         clearInterval(client.heartbeat)
+        try { client.res.destroy() } catch {}
         sseClients.delete(id)
       }
     }
     return delivered
   }
 
-  function setProfileSnapshot (raw, notifyHost = false) {
+  function mergeShowTrackPrefsMaps (prevMap, nextMap) {
+    const combined = { ...(prevMap && typeof prevMap === 'object' ? prevMap : {}) }
+    if (nextMap && typeof nextMap === 'object') {
+      for (const [k, v] of Object.entries(nextMap)) {
+        if (!v || typeof v !== 'object') continue
+        const existing = combined[k]
+        if (!existing || (Number(v.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
+          combined[k] = v
+        }
+      }
+    }
+    const entries = Object.entries(combined)
+      .sort((a, b) => (Number(b[1]?.updatedAt) || 0) - (Number(a[1]?.updatedAt) || 0))
+      .slice(0, 500)
+    return Object.fromEntries(entries)
+  }
+
+  function mergeLocalListSnapshots (prev, incoming) {
+    if (!incoming || typeof incoming !== 'object') return prev || null
+    if (!prev || typeof prev !== 'object') return incoming
+    const clearedAt = Math.max(Number(prev.clearedAt) || 0, Number(incoming.clearedAt) || 0)
+    const deleted = { ...(prev.deleted && typeof prev.deleted === 'object' ? prev.deleted : {}) }
+    if (incoming.deleted && typeof incoming.deleted === 'object') {
+      for (const [id, ts] of Object.entries(incoming.deleted)) {
+        const nTs = Number(ts) || 0
+        if (nTs > (Number(deleted[id]) || 0)) deleted[id] = nTs
+      }
+    }
+    const entries = {}
+    const consider = (src) => {
+      if (!src || typeof src !== 'object') return
+      for (const [id, entry] of Object.entries(src)) {
+        if (!entry || typeof entry !== 'object') continue
+        const eAt = Number(entry.updatedAt) || 0
+        if (clearedAt > 0 && eAt <= clearedAt) continue
+        if ((Number(deleted[id]) || 0) >= eAt && (Number(deleted[id]) || 0) > 0) continue
+        const cur = entries[id]
+        if (!cur || eAt >= (Number(cur.updatedAt) || 0)) entries[id] = entry
+      }
+    }
+    consider(prev.entries)
+    consider(incoming.entries)
+    return { ...prev, ...incoming, entries, deleted, ...(clearedAt > 0 ? { clearedAt } : {}) }
+  }
+
+  function setProfileSnapshot (raw, notifyHost = false, preserveTimestamp = false) {
     const clean = sanitizeProfile(raw)
     if (!clean) return false
     if (clean.updatedAt < profileSnapshot.updatedAt) return false
-    profileSnapshot = clean
+    const mergedSettings = { ...(profileSnapshot.settings || {}), ...(clean.settings || {}) }
+    if (profileSnapshot.settings?.showTrackPrefs || clean.settings?.showTrackPrefs) {
+      mergedSettings.showTrackPrefs = mergeShowTrackPrefsMaps(profileSnapshot.settings?.showTrackPrefs, clean.settings?.showTrackPrefs)
+    }
+    const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
+    const nextUpdatedAt = preserveTimestamp
+      ? clean.updatedAt
+      : Math.max(nowFn(), profileSnapshot.updatedAt + 1, clean.updatedAt)
+    profileSnapshot = {
+      updatedAt: nextUpdatedAt,
+      settings: mergedSettings,
+      localList: mergedLocalList
+    }
     if (notifyHost) {
       try { opts.onProfileUpdate?.(profileSnapshot) } catch {}
     }
-    broadcastSse('profile', { updatedAt: profileSnapshot.updatedAt, profile: profileSnapshot })
+    if (!preserveTimestamp) {
+      broadcastSse('profile', { updatedAt: profileSnapshot.updatedAt, profile: profileSnapshot })
+    }
     return true
   }
   const discoveryEnabled = opts.enableDiscovery !== false
@@ -385,8 +469,11 @@ export function createRemoteHostServer (opts = {}) {
       if (!key) continue
       const prev = progressByKey.get(key)
       if (!prev || entry.updatedAt > prev.updatedAt) {
-        progressByKey.set(key, entry)
-        changed.push(entry)
+        const receivedAt = Math.max(nowFn(), lastProgressReceiptAt + 1)
+        lastProgressReceiptAt = receivedAt
+        const stored = { ...entry, receivedAt }
+        progressByKey.set(key, stored)
+        changed.push(stored)
       }
     }
     if (progressByKey.size > MAX_PROGRESS_ENTRIES) {
@@ -428,11 +515,33 @@ export function createRemoteHostServer (opts = {}) {
     emitStatus()
   }
 
+  function closeAllSseClients () {
+    for (const [, client] of sseClients) {
+      clearInterval(client.heartbeat)
+      try { client.res.end() } catch {}
+    }
+    sseClients.clear()
+  }
+
   function setToken (nextToken) {
-    token = String(nextToken || '').trim() || generateRemoteToken()
+    const resolved = String(nextToken || '').trim() || generateRemoteToken()
+    const changed = resolved !== token
+    token = resolved
     activePairing = null
+    if (changed) closeAllSseClients()
     emitStatus()
     return token
+  }
+
+  function updateConfig (overrides = {}) {
+    if (typeof overrides.serverName === 'string' && overrides.serverName.trim()) {
+      serverName = overrides.serverName.trim().slice(0, 80)
+    }
+    if (typeof overrides.allowRemoteDelete === 'boolean') {
+      allowRemoteDelete = overrides.allowRemoteDelete
+    }
+    emitStatus()
+    return getStatus()
   }
 
   /**
@@ -448,6 +557,7 @@ export function createRemoteHostServer (opts = {}) {
       if (!filePath || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isFinite(episode) || episode < 0) continue
       const ext = path.extname(filePath).toLowerCase()
       if (!(ext in MIME_BY_EXT)) continue
+      if (typeof opts.isPathInRegisteredRoots === 'function' && !opts.isPathInRegisteredRoots(filePath)) continue
       const id = episodeIdForPath(filePath)
       const name = path.basename(filePath)
       const span = raw?.span && Number.isFinite(Number(raw.span.first)) && Number.isFinite(Number(raw.span.last))
@@ -526,13 +636,26 @@ export function createRemoteHostServer (opts = {}) {
     try { opts.onStatusChange?.(getStatus()) } catch {}
   }
 
+  function isAllowedCorsOrigin (origin) {
+    if (!origin) return false
+    if (origin === 'null' || origin === 'file://') return true
+    if (/^(capacitor|ionic):\/\/localhost$/i.test(origin)) return true
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true
+    return false
+  }
+
   function setCorsHeaders (req, res) {
     const origin = req.headers.origin
-    res.setHeader('Access-Control-Allow-Origin', origin || '*')
-    if (origin) res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-    res.setHeader('Access-Control-Allow-Private-Network', 'true')
+    if (origin && isAllowedCorsOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin)
+      res.setHeader('Vary', 'Origin')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+      if (origin !== 'null') res.setHeader('Access-Control-Allow-Private-Network', 'true')
+    } else if (!origin) {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    }
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Cache-Control', 'no-store')
   }
@@ -563,13 +686,13 @@ export function createRemoteHostServer (opts = {}) {
     return constantTimeEqual(provided, token)
   }
 
-  function readJsonBody (req) {
+  function readJsonBody (req, maxBytes = MAX_JSON_BODY_BYTES) {
     return new Promise((resolve, reject) => {
       const chunks = []
       let total = 0
       req.on('data', (chunk) => {
         total += chunk.length
-        if (total > MAX_JSON_BODY_BYTES) {
+        if (total > maxBytes) {
           const err = new Error('Payload too large')
           err.status = 413
           req.destroy()
@@ -592,10 +715,20 @@ export function createRemoteHostServer (opts = {}) {
     })
   }
 
+  async function resolveAllowedVideoPath (rawPath) {
+    if (typeof opts.isAllowedVideoPath === 'function') {
+      const check = await opts.isAllowedVideoPath(rawPath).catch(() => ({ allowed: false }))
+      return check?.allowed && check.realPath ? check.realPath : ''
+    }
+    return rawPath
+  }
+
   async function serveStream (req, res, entry) {
+    const safePath = await resolveAllowedVideoPath(entry.path)
+    if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
     let info
     try {
-      info = await stat(entry.path)
+      info = await stat(safePath)
       if (!info.isFile()) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
     } catch {
       return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
@@ -649,10 +782,16 @@ export function createRemoteHostServer (opts = {}) {
       return
     }
 
-    const rs = fs.createReadStream(entry.path, { start, end })
-    const cleanup = () => { try { rs.destroy() } catch {} }
+    const releaseStream = acquireStreamPath(safePath)
+    const rs = fs.createReadStream(safePath, { start, end })
+    const cleanup = () => {
+      releaseStream()
+      try { rs.destroy() } catch {}
+    }
     req.on('close', cleanup)
     res.on('close', cleanup)
+    rs.on('end', releaseStream)
+    rs.on('close', releaseStream)
     rs.on('error', () => {
       cleanup()
       if (!res.headersSent) res.writeHead(500)
@@ -673,11 +812,26 @@ export function createRemoteHostServer (opts = {}) {
       const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
       const parts = urlObj.pathname.split('/').filter(Boolean)
 
+      // 0. Built-in lightweight Browser Web UI (zero secrets in HTML; pairs via 6-digit code or Bearer token)
+      if ((req.method === 'GET' || req.method === 'HEAD') && (parts.length === 0 || (parts.length === 1 && parts[0] === 'web'))) {
+        const html = renderRemoteWebUiHtml({ serverName })
+        const bodyBuf = Buffer.from(html, 'utf8')
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': bodyBuf.length,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff'
+        })
+        if (req.method === 'HEAD') res.end()
+        else res.end(bodyBuf)
+        return
+      }
+
       if (parts[0] !== 'remote' || parts[1] !== 'v1') {
         return sendJson(req, res, 404, { ok: false, error: 'not found' })
       }
 
-      // 1. Unauthenticated discovery / info
+      // 1. Unauthenticated discovery / info (non-identifying metadata only; LAN/Tailscale/MAC live on authenticated /status & /pair)
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'info') {
         const st = getStatus()
         return sendJson(req, res, 200, {
@@ -685,11 +839,11 @@ export function createRemoteHostServer (opts = {}) {
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
-          lanUrl: st.lanUrl || null,
-          tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
-          mac: st.mac || null,
           capabilities: {
             download: typeof opts.onDownloadRequest === 'function',
+            downloadControl: typeof opts.onDownloadAction === 'function',
+            screenshots: typeof opts.onSaveScreenshot === 'function',
+            webUi: true,
             stream: true,
             pairing: true,
             progress: true,
@@ -749,8 +903,21 @@ export function createRemoteHostServer (opts = {}) {
           const quality = String(urlObj.searchParams.get('quality') || '').toLowerCase()
           const startSec = Number(urlObj.searchParams.get('start')) || 0
           if ((quality === '720p' || quality === '480p' || quality === 'tv-compat') && detectFfmpegPath()) {
-            const ok = streamTranscodedEpisode(req, res, entry.path, { quality, startSec })
-            if (ok) return
+            const safePath = await resolveAllowedVideoPath(entry.path)
+            if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+            try {
+              const info = await stat(safePath)
+              if (!info.isFile()) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+            } catch {
+              return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+            }
+            const releaseTranscode = acquireStreamPath(safePath)
+            const ok = streamTranscodedEpisode(req, res, safePath, { quality, startSec, onDone: releaseTranscode })
+            if (ok) {
+              if (req.method === 'HEAD') releaseTranscode()
+              return
+            }
+            releaseTranscode()
           }
           return await serveStream(req, res, entry)
         }
@@ -774,7 +941,7 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if (req.method === 'GET' && parts.length === 3 && parts[2] === 'events') {
-        if (!isAuthorized(req, urlObj, true)) {
+        if (!isAuthorized(req, urlObj, false)) {
           return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
         }
         if (sseClients.size >= MAX_SSE_CLIENTS) {
@@ -824,19 +991,27 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'status') {
+        const st = getStatus()
         return sendJson(req, res, 200, {
           ok: true,
           protocol: PROTOCOL_VERSION,
           serverKind: 'shiru-pc',
           serverName,
+          lanUrl: st.lanUrl || null,
+          tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null,
+          mac: st.mac || null,
           capabilities: {
             download: typeof opts.onDownloadRequest === 'function',
+            downloadControl: typeof opts.onDownloadAction === 'function',
+            screenshots: typeof opts.onSaveScreenshot === 'function',
+            webUi: true,
             stream: true,
             pairing: true,
             progress: true,
             events: true,
             profile: true,
             cast: true,
+            wol: Boolean(st.mac),
             transcode: Boolean(detectFfmpegPath()),
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           },
@@ -900,6 +1075,42 @@ export function createRemoteHostServer (opts = {}) {
         })
       }
 
+      if (req.method === 'POST' && parts.length === 5 && parts[2] === 'downloads' && parts[4] === 'action') {
+        if (typeof opts.onDownloadAction !== 'function') {
+          return sendJson(req, res, 501, { ok: false, error: 'Remote download control is not enabled on this host' })
+        }
+        const hash = decodeURIComponent(parts[3] || '').trim()
+        const body = await readJsonBody(req)
+        const action = String(body?.action || '').trim().toLowerCase()
+        if (!hash || !['pause', 'resume', 'cancel'].includes(action)) {
+          return sendJson(req, res, 400, { ok: false, error: 'Invalid download hash or action (pause, resume, cancel)' })
+        }
+        const result = await opts.onDownloadAction({ hash, action })
+        if (!result?.ok) {
+          return sendJson(req, res, result?.statusCode || 422, { ok: false, error: result?.error || 'Could not update download' })
+        }
+        return sendJson(req, res, 200, { ok: true, hash, action })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'screenshots') {
+        if (typeof opts.onSaveScreenshot !== 'function') {
+          return sendJson(req, res, 501, { ok: false, error: 'Remote screenshots are not enabled on this host' })
+        }
+        const body = await readJsonBody(req, 24 * 1024 * 1024)
+        const base64 = typeof body?.base64 === 'string' ? body.base64.trim() : ''
+        const filename = typeof body?.filename === 'string' ? body.filename.trim() : ''
+        if (!base64) return sendJson(req, res, 400, { ok: false, error: 'Missing screenshot image data' })
+        const result = await opts.onSaveScreenshot({ base64, filename })
+        if (!result?.ok) {
+          return sendJson(req, res, result?.statusCode || 422, { ok: false, error: result?.error || 'Could not save screenshot' })
+        }
+        return sendJson(req, res, 200, {
+          ok: true,
+          filename: result.filename || '',
+          folder: result.folder || ''
+        })
+      }
+
       if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'progress') {
         const filterMediaId = Number(urlObj.searchParams.get('mediaId'))
         const filterEpRaw = urlObj.searchParams.get('episode')
@@ -907,13 +1118,13 @@ export function createRemoteHostServer (opts = {}) {
         const since = Number(urlObj.searchParams.get('since')) || 0
         const entries = []
         for (const entry of progressByKey.values()) {
-          if (since > 0 && entry.updatedAt <= since) continue
+          if (since > 0 && (entry.receivedAt || entry.updatedAt) <= since) continue
           if (Number.isSafeInteger(filterMediaId) && filterMediaId > 0 && entry.mediaId !== filterMediaId) continue
           if (filterEp != null && Number.isFinite(filterEp) && entry.episode !== filterEp) continue
           entries.push(entry)
         }
         entries.sort((a, b) => b.updatedAt - a.updatedAt)
-        return sendJson(req, res, 200, { ok: true, entries })
+        return sendJson(req, res, 200, { ok: true, entries, serverTime: lastProgressReceiptAt })
       }
 
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'progress') {
@@ -953,7 +1164,7 @@ export function createRemoteHostServer (opts = {}) {
         }
         lastHandoff = {
           mediaId,
-          episode: Number.isFinite(episode) && episode > 0 ? episode : 1,
+          episode: Number.isFinite(episode) && episode >= 0 ? episode : 1,
           title: String(body?.title || '').trim().slice(0, 140),
           currentTime: Math.max(0, Number(body?.currentTime) || 0),
           duration: Math.max(0, Number(body?.duration) || 0),
@@ -1139,11 +1350,7 @@ export function createRemoteHostServer (opts = {}) {
   async function stop () {
     running = false
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
-    for (const [, client] of sseClients) {
-      clearInterval(client.heartbeat)
-      try { client.res.end() } catch {}
-    }
-    sseClients.clear()
+    closeAllSseClients()
     await discovery.stop().catch(() => {})
     const active = servers
     servers = []
@@ -1164,6 +1371,7 @@ export function createRemoteHostServer (opts = {}) {
     stop,
     destroy,
     getStatus,
+    updateConfig,
     setToken,
     createPairingCode,
     clearPairingCode,
@@ -1171,6 +1379,7 @@ export function createRemoteHostServer (opts = {}) {
     setProgressSnapshot,
     setProfileSnapshot,
     getProfileSnapshot: () => profileSnapshot,
+    getActiveStreamPaths,
     listConnectedDevices,
     syncTailscaleListener
   }

@@ -9,7 +9,9 @@ import { probeLanDiscovery } from './discovery.js'
 import { checkWolReadiness, autoConfigureWol, sendWakeOnLanPacket } from './wol.js'
 import { sanitizePort, sanitizeExposeMode } from '../localIndex/network.js'
 import { executeStorageCleanup } from '../storageCleanup.js'
+import { performExtensionFetch } from '../extensionFetch.js'
 import * as libraryFs from '../libraryFs.js'
+import { saveScreenshotToDisk } from '../mpv/index.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -66,6 +68,9 @@ export function attachRemoteHost (appCtx) {
 
   /** @type {Map<string, { resolve: Function, timer: any }>} */
   const pendingDownloads = new Map()
+  /** @type {Map<string, { resolve: Function, timer: any }>} */
+  const pendingDownloadActions = new Map()
+  let screenshotFolder = ''
 
   function sendToRenderer (channel, payload) {
     const wc = appCtx.mainWindow?.webContents
@@ -78,10 +83,29 @@ export function attachRemoteHost (appCtx) {
     }
   }
 
-  function forwardDownloadToRenderer (payload) {
+  async function forwardDownloadToRenderer (payload) {
     const wc = appCtx.mainWindow?.webContents
     if (!wc || wc.isDestroyed()) {
-      return Promise.resolve({ ok: false, statusCode: 503, error: 'Shiru desktop window is not ready' })
+      return { ok: false, statusCode: 503, error: 'Shiru desktop window is not ready' }
+    }
+    let nextPayload = payload
+    // Resolve remote `.torrent` URLs in the main process using the SSRF-safe public-IP fetcher
+    // so arbitrary/private URLs are never fetched directly by WebTorrent or the renderer.
+    if (payload?.torrentUrl && !payload.torrentBase64 && !payload.magnet) {
+      try {
+        const res = await performExtensionFetch(
+          payload.torrentUrl,
+          { method: 'GET', timeoutMs: 15_000, maxBodyBytes: 10 * 1024 * 1024 },
+          appCtx.extFetchDeps
+        )
+        if (!res?.ok || !res.body || !res.body.byteLength) {
+          return { ok: false, statusCode: 422, error: res?.error || `Could not fetch torrent file (HTTP ${res?.status || 'error'})` }
+        }
+        const { torrentUrl: _drop, ...rest } = payload
+        nextPayload = { ...rest, torrentBase64: Buffer.from(res.body).toString('base64') }
+      } catch (err) {
+        return { ok: false, statusCode: 422, error: String(err?.message || 'Could not fetch torrent file') }
+      }
     }
     const jobId = crypto.randomUUID()
     return new Promise((resolve) => {
@@ -91,7 +115,7 @@ export function attachRemoteHost (appCtx) {
       }, 30_000)
       timer.unref?.()
       pendingDownloads.set(jobId, { resolve, timer })
-      const sent = sendToRenderer('remoteHost:downloadRequest', { jobId, payload })
+      const sent = sendToRenderer('remoteHost:downloadRequest', { jobId, payload: nextPayload })
       if (!sent) {
         clearTimeout(timer)
         pendingDownloads.delete(jobId)
@@ -100,20 +124,64 @@ export function attachRemoteHost (appCtx) {
     })
   }
 
+  function normPath (p) {
+    const resolved = path.resolve(String(p || ''))
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+
   async function handleRemoteDelete (entry) {
     if (!config.allowRemoteDelete || !entry?.path) {
       return { ok: false, error: 'Remote delete is disabled' }
     }
     try {
-      const check = await libraryFs.isAllowedVideoPathReal(entry.path)
+      const check = await libraryFs.isAllowedDeletePathReal(entry.path)
       if (!check?.allowed || !check.realPath) {
         return { ok: false, error: 'File is outside allowed library folders' }
       }
-      await fs.promises.unlink(check.realPath)
+      const activeSet = new Set(server.getActiveStreamPaths().map(normPath))
+      if (activeSet.has(normPath(check.realPath)) || activeSet.has(normPath(entry.path))) {
+        return { ok: false, error: 'Episode is currently streaming' }
+      }
+      const lst = await fs.promises.lstat(entry.path)
+      await fs.promises.unlink(lst.isSymbolicLink() ? path.resolve(entry.path) : check.realPath)
       sendToRenderer('remoteHost:episodeDeleted', { id: entry.id, path: entry.path, anilistId: entry.anilistId, episode: entry.episode })
       return { ok: true }
     } catch (err) {
       return { ok: false, error: String(err?.message || err) }
+    }
+  }
+
+  function forwardDownloadActionToRenderer ({ hash, action }) {
+    const wc = appCtx.mainWindow?.webContents
+    if (!wc || wc.isDestroyed()) {
+      return Promise.resolve({ ok: false, statusCode: 503, error: 'Shiru desktop window is not ready' })
+    }
+    const jobId = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingDownloadActions.delete(jobId)
+        resolve({ ok: false, statusCode: 504, error: 'Timed out waiting for Shiru PC' })
+      }, 15_000)
+      timer.unref?.()
+      pendingDownloadActions.set(jobId, { resolve, timer })
+      const sent = sendToRenderer('remoteHost:downloadAction', { jobId, hash, action })
+      if (!sent) {
+        clearTimeout(timer)
+        pendingDownloadActions.delete(jobId)
+        resolve({ ok: false, statusCode: 503, error: 'Could not reach Shiru desktop renderer' })
+      }
+    })
+  }
+
+  async function handleSaveRemoteScreenshot ({ base64, filename }) {
+    try {
+      const saved = await saveScreenshotToDisk({ base64, filename, folder: screenshotFolder })
+      if (saved?.ok) {
+        log.info(`[remote-host] saved remote screenshot: ${saved.path}`)
+      }
+      return saved
+    } catch (err) {
+      return { ok: false, statusCode: 500, error: String(err?.message || err) }
     }
   }
 
@@ -123,7 +191,11 @@ export function attachRemoteHost (appCtx) {
     serverName: config.serverName,
     token: config.token,
     allowRemoteDelete: config.allowRemoteDelete === true,
+    isPathInRegisteredRoots: (p) => libraryFs.isLexicallyInRegisteredRoots(p),
+    isAllowedVideoPath: (p) => libraryFs.isAllowedVideoPathReal(p),
     onDownloadRequest: forwardDownloadToRenderer,
+    onDownloadAction: forwardDownloadActionToRenderer,
+    onSaveScreenshot: handleSaveRemoteScreenshot,
     onDeleteEpisode: handleRemoteDelete,
     onProgressUpdate: (entries) => {
       sendToRenderer('remoteHost:progressUpdate', entries)
@@ -134,12 +206,17 @@ export function attachRemoteHost (appCtx) {
     },
     onStatusChange: (status) => {
       sendToRenderer('remoteHost:status', { supported: true, config: { ...config }, ...status })
+      appCtx.updateTrayStatus?.({
+        remoteRunning: !!status?.running,
+        remoteUrl: status?.lanUrl || status?.tailscaleUrl || status?.localUrl || '',
+        connectedDevices: Array.isArray(status?.connectedDevices) ? status.connectedDevices.length : 0
+      })
     },
     log: (...args) => log.info('[remote-host]', ...args)
   })
 
   const savedProfile = readJsonSafe(profilePath)
-  if (savedProfile) server.setProfileSnapshot(savedProfile, false)
+  if (savedProfile) server.setProfileSnapshot(savedProfile, false, true)
 
   function fullStatus () {
     return {
@@ -189,18 +266,11 @@ export function attachRemoteHost (appCtx) {
         return { ...fullStatus(), error: String(err?.message || err) }
       }
     } else {
-      // Apply non-network updates (name/delete flag) cleanly without dropping connections unless needed.
-      try {
-        await server.start({
-          port: config.port,
-          exposeMode: config.exposeMode,
-          serverName: config.serverName,
-          token: config.token,
-          allowRemoteDelete: config.allowRemoteDelete
-        })
-      } catch (err) {
-        return { ...fullStatus(), error: String(err?.message || err) }
-      }
+      // Apply non-network updates (name/delete flag) cleanly without dropping active streams or SSE clients.
+      server.updateConfig({
+        serverName: config.serverName,
+        allowRemoteDelete: config.allowRemoteDelete
+      })
     }
 
     return fullStatus()
@@ -233,6 +303,7 @@ export function attachRemoteHost (appCtx) {
 
   ipcMain.handle('remoteHost:syncProfile', (event, profile) => {
     if (!fromApp(event)) return null
+    if (profile == null) return server.getProfileSnapshot()
     const applied = server.setProfileSnapshot(profile, false)
     const current = server.getProfileSnapshot()
     if (applied) {
@@ -311,9 +382,11 @@ export function attachRemoteHost (appCtx) {
 
   ipcMain.handle('remoteHost:runStorageCleanup', async (event, opts = {}) => {
     if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
+    const activePaths = [...(Array.isArray(opts?.activePaths) ? opts.activePaths : []), ...server.getActiveStreamPaths()]
     return executeStorageCleanup({
       ...opts,
-      isAllowedPath: (filePath) => libraryFs.isAllowedVideoPathReal(filePath)
+      activePaths,
+      isAllowedPath: (filePath) => libraryFs.isAllowedDeletePathReal(filePath)
     })
   })
 
@@ -324,6 +397,22 @@ export function attachRemoteHost (appCtx) {
     clearTimeout(job.timer)
     pendingDownloads.delete(msg.jobId)
     job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
+  })
+
+  ipcMain.on('remoteHost:downloadActionResult', (event, msg) => {
+    if (!fromApp(event) || !msg?.jobId) return
+    const job = pendingDownloadActions.get(msg.jobId)
+    if (!job) return
+    clearTimeout(job.timer)
+    pendingDownloadActions.delete(msg.jobId)
+    job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
+  })
+
+  ipcMain.handle('remoteHost:setScreenshotFolder', (event, folder) => {
+    if (!fromApp(event)) return false
+    const trimmed = typeof folder === 'string' ? folder.trim() : ''
+    screenshotFolder = trimmed && libraryFs.isPathInRegisteredRoots(trimmed) ? path.resolve(trimmed) : ''
+    return true
   })
 
   if (config.enabled) {
@@ -347,6 +436,11 @@ export function attachRemoteHost (appCtx) {
         job.resolve({ ok: false, statusCode: 503, error: 'Shiru PC is closing' })
       }
       pendingDownloads.clear()
+      for (const [, job] of pendingDownloadActions) {
+        clearTimeout(job.timer)
+        job.resolve({ ok: false, statusCode: 503, error: 'Shiru PC is closing' })
+      }
+      pendingDownloadActions.clear()
       await server.destroy()
     }
   }

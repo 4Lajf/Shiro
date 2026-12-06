@@ -28,7 +28,8 @@
     discoverRemoteServers,
     handlePairingLink,
     syncRemoteProfile,
-    wakeRemotePc
+    wakeRemotePc,
+    deriveWolRelayToken
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
   import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, normalizeWakeUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
@@ -108,7 +109,7 @@
       const text = String(res?.content || '').trim()
       if (!text) return
       if (/^shiru:\/\/pair/i.test(text)) {
-        await handlePairingLink(text)
+        await handlePairingLink(text, { fromApp: true })
       } else {
         toast.error('Not a Shiru pairing QR code', { description: text.slice(0, 80) })
       }
@@ -222,9 +223,10 @@
     tvRelayBusy = true
     try {
       if (next) {
+        const relayToken = await deriveWolRelayToken(settings.remoteServer.token)
         const res = await ANDROID.startWolRelay({
           port: 8790,
-          token: settings.remoteServer.token,
+          token: relayToken,
           mac: settings.remoteServer.mac
         })
         if (res?.ok) {
@@ -515,6 +517,11 @@
             <button type='button' class='btn btn-square btn-secondary' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
               {#if copiedKey === 'local'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
+          </div>
+        {/if}
+        {#if host.running && pairingTargetUrl}
+          <div class='font-size-12 text-muted mt-5'>
+            Browser Web Player: open <code class='text-white'>{pairingTargetUrl}</code> in any phone, iPad, or laptop browser and pair with a 6-digit code.
           </div>
         {/if}
       </div>

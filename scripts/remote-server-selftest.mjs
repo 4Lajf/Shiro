@@ -282,7 +282,8 @@ await check('UDP LAN auto-discovery responder answers SHIRU-DISCOVER-V1 probes',
       serverName: 'Studio PC',
       serverKind: 'shiru-pc',
       port: 8789,
-      url: 'http://192.168.1.42:8789'
+      url: 'http://192.168.1.42:8789',
+      mac: 'AA:BB:CC:11:22:33'
     })
   })
   const started = await responder.start()
@@ -292,6 +293,7 @@ await check('UDP LAN auto-discovery responder answers SHIRU-DISCOVER-V1 probes',
     assert.equal(found.length, 1)
     assert.equal(found[0].serverName, 'Studio PC')
     assert.equal(found[0].url, 'http://192.168.1.42:8789')
+    assert.equal(found[0].mac, 'AA:BB:CC:11:22:33')
   } finally {
     await responder.stop()
   }
@@ -530,7 +532,11 @@ await check('smart storage cleanup planner protects favourites/active files and 
     const fOldWatched = path.join(tmpDir, 'old-watched.mkv')
     const fRecentWatched = path.join(tmpDir, 'recent-watched.mkv')
     const fUnwatched = path.join(tmpDir, 'unwatched.mkv')
-    for (const f of [fActive, fFav, fOldWatched, fRecentWatched, fUnwatched]) fs.writeFileSync(f, 'x')
+    const pastDate = new Date(Date.now() - 20 * day)
+    for (const f of [fActive, fFav, fOldWatched, fRecentWatched, fUnwatched]) {
+      fs.writeFileSync(f, 'x')
+      fs.utimesSync(f, pastDate, pastDate)
+    }
 
     const episodes = [
       { path: fActive, mediaId: 1, episode: 1, size: 10 * GIB, mtime: now - 30 * day, watched: true, watchedAt: now - 30 * day },
@@ -584,6 +590,20 @@ await check('smart storage cleanup planner protects favourites/active files and 
     assert.equal(fs.existsSync(fActive), true)
     assert.equal(fs.existsSync(fFav), true)
     assert.equal(fs.existsSync(fUnwatched), true)
+
+    // Disk stat recent-mtime grace protects a freshly written file even if renderer metadata says it is old
+    const fJustSaved = path.join(tmpDir, 'just-saved.mkv')
+    fs.writeFileSync(fJustSaved, 'fresh')
+    const guardRun = await executeStorageCleanup({
+      episodes: [{ path: fJustSaved, mediaId: 9, episode: 1, size: 10 * GIB, mtime: now - 30 * day, watched: true, watchedAt: now - 30 * day }],
+      maxGb: 1,
+      deleteWatchedDays: 1,
+      dryRun: false,
+      nowMs: now,
+      isAllowedPath: async (p) => ({ allowed: true, realPath: p })
+    })
+    assert.equal(guardRun.deleted.length, 0, 'fresh file on disk must be spared by real stat mtime grace')
+    assert.equal(fs.existsSync(fJustSaved), true)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -656,11 +676,118 @@ await check('pairing URI and config preserve LAN primary, Tailscale fallback, an
     url: 'http://192.168.1.15:8789/',
     fallbackUrl: 'http://100.117.224.46:8789/',
     mac: 'aa-bb-cc-dd-ee-ff',
-    token: 'tok'
+    token: 'tok',
+    deviceName: 'Bedroom TV',
+    syncProfile: false,
+    tvWolRelay: true
   })
   assert.equal(cfg.url, 'http://192.168.1.15:8789')
   assert.equal(cfg.fallbackUrl, 'http://100.117.224.46:8789')
   assert.equal(cfg.mac, 'AA:BB:CC:DD:EE:FF')
+  assert.equal(cfg.deviceName, 'Bedroom TV')
+  assert.equal(cfg.syncProfile, false)
+  assert.equal(cfg.tvWolRelay, true)
+})
+
+await check('audit regressions: setToken closes SSE, updateConfig preserves SSE, CORS/info hardened, canonical profile keys & localList merge', async () => {
+  const { createLocalList } = await import('../common/modules/localList/localList.js')
+  let saved = null
+  let clockA = 200_000
+  const listA = createLocalList({ load: () => saved, save: (s) => { saved = s }, now: () => clockA })
+  listA.entry({ id: 5114, status: 'CURRENT', episode: 3 })
+  const listB = createLocalList({ load: () => null, save: () => {}, now: () => 100_000 })
+  listB.entry({ id: 21, status: 'PLANNING', episode: 0 })
+  listB.entry({ id: 5114, status: 'CURRENT', episode: 1 })
+  let bEvents = []
+  listB.onChange((ev) => bEvents.push(ev.source))
+  assert.equal(listB.merge(listA.snapshot()), true)
+  assert.equal(listB.get(5114).progress, 3, 'newer remote entry wins')
+  assert.equal(listB.get(21).status, 'PLANNING', 'local-only entry preserved')
+  assert.deepEqual(bEvents, ['remote'], 'merge notifies onChange with remote source')
+  assert.equal('events' in listA.snapshot(), false, 'compact snapshot omits unbounded events history')
+
+  // Deletes propagate across devices and never resurrect
+  clockA = 300_000
+  listA.delete({ id: 5114 })
+  assert.equal(listB.merge(listA.snapshot()), true)
+  assert.equal(listB.get(5114), null, 'remote delete removes show on peer')
+  assert.equal(listA.merge(listB.snapshot()), true)
+  assert.equal(listA.get(5114), null, 'deleted show does not resurrect on round-trip')
+
+  // Whole-list clear propagates and is not undone by older peer snapshots
+  clockA = 400_000
+  listA.clear()
+  assert.equal(listA.merge(listB.snapshot()), false, 'older peer entries do not undo clear()')
+  assert.equal(listA.entries().length, 0)
+  assert.equal(listB.merge(listA.snapshot()), true, 'peer honors newer clearedAt')
+  assert.equal(listB.entries().length, 0)
+
+  // storageCleanup protects unknown mtime:0 fresh files and normalized forward-slash active paths
+  const { planStorageCleanup } = await import('../electron/src/main/storageCleanup.js')
+  const plan = planStorageCleanup({
+    episodes: [
+      { path: 'C:\\Anime\\Fresh.mkv', size: 5 * 1024 * 1024 * 1024, mtime: 0, watched: false },
+      { path: 'C:\\Anime\\Active.mkv', size: 5 * 1024 * 1024 * 1024, mtime: 1_000, watched: false },
+      { path: 'C:\\Anime\\Old.mkv', size: 2 * 1024 * 1024 * 1024, mtime: 1_000, watched: true }
+    ],
+    activePaths: ['C:/Anime/Active.mkv'],
+    maxGb: 1,
+    nowMs: 1_000_000_000
+  })
+  assert.deepEqual(plan.plan.map((e) => e.path), ['C:\\Anime\\Old.mkv'], 'only genuinely old non-active file is planned')
+
+  const srv = createRemoteHostServer({ port: 0, exposeMode: 'local', serverName: 'AuditHost', token: 'tok-initial', enableDiscovery: false })
+  try {
+    const st = await srv.start()
+    const base = st.localUrl
+    // 1. Unauthenticated /info hides mac/lanUrl/tailscaleUrl and rejects evil Origin CORS
+    const evilInfo = await fetch(`${base}/remote/v1/info`, { headers: { origin: 'https://evil.example' } })
+    assert.equal(evilInfo.headers.get('access-control-allow-origin'), null)
+    assert.equal(evilInfo.headers.get('access-control-allow-private-network'), null)
+    const infoJson = await evilInfo.json()
+    assert.equal('mac' in infoJson, false)
+    assert.equal('lanUrl' in infoJson, false)
+    assert.equal('tailscaleUrl' in infoJson, false)
+
+    // Allowed app origin receives CORS
+    const appInfo = await fetch(`${base}/remote/v1/info`, { headers: { origin: 'http://localhost:5000' } })
+    assert.equal(appInfo.headers.get('access-control-allow-origin'), 'http://localhost:5000')
+
+    // 2. Canonical synced setting keys work & showTrackPrefs 500-cap keeps newest entries
+    const manyTrackPrefs = {}
+    for (let i = 1; i <= 510; i++) {
+      manyTrackPrefs[String(100000 + i)] = { audio: 'jpn|0', sub: 'eng|0', updatedAt: i * 1000 }
+    }
+    const pRes = await fetch(`${base}/remote/v1/profile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok-initial', 'content-type': 'application/json' },
+      body: JSON.stringify({ updatedAt: Date.now() + 1000, settings: { rssQuality: '1080', titleLang: 'english', presetTheme: 'default-light', showTrackPrefs: manyTrackPrefs } })
+    }).then((r) => r.json())
+    assert.equal(pRes.profile.settings.rssQuality, '1080')
+    assert.equal(pRes.profile.settings.titleLang, 'english')
+    assert.equal(pRes.profile.settings.presetTheme, 'default-light')
+    assert.equal(Object.keys(pRes.profile.settings.showTrackPrefs).length, 500)
+    assert.ok(pRes.profile.settings.showTrackPrefs['100510'], 'newest showTrackPrefs entry must be kept')
+    assert.equal(pRes.profile.settings.showTrackPrefs['100001'], undefined, 'oldest showTrackPrefs entry trimmed first')
+
+    // 3. updateConfig keeps SSE open; setToken closes SSE immediately
+    const sseRes = await fetch(`${base}/remote/v1/events?deviceId=tv-revoke&deviceName=TV&deviceKind=tv`, {
+      headers: { authorization: 'Bearer tok-initial', accept: 'text/event-stream' }
+    })
+    assert.equal(sseRes.status, 200)
+    const reader = sseRes.body.getReader()
+    await reader.read() // initial connected frame
+    srv.updateConfig({ serverName: 'RenamedHost', allowRemoteDelete: true })
+    assert.equal(srv.listConnectedDevices().length, 1, 'updateConfig must not drop SSE clients')
+    assert.equal(srv.getStatus().serverName, 'RenamedHost')
+
+    srv.setToken('tok-rotated')
+    assert.equal(srv.listConnectedDevices().length, 0, 'setToken must disconnect existing SSE clients')
+    const afterClose = await reader.read()
+    assert.equal(afterClose.done, true, 'SSE stream closed after token rotation')
+  } finally {
+    await srv.destroy()
+  }
 })
 
 await check('Android GitHub Releases updater picks best ABI/universal APK and respects stable vs nightly', async () => {
@@ -675,7 +802,12 @@ await check('Android GitHub Releases updater picks best ABI/universal APK and re
   ]
   assert.match(pickAndroidApkAsset(assets, 'arm64-v8a').name, /arm64-v8a/)
   assert.match(pickAndroidApkAsset(assets, 'x86_64').name, /universal/)
-  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://example.com/app-release.apk' }], 'arm64-v8a').name, 'app-release.apk')
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a').name, 'app-release.apk')
+  // Reject untrusted hosts, plain HTTP, debug-only APKs, and mismatched-ABI APKs.
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'https://example.com/app-release.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'app-release.apk', browser_download_url: 'http://github.com/4Lajf/Shiru/releases/download/v6.9.0/app-release.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'Shiru-v6.9.0-debug.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-debug.apk' }], 'arm64-v8a'), null)
+  assert.equal(pickAndroidApkAsset([{ name: 'Shiru-v6.9.0-x86_64.apk', browser_download_url: 'https://github.com/4Lajf/Shiru/releases/download/v6.9.0/Shiru-v6.9.0-x86_64.apk' }], 'arm64-v8a'), null)
 
   const releases = [
     { tag_name: 'v6.10.0-beta.1', prerelease: true, draft: false, html_url: 'https://github.com/4Lajf/Shiru/releases/tag/v6.10.0-beta.1', assets },
@@ -686,6 +818,77 @@ await check('Android GitHub Releases updater picks best ABI/universal APK and re
   assert.equal(stablePick?.version, '6.9.0')
   const nightlyPick = selectLatestGithubRelease(releases, { channel: 'nightly', abi: 'arm64-v8a' })
   assert.equal(nightlyPick?.version, '6.10.0-beta.1')
+})
+
+await check('PC Remote Host serves built-in Web UI, controls active downloads, and saves TV screenshots', async () => {
+  const actions = []
+  const screenshots = []
+  const srv = createRemoteHostServer({
+    port: 19879,
+    exposeMode: 'local',
+    serverName: 'WebUiHost',
+    token: 'secret-web-token',
+    enableDiscovery: false,
+    onDownloadAction: async (req) => {
+      actions.push(req)
+      return { ok: true }
+    },
+    onSaveScreenshot: async (req) => {
+      screenshots.push(req)
+      return { ok: true, filename: req.filename || 'shot.png', folder: '/pics' }
+    }
+  })
+  const st = await srv.start()
+  try {
+    // 1. Built-in Web UI at / and /web with zero token leakage
+    const home = await fetch(`${st.localUrl}/`)
+    assert.equal(home.status, 200)
+    assert.match(home.headers.get('content-type') || '', /text\/html/i)
+    const html = await home.text()
+    assert.ok(html.includes('WebUiHost') && html.includes('Web Player'))
+    assert.equal(html.includes('secret-web-token'), false, 'Web UI HTML must never leak the Bearer token')
+
+    // 2. Capabilities advertise webUi, downloadControl, and screenshots
+    const info = await fetch(`${st.localUrl}/remote/v1/info`).then((r) => r.json())
+    assert.equal(info.capabilities.webUi, true)
+    assert.equal(info.capabilities.downloadControl, true)
+    assert.equal(info.capabilities.screenshots, true)
+
+    // 3. Remote download control (pause / resume / cancel) + auth & validation
+    const noAuth = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'pause' })
+    })
+    assert.equal(noAuth.status, 401)
+    const badAct = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'nuke' })
+    })
+    assert.equal(badAct.status, 400)
+    const goodAct = await fetch(`${st.localUrl}/remote/v1/downloads/abc123/action`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'pause' })
+    })
+    assert.equal(goodAct.status, 200)
+    assert.deepEqual(actions, [{ hash: 'abc123', action: 'pause' }])
+
+    // 4. Remote screenshot upload from TV -> PC
+    const shotRes = await fetch(`${st.localUrl}/remote/v1/screenshots`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: Buffer.from('fake-png-bytes').toString('base64'), filename: 'Frieren - Ep01.png' })
+    })
+    assert.equal(shotRes.status, 200)
+    const shotJson = await shotRes.json()
+    assert.equal(shotJson.ok, true)
+    assert.equal(screenshots.length, 1)
+    assert.equal(screenshots[0].filename, 'Frieren - Ep01.png')
+  } finally {
+    await srv.destroy()
+  }
 })
 
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

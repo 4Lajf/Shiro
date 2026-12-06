@@ -1,4 +1,6 @@
-import { ELECTRON } from '@/modules/bridge.js'
+import { ELECTRON, MPV } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
+import { settings } from '@/modules/settings.js'
 import { capitalize } from '@/modules/util.js'
 import { toast } from 'svelte-sonner'
 
@@ -37,17 +39,40 @@ export function trackLabelAt (tracks, index, languageKey, nameKey) {
   return tracks.some((track, i) => i !== index && labelOf(track, i) === label) ? `${label} (Track ${index + 1})` : label
 }
 
+function buildScreenshotFilename (meta = {}) {
+  const rawTitle = String(meta?.title || 'Shiru').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 60) || 'Shiru'
+  const epPart = meta?.episode != null && meta.episode !== '' ? ` - Ep${String(meta.episode).padStart(2, '0')}` : ''
+  const sec = Math.max(0, Math.floor(Number(meta?.timeSec) || 0))
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  const timePart = sec > 0 ? ` - ${String(m).padStart(2, '0')}m${String(s).padStart(2, '0')}s` : ''
+  const cleanPart = meta?.includeSubs === false ? ' (clean)' : ''
+  return `${rawTitle}${epPart}${timePart}${cleanPart}.png`
+}
+
 /**
- * Capture a native full-resolution screenshot (with libass subtitles) via `libmpv` and copy it to the clipboard.
+ * Capture a native full-resolution screenshot via `libmpv`:
+ * - On Desktop: saves to the configured Screenshots folder (when enabled) and copies to clipboard.
+ * - On Android TV / Phone paired to a Shiru PC: uploads the PNG directly to the PC's Screenshots folder.
  * @param {import('./engine.js').BasePlayerEngine | null} engine
+ * @param {{ includeSubs?: boolean, title?: string, episode?: number | string | null, timeSec?: number, sendToPc?: boolean }} [opts]
  */
-export async function screenshot (engine) {
+export async function screenshot (engine, opts = {}) {
   if (!engine?.ready) {
     toast.error('Screenshot failed')
-    return
+    return { ok: false }
   }
+  const includeSubs = opts.includeSubs !== undefined
+    ? Boolean(opts.includeSubs)
+    : (settings.value?.screenshotIncludeSubs !== false)
+  const filename = buildScreenshotFilename({
+    title: opts.title,
+    episode: opts.episode,
+    timeSec: opts.timeSec,
+    includeSubs
+  })
   try {
-    let bytes = await engine.screenshot({ includeSubs: true })
+    let bytes = await engine.screenshot({ includeSubs })
     if (!bytes?.byteLength) {
       // Fallback for synthetic/mock canvas engines: capture directly from the DOM canvas.
       const canvas = engine.getCanvas?.()
@@ -57,16 +82,75 @@ export async function screenshot (engine) {
       }
     }
     if (!bytes?.byteLength) throw new Error('empty frame')
+
+    // On Android / TV (or when explicitly requested), send directly to paired Shiru PC server.
+    if (SUPPORTS.isAndroid || opts.sendToPc) {
+      const { remoteServerEnabled, uploadScreenshotToRemote } = await import('@/modules/remoteServer/client.js')
+      if (remoteServerEnabled.value) {
+        const up = await uploadScreenshotToRemote({ bytes, filename })
+        if (up?.ok) {
+          toast.success('Screenshot saved to PC', {
+            description: `${up.filename || filename}${includeSubs ? '' : ' (no subtitles)'}`,
+            duration: 5_000
+          })
+          return { ok: true, remote: true, filename: up.filename || filename }
+        }
+        if (SUPPORTS.isTV) {
+          toast.error('Could not send screenshot to PC', { description: up?.error || 'Check that your PC is online.' })
+          return { ok: false, error: up?.error }
+        }
+      }
+    }
+
+    let savedDisk = null
+    if (!SUPPORTS.isAndroid && settings.value?.screenshotSaveToDisk !== false && typeof MPV.saveScreenshot === 'function') {
+      const res = await MPV.saveScreenshot({
+        bytes,
+        filename,
+        folder: settings.value?.screenshotFolder || ''
+      }).catch(() => null)
+      if (res?.ok) savedDisk = res
+    }
+
+    let copiedClipboard = false
     const blob = new Blob([bytes], { type: 'image/png' })
     if ('clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      toast.success('Screenshot', { description: 'Saved screenshot to clipboard.' })
-    } else {
-      toast.error('Screenshot failed', { description: 'Clipboard image copy is not available on this device.' })
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        copiedClipboard = true
+      } catch {}
+    }
+
+    if (savedDisk && copiedClipboard) {
+      toast.success('Screenshot saved', { description: `${savedDisk.filename} (saved to folder and clipboard)` })
+      return { ok: true, path: savedDisk.path, copiedClipboard: true }
+    }
+    if (savedDisk) {
+      toast.success('Screenshot saved', { description: savedDisk.path })
+      return { ok: true, path: savedDisk.path }
+    }
+    if (copiedClipboard) {
+      toast.success('Screenshot', { description: `Saved screenshot to clipboard${includeSubs ? '' : ' (no subtitles)'}.` })
+      return { ok: true, copiedClipboard: true }
+    }
+    // Fallback download in browser/phone without PC connection or clipboard image API
+    try {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 4_000)
+      toast.success('Screenshot downloaded', { description: filename })
+      return { ok: true, downloaded: true }
+    } catch {
+      toast.error('Screenshot failed', { description: SUPPORTS.isTV ? 'Pair with a Shiru PC to save TV screenshots.' : 'Could not save screenshot on this device.' })
+      return { ok: false }
     }
   } catch (error) {
     console.debug('Screenshot failed', error)
     toast.error('Screenshot failed')
+    return { ok: false }
   }
 }
 

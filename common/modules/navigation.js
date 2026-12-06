@@ -14,6 +14,16 @@ export const drawerOpen = writable(false)
  * @type {import('simple-store-svelte').Writable<null | (() => void)>} */
 export const sidePanelClose = writable(null)
 
+/** Overlay close handlers checked on Android Back before leaving the current screen (e.g., Quick Actions, TV Remote).
+ * Each handler returns true if it closed an open overlay and consumed the Back press. */
+const backOverlayHandlers = new Set()
+/** @param {() => boolean} handler */
+export function registerBackOverlay (handler) {
+  if (typeof handler !== 'function') return () => {}
+  backOverlayHandlers.add(handler)
+  return () => backOverlayHandlers.delete(handler)
+}
+
 /** Callbacks returning true when the player route should remain reachable even without an open video (e.g. Syncplay / Watch Together). */
 const playerKeepAlives = new Set()
 /** @param {() => boolean} predicate */
@@ -94,6 +104,7 @@ export const page = (() => {
     SETTINGS: 'settings',
     PLAYER: 'player',
     TORRENT_MANAGER: 'torrent_manager',
+    HISTORY: 'history',
     WATCH_TOGETHER: 'watch_together',
     UI_SHOWCASE: 'ui_showcase'
   }
@@ -348,11 +359,17 @@ class HistoryManager {
     let minimizeApp = null
     ANDROID.onBackButton(() => {
       debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: minimizeApp, currentIndex: this.currentIndex, historyLength: this.history.length }))
+      for (const closeOverlay of [...backOverlayHandlers].reverse()) {
+        try {
+          if (closeOverlay()) return
+        } catch {}
+      }
       if (document.fullscreenElement) {
         debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
         document.exitFullscreen()
         return
-      } else if (drawerOpen.value) {
+      }
+      if (drawerOpen.value) {
         drawerOpen.set(false)
         return
       } else if (sidePanelClose.value && !modal.length) {

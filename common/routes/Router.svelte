@@ -6,6 +6,7 @@
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import ContinueWatchingPage from '@/routes/seasonal/ContinueWatchingPage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
+  import HistoryStatsPage from '@/routes/history/HistoryStatsPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
@@ -60,6 +61,8 @@
           <WatchTogether />
         {:else if $page === page.TORRENT_MANAGER}
           <LibraryPage />
+        {:else if $page === page.HISTORY}
+          <HistoryStatsPage />
         {:else if $page === page.UI_SHOWCASE && ShowcasePage}
           <svelte:component this={ShowcasePage} />
         {/if}

@@ -454,9 +454,73 @@ await engine.destroy()
   assert.equal(defaults.remoteNotifyNewEpisodes, false, 'PC new episode phone notifications must default OFF')
   assert.equal(defaults.offlineMaxGb, 5)
   assert.equal(defaults.playerAudioDevice, 'auto')
+  assert.equal(defaults.playerAudioChannels, 'auto')
+  assert.equal(defaults.playerAudioEq, 'flat')
   assert.equal(defaults.playerToneMapping, 'auto')
   assert.equal(defaults.playerVideoBrightness, 0)
   assert.equal(defaults.androidSubtitleFont, '')
+  assert.equal(defaults.secondarySubPos, 5)
+  assert.equal(defaults.screenshotSaveToDisk, true)
+  assert.equal(defaults.screenshotIncludeSubs, true)
+
+  // Audio channel mix, EQ presets, secondary sub styling, and subtitle line copy
+  await eqEngine.setAudioChannels('stereo')
+  assert.equal(eqEngine._audioChannels, 'stereo')
+  await eqEngine.setAudioChannels('mono')
+  assert.equal(eqEngine._audioChannels, 'mono')
+  await eqEngine.setAudioEq('vocal')
+  assert.equal(eqEngine._audioEq, 'vocal')
+  await eqEngine.setSecondarySubStyle({ pos: 12, assOverride: 'force' })
+  assert.deepEqual(eqEngine._secondarySubStyle, { pos: 12, assOverride: 'force' })
+  const subText = await eqEngine.getSubtitleText()
+  assert.equal(typeof subText.primary, 'string')
+  assert.ok(subText.primary.length > 0)
+
+  // Local List MAL XML & JSON export/import round-trip
+  const { exportLocalListToMalXml, parseMalXmlImport, exportLocalListToJson, parseLocalListJson } = await import('../common/modules/localList/exportImport.js')
+  const sampleList = [
+    { mediaId: 154587, idMal: 52991, status: 'COMPLETED', progress: 28, score: 10, repeat: 1, completedAt: { year: 2026, month: 12, day: 6 } },
+    { mediaId: 16498, idMal: 16498, status: 'CURRENT', progress: 12, score: 9, repeat: 0 }
+  ]
+  const sampleMedia = {
+    154587: { id: 154587, idMal: 52991, title: { userPreferred: 'Frieren: Beyond Journey\'s End' }, episodes: 28 },
+    16498: { id: 16498, idMal: 16498, title: { userPreferred: 'Attack on Titan' }, episodes: 25 }
+  }
+  const xmlOut = exportLocalListToMalXml(sampleList, sampleMedia)
+  assert.ok(xmlOut.includes('<myanimelist>') && xmlOut.includes('<series_animedb_id>52991</series_animedb_id>'))
+  const xmlParsed = parseMalXmlImport(xmlOut)
+  assert.equal(xmlParsed.length, 2)
+  assert.equal(xmlParsed[0].idMal, 52991)
+  assert.equal(xmlParsed[0].mediaId, 154587)
+  assert.equal(xmlParsed[0].status, 'COMPLETED')
+  assert.equal(xmlParsed[0].score, 10)
+  assert.deepEqual(xmlParsed[0].completedAt, { year: 2026, month: 12, day: 6 })
+  const jsonOut = exportLocalListToJson(sampleList, sampleMedia)
+  const jsonParsed = parseLocalListJson(jsonOut)
+  assert.equal(jsonParsed.length, 2)
+  assert.equal(jsonParsed[1].mediaId, 16498)
+  assert.equal(jsonParsed[1].status, 'CURRENT')
+
+  // Watch History grouping & Viewing Stats aggregation
+  const { groupWatchHistoryByDate, computeViewingStats } = await import('../common/modules/watchHistoryStats.js')
+  const nowMs = new Date(2026, 11, 6, 18, 0, 0).getTime()
+  const groups = groupWatchHistoryByDate([
+    { id: 'a', mediaId: 1, episode: 1, watchedAt: nowMs - 1000 },
+    { id: 'b', mediaId: 1, episode: 2, watchedAt: nowMs - 26 * 3600 * 1000 },
+    { id: 'c', mediaId: 1, episode: 3, watchedAt: nowMs - 10 * 86400 * 1000 }
+  ], nowMs)
+  assert.deepEqual(groups.map((g) => g.key), ['today', 'yesterday', 'earlier'])
+  const vStats = computeViewingStats({
+    history: [{ mediaId: 154587, episode: 1, durationSec: 1440, genres: ['Fantasy', 'Adventure'], watchedAt: nowMs }],
+    listEntries: [{ mediaId: 154587, status: 'COMPLETED', progress: 28, score: 10, media: { episodes: 28, duration: 24, genres: ['Fantasy', 'Adventure'] } }],
+    diskMap: { '/a/ep1.mkv': { mediaId: 154587, size: 1024 * 1024 * 500 } },
+    mediaLookup: sampleMedia
+  })
+  assert.equal(vStats.completedSeries, 1)
+  assert.equal(vStats.meanScore, 10)
+  assert.equal(vStats.totalEpisodes, 28)
+  assert.equal(vStats.topGenres[0].genre, 'Adventure')
+  assert.equal(vStats.totalDiskBytes, 1024 * 1024 * 500)
 }
 
 console.log('mpv-engine-selftest: ok')

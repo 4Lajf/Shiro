@@ -17,7 +17,8 @@ import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
 import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { localList } from '@/modules/localList/index.js'
-import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection } from './offlineCache.js'
+import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
+import { askConfirm } from '@/modules/confirmDialog.js'
 import {
   normalizeServerUrl,
   normalizeMacAddress,
@@ -339,6 +340,62 @@ export async function deleteRemoteEpisode (episodeId) {
   }
 }
 
+export async function controlRemoteDownload (hash, action) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg) || !hash || !['pause', 'resume', 'cancel'].includes(action)) {
+    return { ok: false, error: 'Not connected' }
+  }
+  try {
+    const { data } = await fetchRemoteJson(cfg, `/remote/v1/downloads/${encodeURIComponent(hash)}/action`, {
+      method: 'POST',
+      token: cfg.token,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action }),
+      timeoutMs: 12_000
+    })
+    if (data?.ok) {
+      if (action === 'cancel') {
+        remoteActiveDownloads.update((list) => (list || []).filter((d) => d.hash !== hash))
+      } else {
+        remoteActiveDownloads.update((list) => (list || []).map((d) => d.hash === hash ? { ...d, status: action === 'pause' ? 'paused' : 'downloading' } : d))
+      }
+      setTimeout(() => refreshRemoteLibrary({ quiet: true }), 450)
+    }
+    return data || { ok: false }
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+function bytesToBase64 (bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let out = ''
+  const chunk = 0x8000
+  for (let i = 0; i < arr.length; i += chunk) {
+    out += String.fromCharCode(...arr.subarray(i, i + chunk))
+  }
+  return btoa(out)
+}
+
+export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return { ok: false, error: 'Not connected to a Shiru PC' }
+  if (!bytes?.byteLength) return { ok: false, error: 'Empty screenshot image' }
+  try {
+    const base64 = bytesToBase64(bytes)
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/screenshots', {
+      method: 'POST',
+      token: cfg.token,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ base64, filename }),
+      timeoutMs: 25_000
+    })
+    return data || { ok: false, error: 'Upload failed' }
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
 export async function refreshRemoteDevices () {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (remoteServerConfigured(cfg)) {
@@ -495,21 +552,34 @@ function connectRemoteEvents (cfg) {
       })
       if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
       markActiveBaseUrl(cfg, targetBase)
+      const isReconnect = attemptIdx > 1
       remoteEventsConnected.set(true)
       sseBackoffMs = 1500
       // Replay any offline watch progress accumulated while disconnected (e.g. phone in airplane mode).
       replayOfflineProgressQueue().catch(() => {})
+      if (isReconnect) {
+        refreshRemoteLibrary({ quiet: true }).catch(() => {})
+        syncRemoteProgress().catch(() => {})
+        if (settings.value?.remoteServer?.syncProfile !== false) {
+          syncRemoteProfile({ push: false }).catch(() => {})
+        }
+      }
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
+      const MAX_SSE_BUFFER = 2 * 1024 * 1024
       let buf = ''
       while (sseActiveKey === key) {
         const { done, value } = await reader.read()
         if (done) break
         buf += decoder.decode(value, { stream: true })
-        let idx
-        while ((idx = buf.indexOf('\n\n')) !== -1) {
-          const frame = buf.slice(0, idx)
-          buf = buf.slice(idx + 2)
+        if (buf.length > MAX_SSE_BUFFER) {
+          try { await reader.cancel() } catch {}
+          throw new Error('SSE frame buffer exceeded limit')
+        }
+        let match
+        while ((match = /\r?\n\r?\n/.exec(buf)) !== null) {
+          const frame = buf.slice(0, match.index)
+          buf = buf.slice(match.index + match[0].length)
           let eventName = 'message'
           const dataLines = []
           for (const line of frame.split(/\r?\n/)) {
@@ -550,7 +620,7 @@ export async function syncRemoteProgress (filter = {}) {
   const params = new URLSearchParams()
   if (filter.mediaId) params.set('mediaId', String(filter.mediaId))
   if (filter.episode != null) params.set('episode', String(filter.episode))
-  if (!filter.mediaId && lastProgressSyncAt > 0) params.set('since', String(Math.max(0, lastProgressSyncAt - 5000)))
+  if (!filter.mediaId && lastProgressSyncAt > 0) params.set('since', String(lastProgressSyncAt))
   const qs = params.toString()
   try {
     const { data } = await fetchRemoteJson(cfg, `/remote/v1/progress${qs ? `?${qs}` : ''}`, {
@@ -559,7 +629,14 @@ export async function syncRemoteProgress (filter = {}) {
     })
     const entries = Array.isArray(data?.entries) ? data.entries : []
     const merged = mergeRemoteAnimeProgress(entries)
-    if (!filter.mediaId) lastProgressSyncAt = Date.now()
+    if (!filter.mediaId) {
+      const serverCursor = Number(data?.serverTime) || 0
+      if (serverCursor > lastProgressSyncAt) lastProgressSyncAt = serverCursor
+      else if (entries.length) {
+        const maxSeen = entries.reduce((m, e) => Math.max(m, Number(e?.receivedAt || e?.updatedAt) || 0), lastProgressSyncAt)
+        lastProgressSyncAt = maxSeen
+      }
+    }
     return { ok: true, merged }
   } catch (err) {
     debug('syncRemoteProgress failed:', err?.message || err)
@@ -735,6 +812,62 @@ export async function discoverRemoteServers () {
  * @param {string} [macOverride]
  * @param {string} [wakeUrlOverride]
  */
+function isPrivateOrTailscaleUrl (rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''))
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.ts.net')) return true
+    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+    if (!m) return false
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    if (a === 10 || a === 127) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true // Tailscale CGNAT
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Derive a domain-separated Wake-on-LAN relay token from the paired server token so
+ * the WoL relay never shares or exposes the PC's master API Bearer token.
+ * @param {string} masterToken
+ * @returns {Promise<string>}
+ */
+export async function deriveWolRelayToken (masterToken) {
+  const clean = String(masterToken || '').trim()
+  if (!clean) return ''
+  try {
+    if (globalThis.crypto?.subtle) {
+      const data = new TextEncoder().encode(`shiru-wol-relay-v1:${clean}`)
+      const buf = await globalThis.crypto.subtle.digest('SHA-256', data)
+      const hex = Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')
+      return `wol-${hex}`
+    }
+  } catch {}
+  return ''
+}
+
+function isShiruWolRelayUrl (rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''))
+    return isPrivateOrTailscaleUrl(rawUrl) && parsed.pathname === '/wake'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Send a Wake-on-LAN signal to wake a sleeping paired PC.
+ * 1. If a MAC address is configured, broadcasts a UDP magic packet on the local LAN.
+ * 2. If a Remote Wake URL is configured (e.g. a Shiru Android TV WoL relay over Tailscale,
+ *    Home Assistant, or Shelly smart plug), triggers that URL too so waking works away from home.
+ * @param {string} [macOverride]
+ * @param {string} [wakeUrlOverride]
+ */
 export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   const mac = normalizeMacAddress(macOverride || cfg.mac)
@@ -767,7 +900,12 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
     const timer = setTimeout(() => controller.abort(), 7_000)
     try {
       const headers = { 'content-type': 'application/json' }
-      if (cfg.token) headers.authorization = `Bearer ${cfg.token}`
+      // Never send the PC's master API token to any wakeUrl; only send the domain-separated
+      // derived WoL relay token when talking to a local/Tailscale Shiru `/wake` relay.
+      if (cfg.token && isShiruWolRelayUrl(wakeUrl)) {
+        const relayTok = await deriveWolRelayToken(cfg.token)
+        if (relayTok) headers.authorization = `Bearer ${relayTok}`
+      }
       const res = await fetch(wakeUrl, {
         method: 'POST',
         headers,
@@ -802,9 +940,24 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
  * Also captures optional `fallback` (Tailscale URL) and `mac` (Wake-on-LAN) parameters.
  * @param {string} uri
  */
-export async function handlePairingLink (uri) {
+export async function handlePairingLink (uri, { fromApp = false } = {}) {
   const parsed = parsePairingUri(uri)
   if (!parsed) return { ok: false, error: 'Invalid pairing link' }
+  if (!fromApp) {
+    let targetHost = parsed.url
+    try { targetHost = new URL(parsed.url).host || parsed.url } catch {}
+    const existing = normalizeRemoteServerConfig(settings.value?.remoteServer)
+    const replacing = remoteServerConfigured(existing) && existing.url !== parsed.url
+    const ok = await askConfirm({
+      title: 'Pair with remote server?',
+      message: replacing
+        ? `An external link asked Shiru to replace your current remote server (${existing.serverName || existing.url}) with ${targetHost}. Pair with ${targetHost}?`
+        : `An external link asked Shiru to pair with ${targetHost}. Only confirm if you scanned or opened your own Shiru PC pairing code.`,
+      confirmLabel: 'Pair',
+      cancelLabel: 'Cancel'
+    })
+    if (!ok) return { ok: false, error: 'Pairing cancelled' }
+  }
   const res = await pairWithRemoteServer(parsed.url, parsed.code, {
     fallbackUrl: parsed.fallbackUrl,
     mac: parsed.mac
@@ -904,12 +1057,28 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     return { ok: false, error: data?.error || 'Pairing failed.' }
   }
   const prev = normalizeRemoteServerConfig(settings.value?.remoteServer)
-  const primaryUrl = normalizeServerUrl(data.lanUrl) || connectedBase
-  const detectedTailscale = normalizeServerUrl(data.tailscaleUrl) || extraFallback || prev.fallbackUrl
+  const acceptServerUrl = (candidate) => {
+    const norm = normalizeServerUrl(candidate)
+    if (!norm) return ''
+    try {
+      if (new URL(norm).origin === new URL(connectedBase).origin) return norm
+    } catch {}
+    return isPrivateOrTailscaleUrl(norm) ? norm : ''
+  }
+  const primaryUrl = acceptServerUrl(data.lanUrl) || connectedBase
+  const sameServer = Boolean(
+    prev.url && (
+      prev.url === primaryUrl ||
+      prev.url === connectedBase ||
+      (prev.fallbackUrl && (prev.fallbackUrl === primaryUrl || prev.fallbackUrl === connectedBase))
+    )
+  )
+  const detectedTailscale = acceptServerUrl(data.tailscaleUrl) || extraFallback || (sameServer ? prev.fallbackUrl : '')
   const fallbackUrl = detectedTailscale && detectedTailscale !== primaryUrl
     ? detectedTailscale
     : (connectedBase !== primaryUrl ? connectedBase : '')
-  const mac = normalizeMacAddress(data.mac || extra?.mac || prev.mac)
+  const mac = normalizeMacAddress(data.mac || extra?.mac || (sameServer ? prev.mac : ''))
+  const wakeUrl = sameServer ? prev.wakeUrl : ''
   settings.value = {
     ...settings.value,
     remoteServer: {
@@ -919,8 +1088,9 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
       url: primaryUrl,
       fallbackUrl,
       mac,
+      wakeUrl,
       token: data.token,
-      serverName: String(data.serverName || prev.serverName || ''),
+      serverName: String(data.serverName || (sameServer ? prev.serverName : '') || ''),
       serverKind: String(data.serverKind || 'shiru-pc')
     }
   }
@@ -1031,7 +1201,7 @@ export async function refreshRemoteLibrary ({ quiet = true } = {}) {
   inFlightLibrary = (async () => {
     try {
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/library', { token: cfg.token, timeoutMs: 10_000 })
-      const episodes = Array.isArray(data?.episodes) ? data.episodes : []
+      const episodes = (Array.isArray(data?.episodes) ? data.episodes : []).filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
       const activeDownloads = Array.isArray(data?.activeDownloads) ? data.activeDownloads : []
       remoteLibraryEpisodes.set(episodes)
       remoteActiveDownloads.set(activeDownloads)
@@ -1243,10 +1413,20 @@ export function initRemoteServerClient () {
   initOfflineCache()
 
   let lastKey = ''
+  let bgPaused = false
+  const startPollingTimer = () => {
+    if (pollTimer) clearInterval(pollTimer)
+    pollTimer = setInterval(() => {
+      refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      syncRemoteProgress().catch(() => {})
+    }, 180_000)
+    pollTimer.unref?.()
+  }
   const syncTimer = (cfg) => {
     const key = remoteServerConfigured(cfg) ? `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}` : ''
     if (key === lastKey) return
     lastKey = key
+    lastProgressSyncAt = 0
     if (pollTimer) {
       clearInterval(pollTimer)
       pollTimer = null
@@ -1266,6 +1446,7 @@ export function initRemoteServerClient () {
       })
       return
     }
+    if (bgPaused) return
     testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
       // Optional zero-friction auto-wake when Shiru opens and the PC is asleep.
       if (!res?.ok && cfg.autoWakeOnOpen && (cfg.mac || cfg.wakeUrl)) {
@@ -1281,14 +1462,12 @@ export function initRemoteServerClient () {
     connectRemoteEvents(cfg)
     // Auto-start opt-in Android TV Wake-on-LAN relay if enabled in settings.
     if (SUPPORTS.isTV && settings.value?.remoteServer?.tvWolRelay && typeof ANDROID.startWolRelay === 'function') {
-      ANDROID.startWolRelay({ port: 8790, token: cfg.token, mac: cfg.mac }).catch(() => {})
+      deriveWolRelayToken(cfg.token).then((relayTok) => {
+        if (relayTok) ANDROID.startWolRelay({ port: 8790, token: relayTok, mac: cfg.mac }).catch(() => {})
+      }).catch(() => {})
     }
     // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds).
-    pollTimer = setInterval(() => {
-      refreshRemoteLibrary({ quiet: true }).catch(() => {})
-      syncRemoteProgress().catch(() => {})
-    }, 180_000)
-    pollTimer.unref?.()
+    startPollingTimer()
   }
 
   remoteServerConfig.subscribe(syncTimer)
@@ -1331,11 +1510,13 @@ export function initRemoteServerClient () {
   // and immediately reconnect + sync when returning to foreground.
   // Note: Capacitor preload passes a boolean `isActive` (accept both boolean and `{ isActive }`).
   if (SUPPORTS.isAndroid && typeof ANDROID.onAppStateChange === 'function') {
-    let bgPaused = false
     ANDROID.onAppStateChange((state) => {
       const active = typeof state === 'boolean' ? state : Boolean(state?.isActive)
       const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-      if (!remoteServerConfigured(cfg)) return
+      if (!remoteServerConfigured(cfg)) {
+        bgPaused = !active
+        return
+      }
       if (!active) {
         bgPaused = true
         disconnectRemoteEvents()
@@ -1346,11 +1527,7 @@ export function initRemoteServerClient () {
         replayOfflineProgressQueue().catch(() => {})
         refreshRemoteLibrary({ quiet: true }).catch(() => {})
         syncRemoteProgress().catch(() => {})
-        pollTimer = setInterval(() => {
-          refreshRemoteLibrary({ quiet: true }).catch(() => {})
-          syncRemoteProgress().catch(() => {})
-        }, 180_000)
-        pollTimer.unref?.()
+        startPollingTimer()
       }
     })
   }

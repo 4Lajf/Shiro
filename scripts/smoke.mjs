@@ -490,8 +490,12 @@ try {
   await evaluate(`localStorage.setItem('ALviewer', ${JSON.stringify(JSON.stringify(viewer))})`)
   await cdp.send('Page.reload')
   // The app makes the account's own store on its first start signed in.
-  for (let t0 = Date.now(); !signedIn && Date.now() - t0 < 30_000; await sleep(250)) signedIn = await evaluate(`indexedDB.databases().then((l) => l.some((d) => d.name === '${FIXTURE_USER}'))`).catch(() => false)
-  if (!signedIn) throw new Error(`the app made no store for the signed-in account ${FIXTURE_USER} within 30 s`)
+  let userDbName = null
+  for (let t0 = Date.now(); !userDbName && Date.now() - t0 < 30_000; await sleep(250)) {
+    userDbName = await evaluate(`indexedDB.databases().then((l) => (l.find((d) => d.name === 'anilist:${FIXTURE_USER}' || d.name === '${FIXTURE_USER}')?.name || null))`).catch(() => null)
+  }
+  if (!userDbName) throw new Error(`the app made no store for the signed-in account ${FIXTURE_USER} within 30 s`)
+  signedIn = true
   await sleep(3000) // its first writes
   await evaluate(`(async () => {
     const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
@@ -505,7 +509,7 @@ try {
     const entry = (id, progress, status, ago) => ({ mediaListEntry: { id, progress, repeat: 0, status, customLists: [], score: 0, updatedAt: Math.floor(now / 1000) - ago } })
     const entries = { [shows.longRunner.id]: entry(1, 1100, 'CURRENT', 0), [shows.airing.id]: entry(2, 5, 'CURRENT', 60), [shows.finished.id]: entry(3, 24, 'COMPLETED', 120) }
     const lists = [{ status: 'CURRENT', entries: [{ media: shows.longRunner.id }, { media: shows.airing.id }] }, { status: 'COMPLETED', entries: [{ media: shows.finished.id }] }]
-    const user = await req(indexedDB.open('${FIXTURE_USER}'))
+    const user = await req(indexedDB.open(${JSON.stringify(userDbName)}))
     const fallback = await req(indexedDB.open('default'))
     const defaults = await req(fallback.transaction('general').objectStore('general').get('settings')); fallback.close()
     const tx = user.transaction(['user_lists', 'general'], 'readwrite')

@@ -8,13 +8,15 @@
  */
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
-import { REMOTE_HOST } from '@/modules/bridge.js'
-import { libraryDiskMap } from '@/modules/library/diskMap.js'
-import { stagingTorrents, stage } from '@/modules/torrent.js'
+import { REMOTE_HOST, ELECTRON } from '@/modules/bridge.js'
+import { settings } from '@/modules/settings.js'
+import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
+import { stagingTorrents, stage, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
-import { buildLocalSyncedProfile, applyRemoteSyncedProfile } from './client.js'
+import { localList } from '@/modules/localList/index.js'
+import { buildLocalSyncedProfile, applyRemoteSyncedProfile, syncedSettingsFingerprint, isApplyingRemoteProfile } from './client.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -128,18 +130,36 @@ async function handleIncomingDownload ({ jobId, payload }) {
     const epText = ep != null ? ` · Episode ${ep}` : ''
 
     const hasTorrentSource = !!(payload?.torrentBase64 || payload?.magnet || payload?.torrentUrl || payload?.hash)
+    if (payload?.route === 'nzb' || (payload?.nzbUrl && !hasTorrentSource)) {
+      REMOTE_HOST.sendDownloadResult({
+        jobId,
+        result: { ok: false, statusCode: 422, error: 'Usenet hand-off is not supported' }
+      })
+      return
+    }
     if (hasTorrentSource) {
       const torrentID = payload.torrentBase64
         ? base64ToUint8Array(payload.torrentBase64)
         : (payload.magnet || payload.torrentUrl || payload.hash)
+      // Verify torrent payload parses or has a valid magnet/40-hex hash before binding it to a target episode.
+      const isValidDirectSource = (torrentID instanceof Uint8Array && torrentID.byteLength > 16)
+        || (typeof torrentID === 'string' && (/^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(torrentID) || /^[a-f0-9]{40}$/i.test(torrentID)))
+      if (!isValidDirectSource) {
+        REMOTE_HOST.sendDownloadResult({
+          jobId,
+          result: { ok: false, statusCode: 422, error: 'Unverifiable torrent payload' }
+        })
+        return
+      }
       const search = media || ep != null ? { ...(media ? { media } : {}), ...(ep != null ? { episode: ep } : {}) } : null
       const stageOpts = {
+        unattended: true,
         ...(payload.fileIndexHints?.length ? { fileIndexHints: payload.fileIndexHints } : {}),
         ...(payload.extrasTarget ? { extrasTarget: true, ...(payload.extrasKind ? { extrasKind: payload.extrasKind } : {}) } : {}),
         ...(payload.seasonHint ? { seasonHint: payload.seasonHint } : {}),
         ...(payload.anilistId && ep != null ? { targetMediaId: payload.anilistId, targetEpisode: ep } : {})
       }
-      await stage(
+      const stageRes = await stage(
         torrentID,
         search,
         payload.hash || false,
@@ -147,6 +167,13 @@ async function handleIncomingDownload ({ jobId, payload }) {
         payload.episodes || (ep != null ? [ep] : undefined),
         Object.keys(stageOpts).length ? stageOpts : undefined
       )
+      if (stageRes?.waiting === 'download_folder') {
+        REMOTE_HOST.sendDownloadResult({
+          jobId,
+          result: { ok: false, statusCode: 422, error: 'Choose a download folder on your PC in Settings first' }
+        })
+        return
+      }
       toast.success('Queued from remote device', { description: `${showName}${epText}` })
       REMOTE_HOST.sendDownloadResult({ jobId, result: { ok: true, status: 'queued', message: `${showName}${epText}` } })
       scheduleSync()
@@ -193,7 +220,10 @@ export async function configureRemoteHost (next) {
   if (!REMOTE_HOST.supported) return null
   const st = await REMOTE_HOST.configure(next)
   if (st && typeof st === 'object') remoteHostStatus.set(st)
-  if (st?.running) scheduleSync()
+  if (st?.running) {
+    scheduleSync()
+    REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
+  }
   return st
 }
 
@@ -225,6 +255,40 @@ export function initRemoteHostBridge () {
   REMOTE_HOST.onDownloadRequest((req) => {
     if (req?.jobId) handleIncomingDownload(req)
   })
+  REMOTE_HOST.onDownloadAction(async (req) => {
+    if (!req?.jobId) return
+    try {
+      const hash = String(req.hash || '').trim()
+      const action = String(req.action || '').trim().toLowerCase()
+      if (!hash) {
+        REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 400, error: 'Missing download hash' } })
+        return
+      }
+      if (action === 'pause') await pauseTorrent(hash)
+      else if (action === 'resume') resumeTorrent(hash)
+      else if (action === 'cancel') await untrackTorrent(hash)
+      else {
+        REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 400, error: 'Unknown action' } })
+        return
+      }
+      scheduleSync()
+      REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: true } })
+    } catch (err) {
+      REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 500, error: String(err?.message || err) } })
+    }
+  })
+  ELECTRON.onTrayAction?.(async (action) => {
+    const list = stagingTorrents.value || []
+    if (action === 'pauseAllDownloads') {
+      for (const t of list) {
+        if (t?.infoHash && !t.paused) pauseTorrent(t.infoHash).catch(() => {})
+      }
+    } else if (action === 'resumeAllDownloads') {
+      for (const t of list) {
+        if (t?.infoHash && t.paused) resumeTorrent(t.infoHash)
+      }
+    }
+  })
   REMOTE_HOST.onProgressUpdate((entries) => {
     if (Array.isArray(entries) && entries.length) {
       mergeRemoteAnimeProgress(entries)
@@ -237,23 +301,64 @@ export function initRemoteHostBridge () {
   })
   REMOTE_HOST.onEpisodeDeleted((info) => {
     if (info?.path) {
-      libraryDiskMap.update((m) => {
-        const copy = { ...(m || {}) }
-        delete copy[info.path]
-        return copy
-      })
+      removeDiskPaths([info.path])
       scheduleSync()
     }
   })
 
   libraryDiskMap.subscribe(() => scheduleSync())
-  stagingTorrents.subscribe(() => scheduleSync())
+  stagingTorrents.subscribe((list) => {
+    scheduleSync()
+    const items = Array.isArray(list) ? list : []
+    const pausedDownloads = items.filter((t) => t?.paused).length
+    ELECTRON.updateTrayStatus?.({ activeDownloads: items.length, pausedDownloads })
+  })
   onAnimeProgressSaved((entry) => scheduleProgressSync(entry))
 
-  refreshRemoteHostStatus().then((st) => {
+  let lastScreenshotFolder = null
+  const syncScreenshotFolder = (folder) => {
+    const clean = typeof folder === 'string' ? folder.trim() : ''
+    if (clean === lastScreenshotFolder) return
+    lastScreenshotFolder = clean
+    REMOTE_HOST.setScreenshotFolder?.(clean).catch(() => {})
+  }
+  syncScreenshotFolder(settings.value?.screenshotFolder)
+
+  let lastProfileFingerprint = syncedSettingsFingerprint(settings.value)
+  let profilePushTimer = null
+  const scheduleHostProfilePush = () => {
+    if (!remoteHostStatus.value?.running) return
+    if (profilePushTimer) clearTimeout(profilePushTimer)
+    profilePushTimer = setTimeout(() => {
+      profilePushTimer = null
+      if (!remoteHostStatus.value?.running) return
+      REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
+    }, 1500)
+    profilePushTimer.unref?.()
+  }
+  settings.subscribe((val) => {
+    syncScreenshotFolder(val?.screenshotFolder)
+    if (!remoteHostStatus.value?.running) return
+    const fp = syncedSettingsFingerprint(val)
+    if (fp === lastProfileFingerprint) return
+    lastProfileFingerprint = fp
+    if (isApplyingRemoteProfile()) return
+    scheduleHostProfilePush()
+  })
+  localList.onChange?.(({ source }) => {
+    if (source === 'local') scheduleHostProfilePush()
+  })
+
+  refreshRemoteHostStatus().then(async (st) => {
     if (st?.running) {
       scheduleSync()
       scheduleProgressSync()
+      // Apply any persisted profile snapshot from the host disk BEFORE pushing local state so
+      // updates made by paired devices while the PC was offline are never clobbered at startup.
+      try {
+        const persisted = await REMOTE_HOST.syncProfile(null)
+        if (persisted?.updatedAt) applyRemoteSyncedProfile(persisted)
+      } catch {}
       REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
     }
   }).catch(() => {})

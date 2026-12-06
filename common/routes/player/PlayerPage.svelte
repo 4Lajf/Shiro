@@ -25,6 +25,8 @@
   import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice } from '@/modules/remoteServer/tvCast.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
+  import { recordWatchHistoryEntry } from '@/modules/watchHistory.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
   import Seekbar from '@/routes/player/components/Seekbar.svelte'
@@ -48,7 +50,7 @@
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { ANIME4K_RELEASE, getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2 } from 'lucide-svelte'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowRight } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
 
@@ -130,6 +132,20 @@
     return Number.isFinite(raw) ? raw : (Number(currentTime) || 0)
   }
 
+  function requeueCurrentSubtitles (file) {
+    if (!file) return
+    pendingSidecarSubs = []
+    if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
+      for (const sub of file.remoteSubtitles) {
+        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, name: sub.name || 'Subtitle.ass' })
+        else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
+      }
+    }
+    if (lastExternalSub?.content) {
+      pendingSidecarSubs.push({ content: lastExternalSub.content, name: lastExternalSub.name || 'Subtitle.ass' })
+    }
+  }
+
   function seekTo (seconds, mode = 'exact') {
     const target = Math.max(0, Number(seconds) || 0)
     const clamped = safeduration > 0 ? Math.min(safeduration, target) : target
@@ -148,6 +164,7 @@
         const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped) })
         if (!nextUrl) return
         showBuffering(true)
+        requeueCurrentSubtitles(targetFile)
         try {
           await engine.load({ url: nextUrl, localPath: '', startTime: 0 })
           if (seq === transcodeSeekSeq && current === targetFile && shouldResume) {
@@ -337,7 +354,12 @@
   w2gEmitter.addEventListener('playlistindex', onSyncplayPlaylistIndex)
   lobbyEmitter.addEventListener('playerupdate', onLobbyPlayerUpdate)
   lobbyEmitter.addEventListener('setindex', onLobbySetIndex)
+  let unsubMinimize = null
+  let playerDestroyed = false
   onDestroy(() => {
+    playerDestroyed = true
+    unsubMinimize?.()
+    unsubMinimize = null
     clearSleepTimer()
     w2gEmitter.removeEventListener('playerupdate', onSyncplayPlayerUpdate)
     w2gEmitter.removeEventListener('playlistindex', onSyncplayPlaylistIndex)
@@ -445,7 +467,25 @@
   export let miniplayer = false
   $: viewAnime = $modal[modal.ANIME_DETAILS]
   // Not while a Watch Together or Syncplay panel or Quick Actions / Episode Drawer / Series Rating / TV Remote overlay is open: arrows move controls, not seek.
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  let moreMenuOpen = false
+  let audioMenuOpen = false
+  let videoMenuOpen = false
+  let subMenuOpen = false
+  $: playerMenuOpen = moreMenuOpen || audioMenuOpen || videoMenuOpen || subMenuOpen
+  let topBarEl = null
+  let bottomBarEl = null
+  $: {
+    const barsHidden = Boolean(immersed && !emptyWatchStage)
+    if (topBarEl) topBarEl.inert = barsHidden
+    if (bottomBarEl) bottomBarEl.inert = barsHidden
+    if (barsHidden && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      if (topBarEl?.contains(document.activeElement) || bottomBarEl?.contains(document.activeElement)) {
+        document.activeElement.blur()
+      }
+    }
+  }
+
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -503,6 +543,9 @@
   let seriesRateStars = 0
   let seriesRateHover = 0
   let seriesRateSaving = false
+  let nextSequelMedia = null
+  let nextSequelLoading = false
+  let historyRecordedFor = null
   const ratedSeriesPrompted = new Set()
   let audioDevices = []
   let lastExternalSub = { content: '', name: '' }
@@ -513,6 +556,8 @@
   let videoHeightPx = 1080
 
   const TONE_MAPPING_LABELS = { auto: 'Auto', 'bt.2446a': 'BT.2446a', spline: 'Spline', reinhard: 'Reinhard', clip: 'Clip' }
+  const AUDIO_CHANNELS_LABELS = { auto: 'Auto', stereo: 'Stereo (2.0)', mono: 'Mono' }
+  const AUDIO_EQ_LABELS = { flat: 'Flat', vocal: 'Vocal', bass: 'Bass', cinema: 'Cinema', soft: 'Soft' }
   const EQ_STEPS = [-20, -10, -5, 0, 5, 10, 20]
   const SERIES_SCORE_LABELS = {
     0: 'Tap a star to rate (1 to 10)',
@@ -594,6 +639,18 @@
   }
   $: if (engineMounted && !SUPPORTS.isAndroid) {
     engine.setAudioDevice($settings.playerAudioDevice || 'auto').catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setAudioChannels($settings.playerAudioChannels || 'auto').catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setAudioEq((Boolean(src) && !externalPlayback) ? ($settings.playerAudioEq || 'flat') : 'flat').catch(() => {})
+  }
+  $: if (engineMounted) {
+    engine.setSecondarySubStyle({
+      pos: Number.isFinite(Number($settings.secondarySubPos)) ? Number($settings.secondarySubPos) : 5,
+      assOverride: $settings.secondarySubAssOverride || 'no'
+    }).catch(() => {})
   }
   $: if (engineMounted) {
     const requestedAudioNorm = (Boolean(src) && !externalPlayback) ? ($settings.audioNormMode || 'off') : 'off'
@@ -823,6 +880,11 @@
     activeSubId = 'no'
     userPickedSub = false
     pendingSidecarSubs = []
+    onlineSubResults = []
+    filler = null
+    recap = null
+    resolvePrompt = false
+    skipPrompt = false
     engine.pause().catch(() => {})
     externalPlayerReady = false
     showBuffering(true)
@@ -850,6 +912,8 @@
       lastDropSample = { dropped: 0, presented: 0, at: 0 }
       upNextDismissed = false
       seriesRateOpen = false
+      nextSequelMedia = null
+      historyRecordedFor = null
       clearUpNext()
       if (chapters) {
         chapters.destroy()
@@ -1006,7 +1070,7 @@
       if (syncplayActive) syncplayGuard.suppressLocal(1000)
       currentTime = 0
       targetTime = 0
-      if (engine.ready) engine.seek(0, 'exact').catch(() => {})
+      if (engine.ready) seekTo(0, 'exact')
     }
     const pos = error ? 0 : getEffectiveTime()
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
@@ -1154,6 +1218,7 @@
   let onlineSubResults = []
   async function runOnlineSubSearch () {
     if (onlineSubsLoading) return
+    const targetFile = current
     onlineSubsLoading = true
     showGestureOsd('Searching online subtitles...')
     try {
@@ -1164,6 +1229,7 @@
         episode: media?.episode ?? null,
         jimakuApiKey: $settings.jimakuApiKey || ''
       })
+      if (current !== targetFile) return
       onlineSubResults = res.results || []
       if (!onlineSubResults.length) {
         showGestureOsd('No online subtitles found')
@@ -1180,15 +1246,19 @@
 
   async function applyOnlineSubtitle (item, asSecondary = false) {
     if (!item?.url) return
+    const targetFile = current
     showGestureOsd('Downloading subtitle...')
     const dl = await downloadOnlineSubtitle(item.url)
+    if (current !== targetFile) return
     if (!dl.ok || !dl.content) {
       showGestureOsd('Could not download subtitle')
       toast.error('Could not download subtitle', { description: dl.error || 'Try another result.' })
       return
     }
+    if (!asSecondary) userPickedSub = true
     const added = await engine.addExternalSubtitle({ content: dl.content, name: item.name || 'Online.ass' }, !asSecondary).catch(() => null)
-    if (!asSecondary) {
+    if (current !== targetFile) return
+    if (!asSecondary && added) {
       lastExternalSub = { content: dl.content, name: item.name || 'Online.ass' }
     }
     if (asSecondary && added?.id) {
@@ -1196,6 +1266,8 @@
       showGestureOsd(`Dual sub loaded: ${item.name}`)
     } else if (added) {
       showGestureOsd(`Subtitle loaded: ${item.name}`)
+    } else {
+      showGestureOsd('Could not load subtitle track')
     }
   }
 
@@ -1378,7 +1450,12 @@
     clearTimeout(transcodeSeekTimer)
     transcodeSeekSeq += 1
     transcodeBaseTime = isTranscode ? resumeAt : 0
-    current = { ...current, url: nextUrl, remoteStreamQuality: quality, transcodeStartSec: isTranscode ? resumeAt : 0 }
+    // Mutate current in place so videos.indexOf(current) and progressLoadedFor === current stay valid.
+    current.url = nextUrl
+    current.remoteStreamQuality = quality
+    current.transcodeStartSec = isTranscode ? resumeAt : 0
+    current = current
+    requeueCurrentSubtitles(current)
     const labelMap = { original: 'Original quality', '720p': '720p stream', '480p': '480p stream', 'tv-compat': 'TV-friendly stream' }
     showGestureOsd(`Switching to ${labelMap[quality] || quality}...`)
     await engine.load({ url: nextUrl, localPath: '', startTime: isTranscode ? 0 : resumeAt })
@@ -1487,10 +1564,121 @@
     seriesRateStars = existingScore > 10 ? Math.round(existingScore / 10) : Math.max(0, Math.min(10, Math.round(existingScore)))
     seriesRateHover = 0
     seriesRateSaving = false
+    nextSequelMedia = null
     quickActionsOpen = false
     episodeDrawerOpen = false
     seriesRateOpen = true
     immersed = false
+    resolveNextSequel(cached)
+  }
+
+  function findSequelNode (mediaObj) {
+    const edges = mediaObj?.relations?.edges
+    if (!Array.isArray(edges)) return null
+    const hit = edges.find((e) => e?.relationType === 'SEQUEL' && e?.node?.type === 'ANIME')
+    return hit?.node || null
+  }
+
+  async function resolveNextSequel (mediaObj) {
+    if (!mediaObj?.id) return
+    const immediate = findSequelNode(mediaObj)
+    if (immediate) {
+      nextSequelMedia = immediate
+      return
+    }
+    nextSequelLoading = true
+    try {
+      const res = await anilistClient.searchIDSingle({ id: mediaObj.id })
+      const full = res?.data?.Media
+      if (full && media?.media?.id === mediaObj.id) {
+        nextSequelMedia = findSequelNode(full)
+      }
+    } catch {} finally {
+      nextSequelLoading = false
+    }
+  }
+
+  async function startNextSequel () {
+    const seq = nextSequelMedia
+    if (!seq?.id) return
+    if (seriesRateStars > 0 && Helper.keepsList()) {
+      await saveSeriesRating()
+    } else {
+      closeSeriesRatingScreen()
+    }
+    const fullSeq = $mediaCache?.[seq.id] || (await anilistClient.searchIDSingle({ id: seq.id }).catch(() => null))?.data?.Media || seq
+    if (fullSeq?.status === 'NOT_YET_RELEASED') {
+      modal.open(modal.ANIME_DETAILS, fullSeq)
+      return
+    }
+    if (!tryPlayRemoteEpisode(fullSeq, 1)) {
+      playAnime(fullSeq, 1)
+    }
+  }
+
+  // Chapter Jump List & Hotkeys
+  $: orderedChapters = (() => {
+    const raw = chapters?.sanitise?.($chapters, safeduration) || (Array.isArray($chapters) ? $chapters : [])
+    if (!Array.isArray(raw)) return []
+    return raw
+      .map((c, idx) => {
+        const startSec = Number.isFinite(Number(c?.start))
+          ? (Number(c.start) > (safeduration * 2 + 10) ? Number(c.start) / 1000 : Number(c.start))
+          : 0
+        const title = String(c?.title || c?.text || c?.name || `Chapter ${idx + 1}`).trim()
+        return { index: idx, startSec: Math.max(0, startSec), title }
+      })
+      .sort((a, b) => a.startSec - b.startSec)
+  })()
+
+  function jumpChapter (delta = 1) {
+    if (!orderedChapters.length || externalPlayback) return
+    const now = getEffectiveTime()
+    let currentIdx = 0
+    for (let i = 0; i < orderedChapters.length; i += 1) {
+      if (orderedChapters[i].startSec <= now + 0.5) currentIdx = i
+    }
+    let nextIdx = currentIdx + delta
+    if (delta < 0 && (now - orderedChapters[currentIdx].startSec) > 3) {
+      nextIdx = currentIdx
+    }
+    nextIdx = Math.max(0, Math.min(orderedChapters.length - 1, nextIdx))
+    const target = orderedChapters[nextIdx]
+    if (target) {
+      seekTo(target.startSec, 'exact')
+      showGestureOsd(`Chapter: ${target.title} (${toTS(target.startSec)})`)
+    }
+  }
+
+  function takePlayerScreenshot ({ includeSubs } = {}) {
+    return screenshot(engine, {
+      includeSubs,
+      title: media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiru',
+      episode: media?.episode ?? null,
+      timeSec: getEffectiveTime()
+    })
+  }
+
+  async function copyCurrentSubtitle () {
+    if (!engineMounted || externalPlayback) return
+    const res = await engine.getSubtitleText().catch(() => ({ primary: '', secondary: '' }))
+    const text = (res?.primary || res?.secondary || '').trim()
+    if (!text) {
+      showGestureOsd('No active subtitle line')
+      return
+    }
+    const clean = text.replace(/\r?\n+/g, ' ').trim()
+    try {
+      await copyToClipboard(clean, 'subtitle line')
+      showGestureOsd(`Copied: ${clean.slice(0, 36)}${clean.length > 36 ? '...' : ''}`)
+    } catch {
+      try {
+        await navigator.clipboard?.writeText?.(clean)
+        toast.success('Copied subtitle line', { description: clean.slice(0, 120) })
+      } catch {
+        toast.error('Could not copy subtitle line')
+      }
+    }
   }
 
   function closeSeriesRatingScreen () {
@@ -1665,12 +1853,14 @@
     if (!pagePaused) pagePaused = 1
   }
   async function promptFiller () {
-    emit('duration', { current, duration })
+    const targetFile = current
+    emit('duration', { current: targetFile, duration })
     // MyAnimeList's filler and recap marks (the episode's cached page); a slow or missing page waits at most 3 s and marks nothing.
     const fillerEpisode = media?.media?.idMal && Number(media?.episode) > 0 ? await malEpisode(media.media.idMal, Number(media.episode)) : null
+    if (current !== targetFile) return
     filler = fillerEpisode?.filler && 'Filler'
     recap = fillerEpisode?.recap && 'Recap'
-    resolvePrompt = !syncplayActive && !current?.localFile && (current?.failed || current?.media?.failed || current?.parseObject?.failed)
+    resolvePrompt = !syncplayActive && !targetFile?.localFile && (targetFile?.failed || targetFile?.media?.failed || targetFile?.parseObject?.failed)
     skipPrompt = !syncplayActive && (filler || recap)
   }
   async function autoPlay (promptSkip = false) {
@@ -1735,8 +1925,10 @@
   let autoPip = false; $: if (!pip) autoPip = false
   function autoPopout (focused) { if (!$settings.playerAutoPiP || !engine.ready) return; if (!focused && !pip && !paused && !document.pictureInPictureElement) { togglePopout(); autoPip = pip; setTimeout(() => { if (autoPip && !document.pictureInPictureElement) pip = false }, 2000) } else if (focused && autoPip && pip) { autoPip = false; togglePopout() } }
   ELECTRON.isMinimized().then(isMinimized => {
+    if (playerDestroyed) return
     handleVisibility(!isMinimized)
-    ELECTRON.onMinimize(handleVisibility)
+    const unsub = ELECTRON.onMinimize(handleVisibility)
+    if (typeof unsub === 'function') unsubMinimize = unsub
   })
   async function tryPlayNext () {
     currentSkippable = null
@@ -2018,11 +2210,32 @@
   let showKeybinds = false
   loadWithDefaults({
     KeyX: {
-      fn: () => !viewAnime && screenshot(engine),
+      fn: () => !viewAnime && takePlayerScreenshot(),
       id: 'screenshot_monitor',
       icon: ScreenShare,
       type: 'icon',
-      desc: 'Save Screenshot to Clipboard'
+      desc: 'Take Screenshot'
+    },
+    KeyK: {
+      fn: () => !viewAnime && copyCurrentSubtitle(),
+      id: 'copy_subtitle',
+      icon: Copy,
+      type: 'icon',
+      desc: 'Copy Current Subtitle Line'
+    },
+    PageUp: {
+      fn: () => !viewAnime && jumpChapter(-1),
+      id: 'prev_chapter',
+      icon: SkipBack,
+      type: 'icon',
+      desc: 'Previous Chapter'
+    },
+    PageDown: {
+      fn: () => !viewAnime && jumpChapter(1),
+      id: 'next_chapter',
+      icon: SkipForward,
+      type: 'icon',
+      desc: 'Next Chapter'
     },
     KeyI: {
       fn: () => !viewAnime && toggleStats(),
@@ -2295,7 +2508,7 @@
   }
 
   function immersePlayer () {
-    if (emptyWatchStage || quickActionsOpen || episodeDrawerOpen || seriesRateOpen) return
+    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -2498,6 +2711,16 @@
 
   let completed = false
   function checkCompletion () {
+    if (historyRecordedFor !== current && current && getEffectiveTime() >= 30 && (media?.media?.id || media?.title)) {
+      historyRecordedFor = current
+      recordWatchHistoryEntry({
+        media: media?.media || media,
+        episode: media?.episode ?? null,
+        episodeTitle: media?.episodeTitle || '',
+        durationSec: safeduration,
+        completed: false
+      })
+    }
     if (!completed && $settings.playerAutocomplete) {
       checkCompletionByTime(currentTime, safeduration)
     }
@@ -2509,6 +2732,14 @@
     if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
       debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
       completed = true
+      historyRecordedFor = current
+      recordWatchHistoryEntry({
+        media: media?.media || media,
+        episode: media?.episode ?? null,
+        episodeTitle: media?.episodeTitle || '',
+        durationSec: safeduration,
+        completed: true
+      })
       externalPlayerReady = false
       if (media?.media?.id && media?.episode != null) {
         cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
@@ -2537,7 +2768,6 @@
     switch (err.code) {
       case 'network':
         debug('A network error caused playback to fail part-way.', err)
-        saveAnimeProgress(true)
         toastId = toast.error('The video stopped loading', {
           raw: err,
           description: 'Close this message to try again.',
@@ -2550,7 +2780,6 @@
         break
       case 'decode':
         debug('Playback was aborted due to a decode or corruption error.', err)
-        saveAnimeProgress(true)
         toastId = toast.error('This video stopped playing', {
           raw: err,
           description: 'Part of the file is damaged. Close this message to try again.',
@@ -2564,7 +2793,6 @@
       case 'unsupported':
       case 'init':
         debug('The video could not be loaded.', err)
-        saveAnimeProgress(true)
         errorToasts.add(toast.error('This video cannot be played', {
           raw: err,
           description: err.code === 'init'
@@ -2906,11 +3134,16 @@
       closeQuickActions()
       return true
     })
+    const onPlayerActivityKeydown = () => {
+      if ($page === page.PLAYER && !miniplayer && !emptyWatchStage && !immersed && (!$modal || !modal.length)) resetImmerse()
+    }
+    window.addEventListener('keydown', onPlayerActivityKeydown)
     const healthInterval = setInterval(() => { checkPlaybackHealth() }, 5_000)
     healthInterval.unref?.()
     return () => {
       destroyed = true
       window.removeEventListener('keydown', onOverlayEscape, true)
+      window.removeEventListener('keydown', onPlayerActivityKeydown)
       unregQuickActionsBack()
       clearInterval(healthInterval)
       clearUpNext()
@@ -3097,7 +3330,7 @@
       {/if}
     </div>
   {/if}
-  <div class='top z-40 row d-title' class:justify-content-center={!$settings.playerTitleTop} class:align-items-center={!$settings.playerTitleTop}>
+  <div bind:this={topBarEl} class='top z-40 row d-title' class:justify-content-center={!$settings.playerTitleTop} class:align-items-center={!$settings.playerTitleTop}>
     {#if $settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)}
       <div class='stats pl-20 col-4 d-title'>
         <div class='font-weight-bold overflow-hidden text-truncate font-scale-23'>
@@ -3272,6 +3505,30 @@
                 <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
               </button>
             {/if}
+            {#if orderedChapters.length > 1}
+              <button type='button' class='qa-tile' on:click={() => jumpChapter(1)}>
+                <Milestone size='2rem' />
+                <span class='qa-title'>Next Chapter</span>
+                <span class='qa-val'>{orderedChapters.length} chapters</span>
+              </button>
+            {/if}
+            <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
+              <Camera size='2rem' />
+              <span class='qa-title'>Screenshot</span>
+              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'Send to PC' : ($settings.screenshotIncludeSubs === false ? 'No subs' : 'With subs')}</span>
+            </button>
+            <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
+              <ScreenShare size='2rem' />
+              <span class='qa-title'>Clean Shot</span>
+              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : 'No subtitles'}</span>
+            </button>
+            {#if activeSubId !== 'no'}
+              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
+                <Copy size='2rem' />
+                <span class='qa-title'>Copy Sub Line</span>
+                <span class='qa-val'>Clipboard [K]</span>
+              </button>
+            {/if}
             {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
               <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
                 <Send size='2rem' />
@@ -3386,6 +3643,26 @@
               Skip
             </button>
           </div>
+          {#if nextSequelMedia}
+            <div class='sequel-card d-flex align-items-center justify-content-between w-full mt-15 text-left'>
+              <div class='d-flex align-items-center mw-0' style='gap: 0.9rem;'>
+                {#if nextSequelMedia.coverImage?.medium || nextSequelMedia.coverImage?.large}
+                  <img src={nextSequelMedia.coverImage.medium || nextSequelMedia.coverImage.large} alt='' class='sequel-thumb flex-shrink-0' />
+                {/if}
+                <div class='mw-0'>
+                  <div class='font-size-11 text-primary font-weight-bold text-uppercase'>Up Next: Sequel</div>
+                  <div class='font-size-14 font-weight-bold text-white text-truncate'>{anilistClient.title(nextSequelMedia)}</div>
+                  <div class='font-size-12 text-muted'>
+                    {nextSequelMedia.format || 'ANIME'}{#if nextSequelMedia.episodes} · {nextSequelMedia.episodes} eps{/if}{#if nextSequelMedia.status === 'NOT_YET_RELEASED'} · Upcoming{/if}
+                  </div>
+                </div>
+              </div>
+              <button type='button' class='btn btn-primary btn-sm d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;' on:click={startNextSequel}>
+                <span>{nextSequelMedia.status === 'NOT_YET_RELEASED' ? 'View Sequel' : 'Start Sequel'}</span>
+                <ArrowRight size='1.4rem' />
+              </button>
+            </div>
+          {/if}
         </div>
       </div>
     {/if}
@@ -3444,7 +3721,7 @@
       {/if}
     {/if}
   </div>
-  <div class='bottom d-flex z-40 flex-column px-20' class:hidden={SUPPORTS.isAndroid && $pictureInPicture}>
+  <div bind:this={bottomBarEl} class='bottom d-flex z-40 flex-column px-20' class:hidden={SUPPORTS.isAndroid && $pictureInPicture}>
     {#if !$settings.playerTitleTop}
       <div class='stats pl-5 d-title'>
         <div class='font-weight-bold overflow-hidden text-truncate font-scale-23'>
@@ -3572,7 +3849,7 @@
       {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
       <!-- Grouped More menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
-      <NestedDropdown direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='More' items={[
+      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='More' items={[
           ...(!externalPlayback ? [{
             icon: Sparkles,
             label: 'Video',
@@ -3755,6 +4032,38 @@
                 onSelect: () => { $settings.audioDialogueBoost = !$settings.audioDialogueBoost; showGestureOsd(`Dialogue Boost: ${$settings.audioDialogueBoost ? 'On' : 'Off'}`) }
               },
               {
+                icon: Volume1,
+                label: 'Channel Mix',
+                value: AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto',
+                children: [
+                  { id: 'auto', label: 'Auto (original)' },
+                  { id: 'stereo', label: 'Stereo (2.0 downmix)' },
+                  { id: 'mono', label: 'Mono (single earbud)' }
+                ].map((opt) => ({
+                  label: opt.label,
+                  value: ($settings.playerAudioChannels || 'auto') === opt.id ? '✓' : undefined,
+                  valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                  onSelect: () => { $settings.playerAudioChannels = opt.id; showGestureOsd(`Audio Channels: ${AUDIO_CHANNELS_LABELS[opt.id]}`) }
+                }))
+              },
+              {
+                icon: SlidersVertical,
+                label: 'Equalizer Preset',
+                value: AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat',
+                children: [
+                  { id: 'flat', label: 'Flat (Off)' },
+                  { id: 'vocal', label: 'Vocal Clarity' },
+                  { id: 'bass', label: 'Bass Boost' },
+                  { id: 'cinema', label: 'Cinema' },
+                  { id: 'soft', label: 'Soft (Late Night)' }
+                ].map((opt) => ({
+                  label: opt.label,
+                  value: ($settings.playerAudioEq || 'flat') === opt.id ? '✓' : undefined,
+                  valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                  onSelect: () => { $settings.playerAudioEq = opt.id; showGestureOsd(`Audio EQ: ${AUDIO_EQ_LABELS[opt.id]}`) }
+                }))
+              },
+              {
                 icon: Timer,
                 label: 'Audio Offset',
                 value: audioDelay ? `${audioDelay > 0 ? '+' : ''}${audioDelay}s` : '0s',
@@ -3852,6 +4161,21 @@
                   { label: 'Step Forward 1 Frame (.)', onSelect: () => stepFrame(1) }
                 ]
               },
+              ...(orderedChapters.length ? [{
+                icon: Milestone,
+                label: 'Chapters',
+                value: `${orderedChapters.length}`,
+                children: orderedChapters.map((ch) => ({
+                  label: ch.title.slice(0, 32),
+                  value: toTS(ch.startSec),
+                  valueCSS: 'text-muted font-size-12',
+                  close: true,
+                  onSelect: () => {
+                    seekTo(ch.startSec, 'exact')
+                    showGestureOsd(`Chapter: ${ch.title}`)
+                  }
+                }))
+              }] : []),
               {
                 icon: Milestone,
                 label: 'Chapter Source',
@@ -3903,9 +4227,16 @@
                 onSelect: () => openSeriesRatingScreen(true)
               }] : []),
               ...(!externalPlayback ? [{
+                icon: Camera,
+                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot (Send to PC)' : 'Screenshot',
+                close: true,
+                onSelect: () => takePlayerScreenshot()
+              }] : []),
+              ...(!externalPlayback ? [{
                 icon: ScreenShare,
-                label: 'Screenshot',
-                onSelect: () => screenshot(engine)
+                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : 'Clean Screenshot (No Subs)',
+                close: true,
+                onSelect: () => takePlayerScreenshot({ includeSubs: false })
               }] : []),
               {
                 icon: SquarePen,
@@ -3952,7 +4283,7 @@
         </span>
       {/if}
       {#if audioTracks.length > 1 && !externalPlayback}
-        <NestedDropdown title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={audioTracks.map((track, i, list) => ({
+        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={audioTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
           value: track.selected ? '✓' : undefined,
           valueCSS: 'text-primary font-size-18 font-weight-very-bold',
@@ -3964,7 +4295,7 @@
         </NestedDropdown>
       {/if}
       {#if videoTracks.length > 1 && !externalPlayback}
-        <NestedDropdown title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={videoTracks.map((track, i, list) => ({
+        <NestedDropdown bind:isOpen={videoMenuOpen} title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={videoTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
           value: track.selected ? '✓' : undefined,
           valueCSS: 'text-primary font-size-18 font-weight-very-bold',
@@ -3976,7 +4307,7 @@
         </NestedDropdown>
       {/if}
       {#if subTracks.length && !externalPlayback}
-        <NestedDropdown title='Subtitles/CC' direction='top' panelWidth={25} panelHeightPadding={3} panelColor='var(--dark-color-glass)' containerEl={container} items={[
+        <NestedDropdown bind:isOpen={subMenuOpen} title='Subtitles/CC' direction='top' panelWidth={25} panelHeightPadding={3} panelColor='var(--dark-color-glass)' containerEl={container} items={[
             {
               icon: Settings,
               label: 'Options',
@@ -4099,9 +4430,39 @@
                       value: track.id === activeSecondarySubId ? '✓' : undefined,
                       valueCSS: 'text-primary font-size-18 font-weight-very-bold',
                       onSelect: () => selectSecondarySubtitle(track.id)
-                    }))
+                    })),
+                    { type: 'separator' },
+                    {
+                      label: 'Position: Top (5%)',
+                      value: Number($settings.secondarySubPos ?? 5) === 5 ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.secondarySubPos = 5 }
+                    },
+                    {
+                      label: 'Position: Upper (12%)',
+                      value: Number($settings.secondarySubPos ?? 5) === 12 ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.secondarySubPos = 12 }
+                    },
+                    {
+                      label: 'Position: Above Primary (85%)',
+                      value: Number($settings.secondarySubPos ?? 5) === 85 ? '✓' : undefined,
+                      valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.secondarySubPos = 85 }
+                    },
+                    {
+                      label: 'Force Plain Style',
+                      value: $settings.secondarySubAssOverride === 'force' ? 'On' : 'Off',
+                      onSelect: () => { $settings.secondarySubAssOverride = $settings.secondarySubAssOverride === 'force' ? 'no' : 'force' }
+                    }
                   ]
                 }] : []),
+                {
+                  icon: Copy,
+                  label: 'Copy Current Subtitle Line [K]',
+                  close: true,
+                  onSelect: () => copyCurrentSubtitle()
+                },
                 ...(!SUPPORTS.isAndroid ? [{
                   icon: Wand2,
                   label: subSyncBusy ? 'Auto-syncing...' : 'Auto-Sync Timing (PC)',
@@ -5281,5 +5642,18 @@
     border-color: rgba(255, 209, 102, 0.9);
     background: rgba(245, 185, 66, 0.24);
     outline: none;
+  }
+  .sequel-card {
+    background: rgba(34, 41, 56, 0.85);
+    border: 1px solid rgba(98, 160, 255, 0.45);
+    border-radius: 0.8rem;
+    padding: 0.9rem 1rem;
+    gap: 0.8rem;
+  }
+  .sequel-thumb {
+    width: 4rem;
+    height: 5.6rem;
+    object-fit: cover;
+    border-radius: 0.4rem;
   }
 </style>

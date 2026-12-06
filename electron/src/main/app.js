@@ -28,9 +28,66 @@ import { attachRemoteHost } from './remoteHost/index.js'
 import { attachMpv } from './mpv/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
-import { registerExtensionFetch } from './extensionFetch.js'
+import { registerExtensionFetch, performExtensionFetch } from './extensionFetch.js'
 import { notificationImageName } from './notificationImage.js'
 import { tellPageClosing } from './closingWord.js'
+import { webAddress, appLink } from '@/modules/outsideLinks.js'
+
+const MAX_NOTIFICATION_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_NOTIFICATION_IMAGE_DIM = 8192
+const MAX_NOTIFICATION_IMAGE_PIXELS = 25_000_000
+
+function escapeXmlAttr (value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+function escapeCdata (value) {
+  return String(value ?? '').replace(/\]\]>/g, ']]]]><![CDATA[>')
+}
+
+function safeToastUri (raw) {
+  const clean = webAddress(raw) || appLink(raw)
+  return clean ? escapeXmlAttr(clean) : ''
+}
+
+function sanitizeToastOptions (raw) {
+  if (!raw || typeof raw !== 'object') return {}
+  const out = {}
+  if (raw.title != null) out.title = escapeCdata(raw.title)
+  if (raw.message != null) out.message = escapeCdata(raw.message)
+  if (raw.attribution != null) out.attribution = escapeCdata(raw.attribution)
+  if (typeof raw.icon === 'string' && raw.icon) out.icon = escapeXmlAttr(raw.icon)
+  if (typeof raw.heroImg === 'string' && raw.heroImg) out.heroImg = escapeXmlAttr(raw.heroImg)
+  if (typeof raw.inlineImg === 'string' && raw.inlineImg) out.inlineImg = escapeXmlAttr(raw.inlineImg)
+  if (typeof raw.silent === 'boolean') out.silent = raw.silent
+  if (raw.scenario === 'default' || raw.scenario === 'alarm' || raw.scenario === 'reminder' || raw.scenario === 'incomingCall') {
+    out.scenario = raw.scenario
+  }
+  if (raw.duration === 'short' || raw.duration === 'long') out.duration = raw.duration
+  const launchRaw = typeof raw.activation === 'string' ? raw.activation : raw.activation?.launch
+  const safeLaunch = safeToastUri(launchRaw)
+  if (safeLaunch) {
+    out.activation = { type: 'protocol', launch: safeLaunch }
+  }
+  if (Array.isArray(raw.button)) {
+    const buttons = []
+    for (const btn of raw.button.slice(0, 5)) {
+      if (!btn || typeof btn !== 'object') continue
+      const text = typeof btn.text === 'string' ? btn.text.replace(/[\r\n\0]+/g, ' ').trim().slice(0, 80) : ''
+      const actRaw = typeof btn.activation === 'string' ? btn.activation : btn.activation?.launch
+      const safeAct = safeToastUri(actRaw)
+      if (!text || !safeAct) continue
+      buttons.push({ text, activation: { type: 'protocol', launch: safeAct } })
+    }
+    if (buttons.length) out.button = buttons
+  }
+  return out
+}
 
 // Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
 // and the page's two extra browser features are in use. A packaged app never prints them.
@@ -178,6 +235,14 @@ export default class App {
         return { ok: false, error: String(err?.message || err) }
       }
     })
+    ipcMain.on('electron:updateTrayStatus', (_event, status) => {
+      if (status && typeof status === 'object') {
+        this.updateTrayStatus({
+          ...(status.activeDownloads !== undefined ? { activeDownloads: Math.max(0, Number(status.activeDownloads) || 0) } : {}),
+          ...(status.pausedDownloads !== undefined ? { pausedDownloads: Math.max(0, Number(status.pausedDownloads) || 0) } : {})
+        })
+      }
+    })
     ipcMain.on('electron:openTorrentDevTools', () => this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:openDevTools', ({ sender }) => sender.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:showTextContextMenu', ({ sender }, { editable, textField, hasSelection, canUndo, canRedo }) => {
@@ -201,7 +266,31 @@ export default class App {
     const fromMainApp = (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null
     registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: fromMainApp })
     // Public-only CORS-free fetch proxy for extension workers in packaged production builds (webSecurity: true).
-    registerExtensionFetch({ ipcMain, fromApp: fromMainApp, fetchImpl: (url, init) => electronNet.fetch(url, init) })
+    const extFetchSession = session.fromPartition('shiru-ext-fetch')
+    const extLookupImpl = async (host) => {
+      if (typeof electronNet.resolveHost === 'function') {
+        const resolved = await electronNet.resolveHost(host)
+        const endpoints = Array.isArray(resolved?.endpoints) ? resolved.endpoints : []
+        return endpoints.map((e) => ({ address: e.address }))
+      }
+      throw new Error('resolveHost unavailable')
+    }
+    const extProxyCheck = async (targetUrl) => {
+      try {
+        const proxy = await extFetchSession.resolveProxy(targetUrl)
+        if (typeof proxy !== 'string' || !proxy.trim()) return false
+        const parts = proxy.split(';').map((p) => p.trim()).filter(Boolean)
+        return parts.length > 0 && parts.every((p) => !/^DIRECT$/i.test(p))
+      } catch {
+        return false
+      }
+    }
+    this.extFetchDeps = {
+      fetchImpl: (url, init) => extFetchSession.fetch(url, init),
+      lookupImpl: extLookupImpl,
+      proxyCheck: extProxyCheck
+    }
+    registerExtensionFetch({ ipcMain, fromApp: fromMainApp, ...this.extFetchDeps })
     ipcMain.on('electron:showAndFocus', () => this.showAndFocus())
     ipcMain.on('minimize', () => this.mainWindow?.minimize())
     ipcMain.on('maximize', () => this.mainWindow?.isMaximized() ? this.mainWindow.unmaximize() : this.mainWindow.maximize())
@@ -291,8 +380,12 @@ export default class App {
     attachMpv(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
-    ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
+    ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => {
+      if (!fromMainApp(e)) return
+      this.setTrayIcon(notificationCount)
+    })
     ipcMain.on('common:notify', async (e, opts) => {
+      if (!fromMainApp(e) || !opts || typeof opts !== 'object') return
       try {
         opts = ownLinks.mark(opts) // its own download buttons become one-time passes (common/modules/ownLinks.js)
         const safeGetImage = async (id, url, wideScreen = false) => {
@@ -303,7 +396,7 @@ export default class App {
         if (process.platform === 'win32') {
           if (opts.heroImg) opts.heroImg = await safeGetImage(opts.id, opts.heroImg, true)
           if (opts.inlineImg) opts.inlineImg = await safeGetImage(opts.id, opts.inlineImg)
-          notification = new Notification({ toastXml: toXmlString(opts) })
+          notification = new Notification({ toastXml: toXmlString(sanitizeToastOptions(opts)) })
         } else {
           const simpleOpts = { title: opts.title, body: opts.message, icon: opts.icon }
           if (process.platform === 'darwin' && opts.button && opts.button.length) simpleOpts.actions = opts.button.map(button => ({ type: 'button', text: button.text }))
@@ -624,7 +717,8 @@ export default class App {
       })
     })
 
-    ipcMain.on('common:quitAndInstall', async () => {
+    ipcMain.on('common:quitAndInstall', async (event) => {
+      if (!fromMainApp(event)) return
       if (this.updater.hasUpdate && await this.updater.readyToInstall()) this.destroy(true)
     })
   }
@@ -788,19 +882,22 @@ export default class App {
       }
     } catch {} // WebTorrent crashed... prevents hanging infinitely.
     await pageTold
-    if (!this.updater.install(forceRunAfter)) app.quit()
+    const ready = forceRunAfter ? await this.updater.readyToInstall() : false
+    if (!ready || !this.updater.install(forceRunAfter)) app.quit()
   }
 
   imageCache = new Map()
   async getImage(id, url, wideScreen) {
     const cacheKey = `${id}_${url}_${wideScreen}`
     if (this.imageCache.has(cacheKey)) return this.imageCache.get(cacheKey)
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) })
-    if (!res.ok) return null
-    const arrayBuffer = await res.arrayBuffer()
-    const imagePath = join(this.imageDir, notificationImageName(id, url)) // a name the app makes, nothing of the address (notificationImage.js)
-    const image = await Jimp.read(Buffer.from(arrayBuffer))
+    const res = await performExtensionFetch(url, { timeoutMs: 8_000, maxBodyBytes: MAX_NOTIFICATION_IMAGE_BYTES }, this.extFetchDeps || {})
+    if (!res.ok || !res.body?.byteLength) return null
+    const imagePath = join(this.imageDir, notificationImageName(id, url, Boolean(wideScreen))) // a name the app makes, nothing of the address (notificationImage.js)
+    const image = await Jimp.read(Buffer.from(res.body))
     const { width, height } = image.bitmap
+    if (!width || !height || width > MAX_NOTIFICATION_IMAGE_DIM || height > MAX_NOTIFICATION_IMAGE_DIM || width * height > MAX_NOTIFICATION_IMAGE_PIXELS) {
+      return null
+    }
     if (wideScreen) {
       let adjWidth, adjHeight
       if (width / height > (16 / 9)) {
@@ -819,7 +916,7 @@ export default class App {
     const timeout = setTimeout(() => {
       this.timeouts.delete(timeout)
       fs.unlink(imagePath, (error) => {
-        if (!error) this.imageCache.delete(cacheKey)
+        if (!error || error.code === 'ENOENT') this.imageCache.delete(cacheKey)
       })
     }, 90_000)
     timeout.unref?.()
@@ -843,6 +940,20 @@ export default class App {
       this.tray.setImage(this.trayNotifyIcon)
     }
   }
+  trayStatus = {
+    remoteRunning: false,
+    remoteUrl: '',
+    connectedDevices: 0,
+    activeDownloads: 0,
+    pausedDownloads: 0
+  }
+
+  updateTrayStatus(patch = {}) {
+    if (this.destroyed || !patch || typeof patch !== 'object') return
+    this.trayStatus = { ...this.trayStatus, ...patch }
+    this.setTrayMenu()
+  }
+
   createTray() {
     if (this.destroyed) return
     this.tray.setToolTip(instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru')
@@ -851,12 +962,42 @@ export default class App {
   }
   setTrayMenu() {
     if (this.destroyed || !this.tray || this.tray.isDestroyed()) return
+    const ts = this.trayStatus || {}
+    const remoteLabel = ts.remoteRunning
+      ? `Remote Host: On (${ts.connectedDevices || 0} device${(ts.connectedDevices || 0) === 1 ? '' : 's'})`
+      : 'Remote Host: Off'
+    const dlCount = Number(ts.activeDownloads) || 0
+    const pausedCount = Number(ts.pausedDownloads) || 0
+    const dlLabel = dlCount > 0
+      ? `Downloads: ${dlCount} active${pausedCount > 0 ? ` (${pausedCount} paused)` : ''}`
+      : 'Downloads: Idle'
+    const tooltipParts = [instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru']
+    if (ts.remoteRunning) tooltipParts.push(`Remote Host (${ts.connectedDevices || 0} devices)`)
+    if (dlCount > 0) tooltipParts.push(`${dlCount} downloads`)
+    try { this.tray.setToolTip(tooltipParts.join(' | ')) } catch {}
+
+    const sendTrayAction = (action) => {
+      if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+      try { this.mainWindow.webContents.send('electron:trayAction', action) } catch {}
+    }
+
     this.tray.setContextMenu(Menu.buildFromTemplate([
       { label: instanceLabel ? `Shiru (${instanceLabel})` : 'Shiru', enabled: false },
+      { label: remoteLabel, enabled: false },
+      { label: dlLabel, enabled: false },
       ...(this.ready ? [
           { type: 'separator' },
-          { label: 'Show', click: () => this.showAndFocus() },
-          { label: 'Restore', click: () => this.restoreWindow() }
+          { label: 'Show Shiru', click: () => this.showAndFocus() },
+          { label: 'Restore Window', click: () => this.restoreWindow() },
+          ...(dlCount > 0 ? [
+            { type: 'separator' },
+            ...(pausedCount < dlCount ? [{ label: 'Pause All Downloads', click: () => sendTrayAction('pauseAllDownloads') }] : []),
+            ...(pausedCount > 0 ? [{ label: 'Resume All Downloads', click: () => sendTrayAction('resumeAllDownloads') }] : [])
+          ] : []),
+          ...(ts.remoteRunning && ts.remoteUrl ? [
+            { type: 'separator' },
+            { label: 'Open Web Player in Browser', click: () => shell.openExternal(ts.remoteUrl).catch(() => {}) }
+          ] : [])
         ]
         : []),
       { type: 'separator' },

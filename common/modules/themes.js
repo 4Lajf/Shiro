@@ -8,6 +8,8 @@ const style = element('style')
 style.id = 'customThemes'
 append(document.head, style)
 
+const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+
 export const variables = writable(settings.value.customCSS || '')
 
 variables.subscribe(value => {
@@ -17,12 +19,13 @@ variables.subscribe(value => {
 
 export function setStyle(value) {
   settings.update(s => ({ ...s, customCSS: value ?? s.customCSS }))
-  const isLight = settings.value.presetTheme === 'default-light'
-  document.documentElement.setAttribute('data-theme', settings.value.presetTheme)
+  const preset = VALID_PRESET_THEMES.has(settings.value.presetTheme) ? settings.value.presetTheme : 'default-dark'
+  const isLight = preset === 'default-light'
+  document.documentElement.setAttribute('data-theme', preset)
   // Quartermoon tooltips/controls use `.dark-mode` for dark palette vars (e.g. --dm-tooltip-*).
   document.documentElement.classList.toggle('dark-mode', !isLight)
   document.querySelector('meta[name="theme-color"]').setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--theme-color').trim())
-  style.textContent = `:root[data-theme='${settings.value.presetTheme}']{${(value || variables.value).replace(/{|}/g, '')}}`
+  style.textContent = `:root[data-theme='${preset}']{${(value || variables.value).replace(/{|}/g, '')}}`
   if (SUPPORTS.isAndroid) {
     if (isLight) ANDROID.setSystemStyle('LIGHT') // Future light theme handling for Android.
     else ANDROID.setSystemStyle('DARK')

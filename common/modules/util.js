@@ -410,16 +410,56 @@ export function base32toHex(base32) {
 }
 
 export function generateRandomHexCode (len) {
+  const n = Math.max(0, Math.floor(Number(len) || 0))
+  if (!n) return ''
+  const bytes = new Uint8Array(Math.ceil(n / 2))
+  globalThis.crypto.getRandomValues(bytes)
   let hexCode = ''
-  while (hexCode.length < len) hexCode += (Math.round(Math.random() * 15)).toString(16)
-  return hexCode
+  for (let i = 0; i < bytes.length; i++) {
+    hexCode += bytes[i].toString(16).padStart(2, '0')
+  }
+  return hexCode.slice(0, n)
 }
 
 export function generateRandomString(length) {
-  let string = ''
+  const n = Math.max(0, Math.floor(Number(length) || 0))
+  if (!n) return ''
   const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~'
-  for (let i = 0; i < length; i++) string += possible.charAt(Math.floor(Math.random() * possible.length))
-  return string
+  const alphabetLen = possible.length
+  const maxByte = Math.floor(256 / alphabetLen) * alphabetLen
+  let out = ''
+  const buf = new Uint8Array(Math.max(n * 2, 32))
+  while (out.length < n) {
+    globalThis.crypto.getRandomValues(buf)
+    for (let i = 0; i < buf.length && out.length < n; i++) {
+      if (buf[i] < maxByte) out += possible[buf[i] % alphabetLen]
+    }
+  }
+  return out
+}
+
+const TRUSTED_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
+
+/**
+ * Sanitize a peer-supplied avatar URL (e.g. Watch Together) so remote peers cannot force
+ * arbitrary third-party image requests or IP tracking beacons.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function sanitizePeerAvatarUrl (raw) {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (/^\.\/[A-Za-z0-9._/-]+$/.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:') return ''
+    const host = parsed.hostname.toLowerCase()
+    if (TRUSTED_AVATAR_HOSTS.has(host) || host.endsWith('.anilist.co') || host.endsWith('.myanimelist.net')) {
+      return parsed.href
+    }
+  } catch {}
+  return ''
 }
 
 export function getRandomInt(min, max) {
@@ -940,6 +980,8 @@ export const defaults = {
   audioNormMode: 'off',
   audioDialogueBoost: false,
   playerAudioDevice: 'auto',
+  playerAudioChannels: 'auto',
+  playerAudioEq: 'flat',
   playerHwdecMode: 'auto',
   playerSmoothMotion: false,
   playerToneMapping: 'auto',
@@ -948,6 +990,11 @@ export const defaults = {
   playerVideoSaturation: 0,
   playerVideoGamma: 0,
   playerVideoAspect: 'auto',
+  secondarySubPos: 5,
+  secondarySubAssOverride: 'no',
+  screenshotSaveToDisk: true,
+  screenshotIncludeSubs: true,
+  screenshotFolder: '',
   showSubtitleDelays: {},
   showTrackPrefs: {},
   jimakuApiKey: '',

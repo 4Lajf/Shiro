@@ -8,6 +8,33 @@ export const FileManager = {
   pickFiles: async () => (await FileManagerPlugin.pickFiles()).files
 }
 
+const ExtensionApprovalsPlugin = registerPlugin('ExtensionApprovals')
+export const ExtensionApprovals = {
+  load: async () => {
+    try {
+      return await ExtensionApprovalsPlugin.load()
+    } catch {
+      return null
+    }
+  },
+  save: async (name, value) => {
+    try {
+      const res = await ExtensionApprovalsPlugin.save({ name, value })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  },
+  moveIn: async (records) => {
+    try {
+      const res = await ExtensionApprovalsPlugin.moveIn({ records })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  }
+}
+
 const MediaSessionPlugin = registerPlugin('MediaSession')
 export const MediaSession = {
   onAction: (callback) => MediaSessionPlugin.addListener('mediaAction', ({ action, position }) => callback(action, position)),
@@ -64,7 +91,8 @@ export const RemoteDiscovery = {
   openTailscaleSetup: () => RemoteDiscoveryPlugin.openTailscaleSetup().catch(() => ({ ok: false })),
   openBatterySettings: () => RemoteDiscoveryPlugin.openBatterySettings().catch(() => ({ ok: false })),
   openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),
-  startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' }))
+  startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' })),
+  checkPublicHost: (host) => RemoteDiscoveryPlugin.checkPublicHost({ host }).then((r) => Boolean(r?.ok)).catch(() => false)
 }
 
 const QrScannerPlugin = registerPlugin('QrScanner')
@@ -134,6 +162,7 @@ export const MpvPlayer = {
   listSubtitleFonts: () => MpvPlayerPlugin.listSubtitleFonts().catch(() => ({ ok: false, fonts: [] })),
   importSubtitleFont: (opts) => MpvPlayerPlugin.importSubtitleFont(opts),
   deleteSubtitleFont: (name) => MpvPlayerPlugin.deleteSubtitleFont({ name }),
+  getSubtitleText: () => MpvPlayerPlugin.getSubtitleText().catch(() => ({ primary: '', secondary: '' })),
   enterPiP: (opts = {}) => MpvPlayerPlugin.enterPiP(opts),
   onEvent: (callback) => {
     let removed = false

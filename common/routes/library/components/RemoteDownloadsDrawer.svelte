@@ -1,5 +1,5 @@
 <script>
-  import { ChevronUp, ChevronDown, RefreshCw, Play, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
+  import { ChevronUp, ChevronDown, RefreshCw, Play, Pause, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -12,7 +12,8 @@
     remoteActiveDownloads,
     refreshRemoteLibrary,
     playRemoteEpisode,
-    deleteRemoteEpisode
+    deleteRemoteEpisode,
+    controlRemoteDownload
   } from '@/modules/remoteServer/client.js'
   import {
     isOfflineCacheSupported,
@@ -41,14 +42,31 @@
   $: label = $remoteServerLabel || 'PC'
   $: connected = $remoteServerState?.status === 'connected'
   $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
+  $: canControlDownloads = Boolean($remoteServerState?.capabilities?.downloadControl)
   const canCacheOffline = isOfflineCacheSupported()
+
+  async function handleRemoteDownloadAction (dl, action) {
+    if (!dl?.hash) return
+    if (action === 'cancel') {
+      const ok = await askConfirm({
+        title: `Cancel download on ${label}?`,
+        message: `Stop and remove "${dl.name || `Episode ${dl.episode ?? ''}`}" from ${label}'s download queue?`,
+        confirmLabel: 'Cancel download',
+        cancelLabel: 'Keep',
+        danger: true
+      })
+      if (!ok) return
+    }
+    await controlRemoteDownload(dl.hash, action)
+  }
 
   async function handleDeleteRemote (ep) {
     const ok = await askConfirm({
       title: `Delete from ${label}?`,
-      body: `Remove "${displayTitle(ep)}" permanently from ${label}?`,
+      message: `Remove "${displayTitle(ep)}" permanently from ${label}?`,
       confirmLabel: 'Delete',
-      cancelLabel: 'Cancel'
+      cancelLabel: 'Cancel',
+      danger: true
     })
     if (ok) await deleteRemoteEpisode(ep.id)
   }
@@ -140,7 +158,7 @@
                 {/if}
                 {#if offlineSavedList.length > 0}
                   <button type='button' class='btn btn-sm btn-danger py-2 px-8' on:click={async () => {
-                    const ok = await askConfirm({ title: 'Clear offline cache?', body: `Delete all ${offlineSavedList.length} offline episodes from this phone?`, confirmLabel: 'Clear', cancelLabel: 'Cancel' })
+                    const ok = await askConfirm({ title: 'Clear offline cache?', message: `Delete all ${offlineSavedList.length} offline episodes from this phone?`, confirmLabel: 'Clear', cancelLabel: 'Cancel', danger: true })
                     if (ok) await clearAllOfflineEpisodes()
                   }}>Clear</button>
                 {/if}
@@ -174,6 +192,7 @@
             </div>
             {#each activeList as dl (dl.id || dl.hash || dl.name)}
               {@const pct = Math.min(100, Math.max(0, Math.round((Number(dl.progress) || 0) * 100)))}
+              {@const isPaused = dl.status === 'paused'}
               <div class='remote-row'>
                 <div class='remote-row-info mw-0 flex-1'>
                   <div class='remote-row-name text-truncate'>{dl.name || `Episode ${dl.episode ?? ''}`}</div>
@@ -182,8 +201,28 @@
                   </div>
                 </div>
                 <span class='remote-row-meta flex-shrink-0'>
-                  {pct}%{#if dl.speed > 0} · {fastPrettyBytes(dl.speed)}/s{/if}
+                  {isPaused ? 'Paused' : `${pct}%`}{#if !isPaused && dl.speed > 0} · {fastPrettyBytes(dl.speed)}/s{/if}
                 </span>
+                {#if canControlDownloads && dl.hash}
+                  <button
+                    type='button'
+                    class='remote-action-btn'
+                    title={isPaused ? 'Resume download on PC' : 'Pause download on PC'}
+                    aria-label={isPaused ? 'Resume download' : 'Pause download'}
+                    on:click={() => handleRemoteDownloadAction(dl, isPaused ? 'resume' : 'pause')}
+                  >
+                    {#if isPaused}<Play size='1.35rem' />{:else}<Pause size='1.35rem' />{/if}
+                  </button>
+                  <button
+                    type='button'
+                    class='remote-action-btn remote-action-danger'
+                    title='Cancel download on PC'
+                    aria-label='Cancel download'
+                    on:click={() => handleRemoteDownloadAction(dl, 'cancel')}
+                  >
+                    <X size='1.35rem' />
+                  </button>
+                {/if}
               </div>
             {/each}
           </div>

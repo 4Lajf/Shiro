@@ -150,12 +150,20 @@ function requestTorrentPort (settings) {
 
 contextBridge.exposeInMainWorld('torrent', {
   reload: () => ipcRenderer.send('torrent:reload'),
-  onCrash: (callback) => ipcRenderer.on('torrent:onCrash', (...args) => {
-    cancelPendingPortRequest('WebTorrent worker crashed while its port was connecting')
-    detachPort()
-    callback(...args)
-  }),
-  onRequest: (callback) => ipcRenderer.on('torrent:onRequest', (event, updateVersion) => callback(updateVersion)),
+  onCrash: (callback) => {
+    const handler = (_event, ...args) => {
+      cancelPendingPortRequest('WebTorrent worker crashed while its port was connecting')
+      detachPort()
+      callback(...args)
+    }
+    ipcRenderer.on('torrent:onCrash', handler)
+    return () => ipcRenderer.removeListener('torrent:onCrash', handler)
+  },
+  onRequest: (callback) => {
+    const handler = (_event, updateVersion) => callback(updateVersion)
+    ipcRenderer.on('torrent:onRequest', handler)
+    return () => ipcRenderer.removeListener('torrent:onRequest', handler)
+  },
   debug: (debug) => send('debug', debug),
   rescan: () => new Promise(resolve => {
     once('rescan_done', resolve)
@@ -300,7 +308,11 @@ contextBridge.exposeInMainWorld('common', {
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
   // The Library's folders are watched by the main process; the page is told when a video appears or goes there.
   watchLibraryFolders: (roots) => ipcRenderer.invoke('common:watchLibraryFolders', roots),
-  onLibraryFoldersChanged: (callback) => ipcRenderer.on('common:onLibraryFoldersChanged', () => callback()),
+  onLibraryFoldersChanged: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on('common:onLibraryFoldersChanged', handler)
+    return () => ipcRenderer.removeListener('common:onLibraryFoldersChanged', handler)
+  },
   // The viewer's hand-set date and time patterns (main/datePatterns.js), answered at once: the first dates are written by them.
   datePatterns: () => { try { return ipcRenderer.sendSync('common:datePatterns') } catch (_) { return null } },
   // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
@@ -313,17 +325,53 @@ contextBridge.exposeInMainWorld('common', {
   handleProtocol: (data) => ipcRenderer.send('common:handleProtocol', data),
   setUpdateChannel: (channel) => ipcRenderer.send('common:setUpdateChannel', channel),
   checkForUpdates: (channel) => ipcRenderer.send('common:checkForUpdates', channel),
-  onUpdateAvailable: (callback) => ipcRenderer.on('common:onUpdateAvailable', (event, updateVersion) => callback(updateVersion)),
-  onUpdateDownloaded: (callback) => ipcRenderer.on('common:onUpdateDownloaded', (event, updateVersion) => callback(updateVersion)),
-  onUpdateProgress: (callback) => {}, // Currently not used in updating for Electron...
-  onUpdateAborted: (callback) => ipcRenderer.on('common:onUpdateAborted', (event, aborted) => callback(aborted)),
-  onUpdateRefused: (callback) => ipcRenderer.on('common:onUpdateRefused', (event, sentence) => callback(sentence)),
+  onUpdateAvailable: (callback) => {
+    const handler = (_event, updateVersion) => callback(updateVersion)
+    ipcRenderer.on('common:onUpdateAvailable', handler)
+    return () => ipcRenderer.removeListener('common:onUpdateAvailable', handler)
+  },
+  onUpdateDownloaded: (callback) => {
+    const handler = (_event, updateVersion) => callback(updateVersion)
+    ipcRenderer.on('common:onUpdateDownloaded', handler)
+    return () => ipcRenderer.removeListener('common:onUpdateDownloaded', handler)
+  },
+  onUpdateProgress: (callback) => () => {}, // Currently not used in updating for Electron...
+  onUpdateAborted: (callback) => {
+    const handler = (_event, aborted) => callback(aborted)
+    ipcRenderer.on('common:onUpdateAborted', handler)
+    return () => ipcRenderer.removeListener('common:onUpdateAborted', handler)
+  },
+  onUpdateRefused: (callback) => {
+    const handler = (_event, sentence) => callback(sentence)
+    ipcRenderer.on('common:onUpdateRefused', handler)
+    return () => ipcRenderer.removeListener('common:onUpdateRefused', handler)
+  },
   quitAndInstall: () => ipcRenderer.send('common:quitAndInstall'),
-  onLobbyInvite: (callback) => ipcRenderer.on('common:onLobbyInvite', (event, link, fromApp) => callback(link, fromApp)),
-  onRequestPage: (callback) => ipcRenderer.on('common:onRequestPage', (event, page) => callback(page)),
-  onRequestModal: (callback) => ipcRenderer.on('common:onRequestModal',  (event, modal, opts) => callback(modal, opts)),
-  onProviderToken: (callback) => ipcRenderer.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),
-  onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
+  onLobbyInvite: (callback) => {
+    const handler = (_event, link, fromApp) => callback(link, fromApp)
+    ipcRenderer.on('common:onLobbyInvite', handler)
+    return () => ipcRenderer.removeListener('common:onLobbyInvite', handler)
+  },
+  onRequestPage: (callback) => {
+    const handler = (_event, page) => callback(page)
+    ipcRenderer.on('common:onRequestPage', handler)
+    return () => ipcRenderer.removeListener('common:onRequestPage', handler)
+  },
+  onRequestModal: (callback) => {
+    const handler = (_event, modal, opts) => callback(modal, opts)
+    ipcRenderer.on('common:onRequestModal', handler)
+    return () => ipcRenderer.removeListener('common:onRequestModal', handler)
+  },
+  onProviderToken: (callback) => {
+    const handler = (_event, provider, opts) => callback(provider, opts)
+    ipcRenderer.on('common:onProviderToken', handler)
+    return () => ipcRenderer.removeListener('common:onProviderToken', handler)
+  },
+  onRequestPlay: (callback) => {
+    const handler = (_event, opts) => callback(opts)
+    ipcRenderer.on('common:onRequestPlay', handler)
+    return () => ipcRenderer.removeListener('common:onRequestPlay', handler)
+  }
 })
 
 if (_emulate) {
@@ -386,13 +434,33 @@ contextBridge.exposeInMainWorld('electron', {
   setAngle: (angle) => ipcRenderer.send('electron:setAngle', angle),
   isMinimized: () => ipcRenderer.invoke('electron:isMinimized'),
   isFullScreen: () => ipcRenderer.invoke('electron:isFullScreen'),
-  onMinimize: (callback) => ipcRenderer.on('electron:onMinimize', (event, isMinimized) => callback(isMinimized)),
-  onFullScreen: (callback) => ipcRenderer.on('electron:onFullScreen', (event, isFullScreen) => callback(isFullScreen)),
+  onMinimize: (callback) => {
+    const handler = (_event, isMinimized) => callback(isMinimized)
+    ipcRenderer.on('electron:onMinimize', handler)
+    return () => ipcRenderer.removeListener('electron:onMinimize', handler)
+  },
+  onFullScreen: (callback) => {
+    const handler = (_event, isFullScreen) => callback(isFullScreen)
+    ipcRenderer.on('electron:onFullScreen', handler)
+    return () => ipcRenderer.removeListener('electron:onFullScreen', handler)
+  },
   hideWindow: () => ipcRenderer.send('electron:hideWindow'),
   showAndFocus: () => ipcRenderer.send('electron:showAndFocus'),
-  onExitIntent: (callback) => ipcRenderer.on('electron:onExitIntent', callback),
-  onFlushCache: (callback) => ipcRenderer.on('electron:onFlushCache', callback),
-  onClosing: (callback) => ipcRenderer.on('electron:onClosing', () => callback()),
+  onExitIntent: (callback) => {
+    const handler = (_event, ...args) => callback(...args)
+    ipcRenderer.on('electron:onExitIntent', handler)
+    return () => ipcRenderer.removeListener('electron:onExitIntent', handler)
+  },
+  onFlushCache: (callback) => {
+    const handler = (_event, ...args) => callback(...args)
+    ipcRenderer.on('electron:onFlushCache', handler)
+    return () => ipcRenderer.removeListener('electron:onFlushCache', handler)
+  },
+  onClosing: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on('electron:onClosing', handler)
+    return () => ipcRenderer.removeListener('electron:onClosing', handler)
+  },
   closingDone: () => ipcRenderer.send('electron:closingDone'),
   openTorrentDevTools: () => ipcRenderer.send('electron:openTorrentDevTools'),
   openDevTools: () => ipcRenderer.send('electron:openDevTools'),
@@ -401,10 +469,20 @@ contextBridge.exposeInMainWorld('electron', {
   setPresence: (activity) => ipcRenderer.send('electron:setPresence', activity),
   clearPresence: () => ipcRenderer.send('electron:clearPresence'),
   showTextContextMenu: (options) => ipcRenderer.send('electron:showTextContextMenu', options),
-  onSelectContextText: (callback) => ipcRenderer.on('electron:onSelectContextText', callback),
+  onSelectContextText: (callback) => {
+    const handler = (_event, ...args) => callback(...args)
+    ipcRenderer.on('electron:onSelectContextText', handler)
+    return () => ipcRenderer.removeListener('electron:onSelectContextText', handler)
+  },
   getYouTube: () => ipcRenderer.invoke('electron:getYouTube'),
   getLoginItem: () => ipcRenderer.invoke('electron:getLoginItem'),
-  setLoginItem: (opts) => ipcRenderer.invoke('electron:setLoginItem', opts)
+  setLoginItem: (opts) => ipcRenderer.invoke('electron:setLoginItem', opts),
+  updateTrayStatus: (status) => ipcRenderer.send('electron:updateTrayStatus', status),
+  onTrayAction: (callback) => {
+    const handler = (_event, action) => callback(action)
+    ipcRenderer.on('electron:trayAction', handler)
+    return () => ipcRenderer.removeListener('electron:trayAction', handler)
+  }
 })
 
 contextBridge.exposeInMainWorld('seasonal', {
@@ -479,6 +557,8 @@ contextBridge.exposeInMainWorld('remoteHost', {
   sendWol: (mac) => ipcRenderer.invoke('remoteHost:sendWol', mac),
   openSystemHelper: (target) => ipcRenderer.invoke('remoteHost:openSystemHelper', target),
   sendDownloadResult: (msg) => ipcRenderer.send('remoteHost:downloadResult', msg),
+  sendDownloadActionResult: (msg) => ipcRenderer.send('remoteHost:downloadActionResult', msg),
+  setScreenshotFolder: (folder) => ipcRenderer.invoke('remoteHost:setScreenshotFolder', folder),
   onStatus: (callback) => {
     const handler = (_event, status) => callback(status)
     ipcRenderer.on('remoteHost:status', handler)
@@ -488,6 +568,11 @@ contextBridge.exposeInMainWorld('remoteHost', {
     const handler = (_event, req) => callback(req)
     ipcRenderer.on('remoteHost:downloadRequest', handler)
     return () => ipcRenderer.removeListener('remoteHost:downloadRequest', handler)
+  },
+  onDownloadAction: (callback) => {
+    const handler = (_event, req) => callback(req)
+    ipcRenderer.on('remoteHost:downloadAction', handler)
+    return () => ipcRenderer.removeListener('remoteHost:downloadAction', handler)
   },
   onProgressUpdate: (callback) => {
     const handler = (_event, entries) => callback(entries)
@@ -601,6 +686,8 @@ contextBridge.exposeInMainWorld('mpv', {
   deleteCustomShader: (name) => ipcRenderer.invoke('mpv:deleteCustomShader', name),
   openShadersFolder: () => ipcRenderer.invoke('mpv:openShadersFolder'),
   getAudioDevices: () => ipcRenderer.invoke('mpv:getAudioDevices'),
+  getSubtitleText: () => ipcRenderer.invoke('mpv:getSubtitleText'),
+  saveScreenshot: (opts) => ipcRenderer.invoke('mpv:saveScreenshot', opts),
   checkSubSync: () => ipcRenderer.invoke('mpv:checkSubSync'),
   syncSubtitle: (opts) => ipcRenderer.invoke('mpv:syncSubtitle', opts),
   onEvent: (callback) => {
