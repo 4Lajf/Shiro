@@ -549,6 +549,7 @@
   let touchLocked = false
   let quickActionsOpen = false
   let episodeDrawerOpen = false
+  let drawerTab = 'episodes'
   let seriesRateOpen = false
   let seriesRateStars = 0
   let seriesRateHover = 0
@@ -1545,6 +1546,12 @@
     return items
   })()
 
+  function openPlayerDrawer (tab = 'episodes') {
+    quickActionsOpen = false
+    drawerTab = tab === 'chapters' && orderedChapters.length ? 'chapters' : (drawerEpisodes.length ? 'episodes' : 'chapters')
+    episodeDrawerOpen = true
+  }
+
   function closeEpisodeDrawer () {
     if (!episodeDrawerOpen) return
     episodeDrawerOpen = false
@@ -1661,6 +1668,16 @@
         return { index: idx, startSec: Math.max(0, startSec), title }
       })
       .sort((a, b) => a.startSec - b.startSec)
+  })()
+
+  $: activeChapterIndex = (() => {
+    if (!orderedChapters.length) return -1
+    const now = Number(currentTime) || 0
+    let idx = 0
+    for (let i = 0; i < orderedChapters.length; i += 1) {
+      if (orderedChapters[i].startSec <= now + 0.5) idx = i
+    }
+    return idx
   })()
 
   function jumpChapter (delta = 1) {
@@ -2299,9 +2316,9 @@
     },
     KeyE: {
       fn: () => {
-        if (viewAnime || miniplayer || !drawerEpisodes.length) return
-        if (episodeDrawerOpen) closeEpisodeDrawer()
-        else { quickActionsOpen = false; episodeDrawerOpen = true }
+        if (viewAnime || miniplayer || (!drawerEpisodes.length && !orderedChapters.length)) return
+        if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer()
+        else openPlayerDrawer('episodes')
       },
       icon: ListOrdered,
       id: 'episode_drawer',
@@ -3560,17 +3577,17 @@
               <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
             </button>
             {#if drawerEpisodes.length}
-              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); episodeDrawerOpen = true }}>
+              <button type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
                 <ListOrdered size='2rem' />
                 <span class='qa-title'>Episodes</span>
                 <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
               </button>
             {/if}
-            {#if orderedChapters.length > 1}
-              <button type='button' class='qa-tile' on:click={() => jumpChapter(1)}>
+            {#if orderedChapters.length}
+              <button type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
                 <Milestone size='2rem' />
-                <span class='qa-title'>Next Chapter</span>
-                <span class='qa-val'>{orderedChapters.length} chapters</span>
+                <span class='qa-title'>Chapters</span>
+                <span class='qa-val'>{activeChapterIndex >= 0 ? orderedChapters[activeChapterIndex].title : `${orderedChapters.length} chapters`}</span>
               </button>
             {/if}
             <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
@@ -3603,42 +3620,78 @@
     {/if}
     {#if episodeDrawerOpen && !miniplayer}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Episodes' on:click|self={closeEpisodeDrawer}>
+      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' style='inset: 0;' role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
         <div class='episode-drawer d-flex flex-column'>
           <div class='d-flex align-items-center justify-content-between pb-10 mb-10 border-bottom border-secondary'>
             <div class='mw-0'>
-              <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || 'Episodes'}</strong>
-              <span class='font-size-12 text-muted'>{drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}</span>
+              <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
+              <span class='font-size-12 text-muted'>
+                {#if drawerTab === 'chapters'}
+                  {orderedChapters.length} chapter{orderedChapters.length === 1 ? '' : 's'}
+                {:else}
+                  {drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}
+                {/if}
+              </span>
             </div>
-            <button type='button' class='btn btn-secondary btn-sm btn-square flex-shrink-0' aria-label='Close Episodes' on:click={closeEpisodeDrawer}>
+            <button type='button' class='btn btn-secondary btn-sm btn-square flex-shrink-0' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
               <X size='1.6rem' />
             </button>
           </div>
-          <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
-            {#each drawerEpisodes as item (item.key)}
-              <button
-                type='button'
-                class='episode-row d-flex align-items-center justify-content-between text-left'
-                class:ep-active={item.active}
-                data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
-                on:click={() => selectDrawerEpisode(item)}
-              >
-                <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
-                  <span class='ep-num flex-shrink-0'>Ep {item.ep}</span>
-                  <span class='font-size-13 text-truncate'>{item.title}</span>
-                </div>
-                <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
-                  {#if item.onPc}
-                    <span class='badge badge-secondary font-size-10'>Ready</span>
-                  {/if}
-                  {#if item.active}
-                    <span class='badge badge-primary font-size-10'>Playing</span>
-                  {:else if item.watched}
-                    <CheckCircle2 size='1.4rem' class='text-success' />
-                  {/if}
-                </div>
+          {#if drawerEpisodes.length && orderedChapters.length}
+            <div class='d-flex mb-10' style='gap: 0.45rem;'>
+              <button type='button' class='btn btn-sm flex-grow-1' class:btn-primary={drawerTab === 'episodes'} class:btn-secondary={drawerTab !== 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
+                Episodes ({drawerEpisodes.length})
               </button>
-            {/each}
+              <button type='button' class='btn btn-sm flex-grow-1' class:btn-primary={drawerTab === 'chapters'} class:btn-secondary={drawerTab !== 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
+                Chapters ({orderedChapters.length})
+              </button>
+            </div>
+          {/if}
+          <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
+            {#if drawerTab === 'chapters' && orderedChapters.length}
+              {#each orderedChapters as ch, idx (ch.index)}
+                <button
+                  type='button'
+                  class='episode-row d-flex align-items-center justify-content-between text-left'
+                  class:ep-active={idx === activeChapterIndex}
+                  data-dpad-entry={idx === activeChapterIndex && SUPPORTS.isTV ? '' : undefined}
+                  on:click={() => { seekTo(ch.startSec, 'exact'); showGestureOsd(`Chapter: ${ch.title}`); closeEpisodeDrawer() }}
+                >
+                  <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
+                    <span class='ep-num flex-shrink-0'>{toTS(ch.startSec)}</span>
+                    <span class='font-size-13 text-truncate'>{ch.title}</span>
+                  </div>
+                  {#if idx === activeChapterIndex}
+                    <span class='badge badge-primary font-size-10 flex-shrink-0'>Now</span>
+                  {/if}
+                </button>
+              {/each}
+            {:else}
+              {#each drawerEpisodes as item (item.key)}
+                <button
+                  type='button'
+                  class='episode-row d-flex align-items-center justify-content-between text-left'
+                  class:ep-active={item.active}
+                  data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
+                  on:click={() => selectDrawerEpisode(item)}
+                >
+                  <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
+                    <span class='ep-num flex-shrink-0'>Ep {item.ep}</span>
+                    <span class='font-size-13 text-truncate'>{item.title}</span>
+                  </div>
+                  <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
+                    {#if item.onPc}
+                      <span class='badge badge-secondary font-size-10'>Ready</span>
+                    {/if}
+                    {#if item.active}
+                      <span class='badge badge-primary font-size-10'>Playing</span>
+                    {:else if item.watched}
+                      <CheckCircle2 size='1.4rem' class='text-success' />
+                    {/if}
+                  </div>
+                </button>
+              {/each}
+            {/if}
           </div>
         </div>
       </div>
@@ -3898,8 +3951,13 @@
           <Lock size='2rem' strokeWidth={2.2} />
         </span>
       {/if}
+      {#if !externalPlayback && !miniplayer && orderedChapters.length}
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Chapters [PgUp / PgDn]' use:click={() => { if (episodeDrawerOpen && drawerTab === 'chapters') closeEpisodeDrawer(); else openPlayerDrawer('chapters') }}>
+          <Milestone size='2.2rem' strokeWidth={2.2} />
+        </span>
+      {/if}
       {#if !externalPlayback && !miniplayer && drawerEpisodes.length}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Episodes [E]' use:click={() => { if (episodeDrawerOpen) closeEpisodeDrawer(); else { quickActionsOpen = false; episodeDrawerOpen = true } }}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Episodes [E]' use:click={() => { if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer(); else openPlayerDrawer('episodes') }}>
           <ListOrdered size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
