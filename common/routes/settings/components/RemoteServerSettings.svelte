@@ -31,7 +31,7 @@
     wakeRemotePc
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
-  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, buildPairingUri } from '@/modules/remoteServer/protocol.js'
+  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, normalizeWakeUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
   export let settings
@@ -70,6 +70,8 @@
   let wolBusy = false
   let wolGuideOpen = false
   let wakingBusy = false
+  let tvRelayStatus = { running: false, relayUrl: '', tailscaleIp: '', port: 8790 }
+  let tvRelayBusy = false
   let discoveredServers = []
   let showClientToken = false
   let nowTick = Date.now()
@@ -170,17 +172,58 @@
     }
   }
 
+  async function refreshTvRelay () {
+    if (!SUPPORTS.isTV || typeof ANDROID.getWolRelayStatus !== 'function') return
+    try {
+      const st = await ANDROID.getWolRelayStatus()
+      if (st && typeof st === 'object') tvRelayStatus = st
+    } catch {}
+  }
+
+  async function toggleTvWolRelay (e) {
+    if (tvRelayBusy || !SUPPORTS.isTV) return
+    const next = Boolean(e?.currentTarget?.checked)
+    tvRelayBusy = true
+    try {
+      if (next) {
+        const res = await ANDROID.startWolRelay({
+          port: 8790,
+          token: settings.remoteServer.token,
+          mac: settings.remoteServer.mac
+        })
+        if (res?.ok) {
+          settings.remoteServer.tvWolRelay = true
+          tvRelayStatus = res
+          toast.success('TV Wake-on-LAN relay started', {
+            description: res.relayUrl ? `Paste ${res.relayUrl} into Remote Wake URL on your phone.` : 'Install Tailscale on this TV to get a remote Tailscale URL.'
+          })
+        } else {
+          settings.remoteServer.tvWolRelay = false
+          toast.error('Could not start TV WoL relay', { description: res?.error || 'Pair with your PC first.' })
+        }
+      } else {
+        const res = await ANDROID.stopWolRelay()
+        settings.remoteServer.tvWolRelay = false
+        if (res) tvRelayStatus = res
+      }
+    } finally {
+      tvRelayBusy = false
+    }
+  }
+
   async function handleWakePc () {
     if (wakingBusy) return
     wakingBusy = true
     try {
       const mac = normalizeMacAddress(settings.remoteServer.mac)
-      const res = await wakeRemotePc(mac)
+      const wakeUrl = normalizeWakeUrl(settings.remoteServer.wakeUrl)
+      const res = await wakeRemotePc(mac, wakeUrl)
       if (!res?.ok) {
-        toast.error('Could not send Wake-on-LAN packet', { description: res?.error || 'Check the MAC address and Wi-Fi connection.' })
+        toast.error('Could not send Wake-on-LAN signal', { description: res?.error || 'Check the MAC address or Remote Wake URL.' })
         return
       }
-      toast.success('Wake-on-LAN signal sent', { description: `Sent magic packet to ${mac}. Checking connection in 6 seconds…` })
+      const via = [res.localSent && 'local Wi-Fi', res.remoteSent && 'Remote Wake URL'].filter(Boolean).join(' + ')
+      toast.success('Wake signal sent', { description: `Sent via ${via}. Checking connection in 6 seconds…` })
       setTimeout(async () => {
         const check = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
         if (check.ok) {
@@ -348,6 +391,7 @@
 
   onMount(() => {
     if (REMOTE_HOST.supported) syncHostFromStatus()
+    if (SUPPORTS.isTV) refreshTvRelay()
     tickTimer = setInterval(() => {
       if (host?.pairing?.expiresAt) nowTick = Date.now()
     }, 1000)
@@ -513,6 +557,21 @@
             {/each}
           </div>
         {/if}
+        {#if wolStatus?.recommendation}
+          <div class='rounded p-10 bg-dark-light border border-secondary font-size-12 d-flex flex-column gap-5'>
+            <div class='font-weight-semi-bold'>Recommended away-from-home wake setup</div>
+            <div class='text-muted'>{wolStatus.recommendation.headline}</div>
+            {#each wolStatus.recommendation.options || [] as opt (opt.id)}
+              <div class='mt-5 pt-5 border-top border-secondary'>
+                <div class='d-flex align-items-center gap-5 flex-wrap'>
+                  <strong>{opt.title}</strong>
+                  <span class='badge badge-secondary'>{opt.badge}</span>
+                </div>
+                <div class='text-muted mt-2'>{opt.detail}</div>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     </SettingCard>
 
@@ -611,12 +670,41 @@
           placeholder='AA:BB:CC:DD:EE:FF'
           bind:value={settings.remoteServer.mac}
         />
-        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={wakingBusy || !normalizeMacAddress(settings.remoteServer.mac)} on:click={handleWakePc}>
+        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={wakingBusy || (!normalizeMacAddress(settings.remoteServer.mac) && !normalizeWakeUrl(settings.remoteServer.wakeUrl))} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
         </button>
       </div>
     </SettingCard>
+
+    <SettingCard title='Remote Wake URL (away from home, optional)' description='Optional Tailscale or HTTPS webhook (Shiru TV Relay, Home Assistant, UpSnap, or Shelly smart plug) called when waking your PC away from home Wi-Fi.'>
+      <input
+        type='url'
+        class='form-control bg-dark mw-full w-400 text-truncate'
+        placeholder='http://100.x.y.z:8790/wake'
+        bind:value={settings.remoteServer.wakeUrl}
+      />
+    </SettingCard>
+
+    {#if SUPPORTS.isTV}
+      <SettingCard title='Act as Wake-on-LAN relay for PC' description='Lets your phone wake your PC over Tailscale through this TV while the TV is awake or in quick standby. Built-in smart TVs may pause apps during long deep standby.'>
+        <div class='d-flex flex-column gap-10 mw-full w-400'>
+          <div class='custom-switch fit-content'>
+            <input type='checkbox' id='tv-wol-relay' checked={Boolean(tvRelayStatus.running)} disabled={tvRelayBusy || !settings.remoteServer.token} on:change={toggleTvWolRelay} />
+            <label for='tv-wol-relay'>{tvRelayStatus.running ? 'On' : 'Off'}</label>
+          </div>
+          {#if tvRelayStatus.running}
+            <div class='font-size-12 text-muted'>
+              {#if tvRelayStatus.relayUrl}
+                Relay URL for your phone: <code>{tvRelayStatus.relayUrl}</code>
+              {:else}
+                Listening on port {tvRelayStatus.port}. Install Tailscale on this TV to get a remote Tailscale URL.
+              {/if}
+            </div>
+          {/if}
+        </div>
+      </SettingCard>
+    {/if}
   {/if}
 
   {#if settings.remoteServer.mode === 'pc'}
@@ -679,7 +767,7 @@
         <RefreshCw size='1.6rem' />
         <span>{refreshingBusy ? 'Refreshing…' : 'Refresh library'}</span>
       </button>
-      {#if clientState.status === 'error' && normalizeMacAddress(settings.remoteServer.mac)}
+      {#if clientState.status === 'error' && (normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl))}
         <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={wakingBusy} on:click={handleWakePc}>
           <Power size='1.6rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>

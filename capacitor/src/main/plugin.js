@@ -32,6 +32,27 @@ export const RemoteDiscovery = {
     } catch (err) {
       return { ok: false, error: String(err?.message || err) }
     }
+  },
+  startWolRelay: async (opts = {}) => {
+    try {
+      return await RemoteDiscoveryPlugin.startWolRelay(opts)
+    } catch (err) {
+      return { ok: false, running: false, error: String(err?.message || err) }
+    }
+  },
+  stopWolRelay: async () => {
+    try {
+      return await RemoteDiscoveryPlugin.stopWolRelay()
+    } catch {
+      return { ok: false, running: false }
+    }
+  },
+  getWolRelayStatus: async () => {
+    try {
+      return await RemoteDiscoveryPlugin.getWolRelayStatus()
+    } catch {
+      return { ok: false, running: false, relayUrl: '' }
+    }
   }
 }
 

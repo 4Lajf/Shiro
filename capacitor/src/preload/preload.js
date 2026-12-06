@@ -300,6 +300,9 @@ window.android = {
   },
   discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
   wakeOnLan: (mac) => RemoteDiscovery.wakeOnLan(mac),
+  startWolRelay: (opts) => RemoteDiscovery.startWolRelay(opts),
+  stopWolRelay: () => RemoteDiscovery.stopWolRelay(),
+  getWolRelayStatus: () => RemoteDiscovery.getWolRelayStatus(),
   scanQrCode: () => QrScanner.scan(),
   syncTvWatchNext: (programs = []) => TvChannels.syncWatchNext(programs)
 }

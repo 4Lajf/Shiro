@@ -19,11 +19,33 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   url: '',
   fallbackUrl: '',
   mac: '',
+  wakeUrl: '',
   token: '',
   serverName: '',
   serverKind: '',
   preferRemoteStream: true
 })
+
+/**
+ * Validate an optional Remote Wake webhook/relay URL (`http://` or `https://`), preserving query params.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeWakeUrl (raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  try {
+    const u = new URL(text)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    if (!u.hostname) return ''
+    u.username = ''
+    u.password = ''
+    u.hash = ''
+    return u.toString()
+  } catch {
+    return ''
+  }
+}
 
 /**
  * Normalize a MAC address to `AA:BB:CC:DD:EE:FF` or return `''` if invalid.
@@ -72,6 +94,7 @@ export function normalizeRemoteServerConfig (raw) {
   const rawFallback = normalizeServerUrl(src.fallbackUrl)
   const fallbackUrl = rawFallback && rawFallback !== url ? rawFallback : ''
   const mac = normalizeMacAddress(src.mac)
+  const wakeUrl = normalizeWakeUrl(src.wakeUrl)
   const token = String(src.token || '').trim()
   const serverName = String(src.serverName || '').trim().slice(0, 80)
   const serverKind = src.serverKind === 'shiru-pc' || src.serverKind === 'anime-release-index' ? src.serverKind : ''
@@ -81,6 +104,7 @@ export function normalizeRemoteServerConfig (raw) {
     url,
     fallbackUrl,
     mac,
+    wakeUrl,
     token,
     serverName,
     serverKind,

@@ -596,6 +596,17 @@ await check('Wake-on-LAN MAC normalization, 102-byte magic packet, and PC readin
   const readiness = await checkWolReadiness()
   assert.equal(readiness.ok, true)
   assert.ok(Array.isArray(readiness.steps) && readiness.steps.length >= 1)
+  assert.ok(readiness.recommendation?.headline && readiness.recommendation?.options?.length >= 2)
+
+  const { identifyRouterVendor, recommendRemoteWakeStrategy } = await import('../electron/src/main/remoteHost/wol.js')
+  assert.equal(identifyRouterVendor('3C-F0-83-BE-25-D0').kind, 'isp')
+  assert.equal(identifyRouterVendor('04:D4:C4:11:22:33').kind, 'prosumer')
+  assert.equal(recommendRemoteWakeStrategy({ router: { vendor: 'ASUS', kind: 'prosumer' } }).recommendedAwayMethod, 'router-wol')
+  assert.equal(recommendRemoteWakeStrategy({ router: { vendor: 'Arcadyan (ISP gateway)', kind: 'isp' } }).recommendedAwayMethod, 'smart-plug')
+
+  const { normalizeWakeUrl } = await import('../common/modules/remoteServer/protocol.js')
+  assert.equal(normalizeWakeUrl('http://100.117.224.46:8790/wake'), 'http://100.117.224.46:8790/wake')
+  assert.equal(normalizeWakeUrl('javascript:alert(1)'), '')
 })
 
 await check('pairing URI and config preserve LAN primary, Tailscale fallback, and WoL MAC', () => {

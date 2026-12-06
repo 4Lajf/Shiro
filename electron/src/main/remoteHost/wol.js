@@ -132,6 +132,144 @@ const BIOS_GUIDE_STEPS = [
   'BIOS / UEFI: Restart your PC into BIOS (Del / F2), enable "Wake on PCI-E / PME" or "Resume by PCI-E Device", and disable "ErP Ready / Deep Sleep" so the network port stays powered while asleep/off.'
 ]
 
+// Curated OUI prefixes for automatic router classification (zero external calls, instant offline detection).
+const ROUTER_OUI_DB = Object.freeze([
+  // Prosumer / Open / WoL-friendly routers
+  { prefixes: ['04:D4:C4', '04:92:26', '08:60:6E', '10:7B:44', '14:DD:A9', '1C:87:2C', '2C:FD:A1', '30:5A:3A', '38:D5:47', '40:B0:76', '50:46:5D', '60:45:CB', '70:8B:CD', 'AC:9E:17', 'B0:6E:BF', 'D4:5D:64', 'F0:2F:74'], vendor: 'ASUS', kind: 'prosumer' },
+  { prefixes: ['94:83:C4'], vendor: 'GL.iNet (OpenWrt)', kind: 'prosumer' },
+  { prefixes: ['00:0C:42', '08:55:31', '18:FD:74', '2C:C8:1B', '48:8F:5A', '4C:5E:0C', '64:D1:54', '6C:3B:6B', '74:4D:28', 'B8:69:F4', 'CC:2D:E0', 'D4:CA:6D', 'DC:2C:6E', 'E4:8D:8C'], vendor: 'MikroTik', kind: 'prosumer' },
+  { prefixes: ['00:15:6D', '04:18:D6', '18:E8:29', '24:5A:4C', '44:D9:E7', '68:72:51', '70:A7:41', '74:83:C2', '78:8A:20', '80:2A:A8', 'B4:FB:E4', 'DC:9F:DB', 'E0:63:DA', 'F0:9F:C2', 'FC:EC:DA'], vendor: 'Ubiquiti UniFi', kind: 'prosumer' },
+  { prefixes: ['00:04:0E', '00:15:0C', '00:1C:4A', '00:1F:3F', '00:24:FE', '08:96:D7', '24:65:11', '34:31:C4', '38:10:D5', '44:4E:6D', '5C:49:79', '7C:FF:4D', '9C:C7:A6', 'BC:05:43', 'C0:25:06', 'C8:0E:14', 'CC:CE:1E', 'DC:39:6F', 'E0:28:6D'], vendor: 'AVM FRITZ!Box', kind: 'prosumer' },
+  { prefixes: ['00:11:32', '90:09:D0'], vendor: 'Synology', kind: 'prosumer' },
+  { prefixes: ['14:CC:20', '18:A6:F7', '30:B5:C2', '50:C7:BF', '54:AF:97', '60:E3:27', '78:8C:B5', '98:DA:C4', 'A4:2B:B0', 'B0:BE:76', 'C0:06:C3', 'D8:0D:17', 'E8:94:F6', 'F4:F2:6D'], vendor: 'TP-Link', kind: 'consumer' },
+  { prefixes: ['00:09:5B', '00:14:6C', '00:1B:2F', '00:1E:2A', '00:24:B2', '20:4E:7F', '28:C6:8E', '44:94:FC', '6C:B0:CE', '84:1B:5E', 'A0:21:B7', 'C0:3F:0E', 'E0:46:9A'], vendor: 'Netgear', kind: 'consumer' },
+  // Common ISP-issued gateways (typically locked without Tailscale/WoL webhooks)
+  { prefixes: ['3C:F0:83', '00:1A:2A', '00:23:08', '18:83:BF', '34:8A:AE', '50:7E:5D', '74:31:70', '88:03:55', '9C:80:DF', 'AC:20:2E', 'C0:05:C2', 'E4:C1:46'], vendor: 'Arcadyan (ISP gateway)', kind: 'isp' },
+  { prefixes: ['00:19:70', '00:1E:74', '00:26:44', '10:0D:7F', '18:62:2C', '20:E8:82', '34:27:92', '44:CE:7D', '5C:A3:9D', '68:A3:78', '7C:03:D8', '8C:19:B5', 'A0:1B:29', 'C8:CD:72', 'DC:00:B0', 'E0:CE:C3', 'F4:CA:E5'], vendor: 'Sagemcom (ISP gateway)', kind: 'isp' },
+  { prefixes: ['00:14:7F', '00:1F:9F', '00:26:4D', '10:13:31', '30:91:8F', '44:32:C8', '58:98:35', '6C:B0:CE', '88:F7:C7', 'A4:B1:E9', 'C4:EA:1D', 'D8:B6:B7', 'E0:B9:E5'], vendor: 'Technicolor (ISP gateway)', kind: 'isp' },
+  { prefixes: ['00:18:82', '00:25:9E', '04:BD:70', '10:47:80', '20:F3:A3', '48:46:FB', '54:89:98', '70:72:3C', '88:CE:FA', 'AC:E2:15', 'C8:D1:5E', 'E0:24:7F'], vendor: 'Huawei (ISP gateway)', kind: 'isp' },
+  { prefixes: ['00:19:C6', '00:22:93', '14:60:80', '34:4B:50', '54:22:F8', '74:A7:8E', '98:F5:37', 'CC:1A:FA', 'F4:B8:A7'], vendor: 'ZTE (ISP gateway)', kind: 'isp' }
+])
+
+/**
+ * Identify a router vendor and class (`'prosumer' | 'consumer' | 'isp' | 'unknown'`) from its MAC OUI.
+ * @param {string} mac
+ */
+export function identifyRouterVendor (mac) {
+  const norm = normalizeMacAddress(mac)
+  if (!norm) return { vendor: 'Unknown router', kind: 'unknown', mac: '' }
+  const prefix = norm.slice(0, 8)
+  for (const row of ROUTER_OUI_DB) {
+    if (row.prefixes.includes(prefix)) {
+      return { vendor: row.vendor, kind: row.kind, mac: norm }
+    }
+  }
+  return { vendor: 'Unknown router', kind: 'unknown', mac: norm }
+}
+
+/**
+ * Detect default gateway IP & MAC on the local LAN (fast, read-only).
+ */
+export async function detectDefaultGateway () {
+  try {
+    if (process.platform === 'win32') {
+      const ps = `
+$gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
+$mac = if ($gw) { (Get-NetNeighbor -IPAddress $gw -ErrorAction SilentlyContinue | Select-Object -First 1).LinkLayerAddress } else { '' }
+[PSCustomObject]@{ ip = [string]$gw; mac = [string]$mac } | ConvertTo-Json -Compress
+`
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 4000 })
+      const parsed = JSON.parse(String(stdout || '{}').trim() || '{}')
+      const info = identifyRouterVendor(parsed.mac)
+      return { ip: String(parsed.ip || '').trim(), ...info }
+    }
+    if (process.platform === 'linux') {
+      const { stdout } = await execFileAsync('ip', ['route', 'show', 'default'], { timeout: 3000 })
+      const m = String(stdout || '').match(/default via ([0-9.]+)/)
+      const ip = m ? m[1] : ''
+      let mac = ''
+      if (ip) {
+        const neigh = await execFileAsync('ip', ['neigh', 'show', ip], { timeout: 3000 }).catch(() => ({ stdout: '' }))
+        const mm = String(neigh.stdout || '').match(/lladdr\s+([0-9a-f:]{17})/i)
+        if (mm) mac = mm[1]
+      }
+      return { ip, ...identifyRouterVendor(mac) }
+    }
+  } catch {}
+  return { ip: '', vendor: 'Unknown router', kind: 'unknown', mac: '' }
+}
+
+/**
+ * Automatically determine and rank the best local & away-from-home wake methods for this user's setup.
+ * @param {{
+ *   osReady?: boolean,
+ *   isWifi?: boolean,
+ *   fastStartupEnabled?: boolean,
+ *   tailscaleActive?: boolean,
+ *   router?: { ip?: string, vendor?: string, kind?: string } | null
+ * }} ctx
+ */
+export function recommendRemoteWakeStrategy (ctx = {}) {
+  const router = ctx.router || { vendor: 'Unknown router', kind: 'unknown' }
+  const tailscaleActive = Boolean(ctx.tailscaleActive)
+  const options = []
+
+  if (router.kind === 'prosumer') {
+    options.push({
+      id: 'router-wol',
+      badge: 'Best $0 option',
+      title: `Use your ${router.vendor} router`,
+      detail: `Your router (${router.vendor}) supports built-in Wake-on-LAN or Tailscale directly on the router — wake your PC from anywhere with zero extra hardware.`
+    })
+  }
+
+  if (router.kind === 'isp') {
+    options.push({
+      id: 'smart-plug',
+      badge: 'Best 24/7 reliable (~$10)',
+      title: 'Smart Plug + BIOS "Power On after AC Loss"',
+      detail: `Your router (${router.vendor}) is a locked ISP gateway that drops ARP entries after sleep. A $10 Shelly/Tapo smart plug + BIOS AC Power Recovery wakes your PC reliably 24/7, even from full shutdown.`
+    })
+    options.push({
+      id: 'tv-relay',
+      badge: 'Free ($0) when TV is awake',
+      title: 'Shiru TV Wake-on-LAN Relay over Tailscale',
+      detail: 'Install Tailscale on a wall-plugged Android TV and enable "Wake-on-LAN relay" in Shiru TV. Works great on dedicated TV boxes (Shield/Mi Box); built-in smart TVs (Xiaomi/TCL/Sony) may pause background apps during long overnight standby.'
+    })
+  } else {
+    options.push({
+      id: 'tv-relay',
+      badge: router.kind === 'prosumer' ? 'Alternative ($0)' : 'Best $0 option',
+      title: 'Shiru TV / Always-on LAN Relay over Tailscale',
+      detail: tailscaleActive
+        ? 'Tailscale is already active on this PC. Enable "Wake-on-LAN relay" on an always-on Android TV box (or Pi/Home Assistant) and paste its Tailscale URL into Remote Wake URL on your phone.'
+        : 'Install Tailscale on this PC and an always-on Android TV box / Pi / Home Assistant, then enter its Remote Wake URL on your phone.'
+    })
+    options.push({
+      id: 'smart-plug',
+      badge: 'Most bulletproof (~$10)',
+      title: 'Smart Plug + BIOS "Power On after AC Loss"',
+      detail: 'Works with any router and wakes your PC even from full power-off or a frozen OS.'
+    })
+  }
+
+  let headline = ''
+  if (router.kind === 'prosumer') {
+    headline = `Detected ${router.vendor} router — you can wake this PC at home directly and away via your router with $0 extra hardware.`
+  } else if (router.kind === 'isp') {
+    headline = `Detected ${router.vendor} — waking at home works over Wi-Fi; waking away from home needs either an always-on Tailscale relay (e.g. TV box/Pi) or a $10 smart plug.`
+  } else {
+    headline = `Home Wi-Fi wake works directly once OS + BIOS WoL are enabled. For waking away from home, use a Tailscale LAN relay or a smart plug.`
+  }
+
+  return {
+    homeReady: Boolean(ctx.osReady && !ctx.isWifi),
+    recommendedAwayMethod: options[0]?.id || 'tv-relay',
+    headline,
+    options
+  }
+}
+
 function buildWindowsGuide ({ interfaceName = 'Ethernet', isWifi = false, osReady = false, fastStartupEnabled = false } = {}) {
   const steps = []
   if (isWifi) {
@@ -154,8 +292,11 @@ function buildWindowsGuide ({ interfaceName = 'Ethernet', isWifi = false, osRead
  */
 export async function checkWolReadiness () {
   const { mac, interfaceName, lanIp } = detectLanMacAddress()
+  const net = detectNetworkAddresses()
+  const router = await detectDefaultGateway()
   const platform = process.platform
   const isWifi = /wi-?fi|wlan|wireless/i.test(interfaceName)
+  const tailscaleActive = Boolean(net.tailscaleIp)
 
   if (!mac) {
     return {
@@ -168,6 +309,8 @@ export async function checkWolReadiness () {
       osReady: false,
       fastStartupEnabled: false,
       canAutoConfigure: false,
+      router,
+      recommendation: recommendRemoteWakeStrategy({ osReady: false, isWifi: false, tailscaleActive, router }),
       summary: 'No active local network adapter was detected.',
       steps: ['Connect this PC to your home network (Ethernet recommended for Wake-on-LAN).', ...BIOS_GUIDE_STEPS]
     }
@@ -228,6 +371,8 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
         wakeArmed,
         fastStartupEnabled,
         canAutoConfigure: true,
+        router,
+        recommendation: recommendRemoteWakeStrategy({ osReady, isWifi: wifi, fastStartupEnabled, tailscaleActive, router }),
         summary,
         steps: buildWindowsGuide({ interfaceName: name, isWifi: wifi, osReady, fastStartupEnabled })
       }
@@ -242,6 +387,8 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
         osReady: false,
         fastStartupEnabled: false,
         canAutoConfigure: true,
+        router,
+        recommendation: recommendRemoteWakeStrategy({ osReady: false, isWifi, fastStartupEnabled: false, tailscaleActive, router }),
         summary: `Could not inspect Windows adapter settings automatically for ${interfaceName} (${mac}).`,
         steps: buildWindowsGuide({ interfaceName, isWifi, osReady: false, fastStartupEnabled: false })
       }
@@ -264,6 +411,8 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
       osReady,
       fastStartupEnabled: false,
       canAutoConfigure: true,
+      router,
+      recommendation: recommendRemoteWakeStrategy({ osReady, isWifi, fastStartupEnabled: false, tailscaleActive, router }),
       summary: osReady
         ? `Linux Wake-on-LAN (MagicPacket) is enabled on ${interfaceName} (${mac}).`
         : `Wake-on-LAN is not currently enabled on ${interfaceName}.`,
@@ -290,6 +439,8 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
       osReady,
       fastStartupEnabled: false,
       canAutoConfigure: false,
+      router,
+      recommendation: recommendRemoteWakeStrategy({ osReady, isWifi, fastStartupEnabled: false, tailscaleActive, router }),
       summary: osReady
         ? `macOS "Wake for network access" is enabled (${mac}).`
         : 'macOS "Wake for network access" appears to be off.',
@@ -309,6 +460,8 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
     osReady: false,
     fastStartupEnabled: false,
     canAutoConfigure: false,
+    router,
+    recommendation: recommendRemoteWakeStrategy({ osReady: false, isWifi, fastStartupEnabled: false, tailscaleActive, router }),
     summary: `Detected MAC ${mac} on ${interfaceName}.`,
     steps: BIOS_GUIDE_STEPS
   }

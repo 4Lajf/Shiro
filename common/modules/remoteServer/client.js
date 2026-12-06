@@ -20,6 +20,7 @@ import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache } from './of
 import {
   normalizeServerUrl,
   normalizeMacAddress,
+  normalizeWakeUrl,
   normalizeRemoteServerConfig,
   remoteServerConfigured,
   remoteServerDisplayLabel,
@@ -520,26 +521,73 @@ export async function discoverRemoteServers () {
 }
 
 /**
- * Send a Wake-on-LAN magic packet to the configured Shiru PC MAC address.
+ * Wake the configured Shiru PC:
+ * 1) Sends a local LAN Wake-on-LAN UDP magic packet (works immediately on home Wi-Fi).
+ * 2) If a Remote Wake URL / Webhook is configured (e.g. Shiru TV Tailscale relay, UpSnap,
+ *    Home Assistant, or Shelly smart plug), triggers that URL too so waking works away from home.
  * @param {string} [macOverride]
+ * @param {string} [wakeUrlOverride]
  */
-export async function wakeRemotePc (macOverride = '') {
+export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   const mac = normalizeMacAddress(macOverride || cfg.mac)
-  if (!mac) {
-    return { ok: false, error: 'No Wake-on-LAN MAC address saved yet. Re-pair or enter the PC MAC address.' }
+  const wakeUrl = normalizeWakeUrl(wakeUrlOverride || cfg.wakeUrl)
+  if (!mac && !wakeUrl) {
+    return { ok: false, error: 'Enter a Wake-on-LAN MAC address or a Remote Wake URL first.' }
   }
-  try {
-    if (SUPPORTS.isAndroid && typeof ANDROID.wakeOnLan === 'function') {
-      return await ANDROID.wakeOnLan(mac)
+
+  let localSent = false
+  let remoteSent = false
+  let lastError = ''
+
+  if (mac) {
+    try {
+      let localRes = null
+      if (SUPPORTS.isAndroid && typeof ANDROID.wakeOnLan === 'function') {
+        localRes = await ANDROID.wakeOnLan(mac)
+      } else if (REMOTE_HOST.supported && typeof REMOTE_HOST.sendWol === 'function') {
+        localRes = await REMOTE_HOST.sendWol(mac)
+      }
+      if (localRes?.ok) localSent = true
+      else if (localRes?.error) lastError = localRes.error
+    } catch (err) {
+      lastError = String(err?.message || err)
     }
-    if (REMOTE_HOST.supported && typeof REMOTE_HOST.sendWol === 'function') {
-      return await REMOTE_HOST.sendWol(mac)
-    }
-    return { ok: false, error: 'Wake-on-LAN is only available on Android/TV and Desktop.' }
-  } catch (err) {
-    return { ok: false, error: String(err?.message || err) }
   }
+
+  if (wakeUrl) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 7_000)
+    try {
+      const headers = { 'content-type': 'application/json' }
+      if (cfg.token) headers.authorization = `Bearer ${cfg.token}`
+      const res = await fetch(wakeUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...(mac ? { mac } : {}), source: 'shiru' }),
+        signal: controller.signal
+      })
+      if (res.ok) {
+        remoteSent = true
+      } else if (res.status === 405) {
+        // Some smart-plug / simple webhooks expect GET instead of POST.
+        const getRes = await fetch(wakeUrl, { method: 'GET', signal: controller.signal })
+        if (getRes.ok) remoteSent = true
+        else lastError = `Remote wake HTTP ${getRes.status}`
+      } else {
+        lastError = `Remote wake HTTP ${res.status}`
+      }
+    } catch (err) {
+      lastError = err?.name === 'AbortError' ? 'Remote wake relay timed out' : String(err?.message || err)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  if (localSent || remoteSent) {
+    return { ok: true, mac, localSent, remoteSent }
+  }
+  return { ok: false, error: lastError || 'Could not send Wake-on-LAN signal.' }
 }
 
 /**
@@ -958,6 +1006,10 @@ export function initRemoteServerClient () {
       syncRemoteProfile({ push: false }).catch(() => {})
     }
     connectRemoteEvents(cfg)
+    // Auto-start opt-in Android TV Wake-on-LAN relay if enabled in settings.
+    if (SUPPORTS.isTV && settings.value?.remoteServer?.tvWolRelay && typeof ANDROID.startWolRelay === 'function') {
+      ANDROID.startWolRelay({ port: 8790, token: cfg.token, mac: cfg.mac }).catch(() => {})
+    }
     // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds).
     pollTimer = setInterval(() => {
       refreshRemoteLibrary({ quiet: true }).catch(() => {})

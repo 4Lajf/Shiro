@@ -124,6 +124,9 @@ const androidDefaults = {
   launchExternal: noopAsyncVoid,
   discoverRemoteServers: async () => [],
   wakeOnLan: async () => ({ ok: false, error: 'Wake-on-LAN unavailable' }),
+  startWolRelay: async () => ({ ok: false, running: false }),
+  stopWolRelay: async () => ({ ok: false, running: false }),
+  getWolRelayStatus: async () => ({ ok: false, running: false, relayUrl: '' }),
   scanQrCode: async () => ({ cancelled: true }),
   syncTvWatchNext: async () => ({ ok: false })
 }
