@@ -6,9 +6,18 @@ import log from 'electron-log'
 import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
 import { detectSubtitleSyncTool, autoSyncSubtitleContent } from './subtitleSync.js'
+import { exportAnimeClip, cancelActiveClipExport, getClipRecorderStatus } from './clipRecorder.js'
 import * as libraryFs from '../libraryFs.js'
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
+
+export function getDefaultClipsDir () {
+  try {
+    return path.join(app.getPath('videos'), 'Shiru Clips')
+  } catch {
+    return path.join(app.getPath('userData'), 'clips')
+  }
+}
 
 export function getDefaultScreenshotDir () {
   try {
@@ -217,6 +226,54 @@ export function attachMpv (appInstance) {
   ipcMain.handle('mpv:syncSubtitle', async (event, opts) => {
     if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
     return autoSyncSubtitleContent(opts || {})
+  })
+
+  ipcMain.handle('mpv:getRecorderStatus', (event) => {
+    if (!fromMainApp(event)) return { available: false, ffmpegPath: '', busy: false }
+    return { ...getClipRecorderStatus(), folder: getDefaultClipsDir() }
+  })
+
+  ipcMain.handle('mpv:exportClip', async (event, opts) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    try {
+      const payload = { ...(opts || {}) }
+      // Resolve current mpv file path & active subtitle index inside main process.
+      const mediaInfo = controller.getActiveMediaInfo?.() || { path: '', subStreamIndex: 0 }
+      if (!payload.videoPath && mediaInfo.path) {
+        payload.videoPath = mediaInfo.path
+      }
+      if (payload.subStreamIndex === undefined && Number.isInteger(mediaInfo.subStreamIndex)) {
+        payload.subStreamIndex = mediaInfo.subStreamIndex
+      }
+      // Restrict output directory to Shiru's clips folder or a registered library root.
+      let safeFolder = getDefaultClipsDir()
+      if (typeof payload.folder === 'string' && payload.folder.trim()) {
+        const resolved = path.resolve(payload.folder.trim())
+        if (resolved === path.resolve(safeFolder)) {
+          safeFolder = resolved
+        } else {
+          const check = await libraryFs.isPathInRegisteredRoots(resolved)
+          if (check?.allowed && check.resolvedPath) safeFolder = check.resolvedPath
+        }
+      }
+      payload.folder = safeFolder
+      return await exportAnimeClip(payload)
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
+  })
+
+  ipcMain.handle('mpv:cancelClipExport', (event) => {
+    if (!fromMainApp(event)) return false
+    return cancelActiveClipExport()
+  })
+
+  ipcMain.handle('mpv:openClipsFolder', async (event) => {
+    if (!fromMainApp(event)) return false
+    const dir = getDefaultClipsDir()
+    await fs.promises.mkdir(dir, { recursive: true })
+    const err = await shell.openPath(dir)
+    return !err
   })
 
   appInstance.mpv = {

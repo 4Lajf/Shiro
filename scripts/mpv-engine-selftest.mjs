@@ -521,6 +521,71 @@ await engine.destroy()
   assert.equal(vStats.totalEpisodes, 28)
   assert.equal(vStats.topGenres[0].genre, 'Adventure')
   assert.equal(vStats.totalDiskBytes, 1024 * 1024 * 500)
+
+  // Clip & GIF Recorder (bundled ffmpeg args: MP4+subs default, clean MP4, WebM, palette GIF)
+  const { escapeFfmpegFilterPath, sanitizeClipFilename, buildClipExportArgs, getClipRecorderStatus } = await import('../electron/src/main/mpv/clipRecorder.js')
+  assert.equal(escapeFfmpegFilterPath("C:\\Anime\\Show's [Ep 1].mkv"), "C\\:/Anime/Show\\'s \\[Ep 1\\].mkv")
+  assert.equal(sanitizeClipFilename('Frieren: Ep 12?', 'mp4'), 'Frieren Ep 12.mp4')
+  assert.equal(sanitizeClipFilename('clip.mkv', 'gif'), 'clip.gif')
+  const mp4SubArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 12.5, endSec: 22.5, outputPath: 'D:\\out.mp4' })
+  assert.ok(mp4SubArgs.includes('-copyts'), 'default MP4 clip includes -copyts for accurate subtitle burn-in')
+  assert.ok(mp4SubArgs.includes('-vf'), 'default MP4 clip burns subtitles by default')
+  assert.ok(mp4SubArgs.includes('libx264') && mp4SubArgs.includes('+faststart'))
+  const mp4CleanArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 12.5, endSec: 22.5, includeSubs: false, outputPath: 'D:\\clean.mp4' })
+  assert.equal(mp4CleanArgs.includes('-vf'), false, 'clean MP4 clip omits subtitle filter')
+  const webmArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 5, endSec: 10, format: 'webm', includeSubs: false, outputPath: 'D:\\out.webm' })
+  assert.ok(webmArgs.includes('libvpx-vp9') && webmArgs.includes('libopus'))
+  const gifArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 5, endSec: 10, format: 'gif', includeSubs: true, gifFps: 24, gifWidth: 480, outputPath: 'D:\\out.gif' })
+  const gifVf = gifArgs[gifArgs.indexOf('-vf') + 1]
+  assert.ok(gifVf.includes('palettegen') && gifVf.includes('fps=24') && gifVf.includes('scale=480:-1'))
+  const recStatus = getClipRecorderStatus()
+  assert.equal(recStatus.available, true, 'bundled ffmpeg-static binary is detected')
+
+  // Franchise Watch-Order Graph builder
+  const { buildFranchiseWatchOrder } = await import('../common/modules/anime/franchiseGraph.js')
+  const s1 = {
+    id: 101, title: { userPreferred: 'Season 1' }, seasonYear: 2021, format: 'TV', episodes: 12,
+    mediaListEntry: { status: 'COMPLETED' },
+    relations: { edges: [{ relationType: 'SEQUEL', node: { id: 102, type: 'ANIME', format: 'TV', title: { userPreferred: 'Season 2' }, seasonYear: 2023 } }] }
+  }
+  const s3 = {
+    id: 103, title: { userPreferred: 'Season 3' }, seasonYear: 2025, format: 'TV', episodes: 12,
+    mediaListEntry: { status: 'PLANNING' },
+    relations: { edges: [{ relationType: 'PREQUEL', node: { id: 102, type: 'ANIME', format: 'TV' } }] }
+  }
+  const s2 = {
+    id: 102, title: { userPreferred: 'Season 2' }, seasonYear: 2023, format: 'TV', episodes: 12,
+    mediaListEntry: { status: 'CURRENT' },
+    relations: {
+      edges: [
+        { relationType: 'PREQUEL', node: s1 },
+        { relationType: 'SEQUEL', node: s3 },
+        { relationType: 'SIDE_STORY', node: { id: 104, type: 'ANIME', format: 'OVA', title: { userPreferred: 'Special OVA' }, seasonYear: 2024 } }
+      ]
+    }
+  }
+  const fg = buildFranchiseWatchOrder(s2, { mediaLookup: { 101: s1, 102: s2, 103: s3 } })
+  assert.deepEqual(fg.mainChain.map((n) => n.id), [101, 102, 103])
+  assert.equal(fg.mainChain[1].isCurrent, true)
+  assert.equal(fg.sideBranches.length, 1)
+  assert.equal(fg.sideBranches[0].id, 104)
+  assert.equal(fg.completedCount, 1)
+  assert.equal(fg.totalCount, 4)
+
+  // Gamepad navigation key mapping
+  const { readGamepadPressedKeys } = await import('../common/modules/lib/gamepadNavigate.js')
+  const mkGp = (pressedIndices = [], axes = [0, 0]) => ({
+    axes,
+    buttons: Array.from({ length: 16 }, (_, idx) => ({ pressed: pressedIndices.includes(idx), value: pressedIndices.includes(idx) ? 1 : 0 }))
+  })
+  assert.ok(readGamepadPressedKeys(mkGp([12]), { inPlayer: false }).includes('ArrowUp'))
+  assert.ok(readGamepadPressedKeys(mkGp([0]), { inPlayer: false }).includes('Enter'))
+  assert.ok(readGamepadPressedKeys(mkGp([1]), { inPlayer: false }).includes('Escape'))
+  assert.ok(readGamepadPressedKeys(mkGp([2]), { inPlayer: true }).includes('Space'))
+  assert.ok(readGamepadPressedKeys(mkGp([3]), { inPlayer: true }).includes('KeyQ'))
+  assert.ok(readGamepadPressedKeys(mkGp([4]), { inPlayer: true }).includes('PageUp'))
+  assert.ok(readGamepadPressedKeys(mkGp([5]), { inPlayer: true }).includes('PageDown'))
+  assert.ok(readGamepadPressedKeys(mkGp([], [0.85, 0]), { inPlayer: false }).includes('ArrowRight'))
 }
 
 console.log('mpv-engine-selftest: ok')

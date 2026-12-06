@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -11,6 +12,12 @@ import android.provider.Settings;
 import android.speech.RecognizerIntent;
 
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.pm.ShortcutInfoCompat;
+import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.drawable.IconCompat;
+
+import watch.shiru.MainActivity;
+import watch.shiru.R;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -24,10 +31,12 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -36,11 +45,15 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +63,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Native Android/Android TV UDP LAN discovery, Wake-on-LAN sender, and opt-in Tailscale WoL HTTP relay.
@@ -63,7 +83,13 @@ public class RemoteDiscovery extends Plugin {
   private static final int MAX_HEADER_COUNT = 64;
   private static final long MAX_REQUEST_MS = 5000L;
   private static final byte[] DISCOVERY_PAYLOAD = "SHIRU-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
+  private static final int MAX_DISCOVERED_SERVERS = 32;
+  private static final int MAX_EXTENSION_FETCH_BYTES = 10 * 1024 * 1024;
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
+  private final ExecutorService dnsFetchPool = new ThreadPoolExecutor(
+      2, 6, 30L, TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(32)
+  );
   private final ExecutorService relayPool = new ThreadPoolExecutor(
       2, 4, 30L, TimeUnit.SECONDS,
       new ArrayBlockingQueue<>(8)
@@ -106,17 +132,29 @@ public class RemoteDiscovery extends Plugin {
       int b1 = raw[1] & 0xFF;
       if ((b0 & 0xFE) == 0xFC) return false; // ULA fc00::/7
       if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false; // fe80::/10
+      if (b0 == 0xFE && (b1 & 0xC0) == 0xC0) return false; // deprecated site-local fec0::/10
       if (b0 == 0xFF) return false; // multicast
-      // Check IPv4-mapped ::ffff:a.b.c.d or 6to4 / NAT64 prefixes
-      boolean v4Mapped = true;
-      for (int i = 0; i < 10; i++) {
-        if (raw[i] != 0) { v4Mapped = false; break; }
+      if (b0 == 0x20 && b1 == 0x02) return false; // 6to4 2002::/16
+      if (b0 == 0x20 && b1 == 0x01 && raw[2] == 0 && raw[3] == 0) return false; // Teredo 2001::/32
+      // Check IPv4-mapped ::ffff:a.b.c.d, IPv4-compatible ::a.b.c.d, and IPv4-translated ::ffff:0:a.b.c.d
+      boolean zeroFirst8 = true;
+      for (int i = 0; i < 8; i++) {
+        if (raw[i] != 0) { zeroFirst8 = false; break; }
       }
-      if (v4Mapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
-        return isPublicIpv4Bytes(raw, 12);
+      if (zeroFirst8) {
+        if (raw[8] == 0 && raw[9] == 0 && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
+          return isPublicIpv4Bytes(raw, 12);
+        }
+        if (raw[8] == 0 && raw[9] == 0 && raw[10] == 0 && raw[11] == 0) {
+          return false; // ::/96 unspecified / IPv4-compatible
+        }
+        if ((raw[8] & 0xFF) == 0xFF && (raw[9] & 0xFF) == 0xFF && raw[10] == 0 && raw[11] == 0) {
+          return isPublicIpv4Bytes(raw, 12);
+        }
       }
-      // NAT64 well-known prefix 64:ff9b::/96
+      // NAT64 well-known prefix 64:ff9b::/96 and local NAT64 64:ff9b:1::/48
       if (b0 == 0x00 && b1 == 0x64 && (raw[2] & 0xFF) == 0xFF && (raw[3] & 0xFF) == 0x9B) {
+        if (raw[4] == 0 && raw[5] == 1) return false; // 64:ff9b:1::/48 local NAT64
         boolean zeroMid = true;
         for (int i = 4; i < 12; i++) {
           if (raw[i] != 0) { zeroMid = false; break; }
@@ -136,6 +174,14 @@ public class RemoteDiscovery extends Plugin {
     }
   }
 
+  private void runOnDnsFetchPool(PluginCall call, Runnable task) {
+    try {
+      dnsFetchPool.execute(task);
+    } catch (RejectedExecutionException rejected) {
+      call.resolve(new JSObject().put("ok", false).put("error", "Too many concurrent extension requests"));
+    }
+  }
+
   @PluginMethod
   public void checkPublicHost(PluginCall call) {
     final String host = call.getString("host", "").trim();
@@ -143,7 +189,7 @@ public class RemoteDiscovery extends Plugin {
       call.resolve(new JSObject().put("ok", false));
       return;
     }
-    runOnExecutor(call, () -> {
+    runOnDnsFetchPool(call, () -> {
       try {
         InetAddress[] addrs = InetAddress.getAllByName(host);
         if (addrs == null || addrs.length == 0) {
@@ -161,6 +207,186 @@ public class RemoteDiscovery extends Plugin {
         call.resolve(new JSObject().put("ok", false));
       }
     });
+  }
+
+  @PluginMethod
+  public void extensionFetch(PluginCall call) {
+    final String rawUrl = call.getString("url", "").trim();
+    final String method = call.getString("method", "GET").trim().toUpperCase(Locale.ROOT);
+    final JSObject reqHeaders = call.getObject("headers");
+    final String body = call.getString("body", "");
+    final int timeoutMs = Math.max(1000, Math.min(30_000, call.getInt("timeoutMs", 15_000)));
+    final int maxBytes = Math.max(1024, Math.min(MAX_EXTENSION_FETCH_BYTES, call.getInt("maxBytes", MAX_EXTENSION_FETCH_BYTES)));
+
+    if (!method.equals("GET") && !method.equals("POST") && !method.equals("HEAD")) {
+      call.resolve(new JSObject().put("ok", false).put("error", "Unsupported HTTP method"));
+      return;
+    }
+
+    runOnDnsFetchPool(call, () -> {
+      HttpURLConnection conn = null;
+      try {
+        URL parsed = new URL(rawUrl);
+        String proto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
+        if (!"http".equals(proto) && !"https".equals(proto)) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Only http and https URLs are permitted."));
+          return;
+        }
+        final String host = parsed.getHost() != null ? parsed.getHost().replaceAll("^\\[|\\]$", "").trim() : "";
+        if (host.isEmpty() || host.length() > 253) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Invalid host."));
+          return;
+        }
+        InetAddress[] addrs = InetAddress.getAllByName(host);
+        if (addrs == null || addrs.length == 0) {
+          call.resolve(new JSObject().put("ok", false).put("error", "DNS resolution returned no addresses."));
+          return;
+        }
+        for (InetAddress a : addrs) {
+          if (!isPublicAddress(a)) {
+            call.resolve(new JSObject().put("ok", false).put("error", "Access denied: hostname resolved to a private or local IP address."));
+            return;
+          }
+        }
+        final InetAddress pinned = addrs[0];
+        String pinnedLiteral = pinned instanceof Inet6Address ? ("[" + pinned.getHostAddress() + "]") : pinned.getHostAddress();
+        int port = parsed.getPort();
+        String file = parsed.getFile();
+        if (file == null || file.isEmpty()) file = "/";
+        URL pinnedUrl = new URL(proto, pinnedLiteral, port, file);
+        conn = (HttpURLConnection) pinnedUrl.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(Math.min(10_000, timeoutMs));
+        conn.setReadTimeout(timeoutMs);
+        String hostHeader = port > 0 ? (parsed.getHost() + ":" + port) : parsed.getHost();
+        conn.setRequestProperty("Host", hostHeader);
+        conn.setRequestProperty("Accept-Encoding", "gzip");
+        if (reqHeaders != null) {
+          Iterator<String> keys = reqHeaders.keys();
+          while (keys.hasNext()) {
+            String k = keys.next();
+            if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+            String v = reqHeaders.optString(k, "");
+            if (v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+            conn.setRequestProperty(k, v);
+          }
+        }
+
+        if ("https".equals(proto) && conn instanceof HttpsURLConnection) {
+          HttpsURLConnection httpsConn = (HttpsURLConnection) conn;
+          final SSLSocketFactory defaultFactory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+          final boolean hostIsIp = host.matches("^\\d{1,3}(?:\\.\\d{1,3}){3}$") || host.contains(":");
+          httpsConn.setSSLSocketFactory(new SSLSocketFactory() {
+            private SSLSocket configureSni(Socket s) {
+              SSLSocket ssl = (SSLSocket) s;
+              if (!hostIsIp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                SSLParameters params = ssl.getSSLParameters();
+                params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+                ssl.setSSLParameters(params);
+              }
+              return ssl;
+            }
+            @Override public String[] getDefaultCipherSuites() { return defaultFactory.getDefaultCipherSuites(); }
+            @Override public String[] getSupportedCipherSuites() { return defaultFactory.getSupportedCipherSuites(); }
+            @Override public Socket createSocket(Socket s, String h, int p, boolean autoClose) throws IOException {
+              return configureSni(defaultFactory.createSocket(s, host, p, autoClose));
+            }
+            @Override public Socket createSocket(String h, int p) throws IOException {
+              return configureSni(defaultFactory.createSocket(pinned, p));
+            }
+            @Override public Socket createSocket(String h, int p, InetAddress localHost, int localPort) throws IOException {
+              return configureSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+            }
+            @Override public Socket createSocket(InetAddress a, int p) throws IOException {
+              return configureSni(defaultFactory.createSocket(pinned, p));
+            }
+            @Override public Socket createSocket(InetAddress a, int p, InetAddress localHost, int localPort) throws IOException {
+              return configureSni(defaultFactory.createSocket(pinned, p, localHost, localPort));
+            }
+          });
+          httpsConn.setHostnameVerifier((ignoredHost, session) ->
+              HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session));
+        }
+
+        if ("POST".equals(method) && body != null && !body.isEmpty()) {
+          conn.setDoOutput(true);
+          byte[] outBytes = body.getBytes(StandardCharsets.UTF_8);
+          try (OutputStream os = conn.getOutputStream()) {
+            os.write(outBytes);
+          }
+        }
+
+        int status = conn.getResponseCode();
+        JSObject respHeaders = new JSObject();
+        Map<String, List<String>> headerFields = conn.getHeaderFields();
+        if (headerFields != null) {
+          for (Map.Entry<String, List<String>> e : headerFields.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+              respHeaders.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue().get(0));
+            }
+          }
+        }
+        if (status >= 300 && status < 400) {
+          call.resolve(new JSObject().put("ok", false).put("status", status).put("headers", respHeaders).put("text", ""));
+          return;
+        }
+        if (conn.getContentLengthLong() > maxBytes) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Response body exceeds maximum allowed size."));
+          return;
+        }
+
+        String text = "";
+        if (!"HEAD".equals(method) && status != 204 && status != 304) {
+          InputStream rawStream = (status >= 400) ? conn.getErrorStream() : conn.getInputStream();
+          if (rawStream != null) {
+            String enc = conn.getContentEncoding();
+            InputStream in = (enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip"))
+                ? new GZIPInputStream(rawStream)
+                : rawStream;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) != -1) {
+              total += n;
+              if (total > maxBytes) {
+                try { in.close(); } catch (Exception ignored) {}
+                call.resolve(new JSObject().put("ok", false).put("error", "Response body exceeds maximum allowed size."));
+                return;
+              }
+              baos.write(buf, 0, n);
+            }
+            try { in.close(); } catch (Exception ignored) {}
+            text = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+          }
+        }
+        call.resolve(new JSObject()
+            .put("ok", status >= 200 && status < 300)
+            .put("status", status)
+            .put("headers", respHeaders)
+            .put("text", text));
+      } catch (Exception e) {
+        call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Network request failed"));
+      } finally {
+        if (conn != null) {
+          try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+      }
+    });
+  }
+
+  @PluginMethod
+  public void isNetworkMetered(PluginCall call) {
+    boolean metered = false;
+    try {
+      Context ctx = getContext();
+      ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm != null) {
+        metered = cm.isActiveNetworkMetered();
+      }
+    } catch (Exception ignored) {}
+    call.resolve(new JSObject().put("ok", true).put("metered", metered));
   }
 
   @PluginMethod
@@ -214,15 +440,20 @@ public class RemoteDiscovery extends Plugin {
             if (host == null || host.isEmpty() || host.contains(":")) continue;
             // Always construct the LAN URL from the verified UDP packet source IP rather than trusting a self-reported host.
             String url = "http://" + host + ":" + port;
+            if (!found.containsKey(url) && found.size() >= MAX_DISCOVERED_SERVERS) continue;
             JSObject entry = new JSObject();
-            entry.put("serverName", obj.optString("serverName", "Shiru PC"));
-            entry.put("serverKind", obj.optString("serverKind", "shiru-pc"));
+            String sName = obj.optString("serverName", "Shiru PC").trim();
+            if (sName.length() > 80) sName = sName.substring(0, 80);
+            String sKind = obj.optString("serverKind", "shiru-pc").trim();
+            if (sKind.length() > 40) sKind = sKind.substring(0, 40);
+            entry.put("serverName", sName.isEmpty() ? "Shiru PC" : sName);
+            entry.put("serverKind", sKind.isEmpty() ? "shiru-pc" : sKind);
             entry.put("port", port);
             entry.put("url", url);
             String tsUrl = obj.optString("tailscaleUrl", "").trim();
-            if (isValidTailscaleUrl(tsUrl)) entry.put("tailscaleUrl", tsUrl);
+            if (tsUrl.length() <= 160 && isValidTailscaleUrl(tsUrl)) entry.put("tailscaleUrl", tsUrl);
             String mac = obj.optString("mac", "").trim();
-            if (!mac.isEmpty()) entry.put("mac", mac);
+            if (!mac.isEmpty() && mac.length() <= 32) entry.put("mac", mac);
             found.put(url, entry);
           } catch (SocketTimeoutException ignored) {
             // Keep listening until overall deadline expires.
@@ -653,7 +884,11 @@ public class RemoteDiscovery extends Plugin {
     Context ctx = getContext();
     try {
       if (isPackageInstalled("com.tailscale.ipn")) {
-        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+        PackageManager pm = ctx.getPackageManager();
+        Intent launch = pm.getLaunchIntentForPackage("com.tailscale.ipn");
+        if (launch == null) {
+          launch = pm.getLeanbackLaunchIntentForPackage("com.tailscale.ipn");
+        }
         if (launch != null) {
           launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
           ctx.startActivity(launch);
@@ -735,10 +970,46 @@ public class RemoteDiscovery extends Plugin {
     call.resolve(new JSObject().put("ok", !query.isEmpty()).put("cancelled", query.isEmpty()).put("query", query));
   }
 
+  @PluginMethod
+  public void updateResumeShortcut(PluginCall call) {
+    Context ctx = getContext();
+    try {
+      int mediaId = call.getInt("mediaId", 0);
+      int episode = call.getInt("episode", 1);
+      String rawTitle = call.getString("title", "");
+      if (mediaId <= 0) {
+        call.resolve(new JSObject().put("ok", false));
+        return;
+      }
+      String title = rawTitle != null ? rawTitle.trim() : "";
+      if (title.isEmpty()) title = "Last Anime";
+      String shortLabel = episode > 0 ? ("Resume Ep " + episode) : "Resume Watching";
+      String longLabel = "Resume " + title + (episode > 0 ? (" Ep " + episode) : "");
+      if (longLabel.length() > 40) longLabel = longLabel.substring(0, 39) + "...";
+
+      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("shiru://anime/" + mediaId + "?episode=" + Math.max(0, episode)));
+      intent.setClass(ctx, MainActivity.class);
+      intent.setPackage(ctx.getPackageName());
+
+      ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(ctx, "resume_last")
+          .setShortLabel(shortLabel)
+          .setLongLabel(longLabel)
+          .setIcon(IconCompat.createWithResource(ctx, R.mipmap.ic_launcher))
+          .setIntent(intent)
+          .setRank(0)
+          .build();
+      ShortcutManagerCompat.pushDynamicShortcut(ctx, shortcut);
+      call.resolve(new JSObject().put("ok", true));
+    } catch (Exception e) {
+      call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Could not update shortcut"));
+    }
+  }
+
   @Override
   protected void handleOnDestroy() {
     stopRelayInternal();
     relayPool.shutdownNow();
+    dnsFetchPool.shutdownNow();
     executor.shutdownNow();
     super.handleOnDestroy();
   }

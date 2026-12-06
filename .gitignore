@@ -31,5 +31,6 @@ docs/foundation/autopilot/config.local.json
 docs/foundation/autopilot/tools/__pycache__/
 docs/foundation/autopilot/tools/tests/__pycache__/
 /electron/resources/mpv/
+/electron/resources/ffmpeg/
 capacitor/android/keystore.properties
 capacitor/android/local.properties

@@ -36,6 +36,7 @@
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
+  import { initGamepadNavigation } from '@/modules/lib/gamepadNavigate.js'
   import '@/modules/themes.js'
 
   // The release-picker bench is a developer tool: only a development build loads it.
@@ -59,9 +60,11 @@
     isFullscreen = !!document.fullscreenElement
   }
 
+  let stopGamepadNav = null
   onMount(() => {
     enableHistory()
     COMMON.windowReady()
+    stopGamepadNav = initGamepadNavigation({ isInPlayer: () => page.value === page.PLAYER })
     document.addEventListener('fullscreenchange', updateFullscreen)
     startDecisionQueue()
     // Seasonal feature pack (decoupled) — no-op until enabled in Settings
@@ -91,6 +94,7 @@
     }
   })
   onDestroy(() => {
+    stopGamepadNav?.()
     destroyHistory()
     unsubscribeMonitor()
     clearTimeout(transitionTimer)

@@ -1,5 +1,11 @@
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
+
+const MODULE_DIR = typeof __dirname !== 'undefined'
+  ? __dirname
+  : path.dirname(fileURLToPath(import.meta.url))
 
 export const TRANSCODE_PROFILES = Object.freeze({
   'tv-compat': Object.freeze({
@@ -46,9 +52,22 @@ export function detectFfmpegPath ({ force = false } = {}) {
     return ''
   }
   lastFfmpegCheckAt = Date.now()
+  const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const isPackagedElectron = Boolean(process.versions?.electron && !process.defaultApp && process.resourcesPath)
   const candidates = [
     process.env.FFMPEG_PATH,
     process.env.RI_FFMPEG_PATH,
+    process.resourcesPath ? path.join(process.resourcesPath, 'ffmpeg', binName) : '',
+    path.join(MODULE_DIR, '..', 'resources', 'ffmpeg', binName),
+    path.join(MODULE_DIR, '..', '..', '..', 'resources', 'ffmpeg', binName),
+    ...(!isPackagedElectron
+      ? [
+          path.join(process.cwd(), 'electron', 'resources', 'ffmpeg', binName),
+          path.join(process.cwd(), 'resources', 'ffmpeg', binName),
+          path.join(process.cwd(), 'electron', 'node_modules', 'ffmpeg-static', binName),
+          path.join(process.cwd(), 'node_modules', 'ffmpeg-static', binName)
+        ]
+      : []),
     'ffmpeg',
     ...(process.platform === 'win32'
       ? [
@@ -61,7 +80,7 @@ export function detectFfmpegPath ({ force = false } = {}) {
   for (const cand of candidates) {
     try {
       if (cand !== 'ffmpeg' && !fs.existsSync(cand)) continue
-      const probe = spawnSync(cand, ['-version'], { stdio: 'ignore', timeout: 2000 })
+      const probe = spawnSync(cand, ['-version'], { stdio: 'ignore', timeout: 2000, windowsHide: true })
       if (probe.status === 0) {
         cachedFfmpegPath = cand
         // Warm up hardware encoder probe asynchronously without blocking main process.
@@ -90,7 +109,7 @@ function testEncoderAsync (ffmpegBin, encoder) {
       '-pix_fmt', 'yuv420p',
       '-c:v', encoder,
       '-f', 'null', '-'
-    ], { stdio: 'ignore' })
+    ], { stdio: 'ignore', windowsHide: true })
     const timer = setTimeout(() => {
       try { proc.kill('SIGKILL') } catch {}
       finish(false)
@@ -149,7 +168,7 @@ export function buildFfmpegTranscodeArgs (filePath, quality, startSec = 0, { enc
 
   const args = ['-hide_banner', '-loglevel', 'error']
   if (start > 0) args.push('-ss', String(start))
-  args.push('-i', filePath)
+  args.push('-protocol_whitelist', 'file', '-i', filePath)
   if (start > 0) args.push('-copyts')
 
   // Map primary video + ALL audio tracks + ALL embedded subtitle tracks + ALL attached fonts!
@@ -226,7 +245,7 @@ export function streamTranscodedEpisode (req, res, filePath, { quality = '720p',
     return true
   }
 
-  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
   activeProcs.add(proc)
   let notifiedDone = false
   const finish = () => {
@@ -251,4 +270,13 @@ export function streamTranscodedEpisode (req, res, filePath, { quality = '720p',
   })
   proc.stdout.pipe(res)
   return true
+}
+
+export function killAllTranscodes () {
+  for (const proc of [...activeProcs]) {
+    activeProcs.delete(proc)
+    try {
+      if (!proc.killed) proc.kill('SIGKILL')
+    } catch {}
+  }
 }

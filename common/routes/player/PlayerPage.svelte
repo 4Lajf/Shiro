@@ -140,7 +140,7 @@
     pendingSidecarSubs = []
     if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
       for (const sub of file.remoteSubtitles) {
-        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, name: sub.name || 'Subtitle.ass' })
+        if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: sub.name || 'Subtitle.ass' })
         else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
       }
     }
@@ -164,7 +164,7 @@
       clearTimeout(transcodeSeekTimer)
       transcodeSeekTimer = setTimeout(async () => {
         if (seq !== transcodeSeekSeq || current !== targetFile) return
-        const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped) })
+        const nextUrl = buildRemoteEpisodeUrl(episodeId, { quality, startSec: Math.floor(clamped), includeToken: !targetFile.headers })
         if (!nextUrl) {
           if (seq === transcodeSeekSeq) transcodeSeekPending = null
           return
@@ -174,7 +174,7 @@
         showBuffering(true)
         requeueCurrentSubtitles(targetFile)
         try {
-          await engine.load({ url: nextUrl, localPath: '', startTime: 0 })
+          await engine.load({ url: nextUrl, localPath: '', headers: targetFile.headers || null, startTime: 0 })
           if (seq === transcodeSeekSeq && current === targetFile && shouldResume) {
             engine.play().catch(() => {})
           }
@@ -495,7 +495,7 @@
     }
   }
 
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !clipRecorderOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -551,6 +551,17 @@
   let episodeDrawerOpen = false
   let drawerTab = 'episodes'
   let seriesRateOpen = false
+  let clipRecorderOpen = false
+  let clipStartSec = 0
+  let clipEndSec = 10
+  let clipFormat = 'mp4'
+  let clipIncludeSubs = true
+  let clipGifWidth = 640
+  let clipGifFps = 15
+  let clipExporting = false
+  let clipMarkingLive = false
+  let clipLiveStartSec = null
+  let lastEnabledSubId = null
   let seriesRateStars = 0
   let seriesRateHover = 0
   let seriesRateSaving = false
@@ -774,6 +785,7 @@
       setLastSubtitle('OFF')
     } else {
       activeSubId = Number(idOrNo)
+      lastEnabledSubId = Number(idOrNo)
       const chosen = track || subTracks.find((t) => t.id === Number(idOrNo))
       if (chosen) setLastSubtitle(formatRememberedSubtitleKey(chosen, subTracks))
     }
@@ -848,6 +860,41 @@
     }
   }
 
+  const MAX_SIDECAR_SUB_BYTES = 15 * 1024 * 1024
+  async function readCappedSubtitleText (res) {
+    const len = Number(res.headers?.get?.('content-length') || 0)
+    if (Number.isFinite(len) && len > MAX_SIDECAR_SUB_BYTES) return ''
+    if (!res.body?.getReader) {
+      const text = await res.text()
+      return text.length > MAX_SIDECAR_SUB_BYTES ? '' : text
+    }
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value?.byteLength) continue
+        total += value.byteLength
+        if (total > MAX_SIDECAR_SUB_BYTES) {
+          await reader.cancel().catch(() => {})
+          return ''
+        }
+        chunks.push(value)
+      }
+    } finally {
+      try { reader.releaseLock() } catch {}
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const c of chunks) {
+      out.set(c, offset)
+      offset += c.byteLength
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(out)
+  }
+
   async function flushPendingSidecarSubs (file) {
     if (!file || current !== file || !engine.ready) return
     const queued = pendingSidecarSubs
@@ -857,9 +904,13 @@
       try {
         let payload = sub
         if (!sub?.content && sub?.url) {
-          const res = await fetch(sub.url)
+          const fetchOpts = {
+            ...(sub.headers ? { headers: sub.headers } : {}),
+            ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(15_000) } : {})
+          }
+          const res = await fetch(sub.url, fetchOpts)
           if (!res.ok) continue
-          const content = await res.text()
+          const content = await readCappedSubtitleText(res)
           if (!content?.trim() || current !== file) continue
           payload = { content, name: sub.name || 'Subtitle.ass' }
           if (!lastExternalSub.content) lastExternalSub = { content, name: payload.name }
@@ -925,6 +976,9 @@
       lastDropSample = { dropped: 0, presented: 0, at: 0 }
       upNextDismissed = false
       seriesRateOpen = false
+      clipRecorderOpen = false
+      clipMarkingLive = false
+      clipLiveStartSec = null
       nextSequelMedia = null
       historyRecordedFor = null
       clearUpNext()
@@ -952,7 +1006,7 @@
       // Load sidecar subtitles for BOTH remote streams (url) AND offline-cached mobile episodes (local path).
       if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
         for (const sub of file.remoteSubtitles) {
-          if (sub?.url) pendingSidecarSubs.push({ url: sub.url, name: sub.name || 'Subtitle.ass' })
+          if (sub?.url) pendingSidecarSubs.push({ url: sub.url, headers: sub.headers || file.headers || null, name: sub.name || 'Subtitle.ass' })
           else if (sub?.path) pendingSidecarSubs.push({ path: sub.path, name: sub.name || 'Subtitle.ass' })
         }
       }
@@ -964,6 +1018,7 @@
       await engine.load({
         url: file.url || '',
         localPath,
+        headers: file.headers || null,
         startTime: Number(file.startTime) > 0 ? Number(file.startTime) : 0
       })
       if (current !== file) return
@@ -971,10 +1026,10 @@
     } else {
       engine.stop().catch(() => {})
       externalPlaying = false
-      if (file.remoteFile && SUPPORTS.isAndroid && file.url) {
+      if (file.remoteFile && SUPPORTS.isAndroid && (file.externalUrl || file.url)) {
         hideBuffering()
         externalPlayerReady = true
-        ANDROID.launchExternal(file.url)
+        ANDROID.launchExternal(file.externalUrl || file.url)
       } else if (!file.remoteFile) {
         TORRENT.onExternalReady(() => {
           if (current !== file) return
@@ -992,8 +1047,8 @@
     if (!syncplayActive && metadataLoadedFor !== file) {
       paused = true
       if (!launchExternal) {
-        currentTime = 0
-        targetTime = 0
+        currentTime = transcodeBaseTime
+        targetTime = transcodeBaseTime
       }
     }
   }
@@ -1476,7 +1531,7 @@
     if (!current?.remoteEpisodeId) return
     const resumeAt = Math.max(0, Math.floor(getEffectiveTime()))
     const isTranscode = quality !== 'original'
-    const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0 })
+    const nextUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, includeToken: !current.headers })
     if (!nextUrl) return
     tvCompatBanner = false
     clearTimeout(transcodeSeekTimer)
@@ -1485,13 +1540,16 @@
     transcodeBaseTime = isTranscode ? resumeAt : 0
     // Mutate current in place so videos.indexOf(current) and progressLoadedFor === current stay valid.
     current.url = nextUrl
+    if (current.headers) {
+      current.externalUrl = buildRemoteEpisodeUrl(current.remoteEpisodeId, { quality, startSec: isTranscode ? resumeAt : 0, includeToken: true }) || nextUrl
+    }
     current.remoteStreamQuality = quality
     current.transcodeStartSec = isTranscode ? resumeAt : 0
     current = current
     requeueCurrentSubtitles(current)
     const labelMap = { original: 'Original quality', '720p': '720p stream', '480p': '480p stream', 'tv-compat': 'TV-friendly stream' }
     showGestureOsd(`Switching to ${labelMap[quality] || quality}...`)
-    await engine.load({ url: nextUrl, localPath: '', startTime: isTranscode ? 0 : resumeAt })
+    await engine.load({ url: nextUrl, localPath: '', headers: current.headers || null, startTime: isTranscode ? 0 : resumeAt })
   }
 
   async function reloadTvCompatibleStream () {
@@ -1657,15 +1715,13 @@
 
   // Chapter Jump List & Hotkeys
   $: orderedChapters = (() => {
-    const raw = chapters?.sanitise?.($chapters, safeduration) || (Array.isArray($chapters) ? $chapters : [])
-    if (!Array.isArray(raw)) return []
+    const raw = Array.isArray($chapters) ? $chapters : []
     return raw
       .map((c, idx) => {
-        const startSec = Number.isFinite(Number(c?.start))
-          ? (Number(c.start) > (safeduration * 2 + 10) ? Number(c.start) / 1000 : Number(c.start))
-          : 0
+        const startMs = Number(c?.start)
+        const startSec = Number.isFinite(startMs) ? Math.max(0, startMs / 1000) : 0
         const title = String(c?.title || c?.text || c?.name || `Chapter ${idx + 1}`).trim()
-        return { index: idx, startSec: Math.max(0, startSec), title }
+        return { index: idx, startSec, title }
       })
       .sort((a, b) => a.startSec - b.startSec)
   })()
@@ -1728,6 +1784,176 @@
         toast.error('Could not copy subtitle line')
       }
     }
+  }
+
+  function toggleSubtitlesVisibility () {
+    if (!subTracks.length || externalPlayback) return
+    if (activeSubId !== 'no') {
+      lastEnabledSubId = activeSubId
+      selectSubtitle('no')
+      showGestureOsd('Subtitles: Off')
+    } else {
+      const target = subTracks.find((t) => t.id === lastEnabledSubId) || subTracks[0]
+      if (target) {
+        selectSubtitle(target.id, target)
+        showGestureOsd(`Subtitles: ${target.name || target.language || `Track #${target.id}`}`)
+      }
+    }
+  }
+
+  function cycleShaderPreset () {
+    if (externalPlayback) return
+    const order = playerShaderMenuPresets.map((p) => p.id)
+    const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
+    const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
+    selectPlayerShader(next)
+  }
+
+  function cycleVideoAspect () {
+    if (externalPlayback) return
+    const modes = ['auto', 'fill', '16:9', '4:3']
+    const labels = { auto: 'Fit (Auto)', fill: 'Fill Screen', '16:9': '16:9', '4:3': '4:3' }
+    const cur = $settings.playerVideoAspect || 'auto'
+    const next = modes[(modes.indexOf(cur) + 1) % modes.length] || 'auto'
+    $settings.playerVideoAspect = next
+    $settings.playerCoverVideo = next === 'fill'
+    showGestureOsd(`Aspect / Zoom: ${labels[next] || next}`)
+  }
+
+  function adjustSubtitleScale (delta = 0.05) {
+    const cur = Number($settings.subtitleScale) || 1
+    const next = Math.max(0.5, Math.min(2.5, Number((cur + delta).toFixed(2))))
+    $settings.subtitleScale = next
+    showGestureOsd(`Subtitle size: ${Math.round(next * 100)}%`)
+  }
+
+  function adjustAudioDelay (delta = 0.1) {
+    const next = Math.max(-10, Math.min(10, Number((Number(audioDelay || 0) + delta).toFixed(2))))
+    audioDelay = next
+    showGestureOsd(`Audio delay: ${next > 0 ? `+${next}s` : `${next}s`}`)
+  }
+
+  function openClipRecorder () {
+    if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
+    const live = Number(getEffectiveTime().toFixed(2))
+    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live + 10
+    if (abLoopState.a != null && abLoopState.b != null && abLoopState.b > abLoopState.a + 0.3) {
+      clipStartSec = Number(abLoopState.a.toFixed(2))
+      clipEndSec = Number(abLoopState.b.toFixed(2))
+    } else if (clipLiveStartSec != null && live > clipLiveStartSec + 0.3) {
+      clipStartSec = Number(clipLiveStartSec.toFixed(2))
+      clipEndSec = live
+      clipMarkingLive = false
+      clipLiveStartSec = null
+    } else {
+      clipEndSec = Math.min(maxDur, Math.max(1, live))
+      clipStartSec = Math.max(0, Number((clipEndSec - 10).toFixed(2)))
+    }
+    quickActionsOpen = false
+    episodeDrawerOpen = false
+    seriesRateOpen = false
+    clipRecorderOpen = true
+    immersed = false
+  }
+
+  function closeClipRecorder () {
+    if (!clipRecorderOpen) return
+    clipRecorderOpen = false
+    resetImmerse()
+  }
+
+  function toggleQuickRecord () {
+    if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
+    const live = Number(getEffectiveTime().toFixed(2))
+    if (!clipMarkingLive) {
+      clipLiveStartSec = live
+      clipMarkingLive = true
+      showGestureOsd(`Clip IN marked at ${toTS(live)} (Shift+R again to finish)`)
+    } else {
+      const start = Math.min(clipLiveStartSec ?? live, live)
+      const end = Math.max(clipLiveStartSec ?? live, live)
+      clipMarkingLive = false
+      clipLiveStartSec = null
+      clipStartSec = Number(start.toFixed(2))
+      clipEndSec = Number(Math.max(start + 1, end).toFixed(2))
+      quickActionsOpen = false
+      episodeDrawerOpen = false
+      seriesRateOpen = false
+      clipRecorderOpen = true
+      immersed = false
+      showGestureOsd(`Clip range: ${toTS(clipStartSec)} to ${toTS(clipEndSec)}`)
+    }
+  }
+
+  function setClipPresetLast (seconds = 10) {
+    const live = Number(getEffectiveTime().toFixed(2))
+    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live
+    clipEndSec = Math.min(maxDur, Math.max(1, live))
+    clipStartSec = Math.max(0, Number((clipEndSec - seconds).toFixed(2)))
+  }
+
+  function nudgeClipBound (bound, delta) {
+    const maxDur = Number(safeduration) > 1 ? Number(safeduration) : 99999
+    if (bound === 'start') {
+      clipStartSec = Math.max(0, Math.min(Math.max(0, clipEndSec - 0.5), Number((Number(clipStartSec) + delta).toFixed(2))))
+    } else {
+      clipEndSec = Math.min(maxDur, Math.max(Number(clipStartSec) + 0.5, Number((Number(clipEndSec) + delta).toFixed(2))))
+    }
+  }
+
+  async function runClipExport () {
+    if (SUPPORTS.isAndroid || clipExporting) return
+    const start = Math.max(0, Number(clipStartSec) || 0)
+    const end = Math.max(0, Number(clipEndSec) || 0)
+    if (end <= start + 0.2) {
+      toast.error('End time must be after start time')
+      return
+    }
+    const rawTitle = media?.title || media?.media?.title?.userPreferred || AnimeResolver.cleanFileName(current?.name || '') || 'Shiru'
+    const epTag = media?.episode != null ? ` Ep ${media.episode}` : ''
+    const tsTag = toTS(start).replace(/:/g, '-')
+    const filename = `${rawTitle}${epTag} ${tsTag}.${clipFormat}`
+    clipExporting = true
+    try {
+      const res = await MPV.exportClip({
+        videoPath: current?.localFile && current?.path ? current.path : (current?.url || ''),
+        startSec: start,
+        endSec: end,
+        format: clipFormat,
+        includeSubs: clipIncludeSubs,
+        subtitleContent: lastExternalSub?.content || '',
+        subtitleName: lastExternalSub?.name || '',
+        gifFps: clipGifFps,
+        gifWidth: clipGifWidth,
+        filename
+      })
+      if (res?.ok) {
+        const formatLabel = clipFormat === 'gif' ? 'GIF' : clipFormat.toUpperCase()
+        const subNote = res.fallbackNoSubs ? ' (no text subtitles found; exported clean)' : (clipIncludeSubs ? ' with subtitles' : ' without subtitles')
+        toast.success(`Saved ${formatLabel} clip`, {
+          description: `${res.filename}${subNote}`,
+          duration: 7_000,
+          action: {
+            label: 'Open Folder',
+            onClick: () => { MPV.openClipsFolder().catch(() => {}) }
+          }
+        })
+        clipRecorderOpen = false
+        resetImmerse()
+      } else {
+        toast.error('Clip export failed', { description: res?.error || 'Could not export clip with bundled ffmpeg.' })
+      }
+    } catch (err) {
+      toast.error('Clip export failed', { description: String(err?.message || err) })
+    } finally {
+      clipExporting = false
+    }
+  }
+
+  async function cancelClipExport () {
+    await MPV.cancelClipExport().catch(() => {})
+    clipExporting = false
+    toast.message('Clip export cancelled')
   }
 
   function closeSeriesRatingScreen () {
@@ -2275,9 +2501,28 @@
     KeyX: {
       fn: () => !viewAnime && takePlayerScreenshot(),
       id: 'screenshot_monitor',
+      icon: Camera,
+      type: 'icon',
+      desc: 'Take Screenshot (With Subtitles)'
+    },
+    KeyZ: {
+      fn: () => !viewAnime && takePlayerScreenshot({ includeSubs: false }),
+      id: 'screenshot_clean',
       icon: ScreenShare,
       type: 'icon',
-      desc: 'Take Screenshot'
+      desc: 'Take Clean Screenshot (No Subtitles)'
+    },
+    KeyR: {
+      fn: (e) => {
+        if (viewAnime || SUPPORTS.isAndroid || externalPlayback) return
+        if (e.shiftKey) toggleQuickRecord()
+        else if (clipRecorderOpen) closeClipRecorder()
+        else openClipRecorder()
+      },
+      id: 'clip_recorder',
+      icon: Film,
+      type: 'icon',
+      desc: 'Clip & GIF Recorder (Shift: Mark Start/End)'
     },
     KeyK: {
       fn: () => !viewAnime && copyCurrentSubtitle(),
@@ -2285,6 +2530,92 @@
       icon: Copy,
       type: 'icon',
       desc: 'Copy Current Subtitle Line'
+    },
+    KeyU: {
+      fn: () => {
+        if (viewAnime || miniplayer || !orderedChapters.length) return
+        if (episodeDrawerOpen && drawerTab === 'chapters') closeEpisodeDrawer()
+        else openPlayerDrawer('chapters')
+      },
+      id: 'chapters_drawer',
+      icon: Milestone,
+      type: 'icon',
+      desc: 'Toggle Chapters List'
+    },
+    KeyJ: {
+      fn: () => !viewAnime && cycleAudioTrack(),
+      id: 'cycle_audio',
+      icon: ListMusic,
+      type: 'icon',
+      desc: 'Cycle Audio Track'
+    },
+    KeyT: {
+      fn: () => !viewAnime && toggleSubtitlesVisibility(),
+      id: 'toggle_subtitles',
+      icon: CaptionsOff,
+      type: 'icon',
+      desc: 'Toggle Subtitles On/Off'
+    },
+    KeyD: {
+      fn: (e) => {
+        if (viewAnime || externalPlayback) return
+        if (e.shiftKey) toggleCompareOriginal()
+        else cycleShaderPreset()
+      },
+      id: 'cycle_shader',
+      icon: Sparkles,
+      type: 'icon',
+      desc: 'Cycle Enhancement Preset (Shift: Compare Original)'
+    },
+    KeyG: {
+      fn: () => !viewAnime && cycleAudioNorm(),
+      id: 'cycle_night_mode',
+      icon: Moon,
+      type: 'icon',
+      desc: 'Cycle Night Mode (Audio Leveling)'
+    },
+    KeyY: {
+      fn: () => !viewAnime && cycleVideoAspect(),
+      id: 'cycle_aspect',
+      icon: Proportions,
+      type: 'icon',
+      desc: 'Cycle Zoom / Aspect Ratio'
+    },
+    Minus: {
+      fn: (e) => {
+        if (viewAnime || externalPlayback) return
+        if (e.shiftKey) adjustSubtitleScale(-0.05)
+        else adjustAudioDelay(-0.1)
+      },
+      id: 'audio_delay_down',
+      icon: Minus,
+      type: 'icon',
+      desc: 'Audio Delay -0.1s (Shift: Smaller Subtitles)'
+    },
+    Equal: {
+      fn: (e) => {
+        if (viewAnime || externalPlayback) return
+        if (e.shiftKey) adjustSubtitleScale(0.05)
+        else adjustAudioDelay(0.1)
+      },
+      id: 'audio_delay_up',
+      icon: Timer,
+      type: 'icon',
+      desc: 'Audio Delay +0.1s (Shift: Larger Subtitles)'
+    },
+    Digit9: {
+      fn: () => !viewAnime && volume.adjust(-0.05, media),
+      id: 'mpv_vol_down',
+      icon: Volume1,
+      type: 'icon',
+      desc: 'Volume Down (mpv 9)'
+    },
+    Digit0: {
+      fn: () => !viewAnime && volume.adjust(0.05, media),
+      id: 'mpv_vol_up',
+      icon: Volume2,
+      type: 'icon',
+      desc: 'Volume Up (mpv 0)'
     },
     PageUp: {
       fn: () => !viewAnime && jumpChapter(-1),
@@ -2583,7 +2914,7 @@
   }
 
   function immersePlayer () {
-    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen || upNextVisible || tvCompatBanner) return
+    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen || clipRecorderOpen || upNextVisible || tvCompatBanner) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -2998,6 +3329,14 @@
       syncVideoTime()
       updatew2g({ type: 'play' })
       syncMediaSessionPosition()
+      if (SUPPORTS.isAndroid && !SUPPORTS.isTV && media?.media?.id) {
+        const showName = media.title || media.media?.title?.userPreferred || ''
+        ANDROID.updateResumeShortcut?.({
+          mediaId: media.media.id,
+          title: showName,
+          episode: media.episode ?? 1
+        }).catch?.(() => {})
+      }
     }
     const onPlaying = () => {
       if (destroyed) return
@@ -3180,13 +3519,19 @@
     const onOverlayEscape = (e) => {
       const target = e.target
       const inEditable = target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      if (clipRecorderOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyR' && !e.shiftKey))) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        closeClipRecorder()
+        return
+      }
       if (seriesRateOpen && e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
         closeSeriesRatingScreen()
         return
       }
-      if (episodeDrawerOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyE'))) {
+      if (episodeDrawerOpen && (e.key === 'Escape' || (!inEditable && (e.code === 'KeyE' || e.code === 'KeyU')))) {
         e.preventDefault()
         e.stopImmediatePropagation()
         closeEpisodeDrawer()
@@ -3200,6 +3545,10 @@
     }
     window.addEventListener('keydown', onOverlayEscape, true)
     const unregQuickActionsBack = registerBackOverlay(() => {
+      if (clipRecorderOpen) {
+        closeClipRecorder()
+        return true
+      }
       if (seriesRateOpen) {
         closeSeriesRatingScreen()
         return true
@@ -3598,8 +3947,15 @@
             <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
               <ScreenShare size='2rem' />
               <span class='qa-title'>Clean Shot</span>
-              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : 'No subtitles'}</span>
+              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : 'No subtitles [Z]'}</span>
             </button>
+            {#if !SUPPORTS.isAndroid}
+              <button type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
+                <Film size='2rem' />
+                <span class='qa-title'>Clip / GIF</span>
+                <span class='qa-val'>{clipMarkingLive ? 'Recording IN...' : 'MP4 / GIF [R]'}</span>
+              </button>
+            {/if}
             {#if activeSubId !== 'no'}
               <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
                 <Copy size='2rem' />
@@ -3777,6 +4133,113 @@
               </button>
             </div>
           {/if}
+        </div>
+      </div>
+    {/if}
+    {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
+      <button type='button' class='clip-live-pill btn btn-danger btn-sm position-absolute z-50 d-flex align-items-center' style='top: 1.4rem; left: 1.6rem; gap: 0.5rem;' on:click|stopPropagation={toggleQuickRecord}>
+        <Film size='1.4rem' />
+        <span>Clip IN {toTS(clipLiveStartSec || 0)} · Click or Shift+R to finish</span>
+      </button>
+    {/if}
+    {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
+      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
+        <div class='clip-recorder-card d-flex flex-column'>
+          <div class='d-flex align-items-center justify-content-between mb-10'>
+            <div class='d-flex align-items-center' style='gap: 0.6rem;'>
+              <Film size='1.9rem' class='text-primary' />
+              <strong class='font-size-17 text-white'>Clip &amp; GIF Recorder</strong>
+            </div>
+            <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
+              <X size='1.6rem' />
+            </button>
+          </div>
+          <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.45rem;'>
+            <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
+            <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
+            <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
+            <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
+            {#if abLoopState.a != null && abLoopState.b != null}
+              <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
+            {/if}
+          </div>
+          <div class='clip-bounds-grid mb-12'>
+            <div class='clip-bound-box'>
+              <div class='d-flex align-items-center justify-content-between mb-5'>
+                <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
+                <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
+              </div>
+              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
+                <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
+              </div>
+            </div>
+            <div class='clip-bound-box'>
+              <div class='d-flex align-items-center justify-content-between mb-5'>
+                <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
+                <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
+              </div>
+              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
+                <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
+                <button type='button' class='btn btn-secondary btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
+              </div>
+            </div>
+          </div>
+          <div class='d-flex flex-wrap align-items-center justify-content-between mb-12' style='gap: 0.75rem;'>
+            <div class='d-flex align-items-center' style='gap: 0.4rem;'>
+              <span class='font-size-12 text-muted mr-5'>Format:</span>
+              <button type='button' class='btn btn-sm' class:btn-primary={clipFormat === 'mp4'} class:btn-secondary={clipFormat !== 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
+              <button type='button' class='btn btn-sm' class:btn-primary={clipFormat === 'webm'} class:btn-secondary={clipFormat !== 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
+              <button type='button' class='btn btn-sm' class:btn-primary={clipFormat === 'gif'} class:btn-secondary={clipFormat !== 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
+            </div>
+            <label class='d-flex align-items-center font-size-13 text-white mb-0 pointer' style='gap: 0.45rem;'>
+              <input type='checkbox' disabled={clipExporting} bind:checked={clipIncludeSubs} />
+              <span>Burn in subtitles</span>
+            </label>
+          </div>
+          {#if clipFormat === 'gif'}
+            <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.75rem;'>
+              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+                <span class='font-size-12 text-muted'>Width:</span>
+                {#each [480, 640, 720] as w}
+                  <button type='button' class='btn btn-sm' class:btn-primary={clipGifWidth === w} class:btn-secondary={clipGifWidth !== w} disabled={clipExporting} on:click={() => { clipGifWidth = w }}>{w}p</button>
+                {/each}
+              </div>
+              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+                <span class='font-size-12 text-muted'>FPS:</span>
+                {#each [15, 24] as f}
+                  <button type='button' class='btn btn-sm' class:btn-primary={clipGifFps === f} class:btn-secondary={clipGifFps !== f} disabled={clipExporting} on:click={() => { clipGifFps = f }}>{f} fps</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          <div class='d-flex align-items-center justify-content-between flex-wrap pt-10 border-top border-secondary' style='gap: 0.65rem;'>
+            <div class='font-size-12 text-muted'>
+              Duration: <strong class='text-white'>{Math.max(0, Number(clipEndSec) - Number(clipStartSec)).toFixed(1)}s</strong>
+              {#if clipFormat === 'gif' && (Number(clipEndSec) - Number(clipStartSec)) > 30}
+                <span class='text-warning ml-5'>(GIF capped at 30s)</span>
+              {/if}
+            </div>
+            <div class='d-flex align-items-center' style='gap: 0.55rem;'>
+              <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
+                <FolderOpen size='1.4rem' class='mr-5' />Open Folder
+              </button>
+              {#if clipExporting}
+                <button type='button' class='btn btn-danger btn-sm' on:click={cancelClipExport}>Cancel Export</button>
+              {:else}
+                <button type='button' class='btn btn-primary btn-sm font-weight-bold px-15' disabled={Number(clipEndSec) <= Number(clipStartSec) + 0.2} on:click={runClipExport}>
+                  Export {clipFormat.toUpperCase()}
+                </button>
+              {/if}
+            </div>
+          </div>
         </div>
       </div>
     {/if}
@@ -4353,9 +4816,16 @@
               }] : []),
               ...(!externalPlayback ? [{
                 icon: ScreenShare,
-                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : 'Clean Screenshot (No Subs)',
+                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : 'Clean Screenshot (No Subs) [Z]',
                 close: true,
                 onSelect: () => takePlayerScreenshot({ includeSubs: false })
+              }] : []),
+              ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
+                icon: Film,
+                label: 'Clip & GIF Recorder (PC) [R]',
+                value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
+                close: true,
+                onSelect: () => openClipRecorder()
               }] : []),
               {
                 icon: SquarePen,
@@ -4441,17 +4911,17 @@
                   min: -9999,
                   max: 9999,
                   value: subDelay,
-                  onInput: (/** @type {number} */ value) => (subDelay = Number(value) || 0)
+                  onInput: (/** @type {number} */ value) => setSubDelay(Number(value) || 0)
                 },
                 {
                   label: 'Timing Nudge',
                   value: subDelay ? `${subDelay > 0 ? '+' : ''}${subDelay.toFixed(2)}s` : '0s',
                   children: [
-                    { label: '-0.25s (Earlier)', onSelect: () => (subDelay = Math.round((subDelay - 0.25) * 100) / 100) },
-                    { label: '-0.10s (Earlier)', onSelect: () => (subDelay = Math.round((subDelay - 0.1) * 100) / 100) },
-                    { label: 'Reset to 0s', onSelect: () => (subDelay = 0) },
-                    { label: '+0.10s (Later)', onSelect: () => (subDelay = Math.round((subDelay + 0.1) * 100) / 100) },
-                    { label: '+0.25s (Later)', onSelect: () => (subDelay = Math.round((subDelay + 0.25) * 100) / 100) }
+                    { label: '-0.25s (Earlier)', onSelect: () => setSubDelay(Math.round((subDelay - 0.25) * 100) / 100) },
+                    { label: '-0.10s (Earlier)', onSelect: () => setSubDelay(Math.round((subDelay - 0.1) * 100) / 100) },
+                    { label: 'Reset to 0s', onSelect: () => setSubDelay(0) },
+                    { label: '+0.10s (Later)', onSelect: () => setSubDelay(Math.round((subDelay + 0.1) * 100) / 100) },
+                    { label: '+0.25s (Later)', onSelect: () => setSubDelay(Math.round((subDelay + 0.25) * 100) / 100) }
                   ]
                 },
                 {
@@ -5774,5 +6244,31 @@
     height: 5.6rem;
     object-fit: cover;
     border-radius: 0.4rem;
+  }
+  .clip-recorder-card {
+    width: min(54rem, calc(100% - 3rem));
+    max-height: calc(100% - 3rem);
+    overflow-y: auto;
+    background: rgba(18, 21, 28, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 1rem;
+    padding: 1.5rem;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+  }
+  .clip-bounds-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    gap: 0.85rem;
+  }
+  .clip-bound-box {
+    background: rgba(30, 35, 46, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 0.65rem;
+    padding: 0.75rem;
+  }
+  .clip-live-pill {
+    border-radius: 999px;
+    padding: 0.45rem 1rem;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   }
 </style>

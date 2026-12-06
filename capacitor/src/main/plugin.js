@@ -92,6 +92,7 @@ export const RemoteDiscovery = {
   openBatterySettings: () => RemoteDiscoveryPlugin.openBatterySettings().catch(() => ({ ok: false })),
   openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),
   startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' })),
+  updateResumeShortcut: (opts = {}) => RemoteDiscoveryPlugin.updateResumeShortcut(opts).catch(() => ({ ok: false })),
   checkPublicHost: (host) => RemoteDiscoveryPlugin.checkPublicHost({ host }).then((r) => Boolean(r?.ok)).catch(() => false)
 }
 

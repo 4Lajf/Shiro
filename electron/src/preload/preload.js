@@ -657,15 +657,29 @@ if (typeof sharedTexture?.setSharedTextureReceiver === 'function') {
 
 ipcRenderer.on('mpv:swFrame', (_event, payload) => {
   if (!payload?.buffer || !payload.width || !payload.height) return
-  const ctx = getMpvCanvasContext(payload.width, payload.height)
+  const width = Number(payload.width)
+  const height = Number(payload.height)
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return
+  const ctx = getMpvCanvasContext(width, height)
   if (!ctx) return
   try {
     const raw = payload.buffer instanceof Uint8Array
       ? payload.buffer
       : new Uint8Array(payload.buffer)
-    const clamped = new Uint8ClampedArray(raw.buffer, raw.byteOffset, payload.width * payload.height * 4)
-    ctx.putImageData(new ImageData(clamped, payload.width, payload.height), 0, 0)
-    notifyMpvFrame({ width: payload.width, height: payload.height, frameSeq: payload.frameSeq || 0 })
+    const rowBytes = width * 4
+    const stride = Number(payload.stride) >= rowBytes ? Number(payload.stride) : rowBytes
+    if (raw.byteLength < stride * height) return
+    let clamped
+    if (stride === rowBytes) {
+      clamped = new Uint8ClampedArray(raw.buffer, raw.byteOffset, rowBytes * height)
+    } else {
+      clamped = new Uint8ClampedArray(rowBytes * height)
+      for (let y = 0; y < height; y++) {
+        clamped.set(raw.subarray(y * stride, y * stride + rowBytes), y * rowBytes)
+      }
+    }
+    ctx.putImageData(new ImageData(clamped, width, height), 0, 0)
+    notifyMpvFrame({ width, height, frameSeq: payload.frameSeq || 0 })
   } catch {}
 })
 
@@ -705,6 +719,10 @@ contextBridge.exposeInMainWorld('mpv', {
   saveScreenshot: (opts) => ipcRenderer.invoke('mpv:saveScreenshot', opts),
   checkSubSync: () => ipcRenderer.invoke('mpv:checkSubSync'),
   syncSubtitle: (opts) => ipcRenderer.invoke('mpv:syncSubtitle', opts),
+  getRecorderStatus: () => ipcRenderer.invoke('mpv:getRecorderStatus'),
+  exportClip: (opts) => ipcRenderer.invoke('mpv:exportClip', opts),
+  cancelClipExport: () => ipcRenderer.invoke('mpv:cancelClipExport'),
+  openClipsFolder: () => ipcRenderer.invoke('mpv:openClipsFolder'),
   onEvent: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on('mpv:event', handler)

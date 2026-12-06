@@ -27,7 +27,7 @@ const getShotTmpDir = () => (shotTmpDirCache ||= privateTmpDir('mpv-shots'))
 const SUB_FILE_EXT = new Set(['.ass', '.ssa', '.srt', '.vtt', '.sub', '.sup', '.idx'])
 const ALLOWED_COMMANDS = new Set(['seek', 'sub-add', 'frame-step', 'frame-back-step'])
 const ALLOWED_PROPERTIES = new Set([
-  'pause', 'speed', 'volume', 'mute', 'aid', 'vid', 'sid',
+  'pause', 'speed', 'volume', 'mute', 'aid', 'vid', 'sid', 'sub-visibility',
   'secondary-sid', 'secondary-sub-visibility', 'secondary-sub-pos',
   'sub-delay', 'audio-delay', 'sub-font', 'sub-font-provider',
   'sub-ass-style-overrides', 'sub-scale', 'sub-pos', 'sub-back-color',
@@ -78,6 +78,20 @@ function sanitizeFilename (name, fallback = 'sub.ass') {
   return base || fallback
 }
 
+const HEADER_NAME_RX = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const clampRenderDim = (v, fallback) => {
+  const n = Math.round(Number(v))
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  return Math.max(16, Math.min(16384, n))
+}
+
+function purgeTmpDirBestEffort (dir) {
+  if (!dir) return
+  fs.promises.readdir(dir).then((files) => Promise.all(
+    files.map((f) => fs.promises.unlink(path.join(dir, f)).catch(() => {}))
+  )).catch(() => {})
+}
+
 export class ElectronMpvController {
   #win
   #log
@@ -94,6 +108,9 @@ export class ElectronMpvController {
   #lastFrameDeltaMs = 0
   #lastRequestedTarget = ''
   #lastLoadedTarget = ''
+  #loadSeq = 0
+  #audioNormCfg = { mode: 'off', dialogueBoost: false }
+  #audioEqPreset = 'flat'
   #tempFiles = new Set()
   #destroyed = false
 
@@ -107,6 +124,7 @@ export class ElectronMpvController {
       shaderRoot = path.join(os.tmpdir(), 'shiru-mpv-shaders')
     }
     this.shaderManager = createShaderManager(shaderRoot)
+    purgeTmpDirBestEffort(getShotTmpDir())
   }
 
   setReceiverAttached (attached) {
@@ -129,23 +147,25 @@ export class ElectronMpvController {
 
   init ({ width = 1280, height = 720, hdr = false } = {}) {
     if (this.#destroyed) return { ok: false, error: 'Controller destroyed' }
+    const initW = Math.max(64, clampRenderDim(width, 1280))
+    const initH = Math.max(64, clampRenderDim(height, 720))
     if (this.#initialized && this.#player) {
-      if (width > 16 && height > 16) this.#player.resize(width, height)
+      this.#player.resize(initW, initH)
       return this.#initInfo || { ok: true, backend: 'libmpv' }
     }
 
     const libmpvPath = resolveBundledLibmpvPath()
     this.#player = new Mpv({
       libmpvPath,
-      width: Math.max(64, Math.round(width || 1280)),
-      height: Math.max(64, Math.round(height || 720)),
+      width: initW,
+      height: initH,
       onEvent: (ev) => this.#onMpvEvent(ev),
       onFrame: (frame) => this.#onMpvFrame(frame)
     })
 
     const res = this.#player.initialize({
-      width: Math.max(64, Math.round(width || 1280)),
-      height: Math.max(64, Math.round(height || 720)),
+      width: initW,
+      height: initH,
       hdr: !!hdr,
       preferGpu: true
     })
@@ -303,24 +323,34 @@ export class ElectronMpvController {
 
   resize (width, height) {
     if (!this.#player || !this.#initialized) return
-    const w = Math.max(64, Math.round(Number(width) || 0))
-    const h = Math.max(64, Math.round(Number(height) || 0))
-    if (w >= 64 && h >= 64) this.#player.resize(w, h)
+    const w = Math.max(64, clampRenderDim(width, 0))
+    const h = Math.max(64, clampRenderDim(height, 0))
+    if (Number.isFinite(Number(width)) && Number.isFinite(Number(height)) && w >= 64 && h >= 64) {
+      this.#player.resize(w, h)
+    }
   }
 
   async load ({ url = '', localPath = '', headers = null, startTime = 0 } = {}) {
+    if (this.#destroyed) return { ok: false, code: 'destroyed', error: 'Controller destroyed' }
     if (!this.#initialized) {
       const initRes = this.init()
       if (!initRes?.ok) return initRes
     }
+    const loadSeq = ++this.#loadSeq
     this.#cleanupTempFiles()
 
     let target = ''
     if (localPath && typeof localPath === 'string') {
       // Enforce Shiru's existing Library/picker path allowlist before opening any disk file directly.
       const check = await libraryFs.isAllowedVideoPathReal(localPath)
+      if (this.#destroyed || !this.#player || loadSeq !== this.#loadSeq) {
+        return { ok: false, code: 'cancelled', error: 'Load superseded' }
+      }
       if (check.notFound) return { ok: false, code: 'not-found', error: 'Video file could not be found on disk' }
       if (check.allowed && check.realPath) target = check.realPath
+    }
+    if (this.#destroyed || !this.#player || loadSeq !== this.#loadSeq) {
+      return { ok: false, code: 'cancelled', error: 'Load superseded' }
     }
     if (!target) {
       const cleaned = String(url || '').trim()
@@ -330,13 +360,15 @@ export class ElectronMpvController {
       target = cleaned
     }
 
+    this.#player.command('change-list', 'http-header-fields', 'clr', '')
     if (headers && typeof headers === 'object') {
-      const list = Object.entries(headers)
-        .filter(([k, v]) => k && v != null)
-        .map(([k, v]) => `${String(k).replace(/[\r\n]/g, '')}: ${String(v).replace(/[\r\n]/g, '')}`)
-      this.#player.property('http-header-fields', list.join(','))
-    } else {
-      this.#player.property('http-header-fields', '')
+      for (const [rawKey, rawVal] of Object.entries(headers)) {
+        if (!rawKey || rawVal == null) continue
+        const key = String(rawKey).trim()
+        const val = String(rawVal)
+        if (!HEADER_NAME_RX.test(key) || /[\r\n\0]/.test(val)) continue
+        this.#player.command('change-list', 'http-header-fields', 'append', `${key}: ${val}`)
+      }
     }
 
     // Start paused so PlayerPage's filler/resolve prompts and Syncplay metadata handshake control autoplay cleanly.
@@ -356,13 +388,14 @@ export class ElectronMpvController {
   }
 
   stop () {
+    this.#loadSeq++
     this.#cleanupTempFiles()
     if (!this.#player || !this.#initialized) return
     this.#player.command('stop')
   }
 
-  command (...args) {
-    if (!this.#player || !this.#initialized || !args.length) return -1
+  async command (...args) {
+    if (this.#destroyed || !this.#player || !this.#initialized || !args.length) return -1
     const strArgs = args.map((a) => String(a))
     const cmd = strArgs[0]
     if (!ALLOWED_COMMANDS.has(cmd)) return -1
@@ -370,26 +403,44 @@ export class ElectronMpvController {
       const target = String(strArgs[1] || '').trim()
       if (!target) return -1
       if (!/^https?:\/\//i.test(target)) {
+        const resolved = path.resolve(target)
+        const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+        const allowedRoots = [getSubTmpDir(), ...libraryFs.getRegisteredRoots()]
+        const inRootsLexically = (p) => {
+          const np = norm(p)
+          return allowedRoots.some((root) => {
+            const r = norm(root)
+            const prefix = r.endsWith(path.sep) ? r : r + path.sep
+            return np.startsWith(prefix)
+          })
+        }
+        // Gate UNC/device paths before touching disk so untrusted paths cannot trigger outbound SMB/NTLMv2 auth.
+        if ((libraryFs.isUncOrDevicePath(target) || libraryFs.isUncOrDevicePath(resolved)) && !inRootsLexically(resolved)) {
+          return -1
+        }
         let realTarget
         try {
-          realTarget = fs.realpathSync(path.resolve(target))
+          realTarget = await fs.promises.realpath(resolved)
         } catch {
           return -1
         }
+        if (this.#destroyed || !this.#player) return -1
         if (!SUB_FILE_EXT.has(path.extname(realTarget).toLowerCase())) return -1
-        const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
         const normReal = norm(realTarget)
-        const allowedRoots = [getSubTmpDir(), ...libraryFs.getRegisteredRoots()]
-        const inAllowed = allowedRoots.some((root) => {
+        let inAllowed = false
+        for (const root of allowedRoots) {
           const candidates = [root]
-          try { candidates.push(fs.realpathSync(root)) } catch {}
-          return candidates.some((cand) => {
+          try { candidates.push(await fs.promises.realpath(root)) } catch {}
+          if (candidates.some((cand) => {
             const r = norm(cand)
             const prefix = r.endsWith(path.sep) ? r : r + path.sep
             return normReal.startsWith(prefix)
-          })
-        })
-        if (!inAllowed) return -1
+          })) {
+            inAllowed = true
+            break
+          }
+        }
+        if (!inAllowed || this.#destroyed || !this.#player) return -1
         strArgs[1] = realTarget
       }
     }
@@ -457,8 +508,11 @@ export class ElectronMpvController {
     if (name === 'shiru-secondary-sub-style') {
       const opts = value && typeof value === 'object' ? value : {}
       if (opts.pos !== undefined) {
-        const pos = Math.max(0, Math.min(100, Math.round(Number(opts.pos))))
-        this.#player.property('secondary-sub-pos', pos)
+        const rawPos = Number(opts.pos)
+        if (Number.isFinite(rawPos)) {
+          const pos = Math.max(0, Math.min(100, Math.round(rawPos)))
+          this.#player.property('secondary-sub-pos', pos)
+        }
       }
       if (opts.assOverride !== undefined) {
         const ov = ['no', 'scale', 'force'].includes(String(opts.assOverride)) ? String(opts.assOverride) : 'no'
@@ -487,18 +541,25 @@ export class ElectronMpvController {
     }
   }
 
+  getActiveMediaInfo () {
+    if (!this.#player || !this.#initialized) return { path: '', subStreamIndex: 0 }
+    let mediaPath = ''
+    let subStreamIndex = 0
+    try {
+      const p = this.#player.getRawProperty('path', 'string')
+      if (typeof p === 'string') mediaPath = p.trim()
+    } catch {}
+    try {
+      const sid = Number(this.#player.getRawProperty('sid', 'int64'))
+      if (Number.isInteger(sid) && sid >= 1) subStreamIndex = sid - 1
+    } catch {}
+    return { path: mediaPath, subStreamIndex }
+  }
+
   #applyAudioEqPreset (preset = 'flat') {
     if (!this.#player || !this.#initialized) return -1
-    try { this.#player.command('af', 'remove', '@shiru_eq') } catch {}
-    const filters = {
-      vocal: '@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]',
-      bass: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]',
-      cinema: '@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]',
-      soft: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]'
-    }
-    const chain = filters[preset]
-    if (!chain) return 0
-    return this.#player.command('af', 'add', chain)
+    this.#audioEqPreset = String(preset || 'flat')
+    return this.#rebuildAudioFilterChain()
   }
 
   getAudioDevices () {
@@ -516,21 +577,45 @@ export class ElectronMpvController {
 
   #applyAudioFilters ({ mode = 'off', dialogueBoost = false } = {}) {
     if (!this.#player || !this.#initialized) return -1
-    // Remove only Shiru's labeled filters so user/mpv filters stay intact.
-    try { this.#player.command('af', 'remove', '@shiru_norm') } catch {}
-    try { this.#player.command('af', 'remove', '@shiru_dialogue') } catch {}
+    this.#audioNormCfg = { mode: String(mode || 'off'), dialogueBoost: Boolean(dialogueBoost) }
+    return this.#rebuildAudioFilterChain()
+  }
+
+  #rebuildAudioFilterChain () {
+    if (!this.#player || !this.#initialized) return -1
+    // Remove only Shiru's labeled filters so user/mpv filters stay intact, then rebuild in deterministic order with headroom limiter.
+    for (const label of ['@shiru_eq', '@shiru_dialogue', '@shiru_norm', '@shiru_limiter']) {
+      try { this.#player.command('af', 'remove', label) } catch {}
+    }
+    const filters = {
+      vocal: '@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]',
+      bass: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]',
+      cinema: '@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]',
+      soft: '@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]'
+    }
     let rc = 0
-    if (mode === 'balanced') {
-      rc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]')
-    } else if (mode === 'night') {
-      rc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]')
+    let hasBoost = false
+    const eqChain = Object.hasOwn(filters, this.#audioEqPreset) ? filters[this.#audioEqPreset] : ''
+    if (eqChain) {
+      rc = this.#player.command('af', 'add', eqChain)
+      if (this.#audioEqPreset !== 'soft') hasBoost = true
     }
-    if (rc < 0) {
-      this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=${mode}, rc=${rc})`)
-    }
-    if (dialogueBoost) {
+    if (this.#audioNormCfg.dialogueBoost) {
       const drc = this.#player.command('af', 'add', '@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]')
       if (drc < 0) this.#log?.warn?.(`[mpv] dialogue boost filter failed to apply (rc=${drc})`)
+      else hasBoost = true
+    }
+    if (this.#audioNormCfg.mode === 'balanced') {
+      const nrc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]')
+      if (nrc < 0) this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=balanced, rc=${nrc})`)
+      if (rc === 0) rc = nrc
+    } else if (this.#audioNormCfg.mode === 'night') {
+      const nrc = this.#player.command('af', 'add', '@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]')
+      if (nrc < 0) this.#log?.warn?.(`[mpv] audio normalization filter failed to apply (mode=night, rc=${nrc})`)
+      if (rc === 0) rc = nrc
+    }
+    if (hasBoost) {
+      try { this.#player.command('af', 'add', '@shiru_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]') } catch {}
     }
     return rc
   }
@@ -559,16 +644,21 @@ export class ElectronMpvController {
   }
 
   async addSubtitleContent ({ content = '', name = 'Subtitle.ass', select = true } = {}) {
-    if (!this.#player || !this.#initialized || !content) return { ok: false }
+    if (this.#destroyed || !this.#player || !this.#initialized || !content) return { ok: false }
     const text = String(content)
     if (Buffer.byteLength(text, 'utf8') > MAX_SUBTITLE_CONTENT_BYTES) return { ok: false, error: 'Subtitle content exceeds 15 MB limit' }
     const subDir = getSubTmpDir()
     await fs.promises.mkdir(subDir, { recursive: true, mode: 0o700 })
+    if (this.#destroyed || !this.#player) return { ok: false }
     let safe = sanitizeFilename(name, 'Subtitle.ass')
     const ext = path.extname(safe).toLowerCase()
     if (!SUB_FILE_EXT.has(ext)) safe = `${safe.replace(/\.[^.]+$/, '') || 'Subtitle'}.ass`
     const tmpPath = path.join(subDir, `${crypto.randomUUID()}-${safe}`)
     await fs.promises.writeFile(tmpPath, text, 'utf8')
+    if (this.#destroyed || !this.#player) {
+      try { await fs.promises.unlink(tmpPath) } catch {}
+      return { ok: false }
+    }
     this.#tempFiles.add(tmpPath)
     const title = safe.replace(/\.[^.]+$/, '')
     this.#player.command('sub-add', tmpPath, select ? 'select' : 'auto', title)
@@ -576,13 +666,14 @@ export class ElectronMpvController {
   }
 
   async screenshot ({ includeSubs = true } = {}) {
-    if (!this.#player || !this.#initialized) return null
+    if (this.#destroyed || !this.#player || !this.#initialized) return null
     const shotDir = getShotTmpDir()
     await fs.promises.mkdir(shotDir, { recursive: true, mode: 0o700 })
+    if (this.#destroyed || !this.#player) return null
     const tmpPath = path.join(shotDir, `${crypto.randomUUID()}.png`)
     try {
       const code = this.#player.commandSync('screenshot-to-file', tmpPath, includeSubs ? 'subtitles' : 'video')
-      if (code < 0 || !fs.existsSync(tmpPath)) return null
+      if (this.#destroyed || code < 0 || !fs.existsSync(tmpPath)) return null
       const buf = await fs.promises.readFile(tmpPath)
       return { bytes: new Uint8Array(buf) }
     } finally {

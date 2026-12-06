@@ -35,7 +35,13 @@
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
   import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from '@/modules/descriptionHtml.js'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download } from 'lucide-svelte'
+  import { buildFranchiseWatchOrder } from '@/modules/anime/franchiseGraph.js'
+  import { grabMissing } from '@/modules/seasonal/grab/client.js'
+  import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
+  import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
+  import { toast } from 'svelte-sonner'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -123,6 +129,75 @@
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   $: userProgress =  ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media?.mediaListEntry?.status) && media?.mediaListEntry?.progress
+  $: airedMaxForShow = staticMedia
+    ? (Number(getMediaMaxEp(staticMedia, true)) || (staticMedia.status === 'FINISHED' ? Number(staticMedia.episodes) || 0 : 0))
+    : 0
+  $: watchedForShow = Number(media?.mediaListEntry?.progress) || 0
+  $: remainingUnwatched = (staticMedia && staticMedia.status !== 'NOT_YET_RELEASED' && !watched && airedMaxForShow > watchedForShow)
+    ? (airedMaxForShow - watchedForShow)
+    : 0
+
+  let downloadingRemaining = false
+  async function downloadRemainingEpisodes () {
+    if (!staticMedia?.id || remainingUnwatched < 1 || downloadingRemaining) return
+    const showName = anilistClient.title(staticMedia) || 'Anime'
+    downloadingRemaining = true
+    try {
+      if ((SUPPORTS.isTV || SUPPORTS.isAndroid) && remoteServerEnabled.value) {
+        const startEp = Math.max(1, watchedForShow + 1)
+        const endEp = Math.min(airedMaxForShow, startEp + 23)
+        let queued = 0
+        for (let ep = startEp; ep <= endEp; ep += 1) {
+          const ok = await sendDownloadToRemote(buildRemoteDownloadPayload({ media: staticMedia, episode: ep }))
+          if (ok) queued += 1
+        }
+        if (queued > 0) {
+          toast.success(showName, { description: `Queued ${queued} remaining episode${queued === 1 ? '' : 's'} on your PC.` })
+        }
+        return
+      }
+      const res = await grabMissing({
+        anilistId: staticMedia.id,
+        progress: watchedForShow,
+        latestAired: airedMaxForShow
+      })
+      if (res?.picker) {
+        toast.message(`${showName} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
+        modal.open(modal.TORRENT_MENU, { media: staticMedia, episode: res.picker.episode })
+      } else if (res?.ok) toast.success(showName, { description: `Downloading ${remainingUnwatched} remaining episode${remainingUnwatched === 1 ? '' : 's'}.` })
+      else toast.message(showName, { description: reasonLabel(res?.reason || 'no_match') })
+    } catch (err) {
+      console.error('download remaining failed', err)
+      toast.error(showName, { description: 'Could not queue remaining episodes. Try again, or choose a download yourself.' })
+    } finally {
+      downloadingRemaining = false
+    }
+  }
+
+  let relationsViewMode = 'cards'
+  $: filteredRelations = (staticMedia?.relations?.edges || [])
+    .filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai')) && !missingIds.includes(node.id))
+    .sort((a, b) => (a.node.seasonYear || Infinity) - (b.node.seasonYear || Infinity))
+  $: franchiseGraph = staticMedia
+    ? buildFranchiseWatchOrder(staticMedia, { mediaLookup: $mediaCache, allowedEdges: filteredRelations })
+    : { mainChain: [], sideBranches: [], totalCount: 0, completedCount: 0 }
+
+  function statusBadgeLabel (st) {
+    if (st === 'COMPLETED') return 'Completed'
+    if (st === 'CURRENT') return 'Watching'
+    if (st === 'REPEATING') return 'Rewatching'
+    if (st === 'PLANNING') return 'Planning'
+    if (st === 'PAUSED') return 'Paused'
+    if (st === 'DROPPED') return 'Dropped'
+    return ''
+  }
+
+  function statusBadgeClass (st) {
+    if (st === 'COMPLETED') return 'fg-status-done'
+    if (st === 'CURRENT' || st === 'REPEATING') return 'fg-status-watching'
+    if (st === 'PLANNING') return 'fg-status-plan'
+    return 'fg-status-other'
+  }
   $: missingIds = staticMedia && []
   $: recommendations = staticMedia && anilistClient.recommendations({ id: staticMedia.id })
   // The rest of the show's page on AniList (characters, staff, and the facts behind "More details"): one request a show, asked
@@ -370,6 +445,19 @@
                         </svelte:fragment>
                       </WhenAvailableButton>
                     </span>
+                    {#if remainingUnwatched > 1 && (!SUPPORTS.isTV || $remoteServerEnabled)}
+                      <button
+                        type='button'
+                        class='btn btn-lg bg-dark-light font-weight-semi-bold shadow-none border-0 d-inline-flex align-items-center ml-10'
+                        style='gap: 0.6rem; padding: 0 1.4rem;'
+                        title='Download all remaining aired unwatched episodes'
+                        disabled={downloadingRemaining}
+                        use:click={downloadRemainingEpisodes}
+                      >
+                        <Download size='1.6rem' />
+                        <span>{downloadingRemaining ? 'Queueing...' : `Download Remaining (${remainingUnwatched})`}</span>
+                      </button>
+                    {/if}
                   </div>
                   <div class='hero-footer d-flex flex-wrap align-items-center' class:wrapped={footerWrapped} use:watchFooter>
                     {#if staticMedia.id || staticMedia.idMal}
@@ -429,19 +517,123 @@
             <ThemeSongs media={staticMedia} {hasSpoiler} />
             <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
-              <ToggleList list={ staticMedia.relations?.edges?.filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai')) && !missingIds.includes(node.id)).sort((a, b) => (a.node.seasonYear || Infinity) - (b.node.seasonYear || Infinity)) } promise={searchIDS} let:item let:promise title='Relations'>
-                {#await promise}
-                  <div class='small-card'>
-                    <SmallCardSk />
+              {#if filteredRelations.length}
+                <div class='relations-view-bar d-flex align-items-center justify-content-end mt-15 mb-5' style='gap: 0.5rem;'>
+                  <span class='font-size-12 text-muted mr-5'>Relations view:</span>
+                  <button
+                    type='button'
+                    class='btn btn-sm d-inline-flex align-items-center'
+                    class:btn-primary={relationsViewMode === 'cards'}
+                    class:bg-dark-light={relationsViewMode !== 'cards'}
+                    style='gap: 0.4rem;'
+                    on:click={() => { relationsViewMode = 'cards' }}
+                  >
+                    <LayoutGrid size='1.35rem' />
+                    <span>Cards</span>
+                  </button>
+                  <button
+                    type='button'
+                    class='btn btn-sm d-inline-flex align-items-center'
+                    class:btn-primary={relationsViewMode === 'timeline'}
+                    class:bg-dark-light={relationsViewMode !== 'timeline'}
+                    style='gap: 0.4rem;'
+                    on:click={() => { relationsViewMode = 'timeline' }}
+                  >
+                    <GitBranch size='1.35rem' />
+                    <span>Watch Order Graph</span>
+                  </button>
+                </div>
+              {/if}
+              {#if relationsViewMode === 'timeline' && filteredRelations.length}
+                <div class='franchise-graph-wrap mt-10 mb-20'>
+                  <div class='w-full d-flex flex-row align-items-center pb-10'>
+                    <hr class='w-full' />
+                    <div class='font-size-18 font-weight-semi-bold px-20 text-white text-nowrap'>Franchise Watch Order</div>
+                    <hr class='w-full' />
                   </div>
-                {:then res}
-                  {#if res}
-                    <div class='small-card'>
-                      <SmallCard data={item.node} type={item.relationType.replace(/_/g, ' ').toLowerCase()} />
+                  {#if franchiseGraph.totalCount > 1}
+                    <div class='font-size-12 text-muted mb-12 text-center'>
+                      {franchiseGraph.completedCount} of {franchiseGraph.totalCount} entries completed · Click any entry to open details
                     </div>
                   {/if}
-                {/await}
-              </ToggleList>
+                  <div class='fg-chain d-flex align-items-stretch overflow-x-auto pb-10'>
+                    {#each franchiseGraph.mainChain as node, idx (node.id)}
+                      {#if idx > 0}
+                        <div class='fg-connector d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
+                          <ArrowRight size='1.8rem' class='text-muted' />
+                        </div>
+                      {/if}
+                      <button
+                        type='button'
+                        class='fg-node d-flex align-items-center text-left flex-shrink-0'
+                        class:fg-current={node.isCurrent}
+                        on:click={() => { if (!node.isCurrent) modal.open(modal.ANIME_DETAILS, node.media) }}
+                      >
+                        <div class='fg-order-pill'>{node.orderIndex}</div>
+                        {#if node.cover}
+                          <img src={node.cover} alt='' class='fg-poster flex-shrink-0' />
+                        {/if}
+                        <div class='fg-meta mw-0'>
+                          <div class='d-flex align-items-center flex-wrap' style='gap: 0.35rem;'>
+                            <span class='fg-rel-tag'>{node.relationLabel}</span>
+                            {#if statusBadgeLabel(node.listStatus)}
+                              <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
+                            {/if}
+                          </div>
+                          <div class='fg-title text-white font-weight-bold text-truncate' title={node.title}>{node.title}</div>
+                          <div class='fg-sub text-muted font-size-11'>
+                            {node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
+                          </div>
+                        </div>
+                      </button>
+                    {/each}
+                  </div>
+                  {#if franchiseGraph.sideBranches.length}
+                    <div class='fg-branch-section mt-10 pt-10'>
+                      <div class='font-size-12 text-muted font-weight-semi-bold mb-8'>Side Stories, Movies &amp; Spin-Offs</div>
+                      <div class='fg-branches d-flex flex-wrap' style='gap: 0.7rem;'>
+                        {#each franchiseGraph.sideBranches as node (node.id)}
+                          <button
+                            type='button'
+                            class='fg-node fg-side-node d-flex align-items-center text-left'
+                            on:click={() => modal.open(modal.ANIME_DETAILS, node.media)}
+                          >
+                            {#if node.cover}
+                              <img src={node.cover} alt='' class='fg-poster-sm flex-shrink-0' />
+                            {/if}
+                            <div class='fg-meta mw-0'>
+                              <div class='d-flex align-items-center flex-wrap' style='gap: 0.35rem;'>
+                                <span class='fg-rel-tag'>{node.relationLabel}</span>
+                                {#if statusBadgeLabel(node.listStatus)}
+                                  <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
+                                {/if}
+                              </div>
+                              <div class='fg-title text-white font-weight-semi-bold text-truncate' title={node.title}>{node.title}</div>
+                              <div class='fg-sub text-muted font-size-11'>
+                                {node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
+                              </div>
+                            </div>
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              {:else}
+                <ToggleList list={filteredRelations} promise={searchIDS} let:item let:promise title='Relations'>
+                  {#await promise}
+                    <div class='small-card'>
+                      <SmallCardSk />
+                    </div>
+                  {:then res}
+                    {#if res}
+                      <div class='small-card'>
+                        <SmallCard data={item.node} type={item.relationType.replace(/_/g, ' ').toLowerCase()} />
+                      </div>
+                    {/if}
+                  {/await}
+                </ToggleList>
+              {/if}
               {#await recommendations then res}
                 {@const media = res?.data?.Media}
                 {#if media}
@@ -733,5 +925,113 @@
   @media (pointer: coarse) {
     .icon-tray { padding: 0; gap: .6rem; }
     .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
+  }
+  .franchise-graph-wrap {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0.9rem;
+    padding: 1.2rem 1.4rem;
+  }
+  .fg-chain {
+    gap: 0.55rem;
+  }
+  .fg-connector {
+    min-width: 2.2rem;
+    opacity: 0.7;
+  }
+  .fg-node {
+    position: relative;
+    width: 24rem;
+    gap: 0.85rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(24, 28, 38, 0.85);
+    color: inherit;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+  .fg-node:hover, .fg-node:focus-visible {
+    border-color: rgba(120, 175, 255, 0.85);
+    background: rgba(44, 58, 86, 0.85);
+    outline: none;
+  }
+  .fg-node.fg-current {
+    border-color: var(--tertiary-color, #4e84eb);
+    background: rgba(65, 118, 220, 0.22);
+    cursor: default;
+  }
+  .fg-side-node {
+    width: 22rem;
+  }
+  .fg-order-pill {
+    position: absolute;
+    top: -0.55rem;
+    left: -0.55rem;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    background: var(--tertiary-color, #4e84eb);
+    color: #fff;
+    font-size: 1.1rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  }
+  .fg-poster {
+    width: 4.4rem;
+    height: 6.2rem;
+    object-fit: cover;
+    border-radius: 0.4rem;
+  }
+  .fg-poster-sm {
+    width: 3.6rem;
+    height: 5rem;
+    object-fit: cover;
+    border-radius: 0.35rem;
+  }
+  .fg-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    flex: 1;
+  }
+  .fg-title {
+    font-size: 1.3rem;
+    line-height: 1.25;
+  }
+  .fg-rel-tag {
+    font-size: 1rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: rgba(255, 255, 255, 0.72);
+  }
+  .fg-status-pill {
+    font-size: 1rem;
+    font-weight: 700;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+  }
+  .fg-status-done {
+    background: rgba(52, 199, 89, 0.22);
+    color: #7ae596;
+  }
+  .fg-status-watching {
+    background: rgba(78, 132, 235, 0.28);
+    color: #9dc2ff;
+  }
+  .fg-status-plan {
+    background: rgba(245, 185, 66, 0.2);
+    color: #ffd166;
+  }
+  .fg-status-other {
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .fg-branch-section {
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
   }
 </style>

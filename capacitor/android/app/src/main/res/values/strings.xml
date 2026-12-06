@@ -4,4 +4,10 @@
     <string name="title_activity_main">Shiru</string>
     <string name="package_name">watch.shiru</string>
     <string name="custom_url_scheme">watch.shiru</string>
+    <string name="shortcut_schedule_short">Schedule</string>
+    <string name="shortcut_schedule_long">Today\'s Airing Schedule</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search Anime</string>
+    <string name="shortcut_library_short">Library</string>
+    <string name="shortcut_library_long">Open My Library</string>
 </resources>

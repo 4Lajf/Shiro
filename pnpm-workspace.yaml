@@ -7,6 +7,7 @@ allowBuilds:
   electron: true
   electron-libmpv: true
   electron-winstaller: true
+  ffmpeg-static: true
   fs-native-extensions: true
   fsctl: true
   ip-set: true

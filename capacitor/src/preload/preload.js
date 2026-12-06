@@ -182,11 +182,24 @@ window.common = {
   resetLog: async () => ipcWire.invoke('common:resetLog'),
   notify: (opts) => ipcWire.send('common:notify', opts),
   windowReady: () => ipcWire.send('common:windowReady'),
-  openURI: async (uri) => Browser.open({ url: uri }),
+  openURI: async (uri) => {
+    const raw = String(uri || '').trim()
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+      return Browser.open({ url: parsed.href })
+    } catch {}
+  },
   pickFile: async (title) => '', // Currently not used for Capacitor...
   pickFolder: async (title) => ipcWire.invoke('common:pickFolder'),
   linkAccount: async (uri) => {
-    Browser.open({ url: uri })
+    const raw = String(uri || '').trim()
+    try {
+      const parsed = new URL(raw)
+      const allowedHosts = new Set(['anilist.co', 'www.anilist.co', 'myanimelist.net', 'www.myanimelist.net'])
+      if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname.toLowerCase())) return null
+      Browser.open({ url: parsed.href })
+    } catch {}
     return null // no token
   },
   handleProtocol: (data) => ipcWire.send('common:handleProtocol', data),
@@ -317,6 +330,7 @@ window.android = {
   openPowerSettings: () => RemoteDiscovery.openPowerSettings(),
   scanQrCode: () => QrScanner.scan(),
   startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscovery.startVoiceSearch(prompt),
+  updateResumeShortcut: (opts = {}) => RemoteDiscovery.updateResumeShortcut(opts),
   notifyNewRemoteEpisode: async ({ title = 'New episode ready on PC', body = '' } = {}) => {
     try {
       const perm = await LocalNotifications.checkPermissions()

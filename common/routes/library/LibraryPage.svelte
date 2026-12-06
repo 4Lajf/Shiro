@@ -1,7 +1,7 @@
 <script context='module'>
   import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
+  import { Search, ChevronUp, ChevronDown, Shuffle } from 'lucide-svelte'
   import Fuse from 'fuse.js'
   import { status } from '@/modules/networking.js'
   import { ensureAniListScoreFormat } from '@/modules/settings.js'
@@ -768,6 +768,24 @@
   // A window the panel opens (Details, the release picker, Fix the search) goes over it: the panel steps back under the windows' layer
   // while one is open, and the remote's arrows stay in that window (review of 3 Dec).
   $: windowOver = Object.keys($modal || {}).length > 0 || $overridesPanelOpen
+
+  let lastRandomMediaId = null
+  function pickRandomAnime () {
+    const pool = filteredCards
+    if (!pool.length) {
+      toast.message('No anime in this tab to pick from.')
+      return
+    }
+    const candidates = pool.length > 1
+      ? pool.filter((c) => c.media.id !== lastRandomMediaId)
+      : pool
+    const picked = candidates[Math.floor(Math.random() * candidates.length)] || pool[0]
+    if (!picked?.media) return
+    lastRandomMediaId = picked.media.id
+    selectedMediaId = picked.media.id
+    modal.open(modal.ANIME_DETAILS, picked.media)
+    toast.success(`Random pick: ${anilistClient.title(picked.media)}`, { duration: 4_000 })
+  }
 </script>
 
 <svelte:window on:keydown={onPanelKey} />
@@ -781,16 +799,29 @@
         <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
       {/if}
     </div>
-    <div class='input-group filter-input h-40 flex-shrink-0'>
-      <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-      <input
-        type='search'
-        class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
-        autocomplete='off'
-        spellcheck='false'
-        data-option='search'
-        placeholder='Filter by title'
-        bind:value={searchText} />
+    <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.75rem;'>
+      <button
+        type='button'
+        class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
+        style='gap: 0.55rem; padding: 0 1.2rem;'
+        title='Pick a random anime from this tab'
+        disabled={!filteredCards.length}
+        on:click={pickRandomAnime}
+      >
+        <Shuffle size='1.6rem' />
+        <span>Random</span>
+      </button>
+      <div class='input-group filter-input h-40 flex-shrink-0'>
+        <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+        <input
+          type='search'
+          class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
+          autocomplete='off'
+          spellcheck='false'
+          data-option='search'
+          placeholder='Filter by title'
+          bind:value={searchText} />
+      </div>
     </div>
   </div>
 

@@ -72,9 +72,10 @@ export default class Protocol {
    */
   async handleTorrentFile(fileUri) {
     const MAX_TORRENT_BYTES = 25 * 1024 * 1024
-    let path = String(fileUri || '')
+    let path = String(fileUri || '').trim()
     if (!path) return
-    if (path.startsWith('content://')) {
+    const lower = path.toLowerCase()
+    if (lower.startsWith('content://')) {
       try {
         const u = new URL(path)
         const host = (u.hostname || '').toLowerCase()
@@ -82,15 +83,24 @@ export default class Protocol {
       } catch {
         return
       }
-    } else if (path.startsWith('file://')) {
+    } else if (lower.startsWith('file://')) {
       try {
         path = decodeURIComponent(path.slice('file://'.length))
       } catch {
         return
       }
-      const norm = path.replace(/\/+/g, '/')
-      if (!norm.startsWith('/') || norm.includes('..') || /^\/(?:data\/(?:data|user|user_de)|proc)\//i.test(norm)) return
+      const parts = path.replace(/\\/g, '/').split('/')
+      const resolved = []
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue
+        if (seg === '..') return
+        resolved.push(seg)
+      }
+      const norm = '/' + resolved.join('/')
+      if (!resolved.length || /^\/(?:data\/(?:data|user|user_de)|proc)\//i.test(norm)) return
       path = norm
+    } else {
+      return
     }
     try {
       const info = await Filesystem.stat({ path })
@@ -107,7 +117,9 @@ export default class Protocol {
    */
   sendToken(line) {
     if (typeof line !== 'string') return
-    let token = line.split('access_token=')[1]?.split('&token_type')[0]
+    const stripped = line.replace(/^[#?]+/, '')
+    const params = new URLSearchParams(stripped)
+    let token = params.get('access_token') || line.split('access_token=')[1]?.split('&')[0]
     if (token) {
       if (token.endsWith('/')) token = token.slice(0, -1)
       ipcWire.send('common:onProviderToken', 'anilist', { token })
@@ -119,8 +131,10 @@ export default class Protocol {
    */
   sendMalToken(line) {
     if (typeof line !== 'string') return
-    let code = line.split('code=')[1]?.split('&state')[0]
-    let state = line.split('&state=')[1]
+    const stripped = line.replace(/^[#?]+/, '')
+    const params = new URLSearchParams(stripped)
+    let code = params.get('code') || line.split('code=')[1]?.split('&')[0]
+    let state = params.get('state') || line.split('&state=')[1]?.split('&')[0]
     if (code && state) {
       if (code.endsWith('/')) code = code.slice(0, -1)
       if (state.endsWith('/')) state = state.slice(0, -1)
@@ -181,6 +195,15 @@ export default class Protocol {
       } catch {}
       return
     }
+    // Handle Android launcher app-icon shortcuts (`shiru://shortcut/schedule|search|library`)
+    if (/^shiru:\/\/shortcut\//i.test(String(text || '').trim())) {
+      const action = String(text).trim().replace(/^shiru:\/\/shortcut\//i, '').split(/[/?#]/)[0].toLowerCase()
+      if (action === 'schedule') ipcWire.send('common:onRequestPage', 'schedule')
+      else if (action === 'search') ipcWire.send('common:onRequestPage', 'search')
+      else if (action === 'library') ipcWire.send('common:onRequestPage', 'torrent_manager')
+      else ipcWire.send('common:onRequestPage', 'home')
+      return
+    }
     // Handle Android TV Home deep links (`shiru://home`)
     if (/^shiru:\/\/home(?:\/|\?|$)/i.test(String(text || '').trim())) {
       ipcWire.send('common:onRequestPage', 'home')
@@ -194,7 +217,7 @@ export default class Protocol {
         if (Number.isSafeInteger(id) && id > 0) {
           const epParam = u.searchParams.get('episode')
           const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
-          if (Number.isFinite(epNum) && epNum > 0) {
+          if (Number.isFinite(epNum) && epNum >= 0) {
             ipcWire.send('common:onRequestPlay', { id: String(id), episode: epNum })
           } else {
             ipcWire.send('common:onRequestModal', 'anime_details', { id: String(id) })
