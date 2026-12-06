@@ -9,7 +9,7 @@
   import { settings } from '@/modules/settings.js'
   import { setStyle } from '@/modules/themes.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { COMMON } from '@/modules/bridge.js'
+  import { COMMON, ELECTRON } from '@/modules/bridge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   import { storedSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
@@ -88,6 +88,9 @@
   let chosenSubLang = 'eng'
   let chosenResolution = '1080'
   let chosenTheme = 'default-dark'
+  let loginItemSupported = false
+  let chosenOpenAtLogin = false
+  let chosenStartMinimized = true
 
   $: isKit = !!kit
   $: if (kit) {
@@ -99,12 +102,15 @@
     chosenSubLang = kit.chosenSubLang ?? 'eng'
     chosenResolution = kit.chosenResolution ?? '1080'
     chosenTheme = kit.chosenTheme || 'default-dark'
+    chosenOpenAtLogin = !!kit.chosenOpenAtLogin
+    chosenStartMinimized = kit.chosenStartMinimized ?? true
     pickingFolder = !!kit.pickingFolder
   }
 
   $: showTitleLangRow = kit ? (kit.showTitleLangRow ?? true) : !Helper.isAniAuth()
   $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isAndroid
   $: showAutoGrabRow = kit ? (kit.showAutoGrabRow ?? true) : KEEPS_DOWNLOAD_RECORDS
+  $: showStartupRow = kit ? (kit.showStartupRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && loginItemSupported)
   $: tempFolderPath = kit ? (kit.temporaryFolder ?? null) : $temporaryFolder
 
   function currentSnapshot (action) {
@@ -116,7 +122,9 @@
       audioLanguage: chosenAudioLang,
       subtitleLanguage: chosenSubLang,
       resolution: chosenResolution,
-      presetTheme: chosenTheme
+      presetTheme: chosenTheme,
+      openAtLogin: chosenOpenAtLogin,
+      startMinimized: chosenStartMinimized
     }
   }
 
@@ -130,6 +138,15 @@
     chosenSubLang = typeof s.subtitleLanguage === 'string' ? s.subtitleLanguage : 'eng'
     chosenResolution = ['2160', '1080', '720', ''].includes(seasonal?.resolution) ? seasonal.resolution : (['2160', '1080', '720', ''].includes(s.rssQuality) ? s.rssQuality : '1080')
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
+
+    if (!kit && !SUPPORTS.isAndroid && typeof ELECTRON.getLoginItem === 'function') {
+      ELECTRON.getLoginItem().then((st) => {
+        if (!st) return
+        loginItemSupported = !!st.supported
+        chosenOpenAtLogin = !!st.openAtLogin
+        chosenStartMinimized = st.openAtLogin ? !!st.startMinimized : true
+      }).catch(() => {})
+    }
 
     if (kit || preview) {
       open = true
@@ -162,6 +179,16 @@
     kit?.onAction?.(currentSnapshot('autoGrab'))
   }
 
+  function setOpenAtLogin (next) {
+    chosenOpenAtLogin = !!next
+    kit?.onAction?.(currentSnapshot('openAtLogin'))
+  }
+
+  function setStartMinimized (next) {
+    chosenStartMinimized = !!next
+    kit?.onAction?.(currentSnapshot('startMinimized'))
+  }
+
   function applyAndClose (action) {
     if (kit) {
       kit.onAction?.(currentSnapshot(action))
@@ -188,6 +215,12 @@
     settings.value = { ...settings.value, ...settingsPatch }
     if (Object.keys(seasonalPatch).length) {
       updateSeasonalSettings(seasonalPatch)
+    }
+    if (action === 'save' && showStartupRow && typeof ELECTRON.setLoginItem === 'function') {
+      ELECTRON.setLoginItem({
+        openAtLogin: chosenOpenAtLogin,
+        startMinimized: chosenOpenAtLogin ? chosenStartMinimized : false
+      }).catch(() => {})
     }
     if (action === 'save' && settingsPatch.presetTheme && settingsPatch.presetTheme !== prevTheme) {
       setStyle()
@@ -416,6 +449,60 @@
               >On</button>
             </div>
           </div>
+        {/if}
+
+        {#if showStartupRow}
+          <div class='setup-row'>
+            <div class='setup-row-text'>
+              <div class='setup-row-title'>Launch on system startup</div>
+              <div class='setup-row-desc'>Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.</div>
+            </div>
+            <div class='setup-seg' role='radiogroup' aria-label='Launch on system startup'>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={!chosenOpenAtLogin}
+                class='seg-opt'
+                class:active={!chosenOpenAtLogin}
+                on:click={() => setOpenAtLogin(false)}
+              >Off</button>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={chosenOpenAtLogin}
+                class='seg-opt'
+                class:active={chosenOpenAtLogin}
+                on:click={() => setOpenAtLogin(true)}
+              >On</button>
+            </div>
+          </div>
+
+          {#if chosenOpenAtLogin}
+            <div class='setup-row'>
+              <div class='setup-row-text'>
+                <div class='setup-row-title'>Start minimized to system tray</div>
+                <div class='setup-row-desc'>Keep Shiru quietly in the tray on startup instead of opening the main window.</div>
+              </div>
+              <div class='setup-seg' role='radiogroup' aria-label='Start minimized to system tray'>
+                <button
+                  type='button'
+                  role='radio'
+                  aria-checked={!chosenStartMinimized}
+                  class='seg-opt'
+                  class:active={!chosenStartMinimized}
+                  on:click={() => setStartMinimized(false)}
+                >Off</button>
+                <button
+                  type='button'
+                  role='radio'
+                  aria-checked={chosenStartMinimized}
+                  class='seg-opt'
+                  class:active={chosenStartMinimized}
+                  on:click={() => setStartMinimized(true)}
+                >On</button>
+              </div>
+            </div>
+          {/if}
         {/if}
       </div>
 

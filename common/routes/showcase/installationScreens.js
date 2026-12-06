@@ -82,6 +82,8 @@ export const INSTALLATION_SCREENS = [
     kit: () => ({
       chosenFolder: CHOSEN_FOLDER,
       chosenAutoGrab: true,
+      chosenOpenAtLogin: true,
+      chosenStartMinimized: true,
       temporaryFolder: TEMP_FOLDER,
       showFolderRow: true,
       showAutoGrabRow: true,
