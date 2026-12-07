@@ -33,10 +33,6 @@ extraResources:
     to: mpv
     filter:
       - "**/*"
-  - from: resources/ffmpeg
-    to: ffmpeg
-    filter:
-      - "**/*"
 toolsets:
   appimage: "1.0.2"
 portable:

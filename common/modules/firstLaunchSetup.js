@@ -63,6 +63,7 @@ export function buildFirstLaunchPatch ({
   subtitleLanguage,
   resolution,
   presetTheme,
+  clipRecorderEnabled,
   keepsDownloadRecords = true,
   isAndroid = false
 }) {
@@ -95,6 +96,9 @@ export function buildFirstLaunchPatch ({
     }
     if (typeof presetTheme === 'string' && VALID_THEMES.has(presetTheme)) {
       settingsPatch.presetTheme = presetTheme
+    }
+    if (!isAndroid && typeof clipRecorderEnabled === 'boolean') {
+      settingsPatch.clipRecorderEnabled = clipRecorderEnabled
     }
   }
 

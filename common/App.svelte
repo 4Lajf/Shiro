@@ -37,6 +37,8 @@
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
   import { initGamepadNavigation } from '@/modules/lib/gamepadNavigate.js'
+  import { MPV } from '@/modules/bridge.js'
+  import { settings as appSettings } from '@/modules/settings.js'
   import '@/modules/themes.js'
 
   // The release-picker bench is a developer tool: only a development build loads it.
@@ -79,6 +81,9 @@
     import('@/modules/remoteServer/tvCast.js').then(({ initTvCastReceiver }) => initTvCastReceiver())
     import('@/modules/remoteServer/tvWatchNext.js').then(({ initTvWatchNext }) => initTvWatchNext())
     import('@/modules/storageCleanup.js').then(({ initSmartStorageCleanup }) => initSmartStorageCleanup())
+    if (!SUPPORTS.isAndroid) {
+      MPV.syncClipEngine(Boolean(appSettings.value?.clipRecorderEnabled)).catch(() => {})
+    }
     // Household TV startup profile picker when 2+ profiles exist on Android TV.
     if (SUPPORTS.isTV) {
       let alreadyPicked = false

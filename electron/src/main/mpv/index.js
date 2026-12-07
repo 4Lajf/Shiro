@@ -7,6 +7,8 @@ import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
 import { detectSubtitleSyncTool, autoSyncSubtitleContent } from './subtitleSync.js'
 import { exportAnimeClip, cancelActiveClipExport, getClipRecorderStatus } from './clipRecorder.js'
+import { createClipEngineManager } from './clipEngineManager.js'
+import { registerManagedFfmpegResolver, clearFfmpegPathCache } from '../remoteHost/transcode.js'
 import * as libraryFs from '../libraryFs.js'
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
@@ -82,6 +84,19 @@ export async function saveScreenshotToDisk ({ bytes, base64, filename = '', fold
 export function attachMpv (appInstance) {
   const controller = new ElectronMpvController(appInstance.mainWindow, log)
   const thumbnailer = new ElectronMpvThumbnailer()
+  const clipEngine = createClipEngineManager({
+    rootDir: path.join(app.getPath('userData'), 'tools', 'clip-engine'),
+    onChanged: () => clearFfmpegPathCache()
+  })
+  registerManagedFfmpegResolver(() => clipEngine.getInstalledBinaryPath())
+
+  const emitClipEngineProgress = (payload) => {
+    try {
+      if (appInstance.mainWindow && !appInstance.mainWindow.isDestroyed()) {
+        appInstance.mainWindow.webContents.send('mpv:clipEngineProgress', payload)
+      }
+    } catch {}
+  }
 
   const fromMainApp = (event) => (
     !!appInstance.mainWindow &&
@@ -229,8 +244,32 @@ export function attachMpv (appInstance) {
   })
 
   ipcMain.handle('mpv:getRecorderStatus', (event) => {
-    if (!fromMainApp(event)) return { available: false, ffmpegPath: '', busy: false }
-    return { ...getClipRecorderStatus(), folder: getDefaultClipsDir() }
+    if (!fromMainApp(event)) return { available: false, installed: false, installing: false, busy: false, folder: '' }
+    const engineStatus = clipEngine.getStatus()
+    const rec = getClipRecorderStatus()
+    return {
+      ...engineStatus,
+      available: engineStatus.installed || rec.available,
+      busy: rec.busy,
+      folder: getDefaultClipsDir()
+    }
+  })
+
+  ipcMain.handle('mpv:installClipEngine', async (event) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    return clipEngine.install({ onProgress: emitClipEngineProgress })
+  })
+
+  ipcMain.handle('mpv:removeClipEngine', async (event) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    cancelActiveClipExport()
+    return clipEngine.remove({ onProgress: emitClipEngineProgress })
+  })
+
+  ipcMain.handle('mpv:syncClipEngine', async (event, enabled) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    if (!enabled) cancelActiveClipExport()
+    return clipEngine.sync(Boolean(enabled), { onProgress: emitClipEngineProgress })
   })
 
   ipcMain.handle('mpv:exportClip', async (event, opts) => {
@@ -280,6 +319,7 @@ export function attachMpv (appInstance) {
     controller,
     thumbnailer,
     async destroy () {
+      cancelActiveClipExport()
       await thumbnailer.destroy().catch(() => {})
       await controller.destroy().catch(() => {})
     }

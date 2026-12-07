@@ -187,7 +187,7 @@ export function getClipRecorderStatus () {
 export async function exportAnimeClip (opts = {}) {
   const bin = detectFfmpegPath()
   if (!bin) {
-    return { ok: false, error: 'Bundled ffmpeg was not found on this PC.' }
+    return { ok: false, needsInstall: true, error: 'The Clip Maker add-on is not installed yet. Enable it to start recording clips.' }
   }
   const videoPath = String(opts.videoPath || '').trim()
   if (!videoPath) {

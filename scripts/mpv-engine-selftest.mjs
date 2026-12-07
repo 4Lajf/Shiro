@@ -538,8 +538,81 @@ await engine.destroy()
   const gifArgs = buildClipExportArgs({ videoPath: 'D:\\Anime\\ep1.mkv', startSec: 5, endSec: 10, format: 'gif', includeSubs: true, gifFps: 24, gifWidth: 480, outputPath: 'D:\\out.gif' })
   const gifVf = gifArgs[gifArgs.indexOf('-vf') + 1]
   assert.ok(gifVf.includes('palettegen') && gifVf.includes('fps=24') && gifVf.includes('scale=480:-1'))
-  const recStatus = getClipRecorderStatus()
-  assert.equal(recStatus.available, true, 'bundled ffmpeg-static binary is detected')
+
+  // On-demand Clip Maker manager (download -> verify -> auto-update -> delete on disable)
+  const fsMod = await import('node:fs')
+  const osMod = await import('node:os')
+  const pathMod = await import('node:path')
+  const zlibMod = await import('node:zlib')
+  const { createClipEngineManager, getPlatformClipAsset, CLIP_ENGINE_RELEASE } = await import('../electron/src/main/mpv/clipEngineManager.js')
+  assert.ok(getPlatformClipAsset('win32', 'x64')?.url.endsWith('.gz'))
+  assert.equal(getPlatformClipAsset('sunos', 'sparc'), null)
+  const clipTmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'shiru-clip-engine-test-'))
+  try {
+    const fakeGz = zlibMod.gzipSync(Buffer.alloc(2048, 0x41))
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (h) => (String(h).toLowerCase() === 'content-length' ? String(fakeGz.length) : null) },
+      body: new ReadableStream({
+        start (ctrl) {
+          ctrl.enqueue(new Uint8Array(fakeGz))
+          ctrl.close()
+        }
+      })
+    })
+    const mgr = createClipEngineManager({
+      rootDir: pathMod.join(clipTmpDir, 'clip-engine'),
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: mockFetch,
+      verifyBinaryImpl: (p) => fsMod.existsSync(p) && fsMod.statSync(p).size === 2048
+    })
+    assert.equal(mgr.getStatus().installed, false)
+    const inst = await mgr.install()
+    assert.equal(inst.ok, true)
+    assert.equal(mgr.getStatus().installed, true)
+    assert.equal(mgr.getStatus().version, CLIP_ENGINE_RELEASE)
+    assert.ok(fsMod.existsSync(mgr.getInstalledBinaryPath()))
+    const rem = await mgr.sync(false)
+    assert.equal(rem.ok, true)
+    assert.equal(mgr.getStatus().installed, false)
+    assert.equal(fsMod.existsSync(mgr.engineDir), false, 'disabling Clip Maker deletes its folder from disk')
+  } finally {
+    fsMod.rmSync(clipTmpDir, { recursive: true, force: true })
+  }
+
+  // Shared Player Keybinds Registry (unique defaults, reload persistence, conflict swapping)
+  const { PLAYER_KEYBIND_CATALOG, resolveKeybindMap, computeRemapResult, formatKeyCode } = await import('../common/modules/player/keybindRegistry.js')
+  const defIds = new Set(PLAYER_KEYBIND_CATALOG.map((c) => c.id))
+  const defCodes = new Set(PLAYER_KEYBIND_CATALOG.map((c) => c.defaultCode))
+  assert.equal(defIds.size, PLAYER_KEYBIND_CATALOG.length, 'every keybind id is unique')
+  assert.equal(defCodes.size, PLAYER_KEYBIND_CATALOG.length, 'zero default key collisions in catalog')
+  const resolvedKb = resolveKeybindMap({ screenshot_monitor: { code: 'KeyP' } })
+  assert.equal(resolvedKb.screenshot_monitor, 'KeyP', 'user remap persists across reload')
+  const remapped = computeRemapResult({ screenshot_monitor: 'KeyX', screenshot_clean: 'KeyZ' }, 'screenshot_monitor', 'KeyZ')
+  assert.equal(remapped.ok, true)
+  assert.equal(remapped.nextById.screenshot_monitor, 'KeyZ')
+  assert.equal(remapped.nextById.screenshot_clean, 'KeyX', 'conflict swaps cleanly')
+  assert.equal(remapped.swappedWithId, 'screenshot_clean')
+  assert.equal(formatKeyCode('BracketLeft'), '[')
+  assert.equal(formatKeyCode('KeyR'), 'R')
+
+  // Single-group episode picker & full-series single-group helpers
+  const { pickBestGroupRowForEpisode, collectGroupEpisodesFromList, entireAnimeEpisodeList } = await import('../common/modules/seasonal/grab/groupEpisodes.js')
+  const sampleRows = [
+    { title: '[SubsPlease] Frieren - 01 (720p).mkv', link: 'magnet:?xt=1', seeders: 40, parseObject: { release_group: 'SubsPlease', episode_number: '1', video_resolution: '720p' } },
+    { title: '[SubsPlease] Frieren - 01 (1080p).mkv', link: 'magnet:?xt=2', seeders: 25, parseObject: { release_group: 'SubsPlease', episode_number: '1', video_resolution: '1080p' } },
+    { title: '[SubsPlease] Frieren - 01-28 Batch (1080p)', link: 'magnet:?xt=3', batch: true, seeders: 200, parseObject: { release_group: 'SubsPlease' } },
+    { title: '[Erai-raws] Frieren - 01 (1080p).mkv', link: 'magnet:?xt=4', seeders: 99, parseObject: { release_group: 'Erai-raws', episode_number: '1', video_resolution: '1080p' } },
+    { title: '[SubsPlease] Frieren - 02 (1080p).mkv', link: 'magnet:?xt=5', seeders: 30, parseObject: { release_group: 'SubsPlease', episode_number: '2', video_resolution: '1080p' } }
+  ]
+  const pickedEp1 = pickBestGroupRowForEpisode(sampleRows.slice(0, 4), 'subsplease', { resolution: '1080' })
+  assert.equal(pickedEp1.link, 'magnet:?xt=2', 'picks non-batch 1080p row from exact group')
+  const groupEps = collectGroupEpisodesFromList(sampleRows, 'SubsPlease', { resolution: '1080' })
+  assert.deepEqual(groupEps.map((e) => e.episode), [1, 2])
+  assert.equal(groupEps[0].result.link, 'magnet:?xt=2')
+  assert.deepEqual(entireAnimeEpisodeList(4), [1, 2, 3, 4])
 
   // Franchise Watch-Order Graph builder
   const { buildFranchiseWatchOrder } = await import('../common/modules/anime/franchiseGraph.js')

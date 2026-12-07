@@ -11,6 +11,7 @@ import { chooseListFileDownload, hasSearchOverrides } from './listOrderRules.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
+import { entireAnimeEpisodeList } from './groupEpisodes.js'
 import { airingWindowState } from './airing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
@@ -1229,6 +1230,34 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
   // The run's first miss opens the picker; the rest stay on the ledger for the banner.
   const picker = results.find((r) => r?.picker)?.picker
   return { ok: true, episodes: eps, results, enqueued, group, ...(picker ? { picker } : {}) }
+}
+
+/**
+ * Download the best release for the entire anime (episodes 1..totalEpisodes) while staying
+ * strictly within a single release group (never jumping across groups).
+ * Episode 1 settles on the best group on merit (or takes a full-series batch if that wins);
+ * every subsequent episode is locked to that exact group via `preferredGroup`.
+ *
+ * @param {{ anilistId: number, totalEpisodes: number, media?: any, preferredGroup?: string, max?: number }} opts
+ */
+export async function grabEntireAnime ({ anilistId, totalEpisodes = 0, media = null, preferredGroup = '', max = 100 } = {}) {
+  if (anilistId == null) return { ok: false, reason: 'bad_args' }
+  const eps = entireAnimeEpisodeList(totalEpisodes, max)
+  if (!eps.length) return { ok: false, reason: 'no_aired_episodes' }
+  let lockedGroup = String(preferredGroup || '').trim()
+  const results = []
+  for (let index = 0; index < eps.length; index++) {
+    const episode = eps[index]
+    const res = await grabShow({ anilistId, episode, preferredGroup: lockedGroup, media })
+    results.push(res)
+    if (!lockedGroup && res?.group) lockedGroup = String(res.group)
+    // If episode 1 (or an earlier grab) already queued a full-series batch covering every episode, stop cleanly.
+    const covered = Number(res?.episodesCovered) || 0
+    if (res?.ok && (res.batch === true || covered >= eps.length)) break
+  }
+  const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
+  const picker = results.find((r) => r?.picker)?.picker
+  return { ok: enqueued > 0, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
 }
 
 /**

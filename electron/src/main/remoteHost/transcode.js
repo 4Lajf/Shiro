@@ -1,11 +1,5 @@
 import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
-
-const MODULE_DIR = typeof __dirname !== 'undefined'
-  ? __dirname
-  : path.dirname(fileURLToPath(import.meta.url))
 
 export const TRANSCODE_PROFILES = Object.freeze({
   'tv-compat': Object.freeze({
@@ -38,36 +32,39 @@ let cachedFfmpegPath = ''
 let lastFfmpegCheckAt = 0
 let cachedHwEncoder = null
 let hwProbePromise = null
+let managedFfmpegResolver = null
 const activeProcs = new Set()
 
+export function registerManagedFfmpegResolver (fn) {
+  managedFfmpegResolver = typeof fn === 'function' ? fn : null
+  clearFfmpegPathCache()
+}
+
+export function clearFfmpegPathCache () {
+  cachedFfmpegPath = ''
+  lastFfmpegCheckAt = 0
+}
+
 /**
- * Detect a usable `ffmpeg` binary on the host (env override, PATH, or common Windows paths).
- * Never permanently caches a missing binary so installing ffmpeg later takes effect without restart.
+ * Detect a usable media encoder binary on the host (managed Clip Maker add-on, env override, PATH, or common OS paths).
+ * Never permanently caches a missing binary so enabling Clip Maker later takes effect without restart.
  * @param {{ force?: boolean }} [opts]
  * @returns {string}
  */
 export function detectFfmpegPath ({ force = false } = {}) {
-  if (!force && cachedFfmpegPath) return cachedFfmpegPath
-  if (!force && lastFfmpegCheckAt && (Date.now() - lastFfmpegCheckAt) < MISSING_RECHECK_MS) {
+  if (!force && cachedFfmpegPath && (cachedFfmpegPath === 'ffmpeg' || fs.existsSync(cachedFfmpegPath))) return cachedFfmpegPath
+  if (!force && !cachedFfmpegPath && lastFfmpegCheckAt && (Date.now() - lastFfmpegCheckAt) < MISSING_RECHECK_MS) {
     return ''
   }
   lastFfmpegCheckAt = Date.now()
-  const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
-  const isPackagedElectron = Boolean(process.versions?.electron && !process.defaultApp && process.resourcesPath)
+  let managedPath = ''
+  try {
+    managedPath = typeof managedFfmpegResolver === 'function' ? String(managedFfmpegResolver() || '') : ''
+  } catch {}
   const candidates = [
+    managedPath,
     process.env.FFMPEG_PATH,
     process.env.RI_FFMPEG_PATH,
-    process.resourcesPath ? path.join(process.resourcesPath, 'ffmpeg', binName) : '',
-    path.join(MODULE_DIR, '..', 'resources', 'ffmpeg', binName),
-    path.join(MODULE_DIR, '..', '..', '..', 'resources', 'ffmpeg', binName),
-    ...(!isPackagedElectron
-      ? [
-          path.join(process.cwd(), 'electron', 'resources', 'ffmpeg', binName),
-          path.join(process.cwd(), 'resources', 'ffmpeg', binName),
-          path.join(process.cwd(), 'electron', 'node_modules', 'ffmpeg-static', binName),
-          path.join(process.cwd(), 'node_modules', 'ffmpeg-static', binName)
-        ]
-      : []),
     'ffmpeg',
     ...(process.platform === 'win32'
       ? [

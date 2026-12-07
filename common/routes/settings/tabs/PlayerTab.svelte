@@ -15,9 +15,18 @@
     normalizeShaderPresetId
   } from '@/modules/player/shaders.js'
   import { writable } from 'simple-store-svelte'
-  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Sparkles, CheckCircle2 } from 'lucide-svelte'
+  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Sparkles, CheckCircle2, Keyboard, RotateCcw, Film, Search } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
+  import {
+    KEYBIND_CATEGORIES,
+    getEffectiveKeybinds,
+    remapPlayerKeybind,
+    resetPlayerKeybind,
+    resetAllPlayerKeybinds,
+    isRemappableKeyCode,
+    formatKeyCode
+  } from '@/modules/player/keybindRegistry.js'
   import Debug from 'debug'
   const debug = Debug('ui:playerTab')
 
@@ -480,9 +489,153 @@
     })
   }
 
+  const CLIP_FORMAT_OPTIONS = [
+    { value: 'mp4', label: 'MP4 Clip (recommended)' },
+    { value: 'webm', label: 'WebM Clip' },
+    { value: 'gif', label: 'Animated GIF' }
+  ]
+
+  let clipEngineStatus = {
+    supported: false,
+    installed: false,
+    installing: false,
+    sizeBytes: 0
+  }
+  let clipEngineProgress = { state: '', percent: 0, error: '' }
+  let clipEngineBusy = false
+  let unsubClipProgress = null
+
+  async function refreshClipEngineStatus () {
+    if (SUPPORTS.isAndroid) return
+    try {
+      const st = await MPV.getRecorderStatus()
+      if (st && typeof st === 'object') {
+        clipEngineStatus = {
+          supported: Boolean(st.supported),
+          installed: Boolean(st.installed),
+          installing: Boolean(st.installing),
+          sizeBytes: Number(st.sizeBytes) || 0
+        }
+      }
+    } catch {}
+  }
+
+  async function toggleClipRecorderSetting (enabled) {
+    if (SUPPORTS.isAndroid || clipEngineBusy) return
+    settings.clipRecorderEnabled = Boolean(enabled)
+    clipEngineBusy = true
+    try {
+      if (enabled) {
+        clipEngineProgress = { state: 'downloading', percent: 0, error: '' }
+        const res = await MPV.installClipEngine()
+        await refreshClipEngineStatus()
+        if (res?.ok) {
+          toast.success('Clip Maker ready', { description: 'Press R while watching to record MP4 clips or GIFs.' })
+        } else if (!res?.cancelled) {
+          settings.clipRecorderEnabled = false
+          toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Check your connection and try again.' })
+        }
+      } else {
+        await MPV.removeClipEngine()
+        await refreshClipEngineStatus()
+        clipEngineProgress = { state: 'removed', percent: 0, error: '' }
+        toast.message('Clip & GIF Recorder turned off', { description: 'Clip Maker add-on files were removed to free disk space.' })
+      }
+    } finally {
+      clipEngineBusy = false
+    }
+  }
+
+  // Global desktop Keybinds configurator (synced live with PlayerPage & svelte-keybinds)
+  let keybindItems = getEffectiveKeybinds()
+  let keybindSearch = ''
+  let listeningKeybindId = null
+
+  $: filteredKeybinds = (() => {
+    const q = keybindSearch.trim().toLowerCase()
+    if (!q) return keybindItems
+    return keybindItems.filter((item) =>
+      item.desc.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      item.label.toLowerCase().includes(q) ||
+      item.code.toLowerCase().includes(q)
+    )
+  })()
+
+  $: groupedKeybinds = KEYBIND_CATEGORIES
+    .map((category) => ({
+      category,
+      items: filteredKeybinds.filter((item) => item.category === category)
+    }))
+    .filter((group) => group.items.length > 0)
+
+  $: hasCustomKeybinds = keybindItems.some((item) => item.isCustom)
+
+  function refreshKeybindItems () {
+    keybindItems = getEffectiveKeybinds()
+  }
+
+  function startRemapKeybind (id) {
+    listeningKeybindId = listeningKeybindId === id ? null : id
+  }
+
+  function handleKeybindCapture (event) {
+    if (!listeningKeybindId) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (event.code === 'Escape') {
+      listeningKeybindId = null
+      return
+    }
+    if (!isRemappableKeyCode(event.code)) {
+      toast.message('Choose a regular key (modifier-only keys cannot be bound alone).')
+      return
+    }
+    const targetId = listeningKeybindId
+    listeningKeybindId = null
+    const res = remapPlayerKeybind(targetId, event.code)
+    refreshKeybindItems()
+    if (res?.ok) {
+      const targetMeta = keybindItems.find((k) => k.id === targetId)
+      if (res.swappedWith) {
+        toast.message(`Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}`, {
+          description: `Swapped previous key with ${res.swappedWith.desc}.`
+        })
+      } else {
+        toast.success(`Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}`)
+      }
+    }
+  }
+
+  function handleResetSingleKeybind (id) {
+    listeningKeybindId = null
+    resetPlayerKeybind(id)
+    refreshKeybindItems()
+  }
+
+  function handleResetAllKeybinds () {
+    listeningKeybindId = null
+    resetAllPlayerKeybinds()
+    refreshKeybindItems()
+    toast.success('All keyboard shortcuts reset to defaults')
+  }
+
   onMount(() => {
     refreshShaderInventory()
     refreshAndroidFonts()
+    refreshClipEngineStatus()
+    refreshKeybindItems()
+    if (!SUPPORTS.isAndroid) {
+      unsubClipProgress = MPV.onClipEngineProgress((p) => {
+        if (p && typeof p === 'object') {
+          clipEngineProgress = { state: p.state || '', percent: Number(p.percent) || 0, error: p.error || '' }
+          if (p.state === 'ready' || p.state === 'removed' || p.state === 'error') {
+            refreshClipEngineStatus()
+          }
+        }
+      })
+    }
+    window.addEventListener('keydown', handleKeybindCapture, true)
     if (!settings.missingFont || !supportsLocalFonts) removeFont()
     else if (settings.font?.name) {
       let style = document.getElementById('shiru-local-fonts-selected')
@@ -493,6 +646,13 @@
       }
       const safeName = sanitizeCssFontName(settings.font.name)
       style.textContent = safeName ? `@font-face { font-family: 'lfa-${safeName}'; src: local('${safeName}'); }` : ''
+    }
+  })
+
+  onDestroy(() => {
+    unsubClipProgress?.()
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleKeybindCapture, true)
     }
   })
 </script>
@@ -995,6 +1155,147 @@
   </SettingCard>
 {/if}
 
+{#if !SUPPORTS.isAndroid}
+  <h4 class='mb-10 mt-20 font-weight-bold d-flex align-items-center' style='gap: 0.6rem;'>
+    <Film size='1.9rem' />
+    <span>Clip &amp; GIF Recorder</span>
+  </h4>
+  <SettingCard
+    title='Record anime clips & GIFs'
+    description='Save MP4 clips, WebM videos, and GIFs straight from the player (press R). Downloads the Clip Maker add-on (~45 MB) automatically and keeps it updated. Turning this off deletes the add-on to free disk space.'
+  >
+    <div class='d-flex flex-column align-items-end' style='gap: 0.55rem;'>
+      <div class='d-flex align-items-center flex-wrap' style='gap: 0.7rem;'>
+        {#if clipEngineBusy || clipEngineStatus.installing || clipEngineProgress.state === 'downloading' || clipEngineProgress.state === 'installing'}
+          <span class='badge badge-primary font-size-12'>
+            {clipEngineProgress.state === 'installing' ? 'Verifying...' : `Downloading ${clipEngineProgress.percent || 0}%`}
+          </span>
+        {:else if settings.clipRecorderEnabled && clipEngineStatus.installed}
+          <span class='badge badge-success font-size-12'>Clip Maker Ready</span>
+        {:else if settings.clipRecorderEnabled}
+          <span class='badge badge-warning font-size-12'>Not downloaded</span>
+        {/if}
+        <div class='custom-switch fit-content'>
+          <input
+            type='checkbox'
+            id='player-clip-recorder'
+            disabled={clipEngineBusy}
+            checked={Boolean(settings.clipRecorderEnabled)}
+            on:change={(e) => toggleClipRecorderSetting(e.currentTarget.checked)}
+          />
+          <label for='player-clip-recorder'>{settings.clipRecorderEnabled ? 'On' : 'Off'}</label>
+        </div>
+      </div>
+      {#if clipEngineBusy || clipEngineStatus.installing}
+        <div class='clip-dl-bar w-200'>
+          <div class='clip-dl-bar-fill' style='width: {Math.max(6, clipEngineProgress.percent || 0)}%;'></div>
+        </div>
+      {/if}
+      {#if settings.clipRecorderEnabled}
+        <div class='d-flex align-items-center' style='gap: 0.5rem;'>
+          {#if !clipEngineStatus.installed && !clipEngineBusy}
+            <button type='button' class='btn btn-primary btn-sm d-inline-flex align-items-center' style='gap: 0.4rem;' on:click={() => toggleClipRecorderSetting(true)}>
+              <Download size='1.4rem' />
+              <span>Download Clip Maker</span>
+            </button>
+          {/if}
+          <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center' style='gap: 0.4rem;' on:click={() => MPV.openClipsFolder().catch(() => {})}>
+            <FolderOpen size='1.4rem' />
+            <span>Open Clips Folder</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+  {#if settings.clipRecorderEnabled}
+    <SettingCard title='Default clip format' description='Format selected by default when opening the Clip & GIF Recorder. MP4 works everywhere (Discord, phones, browsers).'>
+      <SelectMenu
+        variant='control'
+        class='bg-dark mw-200 w-200'
+        label='Default clip format'
+        options={CLIP_FORMAT_OPTIONS}
+        bind:value={settings.clipDefaultFormat}
+      />
+    </SettingCard>
+    <SettingCard title='Burn in subtitles by default' description='Include the active subtitle track directly in recorded clips and GIFs. You can still toggle this per clip.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='player-clip-subs' bind:checked={settings.clipIncludeSubs} />
+        <label for='player-clip-subs'>{settings.clipIncludeSubs !== false ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
+{/if}
+
+{#if SUPPORTS.keybinds}
+  <h4 class='mb-10 mt-20 font-weight-bold d-flex align-items-center' style='gap: 0.6rem;'>
+    <Keyboard size='1.9rem' />
+    <span>Keyboard Shortcuts</span>
+  </h4>
+  <div class='keybinds-settings-card bg-dark-light rounded p-15 mb-20'>
+    <div class='d-flex flex-wrap align-items-center justify-content-between mb-15' style='gap: 0.75rem;'>
+      <div class='input-group keybinds-search-wrap'>
+        <Search size='1.6rem' class='position-absolute z-10 text-muted' style='left: 0.85rem; top: 50%; transform: translateY(-50%); pointer-events: none;' />
+        <input
+          type='search'
+          class='form-control bg-dark pl-30'
+          placeholder='Filter shortcuts by action or key...'
+          bind:value={keybindSearch}
+        />
+      </div>
+      <div class='d-flex align-items-center' style='gap: 0.6rem;'>
+        <span class='font-size-12 text-muted'>Click any key to remap (Esc cancels)</span>
+        <button
+          type='button'
+          class='btn btn-secondary btn-sm d-inline-flex align-items-center'
+          style='gap: 0.4rem;'
+          disabled={!hasCustomKeybinds}
+          on:click={handleResetAllKeybinds}
+        >
+          <RotateCcw size='1.35rem' />
+          <span>Reset All</span>
+        </button>
+      </div>
+    </div>
+    {#if groupedKeybinds.length === 0}
+      <div class='text-muted text-center py-20 font-size-13'>No shortcuts match "{keybindSearch}".</div>
+    {:else}
+      <div class='d-flex flex-column' style='gap: 1.25rem;'>
+        {#each groupedKeybinds as group (group.category)}
+          <div>
+            <div class='font-size-12 font-weight-bold text-uppercase text-muted mb-8'>{group.category}</div>
+            <div class='keybinds-grid'>
+              {#each group.items as item (item.id)}
+                <div class='kb-row d-flex align-items-center justify-content-between'>
+                  <span class='font-size-13 text-white pr-10'>{item.desc}</span>
+                  <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
+                    {#if item.isCustom}
+                      <button
+                        type='button'
+                        class='btn btn-sm btn-link text-muted p-0 font-size-11'
+                        title='Reset to default ({item.defaultLabel})'
+                        on:click={() => handleResetSingleKeybind(item.id)}
+                      >Reset</button>
+                    {/if}
+                    <button
+                      type='button'
+                      class='kb-key-btn'
+                      class:kb-listening={listeningKeybindId === item.id}
+                      class:kb-custom={item.isCustom}
+                      on:click={() => startRemapKeybind(item.id)}
+                    >
+                      {listeningKeybindId === item.id ? 'Press key...' : item.label}
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/if}
+
 <style>
   .font-picker,
   .external-player-group {
@@ -1041,5 +1342,61 @@
   .sub-preview-text.sub-preview-plain {
     font-family: system-ui, -apple-system, sans-serif;
     letter-spacing: 0.01em;
+  }
+  .clip-dl-bar {
+    height: 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .clip-dl-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--tertiary-color, #4e84eb);
+    transition: width 160ms ease;
+  }
+  .keybinds-settings-card {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .keybinds-search-wrap {
+    width: min(32rem, 100%);
+    position: relative;
+  }
+  .keybinds-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(30rem, 1fr));
+    gap: 0.55rem 1.2rem;
+  }
+  .kb-row {
+    background: rgba(15, 18, 25, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 0.55rem;
+    padding: 0.55rem 0.85rem;
+  }
+  .kb-key-btn {
+    min-width: 5.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 0.45rem;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+  }
+  .kb-key-btn:hover, .kb-key-btn:focus-visible {
+    border-color: rgba(120, 175, 255, 0.9);
+    background: rgba(78, 132, 235, 0.28);
+    outline: none;
+  }
+  .kb-key-btn.kb-custom {
+    border-color: rgba(120, 175, 255, 0.65);
+    color: #a9cbff;
+  }
+  .kb-key-btn.kb-listening {
+    border-color: #f5b942;
+    background: rgba(245, 185, 66, 0.22);
+    color: #ffd166;
   }
 </style>

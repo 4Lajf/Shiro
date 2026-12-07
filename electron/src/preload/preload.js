@@ -720,6 +720,14 @@ contextBridge.exposeInMainWorld('mpv', {
   checkSubSync: () => ipcRenderer.invoke('mpv:checkSubSync'),
   syncSubtitle: (opts) => ipcRenderer.invoke('mpv:syncSubtitle', opts),
   getRecorderStatus: () => ipcRenderer.invoke('mpv:getRecorderStatus'),
+  installClipEngine: () => ipcRenderer.invoke('mpv:installClipEngine'),
+  removeClipEngine: () => ipcRenderer.invoke('mpv:removeClipEngine'),
+  syncClipEngine: (enabled) => ipcRenderer.invoke('mpv:syncClipEngine', Boolean(enabled)),
+  onClipEngineProgress: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('mpv:clipEngineProgress', handler)
+    return () => ipcRenderer.removeListener('mpv:clipEngineProgress', handler)
+  },
   exportClip: (opts) => ipcRenderer.invoke('mpv:exportClip', opts),
   cancelClipExport: () => ipcRenderer.invoke('mpv:cancelClipExport'),
   openClipsFolder: () => ipcRenderer.invoke('mpv:openClipsFolder'),

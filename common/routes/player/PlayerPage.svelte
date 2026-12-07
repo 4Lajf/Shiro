@@ -45,7 +45,8 @@
   // The online lobby (upstream's Watch Together, back beside Syncplay: owner 2026-11-10 "we can have both").
   import { w2gEmitter as lobbyEmitter, state as lobbyState, invite as inviteLobby } from '@/routes/w2g/WatchTogetherPage.svelte'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
-  import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
+  import Keybinds, { binds, condition } from 'svelte-keybinds'
+  import { registerPlayerKeybinds } from '@/modules/player/keybindRegistry.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { ANIME4K_RELEASE, getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
@@ -552,12 +553,16 @@
   let drawerTab = 'episodes'
   let seriesRateOpen = false
   let clipRecorderOpen = false
+  let clipEngineInstalled = false
+  let clipEngineInstalling = false
+  let clipEnginePercent = 0
+  let clipEngineError = ''
   let clipStartSec = 0
   let clipEndSec = 10
-  let clipFormat = 'mp4'
-  let clipIncludeSubs = true
-  let clipGifWidth = 640
-  let clipGifFps = 15
+  let clipFormat = $settings.clipDefaultFormat || 'mp4'
+  let clipIncludeSubs = $settings.clipIncludeSubs !== false
+  let clipGifWidth = Number($settings.clipGifWidth) || 640
+  let clipGifFps = Number($settings.clipGifFps) || 15
   let clipExporting = false
   let clipMarkingLive = false
   let clipLiveStartSec = null
@@ -1833,10 +1838,47 @@
     showGestureOsd(`Audio delay: ${next > 0 ? `+${next}s` : `${next}s`}`)
   }
 
+  async function refreshClipEngineState () {
+    if (SUPPORTS.isAndroid) return false
+    try {
+      const st = await MPV.getRecorderStatus()
+      clipEngineInstalled = Boolean(st?.installed || st?.available)
+      clipEngineInstalling = Boolean(st?.installing)
+      return clipEngineInstalled
+    } catch {
+      return false
+    }
+  }
+
+  async function enableAndInstallClipMaker () {
+    if (SUPPORTS.isAndroid || clipEngineInstalling) return
+    $settings.clipRecorderEnabled = true
+    clipEngineInstalling = true
+    clipEnginePercent = 0
+    clipEngineError = ''
+    try {
+      const res = await MPV.installClipEngine()
+      await refreshClipEngineState()
+      if (res?.ok) {
+        clipEngineInstalled = true
+        toast.success('Clip Maker ready', { description: 'Choose your clip range and press Export.' })
+      } else if (!res?.cancelled) {
+        clipEngineError = res?.error || 'Could not download Clip Maker add-on. Check your internet connection and try again.'
+      }
+    } finally {
+      clipEngineInstalling = false
+    }
+  }
+
   function openClipRecorder () {
     if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
     const live = Number(getEffectiveTime().toFixed(2))
     const maxDur = Number(safeduration) > 1 ? Number(safeduration) : live + 10
+    clipFormat = ['mp4', 'webm', 'gif'].includes($settings.clipDefaultFormat) ? $settings.clipDefaultFormat : 'mp4'
+    clipIncludeSubs = $settings.clipIncludeSubs !== false
+    clipGifWidth = Number($settings.clipGifWidth) || 640
+    clipGifFps = Number($settings.clipGifFps) || 15
+    clipEngineError = ''
     if (abLoopState.a != null && abLoopState.b != null && abLoopState.b > abLoopState.a + 0.3) {
       clipStartSec = Number(abLoopState.a.toFixed(2))
       clipEndSec = Number(abLoopState.b.toFixed(2))
@@ -1854,6 +1896,7 @@
     seriesRateOpen = false
     clipRecorderOpen = true
     immersed = false
+    refreshClipEngineState()
   }
 
   function closeClipRecorder () {
@@ -1864,6 +1907,10 @@
 
   function toggleQuickRecord () {
     if (SUPPORTS.isAndroid || externalPlayback || !src || miniplayer) return
+    if (!$settings.clipRecorderEnabled || !clipEngineInstalled) {
+      openClipRecorder()
+      return
+    }
     const live = Number(getEffectiveTime().toFixed(2))
     if (!clipMarkingLive) {
       clipLiveStartSec = live
@@ -1940,8 +1987,10 @@
         })
         clipRecorderOpen = false
         resetImmerse()
+      } else if (res?.needsInstall) {
+        clipEngineInstalled = false
       } else {
-        toast.error('Clip export failed', { description: res?.error || 'Could not export clip with bundled ffmpeg.' })
+        toast.error('Clip export failed', { description: res?.error || 'Could not export clip. Try again in a moment.' })
       }
     } catch (err) {
       toast.error('Clip export failed', { description: String(err?.message || err) })
@@ -2497,7 +2546,7 @@
   }
 
   let showKeybinds = false
-  loadWithDefaults({
+  registerPlayerKeybinds({
     KeyX: {
       fn: () => !viewAnime && takePlayerScreenshot(),
       id: 'screenshot_monitor',
@@ -2905,7 +2954,7 @@
       type: 'icon',
       desc: 'Next Frame (Shift: Subtitle Delay +0.1s)'
     }
-  })
+  }, binds)
 
   function closeQuickActions () {
     if (!quickActionsOpen) return
@@ -3467,10 +3516,31 @@
     }).catch((err) => {
       debug('libmpv mount failed:', err)
     })
+    let unsubClipProgress = null
     if (!SUPPORTS.isAndroid) {
       MPV.checkSubSync().then((res) => {
         if (!destroyed && res?.available) subSyncTool = res.tool || 'auto'
       }).catch(() => {})
+      refreshClipEngineState()
+      unsubClipProgress = MPV.onClipEngineProgress((p) => {
+        if (destroyed || !p || typeof p !== 'object') return
+        if (p.state === 'downloading' || p.state === 'installing') {
+          clipEngineInstalling = true
+          clipEnginePercent = Number(p.percent) || 0
+        } else if (p.state === 'ready') {
+          clipEngineInstalling = false
+          clipEngineInstalled = true
+          clipEnginePercent = 100
+          clipEngineError = ''
+        } else if (p.state === 'removed') {
+          clipEngineInstalling = false
+          clipEngineInstalled = false
+          clipEnginePercent = 0
+        } else if (p.state === 'error') {
+          clipEngineInstalling = false
+          clipEngineError = p.error || 'Download failed.'
+        }
+      })
     }
 
     if (SUPPORTS.isAndroid && typeof ResizeObserver !== 'undefined' && viewportEl) {
@@ -3569,6 +3639,7 @@
     healthInterval.unref?.()
     return () => {
       destroyed = true
+      unsubClipProgress?.()
       window.removeEventListener('keydown', onOverlayEscape, true)
       window.removeEventListener('keydown', onPlayerActivityKeydown)
       unregQuickActionsBack()
@@ -4155,6 +4226,33 @@
               <X size='1.6rem' />
             </button>
           </div>
+          {#if !$settings.clipRecorderEnabled || !clipEngineInstalled}
+            <div class='d-flex flex-column' style='gap: 1rem;'>
+              <div class='font-size-15 font-weight-bold text-white'>Record anime clips &amp; GIFs?</div>
+              <div class='font-size-13 text-muted' style='line-height: 1.5;'>
+                Save MP4 clips, WebM videos, and GIFs right from the player, with or without subtitles. Shiru will download a small Clip Maker add-on (~45 MB) automatically and keep it updated until you turn it off in Settings &gt; Player (which deletes it to free space).
+              </div>
+              {#if clipEngineInstalling}
+                <div class='d-flex flex-column' style='gap: 0.45rem;'>
+                  <div class='font-size-12 text-primary font-weight-semi-bold'>
+                    {clipEnginePercent >= 99 ? 'Finishing setup...' : `Downloading Clip Maker add-on... ${clipEnginePercent}%`}
+                  </div>
+                  <div class='clip-install-bar'>
+                    <div class='clip-install-bar-fill' style='width: {Math.max(5, clipEnginePercent)}%;'></div>
+                  </div>
+                </div>
+              {/if}
+              {#if clipEngineError}
+                <div class='font-size-12 text-danger'>{clipEngineError}</div>
+              {/if}
+              <div class='d-flex align-items-center justify-content-end pt-10 border-top border-secondary' style='gap: 0.65rem;'>
+                <button type='button' class='btn btn-secondary btn-sm' on:click={closeClipRecorder}>Not now</button>
+                <button type='button' class='btn btn-primary btn-sm font-weight-bold px-15' disabled={clipEngineInstalling} on:click={enableAndInstallClipMaker}>
+                  {clipEngineInstalling ? 'Downloading...' : 'Enable & Download Clip Maker'}
+                </button>
+              </div>
+            </div>
+          {:else}
           <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.45rem;'>
             <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
             <button type='button' class='btn btn-secondary btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
@@ -4240,6 +4338,7 @@
               {/if}
             </div>
           </div>
+          {/if}
         </div>
       </div>
     {/if}
@@ -6270,5 +6369,17 @@
     border-radius: 999px;
     padding: 0.45rem 1rem;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  }
+  .clip-install-bar {
+    height: 0.65rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .clip-install-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--tertiary-color, #4e84eb);
+    transition: width 160ms ease;
   }
 </style>

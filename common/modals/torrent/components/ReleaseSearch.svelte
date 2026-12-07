@@ -137,6 +137,7 @@
   } from '@/modules/seasonal/grab/groupAffinity.js'
   import { recordDownloadedFile } from '@/modules/library/diskMap.js'
   import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
+  import { pickBestGroupRowForEpisode, collectGroupEpisodesFromList } from '@/modules/seasonal/grab/groupEpisodes.js'
 
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
@@ -1288,6 +1289,226 @@
   /** The release's Anime Tosho page, when the index's lookup named one. */
   let mirrorViewPage = null
 
+  let groupModalOpen = false
+  let groupModalName = ''
+  let groupModalLoading = false
+  let groupModalQueueing = false
+  let groupModalQueuedCount = 0
+  let groupModalScanned = 0
+  let groupModalTotal = 0
+  let groupModalToken = 0
+  /** @type {Array<{ episode: number, result: any }>} */
+  let groupEpisodeItems = []
+  /** @type {Set<number>} */
+  let groupSelectedEps = new Set()
+
+  function closeGroupModal () {
+    groupModalToken += 1
+    groupModalOpen = false
+    groupModalLoading = false
+    groupModalQueueing = false
+  }
+
+  function toggleGroupEpisode (ep) {
+    const next = new Set(groupSelectedEps)
+    if (next.has(ep)) next.delete(ep)
+    else next.add(ep)
+    groupSelectedEps = next
+  }
+
+  function selectAllGroupEpisodes () {
+    groupSelectedEps = new Set(groupEpisodeItems.map((i) => i.episode))
+  }
+
+  function clearGroupEpisodesSelection () {
+    groupSelectedEps = new Set()
+  }
+
+  async function openGroupEpisodes (seedResult, groupName) {
+    const cleanGroup = String(groupName || '').trim()
+    if (!cleanGroup || !search?.media) return
+    const token = ++groupModalToken
+    groupModalOpen = true
+    groupModalName = cleanGroup
+    groupModalLoading = true
+    groupModalQueueing = false
+    groupModalQueuedCount = 0
+
+    const seedEp = Number(search?.episode) || 1
+    const byEp = new Map()
+    if (seedResult && !seedResult.batch) {
+      byEp.set(seedEp, { episode: seedEp, result: seedResult })
+    }
+    const syncList = () => {
+      const sorted = [...byEp.values()].sort((a, b) => a.episode - b.episode)
+      groupEpisodeItems = sorted
+      groupSelectedEps = new Set(sorted.map((i) => i.episode))
+    }
+    syncList()
+
+    const airedMax = Math.max(
+      seedEp,
+      Number(getMediaMaxEp(search.media, true)) || 0,
+      search.media.status === 'FINISHED' ? (Number(search.media.episodes) || 0) : 0
+    )
+    const cap = Math.min(Math.max(airedMax, seedEp), 100)
+    const startEp = airedMax > 100 ? Math.max(1, seedEp - 24) : 1
+    const endEp = airedMax > 100 ? Math.min(airedMax, startEp + 99) : cap
+    const targetEps = []
+    for (let ep = startEp; ep <= endEp; ep += 1) targetEps.push(ep)
+    groupModalTotal = targetEps.length
+    groupModalScanned = 0
+
+    try {
+      const activeClient = indexClient || releaseIndexClient()
+      if (shiruSourceEnabled() && activeClient && search.media.id) {
+        const checks = readSeederChecks()
+        const CONCURRENCY = 6
+        for (let i = 0; i < targetEps.length; i += CONCURRENCY) {
+          if (token !== groupModalToken) return
+          const slice = targetEps.slice(i, i + CONCURRENCY)
+          await Promise.all(slice.map(async (ep) => {
+            if (token !== groupModalToken) return
+            if (ep === seedEp && byEp.has(ep)) {
+              groupModalScanned += 1
+              return
+            }
+            try {
+              const res = await loadRankedModal({
+                client: activeClient,
+                anilistId: search.media.id,
+                episode: ep,
+                resolution: wantRes,
+                seasonal: $settings.seasonal,
+                app: $settings,
+                checks,
+                maxAsks: 1
+              })
+              if (token !== groupModalToken) return
+              const pool = [
+                ...(res?.results || []),
+                ...(res?.unmeasuredResults || []),
+                ...(res?.usenetResults || []),
+                ...(res?.rawResults || [])
+              ]
+              const bestRow = pickBestGroupRowForEpisode(pool, cleanGroup, { resolution: wantRes })
+              if (bestRow) byEp.set(ep, { episode: ep, result: bestRow })
+            } catch {} finally {
+              groupModalScanned += 1
+            }
+          }))
+          if (token !== groupModalToken) return
+          syncList()
+        }
+      } else {
+        // Extension-only mode: run a show-wide search across enabled extensions and filter strictly by group.
+        const rawQueries = await getTorrentResults({
+          media: search.media,
+          batch: false,
+          resolution: wantRes
+        })
+        if (token !== groupModalToken) return
+        const flat = []
+        if (rawQueries) {
+          for (const [, ext] of rawQueries) {
+            try {
+              const resolved = await ext.promise
+              const arr = Array.isArray(resolved) ? resolved : (resolved?.results || [])
+              for (const item of arr) flat.push(item)
+            } catch {}
+          }
+        }
+        if (token !== groupModalToken) return
+        const parsed = flat.length ? await anitomyscript(flat.map((r) => r.title || '')) : []
+        const enriched = flat.map((r, idx) => ({ ...r, parseObject: r.parseObject || parsed[idx] || {} }))
+        const found = collectGroupEpisodesFromList(enriched, cleanGroup, { resolution: wantRes, maxEpisode: Math.max(airedMax, 200) })
+        for (const entry of found) {
+          if (!byEp.has(entry.episode)) byEp.set(entry.episode, entry)
+        }
+        groupModalScanned = groupModalTotal
+        syncList()
+      }
+    } finally {
+      if (token === groupModalToken) groupModalLoading = false
+    }
+  }
+
+  async function downloadSelectedGroupEpisodes () {
+    if (groupModalQueueing) return
+    const chosen = groupEpisodeItems.filter((item) => groupSelectedEps.has(item.episode))
+    if (!chosen.length) return
+    groupModalQueueing = true
+    groupModalQueuedCount = 0
+    const cleanGroup = groupModalName
+    let queued = 0
+    try {
+      rememberGroup(search?.media?.id, cleanGroup, chosen[0].episode, releaseLineOf(chosen[0].result))
+      for (const item of chosen) {
+        const res = item.result
+        const ep = item.episode
+        if (!res) continue
+        if (SUPPORTS.isTV && $remoteServerEnabled) {
+          if (res.privateTracker) continue
+          const route = routeOf(res)
+          let payloadId = res.link || null
+          let payloadBase64 = null
+          if (route !== 'nzb' && res.kind !== 'nzb') {
+            const fetched = await clickedRowPayload(res).catch(() => ({ id: res.link || null }))
+            if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+            else if (typeof fetched?.id === 'string') payloadId = fetched.id
+          }
+          const remotePayload = buildRemoteDownloadPayload({
+            media: search?.media,
+            episode: ep,
+            result: res,
+            payloadId,
+            payloadBase64,
+            route: res.kind === 'nzb' ? 'nzb' : route
+          })
+          const sent = await sendDownloadToRemote(remotePayload)
+          if (sent?.ok) {
+            queued += 1
+            groupModalQueuedCount = queued
+          }
+          continue
+        }
+        if (res.kind === 'nzb' || routeOf(res) === 'nzb') {
+          if (!usenetConfigured || nzbRowBlocked(res, $settings.seasonal?.usenet)) continue
+          const nzbUrl = nzbDownloadUrl(res, $settings.seasonal?.usenet)
+          if (!nzbUrl) continue
+          const handed = await handQueueNzbSelection({
+            media: search?.media,
+            episode: ep,
+            result: res,
+            nzbUrl,
+            usenet: $settings.seasonal?.usenet,
+            auth: nzbFetchAuth(res, $settings.seasonal?.usenet)
+          }).catch(() => null)
+          if (handed?.ok) {
+            queued += 1
+            groupModalQueuedCount = queued
+          }
+          continue
+        }
+        if (!res.link) continue
+        const payload = await clickedRowPayload(res).catch(() => ({ id: null }))
+        if (!payload?.id) continue
+        stage(payload.id, { media: search?.media, episode: ep }, res.hash)
+        queued += 1
+        groupModalQueuedCount = queued
+      }
+      if (queued > 0) {
+        toast.success(`Queued ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}`)
+        closeGroupModal()
+        close()
+      } else {
+        toast.error('Could not queue selected episodes from this group.')
+      }
+    } finally {
+      groupModalQueueing = false
+    }
+  }
+
   /**
    * The release's mirrors: the row's own list, or, when it has none, the index's lookup (mirrorsLookup.js). A row with none
    * still offers its listing page, where the host lists them.
@@ -1611,7 +1832,7 @@
       autoplay would take, in its place, never as a separate first card.
     -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
     {/if}
     {#if queries}
@@ -1638,7 +1859,7 @@
     {#if tab === 'main' && lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {#if result.seedersCheckedAt}
             <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
               <span>Checked {humanDayTime(result.seedersCheckedAt)}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
@@ -1658,9 +1879,9 @@
       <!-- Every Usenet release is listed (owner 2026-11-06); one this app cannot download is dimmed and its card says why. -->
       {#each filterResults(lookupUsenet, searchText) as result}
         {#if !nzbRowBlocked(result, $settings.seasonal?.usenet)}
-          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {:else}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
         {/if}
       {/each}
     {:else if tab === 'private'}
@@ -1673,7 +1894,7 @@
         <p class='section-note text-muted font-size-12 px-20 mb-10'>Nothing in English was found.</p>
       {/if}
       {#each filterResults(lookupForeign, searchText) as result}
-        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
@@ -1681,11 +1902,11 @@
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->
-        <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        <TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'dead'}
       {#each filterResults(lookupDead, searchText) as result}
-        <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+        <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
       {/each}
     {:else if tab === 'raw'}
       <!-- Every release found for the episode, one line each (owner 2026-11-02: "sparse and fit as many releases on as small
@@ -1702,7 +1923,7 @@
           {/each}
         </div>
         {#each sortedRaw as result}
-          <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       </div>
     {/if}
@@ -1789,6 +2010,72 @@
   </div>
 {/if}
 
+{#if groupModalOpen}
+  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='All episodes from {groupModalName}' use:onBody={closeGroupModal}>
+    <button type='button' class='mirror-scrim' aria-label='Close' on:click={closeGroupModal}></button>
+    <div class='mirror-box group-eps-box bg-very-dark rounded-3 p-20 d-flex flex-column'>
+      <div class='d-flex align-items-center justify-content-between mb-5'>
+        <h4 class='font-weight-bold mb-0'>All episodes from {groupModalName}</h4>
+        <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close' on:click={closeGroupModal}>
+          <X size='1.5rem' />
+        </button>
+      </div>
+      <div class='d-flex flex-wrap align-items-center justify-content-between mb-12 font-size-12 text-white-50' style='gap: 0.6rem;'>
+        <span>
+          {#if groupModalLoading}
+            Scanning episodes ({groupModalScanned} / {groupModalTotal})... Found {groupEpisodeItems.length} from {groupModalName}.
+          {:else}
+            Found {groupEpisodeItems.length} episode{groupEpisodeItems.length === 1 ? '' : 's'} from {groupModalName} ({groupSelectedEps.size} selected).
+          {/if}
+        </span>
+        <div class='d-flex align-items-center' style='gap: 0.5rem;'>
+          <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
+          <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
+        </div>
+      </div>
+      <div class='group-eps-list d-flex flex-column overflow-y-auto mb-15' style='gap: 0.4rem;'>
+        {#each groupEpisodeItems as item (item.episode)}
+          <label class='group-ep-row d-flex align-items-center justify-content-between rounded-2 px-12 py-8 mb-0 pointer'>
+            <div class='d-flex align-items-center mw-0' style='gap: 0.75rem;'>
+              <input
+                type='checkbox'
+                disabled={groupModalQueueing}
+                checked={groupSelectedEps.has(item.episode)}
+                on:change={() => toggleGroupEpisode(item.episode)}
+              />
+              <span class='badge badge-primary font-size-11 flex-shrink-0'>Ep {item.episode}</span>
+              <span class='font-size-12 text-white text-truncate' title={item.result?.title || ''}>{item.result?.title || `Episode ${item.episode}`}</span>
+            </div>
+            <div class='d-flex align-items-center flex-shrink-0 font-size-11 text-white-50 pl-10' style='gap: 0.6rem;'>
+              {#if item.result?.size}
+                <span>{fastPrettyBytes(item.result.size)}</span>
+              {/if}
+              {#if item.result?.seeders != null}
+                <span>{item.result.seeders} S</span>
+              {/if}
+            </div>
+          </label>
+        {/each}
+      </div>
+      <div class='d-flex align-items-center justify-content-end' style='gap: 0.6rem;'>
+        <button type='button' class='btn btn-secondary' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
+        <button
+          type='button'
+          class='btn btn-primary font-weight-bold'
+          disabled={groupModalQueueing || !groupSelectedEps.size}
+          on:click={downloadSelectedGroupEpisodes}
+        >
+          {#if groupModalQueueing}
+            Queueing {groupModalQueuedCount} / {groupSelectedEps.size}...
+          {:else}
+            Download {groupSelectedEps.size} episode{groupSelectedEps.size === 1 ? '' : 's'} from {groupModalName}
+          {/if}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
   /* Right under "No results found." (the card above is a fixed-height box with that one line in its middle). */
   .official-streams {
@@ -1827,6 +2114,20 @@
     overflow-y: auto;
     border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
     box-shadow: 0 1.2rem 3rem hsla(var(--black-color-hsl), 0.6);
+  }
+  .group-eps-box {
+    width: min(64rem, calc(100vw - 4rem));
+  }
+  .group-eps-list {
+    max-height: 52vh;
+  }
+  .group-ep-row {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .group-ep-row:hover {
+    background: rgba(78, 132, 235, 0.16);
+    border-color: rgba(120, 175, 255, 0.4);
   }
   /* Amber, not red: this is a caution about where the link goes, not an error. */
   .mirror-warn {
