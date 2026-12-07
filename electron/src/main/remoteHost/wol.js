@@ -1,10 +1,16 @@
 import os from 'node:os'
+import path from 'node:path'
 import dgram from 'node:dgram'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { detectNetworkAddresses, isPrivateLanIPv4 } from '../localIndex/network.js'
 
 const execFileAsync = promisify(execFile)
+
+function getWindowsPowerShellPath () {
+  const root = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+  return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+}
 
 /**
  * Normalize a MAC address to uppercase colon-separated `AA:BB:CC:DD:EE:FF`.
@@ -178,7 +184,7 @@ $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue
 $mac = if ($gw) { (Get-NetNeighbor -IPAddress $gw -ErrorAction SilentlyContinue | Select-Object -First 1).LinkLayerAddress } else { '' }
 [PSCustomObject]@{ ip = [string]$gw; mac = [string]$mac } | ConvertTo-Json -Compress
 `
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 4000 })
+      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 4000, windowsHide: true })
       const parsed = JSON.parse(String(stdout || '{}').trim() || '{}')
       const info = identifyRouterVendor(parsed.mac)
       return { ip: String(parsed.ip || '').trim(), ...info }
@@ -338,7 +344,7 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
   fastStartup = ($hiber -eq 1)
 } | ConvertTo-Json -Compress
 `
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 6000 })
+      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 6000, windowsHide: true })
       const parsed = JSON.parse(String(stdout || '{}').trim() || '{}')
       const desc = String(parsed.desc || '').trim()
       const name = String(parsed.name || interfaceName).trim()
@@ -492,8 +498,10 @@ export async function autoConfigureWol () {
 
     try {
       const encoded = Buffer.from(elevatedCmd, 'utf16le').toString('base64')
-      const launcher = `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`
-      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], { timeout: 30_000 })
+      const psExe = getWindowsPowerShellPath()
+      const safePsExe = psExe.replace(/'/g, "''")
+      const launcher = `Start-Process -FilePath '${safePsExe}' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`
+      await execFileAsync(psExe, ['-NoProfile', '-NonInteractive', '-Command', launcher], { timeout: 30_000, windowsHide: true })
       const after = await checkWolReadiness()
       return {
         ok: !!after.osReady,

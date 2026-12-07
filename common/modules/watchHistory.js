@@ -23,6 +23,14 @@ function hydrateOnce () {
       watchHistory.set(raw)
     }
   } catch {}
+  try {
+    cache?.history?.subscribe?.((hist) => {
+      const next = hist?.[HISTORY_KEY]
+      if (!Array.isArray(next) || !next.length) {
+        if (watchHistory.value?.length) watchHistory.set([])
+      }
+    })
+  } catch {}
 }
 
 Promise.resolve(cache?.isReady).then(hydrateOnce).catch(() => {})

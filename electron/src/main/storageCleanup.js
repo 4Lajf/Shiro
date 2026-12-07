@@ -131,8 +131,14 @@ export async function executeStorageCleanup (opts) {
     try {
       const lst = await fs.lstat(item.path)
       if (lst.isSymbolicLink()) {
-        // Unlink the symlink itself rather than deleting its target.
-        unlinkTarget = path.resolve(item.path)
+        // Verify the symlink's own parent directory (resolved via realpath) is inside registered roots before unlinking.
+        const resolvedLink = path.resolve(item.path)
+        const parentReal = await fs.realpath(path.dirname(resolvedLink))
+        const parentCheck = typeof opts.isParentInRoots === 'function'
+          ? await opts.isParentInRoots(parentReal).catch(() => ({ allowed: false }))
+          : { allowed: false }
+        if (!parentCheck?.allowed) continue
+        unlinkTarget = resolvedLink
         if ((Date.now() - lst.mtimeMs) < RECENT_MTIME_GRACE_MS) continue
       } else {
         const st = await fs.stat(check.realPath)

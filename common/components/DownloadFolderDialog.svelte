@@ -1,6 +1,8 @@
 <script>
   // Asked once, before the first download the viewer starts (owner 2026-11-10: the user is asked where downloads go; the temporary
   // folder is only the fallback and is named as temporary). The look of the Library's delete dialog.
+  import { onDestroy } from 'svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { folderQuestion, temporaryFolder, pickDownloadFolder, keepTemporaryFolder, dismissFolderQuestion } from '@/modules/downloadFolder.js'
 
   /**
@@ -64,6 +66,15 @@
       }
     }
   }
+  let unregBack = null
+  $: if (!kit && $folderQuestion) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { close(); return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
+
   // Escape closes this question only: caught before the window behind it (a release search, a show page) hears the key.
   function onKey (/** @type {KeyboardEvent} */ e) {
     if (!kit && $folderQuestion && e.key === 'Escape') { e.stopImmediatePropagation(); close() }

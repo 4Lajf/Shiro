@@ -939,21 +939,45 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
         const relayTok = await deriveWolRelayToken(cfg.token)
         if (relayTok) headers.authorization = `Bearer ${relayTok}`
       }
-      const res = await fetch(wakeUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ ...(mac ? { mac } : {}), source: 'shiru' }),
-        signal: controller.signal
-      })
-      if (res.ok) {
+      const wakeBody = JSON.stringify({ ...(mac ? { mac } : {}), source: 'shiru' })
+      const capHttp = (SUPPORTS.isAndroid && typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
+      let status = 0
+      if (capHttp && typeof capHttp.request === 'function') {
+        const capRes = await Promise.race([
+          capHttp.request({
+            url: wakeUrl,
+            method: 'POST',
+            headers,
+            data: wakeBody,
+            connectTimeout: 7_000,
+            readTimeout: 7_000,
+            responseType: 'text'
+          }),
+          new Promise((_, reject) => setTimeout(() => {
+            const err = new Error('Remote wake relay timed out')
+            err.name = 'AbortError'
+            reject(err)
+          }, 7_000))
+        ])
+        status = Number(capRes?.status) || 0
+      } else {
+        const res = await fetch(wakeUrl, {
+          method: 'POST',
+          headers,
+          body: wakeBody,
+          signal: controller.signal
+        })
+        status = res.status
+      }
+      if (status >= 200 && status < 300) {
         remoteSent = true
-      } else if (res.status === 405) {
+      } else if (status === 405) {
         // Some smart-plug / simple webhooks expect GET instead of POST.
         const getRes = await fetch(wakeUrl, { method: 'GET', signal: controller.signal })
         if (getRes.ok) remoteSent = true
         else lastError = `Remote wake HTTP ${getRes.status}`
       } else {
-        lastError = `Remote wake HTTP ${res.status}`
+        lastError = `Remote wake HTTP ${status}`
       }
     } catch (err) {
       lastError = err?.name === 'AbortError' ? 'Remote wake relay timed out' : String(err?.message || err)
@@ -976,16 +1000,23 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
 export async function handlePairingLink (uri, { fromApp = false } = {}) {
   const parsed = parsePairingUri(uri)
   if (!parsed) return { ok: false, error: 'Invalid pairing link' }
-  if (!fromApp) {
+  const existing = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const replacing = remoteServerConfigured(existing) && existing.url !== parsed.url
+  const hasPublicTarget = !isPrivateOrTailscaleUrl(parsed.url) || Boolean(parsed.fallbackUrl && !isPrivateOrTailscaleUrl(parsed.fallbackUrl))
+  if (!fromApp || replacing || hasPublicTarget) {
     let targetHost = parsed.url
     try { targetHost = new URL(parsed.url).host || parsed.url } catch {}
-    const existing = normalizeRemoteServerConfig(settings.value?.remoteServer)
-    const replacing = remoteServerConfigured(existing) && existing.url !== parsed.url
+    let fallbackNote = ''
+    if (parsed.fallbackUrl && parsed.fallbackUrl !== parsed.url) {
+      let fbHost = parsed.fallbackUrl
+      try { fbHost = new URL(parsed.fallbackUrl).host || parsed.fallbackUrl } catch {}
+      fallbackNote = ` (backup: ${fbHost})`
+    }
     const ok = await askConfirm({
       title: 'Pair with remote server?',
       message: replacing
-        ? `An external link asked Shiru to replace your current remote server (${existing.serverName || existing.url}) with ${targetHost}. Pair with ${targetHost}?`
-        : `An external link asked Shiru to pair with ${targetHost}. Only confirm if you scanned or opened your own Shiru PC pairing code.`,
+        ? `This pairing code will replace your current remote server (${existing.serverName || existing.url}) with ${targetHost}${fallbackNote}. Pair with ${targetHost}?`
+        : `Pair Shiru with ${targetHost}${fallbackNote}? Only confirm if this is your own Shiru PC or trusted server.`,
       confirmLabel: 'Pair',
       cancelLabel: 'Cancel'
     })
@@ -1004,11 +1035,54 @@ async function fetchJson (url, { method = 'GET', token = '', body = null, timeou
   const headers = { accept: 'application/json' }
   if (token) headers.authorization = `Bearer ${token}`
   if (body != null) headers['content-type'] = 'application/json'
+  const upperMethod = String(method || 'GET').toUpperCase()
+  const capHttp = (SUPPORTS.isAndroid && upperMethod !== 'GET' && upperMethod !== 'HEAD' && typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null
+  if (capHttp && typeof capHttp.request === 'function') {
+    let timer = null
+    try {
+      const capRes = await Promise.race([
+        capHttp.request({
+          url,
+          method: upperMethod,
+          headers,
+          ...(body != null ? { data: JSON.stringify(body) } : {}),
+          connectTimeout: Math.min(timeoutMs, 10_000),
+          readTimeout: timeoutMs,
+          responseType: 'text'
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const err = new Error('Request timed out')
+            err.name = 'AbortError'
+            reject(err)
+          }, timeoutMs)
+        })
+      ])
+      const status = Number(capRes?.status) || 0
+      const rawData = capRes?.data
+      let data = null
+      if (typeof rawData === 'string') {
+        try { data = rawData ? JSON.parse(rawData) : null } catch {}
+      } else if (rawData && typeof rawData === 'object') {
+        data = rawData
+      }
+      if (status < 200 || status >= 300) {
+        const msg = data?.error || `HTTP ${status}`
+        const err = new Error(msg)
+        err.status = status
+        err.data = data
+        throw err
+      }
+      return data
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(url, {
-      method,
+      method: upperMethod,
       headers,
       body: body != null ? JSON.stringify(body) : undefined,
       signal: controller.signal
@@ -1063,7 +1137,15 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   const cleanCode = String(code || '').replace(/\s+/g, '')
   if (!/^\d{6}$/.test(cleanCode)) return { ok: false, error: 'Enter the 6-digit pairing code shown on your PC.' }
   const candidates = [base]
-  const extraFallback = normalizeServerUrl(extra?.fallbackUrl)
+  const rawExtraFallback = normalizeServerUrl(extra?.fallbackUrl)
+  const isAllowedFallback = (cand, refOriginUrl) => {
+    if (!cand) return false
+    try {
+      if (new URL(cand).origin === new URL(refOriginUrl).origin) return true
+    } catch {}
+    return isPrivateOrTailscaleUrl(cand)
+  }
+  const extraFallback = isAllowedFallback(rawExtraFallback, base) ? rawExtraFallback : ''
   if (extraFallback && extraFallback !== base) candidates.push(extraFallback)
 
   let data = null
@@ -1106,7 +1188,7 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
       (prev.fallbackUrl && (prev.fallbackUrl === primaryUrl || prev.fallbackUrl === connectedBase))
     )
   )
-  const detectedTailscale = acceptServerUrl(data.tailscaleUrl) || extraFallback || (sameServer ? prev.fallbackUrl : '')
+  const detectedTailscale = acceptServerUrl(data.tailscaleUrl) || acceptServerUrl(extraFallback) || (sameServer ? acceptServerUrl(prev.fallbackUrl) : '')
   const fallbackUrl = detectedTailscale && detectedTailscale !== primaryUrl
     ? detectedTailscale
     : (connectedBase !== primaryUrl ? connectedBase : '')
@@ -1300,11 +1382,19 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
  * @param {any} remoteEp Entry from `remoteLibraryEpisodes`
  * @param {{ media?: any, episode?: number | null, navigate?: boolean }} [opts]
  */
-export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0 } = {}) {
+export function buildRemoteEpisodeUrl (episodeId, { quality = 'original', startSec = 0, includeToken = true } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !episodeId) return ''
   const activeBase = getActiveBaseUrl(cfg)
-  return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec })
+  if (includeToken) {
+    return buildRemoteStreamUrl(activeBase, episodeId, cfg.token, { quality, startSec })
+  }
+  const cleanBase = normalizeServerUrl(activeBase)
+  if (!cleanBase) return ''
+  const qs = new URLSearchParams()
+  if (quality === '720p' || quality === '480p' || quality === 'tv-compat') qs.set('quality', quality)
+  if (quality !== 'original' && Number(startSec) > 0) qs.set('start', String(Math.floor(Number(startSec))))
+  return `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(episodeId).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
 }
 
 export async function playRemoteEpisode (remoteEp, { media = null, episode = null, navigate = true, startSec = 0, qualityOverride = '' } = {}) {
@@ -1347,23 +1437,31 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   const prefQuality = String(qualityOverride || settings.value?.remoteStreamQuality || 'auto').toLowerCase()
   const hostCanTranscode = Boolean(remoteServerState.value?.capabilities?.transcode)
   // On Wi-Fi / LAN / fast Tailscale Wi-Fi, keep original stream; auto-downscale only on metered cellular links.
-  const meteredCellular = isMeteredCellularConnection()
+  const { isMeteredCellularAsync } = await import('@/modules/cellularGuard.js')
+  const meteredCellular = isMeteredCellularConnection() || await isMeteredCellularAsync()
   let streamQuality = 'original'
   if (hostCanTranscode) {
     if (prefQuality === '720p' || prefQuality === '480p' || prefQuality === 'tv-compat') streamQuality = prefQuality
     else if (prefQuality === 'auto' && meteredCellular) streamQuality = '720p'
   }
   const resumeAt = Math.max(0, Number(startSec) || 0)
-  const streamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
+  const externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
     quality: streamQuality,
     startSec: streamQuality !== 'original' ? resumeAt : 0
   })
-  if (!streamUrl) return { ok: false, error: 'Invalid remote stream URL' }
+  if (!externalStreamUrl) return { ok: false, error: 'Invalid remote stream URL' }
+  const cleanBase = normalizeServerUrl(activeBase)
+  const qs = new URLSearchParams()
+  if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
+  if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
+  const streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
+  const authHeaders = { Authorization: `Bearer ${cfg.token}` }
 
   const remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
     name: s.name,
-    url: buildRemoteSubtitleUrl(activeBase, remoteEp.id, s.index, cfg.token)
-  })).filter((s) => !!s.url)
+    url: `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}/subtitles/${Number(s.index)}`,
+    headers: authHeaders
+  })).filter((s) => Number.isInteger(Number(s.url.split('/').pop())))
 
   const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
 
@@ -1378,6 +1476,8 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
   const fileObj = {
     name: remoteEp.name || `Episode ${ep}.mkv`,
     url: streamUrl,
+    externalUrl: externalStreamUrl,
+    headers: authHeaders,
     size: Number(remoteEp.size) || 0,
     length: Number(remoteEp.size) || 0,
     remoteFile: true,

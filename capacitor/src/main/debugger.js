@@ -12,9 +12,10 @@ const safeStringify = (arg) => {
   try { return JSON.stringify(arg) } catch { return String(arg) }
 }
 const wrap = level => (...args) => {
-  _console[level === 'info' ? 'log' : level](...args)
+  const cleanLine = hideTokens(stripAnsi(args.map(safeStringify).join(' ')))
+  _console[level === 'info' ? 'log' : level](cleanLine)
   try {
-    SecureLogger[level](level, hideTokens(stripAnsi(args.map(safeStringify).join(' ')))) // no token, key or password value in the log (common/modules/logSecrets.js)
+    SecureLogger[level](level, cleanLine) // no token, key or password value in the log (common/modules/logSecrets.js)
   } catch {}
 }
 console.log = wrap('info')

@@ -38,6 +38,15 @@ export class ElectronMpvThumbnailer {
   #running = false
   #waiters = new Map()
 
+  constructor () {
+    try {
+      const dir = getThumbTmpDir()
+      fs.promises.readdir(dir).then((files) => Promise.all(
+        files.map((f) => fs.promises.unlink(path.join(dir, f)).catch(() => {}))
+      )).catch(() => {})
+    } catch {}
+  }
+
   #ensureInit () {
     if (this.#destroyed) return false
     if (this.#initialized && this.#player) return true
@@ -125,7 +134,7 @@ export class ElectronMpvThumbnailer {
     return /^https?:\/\//i.test(cleaned) ? cleaned : ''
   }
 
-  getThumbnail ({ url = '', localPath = '', timeSec = 0, priority = 'hover' } = {}) {
+  getThumbnail ({ url = '', localPath = '', headers = null, timeSec = 0, priority = 'hover' } = {}) {
     if (this.#destroyed) return Promise.resolve(null)
     const gen = this.#generation
     const isBg = priority === 'background'
@@ -138,14 +147,14 @@ export class ElectronMpvThumbnailer {
           this.#pendingBackground = null
           prev.resolve(null)
         }
-        this.#pendingBackground = { url, localPath, timeSec, gen, resolve }
+        this.#pendingBackground = { url, localPath, headers, timeSec, gen, resolve }
       } else {
         if (this.#pendingHover) {
           const prev = this.#pendingHover
           this.#pendingHover = null
           prev.resolve(null)
         }
-        this.#pendingHover = { url, localPath, timeSec, gen, resolve }
+        this.#pendingHover = { url, localPath, headers, timeSec, gen, resolve }
       }
       if (!this.#running) this.#drain()
     })
@@ -175,7 +184,7 @@ export class ElectronMpvThumbnailer {
     }
   }
 
-  async #runThumbnail ({ url, localPath, timeSec, gen }) {
+  async #runThumbnail ({ url, localPath, headers, timeSec, gen }) {
     if (this.#destroyed || gen !== this.#generation) return null
     const target = await this.#resolveTarget({ url, localPath })
     if (!target || gen !== this.#generation || !this.#ensureInit()) return null
@@ -184,6 +193,16 @@ export class ElectronMpvThumbnailer {
       this.#currentTarget = target
       this.#fileLoaded = false
       const loaded = this.#waitFor('file-loaded', 6000)
+      try { this.#player.command('change-list', 'http-header-fields', 'clr', '') } catch {}
+      if (headers && typeof headers === 'object') {
+        for (const [k, v] of Object.entries(headers)) {
+          const name = String(k || '').trim()
+          const val = String(v ?? '').trim()
+          if (name && val && /^[A-Za-z0-9-]+$/.test(name) && !/[\r\n\0]/.test(val)) {
+            try { this.#player.command('change-list', 'http-header-fields', 'append', `${name}: ${val}`) } catch {}
+          }
+        }
+      }
       this.#player.property('pause', true)
       this.#player.command('loadfile', target, 'replace')
       const ok = await loaded

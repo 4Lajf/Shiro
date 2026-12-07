@@ -240,8 +240,8 @@ export class SyncplayClient {
             ? 'Syncplay handshake timed out (TLS/Hello)'
             : `Could not reach ${host}:${port}. Check firewall or try another server.`
           this.lastError = err
-          this.#teardownSocketOnly()
           finish({ ok: false, error: err })
+          this.#teardownSocketOnly()
         }
       }, CONNECT_MS)
 
@@ -432,8 +432,8 @@ export class SyncplayClient {
       this.#emit('error', { message: this.lastError })
       const finish = this.#pending?.finish
       if (!this.#helloOk && !this.reconnecting) {
-        this.#teardownSocketOnly()
         finish?.({ ok: false, error: this.lastError })
+        this.#teardownSocketOnly()
         return
       }
       // Mid-session or reconnect TLS error: let `secure.on('close')` run `#handleSocketClosed`
@@ -828,8 +828,8 @@ export class SyncplayClient {
         this.#pushLog('error', this.lastError)
         this.#emit('error', { message: this.lastError })
         const finish = this.#pending?.finish
-        this.#teardownSocketOnly()
         finish?.({ ok: false, error: this.lastError })
+        this.#teardownSocketOnly()
       } else {
         // Server has no TLS — continue in cleartext (passwordless or explicitly opted-in private servers)
         debug('server declined TLS, sending Hello in cleartext')
@@ -838,14 +838,16 @@ export class SyncplayClient {
       return
     }
 
-    if (msg.Hello) {
-      if (msg.Hello.username) this.username = msg.Hello.username
-      if (msg.Hello.motd) this.motd = String(msg.Hello.motd).trim()
-      if (msg.Hello.room?.name) this.room = msg.Hello.room.name
-      if (msg.Hello.features && typeof msg.Hello.features === 'object') {
+    if (msg.Hello && typeof msg.Hello === 'object') {
+      if (typeof msg.Hello.username === 'string' && msg.Hello.username.trim()) this.username = msg.Hello.username.slice(0, 128)
+      if (typeof msg.Hello.motd === 'string' && msg.Hello.motd.trim()) this.motd = msg.Hello.motd.trim().slice(0, 1000)
+      if (typeof msg.Hello.room?.name === 'string' && msg.Hello.room.name.trim()) this.room = msg.Hello.room.name.slice(0, 128)
+      if (msg.Hello.features && typeof msg.Hello.features === 'object' && !Array.isArray(msg.Hello.features)) {
         this.serverFeatures = { ...msg.Hello.features }
       }
-      this.serverVersion = msg.Hello.realversion || msg.Hello.version || ''
+      this.serverVersion = (typeof msg.Hello.realversion === 'string' && msg.Hello.realversion.slice(0, 64))
+        || (typeof msg.Hello.version === 'string' && msg.Hello.version.slice(0, 64))
+        || ''
       this.#helloOk = true
       this.reconnecting = false
       this.#reconnectAttempt = 0
@@ -880,7 +882,7 @@ export class SyncplayClient {
     }
 
     if (msg.Error) {
-      const err = msg.Error?.message || 'Syncplay error'
+      const err = typeof msg.Error?.message === 'string' && msg.Error.message ? msg.Error.message.slice(0, 500) : 'Syncplay error'
       // Official client retries without TLS when startTLS is mentioned before login, unless a password is set without cleartext opt-in
       if (/startTLS/i.test(err) && !this.#helloOk) {
         if (this.#password && !this.allowCleartext) {
@@ -888,8 +890,8 @@ export class SyncplayClient {
           this.#pushLog('error', this.lastError)
           this.#emit('error', { message: this.lastError })
           const finish = this.#pending?.finish
-          this.#teardownSocketOnly()
           finish?.({ ok: false, error: this.lastError })
+          this.#teardownSocketOnly()
           return
         }
         debug('TLS rejected by server message, falling back to cleartext Hello')
@@ -901,17 +903,17 @@ export class SyncplayClient {
       this.#emit('error', { message: this.lastError })
       if (!this.#helloOk) {
         const finish = this.#pending?.finish
-        this.#teardownSocketOnly()
         finish?.({ ok: false, error: err })
+        this.#teardownSocketOnly()
       } else {
         this.#emit('state', this.snapshot())
       }
       return
     }
 
-    if (msg.Chat) {
-      const sender = String(msg.Chat.username || 'Unknown')
-      const text = String(msg.Chat.message || '')
+    if (msg.Chat && typeof msg.Chat === 'object') {
+      const sender = typeof msg.Chat.username === 'string' && msg.Chat.username ? msg.Chat.username.slice(0, 128) : 'Unknown'
+      const text = typeof msg.Chat.message === 'string' ? msg.Chat.message.slice(0, 1000) : ''
       if (text) {
         const entry = this.#pushLog('chat', text, sender)
         if (this.#helloOk) {
@@ -992,9 +994,10 @@ export class SyncplayClient {
               if (info?.event?.joined) {
                 this.#pushLog('system', `${name} joined the room.`)
               }
-              if (info?.file?.name) {
+              if (typeof info?.file?.name === 'string' && info.file.name) {
+                const safeFileName = info.file.name.slice(0, 1000)
                 const dur = Number(info.file.duration) > 0 ? ` (${formatClock(info.file.duration)})` : ''
-                this.#pushLog('file', `${name} opened ${info.file.name}${dur}.`)
+                this.#pushLog('file', `${name} opened ${safeFileName}${dur}.`)
               }
             }
           }
@@ -1003,44 +1006,48 @@ export class SyncplayClient {
     }
 
     if (set.ready && typeof set.ready === 'object') {
-      const targetUser = set.ready.username || this.username
+      const rawTarget = typeof set.ready.username === 'string' && set.ready.username ? set.ready.username.slice(0, 128) : this.username
+      const targetUser = BAD_KEYS.has(rawTarget) ? '' : rawTarget
       const ready = !!set.ready.isReady
-      const userRoom = typeof this.users[targetUser]?.room === 'object' ? this.users[targetUser].room?.name : this.users[targetUser]?.room
+      const existingUser = targetUser && Object.hasOwn(this.users, targetUser) ? this.users[targetUser] : null
+      const userRoom = typeof existingUser?.room === 'object' ? existingUser.room?.name : existingUser?.room
       const inThisRoom = !userRoom || userRoom === this.room
-      if (this.users[targetUser]) {
-        this.users[targetUser] = { ...this.users[targetUser], isReady: ready }
+      if (existingUser) {
+        this.users[targetUser] = { ...existingUser, isReady: ready }
       }
-      if (targetUser === this.username) {
+      if (targetUser && targetUser === this.username) {
         this.isReady = ready
       }
-      if (this.#helloOk && inThisRoom) {
-        const by = set.ready.setBy && set.ready.setBy !== targetUser ? ` (set by ${set.ready.setBy})` : ''
+      if (targetUser && this.#helloOk && inThisRoom) {
+        const setBy = typeof set.ready.setBy === 'string' && set.ready.setBy ? set.ready.setBy.slice(0, 128) : ''
+        const by = setBy && setBy !== targetUser ? ` (set by ${setBy})` : ''
         this.#pushLog(ready ? 'ready' : 'unready', `${targetUser} is ${ready ? 'ready' : 'not ready'}${by}.`, targetUser)
       }
     }
 
-    if (set.room?.name && set.room.name !== this.room) {
-      this.room = set.room.name
+    if (typeof set.room?.name === 'string' && set.room.name.trim() && set.room.name !== this.room) {
+      this.room = set.room.name.slice(0, 128)
       if (this.#helloOk) this.#pushLog('system', `Room changed to "${this.room}".`)
     }
 
     if (set.controllerAuth && typeof set.controllerAuth === 'object') {
       const ok = !!set.controllerAuth.success
-      const user = set.controllerAuth.user || this.username
-      if (ok && this.users[user]) {
+      const rawUser = typeof set.controllerAuth.user === 'string' && set.controllerAuth.user ? set.controllerAuth.user.slice(0, 128) : this.username
+      const user = BAD_KEYS.has(rawUser) ? '' : rawUser
+      if (ok && user && Object.hasOwn(this.users, user)) {
         this.users[user] = { ...this.users[user], controller: true }
       }
       if (this.#helloOk) {
         this.#pushLog(
           ok ? 'system' : 'error',
-          ok ? `${user} authenticated as room operator.` : 'Room operator authentication failed.'
+          ok && user ? `${user} authenticated as room operator.` : 'Room operator authentication failed.'
         )
       }
     }
 
     if (set.newControlledRoom && typeof set.newControlledRoom === 'object') {
-      const roomName = set.newControlledRoom.roomName || this.room
-      const pass = set.newControlledRoom.password || ''
+      const roomName = typeof set.newControlledRoom.roomName === 'string' && set.newControlledRoom.roomName ? set.newControlledRoom.roomName.slice(0, 128) : this.room
+      const pass = typeof set.newControlledRoom.password === 'string' ? set.newControlledRoom.password.slice(0, 128) : ''
       if (this.#helloOk) {
         // Keep operator password in the room log only (never flash it on the video OSD while screen-sharing).
         this.#pushLog(
@@ -1053,10 +1060,10 @@ export class SyncplayClient {
     }
 
     if (set.playlistChange && typeof set.playlistChange === 'object') {
-      const files = Array.isArray(set.playlistChange.files) ? set.playlistChange.files : []
-      this.playlist = files.map((f) => String(f))
-      if (this.#helloOk && set.playlistChange.user) {
-        this.#pushLog('file', `${set.playlistChange.user} updated the shared playlist (${this.playlist.length} items).`)
+      const files = Array.isArray(set.playlistChange.files) ? set.playlistChange.files.slice(0, 500) : []
+      this.playlist = files.filter((f) => typeof f === 'string').map((f) => f.slice(0, 256))
+      if (this.#helloOk && typeof set.playlistChange.user === 'string' && set.playlistChange.user) {
+        this.#pushLog('file', `${set.playlistChange.user.slice(0, 128)} updated the shared playlist (${this.playlist.length} items).`)
       }
     }
 
@@ -1064,20 +1071,21 @@ export class SyncplayClient {
       const idx = set.playlistIndex.index
       const prevIdx = this.playlistIndex
       const prevFile = this.#activePlaylistFile
-      this.playlistIndex = typeof idx === 'number' && Number.isFinite(idx) ? idx : null
+      this.playlistIndex = typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < this.playlist.length ? idx : null
       const filename = this.playlistIndex != null ? (this.playlist[this.playlistIndex] || '') : ''
       this.#activePlaylistFile = filename
-      if (this.#helloOk && set.playlistIndex.user && this.playlistIndex != null) {
+      const byUser = typeof set.playlistIndex.user === 'string' ? set.playlistIndex.user.slice(0, 128) : ''
+      if (this.#helloOk && byUser && this.playlistIndex != null) {
         const label = filename || `#${this.playlistIndex + 1}`
-        this.#pushLog('file', `${set.playlistIndex.user} selected playlist item ${label}.`)
-        const isSelf = set.playlistIndex.user === this.username
+        this.#pushLog('file', `${byUser} selected playlist item ${label}.`)
+        const isSelf = byUser === this.username
         // Only auto-follow live peer changes after initial room state has settled so joining never hijacks playback;
         // compare both index AND filename so shifted/replaced playlists at the same numeric index still follow.
         if (!isSelf && this.#receivedInitialState && filename && (prevIdx !== this.playlistIndex || prevFile !== filename)) {
           this.#emit('playlistIndex', {
             index: this.playlistIndex,
             filename,
-            user: set.playlistIndex.user,
+            user: byUser,
             isSelf: false
           })
         }

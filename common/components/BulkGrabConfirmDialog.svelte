@@ -1,5 +1,6 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { bulkGrabPrompt, registerBulkConfirmUi, resolveBulkGrab } from '@/modules/seasonal/grab/bulkConfirm.js'
 
   /** @type {Set<string>} */
@@ -59,6 +60,15 @@
       }
     }
   }
+
+  let unregBack = null
+  $: if ($bulkGrabPrompt) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { cancel(); return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
 
   function onKey (/** @type {KeyboardEvent} */ e) {
     if ($bulkGrabPrompt && e.key === 'Escape') {

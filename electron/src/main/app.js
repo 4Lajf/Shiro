@@ -452,8 +452,16 @@ export default class App {
       }
     })
 
+    libraryFs.onAllowlistChange((allowlist) => {
+      const bg = this.webtorrentWindow?.webContents
+      if (bg && !bg.isDestroyed()) {
+        try { bg.postMessage('main:allowlistUpdate', allowlist) } catch {}
+      }
+    })
+
     ipcMain.handle('torrent:portRequest', async (event, settings) => {
       if (event.sender !== this.mainWindow.webContents) throw new Error('Torrent port requests are restricted to the main renderer')
+      await libraryFs.seedWebTorrentAllowlistOnce(settings)
       const proofSessionId = normalizedSeasonalProofSessionId(settings?.seasonalProofSessionId)
       // Only one renderer exists, so a single-flight handshake prevents retry/timeout
       // listeners from cross-wiring a later background heartbeat to an older MessagePort.
@@ -535,7 +543,10 @@ export default class App {
             ipcMain.removeListener('webtorrent-heartbeat', onHeartbeat)
             this.torrentPortRequestHeartbeatDispatched = true
             ipcMain.on('torrentRequest', onTorrentRequest)
-            background.postMessage('main-heartbeat', settings)
+            const payload = settings && typeof settings === 'object'
+              ? { ...settings, _mainAllowlist: libraryFs.getWebTorrentAllowlist() }
+              : { _mainAllowlist: libraryFs.getWebTorrentAllowlist() }
+            background.postMessage('main-heartbeat', payload)
           }
           timeout = setTimeout(() => fail(new Error('WebTorrent heartbeat timeout: background window did not start')), 20_000)
           timeout.unref?.()
@@ -628,6 +639,9 @@ export default class App {
     let authRejectPrev = null
     let authResolveCurrent = null
     ipcMain.handle('common:linkAccount', (event, url) => {
+      if (!fromMainApp(event)) {
+        return Promise.reject(new Error('common:failedAccount'))
+      }
       let parsedUrl
       try {
         parsedUrl = new URL(String(url || ''))
@@ -704,15 +718,37 @@ export default class App {
           session.fromPartition(partitionName).clearStorageData()
           if (authRejectPrev) authRejectPrev(new Error('common:failedAccount'))
         })
-        authWindow.webContents.on('will-redirect', (ev, redirectUrl) => {
-          if (/^shiru:\/\/(alauth|malauth)\//i.test(String(redirectUrl || ''))) {
+        const handleAuthCallback = (ev, targetUrl) => {
+          const raw = String(targetUrl || '')
+          if (/^shiru:\/\/(alauth|malauth)\//i.test(raw)) {
             ev.preventDefault()
+            let currentHost = ''
+            try { currentHost = new URL(authWindow.webContents.getURL()).hostname.toLowerCase() } catch {}
+            if (!allowedHosts.has(currentHost)) {
+              authWindow.destroy()
+              session.fromPartition(partitionName).clearStorageData()
+              settleReject(new Error('common:failedAccount'))
+              return
+            }
             const done = authResolveCurrent
             authWindow.destroy()
             session.fromPartition(partitionName).clearStorageData()
-            if (done) done(redirectUrl)
+            if (done) done(targetUrl)
+            return
           }
-        })
+          if (/^shiru:\/\//i.test(raw)) {
+            ev.preventDefault()
+            return
+          }
+          try {
+            const parsed = new URL(raw)
+            if (parsed.protocol !== 'https:') ev.preventDefault()
+          } catch {
+            ev.preventDefault()
+          }
+        }
+        authWindow.webContents.on('will-navigate', handleAuthCallback)
+        authWindow.webContents.on('will-redirect', handleAuthCallback)
         authWindow.loadURL(parsedUrl.toString()).catch(settleReject)
       })
     })
@@ -887,13 +923,68 @@ export default class App {
   }
 
   imageCache = new Map()
+  static probeImageDimensions (buf) {
+    if (!buf || buf.length < 10) return null
+    // PNG: 8-byte signature + IHDR chunk (width @ 16, height @ 20)
+    if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+    }
+    // GIF: GIF87a / GIF89a (width @ 6, height @ 8 LE)
+    if (buf.length >= 10 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) {
+      return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) }
+    }
+    // BMP: 'BM' (width @ 18, height @ 22 signed LE)
+    if (buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d) {
+      return { width: Math.abs(buf.readInt32LE(18)), height: Math.abs(buf.readInt32LE(22)) }
+    }
+    // JPEG: scan SOF0..SOF15 markers (excluding DHT/JPG/DAC: C4, C8, CC)
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let off = 2
+      while (off + 4 < buf.length) {
+        if (buf[off] !== 0xff) break
+        while (off < buf.length && buf[off] === 0xff) off++
+        if (off >= buf.length) break
+        const marker = buf[off++]
+        if (marker === 0xd9 || marker === 0xda) break
+        if (off + 2 > buf.length) break
+        const segLen = buf.readUInt16BE(off)
+        if (segLen < 2 || off + segLen > buf.length) break
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && segLen >= 7) {
+          return { height: buf.readUInt16BE(off + 3), width: buf.readUInt16BE(off + 5) }
+        }
+        off += segLen
+      }
+    }
+    // WebP: RIFF....WEBP
+    if (buf.length >= 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+      const chunk = buf.toString('ascii', 12, 16)
+      if (chunk === 'VP8X' && buf.length >= 30) {
+        const w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16))
+        const h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16))
+        return { width: w, height: h }
+      }
+      if (chunk === 'VP8 ' && buf.length >= 30) {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff }
+      }
+      if (chunk === 'VP8L' && buf.length >= 25) {
+        const bits = buf.readUInt32LE(21)
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
+      }
+    }
+    return null
+  }
   async getImage(id, url, wideScreen) {
     const cacheKey = `${id}_${url}_${wideScreen}`
     if (this.imageCache.has(cacheKey)) return this.imageCache.get(cacheKey)
     const res = await performExtensionFetch(url, { timeoutMs: 8_000, maxBodyBytes: MAX_NOTIFICATION_IMAGE_BYTES }, this.extFetchDeps || {})
     if (!res.ok || !res.body?.byteLength) return null
+    const rawBuf = Buffer.from(res.body)
+    const probed = App.probeImageDimensions(rawBuf)
+    if (probed && (!probed.width || !probed.height || probed.width > MAX_NOTIFICATION_IMAGE_DIM || probed.height > MAX_NOTIFICATION_IMAGE_DIM || probed.width * probed.height > MAX_NOTIFICATION_IMAGE_PIXELS)) {
+      return null
+    }
     const imagePath = join(this.imageDir, notificationImageName(id, url, Boolean(wideScreen))) // a name the app makes, nothing of the address (notificationImage.js)
-    const image = await Jimp.read(Buffer.from(res.body))
+    const image = await Jimp.read(rawBuf)
     const { width, height } = image.bitmap
     if (!width || !height || width > MAX_NOTIFICATION_IMAGE_DIM || height > MAX_NOTIFICATION_IMAGE_DIM || width * height > MAX_NOTIFICATION_IMAGE_PIXELS) {
       return null

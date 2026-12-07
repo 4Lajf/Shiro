@@ -33,8 +33,10 @@ export function makeApprovalStore ({ remote, legacyRead, legacyWrite }) {
           // The one-time move. What the page's storage holds is handed over; the main process takes each record only where it
           // has none yet, and from then on the page's storage is not read for them.
           const old = Object.fromEntries(APPROVAL_NAMES.map((name) => [name, legacyRead(name) || {}]))
-          await remote.moveIn(old)
-          for (const name of APPROVAL_NAMES) if (hasEntries(old[name])) legacyWrite(name, {})
+          const moved = await remote.moveIn(old)
+          if (moved) {
+            for (const name of APPROVAL_NAMES) if (hasEntries(old[name])) legacyWrite(name, {})
+          }
           loaded = await remote.load()
         }
         // No answer from the main process (it refused, or is an older one): nothing is known, and nothing from the page's

@@ -271,9 +271,24 @@ connectTorrentPort().then(() => {
   })
   TORRENT.onRequest(opts => {
     ELECTRON.showAndFocus()
-    debug(`Got torrent request for:`, JSON.stringify(opts))
-    // A link opened outside the app asks first, and only a magnet link is taken (linkDownload.js).
+    const logOpts = opts?.base64 && typeof opts?.magnet === 'string'
+      ? { ...opts, magnet: `[base64:${opts.magnet.length} chars]` }
+      : opts
+    debug(`Got torrent request for:`, JSON.stringify(logOpts))
+    // A link opened outside the app asks first. Magnets go through askLinkDownload; external .torrent files confirm via askConfirm.
     if (opts.outside) {
+      if (opts.base64 && typeof opts.magnet === 'string' && opts.magnet.length) {
+        import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
+          const ok = await askConfirm({
+            title: 'Add torrent file?',
+            message: 'An external app opened a .torrent file in Shiru. Only add torrent files from sources you trust.',
+            confirmLabel: 'Add torrent',
+            cancelLabel: 'Cancel'
+          })
+          if (ok) add(opts.magnet, null, null, null, true)
+        }).catch((err) => debug('external torrent confirm failed', err))
+        return
+      }
       askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: showLinkQuestion, details: errorDetailsOn() })
       return
     }
@@ -528,6 +543,10 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     return
   }
   if (torrentID) {
+    if (SUPPORTS.isAndroid && !SUPPORTS.isTV && !opts?.unattended && !opts?.askedAgain) {
+      const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
+      if (!(await confirmCellularStream())) return
+    }
     // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab: `unattended`), and an
     // ask repeated after the engine came back (`askedAgain`: the question was dealt with the first time), never waits on it.
     // `unattended` says who started the download and nothing else: a repeated ask keeps the one it was made with.

@@ -31,7 +31,7 @@ export function detectSubtitleSyncTool ({ force = false } = {}) {
   for (const cand of candidates) {
     try {
       const flag = cand.tool === 'alass' ? '--version' : '--version'
-      const res = spawnSync(cand.bin, [flag], { stdio: 'ignore', timeout: 2500 })
+      const res = spawnSync(cand.bin, [flag], { stdio: 'ignore', timeout: 2500, windowsHide: true })
       if (res.status === 0) {
         cachedTool = { available: true, tool: cand.tool, path: cand.bin }
         return cachedTool

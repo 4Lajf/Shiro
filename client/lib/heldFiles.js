@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import bencode from 'bencode'
 import FSChunkStore from 'fs-chunk-store'
 import { CACHE_FOLDER_NAME } from './writePlaces.js'
+import { sanitizeWebTorrentPath } from './torrentFiles.js'
 
 /**
  * The app never changes the content of a file that another download it knows holds (security audit 2026-11-12, fourth pass:
@@ -80,9 +81,10 @@ function layoutOfRecord (recordFolder, hash, folder) {
   try {
     const { info } = bencode.decode(fs.readFileSync(path.join(recordFolder, hash)))
     const name = text(info['name.utf-8'] || info.name)
-    // As the torrent library builds a file's path: the release's name, then the file's own parts.
+    // As the torrent library builds a file's path: the release's name, then the file's own parts,
+    // with WebTorrent's `_`-sanitization applied to each segment.
     const files = (info.files || [info]).map((file) => ({
-      path: path.join(path.sep, name, ...(info.files ? (file['path.utf-8'] || file.path).map(text) : [])).slice(1),
+      path: sanitizeWebTorrentPath(path.join(path.sep, name, ...(info.files ? (file['path.utf-8'] || file.path).map(text) : [])).slice(1)),
       length: Number(file.length)
     }))
     const pieces = Buffer.from(info.pieces)
@@ -129,8 +131,14 @@ export function knownHolders (client, ownHash) {
   }
   for (const [hash, row] of client?.finished?.rows || []) {
     if (hash === ownHash || loaded.has(hash) || !row?.name || !row.folder) continue
-    // A release of one file is that file (written under its name as the store cleans it); one of many is a folder of that name.
-    const tops = [...new Set([path.resolve(row.folder, row.name), ...storePaths(row.folder, [{ path: row.name, length: 1 }])])]
+    // A release of one file is that file (written under its name as WebTorrent + the store clean it); one of many is a folder of that name.
+    const safeName = sanitizeWebTorrentPath(row.name)
+    const tops = [...new Set([
+      path.resolve(row.folder, safeName),
+      ...storePaths(row.folder, [{ path: safeName, length: 1 }]),
+      path.resolve(row.folder, row.name),
+      ...storePaths(row.folder, [{ path: row.name, length: 1 }])
+    ])]
     holders.push({ hash, name: row.name, tops, layout: () => layoutOfRecord(path.join(client.torrentPath || row.folder, CACHE_FOLDER_NAME), hash, row.folder) })
   }
   return holders

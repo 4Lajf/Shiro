@@ -223,21 +223,38 @@ async function freeSpaceOf (dir) {
 }
 
 /**
- * The first free name beside `dest`: `name.mkv`, else `name (1).mkv`, `name (2).mkv`, …
+ * Atomically place `partPath` at the first free name beside `dest`: `name.mkv`, else `name (1).mkv`, …
+ * Uses hard-link + unlink so concurrent downloads with the same filename can never clobber one another,
+ * falling back to `rename` only on filesystems where hard links are unsupported (`EXDEV`/`EPERM`/`ENOTSUP`/`ENOSYS`).
+ * @param {string} partPath
  * @param {string} dest
  */
-async function freeName (dest) {
+async function placeFinalFile (partPath, dest) {
   const ext = path.extname(dest)
   const stem = dest.slice(0, dest.length - ext.length)
   for (let n = 0; n < 1000; n++) {
     const candidate = n ? `${stem} (${n})${ext}` : dest
     try {
-      await fs.promises.access(candidate)
-    } catch {
+      await fs.promises.link(partPath, candidate)
+      await fs.promises.unlink(partPath).catch(() => {})
       return candidate
+    } catch (err) {
+      if (err?.code === 'EEXIST') continue
+      // Filesystems without hard-link support (FAT32/exFAT on Windows can report EISDIR, EPERM, EXDEV, ENOTSUP, ENOSYS):
+      // fall back to checking destination existence before renaming.
+      try {
+        await fs.promises.lstat(candidate)
+        continue
+      } catch (statErr) {
+        if (statErr?.code !== 'ENOENT') throw err
+        await fs.promises.rename(partPath, candidate)
+        return candidate
+      }
     }
   }
-  return `${stem} (${Date.now()})${ext}`
+  const fallback = `${stem} (${Date.now()})${ext}`
+  await fs.promises.rename(partPath, fallback)
+  return fallback
 }
 
 /**
@@ -464,8 +481,7 @@ async function downloadNzbFile (file, opts, progress) {
   }
   let finalPath
   try {
-    finalPath = await freeName(dest)
-    await fs.promises.rename(partPath, finalPath)
+    finalPath = await placeFinalFile(partPath, dest)
   } catch (e) {
     await fs.promises.rm(partPath, { force: true }).catch(() => {})
     return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')
@@ -532,8 +548,7 @@ async function repairDownload (damaged, par2, opts, progress) {
   }
   debug(`repaired ${result.repaired} slice(s) of ${damaged.name}`)
   try {
-    const finalPath = await freeName(damaged.dest)
-    await fs.promises.rename(damaged.partPath, finalPath)
+    const finalPath = await placeFinalFile(damaged.partPath, damaged.dest)
     const { size } = await fs.promises.stat(finalPath)
     return { ok: true, path: finalPath, bytes: size }
   } catch (e) {

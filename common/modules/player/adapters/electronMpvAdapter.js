@@ -199,7 +199,7 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
       }
       case 'property-change': {
         const { name, value } = ev
-        if (this.#pendingStartFiles > 0 && (name === 'time-pos' || name === 'duration' || name === 'eof-reached' || name === 'track-list' || name === 'chapter-list')) break
+        if ((this.#pendingStartFiles > 0 || !this.#fileLoaded) && (name === 'time-pos' || name === 'duration' || name === 'eof-reached' || name === 'track-list' || name === 'chapter-list')) break
         if (name === 'time-pos' && typeof value === 'number' && Number.isFinite(value)) {
           this._setTimeBase(value)
           this._emit('timeupdate', { currentTime: value })
@@ -368,7 +368,6 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     this._secondarySubId = off ? 'no' : Number(idOrNo)
     await MPV.setProperty('secondary-sid', off ? 'no' : Number(idOrNo))
     await MPV.setProperty('secondary-sub-visibility', !off)
-    if (!off) await MPV.setProperty('secondary-sub-pos', 10)
   }
 
   async addExternalSubtitle (source, select = true) {
@@ -620,6 +619,7 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     const res = await MPV.getThumbnail({
       url: source.url || '',
       localPath: source.localPath || '',
+      headers: source.headers || null,
       timeSec: Math.max(0, Number(timeSec) || 0),
       width: Math.max(64, Math.min(480, Math.round(Number(width) || 200))),
       priority: priority === 'background' ? 'background' : 'hover'

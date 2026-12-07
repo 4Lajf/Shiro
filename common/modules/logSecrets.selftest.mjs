@@ -121,4 +121,15 @@ ok('with the hook on the real log library, a line that prints a token is written
   assert.ok(bareWritten[0].includes(ACCESS))
 })
 
+ok('B2-7: wol tokens, single-quoted secrets, and secret-named object keys are scrubbed', () => {
+  const wolTok = 'wol-' + 'a1b2c3d4'.repeat(4)
+  assert.equal(hideTokens(`wake relay header ${wolTok}`).includes(wolTok), false)
+  assert.equal(hideTokens(`{ token: 'secretSingleQuote123' }`).includes('secretSingleQuote123'), false)
+  const msg = { level: 'debug', data: [{ wolToken: wolTok, clientApiKey: 'nzbSecretKey99', safeField: 'keep-me' }] }
+  hideTokensInMessage(msg)
+  assert.equal(JSON.stringify(msg.data[0]).includes(wolTok), false)
+  assert.equal(JSON.stringify(msg.data[0]).includes('nzbSecretKey99'), false)
+  assert.equal(msg.data[0].safeField, 'keep-me')
+})
+
 console.log(`logSecrets selftest: ${passed} passed`)

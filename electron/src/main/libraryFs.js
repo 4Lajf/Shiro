@@ -27,11 +27,16 @@ const registeredRoots = new Set()
 // Main-owned allowlist for local extension directories chosen via `common:pickExtensionFolder`.
 // Kept strictly separate from `registeredRoots` so video/download folders are never code-loading roots.
 const extensionRoots = new Set()
+// Main-owned allowlist for external video player binaries chosen via `common:pickFile`.
+const allowedPlayers = new Set()
+const allowlistListeners = new Set()
 // Where the picked folders are kept between runs, so deleting still works after a restart: the main process's own
 // persist.json (`loadLibraryRoots`). A file the renderer cannot write.
 let rootStore = null
 const ROOTS_KEY = 'libraryRoots'
 const EXTENSION_ROOTS_KEY = 'extensionRoots'
+const ALLOWED_PLAYERS_KEY = 'allowedPlayers'
+const UPGRADE_SEEDED_KEY = 'webtorrentAllowlistSeeded'
 // The app's own download folder when none is picked (the engine writes there: client/lib/defaultDownloadDir.js), allowed from the
 // start and never saved: a viewer who set no folder still sees and frees what the app downloaded (coordinator 2026-11-10).
 export const DEFAULT_DOWNLOAD_DIR = path.resolve(defaultDownloadDir())
@@ -70,9 +75,88 @@ function resolveRoots (roots = []) {
  * IPC channel; doing so would let a compromised renderer grant itself delete access to
  * arbitrary paths (e.g. `addLibraryRoots(['C:\\'])`).
  */
+function notifyAllowlistListeners () {
+  const snap = getWebTorrentAllowlist()
+  for (const fn of allowlistListeners) {
+    try { fn(snap) } catch {}
+  }
+}
+
+export function onAllowlistChange (fn) {
+  if (typeof fn !== 'function') return () => {}
+  allowlistListeners.add(fn)
+  return () => allowlistListeners.delete(fn)
+}
+
+export function getWebTorrentAllowlist () {
+  return {
+    roots: [...registeredRoots],
+    players: [...allowedPlayers]
+  }
+}
+
+export function addAllowedPlayer (filePath) {
+  if (!filePath || typeof filePath !== 'string') return ''
+  const trimmed = filePath.trim()
+  if (!trimmed || isUncOrDevicePath(trimmed)) return ''
+  const resolved = path.resolve(trimmed)
+  if (isUncOrDevicePath(resolved)) return ''
+  allowedPlayers.add(resolved)
+  rootStore?.set(ALLOWED_PLAYERS_KEY, [...allowedPlayers])
+  notifyAllowlistListeners()
+  return resolved
+}
+
+export function getAllowedPlayers () {
+  return [...allowedPlayers]
+}
+
+/**
+ * One-time upgrade migration for users who already configured a custom external player or
+ * download folder before the main-owned WebTorrent allowlist existed. Runs at most once per
+ * installation (gated by main-owned `persist.json`), refuses UNC/device paths and drive roots.
+ */
+export async function seedWebTorrentAllowlistOnce (settings) {
+  if (!rootStore || rootStore.get(UPGRADE_SEEDED_KEY)) return
+  rootStore.set(UPGRADE_SEEDED_KEY, true)
+  let changed = false
+  const playerPath = typeof settings?.playerPath === 'string' ? settings.playerPath.trim() : ''
+  if (playerPath && !isUncOrDevicePath(playerPath)) {
+    const resolved = path.resolve(playerPath)
+    if (!isUncOrDevicePath(resolved)) {
+      try {
+        const st = await fs.stat(resolved)
+        if (st.isFile()) {
+          allowedPlayers.add(resolved)
+          rootStore.set(ALLOWED_PLAYERS_KEY, [...allowedPlayers])
+          changed = true
+        }
+      } catch {}
+    }
+  }
+  const candidateDirs = [settings?.torrentPathNew, settings?.seasonal?.downloadPath]
+  const addedDirs = []
+  for (const raw of candidateDirs) {
+    const clean = typeof raw === 'string' ? raw.trim() : ''
+    if (!clean) continue
+    const resolved = path.resolve(clean)
+    try {
+      const st = await fs.stat(resolved)
+      if (st.isDirectory()) addedDirs.push(resolved)
+    } catch {}
+  }
+  if (addedDirs.length) {
+    for (const r of addedDirs) registeredRoots.add(r)
+    rootStore.set(ROOTS_KEY, [...registeredRoots].filter((r) => r !== DEFAULT_DOWNLOAD_DIR))
+    changed = true
+  }
+  if (changed) notifyAllowlistListeners()
+}
+
 export function addLibraryRoots (roots = []) {
   for (const r of resolveRoots(roots)) registeredRoots.add(r)
   rootStore?.set(ROOTS_KEY, [...registeredRoots].filter((r) => r !== DEFAULT_DOWNLOAD_DIR))
+  notifyAllowlistListeners()
 }
 
 /**
@@ -99,6 +183,10 @@ export function loadLibraryRoots (store) {
   for (const r of resolveRoots(Array.isArray(saved) ? saved.filter(s => typeof s === 'string') : [])) registeredRoots.add(r)
   const savedExt = store.get(EXTENSION_ROOTS_KEY)
   for (const r of resolveRoots(Array.isArray(savedExt) ? savedExt.filter(s => typeof s === 'string') : [])) extensionRoots.add(r)
+  const savedPlayers = store.get(ALLOWED_PLAYERS_KEY)
+  for (const p of resolveRoots(Array.isArray(savedPlayers) ? savedPlayers.filter(s => typeof s === 'string' && !isUncOrDevicePath(s)) : [])) {
+    if (!isUncOrDevicePath(p)) allowedPlayers.add(p)
+  }
 }
 
 /** The app's own download folder when none is set, for the Library to scan (read-only: it adds nothing). */
@@ -136,6 +224,11 @@ export function isAllowedVideoPath (filePath) {
   return [...registeredRoots].some((root) => isInsideRoot(resolved, root))
 }
 
+export function isUncOrDevicePath (filePath) {
+  if (typeof filePath !== 'string') return false
+  return /^(?:\\\\|\/\/)/.test(filePath.trim())
+}
+
 /**
  * Symlink/junction-safe async check for local video playback: resolves realpath of both the target
  * file and each registered root so junctioned Library folders stay allowed while links pointing
@@ -147,6 +240,10 @@ export async function isAllowedVideoPathReal (filePath) {
   if (!filePath || typeof filePath !== 'string') return { allowed: false }
   const resolved = path.resolve(filePath)
   if (!VIDEO_EXT.has(path.extname(resolved).toLowerCase())) return { allowed: false }
+  // Gate UNC/device paths before touching disk so untrusted paths cannot trigger outbound SMB/NTLMv2 auth.
+  if ((isUncOrDevicePath(filePath) || isUncOrDevicePath(resolved)) && !isAllowedVideoPath(resolved)) {
+    return { allowed: false }
+  }
   let real
   try {
     real = await fs.realpath(resolved)
@@ -232,7 +329,7 @@ async function walk (root, out, errors) {
 export async function listVideoFiles (roots = []) {
   const files = []
   const errors = []
-  const unique = resolveRoots(roots)
+  const unique = resolveRoots(roots).filter((root) => !isUncOrDevicePath(root) || isLexicallyInRegisteredRoots(root))
   for (const root of unique) await walk(root, files, errors)
   return { files, errors }
 }

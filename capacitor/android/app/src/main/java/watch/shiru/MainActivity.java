@@ -91,6 +91,7 @@ public class MainActivity extends BridgeActivity {
             request.getRequestHeaders().put("Accept", "text/html");
           } catch (UnsupportedOperationException ignored) {}
         }
+        if (bridge == null || bridge.getLocalServer() == null) return null;
         return bridge.getLocalServer().shouldInterceptRequest(request);
       }
     });
@@ -126,7 +127,14 @@ public class MainActivity extends BridgeActivity {
       if (lower.startsWith("blob:") || lower.endsWith(".js") || lower.contains(".js?")) {
         return true;
       }
-      if (!lower.startsWith("https://localhost/") && !lower.startsWith("http://localhost")) {
+      try {
+        Uri refUri = Uri.parse(referer.trim());
+        String scheme = refUri.getScheme() != null ? refUri.getScheme().toLowerCase() : "";
+        String refHost = refUri.getHost() != null ? refUri.getHost().toLowerCase() : "";
+        if ((!"https".equals(scheme) && !"http".equals(scheme)) || !"localhost".equals(refHost)) {
+          return true;
+        }
+      } catch (Exception ignored) {
         return true;
       }
     }

@@ -24,6 +24,48 @@ export const W2G_PROTOCOL_VERSION = 3
 /** Most connections one lobby client meets (each costs a key exchange): four trackers for each of the most members, twice over. */
 const MOST_CONNECTIONS = 512
 
+const TRUSTED_PEER_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
+// eslint-disable-next-line no-control-regex
+const UNSAFE_NAME_CHARS_RX = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g
+
+function sanitizePeerAvatar (raw) {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (/^\.\/[A-Za-z0-9._/-]+$/.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:') return ''
+    const host = parsed.hostname.toLowerCase()
+    if (TRUSTED_PEER_AVATAR_HOSTS.has(host) || host.endsWith('.anilist.co') || host.endsWith('.myanimelist.net')) {
+      return parsed.href
+    }
+  } catch {}
+  return ''
+}
+
+function sanitizePeerName (raw) {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.replace(UNSAFE_NAME_CHARS_RX, '').slice(0, 64)
+  return cleaned.trim() ? cleaned : ''
+}
+
+function sanitizePeerUser (raw, fallbackId) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const id = typeof src.id === 'string' || typeof src.id === 'number'
+    ? String(src.id).replace(UNSAFE_NAME_CHARS_RX, '').trim().slice(0, 64) || String(fallbackId || '')
+    : String(fallbackId || '')
+  const name = sanitizePeerName(src.name)
+  const avatarMed = sanitizePeerAvatar(src.avatar?.medium)
+  const picture = sanitizePeerAvatar(src.picture)
+  return {
+    id,
+    ...(name ? { name } : {}),
+    ...(avatarMed ? { avatar: { medium: avatarMed } } : {}),
+    ...(picture ? { picture } : {})
+  }
+}
+
 /** Fallback random hex generator using standard WebCrypto (works in browser, Electron, and Node 20+). */
 function defaultRandomHex (len) {
   const bytes = new Uint8Array(Math.ceil(len / 2))
@@ -392,7 +434,14 @@ export class W2GCoreClient extends EventTarget {
     const first = [creatorOf(this.code), this.hostId].filter((id, index, both) => id && joined.includes(id) && both.indexOf(id) === index)
     const order = [...first, ...joined.filter((id) => !first.includes(id))]
     const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
-    const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
+    const as = (said, name) => {
+      if (!name) {
+        if (!said || !('name' in said)) return said
+        const { name: _drop, ...rest } = said
+        return rest
+      }
+      return name !== said?.name ? { ...said, name, saidName: said?.name } : said
+    }
     for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
     this.#selfShown = as(this.self, shown.get(mine))
     if (peers[this.self.id] && !peers[this.self.id].peer) peers[this.self.id] = { user: this.#selfShown }
@@ -495,8 +544,14 @@ export class W2GCoreClient extends EventTarget {
         break
       }
       case EventTypes.PlayerStateEvent: {
-        if (data.payload?.time == null || !this.#host?.idOf(peer)) break
-        if (this._playerStateChanged(data.payload)) this.dispatchEvent(new CustomEvent('player', { detail: data.payload }))
+        const senderId = this.#host?.idOf(peer)
+        if (!senderId || !this.peers.value[senderId]) break
+        const p = data.payload
+        if (!p || typeof p !== 'object') break
+        const rawTime = Number(p.time)
+        if (!Number.isFinite(rawTime) || rawTime < 0) break
+        const normalized = { paused: !!p.paused, time: Math.floor(rawTime) }
+        if (this._playerStateChanged(normalized)) this.dispatchEvent(new CustomEvent('player', { detail: normalized }))
         break
       }
       default:
@@ -507,10 +562,10 @@ export class W2GCoreClient extends EventTarget {
   async #said (peer, id, what, words) {
     if (this.#destroyed) return
     if (what === 'init') {
-      const { version: peerVersion, isHost: _said, saidName: _shown, ...user } = (words && typeof words === 'object') ? words : {}
+      const { version: peerVersion, isHost: _said, saidName: _shown, ...rawUser } = (words && typeof words === 'object') ? words : {}
       const met = this.#met.get(peer)
       if (!met) return
-      met.said = this.peers.value[id]?.said || user
+      met.said = this.peers.value[id]?.said || sanitizePeerUser(rawUser, id)
       met.version = peerVersion
       this.#admit(peer)
     } else if (what === 'message') {
@@ -569,8 +624,17 @@ export class W2GCoreClient extends EventTarget {
     const p2pt = this.#p2pt
     const host = this.#host
     this.#host = null
-    if (p2pt && host) this.#left = host.leaving().catch(() => {}).finally(() => { setTimeout(() => p2pt.destroy(), 250) })
-    else p2pt?.destroy()
+    if (p2pt && host) {
+      this.#left = host.leaving().catch(() => {}).finally(() => {
+        setTimeout(() => {
+          p2pt.destroy()
+          if (this.#p2pt === p2pt) this.#p2pt = null
+        }, 250)
+      })
+    } else {
+      p2pt?.destroy()
+      this.#p2pt = null
+    }
     this.#downloads?.close()
     this.removeAllListeners()
     this.magnet = null
@@ -580,7 +644,5 @@ export class W2GCoreClient extends EventTarget {
     this.isHost = false
     this.peers.value = {}
     this.#met.clear()
-    if (!host) this.#p2pt = null
-    else setTimeout(() => { this.#p2pt = null }, 250)
   }
 }

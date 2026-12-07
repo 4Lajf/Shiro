@@ -551,8 +551,8 @@ private:
                     sendInitResult(false, "Malformed CMD_INIT");
                     return false;
                 }
-                target_width_ = std::max(16, static_cast<int>(w));
-                target_height_ = std::max(16, static_cast<int>(h));
+                target_width_ = std::max(16, std::min(16384, static_cast<int>(w)));
+                target_height_ = std::max(16, std::min(16384, static_cast<int>(h)));
                 target_hdr_ = (hdr != 0);
 
                 if (!api_.load(libmpv_path)) {
@@ -648,8 +648,8 @@ private:
                 int32_t w = 0, h = 0;
                 uint8_t has_hdr = 0, hdr = 0;
                 if (!r.i32(w) || !r.i32(h) || !r.u8(has_hdr) || !r.u8(hdr)) return true;
-                w = std::max(16, static_cast<int>(w));
-                h = std::max(16, static_cast<int>(h));
+                w = std::max(16, std::min(16384, static_cast<int>(w)));
+                h = std::max(16, std::min(16384, static_cast<int>(h)));
                 {
                     std::lock_guard<std::mutex> lock(render_mutex_);
                     bool req_hdr = has_hdr ? (hdr != 0) : target_hdr_;
@@ -698,6 +698,35 @@ private:
                 for (const auto& s : args_str) args_ptr.push_back(s.c_str());
                 args_ptr.push_back(nullptr);
                 api_.command_async(mpv_, 0, args_ptr.data());
+                return true;
+            }
+
+            case CMD_COMMAND_SYNC: {
+                uint64_t req_id = 0;
+                uint32_t argc = 0;
+                if (!r.u64(req_id) || !r.u32(argc)) return true;
+                int32_t rc = -1;
+                if (mpv_ && api_.loaded && argc > 0) {
+                    std::vector<std::string> args_str(argc);
+                    bool ok = true;
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        if (!r.str(args_str[i])) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) {
+                        std::vector<const char*> args_ptr;
+                        args_ptr.reserve(argc + 1);
+                        for (const auto& s : args_str) args_ptr.push_back(s.c_str());
+                        args_ptr.push_back(nullptr);
+                        rc = api_.command(mpv_, args_ptr.data());
+                    }
+                }
+                Writer w;
+                w.u64(req_id);
+                w.i32(rc);
+                sendEvt(EVT_COMMAND_SYNC_RESULT, w);
                 return true;
             }
 

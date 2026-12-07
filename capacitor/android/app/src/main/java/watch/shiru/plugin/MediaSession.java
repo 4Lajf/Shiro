@@ -1,5 +1,6 @@
 package watch.shiru.plugin;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -185,15 +186,23 @@ public class MediaSession extends Plugin {
 
   @PluginMethod
   public void exitPiP(PluginCall call) {
-    if (getActivity() == null) {
-      call.reject("The player activity is unavailable");
+    Activity act = getActivity();
+    if (act == null || act.isFinishing()) {
+      call.resolve();
       return;
     }
 
-    getActivity().runOnUiThread(() -> {
-      Intent intent = new Intent(getActivity(), MainActivity.class)
-          .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-      getActivity().startActivity(intent);
+    act.runOnUiThread(() -> {
+      Activity current = getActivity();
+      if (current == null || current.isFinishing()) {
+        call.resolve();
+        return;
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && current.isInPictureInPictureMode()) {
+        Intent intent = new Intent(current, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        current.startActivity(intent);
+      }
       call.resolve();
     });
   }

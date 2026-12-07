@@ -343,6 +343,21 @@ try {
       console.log(`     beside 3,600 held files: ${apart.toFixed(0)} ms when none is named, ${found.toFixed(0)} ms when one is`)
       assert.ok(apart < 5000 && found < 5000)
     })
+
+    await ok('B5-5 & B5-1: diskPaths/placesOf match WebTorrent _ sanitization and normalizeTorrentInput strips xs/as/ws/x.pe and rejects UNC paths', async () => {
+      const { diskPaths } = await import('../client/lib/torrentFiles.js')
+      const { placesOf } = await import('../client/lib/placeState.js')
+      const { sanitizeMagnetUri, normalizeTorrentInput } = await import('../client/lib/util.js')
+      const cands = diskPaths(root, 'Re:Zero/Ep 01?.mkv')
+      assert.equal(cands[0], path.join(path.resolve(root), 'Re_Zero', 'Ep 01_.mkv'))
+      assert.equal(placesOf(root, 'Re: Show - 01?.mkv')[0], path.join(path.resolve(root), 'Re_ Show - 01_.mkv'))
+      const cleaned = sanitizeMagnetUri('magnet:?xt=urn:btih:' + 'a'.repeat(40) + '&dn=Show&xs=http://127.0.0.1:8789/x&ws=http://evil.example/w&x.pe=127.0.0.1:9')
+      assert.ok(cleaned.includes('dn=Show'))
+      assert.equal(cleaned.includes('xs='), false)
+      assert.equal(cleaned.includes('ws='), false)
+      assert.equal(cleaned.includes('x.pe='), false)
+      await assert.rejects(() => normalizeTorrentInput('\\\\attacker\\share\\evil.torrent'), /Unsupported torrent source/)
+    })
   })()])
   finished = true
   console.log(`held-files selftest: ${passed} passed`)

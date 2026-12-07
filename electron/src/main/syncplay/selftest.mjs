@@ -340,6 +340,33 @@ async function runMockServerTest () {
   assert.ok(opLog, 'operator password logged in room history')
   assert.equal(opLog.noOsd, true, 'operator password log must be suppressed from video OSD')
 
+  // B6-6: Pre-Hello cleartext refusal when a password is set must return the real cleartext error (not 'Cancelled').
+  const c = new SyncplayClient()
+  const cleartextRes = await c.connect({
+    host: '127.0.0.1',
+    port,
+    room: 'anime-night',
+    username: 'Carol',
+    password: 'room-password-123',
+    allowCleartext: false,
+    autoReconnect: false
+  })
+  assert.equal(cleartextRes.ok, false)
+  assert.match(String(cleartextRes.error || ''), /cleartext/i, 'pre-Hello cleartext refusal must preserve real error')
+
+  // B6-7: Malformed Set payloads (prototype keys, oversized playlist) must not corrupt Object.prototype or exceed caps.
+  for (const [sock, info] of clients) {
+    if (info.username === 'Alice') {
+      send(sock, { Set: { ready: { username: '__proto__', isReady: true } } })
+      send(sock, { Set: { controllerAuth: { user: 'constructor', success: true } } })
+      send(sock, { Set: { playlistChange: { user: 'Alice', files: Array.from({ length: 650 }, (_, i) => `ep-${i}.mkv`) } } })
+    }
+  }
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal(({}).isReady, undefined, 'Object.prototype must not be polluted by set.ready')
+  assert.equal(({}).controller, undefined, 'Object.prototype must not be polluted by set.controllerAuth')
+  assert.equal(a.snapshot().playlist.length, 500, 'playlist must be capped at 500 items')
+
   // Abrupt mid-session drop from server must enter reconnecting=true (not wedge connected or silently vanish)
   for (const [sock, info] of clients) {
     if (info.username === 'Alice') sock.destroy(new Error('Simulated reset'))

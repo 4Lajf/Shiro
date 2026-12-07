@@ -22,7 +22,7 @@ import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
-import { detectFfmpegPath, streamTranscodedEpisode } from './transcode.js'
+import { detectFfmpegPath, streamTranscodedEpisode, killAllTranscodes } from './transcode.js'
 import { renderRemoteWebUiHtml } from './webUi.js'
 import { validateExtensionFetchUrl } from '../extensionFetch.js'
 
@@ -275,32 +275,61 @@ export function createRemoteHostServer (opts = {}) {
     'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode'
   ])
 
-  function sanitizeProfile (raw) {
+  const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+  const MAX_LOCAL_LIST_BYTES = 2 * 1024 * 1024
+  const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024
+
+  function trimLocalListToCap (list) {
+    if (!list || typeof list !== 'object') return list
+    try {
+      if (JSON.stringify(list).length <= MAX_LOCAL_LIST_BYTES) return list
+      const deleted = Object.assign(Object.create(null), list.deleted && typeof list.deleted === 'object' ? list.deleted : {})
+      const entries = Object.assign(Object.create(null), list.entries && typeof list.entries === 'object' ? list.entries : {})
+      const out = { ...list, entries, deleted }
+      const delKeys = Object.keys(deleted).sort((a, b) => (Number(deleted[a]) || 0) - (Number(deleted[b]) || 0))
+      const BATCH = 32
+      for (let i = 0; i < delKeys.length; i += BATCH) {
+        for (let j = i; j < Math.min(i + BATCH, delKeys.length); j++) delete deleted[delKeys[j]]
+        if (JSON.stringify(out).length <= MAX_LOCAL_LIST_BYTES) return out
+      }
+      const entryKeys = Object.keys(entries).sort((a, b) => (Number(entries[a]?.updatedAt) || 0) - (Number(entries[b]?.updatedAt) || 0))
+      for (let i = 0; i < entryKeys.length; i += BATCH) {
+        for (let j = i; j < Math.min(i + BATCH, entryKeys.length); j++) delete entries[entryKeys[j]]
+        if (JSON.stringify(out).length <= MAX_LOCAL_LIST_BYTES) return out
+      }
+      return out
+    } catch {
+      return null
+    }
+  }
+
+  function sanitizeProfile (raw, { allowOversizeLocalList = false } = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
     const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
     const cleanSettings = {}
     if (raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)) {
       for (const [k, v] of Object.entries(raw.settings)) {
-        if (!SYNCED_SETTING_KEYS.has(k)) continue
+        if (!SYNCED_SETTING_KEYS.has(k) || UNSAFE_KEYS.has(k)) continue
         if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
           cleanSettings[k] = typeof v === 'string' ? v.slice(0, 200) : v
         } else if (Array.isArray(v)) {
           cleanSettings[k] = v.slice(0, 100).map((x) => (typeof x === 'string' ? x.slice(0, 120) : x))
         } else if (k === 'showTrackPrefs' && v && typeof v === 'object' && !Array.isArray(v)) {
-          const map = {}
+          const map = Object.create(null)
           const sorted = Object.entries(v)
-            .filter(([, mv]) => mv && typeof mv === 'object')
+            .filter(([mk, mv]) => !UNSAFE_KEYS.has(mk) && mv && typeof mv === 'object')
             .sort((a, b) => (Number(b[1].updatedAt) || 0) - (Number(a[1].updatedAt) || 0))
             .slice(0, 500)
           for (const [mk, mv] of sorted) {
             const idKey = String(mk).slice(0, 32)
+            if (UNSAFE_KEYS.has(idKey)) continue
             map[idKey] = {
               audio: typeof mv.audio === 'string' ? mv.audio.slice(0, 120) : undefined,
               sub: typeof mv.sub === 'string' ? mv.sub.slice(0, 120) : undefined,
               updatedAt: Number(mv.updatedAt) || 0
             }
           }
-          cleanSettings[k] = map
+          cleanSettings[k] = { ...map }
         }
       }
     }
@@ -308,7 +337,8 @@ export function createRemoteHostServer (opts = {}) {
     if (raw.localList && typeof raw.localList === 'object' && !Array.isArray(raw.localList)) {
       try {
         const serialized = JSON.stringify(raw.localList)
-        if (serialized.length <= 2 * 1024 * 1024) localList = JSON.parse(serialized)
+        if (serialized.length <= MAX_LOCAL_LIST_BYTES) localList = JSON.parse(serialized)
+        else if (allowOversizeLocalList) localList = trimLocalListToCap(JSON.parse(serialized))
       } catch {}
     }
     return { updatedAt, settings: cleanSettings, localList }
@@ -330,7 +360,9 @@ export function createRemoteHostServer (opts = {}) {
   function writeSse (res, eventName, data) {
     try {
       if (res.destroyed || res.writableEnded) return false
-      return res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`) !== false
+      if (Number(res.writableLength) > MAX_SSE_BUFFER_BYTES) return false
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
+      return true
     } catch {
       return false
     }
@@ -352,10 +384,15 @@ export function createRemoteHostServer (opts = {}) {
   }
 
   function mergeShowTrackPrefsMaps (prevMap, nextMap) {
-    const combined = { ...(prevMap && typeof prevMap === 'object' ? prevMap : {}) }
+    const combined = Object.create(null)
+    if (prevMap && typeof prevMap === 'object') {
+      for (const [k, v] of Object.entries(prevMap)) {
+        if (!UNSAFE_KEYS.has(k) && v && typeof v === 'object') combined[k] = v
+      }
+    }
     if (nextMap && typeof nextMap === 'object') {
       for (const [k, v] of Object.entries(nextMap)) {
-        if (!v || typeof v !== 'object') continue
+        if (UNSAFE_KEYS.has(k) || !v || typeof v !== 'object') continue
         const existing = combined[k]
         if (!existing || (Number(v.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
           combined[k] = v
@@ -370,20 +407,26 @@ export function createRemoteHostServer (opts = {}) {
 
   function mergeLocalListSnapshots (prev, incoming) {
     if (!incoming || typeof incoming !== 'object') return prev || null
-    if (!prev || typeof prev !== 'object') return incoming
+    if (!prev || typeof prev !== 'object') return trimLocalListToCap(incoming)
     const clearedAt = Math.max(Number(prev.clearedAt) || 0, Number(incoming.clearedAt) || 0)
-    const deleted = { ...(prev.deleted && typeof prev.deleted === 'object' ? prev.deleted : {}) }
+    const deleted = Object.create(null)
+    if (prev.deleted && typeof prev.deleted === 'object') {
+      for (const [id, ts] of Object.entries(prev.deleted)) {
+        if (!UNSAFE_KEYS.has(id)) deleted[id] = Number(ts) || 0
+      }
+    }
     if (incoming.deleted && typeof incoming.deleted === 'object') {
       for (const [id, ts] of Object.entries(incoming.deleted)) {
+        if (UNSAFE_KEYS.has(id)) continue
         const nTs = Number(ts) || 0
         if (nTs > (Number(deleted[id]) || 0)) deleted[id] = nTs
       }
     }
-    const entries = {}
+    const entries = Object.create(null)
     const consider = (src) => {
       if (!src || typeof src !== 'object') return
       for (const [id, entry] of Object.entries(src)) {
-        if (!entry || typeof entry !== 'object') continue
+        if (UNSAFE_KEYS.has(id) || !entry || typeof entry !== 'object') continue
         const eAt = Number(entry.updatedAt) || 0
         if (clearedAt > 0 && eAt <= clearedAt) continue
         if ((Number(deleted[id]) || 0) >= eAt && (Number(deleted[id]) || 0) > 0) continue
@@ -393,11 +436,11 @@ export function createRemoteHostServer (opts = {}) {
     }
     consider(prev.entries)
     consider(incoming.entries)
-    return { ...prev, ...incoming, entries, deleted, ...(clearedAt > 0 ? { clearedAt } : {}) }
+    return trimLocalListToCap({ ...prev, ...incoming, entries: { ...entries }, deleted: { ...deleted }, ...(clearedAt > 0 ? { clearedAt } : {}) })
   }
 
   function setProfileSnapshot (raw, notifyHost = false, preserveTimestamp = false) {
-    const clean = sanitizeProfile(raw)
+    const clean = sanitizeProfile(raw, { allowOversizeLocalList: preserveTimestamp })
     if (!clean) return false
     if (preserveTimestamp && clean.updatedAt < profileSnapshot.updatedAt) return false
     const mergedSettings = { ...(profileSnapshot.settings || {}), ...(clean.settings || {}) }
@@ -538,7 +581,13 @@ export function createRemoteHostServer (opts = {}) {
     const changed = resolved !== token
     token = resolved
     activePairing = null
-    if (changed) closeAllSseClients()
+    if (changed) {
+      closeAllSseClients()
+      killAllTranscodes()
+      for (const s of servers) {
+        try { s.closeAllConnections?.() } catch {}
+      }
+    }
     emitStatus()
     return token
   }
@@ -871,19 +920,33 @@ export function createRemoteHostServer (opts = {}) {
 
       // 2. Unauthenticated one-time 6-digit pairing exchange
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'pair') {
+        const ct = String(req.headers['content-type'] || '').toLowerCase()
+        if (!ct.includes('application/json')) {
+          return sendJson(req, res, 415, { ok: false, error: 'Content-Type must be application/json' })
+        }
         const clientKey = String(req.socket?.remoteAddress || 'unknown')
         const now = nowFn()
+        if (pairFailures.size > 100) {
+          for (const [k, v] of pairFailures) {
+            if (!v || now >= v.resetAt) pairFailures.delete(k)
+          }
+        }
         const rec = pairFailures.get(clientKey)
         if (rec && now < rec.resetAt && rec.count >= PAIR_MAX_FAILS) {
           return sendJson(req, res, 429, { ok: false, error: 'Too many pairing attempts. Try again in a few minutes.' })
         }
         const body = await readJsonBody(req, 4096)
+        const nowAfter = nowFn()
+        const recAfter = pairFailures.get(clientKey)
+        if (recAfter && nowAfter < recAfter.resetAt && recAfter.count >= PAIR_MAX_FAILS) {
+          return sendJson(req, res, 429, { ok: false, error: 'Too many pairing attempts. Try again in a few minutes.' })
+        }
         const supplied = String(body?.code || '').replace(/\s+/g, '')
         const current = getActivePairingCode()
         if (!current || !constantTimeEqual(supplied, current.code)) {
-          const next = rec && now < rec.resetAt
-            ? { count: rec.count + 1, resetAt: rec.resetAt }
-            : { count: 1, resetAt: now + PAIR_FAIL_WINDOW_MS }
+          const next = recAfter && nowAfter < recAfter.resetAt
+            ? { count: recAfter.count + 1, resetAt: recAfter.resetAt }
+            : { count: 1, resetAt: nowAfter + PAIR_FAIL_WINDOW_MS }
           pairFailures.set(clientKey, next)
           if (activePairing) {
             activePairing.failedAttempts = (activePairing.failedAttempts || 0) + 1
@@ -944,7 +1007,9 @@ export function createRemoteHostServer (opts = {}) {
         if (parts.length === 6 && parts[4] === 'subtitles') {
           const idx = Number(parts[5])
           if (!Number.isInteger(idx) || idx < 0) return sendJson(req, res, 400, { ok: false, error: 'Invalid subtitle index' })
-          const subs = await listSiblingSubtitles(entry.path)
+          const safePath = await resolveAllowedVideoPath(entry.path)
+          if (!safePath) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+          const subs = await listSiblingSubtitles(safePath)
           const sub = subs[idx]
           if (!sub) return sendJson(req, res, 404, { ok: false, error: 'Subtitle not found' })
           const buf = await readFile(sub.path)
@@ -995,13 +1060,15 @@ export function createRemoteHostServer (opts = {}) {
         })
         broadcastSse('devices', { devices: listConnectedDevices() }, (c) => c.id !== clientId)
         emitStatus()
-        req.on('close', () => {
+        const cleanupSse = () => {
           clearInterval(heartbeat)
           if (sseClients.delete(clientId)) {
             broadcastSse('devices', { devices: listConnectedDevices() })
             emitStatus()
           }
-        })
+        }
+        req.on('close', cleanupSse)
+        res.on('close', cleanupSse)
         return
       }
 
@@ -1370,6 +1437,7 @@ export function createRemoteHostServer (opts = {}) {
     running = false
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
     closeAllSseClients()
+    killAllTranscodes()
     await discovery.stop().catch(() => {})
     const active = servers
     servers = []

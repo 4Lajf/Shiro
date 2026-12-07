@@ -8,6 +8,8 @@
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
+  import { canEnableSource } from '@/modules/extensions/sourceConflict.js'
+  import { toast } from 'svelte-sonner'
 
   const CLICK_ACTION_OPTIONS = [
     { value: 'download', label: 'Download' },
@@ -85,10 +87,13 @@
       return
     }
     pendingSource = true
-    failedSource = await extensionManager.addSource(source || sourceUrl)
-    sourceUrl = ''
-    updateAvailable()
-    pendingSource = false
+    try {
+      failedSource = await extensionManager.addSource(source || sourceUrl)
+      sourceUrl = ''
+      updateAvailable()
+    } finally {
+      pendingSource = false
+    }
   }
 
   async function pickLocalExtensionFolder() {
@@ -101,14 +106,17 @@
   async function removeSource(sourceUrl, extensionSource = false) {
     if (pendingSource) return
     pendingSource = true
-    if (!extensionSource) await extensionManager.removeSource(sourceUrl)
-    else {
-      const repositorySources = { ...(availableSources) }
-      delete repositorySources[sourceUrl]
-      cache.setEntry(caches.EXTENSIONS, 'repositorySources', repositorySources)
+    try {
+      if (!extensionSource) await extensionManager.removeSource(sourceUrl)
+      else {
+        const repositorySources = { ...(availableSources) }
+        delete repositorySources[sourceUrl]
+        cache.setEntry(caches.EXTENSIONS, 'repositorySources', repositorySources)
+      }
+      updateAvailable()
+    } finally {
+      pendingSource = false
     }
-    updateAvailable()
-    pendingSource = false
   }
 
   function updateAvailable() {
@@ -132,7 +140,11 @@
   async function validateExtension(key) {
     if (pendingSource) return
     pendingSource = true
-    extensionManager.validateExtension(key).then(() => pendingSource = false)
+    try {
+      await extensionManager.validateExtension(key)
+    } finally {
+      pendingSource = false
+    }
   }
 
   function getSettingValue(key, settingKey, defaultValue) {
@@ -251,8 +263,8 @@
                 </div>
               {/if}
               <div class='d-flex'>
-                {#if extension?.icon}
-                  <img class='w-43 h-43' src={(!extension?.icon.startsWith('http') && !extension?.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension?.icon} alt={extensionName} title={extension?.name?.length > 25 ? extension.name : undefined}>
+                {#if typeof extension?.icon === 'string' && extension.icon}
+                  <img class='w-43 h-43' src={(!extension.icon.startsWith('http') && !extension.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension.icon} alt={extensionName} title={extension?.name?.length > 25 ? extension.name : undefined}>
                 {:else}
                   <FileQuestion size='4.3rem' />
                 {/if}
@@ -276,8 +288,18 @@
                           <input type='checkbox' id={`extension-${key}`} bind:checked={settings.extensionsNew[key].enabled}
                             on:change={(event) => {
                               viewSettings = {}
-                              if (event.target.checked) extensionManager.enableExtension(key)
-                              else extensionManager.disableExtension(key)
+                              if (event.target.checked) {
+                                const check = canEnableSource(key, settings)
+                                if (!check.allowed) {
+                                  settings.extensionsNew[key].enabled = false
+                                  event.target.checked = false
+                                  toast.warning('Source conflict', { description: check.reason || 'Disable the built-in Shiru source before enabling another extension.' })
+                                  return
+                                }
+                                extensionManager.enableExtension(key)
+                              } else {
+                                extensionManager.disableExtension(key)
+                              }
                             }}
                           />
                           <label for={`extension-${key}`}><br/></label>
@@ -286,7 +308,7 @@
                     </div>
                   </div>
                   <ExtensionCodeNote {key} />
-                  {#if extension?.description}
+                  {#if typeof extension?.description === 'string' && extension.description}
                     <div class='text-muted pre-wrap text-break-word'>
                       {@html parseSafeMarkdown(extension.description.slice(0, 500) + (extension.description.length > 500 ? '...' : ''))}
                     </div>
@@ -355,7 +377,7 @@
                               {@html parseSafeMarkdown(field.label.slice(0, 35) + (field.label.length > 35 ? '...' : ''))}
                               {#if field.required}<span class='text-danger ml-5'>*</span>{/if}
                             </label>
-                            {#if field.description}
+                            {#if typeof field.description === 'string' && field.description}
                               <div class='text-muted font-scale-14'>
                                 {@html parseSafeMarkdown(field.description.slice(0, 300) + (field.description.length > 300 ? '...' : ''))}
                               </div>
@@ -366,7 +388,7 @@
                                 id='ext-setting-{key}-{fieldKey}'
                                 type={field.secret ? 'password' : 'text'}
                                 class='form-control bg-dark mw-0 wm-350'
-                                placeholder={field.placeholder ? field.placeholder.slice(0, 120) + (field.placeholder.length > 120 ? '...' : '') : ''}
+                                placeholder={typeof field.placeholder === 'string' && field.placeholder ? field.placeholder.slice(0, 120) + (field.placeholder.length > 120 ? '...' : '') : ''}
                                 value={getSettingValue(key, fieldKey, fieldDefault)}
                                 required={field.required && !getSettingValue(key, fieldKey, fieldDefault)}
                                 on:input={event => setSettingValue(key, fieldKey, event.target.value)}

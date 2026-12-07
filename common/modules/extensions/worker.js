@@ -34,15 +34,39 @@ for (const apiName of BLOCKED_WORKER_APIS) {
   } catch {}
 }
 // Guard globalThis.fetch before any extension module code evaluates so extension top-level
-// imports cannot hit Capacitor's local file/HTTP proxy routes.
+// imports cannot hit Capacitor's local file/HTTP proxy routes (including percent-encoded paths).
 if (typeof globalThis.fetch === 'function') {
   const rawWorkerFetch = globalThis.fetch.bind(globalThis)
+  const CAP_INTERNAL_RX = /^\/_capacitor_(file|content|https?_interceptor)_/i
+  const isBlockedCapacitorPath = (pathname) => {
+    let cur = String(pathname || '')
+    for (let i = 0; i < 3; i++) {
+      if (CAP_INTERNAL_RX.test(cur)) return true
+      let decoded = cur
+      try { decoded = decodeURIComponent(cur) } catch { break }
+      if (decoded === cur) break
+      cur = decoded
+    }
+    return false
+  }
+  const workerOrigin = (() => {
+    try {
+      const loc = globalThis.location?.href || ''
+      if (!loc || loc.startsWith('blob:')) return ''
+      return new URL(loc).origin
+    } catch {
+      return ''
+    }
+  })()
   globalThis.fetch = (input, init) => {
     const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''))
     try {
       const parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
-      if (/^\/_capacitor_(file|content|https?_interceptor)_/i.test(parsed.pathname)) {
+      if (isBlockedCapacitorPath(parsed.pathname)) {
         return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
+      }
+      if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') && !parsed.port) {
+        return Promise.reject(new Error('Blocked same-origin app route from extension worker'))
       }
     } catch {}
     return rawWorkerFetch(input, init)

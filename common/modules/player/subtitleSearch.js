@@ -11,6 +11,37 @@ const SUB_FILE_RX = /\.(ass|ssa|srt|vtt)(\.xz|\.gz)?$/i
 const MAX_SUBTITLE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 15_000
 
+async function readStreamBytesWithCap (stream, maxBytes) {
+  const reader = stream.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value?.byteLength) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
+      }
+      chunks.push(value)
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const c of chunks) {
+      out.set(c, offset)
+      offset += c.byteLength
+    }
+    return { ok: true, bytes: out }
+  } catch (err) {
+    await reader.cancel().catch(() => {})
+    throw err
+  } finally {
+    try { reader.releaseLock() } catch {}
+  }
+}
+
 async function readStreamTextWithCap (stream, maxBytes) {
   const reader = stream.getReader()
   const decoder = new TextDecoder('utf-8')
@@ -215,12 +246,18 @@ export async function downloadOnlineSubtitle (url, { fetchImpl = globalThis.fetc
     }
     let text = ''
     if (res.body && typeof res.body.getReader === 'function') {
-      const stream = (/\.gz($|\?)/i.test(clean) && typeof DecompressionStream === 'function')
-        ? res.body.pipeThrough(new DecompressionStream('gzip'))
-        : res.body
-      const readRes = await readStreamTextWithCap(stream, MAX_SUBTITLE_BYTES)
-      if (!readRes.ok) return readRes
-      text = readRes.content
+      const rawRes = await readStreamBytesWithCap(res.body, MAX_SUBTITLE_BYTES)
+      if (!rawRes.ok) return rawRes
+      const bytes = rawRes.bytes
+      const isGzipMagic = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
+      if (isGzipMagic && typeof DecompressionStream === 'function') {
+        const gunzipStream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+        const readRes = await readStreamTextWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
+        if (!readRes.ok) return readRes
+        text = readRes.content
+      } else {
+        text = new TextDecoder('utf-8').decode(bytes)
+      }
     } else {
       text = await res.text()
     }

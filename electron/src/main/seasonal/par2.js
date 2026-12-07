@@ -106,11 +106,26 @@ export function readPar2 (buffers, sets = new Map()) {
   }
   for (const buf of buffers) {
     let at = 0
+    let hashedBytes = 0
+    let badPackets = 0
+    const maxHashBytes = Math.max(4 * 1024 * 1024, buf.length * 4)
+    const maxBadPackets = 1024
     while (at + 64 <= buf.length) {
       at = buf.indexOf(MAGIC, at)
       if (at < 0 || at + 64 > buf.length) break
       const length = Number(buf.readBigUInt64LE(at + 8))
-      if (length < 64 || length % 4 || at + length > buf.length || !md5(buf.subarray(at + 32, at + length)).equals(buf.subarray(at + 16, at + 32))) { at += 4; continue }
+      if (length < 64 || length % 4 || at + length > buf.length) {
+        if (++badPackets > maxBadPackets) break
+        at += 4
+        continue
+      }
+      hashedBytes += length - 32
+      if (hashedBytes > maxHashBytes) break
+      if (!md5(buf.subarray(at + 32, at + length)).equals(buf.subarray(at + 16, at + 32))) {
+        if (++badPackets > maxBadPackets) break
+        at += 4
+        continue
+      }
       const setId = hex(buf.subarray(at + 32, at + 48))
       const type = buf.subarray(at + 48, at + 64).toString('latin1')
       const body = buf.subarray(at + 64, at + length)

@@ -8,7 +8,7 @@
   import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
 
   const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
-  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
+  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
   const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
   const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
 

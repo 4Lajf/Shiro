@@ -1,6 +1,8 @@
 <script>
+  import { onDestroy } from 'svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import {
     overridesPanelOpen,
     overridesFocusId
@@ -10,6 +12,15 @@
     overridesPanelOpen.value = false
     overridesFocusId.value = null
   }
+
+  let unregBack = null
+  $: if ($overridesPanelOpen) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { close(); return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
 </script>
 
 <!-- Same width and skin as TorrentModal; the height follows the content (mh-full caps it at the screen, the shell scrolls beyond that).

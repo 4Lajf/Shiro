@@ -379,19 +379,17 @@ private:
     }
 
     bool loadAngleLibs(std::string& out_error) {
-        // Electron bundles libEGL.dll and libGLESv2.dll next to electron.exe.
+        // Only load Electron's bundled ANGLE DLLs from the executable directory to avoid
+        // CWD / PATH DLL search-order hijacking (Electron 44+ statically links ANGLE).
         std::wstring exe_dir = MpvApi::getExeDirWide();
 
         if (!exe_dir.empty()) {
-            egl_lib_ = LoadLibraryW((exe_dir + L"libEGL.dll").c_str());
+            egl_lib_ = LoadLibraryExW((exe_dir + L"libEGL.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+            gles_lib_ = LoadLibraryExW((exe_dir + L"libGLESv2.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         }
-        if (!egl_lib_) egl_lib_ = LoadLibraryW(L"libEGL.dll");
-        if (!exe_dir.empty()) {
-            gles_lib_ = LoadLibraryW((exe_dir + L"libGLESv2.dll").c_str());
-        }
-        if (!gles_lib_) gles_lib_ = LoadLibraryW(L"libGLESv2.dll");
 
         if (!egl_lib_ || !gles_lib_) {
+            cleanupContext();
             out_error = "Failed to load Electron's bundled ANGLE (libEGL.dll / libGLESv2.dll)";
             return false;
         }
@@ -414,6 +412,7 @@ private:
         if (!eglInitialize_ || !eglTerminate_ || !eglBindAPI_ || !eglChooseConfig_ ||
             !eglCreateContext_ || !eglDestroyContext_ || !eglMakeCurrent_ || !eglQueryString_ ||
             !eglGetProcAddress_ || !eglCreatePbufferSurface_ || !eglDestroySurface_) {
+            cleanupContext();
             out_error = "Missing core EGL symbols in libEGL.dll";
             return false;
         }
@@ -425,6 +424,7 @@ private:
         eglDestroyImageKHR_ = reinterpret_cast<decltype(eglDestroyImageKHR_)>(eglGetProcAddress_("eglDestroyImageKHR"));
 
         if (!eglCreateDeviceANGLE_ || !eglGetPlatformDisplayEXT_) {
+            cleanupContext();
             out_error = "Missing ANGLE device extensions in libEGL.dll";
             return false;
         }

@@ -227,9 +227,20 @@ private:
     }
 
     bool createSlot(SurfaceSlot& slot, int w, int h, bool hdr, std::string& out_error) {
+        if (w < 16 || h < 16 || w > 16384 || h > 16384) {
+            out_error = "IOSurface dimensions out of bounds";
+            return false;
+        }
         int bpe = hdr ? 8 : 4;
-        int bytes_per_row = static_cast<int>(IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, static_cast<size_t>(w) * bpe));
-        int alloc_size = bytes_per_row * h;
+        size_t bytes_per_row_sz = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, static_cast<size_t>(w) * static_cast<size_t>(bpe));
+        size_t alloc_size_sz = bytes_per_row_sz * static_cast<size_t>(h);
+        if (bytes_per_row_sz == 0 || bytes_per_row_sz > static_cast<size_t>(INT32_MAX) ||
+            alloc_size_sz == 0 || alloc_size_sz > static_cast<size_t>(INT32_MAX)) {
+            out_error = "IOSurface allocation size overflow";
+            return false;
+        }
+        int32_t bytes_per_row = static_cast<int32_t>(bytes_per_row_sz);
+        int32_t alloc_size = static_cast<int32_t>(alloc_size_sz);
         int32_t pix_fmt = static_cast<int32_t>(hdr ? kPixelFmt64RGBAHalf : kPixelFmt32BGRA);
 
         CFMutableDictionaryRef dict = CFDictionaryCreateMutable(

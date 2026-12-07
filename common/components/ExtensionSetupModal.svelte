@@ -10,6 +10,7 @@
   import { slide } from 'svelte/transition'
   import { Zap, Shield, Copy, Check, RefreshCw, TriangleAlert, CircleCheck, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { LOCAL_INDEX } from '@/modules/bridge.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
@@ -186,7 +187,25 @@
     }
   }
 
-  onDestroy(() => clearTimeout(copiedTimer))
+  let unregBack = null
+  $: if (req && spec) {
+    if (!unregBack) {
+      unregBack = registerBackOverlay(() => {
+        if (busy && isImporting) runInBackground()
+        else if (!busy) submit('skip')
+        return true
+      })
+    }
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+
+  onDestroy(() => {
+    clearTimeout(copiedTimer)
+    unregBack?.()
+    unregBack = null
+  })
 </script>
 
 <svelte:window on:keydown|capture={onKey} />
@@ -203,7 +222,7 @@
 
     <div class='setup-dialog' role='dialog' aria-modal='true' aria-label={spec.title}>
       <div class='setup-head'>
-        {#if extension?.icon}
+        {#if typeof extension?.icon === 'string' && extension.icon}
           <img
             class='setup-icon'
             src={(!extension.icon.startsWith('http') && !extension.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension.icon}

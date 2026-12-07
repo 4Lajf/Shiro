@@ -235,6 +235,23 @@ await okAsync('there, gone, and not reachable', async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
+await okAsync('B5-4: addAllowedPlayer registers local player, rejects UNC paths, and reloads from store', async () => {
+  const playerDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-player-'))
+  const playerBin = path.join(playerDir, 'mpv.exe')
+  await fs.writeFile(playerBin, 'fake-bin')
+  try {
+    assert.equal(libraryFs.addAllowedPlayer('\\\\attacker\\share\\evil.exe'), '', 'UNC player path must be rejected')
+    const added = libraryFs.addAllowedPlayer(playerBin)
+    assert.equal(added, path.resolve(playerBin))
+    assert.ok(libraryFs.getAllowedPlayers().includes(path.resolve(playerBin)))
+    assert.ok(libraryFs.getWebTorrentAllowlist().players.includes(path.resolve(playerBin)))
+    const saved = new Store(storeDir, 'persist.json', {}).get('allowedPlayers')
+    assert.ok(Array.isArray(saved) && saved.includes(path.resolve(playerBin)))
+  } finally {
+    await fs.rm(playerDir, { recursive: true, force: true })
+  }
+})
+
 await fs.rm(storeDir, { recursive: true, force: true })
 await fs.rm(laterRoot, { recursive: true, force: true })
 await fs.rm(savedRoot, { recursive: true, force: true })

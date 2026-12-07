@@ -389,9 +389,7 @@ export default {
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Watch Together signaling endpoint (connect via WebSocket)', { status: 200 })
     }
-    const rawShard = (url.searchParams.get('room') || url.searchParams.get('info_hash') || '').trim()
-    const shard = rawShard && rawShard.length <= 128 && /^[A-Za-z0-9._:-]+$/.test(rawShard) ? `room:${rawShard}` : 'global-v1'
-    const id = env.SIGNAL_ROOM.idFromName(shard)
+    const id = env.SIGNAL_ROOM.idFromName('global-v1')
     return env.SIGNAL_ROOM.get(id).fetch(request)
   }
 }

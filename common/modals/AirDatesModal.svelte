@@ -9,11 +9,12 @@
    * quieter, the next one sits on a lighter fill with its countdown inline, and a week without an episode is a dashed row of its own.
    * Plain highlights only (R6): fills, never a coloured bar or glow.
    */
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { readable } from 'svelte/store'
   import { X, ExternalLink } from 'lucide-svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { COMMON } from '@/modules/bridge.js'
   import { noHover } from '@/modules/lib/noHover.js'
@@ -39,6 +40,14 @@
   let coverFailed = false
 
   $: media = $airDatesMedia
+  let unregBack = null
+  $: if (media) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { closeAirDates(); return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
   $: if ((media?.id ?? null) !== shownFor) start(media)
   $: rows = airDateRows(times, {
     now: $minute,

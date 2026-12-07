@@ -74,7 +74,7 @@ function buildCleanupPayload ({ dryRun = false } = {}) {
     }
     const media = mId ? mediaCache.value?.[mId] : null
     const listProgress = Number(media?.mediaListEntry?.progress) || 0
-    const watchedByList = spanLast != null && listProgress >= spanLast
+    const watchedByList = spanLast != null && listProgress >= Math.max(1, spanLast)
     episodes.push({
       path: filePath,
       mediaId: mId,
@@ -99,14 +99,17 @@ function buildCleanupPayload ({ dryRun = false } = {}) {
 }
 
 function normalizeForCompare (p) {
-  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const s = String(p || '').replace(/\\/g, '/')
+  const unc = s.startsWith('//')
+  const collapsed = (unc ? '//' + s.slice(2).replace(/\/+/g, '/') : s.replace(/\/+/g, '/'))
+  return collapsed.replace(/\/+$/, '').toLowerCase()
 }
 
 function sanitizeFilename (name) {
   return String(name || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '')
 }
 
-function handleDeletedPathsForShelvedTorrents (deletedPaths) {
+export function handleDeletedPathsForShelvedTorrents (deletedPaths) {
   if (!deletedPaths.length) return
   const normDeleted = deletedPaths.map(normalizeForCompare).filter(Boolean)
   for (const t of seedingTorrents.value || []) {

@@ -97,7 +97,7 @@ export function keepLocalSecrets (imported, local, extraSecretKeys = null) {
   return out
 }
 
-const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'host', 'port', 'clientUrl'])
+const ADDRESS_KEYS = new Set(['url', 'fallbackUrl', 'wakeUrl', 'host', 'port', 'clientUrl', 'tls'])
 const ADDRESS_KEY_PATTERN = /url|host|endpoint|server|origin|domain/i
 
 function normalizeComparableAddress (value) {
@@ -106,13 +106,23 @@ function normalizeComparableAddress (value) {
 }
 
 function containerAddressChanged (out, local, extKey) {
-  for (const [key, localVal] of Object.entries(local)) {
+  const keys = new Set([...Object.keys(local), ...Object.keys(out)])
+  for (const key of keys) {
     if (isSecretKey(key) || isExtraSecret(key, null, extKey)) continue
     const isAddr = ADDRESS_KEYS.has(key) || (extKey && ADDRESS_KEY_PATTERN.test(key))
     if (!isAddr) continue
-    if (!(key in out)) continue
-    if (normalizeComparableAddress(out[key]) !== normalizeComparableAddress(localVal)) {
-      return true
+    const inLocal = Object.hasOwn(local, key)
+    const inOut = Object.hasOwn(out, key)
+    if (inLocal && inOut) {
+      if (normalizeComparableAddress(out[key]) !== normalizeComparableAddress(local[key])) {
+        return true
+      }
+    } else if (!inLocal && inOut) {
+      const val = normalizeComparableAddress(out[key])
+      if (val !== '' && val != null && val !== false) return true
+    } else if (inLocal && !inOut) {
+      const val = normalizeComparableAddress(local[key])
+      if (val !== '' && val != null && val !== false) return true
     }
   }
   return false

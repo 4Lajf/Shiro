@@ -180,6 +180,7 @@ const wholeNumber = (value) => Number.isInteger(value) && value >= 1 && value < 
 const MAX_KNOWN_SIGNATURES = 2_000
 const MAX_SIGNATURE_LEN = 256
 const MAX_PENDING_PER_PEER = 32
+const MAX_PENDING_STATE_PER_PEER = 4
 
 export async function chainHosts (code, chain, { subtle = globalThis.crypto.subtle, known = new Map() } = {}) {
   const check = async (key, text, signature) => {
@@ -285,6 +286,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const queued = (step) => { line = line.then(step).catch(() => {}); return line }
   /** @type {Map<any, number>} */
   const pendingByPeer = new Map()
+  const pendingStateByPeer = new Map()
 
   const term = () => hosts.length
   const hostKey = () => hosts.at(-1) || null
@@ -590,12 +592,15 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     /** A message of this module's kind from a connection. Anything unsigned, unproven or malformed changes nothing. */
     receive (peer, message) {
       if (closed || !message || typeof message !== 'object') return line
-      const isBurstKind = message.kind === 'state' || message.kind === 'said'
-      if (isBurstKind) {
-        const inflight = pendingByPeer.get(peer) || 0
-        if (inflight >= MAX_PENDING_PER_PEER) return line
-        pendingByPeer.set(peer, inflight + 1)
+      const inflight = pendingByPeer.get(peer) || 0
+      if (inflight >= MAX_PENDING_PER_PEER) return line
+      const isState = message.kind === 'state'
+      if (isState) {
+        const stateInflight = pendingStateByPeer.get(peer) || 0
+        if (stateInflight >= MAX_PENDING_STATE_PER_PEER) return line
+        pendingStateByPeer.set(peer, stateInflight + 1)
       }
+      pendingByPeer.set(peer, inflight + 1)
       return queued(async () => {
         try {
           if (closed || !message || typeof message !== 'object') return
@@ -611,7 +616,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
             entry.theirNonce = message.nonce
             send(peer, { kind: 'proof', sig: await key.sign(proofText(code, key.id, entry.id, message.nonce)) })
           } else if (message.kind === 'proof') {
-            if (entry.proven || !entry.key) return
+            if (entry.proven || entry.proofTried || !entry.key) return
+            entry.proofTried = true
             if (!await signedBy(entry.key, proofText(code, entry.id, key.id, entry.nonce), message.sig, subtle)) return
             entry.proven = true
             // The proof answers the number of this member's hello: the other side was there when that was sent.
@@ -654,10 +660,13 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
             await sayTo(peer, 'here', message.n)
           }
         } finally {
-          if (isBurstKind) {
-            const left = (pendingByPeer.get(peer) || 1) - 1
-            if (left <= 0) pendingByPeer.delete(peer)
-            else pendingByPeer.set(peer, left)
+          const left = (pendingByPeer.get(peer) || 1) - 1
+          if (left <= 0) pendingByPeer.delete(peer)
+          else pendingByPeer.set(peer, left)
+          if (isState) {
+            const leftState = (pendingStateByPeer.get(peer) || 1) - 1
+            if (leftState <= 0) pendingStateByPeer.delete(peer)
+            else pendingStateByPeer.set(peer, leftState)
           }
         }
       })

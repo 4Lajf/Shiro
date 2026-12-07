@@ -10,9 +10,12 @@ export default class Dialog {
 
   constructor (debug) {
     libraryFs.loadLibraryRoots(store)
+    const fromAppWindow = (event) => !!event?.sender && event.senderFrame?.parent === null && !!BrowserWindow.fromWebContents(event.sender)
     ipcMain.handle('common:pickFile', async (event, title) => {
+      if (!fromAppWindow(event)) return { cancelled: true, error: 'Unauthorized sender' }
       const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openFile'] })
       if (canceled || !filePaths.length) return { cancelled: true }
+      libraryFs.addAllowedPlayer(filePaths[0])
       return { path: filePaths[0] }
     })
     ipcMain.handle('common:pickVideoFile', async (event, title = 'Choose a video file', defaultPath = undefined) => {
@@ -45,6 +48,7 @@ export default class Dialog {
       }
     })
     ipcMain.handle('common:pickFolder', async (event, title) => {
+      if (!fromAppWindow(event)) return { cancelled: true, error: 'Unauthorized sender' }
       const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openDirectory'] })
       if (canceled || !filePaths.length) return { cancelled: true }
       if (filePaths.length) {
@@ -71,7 +75,6 @@ export default class Dialog {
       libraryFs.addExtensionRoots([folder])
       return { path: folder }
     })
-    const fromAppWindow = (event) => !!event?.sender && event.senderFrame?.parent === null && !!BrowserWindow.fromWebContents(event.sender)
     ipcMain.handle('common:listVideoFiles', (event, roots) => fromAppWindow(event) ? libraryFs.listVideoFiles(roots) : [])
     // The Library's folders are watched (libraryWatch.js): the window that named them is told when a video appears or goes
     // there, with no file name; it lists the folders itself. Naming a folder here allows nothing else in it.

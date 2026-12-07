@@ -128,6 +128,7 @@ public:
             InstanceMethod("releaseFrame", &LinuxHelperMpvPlayer::ReleaseFrame),
             InstanceMethod("enableSoftwareFallback", &LinuxHelperMpvPlayer::EnableSoftwareFallback),
             InstanceMethod("command", &LinuxHelperMpvPlayer::Command),
+            InstanceMethod("commandSync", &LinuxHelperMpvPlayer::CommandSync),
             InstanceMethod("setProperty", &LinuxHelperMpvPlayer::SetProperty),
             InstanceMethod("getProperty", &LinuxHelperMpvPlayer::GetProperty),
             InstanceMethod("observeProperty", &LinuxHelperMpvPlayer::ObserveProperty),
@@ -156,10 +157,10 @@ public:
                 mpv_config_path_ = opts.Get("configPath").As<Napi::String>().Utf8Value();
             }
             if (opts.Has("width") && opts.Get("width").IsNumber()) {
-                target_width_ = std::max(16, opts.Get("width").As<Napi::Number>().Int32Value());
+                target_width_ = std::max(16, std::min(16384, opts.Get("width").As<Napi::Number>().Int32Value()));
             }
             if (opts.Has("height") && opts.Get("height").IsNumber()) {
-                target_height_ = std::max(16, opts.Get("height").As<Napi::Number>().Int32Value());
+                target_height_ = std::max(16, std::min(16384, opts.Get("height").As<Napi::Number>().Int32Value()));
             }
             if (opts.Has("onEvent") && opts.Get("onEvent").IsFunction()) {
                 event_tsfn_ = Napi::ThreadSafeFunction::New(
@@ -308,7 +309,6 @@ private:
                         bool parse_ok = true;
                         for (uint32_t i = 0; i < count; ++i) {
                             auto& s = pool->slots[i];
-                            s.dmabuf_fd = fds[i];
                             uint8_t zc = 0;
                             if (!r.u32(s.stride) || !r.u64(s.offset) || !r.u64(s.size) ||
                                 !r.u64(s.modifier) || !r.u8(zc) || !r.str(s.pixel_format)) {
@@ -318,6 +318,9 @@ private:
                             s.supports_zero_copy_webgpu = (zc != 0);
                         }
                         if (parse_ok) {
+                            for (uint32_t i = 0; i < count; ++i) {
+                                pool->slots[i].dmabuf_fd = fds[i];
+                            }
                             fds.clear();  // Ownership transferred to shared_ptr<CachedPool>.
                             std::lock_guard<std::mutex> lock(pool_mutex_);
                             active_pool_ = std::move(pool);
@@ -562,6 +565,20 @@ private:
                     break;
                 }
 
+                case linux_ipc::EVT_COMMAND_SYNC_RESULT: {
+                    uint64_t req_id = 0;
+                    int32_t rc = -1;
+                    if (r.u64(req_id) && r.i32(rc)) {
+                        std::lock_guard<std::mutex> lock(cmd_mutex_);
+                        if (req_id == pending_cmd_req_id_) {
+                            pending_cmd_result_ = rc;
+                            pending_cmd_done_ = true;
+                            cmd_cv_.notify_all();
+                        }
+                    }
+                    break;
+                }
+
                 default:
                     break;
             }
@@ -585,6 +602,12 @@ private:
             pending_prop_done_ = true;
         }
         prop_cv_.notify_all();
+        {
+            std::lock_guard<std::mutex> lock(cmd_mutex_);
+            pending_cmd_result_ = -1;
+            pending_cmd_done_ = true;
+        }
+        cmd_cv_.notify_all();
     }
 
     void stopHelperProcess() {
@@ -664,6 +687,12 @@ private:
         Napi::Env env = info.Env();
         Napi::Object result = Napi::Object::New(env);
 
+        if (destroyed_.load(std::memory_order_acquire)) {
+            result.Set("ok", false);
+            result.Set("error", "Player destroyed");
+            return result;
+        }
+
         if (initialized_.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(state_mutex_);
             result.Set("ok", true);
@@ -675,10 +704,10 @@ private:
         if (info.Length() > 0 && info[0].IsObject()) {
             Napi::Object opts = info[0].As<Napi::Object>();
             if (opts.Has("width") && opts.Get("width").IsNumber()) {
-                target_width_ = std::max(16, opts.Get("width").As<Napi::Number>().Int32Value());
+                target_width_ = std::max(16, std::min(16384, opts.Get("width").As<Napi::Number>().Int32Value()));
             }
             if (opts.Has("height") && opts.Get("height").IsNumber()) {
-                target_height_ = std::max(16, opts.Get("height").As<Napi::Number>().Int32Value());
+                target_height_ = std::max(16, std::min(16384, opts.Get("height").As<Napi::Number>().Int32Value()));
             }
             if (opts.Has("hdr") && opts.Get("hdr").IsBoolean()) {
                 target_hdr_ = opts.Get("hdr").As<Napi::Boolean>().Value();
@@ -743,8 +772,8 @@ private:
         if (!initialized_.load(std::memory_order_acquire) || info.Length() < 2) {
             return env.Undefined();
         }
-        int32_t w = std::max(16, info[0].As<Napi::Number>().Int32Value());
-        int32_t h = std::max(16, info[1].As<Napi::Number>().Int32Value());
+        int32_t w = std::max(16, std::min(16384, info[0].As<Napi::Number>().Int32Value()));
+        int32_t h = std::max(16, std::min(16384, info[1].As<Napi::Number>().Int32Value()));
         bool has_hdr = (info.Length() >= 3 && info[2].IsBoolean());
         bool hdr = has_hdr ? info[2].As<Napi::Boolean>().Value() : false;
 
@@ -791,6 +820,32 @@ private:
             wr.str(info[i].ToString().Utf8Value());
         }
         return Napi::Number::New(env, sendCmd(linux_ipc::CMD_COMMAND, wr) ? 0 : -1);
+    }
+
+    Napi::Value CommandSync(const Napi::CallbackInfo& info) {
+        Napi::Env env = info.Env();
+        if (!initialized_.load(std::memory_order_acquire) || info.Length() == 0) {
+            return Napi::Number::New(env, -1);
+        }
+        uint64_t req_id = next_cmd_req_id_.fetch_add(1, std::memory_order_acq_rel);
+        {
+            std::lock_guard<std::mutex> lock(cmd_mutex_);
+            pending_cmd_req_id_ = req_id;
+            pending_cmd_result_ = -1;
+            pending_cmd_done_ = false;
+        }
+        linux_ipc::Writer wr;
+        wr.u64(req_id);
+        wr.u32(static_cast<uint32_t>(info.Length()));
+        for (size_t i = 0; i < info.Length(); ++i) {
+            wr.str(info[i].ToString().Utf8Value());
+        }
+        if (!sendCmd(linux_ipc::CMD_COMMAND_SYNC, wr)) {
+            return Napi::Number::New(env, -1);
+        }
+        std::unique_lock<std::mutex> lock(cmd_mutex_);
+        cmd_cv_.wait_for(lock, std::chrono::milliseconds(5000), [this]() { return pending_cmd_done_; });
+        return Napi::Number::New(env, pending_cmd_done_ ? pending_cmd_result_ : -1);
     }
 
     Napi::Value SetProperty(const Napi::CallbackInfo& info) {
@@ -934,6 +989,13 @@ private:
     uint64_t pending_prop_req_id_ = 0;
     bool pending_prop_done_ = false;
     std::vector<uint8_t> pending_prop_payload_;
+
+    std::mutex cmd_mutex_;
+    std::condition_variable cmd_cv_;
+    std::atomic<uint64_t> next_cmd_req_id_{1};
+    uint64_t pending_cmd_req_id_ = 0;
+    int32_t pending_cmd_result_ = -1;
+    bool pending_cmd_done_ = false;
 
     int target_width_ = 1280;
     int target_height_ = 720;

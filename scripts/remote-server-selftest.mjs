@@ -920,9 +920,47 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
     assert.equal(p2.applied, true)
     assert.equal(p2.profile.settings.playerSeek, 15)
     assert.ok(p2.profile.updatedAt > p1.profile.updatedAt)
+
+    // 6. B5-9 & B5-7: POST /pair requires application/json (415) and SSE survives >16 KiB backpressure frame.
+    const badCt = await fetch(`${st.localUrl}/remote/v1/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify({ code: '123456' })
+    })
+    assert.equal(badCt.status, 415, 'POST /pair must reject non-JSON Content-Type')
+
+    const ac = new AbortController()
+    const sseRes = await fetch(`${st.localUrl}/remote/v1/events?deviceId=bp-dev&deviceName=BP&deviceKind=tv`, {
+      headers: { authorization: 'Bearer secret-web-token' },
+      signal: ac.signal
+    })
+    assert.equal(sseRes.status, 200)
+    // Push a >20 KiB profile snapshot so res.write() crosses Node's 16 KiB highWaterMark; SSE client must stay connected.
+    const bigEntries = {}
+    for (let i = 0; i < 200; i++) {
+      bigEntries[String(10000 + i)] = { id: 10000 + i, title: 'x'.repeat(100), updatedAt: Date.now() + i }
+    }
+    const bigPush = await fetch(`${st.localUrl}/remote/v1/profile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ updatedAt: Date.now(), localList: { entries: bigEntries, deleted: {} } })
+    })
+    assert.equal(bigPush.status, 200)
+    await new Promise((r) => setTimeout(r, 80))
+    assert.ok(srv.listConnectedDevices().some((d) => d.deviceId === 'bp-dev'), 'SSE client must survive >16 KiB broadcast backpressure')
+    ac.abort()
+    await sseRes.body?.cancel?.().catch(() => {})
   } finally {
     await srv.destroy()
   }
+})
+
+await check('B5-10: ffmpeg -protocol_whitelist file precedes -i in transcode args', async () => {
+  const { buildFfmpegTranscodeArgs } = await import('../electron/src/main/remoteHost/transcode.js')
+  const args = buildFfmpegTranscodeArgs('/tmp/ep01.mkv', '720p', 10)
+  const wlIdx = args.indexOf('-protocol_whitelist')
+  const iIdx = args.indexOf('-i')
+  assert.ok(wlIdx >= 0 && args[wlIdx + 1] === 'file' && wlIdx < iIdx, '-protocol_whitelist file must appear before -i')
 })
 
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

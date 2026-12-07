@@ -288,7 +288,7 @@ export async function performExtensionFetch (rawUrl, options = {}, deps = {}) {
   const fetchImpl = deps.fetchImpl || null
   const proxyCheck = typeof deps.proxyCheck === 'function' ? deps.proxyCheck : null
   const timeoutMs = Math.max(1000, Math.min(60_000, Number(options?.timeoutMs) || DEFAULT_TIMEOUT_MS))
-  const maxBodyBytes = Math.max(1024, Math.min(MAX_BODY_BYTES, Number(options?.maxBodyBytes) || MAX_BODY_BYTES))
+  const maxBodyBytes = Math.max(1024, Math.min(64 * 1024 * 1024, Number(options?.maxBodyBytes) || MAX_BODY_BYTES))
 
   const rawMethod = String(options?.method || 'GET').toUpperCase()
   const method = ALLOWED_METHODS.has(rawMethod) ? rawMethod : 'GET'

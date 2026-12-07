@@ -16,6 +16,7 @@ import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import { localList } from '@/modules/localList/index.js'
+import { handleDeletedPathsForShelvedTorrents } from '@/modules/storageCleanup.js'
 import { buildLocalSyncedProfile, applyRemoteSyncedProfile, syncedSettingsFingerprint, isApplyingRemoteProfile } from './client.js'
 import Debug from 'debug'
 
@@ -228,6 +229,7 @@ export async function configureRemoteHost (next) {
   if (st && typeof st === 'object') remoteHostStatus.set(st)
   if (st?.running) {
     scheduleSync()
+    scheduleProgressSync()
     if (settings.value?.remoteServer?.syncProfile !== false) {
       REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
     }
@@ -322,6 +324,7 @@ export function initRemoteHostBridge () {
   REMOTE_HOST.onEpisodeDeleted((info) => {
     if (info?.path) {
       removeDiskPaths([info.path])
+      handleDeletedPathsForShelvedTorrents([info.path])
       scheduleSync()
     }
   })

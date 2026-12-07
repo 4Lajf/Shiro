@@ -21,7 +21,7 @@
   import { files as playerFiles, nowPlaying } from '@/components/MediaHandler.svelte'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
-  import { confirmDialog } from '@/modules/confirmDialog.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import { plainSyncplayError } from '@/modules/plainWords.js'
   import {
     Plug,
@@ -411,7 +411,7 @@
       }
       let res = await connectSyncplay(connectOpts)
       if (!res?.ok && /cleartext/i.test(String(res?.error || '')) && password) {
-        const allow = await confirmDialog({
+        const allow = await askConfirm({
           title: 'Unencrypted Syncplay server',
           message: `${parsed.host}:${parsed.port} does not support TLS encryption. Send your room password without encryption anyway?`,
           confirmLabel: 'Connect without TLS',

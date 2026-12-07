@@ -7,9 +7,9 @@
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
-  import { grabShow, grabMissing } from '@/modules/seasonal/grab/client.js'
+  import { grabShow, grabMissing, grabEntireAnime } from '@/modules/seasonal/grab/client.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
@@ -155,13 +155,16 @@
     }
   }
   let keyListening = false
+  let unregBack = null
   $: if (typeof window !== 'undefined') {
     if (menuOpen && !keyListening) {
       keyListening = true
       window.addEventListener('keydown', onWindowKey)
+      if (!unregBack) unregBack = registerBackOverlay(() => { close(); return true })
     } else if (!menuOpen && keyListening) {
       keyListening = false
       window.removeEventListener('keydown', onWindowKey)
+      if (unregBack) { unregBack(); unregBack = null }
     }
   }
   onDestroy(() => {
@@ -169,6 +172,7 @@
       keyListening = false
       window.removeEventListener('keydown', onWindowKey)
     }
+    if (unregBack) { unregBack(); unregBack = null }
   })
 
   /** Episode to search / grab / watch for this card. */
@@ -215,8 +219,8 @@
     try {
       const res = await fn()
       if (res?.picker) openGrabPicker(res.picker)
-      else if (res?.ok) toast.success(showName(), { description: okMsg })
-      else toast.message(showName(), { description: reasonLabel(res?.reason || 'no_match') })
+      else if (res?.ok && !res?._toasted) toast.success(showName(), { description: okMsg })
+      else if (!res?.ok) toast.message(showName(), { description: reasonLabel(res?.reason || 'no_match') })
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
@@ -250,6 +254,24 @@
     return runGrab(
       () => grabMissing({ anilistId: media.id, progress: card.progress, latestAired: card.latestAired }),
       `Downloading ${count || 1} missing episode${count === 1 ? '' : 's'}`
+    )
+  }
+
+  function downloadEntireAnime () {
+    if (!airedCount || !media?.id) return
+    const total = airedCount
+    return runGrab(
+      async () => {
+        const res = await grabEntireAnime({ anilistId: media.id, totalEpisodes: total, media })
+        if (res?.ok && res?.group) {
+          toast.success(showName(), {
+            description: `Queued ${res.enqueued || total} episode${(res.enqueued || total) === 1 ? '' : 's'} from ${res.group} (single group)`
+          })
+          return { ...res, _toasted: true }
+        }
+        return res
+      },
+      `Downloading entire anime (${total} episodes, 1 group)`
     )
   }
 
@@ -332,6 +354,13 @@
             <span class='menu-item-text'>Download missing episodes</span>
             {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
           </button>
+          {#if airedCount > 1}
+            <button type='button' class='card-menu-item' on:click={downloadEntireAnime} disabled={grabbing || !airedCount}>
+              <Download size='1.8rem' class='menu-icon' />
+              <span class='menu-item-text'>Download entire anime</span>
+              <span class='menu-gesture'>1 group</span>
+            </button>
+          {/if}
         {/if}
       {/if}
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial

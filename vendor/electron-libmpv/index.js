@@ -57,7 +57,7 @@ class Mpv {
         if (typeof this.player.commandSync === "function") {
             return this.player.commandSync(...args.map(a => String(a)));
         }
-        return this.player.command(...args.map(a => String(a)));
+        return -1;
     }
 
     property(name, value) {

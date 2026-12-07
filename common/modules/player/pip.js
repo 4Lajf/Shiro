@@ -74,6 +74,7 @@ export default class PiP {
 
   async #exitPictureInPicture () {
     if (SUPPORTS.isAndroid) {
+      if (!this.#pip.value) return
       ANDROID.exitPiP?.()
       this.#pip.set(false)
       return

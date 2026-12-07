@@ -15,9 +15,11 @@ const skippableChaptersRx = [
 function constructChapters (results, duration) {
   const chapters = results.map(result => {
     const diff = duration - result.episodeLength
+    const start = Math.max(0, (result.interval.startTime + diff) * 1000)
+    const end = Math.max(start, (result.interval.endTime + diff) * 1000)
     return {
-      start: (result.interval.startTime + diff) * 1000,
-      end: (result.interval.endTime + diff) * 1000,
+      start,
+      end,
       text: result.skipType.toUpperCase()
     }
   })

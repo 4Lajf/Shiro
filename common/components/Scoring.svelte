@@ -1,5 +1,7 @@
 <script>
+  import { onDestroy } from 'svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { profiles, settings, sync, getProfileKey } from '@/modules/settings.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -414,6 +416,15 @@
 
   // Escape closes the editor only: caught in the capture phase, before the show's page or any other window under it hears it.
   // With the calendar or the status menu open, Escape closes that and the editor stays. Ctrl + Enter saves from any field.
+  let unregBack = null
+  $: if (open) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { if (!escapePopover()) open = false; return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
+
   function onKey (/** @type {KeyboardEvent} */ event) {
     if (!open) return
     if (event.key === 'Escape') {

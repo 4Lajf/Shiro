@@ -9,6 +9,8 @@
  * on a page. Selftest: scripts/error-details-selftest.mjs.
  */
 
+import { hideTokens } from './logSecrets.js'
+
 /** Raw texts longer than this are cut (a stack or a whole page is no help in a pop-up); the copy button copies the same text. */
 export const RAW_MAX = 1200
 
@@ -36,7 +38,7 @@ export function rawText (raw) {
       if (text === '{}') text = ''
     }
   } else text = String(raw)
-  text = text.trim()
+  text = hideTokens(text).trim()
   return text.length > RAW_MAX ? `${text.slice(0, RAW_MAX)}…` : text
 }
 

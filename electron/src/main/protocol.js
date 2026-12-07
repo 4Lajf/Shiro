@@ -38,7 +38,7 @@ export default class Protocol {
     show: () => ipcMain.emit('electron:showAndFocus')
   }
 
-  protocolRx = /shiru:\/\/([a-z0-9]+)\/(.*)/i
+  protocolRx = /^shiru:\/\/([a-z0-9]+)\/(.*)$/i
 
   /**
    * @param {import('electron').BrowserWindow} window
@@ -149,7 +149,9 @@ export default class Protocol {
    */
   sendToken (line) {
     if (typeof line !== 'string') return
-    let token = line.split('access_token=')[1]?.split('&token_type')[0]
+    const stripped = line.replace(/^[#?]+/, '')
+    const params = new URLSearchParams(stripped)
+    let token = params.get('access_token') || line.split('access_token=')[1]?.split('&')[0]
     if (token) {
       if (token.endsWith('/')) token = token.slice(0, -1)
       this.window?.webContents?.send('common:onProviderToken', 'anilist', { token })
@@ -161,8 +163,10 @@ export default class Protocol {
    */
   sendMalToken (line) {
     if (typeof line !== 'string') return
-    let code = line.split('code=')[1]?.split('&state')[0]
-    let state = line.split('&state=')[1]
+    const stripped = line.replace(/^[#?]+/, '')
+    const params = new URLSearchParams(stripped)
+    let code = params.get('code') || line.split('code=')[1]?.split('&')[0]
+    let state = params.get('state') || line.split('&state=')[1]?.split('&')[0]
     if (code && state) {
       if (code.endsWith('/')) code = code.slice(0, -1)
       if (state.endsWith('/')) state = state.slice(0, -1)
@@ -215,9 +219,12 @@ export default class Protocol {
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
     if (match) {
-      try {
-        this.protocolMap[match[1]]?.(match[2], !fromApp)
-      } catch {}
+      const key = match[1].toLowerCase()
+      if (Object.hasOwn(this.protocolMap, key)) {
+        try {
+          this.protocolMap[key](match[2], !fromApp)
+        } catch {}
+      }
     }
     return match
   }

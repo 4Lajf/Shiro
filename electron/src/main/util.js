@@ -57,10 +57,13 @@ ipcMain.on('electron:setAngle', (event, angle) => {
   store.set('angle', sanitizeAngle(angle))
 })
 ipcMain.on('electron:setDoH', (event, dns) => {
+  if (!event?.sender || event.senderFrame?.parent !== null) return
   try {
+    const parsed = new URL(String(dns || '').trim())
+    if (parsed.protocol !== 'https:') return
     app.configureHostResolver({
       secureDnsMode: 'secure',
-      secureDnsServers: ['' + new URL(dns)]
+      secureDnsServers: [parsed.href]
     })
   } catch (e) {}
 })

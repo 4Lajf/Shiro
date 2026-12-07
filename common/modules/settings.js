@@ -261,8 +261,37 @@ async function handleMalToken (code, state) {
     debug(`Failed to get the state and code from MyAnimeList.`)
     return
   }
-  const verifier = sessionStorage.getItem(state)
-  sessionStorage.removeItem(state)
+  let verifier = null
+  const storageKey = `malOauth:${state}`
+  try {
+    const raw = localStorage.getItem(storageKey)
+    localStorage.removeItem(storageKey)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed.v === 'string' && parsed.v && (!parsed.exp || Date.now() <= parsed.exp)) {
+        verifier = parsed.v
+      }
+    }
+  } catch {}
+  try {
+    const legacy = sessionStorage.getItem(state)
+    sessionStorage.removeItem(state)
+    if (!verifier && legacy) verifier = legacy
+  } catch {}
+  // Sweep any expired MAL OAuth entries left behind in localStorage.
+  try {
+    const now = Date.now()
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (!k?.startsWith('malOauth:')) continue
+      try {
+        const entry = JSON.parse(localStorage.getItem(k) || 'null')
+        if (!entry || (entry.exp && now > entry.exp)) localStorage.removeItem(k)
+      } catch {
+        localStorage.removeItem(k)
+      }
+    }
+  } catch {}
   if (!verifier) {
     toast.error('Failed to sign in with MyAnimeList. Please try again.', { raw: 'Invalid or expired MyAnimeList OAuth state' })
     debug('Rejected MyAnimeList OAuth callback with missing or unknown state verifier.')

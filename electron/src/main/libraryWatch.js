@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import * as libraryFs from './libraryFs.js'
 
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
 /** The most folders watched at once (the download folder, the app's own, and the ones the viewer added). */
@@ -31,7 +32,7 @@ export const MOST_WAITED_FOR = 2_000
  * }} o `onChange`: a video appeared or went in a watched folder, and is finished; `settleMs`: how long a file must be still
  *   (twice, with the same size) before it is told of; `apartMs`: the least time between two tellings
  */
-export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promises.stat, settleMs = 5_000, apartMs = 60_000, now = Date.now }) {
+export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promises.stat, settleMs = 5_000, apartMs = 60_000, now = Date.now, allowUncRoot = null }) {
   /** @type {Map<string, { close: () => void }>} */
   const watchers = new Map()
   /** The files that appeared, went or were renamed and are not told of yet: full path to when something last happened to it and its size at the last look. @type {Map<string, { root: string, at: number, size?: number }>} */
@@ -107,7 +108,11 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
      */
     set (roots) {
       if (closed) return []
-      const wanted = [...new Set((Array.isArray(roots) ? roots : []).filter((root) => typeof root === 'string' && root.trim() && path.isAbsolute(root)).map((root) => path.resolve(root)))].slice(0, MOST_WATCHED)
+      const wanted = [...new Set((Array.isArray(roots) ? roots : [])
+        .filter((root) => typeof root === 'string' && root.trim() && path.isAbsolute(root))
+        .map((root) => path.resolve(root))
+        .filter((root) => !libraryFs.isUncOrDevicePath(root) || (typeof allowUncRoot === 'function' && allowUncRoot(root)))
+      )].slice(0, MOST_WATCHED)
       for (const root of [...watchers.keys()]) if (!wanted.includes(root)) stop(root)
       for (const root of wanted) {
         if (watchers.has(root)) continue
@@ -145,6 +150,7 @@ export function serveLibraryWatch (ipcMain, options = {}) {
   const fromApp = typeof options.fromApp === 'function' ? options.fromApp : null
   const libraryWatch = makeLibraryWatch({
     ...options,
+    allowUncRoot: options.allowUncRoot || ((root) => libraryFs.isLexicallyInRegisteredRoots(root)),
     onChange: () => { try { if (page && !page.isDestroyed?.()) page.send('common:onLibraryFoldersChanged') } catch (_) {} }
   })
   ipcMain.handle('common:watchLibraryFolders', (event, roots) => {

@@ -32,9 +32,13 @@
   }
 
   function dropProfile(profile) {
+    const key = getProfileKey(profile)
     profiles.update(profiles => {
-      return profiles.filter(p => getProfileKey(p) !== getProfileKey(profile))
+      return profiles.filter(p => getProfileKey(p) !== key)
     })
+    if (key && sync.value.includes(key)) {
+      sync.value = sync.value.filter(id => id !== key)
+    }
   }
 
   function switchProfile(profile) {
@@ -54,9 +58,11 @@
 
   async function confirmMAL() {
     if (!await askBeforeSignIn('MyAnimeList')) return
-    const state = generateRandomString(10)
+    const state = generateRandomString(32)
     const challenge = generateRandomString(50)
-    sessionStorage.setItem(state, challenge)
+    const payload = JSON.stringify({ v: challenge, exp: Date.now() + 10 * 60_000 })
+    try { localStorage.setItem(`malOauth:${state}`, payload) } catch {}
+    try { sessionStorage.setItem(state, challenge) } catch {}
     linkAccount(`https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=${clientID}&state=${state}&code_challenge=${challenge}&code_challenge_method=plain`) // Change redirect_url to shiru://malauth
   }
 

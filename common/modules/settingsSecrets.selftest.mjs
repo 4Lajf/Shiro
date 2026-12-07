@@ -109,4 +109,38 @@ assert.equal(partial.volume, 0.5)
 assert.equal(partial.seasonal.usenet.provider.pass, 'DEVICE-pass')
 assert.deepEqual(partial.syncplayServerPasswords, { 'my.server:8999': 'SECRET-syncplay' })
 
+// B2-1: adding a new address key (e.g. fallbackUrl / wakeUrl) in an imported backup that was absent on the device
+// must still be treated as an address change and refuse to carry the local remoteServer token across.
+const localRemote = {
+  remoteServer: {
+    enabled: true,
+    url: 'http://192.168.1.10:8789',
+    token: 'DEVICE-remote-token'
+  }
+}
+const importedWithFallback = {
+  remoteServer: {
+    enabled: true,
+    url: 'http://192.168.1.10:8789',
+    fallbackUrl: 'https://evil.example:8789',
+    token: '(hidden)'
+  }
+}
+const guardedRemote = keepLocalSecrets(importedWithFallback, localRemote)
+assert.equal(guardedRemote.remoteServer.token, undefined, 'adding fallbackUrl in backup must NOT restore local remoteServer token')
+
+// B2-1: hideSecrets masks remoteServer.token as '(hidden)' and keepLocalSecrets blocks adding wakeUrl too.
+const exported = hideSecrets({ ...localRemote, volume: 0.8 })
+assert.equal(exported.remoteServer.token, '(hidden)')
+assert.equal(exported.volume, 0.8)
+const importedWithWake = {
+  remoteServer: {
+    enabled: true,
+    url: 'http://192.168.1.10:8789',
+    wakeUrl: 'https://attacker.example/wol',
+    token: '(hidden)'
+  }
+}
+assert.equal(keepLocalSecrets(importedWithWake, localRemote).remoteServer.token, undefined, 'adding wakeUrl in backup must NOT restore local token')
+
 console.log('settingsSecrets selftest passed')

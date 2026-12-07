@@ -4,12 +4,13 @@
    * (title language, audio, subtitles, resolution, theme) alongside download folder
    * and automatic downloads before they start.
    */
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { FolderOpen } from 'lucide-svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
   import { setStyle } from '@/modules/themes.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { COMMON, ELECTRON } from '@/modules/bridge.js'
+  import { COMMON, ELECTRON, MPV } from '@/modules/bridge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   import { storedSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
@@ -80,6 +81,14 @@
   export let kit = null
 
   let open = preview || !!kit
+  let unregBack = null
+  $: if (!kit && open) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { if (!escapePopover()) applyAndClose('skip'); return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
   let pickingFolder = false
   let chosenFolder = ''
   let chosenAutoGrab = false
@@ -91,6 +100,7 @@
   let loginItemSupported = false
   let chosenOpenAtLogin = false
   let chosenStartMinimized = true
+  let chosenClipRecorder = false
 
   $: isKit = !!kit
   $: if (kit) {
@@ -104,6 +114,7 @@
     chosenTheme = kit.chosenTheme || 'default-dark'
     chosenOpenAtLogin = !!kit.chosenOpenAtLogin
     chosenStartMinimized = kit.chosenStartMinimized ?? true
+    chosenClipRecorder = !!kit.chosenClipRecorder
     pickingFolder = !!kit.pickingFolder
   }
 
@@ -111,6 +122,7 @@
   $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isAndroid
   $: showAutoGrabRow = kit ? (kit.showAutoGrabRow ?? true) : KEEPS_DOWNLOAD_RECORDS
   $: showStartupRow = kit ? (kit.showStartupRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && loginItemSupported)
+  $: showClipRecorderRow = kit ? (kit.showClipRecorderRow ?? (kit.showFolderRow ?? true)) : !SUPPORTS.isAndroid
   $: tempFolderPath = kit ? (kit.temporaryFolder ?? null) : $temporaryFolder
 
   function currentSnapshot (action) {
@@ -124,7 +136,8 @@
       resolution: chosenResolution,
       presetTheme: chosenTheme,
       openAtLogin: chosenOpenAtLogin,
-      startMinimized: chosenStartMinimized
+      startMinimized: chosenStartMinimized,
+      clipRecorderEnabled: chosenClipRecorder
     }
   }
 
@@ -138,6 +151,7 @@
     chosenSubLang = typeof s.subtitleLanguage === 'string' ? s.subtitleLanguage : 'eng'
     chosenResolution = ['2160', '1080', '720', ''].includes(seasonal?.resolution) ? seasonal.resolution : (['2160', '1080', '720', ''].includes(s.rssQuality) ? s.rssQuality : '1080')
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
+    chosenClipRecorder = !!s.clipRecorderEnabled
 
     if (!kit && !SUPPORTS.isAndroid && typeof ELECTRON.getLoginItem === 'function') {
       ELECTRON.getLoginItem().then((st) => {
@@ -189,6 +203,11 @@
     kit?.onAction?.(currentSnapshot('startMinimized'))
   }
 
+  function setClipRecorder (next) {
+    chosenClipRecorder = !!next
+    kit?.onAction?.(currentSnapshot('clipRecorderEnabled'))
+  }
+
   function applyAndClose (action) {
     if (kit) {
       kit.onAction?.(currentSnapshot(action))
@@ -208,6 +227,7 @@
       subtitleLanguage: chosenSubLang,
       resolution: chosenResolution,
       presetTheme: chosenTheme,
+      clipRecorderEnabled: showClipRecorderRow ? chosenClipRecorder : undefined,
       keepsDownloadRecords: KEEPS_DOWNLOAD_RECORDS,
       isAndroid: SUPPORTS.isAndroid
     })
@@ -220,6 +240,18 @@
       ELECTRON.setLoginItem({
         openAtLogin: chosenOpenAtLogin,
         startMinimized: chosenOpenAtLogin ? chosenStartMinimized : false
+      }).catch(() => {})
+    }
+    if (action === 'save' && showClipRecorderRow && chosenClipRecorder) {
+      toast.message('Downloading Clip Maker add-on...', {
+        description: 'Shiru will keep it updated automatically. You can turn it off anytime in Settings > Player.'
+      })
+      MPV.installClipEngine().then((res) => {
+        if (res?.ok) {
+          toast.success('Clip Maker ready', { description: 'Press R while watching to record MP4 clips or GIFs.' })
+        } else if (!res?.cancelled) {
+          toast.error('Could not download Clip Maker add-on', { description: res?.error || 'Try again from Settings > Player.' })
+        }
       }).catch(() => {})
     }
     if (action === 'save' && settingsPatch.presetTheme && settingsPatch.presetTheme !== prevTheme) {
@@ -503,6 +535,33 @@
               </div>
             </div>
           {/if}
+        {/if}
+
+        {#if showClipRecorderRow}
+          <div class='setup-row'>
+            <div class='setup-row-text'>
+              <div class='setup-row-title'>Record anime clips &amp; GIFs</div>
+              <div class='setup-row-desc'>Save MP4 clips and GIFs straight from the player. Downloads a small Clip Maker add-on (~45 MB) automatically and keeps it updated until turned off.</div>
+            </div>
+            <div class='setup-seg' role='radiogroup' aria-label='Record anime clips and GIFs'>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={!chosenClipRecorder}
+                class='seg-opt'
+                class:active={!chosenClipRecorder}
+                on:click={() => setClipRecorder(false)}
+              >Off</button>
+              <button
+                type='button'
+                role='radio'
+                aria-checked={chosenClipRecorder}
+                class='seg-opt'
+                class:active={chosenClipRecorder}
+                on:click={() => setClipRecorder(true)}
+              >On</button>
+            </div>
+          </div>
         {/if}
       </div>
 

@@ -237,10 +237,10 @@ MpvPlayer::MpvPlayer(const Napi::CallbackInfo& info) : Napi::ObjectWrap<MpvPlaye
             mpv_config_path_ = opts.Get("configPath").As<Napi::String>().Utf8Value();
         }
         if (opts.Has("width") && opts.Get("width").IsNumber()) {
-            target_width_ = std::max(16, opts.Get("width").As<Napi::Number>().Int32Value());
+            target_width_ = std::max(16, std::min(16384, opts.Get("width").As<Napi::Number>().Int32Value()));
         }
         if (opts.Has("height") && opts.Get("height").IsNumber()) {
-            target_height_ = std::max(16, opts.Get("height").As<Napi::Number>().Int32Value());
+            target_height_ = std::max(16, std::min(16384, opts.Get("height").As<Napi::Number>().Int32Value()));
         }
         if (opts.Has("onEvent") && opts.Get("onEvent").IsFunction()) {
             event_tsfn_ = Napi::ThreadSafeFunction::New(
@@ -316,10 +316,12 @@ void MpvPlayer::OnMpvWakeup(void* ctx) {
 }
 
 void MpvPlayer::DrainMpvEvents(Napi::Env env, Napi::Function js_callback) {
-    if (!mpv_ || !api_.loaded) return;
+    auto alive = alive_;
+    if (!alive->load(std::memory_order_acquire) || destroyed_.load(std::memory_order_acquire) || !mpv_ || !api_.loaded) return;
 
-    while (mpv_event* ev = api_.wait_event(mpv_, 0.0)) {
-        if (ev->event_id == MPV_EVENT_NONE) break;
+    while (alive->load(std::memory_order_acquire) && !destroyed_.load(std::memory_order_acquire) && mpv_ && api_.loaded) {
+        mpv_event* ev = api_.wait_event(mpv_, 0.0);
+        if (!ev || ev->event_id == MPV_EVENT_NONE) break;
 
         Napi::Object payload = Napi::Object::New(env);
         bool emit = true;
@@ -412,6 +414,9 @@ void MpvPlayer::DrainMpvEvents(Napi::Env env, Napi::Function js_callback) {
 
         if (emit && js_callback && !js_callback.IsEmpty()) {
             js_callback.Call({ payload });
+            if (env.IsExceptionPending() || !alive->load(std::memory_order_acquire) || destroyed_.load(std::memory_order_acquire) || !mpv_) {
+                break;
+            }
         }
     }
 }
@@ -718,6 +723,12 @@ Napi::Value MpvPlayer::Initialize(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     Napi::Object result = Napi::Object::New(env);
 
+    if (destroyed_.load(std::memory_order_acquire)) {
+        result.Set("ok", false);
+        result.Set("error", "Player destroyed");
+        return result;
+    }
+
     if (initialized_.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(render_mutex_);
         result.Set("ok", true);
@@ -735,10 +746,10 @@ Napi::Value MpvPlayer::Initialize(const Napi::CallbackInfo& info) {
     if (info.Length() > 0 && info[0].IsObject()) {
         Napi::Object opts = info[0].As<Napi::Object>();
         if (opts.Has("width") && opts.Get("width").IsNumber()) {
-            target_width_ = std::max(16, opts.Get("width").As<Napi::Number>().Int32Value());
+            target_width_ = std::max(16, std::min(16384, opts.Get("width").As<Napi::Number>().Int32Value()));
         }
         if (opts.Has("height") && opts.Get("height").IsNumber()) {
-            target_height_ = std::max(16, opts.Get("height").As<Napi::Number>().Int32Value());
+            target_height_ = std::max(16, std::min(16384, opts.Get("height").As<Napi::Number>().Int32Value()));
         }
         if (opts.Has("hdr") && opts.Get("hdr").IsBoolean()) {
             target_hdr_ = opts.Get("hdr").As<Napi::Boolean>().Value();
@@ -853,8 +864,8 @@ Napi::Value MpvPlayer::Resize(const Napi::CallbackInfo& info) {
         return env.Undefined();
     }
 
-    int w = std::max(16, info[0].As<Napi::Number>().Int32Value());
-    int h = std::max(16, info[1].As<Napi::Number>().Int32Value());
+    int w = std::max(16, std::min(16384, info[0].As<Napi::Number>().Int32Value()));
+    int h = std::max(16, std::min(16384, info[1].As<Napi::Number>().Int32Value()));
     bool has_hdr = (info.Length() >= 3 && info[2].IsBoolean());
     bool req_hdr = has_hdr ? info[2].As<Napi::Boolean>().Value() : false;
 

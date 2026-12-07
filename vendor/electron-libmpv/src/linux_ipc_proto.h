@@ -25,6 +25,7 @@ enum MsgType : uint32_t {
     CMD_OBSERVE_PROP = 8,
     CMD_UNOBSERVE_ALL = 9,
     CMD_SHUTDOWN = 10,
+    CMD_COMMAND_SYNC = 11,
 
     // Child -> Parent
     EVT_INIT_RESULT = 101,
@@ -34,6 +35,7 @@ enum MsgType : uint32_t {
     EVT_MPV_EVENT = 105,
     EVT_GET_PROP_RESULT = 106,
     EVT_BACKEND_UPDATE = 107,
+    EVT_COMMAND_SYNC_RESULT = 108,
 };
 
 enum PropValType : uint8_t {
@@ -99,14 +101,14 @@ public:
     bool f64(double& out) { return read(&out, sizeof(out)); }
     bool str(std::string& out) {
         uint32_t n = 0;
-        if (!u32(n) || pos_ + n > len_) return false;
+        if (!u32(n) || n > len_ - pos_) return false;
         out.assign(reinterpret_cast<const char*>(data_ + pos_), n);
         pos_ += n;
         return true;
     }
     bool bytesView(const uint8_t*& ptr, size_t& n) {
         uint32_t sz = 0;
-        if (!u32(sz) || pos_ + sz > len_) return false;
+        if (!u32(sz) || sz > len_ - pos_) return false;
         ptr = data_ + pos_;
         n = sz;
         pos_ += sz;
@@ -115,7 +117,7 @@ public:
 
 private:
     bool read(void* dst, size_t n) {
-        if (pos_ + n > len_) return false;
+        if (n > len_ - pos_) return false;
         std::memcpy(dst, data_ + pos_, n);
         pos_ += n;
         return true;

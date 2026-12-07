@@ -264,13 +264,46 @@ function resolveUrl(manifest, sourceUrl) {
  */
 const HAS_MODULE_IMPORT_RX = /(?:^|[;}\n])\s*(?:import\b|export\s*(?:\*|\{)[^'"]*from\s*['"])|\bimport\s*\(/
 
+const LOCAL_SCHEME_RX = /^(?:file:|extension:)/i
+const ABSOLUTE_LOCAL_PATH_RX = /^(?:[A-Za-z]:[/\\]|[/\\]{2}|\/)/
+const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function stripRemoteLocale (manifest) {
   if (Array.isArray(manifest)) {
     for (const entry of manifest) {
-      if (entry && typeof entry === 'object') delete entry.locale
+      if (!entry || typeof entry !== 'object') continue
+      delete entry.locale
     }
   }
   return manifest
+}
+
+function sanitizeResolvedRemoteManifest (manifest) {
+  const isAllowedRemoteUrl = (u) => {
+    if (typeof u !== 'string') return false
+    const trimmed = u.trim()
+    if (!trimmed || LOCAL_SCHEME_RX.test(trimmed) || ABSOLUTE_LOCAL_PATH_RX.test(trimmed)) return false
+    return /^(?:https?:|gh:|npm:)/i.test(trimmed)
+  }
+  if (Array.isArray(manifest)) {
+    for (const entry of manifest) {
+      if (!entry || typeof entry !== 'object') continue
+      delete entry.locale
+      for (const prop of ['main', 'update', 'migrations']) {
+        if (!(prop in entry)) continue
+        if (Array.isArray(entry[prop])) entry[prop] = entry[prop].filter(isAllowedRemoteUrl)
+        else if (!isAllowedRemoteUrl(entry[prop])) delete entry[prop]
+      }
+      if (typeof entry.icon === 'string' && (LOCAL_SCHEME_RX.test(entry.icon.trim()) || ABSOLUTE_LOCAL_PATH_RX.test(entry.icon.trim()))) {
+        delete entry.icon
+      }
+    }
+  }
+  return manifest
+}
+
+function resolveRemoteManifest (manifest, sourceUrl) {
+  return sanitizeResolvedRemoteManifest(resolveUrl(stripRemoteLocale(manifest), sourceUrl))
 }
 
 async function getManifest(urls, updateCheck = false) {
@@ -287,7 +320,7 @@ async function getManifest(urls, updateCheck = false) {
         }
         const manifest = await response.json()
         if (!Array.isArray(manifest)) throw new Error(`Invalid manifest from ${url}`)
-        return resolveUrl(stripRemoteLocale(manifest), url)
+        return resolveRemoteManifest(manifest, url)
       }
       if (isLocalPath(url) || url.startsWith('file:') || url.startsWith('extension:')) {
         const localeURL = (url.startsWith('extension:') ? url.replace(/^extension:/, 'file:') : url.startsWith('file:') ? url.replace(/^file:(?!\/{3})/, 'file:///') : `file:///${url.replace(/\\/g, '/')}`).replace(/^file:\/+/, 'file:///')
@@ -306,7 +339,7 @@ async function getManifest(urls, updateCheck = false) {
           const rawRes = await fetch(rawGhUrl, { cache: 'no-cache', signal: AbortSignal.timeout(15_000) })
           if (rawRes.ok) {
             const manifest = await rawRes.json()
-            if (Array.isArray(manifest)) return resolveUrl(stripRemoteLocale(manifest), url)
+            if (Array.isArray(manifest)) return resolveRemoteManifest(manifest, url)
           }
         } catch {}
       }
@@ -316,7 +349,7 @@ async function getManifest(urls, updateCheck = false) {
         error.status = response.status
         throw error
       }
-      return resolveUrl(stripRemoteLocale(await response.json()), url)
+      return resolveRemoteManifest(await response.json(), url)
     } catch (error) {
       lastError = error
       lastUrl = url
@@ -1146,7 +1179,9 @@ class ExtensionManager {
         const { oldId } = update
         let { latest } = update
         const current = currentExtensions[oldId]
+        const isLocalCurrent = typeof current?.locale === 'string' && current.locale.startsWith('extension://')
         const isLocalLatest = typeof latest?.locale === 'string' && latest.locale.startsWith('extension://') && getMainUrls(latest).every(u => typeof u === 'string' && u.startsWith('extension://'))
+        if (isLocalLatest && !isLocalCurrent) return { update, failed: true }
         if (isLocalLatest) return { update, ready: true }
         try {
           if (sourceId(current) !== sourceId(latest)) {
@@ -1318,10 +1353,14 @@ class ExtensionManager {
         if (a === 0 || (a === 100 && b >= 64 && b <= 127) || a >= 224) return true
         return false
       }
-      // IPv6 literals (loopback, unspecified, ULA fc00::/7, link-local fe80::/10, multicast ff00::/8)
+      // IPv6 literals (loopback, unspecified, ULA fc00::/7, link-local fe80::/10, site-local fec0::/10,
+      // multicast ff00::/8, Teredo 2001::/32, NAT64 64:ff9b::/96 & 64:ff9b:1::/48, IPv4-compatible ::/96)
       if (cleanHostname.includes(':')) {
         if (cleanHostname === '::' || cleanHostname === '::1') return true
-        if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/.test(cleanHostname)) return true
+        if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|fe[cdef][0-9a-f]|ff[0-9a-f]{2}):/.test(cleanHostname)) return true
+        if (/^2001:(?:0{1,4})?(?::|$)/.test(cleanHostname)) return true
+        if (/^64:ff9b:(?:1:)?/.test(cleanHostname)) return true
+        if (/^::(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})$/.test(cleanHostname)) return true
         return false
       }
       if (!cleanHostname.includes('.')) return true
@@ -1403,7 +1442,10 @@ class ExtensionManager {
         if (this.isPrivateOrLocal(targetUrl)) {
           throw new Error('Access denied: requests to private or local network addresses are not permitted.')
         }
-        if (SUPPORTS.isAndroid && remoteDiscovery && typeof remoteDiscovery.checkPublicHost === 'function') {
+        if (SUPPORTS.isAndroid) {
+          if (!remoteDiscovery || typeof remoteDiscovery.checkPublicHost !== 'function') {
+            throw new Error('Access denied: native DNS verification plugin is unavailable.')
+          }
           const parsed = new URL(targetUrl)
           const res = await remoteDiscovery.checkPublicHost({ host: parsed.hostname })
           if (!res?.ok) {
@@ -1416,6 +1458,59 @@ class ExtensionManager {
       let currentMethod = method
       let currentBody = options?.body
       let currentHeaders = { ...(options?.headers || {}) }
+
+      // On Android, prefer pinned native RemoteDiscovery.extensionFetch (single DNS resolution + IP-pinned socket + streaming 10 MiB cap).
+      if (SUPPORTS.isAndroid && remoteDiscovery && typeof remoteDiscovery.extensionFetch === 'function') {
+        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+          if (this.isPrivateOrLocal(currentUrl)) {
+            postOnce({ error: 'Access denied: requests to private or local network addresses are not permitted.' })
+            return
+          }
+          const res = await remoteDiscovery.extensionFetch({
+            url: currentUrl,
+            method: currentMethod,
+            headers: currentHeaders,
+            body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : ''),
+            timeoutMs: TIMEOUT_MS,
+            maxBytes: MAX_ANDROID_FETCH_BYTES
+          })
+          if (settled) return
+          if (res?.error) {
+            postOnce({ error: res.error })
+            return
+          }
+          const status = Number(res?.status) || 0
+          if (status >= 300 && status < 400) {
+            const locKey = Object.keys(res?.headers || {}).find((k) => k.toLowerCase() === 'location')
+            const loc = locKey ? res.headers[locKey] : ''
+            if (loc) {
+              if (hop === MAX_REDIRECTS) { postOnce({ error: 'Too many redirects.' }); return }
+              const prevOrigin = new URL(currentUrl).origin
+              currentUrl = new URL(loc, currentUrl).toString()
+              if (new URL(currentUrl).origin !== prevOrigin) {
+                const stripped = {}
+                for (const [k, v] of Object.entries(currentHeaders)) {
+                  if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
+                  stripped[k] = v
+                }
+                currentHeaders = stripped
+              }
+              if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
+                currentMethod = 'GET'
+                currentBody = undefined
+              }
+              continue
+            }
+          }
+          const text = typeof res?.text === 'string' ? res.text : ''
+          let json
+          try { json = JSON.parse(text) } catch { json = {} }
+          postOnce({ ok: status >= 200 && status < 300, status, text, json })
+          return
+        }
+        postOnce({ error: 'Too many redirects.' })
+        return
+      }
 
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         await assertAndroidPublicDns(currentUrl)
@@ -1586,16 +1681,26 @@ class ExtensionManager {
       const urls = Array.isArray(config[prop]) ? config[prop] : [config[prop]]
       if (!urls.length || !urls.every(url => typeof url === 'string' && url.trim().length > 0)) return false
     }
+    if ('icon' in config && config.icon != null && typeof config.icon !== 'string') return false
+    if ('description' in config && config.description != null && typeof config.description !== 'string') return false
     if ('locale' in config) {
       if (typeof config.locale !== 'string' || !config.locale.startsWith('extension://')) return false
       const mains = Array.isArray(config.main) ? config.main : [config.main]
       if (!mains.every(url => typeof url === 'string' && url.startsWith('extension://'))) return false
+    } else {
+      for (const prop of ['main', 'update']) {
+        const urls = Array.isArray(config[prop]) ? config[prop] : [config[prop]]
+        if (urls.some(u => LOCAL_SCHEME_RX.test(u.trim()) || isLocalPath(u.trim()))) return false
+      }
     }
     if ('settings' in config && !Array.isArray(config.settings)) return false
     if (Array.isArray(config.settings)) {
       return config.settings.every(setting => {
         if (!setting || typeof setting !== 'object' || Array.isArray(setting)) return false
         if (!['key', 'label', 'type'].every(prop => typeof setting[prop] === 'string' && setting[prop].trim().length > 0)) return false
+        if (UNSAFE_SETTING_KEYS.has(setting.key.trim())) return false
+        if ('description' in setting && setting.description != null && typeof setting.description !== 'string') return false
+        if ('placeholder' in setting && setting.placeholder != null && typeof setting.placeholder !== 'string') return false
         if (!['text', 'toggle', 'dropdown', 'multiselect'].includes(setting.type)) return false
         if (['dropdown', 'multiselect'].includes(setting.type)) {
           if (!Array.isArray(setting.options) || !setting.options.length) return false

@@ -13,7 +13,7 @@
 import { open, lstat } from 'fs/promises'
 import { createHash } from 'crypto'
 import Debug from 'debug'
-import { diskPath } from './torrentFiles.js'
+import { diskPaths } from './torrentFiles.js'
 import DiskProofMemory from './diskProofMemory.js'
 import { normalizeSeasonalTargetReference, servedTargetFileMappings } from '@/modules/torrentDelivery.js'
 import { savedFiles, wantedFiles } from '@/modules/torrentSelection.js'
@@ -35,6 +35,16 @@ export const LOADING_WAIT_MS = 60_000
  * @param {{ stopped?: () => boolean }} [o] `stopped`: asked before each piece; true ends the check with no
  * @returns {Promise<boolean>}
  */
+async function resolveExistingDiskFile (folder, filePath) {
+  for (const cand of diskPaths(folder, filePath)) {
+    try {
+      const stats = await lstat(cand)
+      if (stats.isFile()) return { target: cand, stats }
+    } catch {}
+  }
+  return null
+}
+
 export async function fileMatchesRelease (release, fileIndex, { stopped = () => false } = {}) {
   const files = Array.isArray(release?.files) ? release.files : []
   const file = files[fileIndex]
@@ -50,8 +60,8 @@ export async function fileMatchesRelease (release, fileIndex, { stopped = () => 
     if (handles.has(index)) return handles.get(index)
     let handle = null
     try {
-      const target = diskPath(release.folder, files[index]?.path)
-      if (target && (await lstat(target)).isFile()) handle = await open(target, 'r')
+      const hit = await resolveExistingDiskFile(release.folder, files[index]?.path)
+      if (hit) handle = await open(hit.target, 'r')
     } catch {
       handle = null
     }
@@ -59,10 +69,8 @@ export async function fileMatchesRelease (release, fileIndex, { stopped = () => 
     return handle
   }
   try {
-    const target = diskPath(release.folder, file.path)
-    if (!target) return false
-    const stats = await lstat(target)
-    if (!stats.isFile() || stats.size !== length) return false
+    const primaryHit = await resolveExistingDiskFile(release.folder, file.path)
+    if (!primaryHit || primaryHit.stats.size !== length) return false
     const first = Math.floor(offset / pieceLength)
     const last = Math.floor((offset + length - 1) / pieceLength)
     const buffer = Buffer.allocUnsafe(pieceLength)
@@ -94,9 +102,8 @@ export async function fileMatchesRelease (release, fileIndex, { stopped = () => 
 /** A plain file's size and change time as they are now, or null when it is not there. @param {any} release @param {number} index */
 async function statOf (release, index) {
   try {
-    const target = diskPath(release?.folder, release?.files?.[index]?.path)
-    const stats = target ? await lstat(target) : null
-    return stats?.isFile() ? { size: stats.size, mtimeMs: stats.mtimeMs } : null
+    const hit = await resolveExistingDiskFile(release?.folder, release?.files?.[index]?.path)
+    return hit ? { size: hit.stats.size, mtimeMs: hit.stats.mtimeMs } : null
   } catch {
     return null
   }

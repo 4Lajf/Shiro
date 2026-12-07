@@ -1,5 +1,10 @@
 import { createHash } from 'crypto'
+import dns from 'node:dns/promises'
+import http from 'node:http'
+import https from 'node:https'
+import net from 'node:net'
 import { videoRx } from '@/modules/util.js'
+import { isOwnNetworkHost } from '@/modules/linkDownload.js'
 import querystring from 'querystring'
 import parseTorrent from 'parse-torrent'
 import { stat } from 'fs/promises'
@@ -122,12 +127,122 @@ export function fileHashFor(infoHash, name, size) {
  * @throws {Error} If format is unsupported or data is invalid.
  */
 const MAX_TORRENT_DOWNLOAD_BYTES = 10 * 1024 * 1024
+const STRIPPED_MAGNET_PARAM_RX = /^(?:xs|as|ws|x\.pe)(?:\.\d+)?$/i
 
-export async function getInfoHash(input) {
-  if (!input?.length) return null
+export function isUnsafeNetworkUrl (rawUrl) {
   try {
-    if (typeof input === 'string' && /^https?:\/\//i.test(input)) {
-      const res = await fetch(input, { signal: AbortSignal.timeout(15_000) })
+    const clean = String(rawUrl || '').trim()
+    const u = new URL(clean)
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname || u.username || u.password) return true
+    const written = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(clean)?.[1] || ''
+    return isOwnNetworkHost(u.hostname) || isOwnNetworkHost(written)
+  } catch {
+    return true
+  }
+}
+
+export function sanitizeMagnetUri (raw) {
+  const trimmed = String(raw || '').trim()
+  if (!/^magnet:\?/i.test(trimmed)) return trimmed
+  const query = trimmed.slice(trimmed.indexOf('?') + 1)
+  const kept = []
+  for (const part of query.split('&')) {
+    if (!part) continue
+    const eq = part.indexOf('=')
+    const key = eq === -1 ? part : part.slice(0, eq)
+    if (STRIPPED_MAGNET_PARAM_RX.test(key)) continue
+    kept.push(part)
+  }
+  return `magnet:?${kept.join('&')}`
+}
+
+async function pinnedTorrentHop (urlObj, pinnedAddress, maxBytes, timeoutMs = 15_000) {
+  const isHttps = urlObj.protocol === 'https:'
+  const mod = isHttps ? https : http
+  const family = net.isIP(pinnedAddress) === 6 ? 6 : 4
+  const cleanHost = urlObj.hostname.replace(/^\[|\]$/g, '')
+  return await new Promise((resolve, reject) => {
+    let settled = false
+    const done = (err, val) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (err) reject(err)
+      else resolve(val)
+    }
+    const req = mod.request({
+      protocol: urlObj.protocol,
+      hostname: cleanHost,
+      port: urlObj.port || (isHttps ? 443 : 80),
+      path: `${urlObj.pathname}${urlObj.search}`,
+      method: 'GET',
+      headers: { Host: urlObj.host, 'User-Agent': 'Shiru/1.0' },
+      ...(isHttps ? { servername: net.isIP(cleanHost) ? undefined : cleanHost } : {}),
+      lookup: (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, pinnedAddress, family)
+        if (opts && opts.all) return cb(null, [{ address: pinnedAddress, family }])
+        return cb(null, pinnedAddress, family)
+      }
+    }, (res) => {
+      const status = res.statusCode || 0
+      const loc = Array.isArray(res.headers.location) ? res.headers.location[0] : res.headers.location
+      if (status >= 300 && status < 400) {
+        res.resume()
+        res.destroy()
+        done(null, { status, location: loc || '' })
+        return
+      }
+      if (status < 200 || status >= 300) {
+        res.resume()
+        res.destroy()
+        done(new Error(`Failed to fetch: ${status}`))
+        return
+      }
+      const contentLen = Number(res.headers['content-length'] || 0)
+      if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+        res.destroy()
+        done(new Error('Torrent file exceeds 10 MB limit'))
+        return
+      }
+      const chunks = []
+      let total = 0
+      res.on('data', (chunk) => {
+        total += chunk.length
+        if (total > maxBytes) {
+          try { res.destroy() } catch {}
+          done(new Error('Torrent file exceeds 10 MB limit'))
+          return
+        }
+        chunks.push(chunk)
+      })
+      res.on('end', () => {
+        done(null, { status, bytes: new Uint8Array(Buffer.concat(chunks, total)) })
+      })
+      res.on('error', (err) => done(err))
+    })
+    const timer = setTimeout(() => {
+      try { req.destroy() } catch {}
+      done(new Error('Torrent fetch timed out'))
+    }, timeoutMs)
+    timer.unref?.()
+    req.on('error', (err) => done(err))
+    req.end()
+  })
+}
+
+export async function fetchSafeTorrentBytes (rawUrl, { fetchImpl = null, lookupImpl = null, maxRedirects = 3 } = {}) {
+  let currentUrl = String(rawUrl || '').trim()
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (isUnsafeNetworkUrl(currentUrl)) throw new Error('Refused torrent URL targeting a private or invalid host')
+    if (typeof fetchImpl === 'function') {
+      const res = await fetchImpl(currentUrl, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+      if (res.status >= 300 && res.status < 400) {
+        res.body?.cancel?.().catch(() => {})
+        const loc = res.headers?.get?.('location')
+        if (!loc || hop === maxRedirects) throw new Error(`Torrent URL redirect blocked (${res.status})`)
+        currentUrl = new URL(loc, currentUrl).href
+        continue
+      }
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status}`)
       const contentLen = Number(res.headers?.get?.('content-length'))
       if (Number.isFinite(contentLen) && contentLen > MAX_TORRENT_DOWNLOAD_BYTES) {
@@ -159,12 +274,65 @@ export async function getInfoHash(input) {
           merged.set(chunk, offset)
           offset += chunk.byteLength
         }
-        input = merged
-      } else {
-        const buf = new Uint8Array(await res.arrayBuffer())
-        if (buf.byteLength > MAX_TORRENT_DOWNLOAD_BYTES) throw new Error('Torrent file exceeds 10 MB limit')
-        input = buf
+        return merged
       }
+      const buf = new Uint8Array(await res.arrayBuffer())
+      if (buf.byteLength > MAX_TORRENT_DOWNLOAD_BYTES) throw new Error('Torrent file exceeds 10 MB limit')
+      return buf
+    }
+    const urlObj = new URL(currentUrl)
+    const host = urlObj.hostname.replace(/^\[|\]$/g, '')
+    let pinnedAddress = ''
+    if (net.isIP(host)) {
+      pinnedAddress = host
+    } else {
+      const resolver = typeof lookupImpl === 'function' ? lookupImpl : (h, o) => dns.lookup(h, o)
+      const addrs = await resolver(host, { all: true })
+      if (!Array.isArray(addrs) || !addrs.length) throw new Error('DNS resolution returned no addresses')
+      if (addrs.some((a) => !a?.address || isOwnNetworkHost(a.address))) {
+        throw new Error('Refused torrent URL resolving to a private or local IP')
+      }
+      pinnedAddress = String(addrs[0].address)
+    }
+    const res = await pinnedTorrentHop(urlObj, pinnedAddress, MAX_TORRENT_DOWNLOAD_BYTES)
+    if (res.status >= 300 && res.status < 400) {
+      if (!res.location || hop === maxRedirects) throw new Error(`Torrent URL redirect blocked (${res.status})`)
+      currentUrl = new URL(res.location, currentUrl).href
+      continue
+    }
+    return res.bytes
+  }
+  throw new Error('Too many redirects fetching torrent')
+}
+
+/**
+ * Validate and normalize any torrent input before handing it to `parse-torrent` or WebTorrent:
+ * - Magnets have `xs`/`as`/`ws`/`x.pe` stripped (prevents blind SSRF / DoS fetches).
+ * - `http(s)` `.torrent` URLs are fetched once with non-private-host + 10 MiB / 15 s caps and returned as bytes.
+ * - Bare 40-hex / 32-base32 hashes become clean magnet URIs.
+ * - Arbitrary strings (local/UNC paths) are rejected so `parse-torrent` never calls `fs.readFile`.
+ */
+export async function normalizeTorrentInput (input, opts) {
+  if (!input) return null
+  if (input instanceof Uint8Array || Buffer.isBuffer(input)) return input
+  if (typeof input === 'object') return input
+  if (typeof input !== 'string') throw new Error('Unsupported torrent input')
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  if (/^magnet:\?/i.test(trimmed)) return sanitizeMagnetUri(trimmed)
+  if (/^[a-f0-9]{40}$/i.test(trimmed) || /^[a-z2-7]{32}$/i.test(trimmed)) {
+    return `magnet:?xt=urn:btih:${trimmed.toLowerCase()}`
+  }
+  if (/^https?:\/\//i.test(trimmed)) return await fetchSafeTorrentBytes(trimmed, opts)
+  throw new Error('Unsupported torrent source')
+}
+
+export async function getInfoHash(input) {
+  if (!input?.length) return null
+  try {
+    if (typeof input === 'string') {
+      input = await normalizeTorrentInput(input)
+      if (!input) return null
     }
     const parsed = await parseTorrent(input)
     if (!parsed.infoHash) throw new Error('Invalid torrent data or magnet link')

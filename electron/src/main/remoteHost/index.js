@@ -143,7 +143,17 @@ export function attachRemoteHost (appCtx) {
         return { ok: false, error: 'Episode is currently streaming' }
       }
       const lst = await fs.promises.lstat(entry.path)
-      await fs.promises.unlink(lst.isSymbolicLink() ? path.resolve(entry.path) : check.realPath)
+      if (lst.isSymbolicLink()) {
+        const resolvedLink = path.resolve(entry.path)
+        const parentReal = await fs.promises.realpath(path.dirname(resolvedLink))
+        const parentCheck = await libraryFs.isPathInRegisteredRoots(parentReal).catch(() => ({ allowed: false }))
+        if (!parentCheck?.allowed) {
+          return { ok: false, error: 'File is outside authorized folders' }
+        }
+        await fs.promises.unlink(resolvedLink)
+      } else {
+        await fs.promises.unlink(check.realPath)
+      }
       sendToRenderer('remoteHost:episodeDeleted', { id: entry.id, path: entry.path, anilistId: entry.anilistId, episode: entry.episode })
       return { ok: true }
     } catch (err) {
@@ -386,7 +396,8 @@ export function attachRemoteHost (appCtx) {
     return executeStorageCleanup({
       ...opts,
       activePaths,
-      isAllowedPath: (filePath) => libraryFs.isAllowedDeletePathReal(filePath)
+      isAllowedPath: (filePath) => libraryFs.isAllowedDeletePathReal(filePath),
+      isParentInRoots: (parentReal) => libraryFs.isPathInRegisteredRoots(parentReal)
     })
   })
 

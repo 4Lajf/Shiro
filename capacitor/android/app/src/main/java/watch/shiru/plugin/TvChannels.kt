@@ -56,7 +56,7 @@ class TvChannels : Plugin() {
                 var synced = 0
                 try {
                 val resolver = context.contentResolver
-                val existingByInternalId = mutableMapOf<String, Long>()
+                val existingByInternalId = mutableMapOf<String, MutableList<Long>>()
                 val projection = arrayOf(
                     TvContractCompat.WatchNextPrograms._ID,
                     TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID
@@ -74,7 +74,9 @@ class TvChannels : Plugin() {
                         if (idIdx >= 0 && provIdx >= 0) {
                             val rowId = cursor.getLong(idIdx)
                             val provId = cursor.getString(provIdx)
-                            if (!provId.isNullOrEmpty()) existingByInternalId[provId] = rowId
+                            if (!provId.isNullOrEmpty()) {
+                                existingByInternalId.getOrPut(provId) { mutableListOf() }.add(rowId)
+                            }
                         }
                     }
                 }
@@ -113,14 +115,21 @@ class TvChannels : Plugin() {
                     }
 
                     val program = builder.build()
-                    val existingRowId = existingByInternalId[internalId]
-                    if (existingRowId != null) {
+                    val existingRowIds = existingByInternalId[internalId]
+                    val primaryRowId = existingRowIds?.firstOrNull()
+                    if (primaryRowId != null) {
                         resolver.update(
-                            TvContractCompat.buildWatchNextProgramUri(existingRowId),
+                            TvContractCompat.buildWatchNextProgramUri(primaryRowId),
                             program.toContentValues(),
                             null,
                             null
                         )
+                        // Prune any duplicate rows with the same internalProviderId
+                        for (dupIdx in 1 until existingRowIds.size) {
+                            try {
+                                resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowIds[dupIdx]), null, null)
+                            } catch (_: Exception) {}
+                        }
                     } else {
                         resolver.insert(
                             TvContractCompat.WatchNextPrograms.CONTENT_URI,
@@ -131,11 +140,13 @@ class TvChannels : Plugin() {
                 }
 
                 // Prune stale Watch Next tiles that are no longer in Shiru's Continue Watching list.
-                for ((provId, rowId) in existingByInternalId) {
+                for ((provId, rowIds) in existingByInternalId) {
                     if (provId.startsWith("shiru:") && !seenInternalIds.contains(provId)) {
-                        try {
-                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
-                        } catch (_: Exception) {}
+                        for (rowId in rowIds) {
+                            try {
+                                resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 

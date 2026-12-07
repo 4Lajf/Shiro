@@ -172,9 +172,14 @@ vec4 hook() {
     private var lastLoadedCanonicalTarget: String = ""
     private var lastTimeEmitMs: Long = 0L
     private var currentVolume: Double = 100.0
+    @Volatile
     private var isPlaying: Boolean = false
     private var matchFrameRateEnabled: Boolean = true
+    @Volatile
     private var detectedVideoFps: Double = 0.0
+    private var audioEqPreset: String = "flat"
+    private var audioNormMode: String = "off"
+    private var audioDialogueBoost: Boolean = false
     private val tempSubFiles = mutableListOf<File>()
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
@@ -432,6 +437,7 @@ vec4 hook() {
 
     private fun updateScreenWakeLock(playing: Boolean) {
         mainHandler.post {
+            if (destroyed) return@post
             val win = activity?.window ?: return@post
             if (playing) win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -497,6 +503,10 @@ vec4 hook() {
     @PluginMethod
     fun init(call: PluginCall) {
         mainHandler.post {
+            if (destroyed) {
+                call.resolve(JSObject().put("ok", false).put("error", "Player destroyed"))
+                return@post
+            }
             try {
                 if (surfaceView == null) bindViews()
                 ensureMpv()
@@ -525,6 +535,10 @@ vec4 hook() {
         val cornerRadius = call.getInt("cornerRadius", 0) ?: 0
 
         mainHandler.post {
+            if (destroyed) {
+                call.resolve()
+                return@post
+            }
             if (surfaceView == null) bindViews()
             viewportVisible = visible
             currentMode = mode
@@ -652,6 +666,10 @@ vec4 hook() {
         }
 
         mainHandler.post {
+            if (destroyed) {
+                call.resolve(JSObject().put("ok", false).put("code", "destroyed").put("error", "Player destroyed"))
+                return@post
+            }
             try {
                 cleanupTempSubs()
                 val player = ensureMpv()
@@ -726,12 +744,20 @@ vec4 hook() {
             call.resolve()
             return
         }
-        if (args[0] == "sub-add" && (args.size < 2 || !isAllowedMediaTarget(args[1]))) {
-            call.resolve()
-            return
+        if (args[0] == "sub-add") {
+            if (args.size < 2) {
+                call.resolve()
+                return
+            }
+            val normalizedSub = normalizeAllowedMediaTarget(args[1])
+            if (normalizedSub == null) {
+                call.resolve()
+                return
+            }
+            args[1] = normalizedSub
         }
         mainHandler.post {
-            mpv?.command(*args)
+            if (!destroyed) mpv?.command(*args)
             call.resolve()
         }
     }
@@ -802,14 +828,8 @@ vec4 hook() {
                     return@post
                 }
                 if (name == "shiru-audio-eq") {
-                    val preset = raw?.toString() ?: "flat"
-                    try { player.command("af", "remove", "@shiru_eq") } catch (_: Exception) {}
-                    when (preset) {
-                        "vocal" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]")
-                        "bass" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]")
-                        "cinema" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]")
-                        "soft" -> player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
-                    }
+                    audioEqPreset = raw?.toString() ?: "flat"
+                    rebuildAudioFilterChain(player)
                     call.resolve()
                     return@post
                 }
@@ -830,17 +850,9 @@ vec4 hook() {
                 }
                 if (name == "shiru-audio-norm") {
                     val obj = raw as? org.json.JSONObject
-                    val mode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
-                    val dialogueBoost = obj?.optBoolean("dialogueBoost", false) ?: false
-                    try { player.command("af", "remove", "@shiru_norm") } catch (_: Exception) {}
-                    try { player.command("af", "remove", "@shiru_dialogue") } catch (_: Exception) {}
-                    when (mode) {
-                        "balanced" -> player.command("af", "add", "@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]")
-                        "night" -> player.command("af", "add", "@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]")
-                    }
-                    if (dialogueBoost) {
-                        player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
-                    }
+                    audioNormMode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
+                    audioDialogueBoost = obj?.optBoolean("dialogueBoost", false) ?: false
+                    rebuildAudioFilterChain(player)
                     call.resolve()
                     return@post
                 }
@@ -1000,6 +1012,7 @@ vec4 hook() {
         val target = normalizeAllowedMediaTarget(rawTarget)
         val timeSec = (call.getDouble("timeSec", 0.0) ?: 0.0).coerceAtLeast(0.0)
         val width = (call.getInt("width", 200) ?: 200).coerceIn(64, 480)
+        val headers = call.getObject("headers")
 
         if (rawTarget.isEmpty() || target == null) {
             call.resolve(JSObject())
@@ -1038,6 +1051,18 @@ vec4 hook() {
                         thumbLoadedTarget = ""
                         thumbLoadingTarget = target
                         thumbLoadingSinceMs = now
+                        thumb.command("change-list", "http-header-fields", "clr", "")
+                        if (headers != null && headers.length() > 0) {
+                            val keys = headers.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next().trim()
+                                val v = headers.optString(k, "").trim()
+                                if (k.isNotEmpty() && v.isNotEmpty() && HEADER_NAME_RX.matches(k)
+                                    && !v.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                                    thumb.command("change-list", "http-header-fields", "append", "$k: $v")
+                                }
+                            }
+                        }
                         thumb.setPropertyBoolean("pause", true)
                         thumb.command("loadfile", target, "replace")
                     }
@@ -1094,6 +1119,10 @@ vec4 hook() {
             return
         }
         mainHandler.post {
+            if (destroyed) {
+                call.resolve(JSObject().put("ok", false).put("code", "destroyed").put("error", "Player destroyed"))
+                return@post
+            }
             try {
                 // Clamp aspect ratio within Android's allowed PiP range [0.418410, 2.390000].
                 val ratio = w.toDouble() / h.toDouble()
@@ -1178,7 +1207,7 @@ vec4 hook() {
         if (property == "pause") {
             isPlaying = !value
             updateScreenWakeLock(isPlaying)
-            if (isPlaying) mainHandler.post { requestAudioFocus() }
+            if (isPlaying) mainHandler.post { if (!destroyed) requestAudioFocus() }
         } else if (property == "eof-reached" && value) {
             isPlaying = false
             updateScreenWakeLock(false)
@@ -1621,8 +1650,44 @@ vec4 hook() {
         }
     }
 
+    private fun rebuildAudioFilterChain(player: MPV) {
+        for (label in listOf("@shiru_eq", "@shiru_dialogue", "@shiru_norm", "@shiru_limiter")) {
+            try { player.command("af", "remove", label) } catch (_: Exception) {}
+        }
+        var hasBoost = false
+        when (audioEqPreset) {
+            "vocal" -> {
+                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=250:width_type=o:width=1.5:g=-2,equalizer=f=1800:width_type=o:width=1.5:g=3.5,equalizer=f=3500:width_type=o:width=1.5:g=3]")
+                hasBoost = true
+            }
+            "bass" -> {
+                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=5,equalizer=f=180:width_type=o:width=1.2:g=3]")
+                hasBoost = true
+            }
+            "cinema" -> {
+                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=70:width_type=o:width=1.4:g=4,equalizer=f=1000:width_type=o:width=1.2:g=-1.5,equalizer=f=6000:width_type=o:width=1.5:g=3]")
+                hasBoost = true
+            }
+            "soft" -> {
+                player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
+            }
+        }
+        if (audioDialogueBoost) {
+            player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
+            hasBoost = true
+        }
+        when (audioNormMode) {
+            "balanced" -> player.command("af", "add", "@shiru_norm:lavfi=[dynaudnorm=f=250:g=31:p=0.80:m=3:s=5]")
+            "night" -> player.command("af", "add", "@shiru_norm:lavfi=[acompressor=threshold=0.1:ratio=4:attack=10:release=250:makeup=2,dynaudnorm=f=150:g=15:p=0.60:m=5:s=12]")
+        }
+        if (hasBoost) {
+            try { player.command("af", "add", "@shiru_limiter:lavfi=[alimiter=limit=0.95:attack=5:release=50]") } catch (_: Exception) {}
+        }
+    }
+
     override fun handleOnDestroy() {
         destroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         cleanupTempSubs()
         abandonAudioFocus()
         updateScreenWakeLock(false)

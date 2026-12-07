@@ -106,6 +106,12 @@ struct MpvApi {
         size_t slash = buf.find_last_of(L"\\/");
         return slash != std::wstring::npos ? buf.substr(0, slash + 1) : std::wstring();
     }
+    static bool isAbsoluteLocalWinPath(const std::wstring& p) {
+        if (p.size() < 3) return false;
+        wchar_t drive = p[0];
+        bool isLetter = (drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z');
+        return isLetter && p[1] == L':' && (p[2] == L'\\' || p[2] == L'/');
+    }
 #endif
 
     bool load(const std::string& custom_path = "") {
@@ -114,12 +120,18 @@ struct MpvApi {
 #ifdef _WIN32
         std::vector<std::wstring> candidates;
         if (!custom_path.empty()) {
-            candidates.push_back(utf8ToWide(custom_path));
-        }
-
-        const wchar_t* env_path = _wgetenv(L"ELECTRON_LIBMPV_PATH");
-        if (env_path && env_path[0] != L'\0') {
-            candidates.push_back(env_path);
+            std::wstring custom_w = utf8ToWide(custom_path);
+            if (isAbsoluteLocalWinPath(custom_w)) {
+                candidates.push_back(custom_w);
+            }
+        } else {
+            const wchar_t* env_path = _wgetenv(L"ELECTRON_LIBMPV_PATH");
+            if (env_path && env_path[0] != L'\0') {
+                std::wstring env_w(env_path);
+                if (isAbsoluteLocalWinPath(env_w)) {
+                    candidates.push_back(env_w);
+                }
+            }
         }
 
         std::wstring exe_dir = getExeDirWide();
@@ -128,13 +140,10 @@ struct MpvApi {
             candidates.push_back(exe_dir + L"mpv-2.dll");
             candidates.push_back(exe_dir + L"resources\\libmpv-2.dll");
         }
-        candidates.push_back(L"libmpv-2.dll");
-        candidates.push_back(L"mpv-2.dll");
-        candidates.push_back(L"mpv-1.dll");
 
         for (const auto& candidate : candidates) {
-            if (candidate.empty()) continue;
-            lib_handle = LoadLibraryW(candidate.c_str());
+            if (!isAbsoluteLocalWinPath(candidate)) continue;
+            lib_handle = LoadLibraryExW(candidate.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
             if (lib_handle) {
                 loaded_path = wideToUtf8(candidate);
                 break;
@@ -191,7 +200,7 @@ struct MpvApi {
 
         if (!lib_handle) {
 #ifdef _WIN32
-            last_error = "Unable to load libmpv-2.dll. Ensure libmpv-2.dll is bundled or on PATH.";
+            last_error = "Unable to load libmpv-2.dll. Ensure libmpv-2.dll is bundled alongside the application.";
 #elif defined(__APPLE__)
             last_error = std::string("Unable to load libmpv.2.dylib (install via `brew install mpv` or bundle libmpv; under Hardened Runtime ensure disable-library-validation or signed dylib): ") + (first_dl_err.empty() ? "unknown error" : first_dl_err);
 #else

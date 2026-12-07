@@ -49,4 +49,9 @@ assert.equal(popupOptions('t', plain, { on: true, copy }), plain)
 assert.equal(popupOptions('t', undefined, { on: true, copy }), undefined)
 assert.equal(detailsToCopy('Title', 'Line', 'raw'), 'Title\nLine\nraw')
 
+// B2-6: rawText scrubs bearer tokens and token query params before displaying/copying error details.
+const scrubbed = rawText(new Error('GET http://100.64.0.1:8789/remote/v1/stream/abc?token=superSecretRemoteTok123 failed with Bearer eyJsecret.jwt.token'))
+assert.equal(scrubbed.includes('superSecretRemoteTok123'), false, 'query token must be redacted in error details')
+assert.equal(scrubbed.includes('eyJsecret.jwt.token'), false, 'Bearer token must be redacted in error details')
+
 console.log('error-details selftest: PASS')

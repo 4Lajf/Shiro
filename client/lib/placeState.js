@@ -34,6 +34,7 @@
 import { access, stat, lstat, realpath } from 'fs/promises'
 import { join, dirname, basename, resolve, sep } from 'path'
 import { storePaths } from './heldFiles.js'
+import { sanitizeWebTorrentPath } from './torrentFiles.js'
 
 const NOT_THERE = new Set(['ENOENT', 'ENOTDIR'])
 /** Characters no entry's name holds on Windows (a name with ':' there opens another file's side stream). */
@@ -60,11 +61,21 @@ export function placesOf (folder, name, { platform = process.platform } = {}) {
   if (!inside) return []
   const base = resolve(String(folder))
   const places = []
-  if (!(platform === 'win32' && NO_WINDOWS_NAME.test(inside.split(sep).join('')))) places.push(join(base, inside))
+  const addPlace = (p) => {
+    if (p && resolve(p) !== base && !places.includes(p)) places.push(p)
+  }
+  const sanitized = join(sep, sanitizeWebTorrentPath(inside)).slice(1)
+  if (sanitized && !(platform === 'win32' && NO_WINDOWS_NAME.test(sanitized.split(sep).join('')))) {
+    addPlace(join(base, sanitized))
+  }
+  if (sanitized) {
+    try { addPlace(storePaths(base, [{ path: sanitized, length: 0 }])[0]) } catch {}
+  }
+  if (!(platform === 'win32' && NO_WINDOWS_NAME.test(inside.split(sep).join('')))) addPlace(join(base, inside))
   let oneFile = null
   try { oneFile = storePaths(base, [{ path: inside, length: 0 }])[0] } catch { oneFile = null }
   // A name the cleaning leaves nothing of would be the folder itself.
-  if (oneFile && resolve(oneFile) !== base && !places.includes(oneFile)) places.push(oneFile)
+  addPlace(oneFile)
   return places
 }
 

@@ -189,7 +189,7 @@ export function registerSeasonalIpc (appCtx) {
       debug('downloadNzbDirect failed', error)
       return { ok: false, reason: 'connection', detail: FAILURE_TEXT.connection }
     } finally {
-      if (id) directDownloads.delete(id)
+      if (id && directDownloads.get(id) === controller) directDownloads.delete(id)
     }
   })
 

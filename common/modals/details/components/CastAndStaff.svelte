@@ -68,7 +68,11 @@
   }
   /** @param {any} person */
   function open (person) {
-    if (person?.siteUrl) COMMON.openURI(person.siteUrl)
+    if (!person?.siteUrl) return
+    try {
+      const u = new URL(String(person.siteUrl).trim())
+      if (u.protocol === 'http:' || u.protocol === 'https:') COMMON.openURI(u.href)
+    } catch {}
   }
   /** @param {string} name */
   function pick (name) {

@@ -32,8 +32,38 @@ function ledgerPath () {
   return join(app.getPath('userData'), 'seasonal', 'ledger.json')
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const isSafeKey = (k) => typeof k === 'string' && k.length > 0 && !UNSAFE_KEYS.has(k)
+
+function toNullProtoMap (src) {
+  const out = Object.create(null)
+  if (!src || typeof src !== 'object') return out
+  for (const [k, v] of Object.entries(src)) {
+    if (!isSafeKey(k)) continue
+    out[k] = v
+  }
+  return out
+}
+
+function toNullProtoNestedMap (src) {
+  const out = Object.create(null)
+  if (!src || typeof src !== 'object') return out
+  for (const [k, v] of Object.entries(src)) {
+    if (!isSafeKey(k) || !v || typeof v !== 'object') continue
+    out[k] = toNullProtoMap(v)
+  }
+  return out
+}
+
 function emptyLedger () {
-  return { seenHashes: {}, seenFor: {}, stuckHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
+  return {
+    seenHashes: Object.create(null),
+    seenFor: Object.create(null),
+    stuckHashes: Object.create(null),
+    seenGuids: Object.create(null),
+    grabs: Object.create(null),
+    declined: Object.create(null)
+  }
 }
 
 /** @type {ReturnType<typeof emptyLedger>} */
@@ -66,14 +96,16 @@ export function loadLedger () {
   try {
     const path = ledgerPath()
     if (existsSync(path)) {
-      cache = { ...emptyLedger(), ...JSON.parse(readFileSync(path, 'utf8')) }
-      cache.seenHashes ||= {}
-      cache.seenFor ||= {}
-      cache.stuckHashes ||= {}
+      const raw = JSON.parse(readFileSync(path, 'utf8'))
+      cache = {
+        seenHashes: toNullProtoMap(raw?.seenHashes),
+        seenFor: toNullProtoNestedMap(raw?.seenFor),
+        stuckHashes: toNullProtoMap(raw?.stuckHashes),
+        seenGuids: toNullProtoMap(raw?.seenGuids),
+        grabs: toNullProtoMap(raw?.grabs),
+        declined: toNullProtoMap(raw?.declined)
+      }
       moveOldStuckMarks(cache)
-      cache.seenGuids ||= {}
-      cache.grabs ||= {}
-      cache.declined ||= {}
     }
   } catch (e) {
     debug('load failed', e)
@@ -146,7 +178,12 @@ export function pruneGrabsByProgress (progressById = {}) {
 
 /** The episodes a release was taken for (`seenFor`): one note per show and episode. @param {string} hash @param {string} key */
 function noteSeenFor (hash, key, now = Date.now()) {
-  ((cache.seenFor ||= {})[hash] ||= {})[key] = now
+  if (!isSafeKey(hash) || !isSafeKey(key)) return
+  if (!cache.seenFor) cache.seenFor = Object.create(null)
+  if (!Object.hasOwn(cache.seenFor, hash) || !cache.seenFor[hash] || typeof cache.seenFor[hash] !== 'object') {
+    cache.seenFor[hash] = Object.create(null)
+  }
+  cache.seenFor[hash][key] = now
 }
 
 /**
@@ -155,8 +192,9 @@ function noteSeenFor (hash, key, now = Date.now()) {
  * @param {string} hash @param {string | null} [key]
  */
 function forgetSeen (hash, key = null) {
-  const episodes = cache.seenFor?.[hash]
-  if (episodes && key != null) {
+  if (!isSafeKey(hash)) return
+  const episodes = cache.seenFor && Object.hasOwn(cache.seenFor, hash) ? cache.seenFor[hash] : null
+  if (episodes && key != null && isSafeKey(key)) {
     delete episodes[key]
     if (Object.keys(episodes).length) return
   }
@@ -176,16 +214,16 @@ function forgetSeen (hash, key = null) {
  * @param {{ anilistId: number | string, episode: number | string } | null} [at]
  */
 export function isSeenHash (hash, at = null) {
-  if (!hash) return false
+  if (!isSafeKey(hash)) return false
   loadLedger()
   // Stuck a moment ago: read by its age each time, so the app need not restart for it to come back.
-  const stuckAt = Number(cache.stuckHashes?.[hash]) || 0
+  const stuckAt = (cache.stuckHashes && Object.hasOwn(cache.stuckHashes, hash)) ? (Number(cache.stuckHashes[hash]) || 0) : 0
   if (stuckAt && Date.now() - stuckAt <= STUCK_MAX_AGE_MS) return true
-  if (!cache.seenHashes[hash]) return false
+  if (!Object.hasOwn(cache.seenHashes, hash) || !cache.seenHashes[hash]) return false
   if (!at || at.anilistId == null || at.episode == null) return true
   const key = `${at.anilistId}:${at.episode}`
-  const episodes = cache.seenFor?.[hash]
-  if (episodes && Object.keys(episodes).length) return !!episodes[key]
+  const episodes = cache.seenFor && Object.hasOwn(cache.seenFor, hash) ? cache.seenFor[hash] : null
+  if (episodes && Object.keys(episodes).length) return Boolean(Object.hasOwn(episodes, key) && episodes[key])
   return String(cache.grabs[key]?.hash || '').toLowerCase() === String(hash).toLowerCase()
 }
 
@@ -205,11 +243,11 @@ export function getGrab (anilistId, episode) {
 export function markSeen (item) {
   loadLedger()
   const now = Date.now()
-  if (item?.infoHash) {
+  if (isSafeKey(item?.infoHash)) {
     cache.seenHashes[item.infoHash] = now
     if (item.anilistId != null && item.episode != null) noteSeenFor(item.infoHash, `${item.anilistId}:${item.episode}`, now)
   }
-  if (item?.guid) cache.seenGuids[item.guid] = now
+  if (isSafeKey(item?.guid)) cache.seenGuids[item.guid] = now
   saveLedger()
 }
 
@@ -242,20 +280,20 @@ export function upsertGrab (event) {
   if (event.reason == null || event.reason === '') delete next.reason
   cache.grabs[key] = next
   // Only burn hash after the torrent is actively downloading / ready — not on optimistic "queued".
-  if (event.hash && ['downloading', 'ready'].includes(event.status)) {
+  if (isSafeKey(event.hash) && ['downloading', 'ready'].includes(event.status)) {
     cache.seenHashes[event.hash] = Date.now()
     noteSeenFor(event.hash, key)
   }
   // Allow retry after failed / skipped claims — except a swarm we already watched move
   // nothing. Un-burning that hash would let the picker hand back the same dead torrent
   // on the very next pass, which is a loop rather than a retry.
-  if (event.hash && (event.status === 'failed' || event.status === 'skipped')) {
+  if (isSafeKey(event.hash) && (event.status === 'failed' || event.status === 'skipped')) {
     forgetSeen(event.hash, key)
-    if (event.reason === 'dead_swarm') (cache.stuckHashes ||= {})[event.hash] = Date.now()
-    else delete cache.stuckHashes?.[event.hash]
+    if (event.reason === 'dead_swarm') (cache.stuckHashes ||= Object.create(null))[event.hash] = Date.now()
+    else if (cache.stuckHashes) delete cache.stuckHashes[event.hash]
   }
   // The row in memory always carries the new updatedAt (orphan ages read it); the file is rewritten only when something else moved.
-  if (sameRow(next) !== before || (event.hash ? !!cache.seenHashes[event.hash] : null) !== seenBefore || (event.hash && event.reason === 'dead_swarm')) saveLedger()
+  if (sameRow(next) !== before || (isSafeKey(event.hash) ? !!cache.seenHashes[event.hash] : null) !== seenBefore || (isSafeKey(event.hash) && event.reason === 'dead_swarm')) saveLedger()
 }
 
 export function dismissGrab (anilistId, episode) {

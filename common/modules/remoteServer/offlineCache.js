@@ -11,6 +11,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { normalizeRemoteServerConfig, normalizeServerUrl, remoteServerConfigured } from './protocol.js'
+import { confirmCellularStream, isMeteredCellularAsync } from '@/modules/cellularGuard.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:offline-cache')
@@ -27,6 +28,7 @@ export const offlineDownloads = writable({})
 
 const activeAborts = new Map()
 let loaded = false
+let partSweepPromise = null
 let mapMutationChain = Promise.resolve()
 
 function withMapLock (fn) {
@@ -70,8 +72,8 @@ export function initOfflineCache () {
     return
   }
   offlineEpisodes.set(readStoredMap())
-  // Sweep orphaned `.part` files left behind if the app was killed mid-download.
-  loadCapacitorFs().then(async (fsApi) => {
+  // Sweep orphaned `.part` files left behind if the app was killed mid-download (never touching active downloads).
+  partSweepPromise = loadCapacitorFs().then(async (fsApi) => {
     if (!fsApi?.Filesystem) return
     const { Filesystem, Directory } = fsApi
     try {
@@ -79,6 +81,8 @@ export function initOfflineCache () {
       for (const entry of listing?.files || []) {
         const name = typeof entry === 'string' ? entry : entry?.name
         if (typeof name === 'string' && name.endsWith('.part')) {
+          const epId = name.replace(/\.[^.]+\.part$/, '')
+          if (activeAborts.has(epId)) continue
           const rel = `${OFFLINE_DIR}/${name}`
           if (isSafeOfflineRelPath(rel)) {
             try { await Filesystem.deleteFile({ path: rel, directory: Directory.Data }) } catch {}
@@ -148,6 +152,14 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const id = String(remoteEp?.id || '')
   if (!isValidOfflineEpisodeId(id)) return { ok: false, error: 'Invalid remote episode ID' }
   if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
+  if (!meta?.autoPrefetch && !(await confirmCellularStream())) {
+    return { ok: false, cancelled: true, error: 'Cancelled on mobile data' }
+  }
+  initOfflineCache()
+  if (partSweepPromise) {
+    try { await partSweepPromise } catch {}
+  }
+  if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
 
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) return { ok: false, error: 'Remote server not configured' }
@@ -185,7 +197,8 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   }))
 
   const savedSubs = []
-  const hadPriorRecord = Boolean(readStoredMap()[id])
+  const priorRecord = readStoredMap()[id] || null
+  const hadPriorRecord = Boolean(priorRecord)
   let renamed = false
   try {
     try {
@@ -255,6 +268,11 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     }
     if (buffer.byteLength) await flushChunk(buffer)
 
+    if (controller.signal.aborted) {
+      const abortErr = new Error('Offline download cancelled')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
     if (receivedBytes <= 0 || (totalBytes > 0 && receivedBytes !== totalBytes)) {
       throw new Error('Incomplete download')
     }
@@ -263,6 +281,9 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
     await Filesystem.rename({ from: partVideoPath, to: relVideoPath, directory: Directory.Data })
     renamed = true
+    if (priorRecord?.relPath && priorRecord.relPath !== relVideoPath && isSafeOfflineRelPath(priorRecord.relPath)) {
+      try { await Filesystem.deleteFile({ path: priorRecord.relPath, directory: Directory.Data }) } catch {}
+    }
 
     const uriRes = await Filesystem.getUri({ path: relVideoPath, directory: Directory.Data })
     const localUri = uriRes?.uri || ''
@@ -288,6 +309,11 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       }
     }
 
+    if (controller.signal.aborted) {
+      const abortErr = new Error('Offline download cancelled')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
     const record = {
       id,
       anilistId: Number(remoteEp.anilistId) || null,
@@ -301,21 +327,29 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       savedAt: Date.now()
     }
     await withMapLock(() => {
+      if (controller.signal.aborted) return
       const next = readStoredMap()
       next[id] = record
       persistMap(next)
     })
+    if (controller.signal.aborted) {
+      const abortErr = new Error('Offline download cancelled')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
     await enforceOfflineStorageCap(id)
     toast.success('Saved for offline viewing', { description: record.name })
     return { ok: true, record }
   } catch (err) {
-    try { await Filesystem.deleteFile({ path: partVideoPath, directory: Directory.Data }) } catch {}
-    if (renamed && !hadPriorRecord) {
-      try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
-    }
-    for (const s of savedSubs) {
-      if (isSafeOfflineRelPath(s?.relPath)) {
-        try { await Filesystem.deleteFile({ path: s.relPath, directory: Directory.Data }) } catch {}
+    if (activeAborts.get(id) === controller) {
+      try { await Filesystem.deleteFile({ path: partVideoPath, directory: Directory.Data }) } catch {}
+      if (renamed && !hadPriorRecord) {
+        try { await Filesystem.deleteFile({ path: relVideoPath, directory: Directory.Data }) } catch {}
+      }
+      for (const s of savedSubs) {
+        if (isSafeOfflineRelPath(s?.relPath)) {
+          try { await Filesystem.deleteFile({ path: s.relPath, directory: Directory.Data }) } catch {}
+        }
       }
     }
     if (err?.name !== 'AbortError') {
@@ -324,12 +358,14 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     }
     return { ok: false, error: String(err?.message || err) }
   } finally {
-    activeAborts.delete(id)
-    offlineDownloads.update((m) => {
-      const copy = { ...m }
-      delete copy[id]
-      return copy
-    })
+    if (activeAborts.get(id) === controller) {
+      activeAborts.delete(id)
+      offlineDownloads.update((m) => {
+        const copy = { ...m }
+        delete copy[id]
+        return copy
+      })
+    }
   }
 }
 
@@ -342,7 +378,6 @@ export function cancelAllOfflineDownloads () {
   for (const ctrl of activeAborts.values()) {
     try { ctrl.abort() } catch {}
   }
-  activeAborts.clear()
 }
 
 export function getOfflineCacheUsage () {
@@ -449,7 +484,7 @@ export function isMeteredCellularConnection () {
 export async function smartPrefetchNextEpisodes ({ anilistId, afterEpisode, episodes = [], title = '', maxCount = 2 } = {}) {
   if (!isOfflineCacheSupported()) return { ok: false, queued: 0, reason: 'not-mobile' }
   if (!settings.value?.smartPrefetchOffline) return { ok: false, queued: 0, reason: 'disabled' }
-  if (isMeteredCellularConnection()) return { ok: false, queued: 0, reason: 'cellular' }
+  if (isMeteredCellularConnection() || await isMeteredCellularAsync()) return { ok: false, queued: 0, reason: 'cellular' }
 
   const mId = Number(anilistId)
   const ep = Number(afterEpisode)
@@ -465,8 +500,8 @@ export async function smartPrefetchNextEpisodes ({ anilistId, afterEpisode, epis
 
   let queued = 0
   for (const item of candidates) {
-    if (isMeteredCellularConnection()) break
-    const res = await saveRemoteEpisodeOffline(item, { title })
+    if (isMeteredCellularConnection() || await isMeteredCellularAsync()) break
+    const res = await saveRemoteEpisodeOffline(item, { title, autoPrefetch: true })
     if (res?.ok) queued++
   }
   return { ok: true, queued }

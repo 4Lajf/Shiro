@@ -2,7 +2,7 @@
  * Shared electron.net text fetch for seasonal host clients.
  */
 import { net } from 'electron'
-import { assertPublicHttpUrl } from '../extensionFetch.js'
+import { performExtensionFetch } from '../extensionFetch.js'
 
 /**
  * @param {number} ms
@@ -58,15 +58,26 @@ async function fetchTextOnce (url, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? 15000
   const maxResponseBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
   const publicOnly = opts.publicOnly === true
+  if (publicOnly) {
+    const res = await performExtensionFetch(url, {
+      method: 'GET',
+      headers: { 'User-Agent': 'Shiru-Seasonal-AutoGrab/0.1', ...(opts.headers || {}) },
+      timeoutMs,
+      maxBodyBytes: maxResponseBytes
+    }).catch((err) => {
+      if (/exceeds maximum allowed size/i.test(String(err?.message || ''))) {
+        throw new Error('provider_response_too_large')
+      }
+      throw err
+    })
+    if (res.status >= 400) throw new Error(`HTTP ${res.status}`)
+    return Buffer.from(res.body || new Uint8Array(0)).toString('utf8')
+  }
   const maxRedirects = 5
   let currentUrl = url
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    if (publicOnly) {
-      const checked = await assertPublicHttpUrl(currentUrl)
-      currentUrl = checked.url
-    }
     const result = await new Promise((resolve, reject) => {
-      const request = net.request({ url: currentUrl, method: 'GET', ...(publicOnly ? { redirect: 'manual' } : {}) })
+      const request = net.request({ url: currentUrl, method: 'GET' })
       request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
       for (const [k, v] of Object.entries(opts.headers || {})) {
         request.setHeader(k, v)

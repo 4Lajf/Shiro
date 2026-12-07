@@ -56,7 +56,8 @@ export default class Thumbnails {
     if (!this.current) return null
     return {
       url: this.current.url || '',
-      localPath: (!SUPPORTS.isAndroid && this.current.localFile && this.current.path) ? this.current.path : ''
+      localPath: (!SUPPORTS.isAndroid && this.current.localFile && this.current.path) ? this.current.path : '',
+      headers: this.current.headers || null
     }
   }
 

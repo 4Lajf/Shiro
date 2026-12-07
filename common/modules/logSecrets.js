@@ -16,6 +16,10 @@ export function tokenNote (token) {
 }
 
 const HIDDEN = '(hidden)'
+const SECRET_FIELD_KEY_RX = /^(?:pass|password|passwd|passkey|secret|token|apikey|api_key|access_token|refresh_token|id_token|code_verifier|client_secret)$/i
+const SECRET_FIELD_SUBSTR_RX = /(?:passw|passkey|secret|token|api[-_]?key)/i
+const isSecretLogKey = (key) => typeof key === 'string' && (SECRET_FIELD_KEY_RX.test(key) || SECRET_FIELD_SUBSTR_RX.test(key))
+
 const RULES = [
   // The two lines older versions wrote, whatever the tokens looked like.
   [/((?:refresh authorization token|updated to token)\s+)\S+(\s+with the refresh token\s+)\S+/gi, `$1${HIDDEN}$2${HIDDEN}`],
@@ -23,15 +27,17 @@ const RULES = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, HIDDEN],
   // MyAnimeList's refresh token: a long run of hex digits starting "def50".
   [/\bdef50[0-9a-f]{60,}/gi, HIDDEN],
-  // Shiru remote host / companion bearer tokens.
+  // Shiru remote host / companion bearer tokens and derived WoL relay tokens.
   [/\bshiru-[A-Za-z0-9_-]{20,}\b/g, HIDDEN],
+  [/\bwol-[0-9a-f]{32,}\b/gi, HIDDEN],
   // Embedded URL credentials (http(s)://user:pass@host).
   [/(https?:\/\/)[^/@\s"'<>]+:[^/@\s"'<>]+@/gi, `$1${HIDDEN}@`],
   // Sensitive query parameters in URLs (passkey, token, key, auth, secret, sig).
   [/([?&](?:passkey|token|key|auth|secret|sig)(?:=|%3D))[^&#\s"'<>]+/gi, `$1${HIDDEN}`],
-  // A token, key or password written as name=value or "name":"value" (a sign-in answer's address, a request's text).
+  // A token, key or password written as name=value or "name":"value" / name: 'value' (JSON or util.inspect).
   [/\b(access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)(=|%3D)[^&\s"'<>]+/gi, `$1$2${HIDDEN}`],
-  [/("(?:access_token|refresh_token|id_token|code_verifier|client_secret|passkey|api_?key|password|passwd)"\s*:\s*")[^"]*(")/gi, `$1${HIDDEN}$2`],
+  [/((?:["'](?=[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key|pass["']))[A-Za-z0-9_-]+["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key)[A-Za-z0-9_-]*|pass))\s*:\s*")[^"]*(")/gi, `$1${HIDDEN}$2`],
+  [/((?:["'](?=[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key|pass["']))[A-Za-z0-9_-]+["']|(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_-]*(?:token|secret|passkey|passw|api[-_]?key)[A-Za-z0-9_-]*|pass))\s*:\s*')[^']*(')/gi, `$1${HIDDEN}$2`],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${HIDDEN}`]
 ]
 
@@ -75,7 +81,7 @@ function scrubLogPart (part, seen = new Set()) {
   }
   const out = {}
   for (const [k, v] of Object.entries(part)) {
-    const next = scrubLogPart(v, seen)
+    const next = (isSecretLogKey(k) && typeof v === 'string' && v.length) ? HIDDEN : scrubLogPart(v, seen)
     if (next !== v) changed = true
     out[k] = next
   }

@@ -52,7 +52,8 @@
                 file.media.episode = isValidNumber(number) ? number : null
                 episode = getEpisode()
             }
-            if (file.media?.episodeRange ? `${currentEpisodeRange.first}~${currentEpisodeRange.last}` !== episode : currentEpisode !== episode) {
+            const before = currentEpisodeRange ? `${currentEpisodeRange.first}~${currentEpisodeRange.last}` : currentEpisode
+            if (before !== episode) {
                 file.locked = true
                 setHash(file.infoHash, {
                     fileHash: file.fileHash,

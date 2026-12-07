@@ -70,9 +70,54 @@ export const net = {
 export default { ipcMain, app, net }
 `
 const stubUrl = 'data:text/javascript,' + encodeURIComponent(electronStub)
+const httpsStub = `
+import { EventEmitter } from 'node:events'
+import { requests, big } from ${JSON.stringify(stubUrl)}
+export function request (opts, cb) {
+  const url = \`https://\${opts.hostname || opts.host || ''}\${opts.path || ''}\`
+  requests.push(url)
+  const req = new EventEmitter()
+  let aborted = false
+  req.write = () => {}
+  req.destroy = () => { aborted = true }
+  req.end = () => {
+    const res = new EventEmitter()
+    res.headers = {}
+    res.resume = () => {}
+    res.destroy = () => { aborted = true }
+    if (String(opts.path || '').endsWith('too-big.nzb')) {
+      res.statusCode = 200
+      res.statusMessage = 'OK'
+      setImmediate(() => {
+        cb(res)
+        const piece = Buffer.alloc(1024 * 1024, 0x20)
+        const more = () => {
+          if (aborted) return
+          if (big.sent >= 64) return res.emit('end')
+          big.sent++
+          res.emit('data', piece)
+          setImmediate(more)
+        }
+        more()
+      })
+      return
+    }
+    res.statusCode = 404
+    res.statusMessage = 'Not Found'
+    setImmediate(() => {
+      cb(res)
+      setImmediate(() => res.emit('end'))
+    })
+  }
+  return req
+}
+export default { request }
+`
+const httpsStubUrl = 'data:text/javascript,' + encodeURIComponent(httpsStub)
 const hook = `
 export async function resolve (specifier, context, next) {
   if (specifier === 'electron') return { shortCircuit: true, url: ${JSON.stringify(stubUrl)} }
+  if (specifier === 'node:https' || specifier === 'https') return { shortCircuit: true, url: ${JSON.stringify(httpsStubUrl)} }
   return next(specifier, context)
 }
 `

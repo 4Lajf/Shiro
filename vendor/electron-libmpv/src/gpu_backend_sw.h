@@ -30,8 +30,8 @@ public:
     }
 
     bool ensureSurface(int width, int height, bool /*hdr*/, bool& out_recreated, std::string& /*out_error*/) override {
-        width = width < 16 ? 16 : width;
-        height = height < 16 ? 16 : height;
+        width = width < 16 ? 16 : (width > 16384 ? 16384 : width);
+        height = height < 16 ? 16 : (height > 16384 ? 16384 : height);
         if (width == width_ && height == height_) {
             out_recreated = false;
             return true;

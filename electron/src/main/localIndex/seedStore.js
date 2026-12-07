@@ -4,6 +4,9 @@
  * streaming USTAR/GNU/PAX tar reader — zero external binaries, zero hardcoded remote URLs.
  */
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
+import net from 'node:net'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import crypto from 'node:crypto'
@@ -34,16 +37,76 @@ function isLoopbackUrl (raw) {
  * @param {RequestInit} [init]
  * @param {typeof fetch} [fetchImpl]
  */
+function pinnedStreamRequest (parsed, pinnedAddress, init = {}) {
+  const isHttps = parsed.protocol === 'https:'
+  const mod = isHttps ? https : http
+  const family = net.isIPv6(pinnedAddress) ? 6 : 4
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  return new Promise((resolve, reject) => {
+    const req = mod.request({
+      protocol: parsed.protocol,
+      hostname: cleanHost,
+      port: parsed.port || (isHttps ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: init.method || 'GET',
+      headers: init.headers || {},
+      ...(isHttps ? { servername: net.isIP(cleanHost) ? undefined : cleanHost } : {}),
+      lookup: (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, pinnedAddress, family)
+        if (opts && opts.all) return cb(null, [{ address: pinnedAddress, family }])
+        return cb(null, pinnedAddress, family)
+      },
+      signal: init.signal
+    }, (res) => {
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(res.headers || {})) {
+        if (v == null) continue
+        if (Array.isArray(v)) for (const item of v) headers.append(k, String(item))
+        else headers.set(k, String(v))
+      }
+      const status = res.statusCode || 0
+      const ok = status >= 200 && status < 300
+      const webBody = Readable.toWeb(res)
+      const readAll = async () => {
+        const chunks = []
+        let total = 0
+        for await (const c of res) {
+          total += c.length
+          if (total > 16 * 1024 * 1024) {
+            res.destroy()
+            throw new Error('Response body too large')
+          }
+          chunks.push(c)
+        }
+        return Buffer.concat(chunks).toString('utf8')
+      }
+      resolve({
+        ok,
+        status,
+        headers,
+        body: webBody,
+        text: readAll,
+        json: async () => JSON.parse(await readAll())
+      })
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
 export async function fetchSeedChecked (startUrl, init = {}, fetchImpl = fetch) {
   const allowLoopbackInitial = isLoopbackUrl(startUrl)
   let currentUrl = startUrl
   for (let hop = 0; hop <= 5; hop++) {
     const checkLoopback = hop === 0 && allowLoopbackInitial
+    let checked = null
     if (!checkLoopback) {
-      const checked = await assertPublicHttpUrl(currentUrl)
+      checked = await assertPublicHttpUrl(currentUrl)
       currentUrl = checked.url
     }
-    const res = await fetchImpl(currentUrl, { ...init, redirect: 'manual' })
+    const res = (!checkLoopback && fetchImpl === fetch && checked?.address)
+      ? await pinnedStreamRequest(checked.parsed, checked.address, init)
+      : await fetchImpl(currentUrl, { ...init, redirect: 'manual' })
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers?.get?.('location')
       if (!loc) return res
@@ -69,7 +132,7 @@ export function normalizeSeedUrl (raw) {
   try {
     const u = new URL(text)
     if (u.protocol === 'https:') return u.toString()
-    if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1')) {
+    if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]')) {
       return u.toString()
     }
     return ''
@@ -111,14 +174,27 @@ export async function extractTarStream (stream, outDir, wanted = new Set([ANSWER
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`
     tempFiles.add(tmp)
-    return { rel, dest, tmp, ws: fs.createWriteStream(tmp) }
+    const ws = fs.createWriteStream(tmp)
+    const target = { rel, dest, tmp, ws, writeError: null, onWriteError: null }
+    ws.on('error', (err) => {
+      target.writeError = err
+      const cb = target.onWriteError
+      target.onWriteError = null
+      if (cb) cb(err)
+    })
+    return target
   }
 
   const closeTarget = async (target) => {
     if (!target) return
+    if (target.writeError) throw target.writeError
     await new Promise((resolve, reject) => {
-      target.ws.on('error', reject)
-      target.ws.end(resolve)
+      target.onWriteError = reject
+      target.ws.end(() => {
+        target.onWriteError = null
+        if (target.writeError) reject(target.writeError)
+        else resolve()
+      })
     })
     fs.renameSync(target.tmp, target.dest)
     tempFiles.delete(target.tmp)
@@ -150,8 +226,20 @@ const MAX_TAR_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
             if (totalExtractedBytes > MAX_TAR_EXTRACTED_BYTES) {
               throw new Error('Seed archive exceeds maximum extracted size')
             }
+            if (currentFile.writeError) throw currentFile.writeError
             if (!currentFile.ws.write(slice)) {
-              await new Promise((r) => currentFile.ws.once('drain', r))
+              await new Promise((resolve, reject) => {
+                if (currentFile.writeError) return reject(currentFile.writeError)
+                const onDrain = () => {
+                  currentFile.onWriteError = null
+                  resolve()
+                }
+                currentFile.onWriteError = (err) => {
+                  currentFile.ws.removeListener('drain', onDrain)
+                  reject(err)
+                }
+                currentFile.ws.once('drain', onDrain)
+              })
             }
           } else if (currentFile?.kind === 'meta') {
             currentFile.bytes += take
@@ -488,6 +576,8 @@ export async function importSeed ({
     return { skipped: false, ...meta }
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort)
+    try { if (!nodeStream.destroyed) nodeStream.destroy() } catch {}
+    try { if (!zstd.destroyed) zstd.destroy() } catch {}
     try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch {}
   }
 }

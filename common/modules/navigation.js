@@ -24,6 +24,15 @@ export function registerBackOverlay (handler) {
   return () => backOverlayHandlers.delete(handler)
 }
 
+function runBackOverlayHandlers () {
+  for (const closeOverlay of [...backOverlayHandlers].reverse()) {
+    try {
+      if (closeOverlay()) return true
+    } catch {}
+  }
+  return false
+}
+
 /** Callbacks returning true when the player route should remain reachable even without an open video (e.g. Syncplay / Watch Together). */
 const playerKeepAlives = new Set()
 /** @param {() => boolean} predicate */
@@ -359,11 +368,7 @@ class HistoryManager {
     let minimizeApp = null
     ANDROID.onBackButton(() => {
       debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: minimizeApp, currentIndex: this.currentIndex, historyLength: this.history.length }))
-      for (const closeOverlay of [...backOverlayHandlers].reverse()) {
-        try {
-          if (closeOverlay()) return
-        } catch {}
-      }
+      if (runBackOverlayHandlers()) return
       if (drawerOpen.value) {
         drawerOpen.set(false)
         return
@@ -398,6 +403,7 @@ class HistoryManager {
       if (event.button === 3) {
         debug('Mouse back button pressed')
         event.preventDefault()
+        if (runBackOverlayHandlers()) return
         this.goBack()
       } else if (event.button === 4) {
         debug('Mouse forward button pressed')
@@ -409,6 +415,7 @@ class HistoryManager {
       if (event.key === 'BrowserBack' || (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'ArrowLeft')) {
         event.preventDefault()
         debug('Back navigation key pressed', event.key)
+        if (runBackOverlayHandlers()) return
         this.goBack()
       } else if (event.key === 'BrowserForward' || (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'ArrowRight')) {
         event.preventDefault()

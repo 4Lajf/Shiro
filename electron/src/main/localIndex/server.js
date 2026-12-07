@@ -82,11 +82,22 @@ async function queryAniList (query, variables, fetchImpl = fetch, state = null, 
 export async function fetchManifestMetadata (sourcesUrl, fetchImpl = fetch) {
   const safeUrl = normalizeSeedUrl(sourcesUrl)
   if (!safeUrl) return { seedUrl: '', seedMetaUrl: '', trackers: [] }
+  const isLoopback = (raw) => {
+    try {
+      const h = new URL(raw).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+      return h === '127.0.0.1' || h === 'localhost' || h === '::1'
+    } catch {
+      return false
+    }
+  }
+  const manifestIsLoopback = isLoopback(safeUrl)
   const res = await fetchSeedChecked(safeUrl, { signal: AbortSignal.timeout(15_000) }, fetchImpl)
   if (!res.ok) throw new Error(`Sources manifest HTTP ${res.status}`)
   const body = await res.json()
-  const seedUrl = normalizeSeedUrl(body?.seedUrl || '')
-  const seedMetaUrl = normalizeSeedUrl(body?.seedMetaUrl || '')
+  const rawSeedUrl = normalizeSeedUrl(body?.seedUrl || '')
+  const rawSeedMetaUrl = normalizeSeedUrl(body?.seedMetaUrl || '')
+  const seedUrl = rawSeedUrl && (manifestIsLoopback || !isLoopback(rawSeedUrl)) ? rawSeedUrl : ''
+  const seedMetaUrl = rawSeedMetaUrl && (manifestIsLoopback || !isLoopback(rawSeedMetaUrl)) ? rawSeedMetaUrl : ''
   const trackers = Array.isArray(body?.trackers)
     ? body.trackers.map((t) => String(t || '').trim()).filter((t) => /^(?:udp|https?|wss?):\/\/[^\s]{3,240}$/i.test(t))
     : []
@@ -851,7 +862,8 @@ export function createEmbeddedLocalIndexServer (opts) {
         const id = Number(parts[2])
         const m = /^(\d+)\.(rank\.json|json)$/.exec(parts[3])
         if (Number.isSafeInteger(id) && id > 0 && m) {
-          const ep = Number(m[1])
+          const ep = parseEpisodeParam(m[1])
+          if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
           const mediaStatus = url.searchParams.get('status') || ''
           const cached = readCached(id, ep)
           if (cached) {
@@ -867,6 +879,10 @@ export function createEmbeddedLocalIndexServer (opts) {
           }
           if (url.searchParams.get('cachedOnly') === '1') {
             return sendJson(req, res, 404, { error: 'cache miss', cachedOnly: true })
+          }
+          const buildKey = `${id}:${ep}:1080`
+          if (!inflight.has(buildKey) && inflight.size >= 8) {
+            return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
           }
           const built = await buildEpisode(id, ep)
           if (built) return sendCached(req, res, built, { 'x-local-stale': '0', 'x-local-age-sec': '0' })
@@ -976,6 +992,10 @@ export function createEmbeddedLocalIndexServer (opts) {
       }
 
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'rank') {
+        const ct = String(req.headers['content-type'] || '')
+        if (!/^application\/json\b/i.test(ct)) {
+          return sendJson(req, res, 415, { error: 'application/json content-type required' })
+        }
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)
@@ -989,12 +1009,20 @@ export function createEmbeddedLocalIndexServer (opts) {
           if (stale) enqueue(id, ep, { fresh: true })
           return sendCached(req, res, cached, { 'x-local-stale': stale ? '1' : '0' })
         }
+        const buildKey = `${id}:${ep}:${resolution}`
+        if (!inflight.has(buildKey) && inflight.size >= 8) {
+          return sendJson(req, res, 429, { error: 'too many concurrent builds', retryAfterSeconds: 5 })
+        }
         const built = await buildEpisode(id, ep, { resolution })
         if (built) return sendCached(req, res, built, { 'x-local-stale': '0' })
         return sendJson(req, res, 404, { error: 'no results' })
       }
 
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'requests') {
+        const ct = String(req.headers['content-type'] || '')
+        if (!/^application\/json\b/i.test(ct)) {
+          return sendJson(req, res, 415, { error: 'application/json content-type required' })
+        }
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)

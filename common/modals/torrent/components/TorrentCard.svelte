@@ -475,7 +475,8 @@
 </script>
 
 <script>
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
@@ -498,6 +499,8 @@
   export let defaultRoute = 'torrent'
   /** @type {((r: any) => void) | null} Show this release's third-party mirror links. */
   export let openMirrors = null
+  /** @type {((r: any, groupName: string) => void) | null} Show all non-batch episodes from this release's group. */
+  export let openGroupEpisodes = null
   /** @type {((r: any) => Promise<void>) | null} Ask AnimeTosho about this one release. */
 
   /** @type {((r: any) => Promise<void>) | null} Scrape this one release's seeders (badge click). */
@@ -653,6 +656,14 @@
     later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
   })
   $: menuFocus(menuOpen)
+  let unregBack = null
+  $: if (menuOpen) {
+    if (!unregBack) unregBack = registerBackOverlay(() => { menuOpen = false; return true })
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
+  onDestroy(() => { unregBack?.(); unregBack = null })
   /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
   function openedByKeys () {
     try {
@@ -693,7 +704,13 @@
   /** The release's page on its listing site (nyaa, Anime Tosho, ...), in the system browser (owner 2026-11-03: "just open the listing page"). */
   function openListing () {
     if (!pageUrl) return
-    COMMON.openURI(pageUrl)
+    let safeUrl = ''
+    try {
+      const u = new URL(String(pageUrl).trim())
+      if (u.protocol === 'http:' || u.protocol === 'https:') safeUrl = u.href
+    } catch {}
+    if (!safeUrl) return
+    COMMON.openURI(safeUrl)
     toast('Opened in your browser', { duration: 3_000 })
   }
 
@@ -748,6 +765,11 @@
         </button>
       {/if}
       {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
+      {#if openGroupEpisodes && !result.batch && groupName && groupName !== '–' && (!SUPPORTS.isTV || $remoteServerEnabled)}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openGroupEpisodes?.(result, groupName))}>
+          <span class='menu-item-text'>All episodes from {groupName}…</span>
+        </button>
+      {/if}
       <div class='menu-sep' />
       {#if openMirrors && !SUPPORTS.isTV && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}><span class='menu-item-text'>Download from a website…</span></button>

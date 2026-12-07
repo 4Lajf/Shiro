@@ -8,6 +8,7 @@
   import { mediaCache, cache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
   import Helper from '@/modules/providers/helper.js'
+  import { loadLibraryLists } from '@/modules/library/lists.js'
 
   let activeTab = 'stats'
   let searchQuery = ''
@@ -21,14 +22,19 @@
       return
     }
     try {
-      const client = Helper.getClient()
-      const res = await client?.userLists?.value
-      const lists = res?.data?.MediaListCollection?.lists || []
+      const buckets = await loadLibraryLists()
       const byId = new Map()
-      for (const l of lists) {
-        for (const e of l?.entries || []) {
-          const id = e?.media?.id || e?.mediaId
-          if (id && !byId.has(id)) byId.set(id, { ...e, mediaId: id })
+      for (const [bucketStatus, list] of Object.entries(buckets || {})) {
+        for (const m of list || []) {
+          const id = Number(m?.id)
+          if (!id || byId.has(id)) continue
+          const mle = m?.mediaListEntry && typeof m.mediaListEntry === 'object' ? m.mediaListEntry : {}
+          byId.set(id, {
+            ...mle,
+            status: mle.status || bucketStatus,
+            media: m,
+            mediaId: id
+          })
         }
       }
       if (byId.size > 0) {

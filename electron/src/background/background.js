@@ -23,12 +23,20 @@ async function storageQuota (directory) {
 let heartbeatId
 let clientGeneration = 0
 let activeLocalFile = null
+let latestMainAllowlist = null
 function setHeartBeat() {
   clearInterval(heartbeatId)
   heartbeatId = setInterval(() => ipcRenderer.send('webtorrent-heartbeat'), 500)
 }
 
 setHeartBeat()
+ipcRenderer.on('main:allowlistUpdate', (_event, allowlist) => {
+  if (!allowlist || typeof allowlist !== 'object') return
+  latestMainAllowlist = allowlist
+  if (globalThis.client && !globalThis.client.destroyed) {
+    globalThis.client.setMainAllowlist?.(allowlist)
+  }
+})
 ipcRenderer.on('main-heartbeat', async (event, settings) => {
   clearInterval(heartbeatId)
   const generation = ++clientGeneration
@@ -36,11 +44,15 @@ ipcRenderer.on('main-heartbeat', async (event, settings) => {
   if (previous && !previous.destroyed) {
     try { previous.destroy() } catch (_) {}
   }
+  const initialAllowlist = settings?._mainAllowlist || latestMainAllowlist
+  if (initialAllowlist) latestMainAllowlist = initialAllowlist
+  const cleanSettings = settings && typeof settings === 'object' ? { ...settings } : {}
+  delete cleanSettings._mainAllowlist
   const { default: TorrentClient } = await import('webtorrent-client')
   // A second heartbeat can arrive while webpack is resolving the client module. Only the
   // newest request gets a worker; otherwise two live clients can both emit File#done events.
   if (generation !== clientGeneration) return
-  globalThis.client = new TorrentClient(ipcRenderer, storageQuota, 'node', settings)
+  globalThis.client = new TorrentClient(ipcRenderer, storageQuota, 'node', cleanSettings, undefined, latestMainAllowlist || initialAllowlist)
   if (activeLocalFile) {
     globalThis.client.openLocalFile?.(activeLocalFile)
   }

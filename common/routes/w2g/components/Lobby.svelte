@@ -62,12 +62,13 @@
   function groupMessages (messages) {
     if (!messages?.length) return []
     const grouped = []
-    for (const { message, user, type, date } of messages.slice(-50)) {
+    for (const { message, user, memberId, type, date } of messages.slice(-50)) {
+      const senderKey = memberId ?? user?.id
       const last = grouped[grouped.length - 1]
-      if (last && last.user.id === user.id) {
+      if (last && last.type === type && last.senderKey === senderKey) {
         last.messages.push(message)
       } else {
-        grouped.push({ user, messages: [message], type, date })
+        grouped.push({ user, senderKey, messages: [message], type, date })
       }
     }
     return grouped

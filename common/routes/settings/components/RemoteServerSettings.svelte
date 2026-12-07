@@ -72,7 +72,45 @@
   let copiedTimer = null
 
   let pairingCodeInput = ''
+  let urlDraft = ''
+  let fallbackUrlDraft = ''
+  let lastSyncedUrl = ''
+  let lastSyncedFallback = ''
   let pairingBusy = false
+
+  $: if ((settings.remoteServer?.url || '') !== lastSyncedUrl) {
+    lastSyncedUrl = settings.remoteServer?.url || ''
+    urlDraft = lastSyncedUrl
+  }
+  $: if ((settings.remoteServer?.fallbackUrl || '') !== lastSyncedFallback) {
+    lastSyncedFallback = settings.remoteServer?.fallbackUrl || ''
+    fallbackUrlDraft = lastSyncedFallback
+  }
+
+  function originOf (raw) {
+    try { return raw ? new URL(raw).origin : '' } catch { return '' }
+  }
+
+  function commitServerUrls () {
+    const nextUrl = String(urlDraft || '').trim()
+    const nextFallback = String(fallbackUrlDraft || '').trim()
+    const prevUrl = String(settings.remoteServer?.url || '').trim()
+    const prevFallback = String(settings.remoteServer?.fallbackUrl || '').trim()
+    const prevOrigins = new Set([originOf(prevUrl), originOf(prevFallback)].filter(Boolean))
+    const nextOrigin = originOf(nextUrl)
+    if (settings.remoteServer.token && nextOrigin && prevOrigins.size > 0 && !prevOrigins.has(nextOrigin)) {
+      // Never send an existing paired master token to a different origin edited by hand.
+      settings.remoteServer.token = ''
+    }
+    if (nextUrl !== prevUrl) {
+      lastSyncedUrl = nextUrl
+      settings.remoteServer.url = nextUrl
+    }
+    if (nextFallback !== prevFallback) {
+      lastSyncedFallback = nextFallback
+      settings.remoteServer.fallbackUrl = nextFallback
+    }
+  }
   let testingBusy = false
   let refreshingBusy = false
   let discoveringBusy = false
@@ -393,6 +431,7 @@
 
   async function handlePair () {
     if (pairingBusy) return
+    commitServerUrls()
     pairingBusy = true
     try {
       const res = await pairWithRemoteServer(settings.remoteServer.url, pairingCodeInput)
@@ -409,10 +448,13 @@
 
   async function handleTest () {
     if (testingBusy) return
+    commitServerUrls()
     testingBusy = true
     try {
       const normalized = normalizeServerUrl(settings.remoteServer.url)
       if (normalized && normalized !== settings.remoteServer.url) {
+        lastSyncedUrl = normalized
+        urlDraft = normalized
         settings.remoteServer.url = normalized
       }
       const res = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
@@ -687,7 +729,9 @@
           type='url'
           class='form-control bg-dark flex-1 mw-0 text-truncate'
           placeholder={settings.remoteServer.mode === 'custom' ? 'https://index.example.com' : 'http://192.168.1.50:8789'}
-          bind:value={settings.remoteServer.url}
+          bind:value={urlDraft}
+          on:blur={commitServerUrls}
+          on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
         />
         {#if settings.remoteServer.mode === 'pc'}
           <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={discoveringBusy} on:click={handleDiscover}>
@@ -719,7 +763,9 @@
         type='url'
         class='form-control bg-dark mw-full text-truncate'
         placeholder='http://100.x.y.z:8789'
-        bind:value={settings.remoteServer.fallbackUrl}
+        bind:value={fallbackUrlDraft}
+        on:blur={commitServerUrls}
+        on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
       />
       {#if clientState.status === 'connected' && $remoteServerActiveUrl?.url}
         <span class='font-size-12 text-muted'>
