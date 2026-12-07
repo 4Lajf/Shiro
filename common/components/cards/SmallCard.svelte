@@ -6,6 +6,7 @@
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
@@ -36,6 +37,8 @@
   /** @type {ShowContextMenu} */
   let showMenu
   $: menuCard = media ? showCardFromMedia(media) : null
+  /** The show has a note: it sits under the title, which keeps one line then. */
+  let hasNote = false
   function openMenu (e) {
     if (_variables?.fileEdit || !menuCard) return viewMedia()
     showMenu?.open(e)
@@ -127,12 +130,13 @@
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
       {/if}
     </div>
-    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden'>
+    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}
       {anilistClient.title(media)}
     </div>
+    <div class='note-line' class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
     <div class='d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
       <div class='d-flex align-items-center pr-5'>
         <CalendarDays class='pr-5' size='2.6rem' />
@@ -242,6 +246,20 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     line-height: 1.2;
+  }
+  /* A show with a note: the title keeps one line and the note takes the other, so the card is as tall as its neighbours. */
+  .title.one-line {
+    -webkit-line-clamp: 1;
+  }
+  /* Exactly as tall as the title line it replaces (16 pixels of text at a line height of 1.2). */
+  .note-line {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 1.92rem;
+  }
+  .note-line > :global(.anime-note) {
+    height: 1.8rem;
   }
   .item {
     width: 100%;

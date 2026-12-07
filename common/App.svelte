@@ -19,6 +19,7 @@
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
   import OverridesModal from '@/modals/OverridesModal.svelte'
   import AirDatesModal from '@/modals/AirDatesModal.svelte'
+  import AnimeNoteModal from '@/components/AnimeNoteModal.svelte'
   import Menubar from '@/components/Menubar.svelte'
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
@@ -118,6 +119,7 @@
   <FirstLaunchSetupModal />
   <ExtensionSetupModal />
   <ConfirmDialog />
+  <AnimeNoteModal />
   <BulkGrabConfirmDialog />
   <TvRemoteModal />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>

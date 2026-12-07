@@ -228,7 +228,14 @@ export default class Helper {
     if (!variables.token) {
       res = await this.getClient().entry(variables)
       if (res?.data?.SaveMediaListEntry) {
-        mediaCache.update((currentCache) => ({ ...currentCache, [media.id]: { ...currentCache[media.id], mediaListEntry: res?.data?.SaveMediaListEntry } }))
+        mediaCache.update((currentCache) => {
+          const prevEntry = currentCache[media.id]?.mediaListEntry
+          const saved = res.data.SaveMediaListEntry
+          const nextEntry = saved.notes === undefined && prevEntry?.notes !== undefined
+            ? { ...saved, notes: prevEntry.notes }
+            : saved
+          return { ...currentCache, [media.id]: { ...(currentCache[media.id] || media), mediaListEntry: nextEntry } }
+        })
         readNotification({
           id: media.id,
           episode: res?.data?.SaveMediaListEntry?.progress,

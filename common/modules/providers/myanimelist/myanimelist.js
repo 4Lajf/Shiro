@@ -29,7 +29,7 @@ const queryFields =  [
   'media_type',
   'num_episodes',
   'status',
-  'my_list_status',
+  'my_list_status{status,score,num_episodes_watched,is_rewatching,updated_at,start_date,finish_date,num_times_rewatched,comments}',
   'start_date',
   'end_date',
   'start_season',
@@ -400,6 +400,7 @@ class MALClient {
     }
     if (start_date) updateData.start_date = start_date
     if (finish_date) updateData.finish_date = finish_date
+    if (variables.notes !== undefined) updateData.comments = String(variables.notes).slice(0, 2000)
 
     const entryData = {
       data: {
@@ -411,6 +412,7 @@ class MALClient {
           repeat: variables.repeat,
           startedAt: variables.startedAt,
           completedAt: variables.completedAt,
+          ...(variables.notes !== undefined ? { notes: String(variables.notes).slice(0, 2000) } : {}),
           customLists: []
         }
       }

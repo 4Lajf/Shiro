@@ -50,6 +50,7 @@
   import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
+  import { notesVersion, liveNoteOf, parseAnimeNote, collectKnownNoteLabels, compareByNote, matchesNoteFilter } from '@/modules/animeNotes.js'
   import { deletedDescription, notAgainLine } from '@/modules/library/deletedWords.js'
 
   const debug = Debug('ui:library:page')
@@ -59,7 +60,10 @@
   const VIRTUAL_OVERSCAN = 6
   const DEFAULT_ROW_HEIGHT = 64
 
-  /** @typedef {'title' | 'progress' | 'episodes' | 'size' | 'score'} SortKey */
+  /** How many of a tab's notes are offered as a filter, the most used first. */
+  const NOTE_CHIPS_SHOWN = 6
+
+  /** @typedef {'title' | 'note' | 'progress' | 'episodes' | 'size' | 'score'} SortKey */
 
   /** @type {Array<{ key: SortKey, label: string, align: 'start' | 'center' | 'end' }>} */
   const SORT_COLUMNS = [
@@ -94,6 +98,8 @@
   let activeStatus = 'CURRENT'
   let activeInitialized = false
   let searchText = ''
+  /** The note filter: 'all', 'has_note', 'no_note' or 'label:<note>' (animeNotes.js `matchesNoteFilter`). */
+  let noteFilter = 'all'
   let offlineOnly = false
   /** @type {SortKey} */
   let sortKey = 'title'
@@ -174,7 +180,7 @@
     const torrents = torrentInfoForAllMedia()
     /** @type {Map<number | string, any>} */
     const byId = new Map()
-    /** @type {Map<number | string, { sortTitle: string, bytes: number, score: number, searchLower: string, titles: string[] }>} */
+    /** @type {Map<number | string, { sortTitle: string, bytes: number, score: number, searchLower: string, titles: string[], note: string, noteLabel: string, noteDetails: string, noteKey: string, noteLower: string }>} */
     const metaById = new Map()
     for (const media of mediaList || []) {
       const info = torrents.get(media.id)
@@ -182,12 +188,18 @@
       byId.set(media.id, card)
       const t = media?.title
       const titles = [t?.userPreferred, t?.english, t?.romaji, t?.native].filter(Boolean)
+      const note = parseAnimeNote(liveNoteOf(media))
       metaById.set(media.id, {
         sortTitle: mediaSortTitle(media),
         bytes: showBytes(card),
         score: Number(media?.mediaListEntry?.score) || 0,
         searchLower: titles.map((s) => s.toLowerCase()).join('\n'),
-        titles
+        titles,
+        note: note.raw,
+        noteLabel: note.label,
+        noteDetails: note.details,
+        noteKey: note.key,
+        noteLower: note.raw.toLowerCase()
       })
     }
     return { byId, metaById }
@@ -199,7 +211,25 @@
   // Which torrents the client has, not their progress: the torrent lists are rewritten every second with fresh speeds, and
   // rebuilding every row on each one froze the page for 1.7 s (owner 2026-11-09: "Switching views in library takes a long time").
   $: torrentSet = [$loadedTorrent?.infoHash || '', ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map((list) => (list || []).map((t) => t?.infoHash).join(','))].join('|')
-  $: cardIndex = buildCardIndex(allMedia, $libraryDiskMap, torrentSet)
+  // A note saved anywhere in the app is on its row at once: the rows take the note the app's show data has now, and the
+  // index below (search, the note filter, the Note order) is built again with it.
+  let seenNotesVersion = notesVersion.value
+  $: if ($notesVersion !== seenNotesVersion) {
+    seenNotesVersion = $notesVersion
+    let changed = false
+    const next = Object.fromEntries(Object.entries(lists).map(([key, mediaList]) => [key, (mediaList || []).map((item) => {
+      if (!item?.mediaListEntry) return item
+      const notes = liveNoteOf(item)
+      if ((item.mediaListEntry.notes || '') === notes) return item
+      changed = true
+      return { ...item, mediaListEntry: { ...item.mediaListEntry, notes } }
+    })]))
+    if (changed) {
+      lists = next
+      if (!listSource) setCachedLibraryLists(lists)
+    }
+  }
+  $: cardIndex = buildCardIndex(allMedia, $libraryDiskMap, torrentSet, $notesVersion)
   $: cardById = cardIndex.byId
   $: cardMeta = cardIndex.metaById
   $: allCards = [...cardById.values()]
@@ -221,6 +251,14 @@
       const m = metaMap.get(card.media.id)
       const hay = m?.searchLower || ''
       if (hay.includes(q) || (stripped && hay.replace(SEARCH_STRIP_RX, '').includes(stripped))) {
+        direct.push(card)
+        matchedIds.add(card.media.id)
+      }
+    }
+    // After the titles: the words of a show's note, as typed (no typo tolerance: a note is the viewer's own wording).
+    for (const card of list) {
+      if (matchedIds.has(card.media.id)) continue
+      if ((metaMap.get(card.media.id)?.noteLower || '').includes(q)) {
         direct.push(card)
         matchedIds.add(card.media.id)
       }
@@ -247,6 +285,8 @@
   function compareCards (a, b, key, asc, metaMap) {
     const am = metaMap.get(a.media.id)
     const bm = metaMap.get(b.media.id)
+    // By note: shows with no note come last whichever way the order runs.
+    if (key === 'note') return compareByNote(am, bm, { asc, collator: TITLE_COLLATOR })
     let cmp = 0
     if (key === 'title') {
       cmp = TITLE_COLLATOR.compare(am?.sortTitle || '', bm?.sortTitle || '')
@@ -269,7 +309,7 @@
     if (sortKey === key) sortAsc = !sortAsc
     else {
       sortKey = key
-      sortAsc = key === 'title'
+      sortAsc = key === 'title' || key === 'note'
     }
   }
   // A TV has no Size column, so it is never sorted by it: back to the default order (review of 4 Dec).
@@ -333,7 +373,7 @@
   // Reset scroll to the top when changing tab, search query, or sort order.
   let lastViewKey = ''
   $: {
-    const nextViewKey = `${activeStatus}|${searchText}|${sortKey}|${sortAsc}`
+    const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${sortKey}|${sortAsc}`
     if (nextViewKey !== lastViewKey) {
       lastViewKey = nextViewKey
       scrollTop = 0
@@ -479,7 +519,22 @@
   $: offlineMediaIds = new Set(offlineList.map((e) => Number(e?.anilistId)).filter((n) => Number.isFinite(n) && n > 0))
   $: if (offlineOnly && !offlineMediaIds.size) offlineOnly = false
 
-  $: filteredCards = filterCards(offlineOnly ? allCards.filter((c) => offlineMediaIds.has(Number(c.media.id))) : cards, searchText, cardMeta)
+  // The shows the tab holds, before the search and the note filter narrow them.
+  $: tabCards = offlineOnly ? allCards.filter((c) => offlineMediaIds.has(Number(c.media.id))) : cards
+  // The tab's notes, the most used first, each with the number of shows that carry it.
+  $: tabNotes = collectKnownNoteLabels(tabCards.map((c) => ({ id: c.media.id, mediaListEntry: { notes: cardMeta.get(c.media.id)?.note || '' } })), { limit: tabCards.length || 1 })
+  $: tabHasNotes = tabNotes.length > 0
+  // A filter that names a note the tab does not hold (another tab was chosen, or the note was changed) goes back to All.
+  $: if (noteFilter !== 'all' && !(noteFilter.startsWith('label:') ? tabNotes.some((n) => `label:${n.key}` === noteFilter) : tabHasNotes)) noteFilter = 'all'
+  // The most used notes, and the chosen one when it is not among them, so the chosen filter is always on screen.
+  $: noteChips = [...tabNotes.slice(0, NOTE_CHIPS_SHOWN), ...tabNotes.slice(NOTE_CHIPS_SHOWN).filter((n) => `label:${n.key}` === noteFilter)]
+  $: notedCards = noteFilter === 'all' ? tabCards : tabCards.filter((c) => matchesNoteFilter(cardMeta.get(c.media.id), noteFilter))
+  /** A press on the chosen chip goes back to All. @param {string} value */
+  function chooseNoteFilter (value) {
+    noteFilter = noteFilter === value ? 'all' : value
+  }
+
+  $: filteredCards = filterCards(notedCards, searchText, cardMeta)
     .slice()
     .sort((a, b) => {
       // Shows with episodes on disk first in each tab (always, since the settings cut of 2026-11-10).
@@ -819,7 +874,7 @@
           autocomplete='off'
           spellcheck='false'
           data-option='search'
-          placeholder='Filter by title'
+          placeholder='Filter by title or note'
           bind:value={searchText} />
       </div>
     </div>
@@ -892,23 +947,45 @@
         {/if}
       </div>
       {/if}
+      {#if tabHasNotes}
+        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' role='group' aria-label='Filter by note'>
+          <button type='button' class='note-chip' class:on={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
+          <button type='button' class='note-chip' class:on={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
+          {#each noteChips as item (item.key)}
+            <button type='button' class='note-chip tinted' class:on={noteFilter === `label:${item.key}`} style:--note-hue={item.hue.hex} aria-pressed={noteFilter === `label:${item.key}`} on:click={() => chooseNoteFilter(`label:${item.key}`)}>
+              <span class='note-chip-label text-truncate'>{item.label}</span><span class='note-chip-count'>{item.count}</span>
+            </button>
+          {/each}
+          <button type='button' class='note-chip' class:on={noteFilter === 'no_note'} aria-pressed={noteFilter === 'no_note'} on:click={() => chooseNoteFilter('no_note')}>No note</button>
+        </div>
+      {/if}
       <div class='library-split flex-1 min-h-0 d-flex'>
         <!-- The torrent modal's Raw list table: one framed block, a sticky shaded header, dense rows. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
-            <div class='text-muted py-40 text-center'>{searchText?.length ? 'No shows match your search.' : 'Nothing here yet.'}</div>
+            <div class='text-muted py-40 text-center'>{searchText.trim() || noteFilter !== 'all' ? 'No shows match your filter.' : 'Nothing here yet.'}</div>
           {:else}
             <div class='list-scroll overflow-y-auto flex-1 min-h-0' use:observeList on:scroll={onListScroll}>
               <div class='library-list w-full'>
                 <div class='library-head' role='row'>
                   {#each VISIBLE_COLUMNS as column (column.key)}
-                    <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key}>
+                    <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key} class:with-note={column.key === 'title' && (tabHasNotes || sortKey === 'note')}>
                       <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
                         <span>{column.label}</span>
                         {#if sortKey === column.key}
                           {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
                         {/if}
                       </button>
+                      <!-- The notes have no column of their own: each row's note ends its title line, and its order button ends
+                           the Title heading, right above them. -->
+                      {#if column.key === 'title' && (tabHasNotes || sortKey === 'note')}
+                        <button type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
+                          <span>Note</span>
+                          {#if sortKey === 'note'}
+                            {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
+                          {/if}
+                        </button>
+                      {/if}
                     </div>
                   {/each}
                 </div>
@@ -1100,6 +1177,91 @@
   .sort-btn:hover {
     color: #fff;
   }
+  /* The Title heading with the notes' order button at its end. */
+  .head-cell.with-note {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .head-cell.with-note .sort-btn:not(.sort-note) {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  .sort-note {
+    flex: none;
+    width: auto;
+    color: rgba(255, 255, 255, 0.6);
+  }
+  .sort-note.active {
+    color: #fff;
+  }
+  /* The notes of the tab's shows, each a filter: one row that scrolls sideways where it has no room. */
+  .note-filters {
+    gap: 0.6rem;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .note-filters::-webkit-scrollbar {
+    display: none;
+  }
+  .note-chip {
+    --note-hue: #94a3b8;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 24rem;
+    height: 2.8rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: hsla(0, 0%, 100%, 0.05);
+    box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.08);
+    color: rgba(255, 255, 255, 0.72);
+    font: inherit;
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease, box-shadow 0.12s ease, color 0.12s ease;
+  }
+  .note-chip:hover,
+  .note-chip:focus-visible {
+    background: hsla(0, 0%, 100%, 0.1);
+    color: #fff;
+  }
+  .note-chip.on {
+    background: hsla(0, 0%, 100%, 0.16);
+    box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.3);
+    color: #fff;
+  }
+  /* A note's own chip, in the colour it has on the rows. */
+  .note-chip.tinted {
+    background: color-mix(in srgb, var(--note-hue) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
+    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+  }
+  .note-chip.tinted:hover,
+  .note-chip.tinted:focus-visible {
+    background: color-mix(in srgb, var(--note-hue) 26%, transparent);
+  }
+  .note-chip.tinted.on {
+    background: color-mix(in srgb, var(--note-hue) 38%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
+    color: #fff;
+  }
+  .note-chip-label {
+    min-width: 0;
+  }
+  .note-chip-count {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+  }
   .sort-center {
     justify-content: center;
   }
@@ -1115,14 +1277,25 @@
     .sort-btn {
       min-height: 4.2rem;
     }
+    .note-chip {
+      height: 3.8rem;
+      padding: 0 1.3rem;
+      font-size: 1.4rem;
+    }
   }
   /* A TV: column names big enough to read from the sofa (review of 4 Dec). */
   :global(:root.tv) .head-cell {
     font-size: 1.4rem;
   }
+  :global(:root.tv) .note-chip {
+    font-size: 1.45rem;
+  }
   @media (hover: none) and (pointer: none) {
     .head-cell {
       font-size: 1.4rem;
+    }
+    .note-chip {
+      font-size: 1.45rem;
     }
   }
   @media (max-width: 1100px) {
@@ -1324,6 +1497,12 @@
     .storage-line {
       min-height: 0;
       margin-bottom: 0.6rem !important;
+    }
+    .note-filters {
+      margin-bottom: 0.6rem !important;
+    }
+    .note-chip {
+      height: 3.2rem;
     }
     .temp-folder {
       margin-bottom: 0.6rem !important;

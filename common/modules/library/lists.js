@@ -94,7 +94,8 @@ function normalizeMalNode (node, status) {
     mediaListEntry: {
       progress: myListStatus?.num_episodes_watched ?? 0,
       status,
-      score: myListStatus?.score ?? 0
+      score: myListStatus?.score ?? 0,
+      ...(myListStatus?.comments !== undefined ? { notes: myListStatus.comments } : {})
     }
   }
 }

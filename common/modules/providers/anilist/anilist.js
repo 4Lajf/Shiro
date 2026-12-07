@@ -94,6 +94,8 @@ mediaListEntry {
   progress,
   repeat,
   status,
+  notes,
+  private,
   customLists(asArray: true),
   score(format: POINT_10),
   updatedAt,

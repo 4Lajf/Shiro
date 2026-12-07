@@ -25,6 +25,14 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
+  import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
+
+  /** How many notes used before the menu offers as one press each. */
+  const QUICK_NOTES = 2
+  /** The longest note a row shows whole: the menu is as wide as its longest row. */
+  const NOTE_FITS = 28
+  /** @param {string} text */
+  const shortNote = (text) => (text.length > NOTE_FITS ? `${text.slice(0, NOTE_FITS - 1).trimEnd()}…` : text)
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
   export let card
@@ -112,6 +120,8 @@
     menuX = clientX
     menuY = clientY
     try { signedIn = !!Helper.hasList() } catch { signedIn = true }
+    // The notes used most, read when the menu opens: a closed menu reads nothing.
+    try { quickNotes = getKnownNoteLabels([], { limit: QUICK_NOTES }) } catch { quickNotes = [] }
     menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
@@ -326,6 +336,23 @@
     close()
     openOverridesPanel({ anilistId: media?.id })
   }
+
+  // The show's note (animeNotes.js): its first line beside "Edit note…"; with no note yet, the notes used most are one press each.
+  /** @type {Array<{ label: string, key: string }>} */
+  let quickNotes = []
+  $: canNote = menuOpen && Number(media?.id) > 0 && !media?.unlinked && Helper.keepsList()
+  $: noteNow = canNote ? ($notesVersion, parseAnimeNote(liveNoteOf(media)).label) : ''
+  function editNote () {
+    close()
+    openNoteEditor(media)
+  }
+  /** @param {string} label */
+  async function quickNote (label) {
+    close()
+    if (!media?.id) return
+    const res = await saveAnimeNote(media, label)
+    if (res?.ok) toast.success(showName(), { description: res.addedToPlanning ? `Note: ${shortNote(label)}. Added to Planning.` : `Note: ${shortNote(label)}` })
+  }
 </script>
 
 {#if menuOpen}
@@ -385,6 +412,19 @@
         <button type='button' class='card-menu-item' on:click={showAirDates}>
           <span class='menu-item-text'>Air dates</span>
         </button>
+      {/if}
+      {#if canNote}
+        <button type='button' class='card-menu-item' on:click={editNote}>
+          <span class='menu-item-text'>{noteNow ? 'Edit note…' : 'Add note…'}</span>
+          {#if noteNow}<span class='menu-gesture'>{shortNote(noteNow)}</span>{/if}
+        </button>
+        {#if !noteNow}
+          {#each quickNotes as item (item.key)}
+            <button type='button' class='card-menu-item' on:click={() => quickNote(item.label)}>
+              <span class='menu-item-text'>Note: {shortNote(item.label)}</span>
+            </button>
+          {/each}
+        {/if}
       {/if}
       {#if KEEPS_DOWNLOAD_RECORDS && (askedShow || (!coveredShow && !refusedShow))}
         <button type='button' class='card-menu-item' on:click={toggleWhenAvailable}>

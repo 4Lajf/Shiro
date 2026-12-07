@@ -18,6 +18,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { CONTROL_SELECTOR } from '@/modules/lib/windowFocus.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
@@ -280,6 +281,7 @@
       <div class='title-meta mw-0 flex-1'>
         <div class='title-line d-flex align-items-center mw-0'>
           <div class='title font-weight-semi-bold text-truncate'>{title}</div>
+          <AnimeNoteBadge {media} compact />
         </div>
         {#if unlinkedNote}
           <div class='meta unlinked-note text-muted'>{unlinkedNote}</div>
@@ -435,6 +437,20 @@
   }
   .title-line {
     gap: 0.6rem;
+  }
+  /* The show's note ends the title line, under the heading's Note button: at most 45% of it, so the title keeps the rest and
+     the row its height. */
+  .title-line > :global(.anime-note) {
+    flex: 0 1 auto;
+    max-width: 45%;
+    margin-left: auto;
+  }
+  /* A narrow window: the list scrolls sideways and nothing in it is cut short (LibraryPage), the note included. */
+  @media (max-width: 640px) {
+    .title-line > :global(.anime-note) {
+      flex-shrink: 0;
+      max-width: none;
+    }
   }
   .title {
     font-size: 1.4rem;

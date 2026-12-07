@@ -27,6 +27,7 @@
   import { grabShow } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
@@ -523,6 +524,8 @@
                 <span>{userScoreLabel}</span>
               {/if}
             </div>
+            <!-- The show's note, changed or added in one press. -->
+            <div class='note-row'><AnimeNoteBadge {media} interactive showEmptyPrompt /></div>
           </div>
         </div>
 
@@ -723,6 +726,14 @@
     gap: 0.45rem;
     font-size: 1.25rem;
     margin-top: 0.5rem;
+  }
+  .note-row {
+    display: flex;
+    min-width: 0;
+    margin-top: 0.7rem;
+  }
+  .note-row:empty {
+    display: none;
   }
   .actions {
     gap: 0.5rem;

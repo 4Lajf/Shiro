@@ -155,8 +155,15 @@ export function createLocalList ({ load, save, now = Date.now }) {
         const localDel = int(deleted[idStr]) || 0
         if (localDel > 0 && remoteUpdatedAt <= localDel) continue
         const current = entries[idStr]
+        const remoteNotesPresent = typeof raw.notes === 'string'
+        const remoteNotesAt = int(raw.notesAt) ?? (remoteNotesPresent ? remoteUpdatedAt : 0)
+        const localNotesAt = int(current?.notesAt) ?? 0
+        let entryChanged = false
+        let noteChanged = false
+        let nextEntry = current ? { ...current } : null
+
         if (!current || remoteUpdatedAt > (int(current.updatedAt) || 0)) {
-          const entry = {
+          nextEntry = {
             id: mediaId,
             mediaId,
             status: raw.status,
@@ -166,22 +173,40 @@ export function createLocalList ({ load, save, now = Date.now }) {
             startedAt: fuzzy(raw.startedAt),
             completedAt: fuzzy(raw.completedAt),
             customLists: Array.isArray(raw.customLists) ? raw.customLists.map(String) : [],
+            // Preserve local note independently so a newer remote progress tick never clobbers a newer local note.
+            ...(current?.notes !== undefined ? { notes: current.notes } : {}),
+            ...(localNotesAt > 0 ? { notesAt: localNotesAt } : {}),
             updatedAt: remoteUpdatedAt
           }
-          entries[idStr] = entry
+          entryChanged = true
+        }
+
+        if (nextEntry && remoteNotesPresent && (!current || remoteNotesAt > (int(nextEntry.notesAt) || 0))) {
+          const cleanNotes = String(raw.notes).slice(0, 2000)
+          if (nextEntry.notes !== cleanNotes || (int(nextEntry.notesAt) || 0) !== remoteNotesAt) {
+            nextEntry.notes = cleanNotes
+            nextEntry.notesAt = remoteNotesAt
+            noteChanged = true
+          }
+        }
+
+        if (nextEntry && (entryChanged || noteChanged)) {
+          entries[idStr] = nextEntry
           delete deleted[idStr]
+          const evAt = Math.max(remoteUpdatedAt, int(nextEntry.notesAt) || 0) * 1000
           events.push({
-            at: remoteUpdatedAt * 1000,
+            at: evAt,
             call: 'SaveMediaListEntry',
             variables: {
               mediaId,
-              status: entry.status,
-              progress: entry.progress,
-              repeat: entry.repeat,
-              scoreRaw: Math.round(entry.score * 10),
-              startedAt: entry.startedAt,
-              completedAt: entry.completedAt,
-              customLists: entry.customLists
+              status: nextEntry.status,
+              progress: nextEntry.progress,
+              repeat: nextEntry.repeat,
+              scoreRaw: Math.round(nextEntry.score * 10),
+              startedAt: nextEntry.startedAt,
+              completedAt: nextEntry.completedAt,
+              ...(noteChanged ? { notes: nextEntry.notes } : {}),
+              customLists: nextEntry.customLists
             }
           })
           changed = true
@@ -208,6 +233,9 @@ export function createLocalList ({ load, save, now = Date.now }) {
       const prevDel = int(deleted[mediaId]) || 0
       const updatedAt = Math.max(sec, prevDel ? prevDel + 1 : 0, clearedAt && sec <= clearedAt ? clearedAt + 1 : 0)
       delete deleted[mediaId]
+      const hasNoteUpdate = v.notes !== undefined
+      const nextNotes = hasNoteUpdate ? String(v.notes ?? '').slice(0, 2000) : before.notes
+      const nextNotesAt = hasNoteUpdate ? updatedAt : before.notesAt
       const entry = {
         id: mediaId,
         mediaId,
@@ -219,10 +247,26 @@ export function createLocalList ({ load, save, now = Date.now }) {
         startedAt: v.startedAt !== undefined ? fuzzy(v.startedAt) : (before.startedAt ?? null),
         completedAt: v.completedAt !== undefined ? fuzzy(v.completedAt) : (before.completedAt ?? null),
         customLists: Array.isArray(v.lists) ? v.lists.map(String) : (before.customLists ?? []),
+        ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        ...(nextNotesAt !== undefined ? { notesAt: nextNotesAt } : {}),
         updatedAt
       }
       entries[mediaId] = entry
-      events.push({ at, call: 'SaveMediaListEntry', variables: { mediaId, status: entry.status, progress: entry.progress, repeat: entry.repeat, scoreRaw: Math.round(entry.score * 10), startedAt: entry.startedAt, completedAt: entry.completedAt, customLists: entry.customLists } })
+      events.push({
+        at,
+        call: 'SaveMediaListEntry',
+        variables: {
+          mediaId,
+          status: entry.status,
+          progress: entry.progress,
+          repeat: entry.repeat,
+          scoreRaw: Math.round(entry.score * 10),
+          startedAt: entry.startedAt,
+          completedAt: entry.completedAt,
+          ...(hasNoteUpdate ? { notes: nextNotes } : {}),
+          customLists: entry.customLists
+        }
+      })
       persist()
       notify('local')
       return { data: { SaveMediaListEntry: { ...entry, customLists: entry.customLists.map((name) => ({ name, enabled: true })) } } }
@@ -299,5 +343,6 @@ export function malCall (event, malId) {
   }
   if (date(v.startedAt)) body.start_date = date(v.startedAt)
   if (date(v.completedAt)) body.finish_date = date(v.completedAt)
+  if (v.notes !== undefined) body.comments = String(v.notes)
   return { method: 'PATCH', path, body }
 }

@@ -45,6 +45,7 @@ const answer = () => Promise.resolve({
             is_rewatching: e.status === 'REPEATING',
             num_episodes_watched: e.progress || 0,
             score: e.score || 0,
+            ...(e.notes !== undefined ? { comments: e.notes } : {}),
             updated_at: new Date(e.updatedAt * 1000).toISOString()
           }
         }

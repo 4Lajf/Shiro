@@ -1,6 +1,7 @@
 <script context='module'>
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import { Play, RefreshCwOff } from 'lucide-svelte'
   import { onDestroy, onMount } from 'svelte'
   import { writable } from 'simple-store-svelte'
@@ -62,6 +63,8 @@
   /** @type {ShowContextMenu} */
   let showMenu
   $: menuCard = media ? showCardFromMedia(media, { episode: isValidNumber(data?.episode) ? Number(data.episode) : null }) : null
+  /** The show has a note: it starts the episode-title line. */
+  let hasNote = false
   function openMenu (e) {
     if (!menuCard) return viewMedia()
     showMenu?.open(e)
@@ -209,10 +212,13 @@
           {/if}
           {showTitle}
         </div>
-        <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler}>
-          {#if epTitle}
-            {epTitle}
-          {/if}
+        <div class='ep-line d-flex align-items-center' class:has-note={hasNote}>
+          <AnimeNoteBadge {media} compact bind:present={hasNote} />
+          <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler}>
+            {#if epTitle}
+              {epTitle}
+            {/if}
+          </div>
         </div>
       </div>
       <div class='col-auto d-flex flex-column align-items-end text-right mt-3'>
@@ -289,6 +295,21 @@
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     word-break: break-all;
+  }
+  /* The line under the show's name: the show's note, when it has one, then the episode's title in the room that is left. */
+  .ep-line {
+    min-width: 0;
+  }
+  .ep-line.has-note {
+    gap: 0.6rem;
+  }
+  .ep-line.has-note > :global(.anime-note) {
+    flex: 0 1 auto;
+    max-width: 55%;
+  }
+  .ep-line > .title {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .image:after {
     background: var(--episode-card-gradient);

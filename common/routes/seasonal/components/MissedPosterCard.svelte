@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
@@ -302,6 +303,8 @@
     return { ready, missing: Math.max(0, base.behind - ready - waiting), waiting, behind: base.behind }
   }
 
+  /** The show has a note: it sits under the title, which keeps one line then. */
+  let hasNote = false
   let menuOpen = false
   /** @type {ShowContextMenu} */
   let showMenu
@@ -829,6 +832,7 @@
     </div>
     <div
       class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
+      class:one-line={hasNote}
       role="button"
       tabindex="-1"
       on:click={handlePosterClick}
@@ -839,6 +843,7 @@
     >
       {anilistClient.title(media)}
     </div>
+    <div class="note-line" class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
     <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
@@ -873,6 +878,20 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     line-height: 1.2;
+  }
+  /* A show with a note: the title keeps one line and the note takes the other, so the card is as tall as its neighbours. */
+  .title.one-line {
+    -webkit-line-clamp: 1;
+  }
+  /* Exactly as tall as the title line it replaces (16 pixels of text at a line height of 1.2). */
+  .note-line {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 1.92rem;
+  }
+  .note-line > :global(.anime-note) {
+    height: 1.8rem;
   }
   .episode-title {
     font-size: 1.3rem;

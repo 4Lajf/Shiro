@@ -26,6 +26,7 @@
   import ThemeSongs from '@/modals/details/components/ThemeSongs.svelte'
   import CastAndStaff from '@/modals/details/components/CastAndStaff.svelte'
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import { COMMON } from '@/modules/bridge.js'
   import SmallCard from '@/components/cards/SmallCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
@@ -474,6 +475,8 @@
                             <span>MyAnimeList</span>
                           </button>
                         {/if}
+                        <!-- The show's note beside its links: read here, changed or added in one press. -->
+                        <AnimeNoteBadge media={staticMedia} interactive showEmptyPrompt />
                       </span>
                     {/if}
                     <Following media={staticMedia} on:open={showSocial} />

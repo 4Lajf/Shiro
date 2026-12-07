@@ -4,6 +4,7 @@
   import { countdown } from '@/modules/util.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
@@ -69,6 +70,8 @@
     : null
   $: delayed = !!delayNotice && (!delayNotice.episode || delayNotice.episode === entry.episode)
   $: hasStatus = watched || delayed || !!soon
+  /** The show has a note: it takes a line of its own under the title, which gives up one of its lines for it. */
+  let hasNote = false
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click', details: 'Middle-click' }} />{/if}
@@ -88,12 +91,13 @@
       images={[entry.cover, './no_image_cover.jpg']}
     />
   </div>
-  <div class='body' class:has-status={hasStatus}>
+  <div class='body' class:has-status={hasStatus} class:has-note={hasNote}>
     <div class='meta'>
       <span class='clock'>{entry.clock}</span>
       <span class='ep'>Ep {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
     </div>
     <div class='title' title={entry.title} data-tip-overflow>{entry.title}</div>
+    <AnimeNoteBadge media={entry.media} compact bind:present={hasNote} />
     {#if hasStatus}
       <div class='status'>
         {#if watched}
@@ -235,6 +239,13 @@
   /* Keep cards height-locked to the poster when a status chip or countdown is shown. */
   .body.has-status .title {
     -webkit-line-clamp: 2;
+  }
+  /* A note takes one of the title's lines, so the card stays as tall as its poster. */
+  .body.has-note .title {
+    -webkit-line-clamp: 2;
+  }
+  .body.has-note.has-status .title {
+    -webkit-line-clamp: 1;
   }
   .status {
     margin-top: auto;

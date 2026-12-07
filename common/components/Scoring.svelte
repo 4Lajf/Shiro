@@ -15,6 +15,7 @@
   import CalendarPicker from '@/components/CalendarPicker.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { notesVersion, getKnownNoteLabels, parseAnimeNote, composeAnimeNote } from '@/modules/animeNotes.js'
   import Debug from 'debug'
   const debug = Debug('ui:scoring')
 
@@ -61,10 +62,19 @@
   let original = null
   /** What the viewer changed by hand: a fresh read of the entry arriving late never overwrites it. */
   let touched = new Set()
-  /** Whether the entry's notes, private mark and custom lists are known; unknown and untouched, they are not sent, so a save
-   * never wipes what the editor could not read. */
-  let detailsKnown = false
+  /** Whether each optional detail (notes, private mark, custom lists) is known; unknown and untouched, it is not sent,
+   * so a save never wipes what the editor could not read. */
+  let notesKnown = false
+  let privateKnown = false
+  let listsKnown = false
   let openCount = 0
+  /** How many notes used before are offered above the notes, one press each. */
+  const NOTE_CHIPS = 6
+  /** The notes used most on the viewer's shows (animeNotes.js), read when the editor opens.
+   * @type {Array<{ label: string, key: string, hue: { hex: string } }>} */
+  let noteChips = []
+  /** The note's first line: the chip that names it is lit. */
+  $: noteKey = parseAnimeNote(notes).key
 
   const scoreName = {
     10: 'Masterpiece',
@@ -175,7 +185,9 @@
     if (!touched.has('notes')) notes = from.notes
     if (!touched.has('private')) isPrivate = from.isPrivate
     if (!touched.has('lists')) customLists = from.customLists
-    detailsKnown = fresh || !entry || entry.notes !== undefined
+    notesKnown = fresh || !entry || entry.notes !== undefined
+    privateKnown = fresh || !entry || typeof entry.private === 'boolean'
+    listsKnown = fresh || !entry || Array.isArray(entry.customLists)
     original = { ...from, lists: ticked(from.customLists).join('\n') }
   }
 
@@ -205,6 +217,7 @@
     allEpisodes = Math.max(0, maxEpisodes ? Math.min(out, maxEpisodes) : out)
     hoverStar = 0
     favouritePressed = false
+    try { noteChips = getKnownNoteLabels([], { limit: NOTE_CHIPS }) } catch { noteChips = [] }
     fill(media?.mediaListEntry, false)
     open = true
     // The entry as AniList has it now: its notes, private mark, custom lists, dates and exact score (the app's own copy rounds
@@ -263,6 +276,12 @@
     customLists = customLists
   }
 
+  /** A note used before becomes the notes' first line; the lines under it stay. @param {string} label */
+  function useNote (label) {
+    touch('notes')
+    notes = composeAnimeNote(label, parseAnimeNote(notes).details)
+  }
+
   function togglePrivate () {
     touch('private')
     isPrivate = !isPrivate
@@ -317,10 +336,11 @@
       // in part has no day to show, and must not be cleared by a save that never touched it).
       if (startDate !== original.startDate) variables.startedAt = toFuzzy(startDate)
       if (finishDate !== original.finishDate) variables.completedAt = toFuzzy(finishDate)
-      // AniList's own: the notes, the private mark and the custom lists, each sent when it is known or was changed here.
-      const sendNotes = ani && (detailsKnown || touched.has('notes'))
-      const sendPrivate = ani && (detailsKnown || touched.has('private'))
-      const sendLists = ani && customLists.length > 0 && (detailsKnown || touched.has('lists'))
+      // The notes are kept on every list (AniList, MyAnimeList, this device); the private mark and the custom lists are AniList's
+      // own. Each is sent when it is known or was changed here.
+      const sendNotes = Helper.keepsList() && (notesKnown || touched.has('notes'))
+      const sendPrivate = ani && (privateKnown || touched.has('private'))
+      const sendLists = ani && customLists.length > 0 && (listsKnown || touched.has('lists'))
       if (sendNotes) variables.notes = notes
       if (sendPrivate) variables.private = isPrivate
       if (sendLists) variables.customLists = lists
@@ -332,6 +352,8 @@
       if (changed) {
         const res = await Helper.entry(media, variables)
         printToast(res, description, true, false)
+        // A note changed here shows at once on every card of the show.
+        if (sendNotes && notes !== original.notes && res?.data?.SaveMediaListEntry) notesVersion.update((n) => n + 1)
         if (sync.value.length > 0) { // handle profile syncing
           for (const profile of profiles.value) {
             if (sync.value.includes(getProfileKey(profile))) {
@@ -532,11 +554,20 @@
               <label class='label' for='le-repeat'>Total Rewatches</label>
               <NumberStepper id='le-repeat' label='Rewatches' value={repeat} min={0} max={999} on:change={(event) => { repeat = event.detail; touch('repeat') }} />
             </div>
+            <div class='field whole'>
+              <label class='label' for='le-notes'>Notes</label>
+              {#if noteChips.length}
+                <div class='note-chips d-flex flex-wrap' role='group' aria-label='Notes used before'>
+                  {#each noteChips as item (item.key)}
+                    <button type='button' class='note-chip not-reactive pointer' class:on={item.key === noteKey} style:--note-hue={item.hue.hex} aria-pressed={item.key === noteKey} on:click={() => useNote(item.label)}>
+                      <span class='text-truncate'>{item.label}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+              <textarea class='control notes' id='le-notes' rows='2' bind:value={notes} on:input={() => touch('notes')}></textarea>
+            </div>
             {#if Helper.isAniAuth()}
-              <div class='field whole'>
-                <label class='label' for='le-notes'>Notes</label>
-                <textarea class='control notes' id='le-notes' rows='2' bind:value={notes} on:input={() => touch('notes')}></textarea>
-              </div>
               {#if customLists.length}
                 <div class='field whole'>
                   <div class='label d-flex align-items-center'>
@@ -876,6 +907,49 @@
     padding: 1rem 1.3rem;
     line-height: 1.5;
     resize: vertical;
+  }
+  /* The notes used before, each in the colour its chip has on the show's cards (AnimeNoteBadge, the note editor). */
+  .note-chips {
+    gap: .6rem;
+    margin-bottom: .9rem;
+  }
+  .note-chip {
+    --note-hue: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    height: 2.8rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: var(--field-radius);
+    background: color-mix(in srgb, var(--note-hue) 20%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
+    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    font-family: inherit;
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.3;
+    transition: background-color .15s ease, box-shadow .15s ease, color .15s ease;
+  }
+  .note-chip:hover, .note-chip:focus-visible, .note-chip.on {
+    background: color-mix(in srgb, var(--note-hue) 34%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 66%, transparent);
+    color: color-mix(in srgb, var(--note-hue) 30%, #ffffff);
+  }
+  @media (pointer: coarse) {
+    .note-chip {
+      height: 3.8rem;
+      font-size: 1.4rem;
+    }
+  }
+  :global(:root.tv) .note-chip {
+    font-size: 1.45rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .note-chip {
+      font-size: 1.45rem;
+    }
   }
   /* The corner the notes are pulled taller by: two faint strokes instead of the system's grip. */
   .control.notes::-webkit-resizer {

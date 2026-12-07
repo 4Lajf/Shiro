@@ -1640,10 +1640,11 @@ function fillEntries(medias, userLists) {
     media.mediaListEntry = {
       id: media.id,
       progress: status.num_episodes_watched,
-      repeat: status.number_times_rewatched,
+      repeat: status.num_times_rewatched ?? status.number_times_rewatched,
       status: mapStatus(status.is_rewatching ? 'rewatching' : status.status),
       customLists: [],
       score: status.score,
+      ...(status.comments !== undefined ? { notes: status.comments } : {}),
       startedAt,
       completedAt
     }
