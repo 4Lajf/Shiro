@@ -10,6 +10,8 @@
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
   import { donatePressed } from '@/modules/forkNotice.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
 
   /** @type {string} */
   export let item
@@ -74,7 +76,22 @@
           modal.open(modal.ANIME_DETAILS, $nowPlaying.media)
         }
       }
-    } else if (Object.values(page).includes(item)) return () => { closeDrawer(); page.navigateTo(item) }
+    } else if (Object.values(page).includes(item)) return () => {
+      const clickedNav = document.activeElement
+      closeDrawer()
+      page.navigateTo(item)
+      if (SUPPORTS.isTV) {
+        const land = () => {
+          if (modal.length) return
+          const a = document.activeElement
+          if (!a || a === document.body || a === clickedNav) focusPageEntry()
+        }
+        requestAnimationFrame(() => {
+          setTimeout(land, 60)
+          setTimeout(land, 260)
+        })
+      }
+    }
     return () => { closeDrawer(); modal.toggle(item) }
   }
 </script>

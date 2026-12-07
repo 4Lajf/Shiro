@@ -17,6 +17,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { CONTROL_SELECTOR } from '@/modules/lib/windowFocus.js'
+  import { rememberContentFocus } from '@/modules/lib/dpadNavigate.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
@@ -176,6 +177,7 @@
     if (SUPPORTS.isTV && e.key === 'ArrowLeft' && e.target === e.currentTarget) {
       const railItem = [...document.querySelectorAll('.sidebar .nav-items .nav-link')].find((el) => !el.firstElementChild?.classList.contains('inactive') && el.getClientRects().length)
       if (railItem instanceof HTMLElement) {
+        rememberContentFocus(e.currentTarget)
         e.preventDefault()
         e.stopPropagation()
         railItem.focus()
@@ -240,7 +242,7 @@
       <svelte:fragment slot='extra'>
         <!-- What a click or Enter on the row does, named (owner 2026-11-10: gestures "as long as context menu documents this"). -->
         <button type='button' class='card-menu-item' on:click={runSelect}>
-          <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span><span class='menu-gesture'>Click</span>
+          <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>{#if !SUPPORTS.isTV}<span class='menu-gesture'>Click</span>{/if}
         </button>
         {#if hasDownloads}
           <button type='button' class='card-menu-item' on:click={runPlay}>

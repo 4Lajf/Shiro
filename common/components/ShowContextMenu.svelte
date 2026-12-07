@@ -342,8 +342,9 @@
   let quickNotes = []
   $: canNote = menuOpen && Number(media?.id) > 0 && !media?.unlinked && Helper.keepsList()
   $: noteNow = canNote ? ($notesVersion, parseAnimeNote(liveNoteOf(media)).label) : ''
-  function editNote () {
+  async function editNote () {
     close()
+    await tick()
     openNoteEditor(media)
   }
   /** @param {string} label */
@@ -365,7 +366,7 @@
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
            it offers sending the download there. -->
@@ -396,17 +397,17 @@
       <button type='button' class='card-menu-item' disabled>
         <MonitorPlay size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>{gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
+        <span class='menu-gesture'>{!SUPPORTS.isTV && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
       </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
-        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
-        {#if gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
+        {#if !SUPPORTS.isTV && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
       </button>
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>

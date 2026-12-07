@@ -14,9 +14,20 @@
   import Helper from '@/modules/providers/helper.js'
   import { Play, Star } from 'lucide-svelte'
   import { modal } from '@/modules/navigation.js'
-  import { onDestroy, tick } from 'svelte'
+  import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
+  import { onDestroy, onMount, tick } from 'svelte'
 
   export let mediaList
+
+  onMount(() => {
+    if (SUPPORTS.isTV && !modal.length && (!document.activeElement || document.activeElement === document.body)) {
+      tick().then(() => {
+        if (!modal.length && (!document.activeElement || document.activeElement === document.body)) {
+          focusPageEntry()
+        }
+      })
+    }
+  })
 
   let currentStatic = mediaList[0]
   $: current = fromCache($mediaCache, current) ?? mediaList[0]
@@ -1072,6 +1083,21 @@
       font-size: 1rem;
       letter-spacing: 0.12em;
     }
+  }
+  /* At 0.64vw (156rem wide), 1080p Android TVs (960px CSS width) use the full desktop hero proportions. */
+  :global(:root.tv) .hero-split {
+    --spine-w: 4.8rem;
+  }
+  :global(:root.tv) .hero-picture {
+    left: clamp(44rem, 36.5vw, 60rem);
+  }
+  :global(:root.tv) .hero-stagecol {
+    left: calc(var(--sidebar-minimised) + 4.4rem);
+    width: min(50rem, 44vw);
+  }
+  :global(:root.tv) .hero-spine-name {
+    font-size: 1.15rem;
+    letter-spacing: 0.16em;
   }
 
   /* Mobile / narrow viewports: full-bleed background + stacked bottom editorial block + dashes */

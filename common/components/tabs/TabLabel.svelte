@@ -50,18 +50,35 @@
     outline: none !important;
     box-shadow: none !important;
   }
-  /* On a TV the focused tab gets the app's focus ring on a light fill: the white pill turned the dim names of the other tabs grey on
-     white (TV look of 3 Dec). */
+  /* Native Android TV focus presentation: crisp outer white ring + subtle light fill on both :focus and :focus-visible. */
+  :global(:root.tv) .tab-label:focus > span,
   :global(:root.tv) .tab-label:focus-visible > span {
-    background: hsla(var(--white-color-hsl), 0.08);
+    background: rgba(255, 255, 255, 0.14);
     color: var(--highlight-color);
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    outline: 3px solid #ffffff !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.18), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
+    border-radius: 0.6rem;
+  }
+  :global(:root.tv) .tab-label:focus,
+  :global(:root.tv) .tab-label:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
   }
   @media (hover: none) and (pointer: none) {
+    .tab-label:focus > span,
     .tab-label:focus-visible > span {
-      background: hsla(var(--white-color-hsl), 0.08);
+      background: rgba(255, 255, 255, 0.14);
       color: var(--highlight-color);
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+      outline: 3px solid #ffffff !important;
+      outline-offset: 2px !important;
+      box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.18), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
+      border-radius: 0.6rem;
+    }
+    .tab-label:focus,
+    .tab-label:focus-visible {
+      outline: none !important;
+      box-shadow: none !important;
     }
   }
   .tab-label {

@@ -626,10 +626,18 @@
   .scale {
     transition: opacity .2s ease-in-out, transform .2s ease-in-out, padding .1s ease-in-out;
   }
-  .scale:hover, .scale:focus {
+  @media (hover: hover) and (pointer: fine) {
+    .scale:hover {
+      transform: scale(1.035);
+    }
+    .scale-target:hover {
+      transform: scale(1.015) !important;
+    }
+  }
+  .scale:focus {
     transform: scale(1.035);
   }
-  .scale-target:hover, .scale-target:focus {
+  .scale-target:focus {
     transform: scale(1.015) !important;
   }
   .episode-card .torrent-button-container {
@@ -660,6 +668,21 @@
     min-height: .2rem;
   }
   @media (max-width: 310px), (min-width: 993px) and (max-width: 1300px) {
+    .lg-label {
+      display: none !important;
+    }
+    .sm-label {
+      display: inline !important;
+    }
+  }
+  /* TV uses the PC 2-column Details layout at 156rem (~1200px PC equivalent), so match the compact side-column labels. */
+  :global(:root.tv) .lg-label {
+    display: none !important;
+  }
+  :global(:root.tv) .sm-label {
+    display: inline !important;
+  }
+  @media (hover: none) and (pointer: none) {
     .lg-label {
       display: none !important;
     }

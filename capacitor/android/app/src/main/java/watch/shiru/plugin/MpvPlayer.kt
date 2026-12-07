@@ -515,7 +515,8 @@ vec4 hook() {
                 res.put("backend", "android-libmpv")
                 res.put("hdrSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
                 call.resolve(res)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to initialize libmpv", e)
                 val res = JSObject()
                 res.put("ok", false)
                 res.put("error", e.message ?: "Failed to initialize libmpv")
@@ -693,7 +694,8 @@ vec4 hook() {
                 val res = JSObject()
                 res.put("ok", true)
                 call.resolve(res)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                Log.e(TAG, "Could not load video in libmpv", e)
                 val res = JSObject()
                 res.put("ok", false)
                 res.put("code", "unknown")

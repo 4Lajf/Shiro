@@ -479,6 +479,19 @@
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
+  // On TV, keep 1 card = 1 D-pad stop while still exposing airing date, watched progress, and grab status on card focus (R145/R323).
+  $: cardFocusTip = (() => {
+    if (!SUPPORTS.isTV) return groupTip
+    const lines = []
+    if (airingInfo?.date) lines.push({ text: airingInfo.date, bold: true })
+    if (airedCount > 0) lines.push({ text: `Watched ${watchedCount} / ${airedCount} aired` })
+    if (showGrabBadge && grabLabel) lines.push({ text: grabLabel })
+    if (groupTip) {
+      if (typeof groupTip === 'string') lines.push({ text: groupTip })
+      else if (Array.isArray(groupTip.lines)) lines.push(...groupTip.lines)
+    }
+    return lines.length ? { lines } : null
+  })()
 
   // See releases: the release list of the episode the mark is about, which shows what was found and in what order.
   function openFailReleases () {
@@ -590,7 +603,7 @@
       on:auxclick={handlePosterAuxClick}
       on:contextmenu={onContextMenu} data-held-menu
       on:keydown={openFromKey}
-      use:hoverTip={groupTip}
+      use:hoverTip={cardFocusTip}
     >
       <SmartImage
         class="d-inline-block cover-img cover-ratio w-full h-full rounded"
@@ -614,8 +627,9 @@
           bind:this={grabTriggerEl}
           data-popover-trigger
           class:open={grabHover}
-          role="button"
-          tabindex="0"
+          role={SUPPORTS.isTV ? undefined : 'button'}
+          tabindex={SUPPORTS.isTV ? -1 : 0}
+          aria-hidden={SUPPORTS.isTV ? 'true' : undefined}
           aria-label={grabLabel}
           aria-expanded={grabHover}
           on:pointerenter={onGrabBadgeEnter}
@@ -765,8 +779,9 @@
 
       <div
         class="progress-hit"
-        role="button"
-        tabindex="0"
+        role={SUPPORTS.isTV ? undefined : 'button'}
+        tabindex={SUPPORTS.isTV ? -1 : 0}
+        aria-hidden={SUPPORTS.isTV ? 'true' : undefined}
         aria-label={SUPPORTS.isTV ? 'Watched episodes' : 'Watched, downloaded and missing episodes'}
         aria-expanded={progressHover}
         data-popover-trigger

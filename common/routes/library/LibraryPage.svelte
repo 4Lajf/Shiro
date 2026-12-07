@@ -108,11 +108,10 @@
   let selectedMediaId = null
   let scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
 
-  // A TV counts as narrow: its page is sized from its width (css.css :root.tv), so 960 or 1920 pixels hold only a narrow
-  // window's worth of rem, and the list beside the panel cut every title to five letters (TV look of 3 Dec). Worked out at the
-  // start too, so a narrow screen never opens the side panel by itself.
+  // At 0.64vw (156rem wide), Android TVs (960px CSS width on 1080p @ 320dpi) have full desktop width
+  // and use the PC split Library + Details side-panel layout. Only narrow screens (< 960px) stack.
   function isNarrowNow () {
-    return typeof window !== 'undefined' && (window.innerWidth < 960 || document.documentElement.classList.contains('tv') || window.matchMedia('(hover: none) and (pointer: none)').matches)
+    return typeof window !== 'undefined' && window.innerWidth < 960
   }
   let narrow = isNarrowNow()
   function updateNarrow () {
@@ -1311,25 +1310,22 @@
       min-width: 26rem;
     }
   }
+  :global(:root.tv) .library-page {
+    --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 8rem 7rem;
+  }
+  :global(:root.tv) .library-page.no-size {
+    --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 7rem;
+  }
+  :global(:root.tv) .details-pane {
+    width: min(38%, 46rem);
+    min-width: 30rem;
+  }
   /* A narrow window (open work 9.26: at 320 pixels the "Completed" tab, the titles and the Episodes column were cut off). No word
      changes and nothing wraps inside a text: the tabs take their own row under the title and the search and fold onto a second row
      of tabs when they do not fit; the list keeps the width its columns need and scrolls sideways. */
-  /* A TV, a tablet or a phone held sideways: the status tabs take their own row under the title and the search, as in a narrow
-     window, so none is cut by the search ("Dropped" was, 3 Dec). */
-  :global(:root.tv) .toolbar {
-    flex-wrap: wrap;
-    row-gap: 1rem;
-  }
-  :global(:root.tv) .filter-input {
-    width: auto;
-    flex: 1 1 12rem;
-    min-width: 0;
-  }
-  :global(:root.tv) .tabs-slot {
-    order: 3;
-    flex: 1 0 100%;
-  }
-  @media (hover: none) and (pointer: none), (pointer: coarse) and (max-width: 960px) {
+  /* A tablet or a phone held sideways: the status tabs take their own row under the title and the search.
+     On TV at 0.64vw (156rem wide), the single-row PC toolbar fits cleanly without wrapping. */
+  @media (pointer: coarse) and (max-width: 960px) {
     .toolbar {
       flex-wrap: wrap;
       row-gap: 1rem;

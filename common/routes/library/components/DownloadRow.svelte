@@ -31,7 +31,7 @@
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getId } from '@/modules/anime/animehash.js'
-  import { modal, page } from '@/modules/navigation.js'
+  import { modal, page, registerBackOverlay } from '@/modules/navigation.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
   import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
@@ -257,6 +257,17 @@
     later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
   })
   $: menuFocus(menuOpen)
+  let unregisterBack = null
+  $: if (menuOpen && !unregisterBack) {
+    unregisterBack = registerBackOverlay(() => { menuBack(); return true })
+  } else if (!menuOpen && unregisterBack) {
+    unregisterBack()
+    unregisterBack = null
+  }
+  onDestroy(() => {
+    unregisterBack?.()
+    unregisterBack = null
+  })
 
   /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
   function openedByKeys () {

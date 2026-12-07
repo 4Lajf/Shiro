@@ -42,6 +42,18 @@ subprojects {
                     }
                 }
             }
+            if (project.name == 'capacitor-nodejs') {
+                // capacitor-nodejs compiles against the local NDK (e.g. r27) and bundles an older
+                // libc++_shared.so that AGP pickFirsts ahead of mpv-android-lib's newer NDK r28
+                // libc++_shared.so, causing UnsatisfiedLinkError (__from_chars_floating_point)
+                // when dlopen loads libmpv.so. Excluding capacitor-nodejs's copy lets mpv-android-lib's
+                // backward-compatible libc++_shared.so satisfy libmpv.so, libnode.so, and libnative-lib.so.
+                project.android.packaging {
+                    jniLibs {
+                        excludes += ['**/libc++_shared.so']
+                    }
+                }
+            }
             def kotlinExt = project.extensions.findByName('kotlin')
             if (kotlinExt != null && kotlinExt.metaClass.respondsTo(kotlinExt, 'jvmToolchain', int)) {
                 kotlinExt.jvmToolchain(Integer.parseInt(JavaVersion.current().majorVersion))

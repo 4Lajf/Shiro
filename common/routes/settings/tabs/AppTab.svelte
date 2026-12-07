@@ -235,6 +235,7 @@
 </script>
 <h4 class='mb-10 font-weight-bold'>App</h4>
 
+{#if !SUPPORTS.isTV}
 <SettingCard title='About this app' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
   <div class='d-flex flex-column'>
     <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
@@ -242,6 +243,7 @@
     <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center bg-success-light' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
   </div>
 </SettingCard>
+{/if}
 
 <SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <div>
@@ -396,4 +398,6 @@
   </SettingCard>
 {/if}
 
-<ChangelogTab {version} class='d-lg-none' />
+{#if !SUPPORTS.isTV}
+  <ChangelogTab {version} class='d-lg-none' />
+{/if}

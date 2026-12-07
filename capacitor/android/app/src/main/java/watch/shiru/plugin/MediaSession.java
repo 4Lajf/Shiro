@@ -56,6 +56,7 @@ public class MediaSession extends Plugin {
   private String artworkUrl = "";
   private Bitmap artwork;
   private boolean active;
+  private boolean playerOnScreen;
   private boolean playing;
   private boolean hasLast;
   private boolean hasNext;
@@ -152,6 +153,7 @@ public class MediaSession extends Plugin {
         return;
       }
 
+      playerOnScreen = call.getBoolean("playerOnScreen", false);
       boolean nextActive = call.getBoolean("active", false);
       if (!nextActive) {
         deactivate();
@@ -397,6 +399,11 @@ public class MediaSession extends Plugin {
     return plugin != null && plugin.active;
   }
 
+  public static boolean isPlayerOnScreen() {
+    MediaSession plugin = instance.get();
+    return plugin != null && plugin.playerOnScreen;
+  }
+
   /** Forward hardware TV remote media buttons (Play/Pause, Rewind, Fast Forward, Next/Prev) when playback is active. */
   public static boolean dispatchHardwareMediaAction(String action) {
     MediaSession plugin = instance.get();
@@ -431,6 +438,7 @@ public class MediaSession extends Plugin {
 
   @Override
   protected void handleOnDestroy() {
+    playerOnScreen = false;
     deactivate();
     artworkExecutor.shutdownNow();
     mainHandler.removeCallbacksAndMessages(null);

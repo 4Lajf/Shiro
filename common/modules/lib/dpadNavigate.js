@@ -195,6 +195,128 @@ export function layerOf (element, seen, stop = document.body) {
   return layerInfoOf(element, seen, stop).el
 }
 
+/** Last focused control inside page content before entering the sidebar on TV. @type {HTMLElement | null} */
+let lastContentFocus = null
+/** Active TV scroll animation frame handle so rapid D-pad presses cancel cleanly with zero drift. */
+let activeScrollRaf = 0
+
+/** Remember a content control so pressing Right from the sidebar returns directly to it. @param {Element | null} el */
+export function rememberContentFocus (el) {
+  if (el && el.closest?.('.router-slot')) {
+    lastContentFocus = /** @type {HTMLElement} */ (el)
+  }
+}
+
+/** Whether the page is running in TV mode. */
+function isTvMode () {
+  return typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
+}
+
+/** Smoothly ease a scroll container's scrollLeft/scrollTop over ~150ms (cancelling immediately if another D-pad key arrives). */
+function easeScroll (scroller, targetLeft, targetTop, durationMs = 150) {
+  if (activeScrollRaf) {
+    cancelAnimationFrame(activeScrollRaf)
+    activeScrollRaf = 0
+  }
+  const startLeft = scroller.scrollLeft
+  const startTop = scroller.scrollTop
+  const dLeft = targetLeft - startLeft
+  const dTop = targetTop - startTop
+  if (Math.abs(dLeft) < 1 && Math.abs(dTop) < 1) return
+  const startTime = performance.now()
+  const step = (now) => {
+    const t = Math.min(1, (now - startTime) / durationMs)
+    const eased = 1 - Math.pow(1 - t, 3)
+    if (Math.abs(dLeft) >= 1) scroller.scrollLeft = startLeft + dLeft * eased
+    if (Math.abs(dTop) >= 1) scroller.scrollTop = startTop + dTop * eased
+    if (t < 1) {
+      activeScrollRaf = requestAnimationFrame(step)
+    } else {
+      activeScrollRaf = 0
+    }
+  }
+  activeScrollRaf = requestAnimationFrame(step)
+}
+
+/**
+ * Scroll `target` cleanly into view with Netflix-style eased gliding on TV (cancels cleanly on rapid repeats).
+ * - Moving Left/Right inside a horizontal row glides ONLY horizontally (never vertically yanking the page).
+ * - Moving Up/Down anchors the focused card's whole row (including poster titles below!) comfortably inside the viewport.
+ * @param {HTMLElement} target
+ * @param {'up' | 'down' | 'left' | 'right'} direction
+ * @param {Element | null} ownRow
+ * @param {Element | null} targetRow
+ */
+function scrollControlIntoView (target, direction, ownRow, targetRow) {
+  if (!isTvMode()) {
+    target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
+    return
+  }
+  if ((direction === 'left' || direction === 'right') && ownRow && targetRow === ownRow) {
+    const rowRect = ownRow.getBoundingClientRect()
+    const elRect = target.getBoundingClientRect()
+    const pad = Math.min(56, Math.round(rowRect.width * 0.08))
+    let nextLeft = ownRow.scrollLeft
+    if (elRect.left < rowRect.left + pad) {
+      nextLeft -= (rowRect.left + pad) - elRect.left
+    } else if (elRect.right > rowRect.right - pad) {
+      nextLeft += elRect.right - (rowRect.right - pad)
+    }
+    const maxLeft = Math.max(0, ownRow.scrollWidth - ownRow.clientWidth)
+    easeScroll(ownRow, Math.min(maxLeft, Math.max(0, nextLeft)), ownRow.scrollTop, 140)
+    return
+  }
+  // Vertical glide: find the nearest vertical scroller and anchor the whole card/row comfortably inside view
+  // (using the outer card wrapper so poster titles below the cover are never clipped at the bottom edge).
+  const visualTarget = target.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? target
+  let scroller = target.parentElement
+  while (scroller && scroller !== document.body) {
+    const st = getComputedStyle(scroller)
+    if (/auto|scroll/.test(st.overflowY) && scroller.scrollHeight > scroller.clientHeight + 2) break
+    scroller = scroller.parentElement
+  }
+  if (scroller && scroller !== document.body) {
+    const sRect = scroller.getBoundingClientRect()
+    const eRect = visualTarget.getBoundingClientRect()
+    const topPad = Math.round(sRect.height * 0.14)
+    const botPad = Math.round(sRect.height * 0.18)
+    let nextTop = scroller.scrollTop
+    if (eRect.top < sRect.top + topPad) {
+      nextTop -= (sRect.top + topPad) - eRect.top
+    } else if (eRect.bottom > sRect.bottom - botPad) {
+      nextTop += eRect.bottom - (sRect.bottom - botPad)
+    }
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    easeScroll(scroller, scroller.scrollLeft, Math.min(maxTop, Math.max(0, nextTop)), 160)
+  } else {
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' })
+  }
+}
+
+/**
+ * Focus the current page's (or modal's) primary D-pad entry control on TV so focus is always visible immediately.
+ * @param {Element | null} [root]
+ * @returns {boolean}
+ */
+export function focusPageEntry (root = null) {
+  if (typeof document === 'undefined') return false
+  const views = document.querySelectorAll('.router-slot > .page-view')
+  const incomingView = views.length ? views[views.length - 1] : null
+  const scope = root ?? openWindow() ?? incomingView ?? document.querySelector('.router-slot') ?? document.body
+  if (!scope) return false
+  const controls = focusableIn(scope)
+  const shown = (el) => shownByStyle(el) && inViewport(el.getBoundingClientRect())
+  const entry = /** @type {HTMLElement | undefined} */ (
+    controls.find((el) => /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shown(el)) ??
+    controls.find((el) => /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shownByStyle(el)) ??
+    controls.find(shown) ??
+    controls.find((el) => shownByStyle(el))
+  )
+  if (!entry) return false
+  focusControl(entry)
+  return true
+}
+
 /**
  * Move the focus one step in `direction`: in the focused control's own layer first, a control lined up in that direction, else the
  * nearest centre within a quarter turn; then the same over every layer (dpadChoice.js).
@@ -209,7 +331,7 @@ export function navigateDPad (direction = 'up') {
     const entry = entryControl(root, document.activeElement, focusableIn(root), (el) => shownByStyle(el))
     if (entry) {
       focusControl(entry)
-      entry.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+      scrollControlIntoView(entry, direction, null, null)
       return
     }
   }
@@ -230,13 +352,35 @@ export function navigateDPad (direction = 'up') {
   }
   const current = !active || active === document.body ? all[0] : active
   if (!current) return
+  // Native TV sidebar return: pressing Right from the left rail returns straight to the last focused control on the page
+  // (or its entry control) instead of jumping to whichever unrelated card happens to align horizontally with the sidebar icon.
+  if (!root && isTvMode() && direction === 'right' && current.closest?.('.sidebar')) {
+    const remembered = lastContentFocus
+    if (remembered && !remembered.isConnected) lastContentFocus = null
+    if (remembered && remembered.isConnected && remembered.closest?.('.router-slot') && shownByStyle(remembered) && inViewport(remembered.getBoundingClientRect())) {
+      focusControl(remembered)
+      return
+    }
+    const slot = document.querySelector('.router-slot')
+    if (slot) {
+      const slotControls = focusableIn(slot)
+      const shown = (el) => shownByStyle(el) && inViewport(el.getBoundingClientRect())
+      const entry = /** @type {HTMLElement | undefined} */ (
+        slotControls.find((el) => /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shown(el))
+      )
+      if (entry) {
+        focusControl(entry)
+        return
+      }
+    }
+  }
   // Down or Right from a window's Close in its top corner goes to the window's main control below it (Show details' Watch Now): Down
   // went past Watch Now and its icon buttons to "More details" (review of 4 Dec).
   if (root && root.contains(current) && (direction === 'down' || direction === 'right') && current.matches(CLOSE_CONTROL_SELECTOR)) {
     const entry = /** @type {HTMLElement | undefined} */ (all.find(el => el !== current && /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shownByStyle(el)))
     if (entry && closeLeadsToEntry(boxOf(current), boxOf(entry), direction)) {
       focusControl(entry)
-      entry.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+      scrollControlIntoView(entry, direction, null, null)
       return
     }
   }
@@ -276,14 +420,36 @@ export function navigateDPad (direction = 'up') {
     index = chooseNext(boxOf(current), step.map(candidateOf), direction, layerOf(current, seen, stop), own.floating)
     if (index !== -1) break
   }
-  if (index === -1) return
+  if (index === -1) {
+    // On TV Settings' vertical tab rail, pressing Right from lower tabs (e.g. Seasonal, App, Changelog)
+    // may have no control directly aligned horizontally; fall back to the first visible control in the open panel.
+    if (!root && isTvMode() && direction === 'right' && current.closest?.('.tab-container')) {
+      const panel = document.querySelector('.settings-pages')
+      if (panel) {
+        const panelControls = focusableIn(panel).filter((el) => shownByStyle(el))
+        const first = /** @type {HTMLElement | undefined} */ (
+          panelControls.find((el) => inViewport(el.getBoundingClientRect())) ?? panelControls[0]
+        )
+        if (first) {
+          focusControl(first)
+          scrollControlIntoView(first, direction, null, null)
+        }
+      }
+    }
+    return
+  }
 
   const element = /** @type {HTMLElement} */ (pool[index])
   // A move into a row of tabs (or the side rail) from outside it lands on the open item while that is in sight: Up from the open
   // Client tab's first setting took "Download choice" (TV Settings, review of 4 Dec), and Left into the side rail lands on the open page (2.52).
   const inSight = (el) => all.includes(el) && shownByStyle(el) && inViewport(el.getBoundingClientRect()) && !outOfSightAcross(el, current, rows)
   const target = /** @type {HTMLElement} */ (openTabFor(current, element, inSight))
+  if (!root && current.closest?.('.router-slot') && target.closest?.('.sidebar')) {
+    lastContentFocus = /** @type {HTMLElement} */ (current)
+  } else if (!root && target.closest?.('.router-slot')) {
+    lastContentFocus = target
+  }
   focusControl(target)
-  // Schedule's week grid: keep the chosen day's column anchored rather than re-centring the week on the first Right from the rail (2.52).
-  target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
+  const targetRow = sideRowOf(target, rows)
+  scrollControlIntoView(target, direction, ownRow, targetRow)
 }

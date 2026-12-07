@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { settings } from '@/modules/settings.js'
@@ -266,7 +267,26 @@
     const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth }
     return controls.find((el) => el.dataset.dpadEntry !== undefined && onScreen(el)) ?? controls.find(onScreen) ?? null
   }
-  $: staticMedia && (_modal?.focus(), (container && container.scrollTo({top: 0, behavior: 'smooth'})))
+  let focusedForId = null
+  $: if (!staticMedia) {
+    focusedForId = null
+  } else if (staticMedia.id !== focusedForId) {
+    focusedForId = staticMedia.id
+    focusDetailsOnOpen()
+    container?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+  function focusDetailsOnOpen () {
+    if (SUPPORTS.isTV) {
+      tick().then(() => {
+        if (!staticMedia || !_modal) return
+        const entry = /** @type {HTMLElement | null} */ (_modal.querySelector('[data-dpad-entry]:not([disabled])')) ?? windowControls(_modal)[0]
+        if (entry) entry.focus({ preventScroll: true })
+        else _modal.focus({ preventScroll: true })
+      })
+    } else {
+      _modal?.focus()
+    }
+  }
   // Back on top again, a TV remote returns to where it was on the page (review of 4 Dec).
   $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && returnFocus())
   function checkClose ({ keyCode }) {
@@ -670,27 +690,20 @@
 </div>
 
 <style>
-  /* A TV keeps the one-column page with the episodes under the show at every resolution: a 1920-pixel TV holds as many rem as
-     a 960-pixel one (css.css :root.tv), and the desktop's side column squeezed the episodes to one word a line (TV look of 3 Dec). */
-  /* A phone, tablet or TV: Close sits at the top of the page and scrolls away with it, where it floated over the synopsis and the
-     episodes; Back closes the window from anywhere (look of 3 Dec). */
+  /* A phone, tablet or TV: Close sits at the top of the page and scrolls away with it; Back closes the window from anywhere. */
   :global(:root.tv) .details-close { position: absolute !important; }
   @media (pointer: coarse), (hover: none) and (pointer: none) {
     .details-close { position: absolute !important; }
   }
-  :global(:root.tv) .details-main { flex: 0 0 100%; max-width: 100%; }
-  :global(:root.tv) .ep-stack-head, :global(:root.tv) .ep-stack { display: flex !important; }
-  :global(:root.tv) .ep-stack { flex: 0 0 100%; max-width: 100%; }
-  :global(:root.tv) .ep-side { display: none !important; }
-  /* A TV: Reverse in the episodes heading is large enough to read from the sofa, and the focus ring sits round the word
-     instead of over its letters (review of 4 Dec). */
-  :global(:root.tv) .ep-stack-head .more { font-size: 1.4rem !important; padding: .6rem 1.2rem !important; }
+  /* At 0.64vw (156rem wide), Android TVs (including 1080p @ 320dpi = 960px CSS width < 992px lg breakpoint)
+     use the full PC 2-column Details layout with Episodes right beside the cover & synopsis. */
+  :global(:root.tv) .details-main { flex: 0 0 58.333333% !important; max-width: 58.333333% !important; }
+  :global(:root.tv) .ep-side { display: flex !important; flex: 0 0 41.666667% !important; max-width: 41.666667% !important; padding-left: 2rem !important; }
+  :global(:root.tv) .ep-stack-head, :global(:root.tv) .ep-stack { display: none !important; }
   @media (hover: none) and (pointer: none) {
-    .details-main { flex: 0 0 100%; max-width: 100%; }
-    .ep-stack-head, .ep-stack { display: flex !important; }
-    .ep-stack { flex: 0 0 100%; max-width: 100%; }
-    .ep-side { display: none !important; }
-    .ep-stack-head .more { font-size: 1.4rem !important; padding: .6rem 1.2rem !important; }
+    .details-main { flex: 0 0 58.333333% !important; max-width: 58.333333% !important; }
+    .ep-side { display: flex !important; flex: 0 0 41.666667% !important; max-width: 41.666667% !important; padding-left: 2rem !important; }
+    .ep-stack-head, .ep-stack { display: none !important; }
   }
   .close {
     top: 5rem !important;

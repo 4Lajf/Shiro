@@ -363,11 +363,28 @@
   .tab-row :global(.tab-dim) {
     color: var(--gray-color-very-dim);
   }
-  /* A TV: the tab the remote is on shows its icon and name bright inside the focus ring, not dim grey (review of 3 Dec). */
+  /* A TV: raise inactive tab contrast for sofa readability, give the active tab a clear pill fill even when focus moves
+     into the right-hand settings cards, and turn the focused tab crisp white (review of 3 Dec + council review). */
+  :global(:root.tv) .tab-row :global(.tab-dim) {
+    color: rgba(255, 255, 255, 0.56);
+  }
+  :global(:root.tv) .tab-row :global(.tab-label[data-dpad-active] > span) {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 0.6rem;
+  }
+  :global(:root.tv) .tab-row :global(.tab-label:focus .tab-dim),
   :global(:root.tv) .tab-row :global(.tab-label:focus-visible .tab-dim) {
     color: var(--highlight-color);
   }
   @media (hover: none) and (pointer: none) {
+    .tab-row :global(.tab-dim) {
+      color: rgba(255, 255, 255, 0.56);
+    }
+    .tab-row :global(.tab-label[data-dpad-active] > span) {
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 0.6rem;
+    }
+    .tab-row :global(.tab-label:focus .tab-dim),
     .tab-row :global(.tab-label:focus-visible .tab-dim) {
       color: var(--highlight-color);
     }
@@ -396,86 +413,121 @@
       background-color: var(--dark-color);
     }
   }
-  /* A TV keeps the tabs in one row above the settings at every width: at 1920 the wide-window side list made the tabs a narrow
-     column, wrapped the descriptions and ran off the screen, because a TV's sizes follow its width (review of 4 Dec). */
+  /* At 0.64vw (156rem wide), Android TVs (including 1080p @ 320dpi = 960px CSS width < 992px lg breakpoint)
+     use the full PC left vertical Settings sidebar (Up/Down categories, Right into settings, Left back to categories). */
+  :global(:root.tv) .settings {
+    flex-direction: row !important;
+  }
   :global(:root.tv) .tab-container {
-    position: absolute !important;
-    width: 100% !important;
-    height: auto !important;
-    border-right: none !important;
+    position: relative !important;
+    width: 28rem !important;
+    flex: 0 0 28rem !important;
+    height: 100% !important;
+    border-right: .10rem var(--border-color-sp) solid !important;
+  }
+  :global(:root.tv) .tab-container::before {
+    display: none !important;
   }
   :global(:root.tv) .tab-container.pt-safe-area {
-    padding-top: var(--safe-area-top) !important;
+    padding-top: 2rem !important;
   }
   :global(:root.tv) .tab-column {
     width: 100% !important;
-    height: auto !important;
-    border-bottom: .10rem var(--border-color-sp) solid !important;
+    height: 100% !important;
+    border-bottom: none !important;
+    overflow-y: auto;
   }
-  :global(:root.tv) .settings-heading,
-  :global(:root.tv) .settings-foot,
+  :global(:root.tv) .settings-heading {
+    display: block !important;
+    position: sticky !important;
+    top: 0;
+    z-index: 2;
+    background-color: var(--dark-color);
+  }
+  :global(:root.tv) .settings-foot {
+    display: block !important;
+  }
+  :global(:root.tv) .settings-foot p:last-child {
+    margin-bottom: 2rem !important;
+  }
   :global(:root.tv) .tab-row > :global(.tab-label.d-none.d-lg-block) {
-    display: none !important;
+    display: flex !important;
   }
   :global(:root.tv) .tab-row {
-    flex-direction: row !important;
+    flex-direction: column !important;
     justify-content: flex-start !important;
-    align-items: center !important;
-    margin-top: 0 !important;
-    padding: 1rem !important;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  :global(:root.tv) .tab-row::-webkit-scrollbar {
-    display: none;
+    align-items: stretch !important;
+    margin-top: 1.2rem !important;
+    padding: 0.6rem 1rem !important;
+    overflow-x: visible !important;
+    gap: 0.25rem;
   }
   :global(:root.tv) .tab-row > :global(.tab-label) {
-    flex-shrink: 0;
-    width: auto !important;
-    padding-left: 0.75rem !important;
+    width: 100% !important;
+    padding: 0.45rem 0.9rem !important;
+    border-radius: 0.6rem;
   }
   :global(:root.tv) .settings-pages {
-    margin-top: 7.5rem !important;
+    margin-top: 0 !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 100% !important;
   }
   @media (hover: none) and (pointer: none) {
+    .settings {
+      flex-direction: row !important;
+    }
     .tab-container {
-      position: absolute !important;
-      width: 100% !important;
-      height: auto !important;
-      border-right: none !important;
+      position: relative !important;
+      width: 28rem !important;
+      flex: 0 0 28rem !important;
+      height: 100% !important;
+      border-right: .10rem var(--border-color-sp) solid !important;
+    }
+    .tab-container::before {
+      display: none !important;
     }
     .tab-container.pt-safe-area {
-      padding-top: var(--safe-area-top) !important;
+      padding-top: 2rem !important;
     }
     .tab-column {
       width: 100% !important;
-      height: auto !important;
-      border-bottom: .10rem var(--border-color-sp) solid !important;
+      height: 100% !important;
+      border-bottom: none !important;
+      overflow-y: auto;
     }
-    .settings-heading,
-    .settings-foot,
+    .settings-heading {
+      display: block !important;
+      position: sticky !important;
+      top: 0;
+      z-index: 2;
+      background-color: var(--dark-color);
+    }
+    .settings-foot {
+      display: block !important;
+    }
     .tab-row > :global(.tab-label.d-none.d-lg-block) {
-      display: none !important;
+      display: flex !important;
     }
     .tab-row {
-      flex-direction: row !important;
+      flex-direction: column !important;
       justify-content: flex-start !important;
-      align-items: center !important;
-      margin-top: 0 !important;
-      padding: 1rem !important;
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .tab-row::-webkit-scrollbar {
-      display: none;
+      align-items: stretch !important;
+      margin-top: 1.2rem !important;
+      padding: 0.6rem 1rem !important;
+      overflow-x: visible !important;
+      gap: 0.25rem;
     }
     .tab-row > :global(.tab-label) {
-      flex-shrink: 0;
-      width: auto !important;
-      padding-left: 0.75rem !important;
+      width: 100% !important;
+      padding: 0.45rem 0.9rem !important;
+      border-radius: 0.6rem;
     }
     .settings-pages {
-      margin-top: 7.5rem !important;
+      margin-top: 0 !important;
+      flex: 1 1 0 !important;
+      min-width: 0 !important;
+      height: 100% !important;
     }
   }
 </style>

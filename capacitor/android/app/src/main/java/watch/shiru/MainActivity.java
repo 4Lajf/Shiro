@@ -171,10 +171,134 @@ public class MainActivity extends BridgeActivity {
     super.onNewIntent(normalizeVoiceSearchIntent(intent));
   }
 
+  private boolean isTvDeviceCached = false;
+  private boolean tvDeviceChecked = false;
+  private boolean dpadCenterLongPressHandled = false;
+  private boolean dpadUpSeen = false;
+  private int dpadGen = 0;
+  private boolean replayingDpadKey = false;
+  private KeyEvent pendingDpadDown = null;
+  private final android.os.Handler dpadHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+  private final Runnable dpadLongPressRunnable = () -> {
+    if (pendingDpadDown != null) {
+      dpadCenterLongPressHandled = true;
+      KeyEvent saved = pendingDpadDown;
+      int gen = dpadGen;
+      pendingDpadDown = null;
+      triggerWebContextMenu(saved, gen);
+    }
+  };
+
+  private boolean isTvDevice() {
+    if (!tvDeviceChecked) {
+      UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+      isTvDeviceCached = uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+      tvDeviceChecked = true;
+    }
+    return isTvDeviceCached;
+  }
+
+  private void triggerWebContextMenu(KeyEvent fallbackDown, int gen) {
+    Bridge b = getBridge();
+    if (b == null || b.getWebView() == null) return;
+    b.getWebView().post(() ->
+      b.getWebView().evaluateJavascript(
+        "(typeof window.__shiruOpenContextMenu === 'function' ? window.__shiruOpenContextMenu() : false)",
+        value -> {
+          // If the focused element has no context menu (e.g. Watch Now or a text input),
+          // replay only if this press is still the latest generation (prevents double-fire
+          // and pairs a matching ACTION_UP if the user already released the button).
+          if (!"true".equals(value) && fallbackDown != null && gen == dpadGen) {
+            dpadCenterLongPressHandled = false;
+            replayKeyEvent(fallbackDown);
+            if (dpadUpSeen) {
+              replayKeyEvent(KeyEvent.changeAction(fallbackDown, KeyEvent.ACTION_UP));
+            }
+          }
+        }
+      )
+    );
+  }
+
+  private void replayKeyEvent(KeyEvent ev) {
+    if (ev == null) return;
+    replayingDpadKey = true;
+    try {
+      super.dispatchKeyEvent(ev);
+    } finally {
+      replayingDpadKey = false;
+    }
+  }
+
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
-    if (event != null) {
-      String mediaAction = mediaActionForKeyCode(event.getKeyCode());
+    if (event != null && !replayingDpadKey) {
+      int code = event.getKeyCode();
+      // Cancel any pending OK hold immediately if another key (arrow, Back, etc.) is pressed.
+      if (pendingDpadDown != null && event.getAction() == KeyEvent.ACTION_DOWN && code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER) {
+        dpadHandler.removeCallbacks(dpadLongPressRunnable);
+        dpadGen++;
+        dpadUpSeen = false;
+        pendingDpadDown = null;
+        dpadCenterLongPressHandled = false;
+      }
+      // Native Android TV remote context menu: Hold OK (DPAD_CENTER / ENTER) or press Menu button.
+      // Only active on Android TV when the fullscreen player is NOT on screen (so player OK/Play/Pause
+      // and Menu Quick Actions always pass through cleanly, while Hold-OK still works on Home/Search/Schedule
+      // after watching an episode and inside modals opened on top of the player).
+      if (isTvDevice() && !MediaSession.isPlayerOnScreen()) {
+        if (code == KeyEvent.KEYCODE_MENU) {
+          if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0) {
+              triggerWebContextMenu(null, dpadGen);
+            }
+            return true;
+          }
+          if (event.getAction() == KeyEvent.ACTION_UP) {
+            return true;
+          }
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+          if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0) {
+              dpadHandler.removeCallbacks(dpadLongPressRunnable);
+              dpadGen++;
+              dpadUpSeen = false;
+              dpadCenterLongPressHandled = false;
+              pendingDpadDown = new KeyEvent(event);
+              int longPressMs = Math.min(350, android.view.ViewConfiguration.getLongPressTimeout());
+              dpadHandler.postDelayed(dpadLongPressRunnable, longPressMs);
+              return true;
+            }
+            // If Android's native long-press repeat arrives before our timer fires, trigger immediately.
+            if (pendingDpadDown != null && (event.isLongPress() || event.getRepeatCount() >= 1)) {
+              dpadHandler.removeCallbacks(dpadLongPressRunnable);
+              dpadLongPressRunnable.run();
+              return true;
+            }
+            // Swallow repeats while timer is pending or after long-press already fired.
+            if (pendingDpadDown != null || dpadCenterLongPressHandled) {
+              return true;
+            }
+          } else if (event.getAction() == KeyEvent.ACTION_UP) {
+            dpadHandler.removeCallbacks(dpadLongPressRunnable);
+            dpadUpSeen = true;
+            if (dpadCenterLongPressHandled) {
+              dpadCenterLongPressHandled = false;
+              pendingDpadDown = null;
+              return true;
+            }
+            if (pendingDpadDown != null) {
+              KeyEvent downToReplay = pendingDpadDown;
+              pendingDpadDown = null;
+              replayKeyEvent(downToReplay);
+              replayKeyEvent(event);
+              return true;
+            }
+          }
+        }
+      }
+      String mediaAction = mediaActionForKeyCode(code);
       if (mediaAction != null && MediaSession.isActiveSession()) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
           boolean allowRepeat = "forward".equals(mediaAction) || "rewind".equals(mediaAction);
@@ -194,6 +318,11 @@ public class MainActivity extends BridgeActivity {
 
   @Override
   public void onPause() {
+    dpadHandler.removeCallbacks(dpadLongPressRunnable);
+    dpadGen++;
+    dpadUpSeen = false;
+    pendingDpadDown = null;
+    dpadCenterLongPressHandled = false;
     MpvPlayer.onActivityPause();
     super.onPause();
   }

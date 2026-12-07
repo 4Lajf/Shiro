@@ -15,8 +15,13 @@
   import { cache, mediaCache } from '@/modules/cache.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import { toast } from 'svelte-sonner'
+  import { SUPPORTS } from '@/modules/support.js'
   import Debug from 'debug'
   const debug = Debug('ui:local-list')
+
+  const cardTitle = SUPPORTS.isTV ? 'List on this TV' : SUPPORTS.isAndroid ? 'List on this device' : CARD_TITLE
+  const cardDelete = SUPPORTS.isTV ? 'Delete list on this TV' : SUPPORTS.isAndroid ? 'Delete list on this device' : CARD_DELETE
+  const confirmText = SUPPORTS.isTV ? "Delete the list kept on this TV? This can't be undone." : SUPPORTS.isAndroid ? "Delete the list kept on this device? This can't be undone." : CONFIRM_TEXT
 
   let entries = localList.entries()
   const unsubLocalList = localList.onChange?.(() => {
@@ -137,12 +142,12 @@
 </script>
 
 <input type='file' accept='.xml,.json,application/xml,text/xml,application/json' class='d-none' bind:this={importFileInput} on:change={handleImportFile} />
-<SettingCard title={CARD_TITLE} description={CARD_TEXT}>
+<SettingCard title={cardTitle} description={CARD_TEXT}>
   <div class='d-inline-flex flex-column align-items-stretch' style='gap: 0.45rem;'>
     {#if entries.length}
       <div class='text-muted text-md-right'>{countLine(entries)}</div>
       {#if confirming}
-        <div class='pre-wrap' role='alert'>{CONFIRM_TEXT}</div>
+        <div class='pre-wrap' role='alert'>{confirmText}</div>
         <div class='d-flex'>
           <button type='button' class='btn btn-danger flex-grow-1 mr-5' use:click={remove}>{CONFIRM_GO}</button>
           <button type='button' class='btn btn-secondary flex-grow-1' use:click={() => { confirming = false }}>{CONFIRM_STOP}</button>
@@ -158,7 +163,7 @@
         <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
           <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
         </button>
-        <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center' use:click={() => { confirming = true }}><span class='text-truncate'>{CARD_DELETE}</span></button>
+        <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
       {/if}
     {:else}
       <div class='text-muted font-size-12 text-md-right'>{CARD_EMPTY}</div>

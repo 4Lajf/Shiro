@@ -1,5 +1,22 @@
 const targetMaskCache = new WeakMap()
 
+// Android's embedded capacitor-nodejs (libnode.so) is built --without-intl (no ICU),
+// so parse-time /\p{L}/u regex literals throw SyntaxError and abort the entire app.
+// Probe Unicode property escape support at runtime and fall back to explicit Unicode ranges.
+const WORD_CLASS = (() => {
+  try {
+    new RegExp('[\\p{L}\\p{N}]', 'u')
+    return '\\p{L}\\p{N}'
+  } catch {
+    return 'a-zA-Z0-9\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0370-\\u03FF\\u0400-\\u04FF\\u0590-\\u05FF\\u0600-\\u06FF\\u0900-\\u097F\\u0E00-\\u0E7F\\u1E00-\\u1EFF\\u3040-\\u30FF\\u3400-\\u9FFF\\uAC00-\\uD7AF\\uFF10-\\uFF19\\uFF21-\\uFF3A\\uFF41-\\uFF5A\\uFF66-\\uFF9F'
+  }
+})()
+const WORD_FLAGS = WORD_CLASS.includes('\\p{') ? 'gu' : 'g'
+const WORD_CI_FLAGS = WORD_CLASS.includes('\\p{') ? 'giu' : 'gi'
+const WORD_RUN_RE = new RegExp(`[${WORD_CLASS}]+`, WORD_FLAGS)
+const NON_WORD_RUN_SRC = `[^${WORD_CLASS}]+`
+const NON_WORD_CHAR_SRC = `[^${WORD_CLASS}]`
+
 /** A kept copy of a title list equals the list a target holds now, element by element (a field that is no array is kept as null). */
 function sameTitleList (kept, now) {
   if (!Array.isArray(now)) return kept === null
@@ -36,10 +53,10 @@ function maskPatternsFor (target) {
   }
   const patterns = []
   for (const name of names) {
-    const words = name.match(/[\p{L}\p{N}]+/gu)
+    const words = name.match(WORD_RUN_RE)
     if (!words?.length) continue
-    const literalName = words.join('[^\\p{L}\\p{N}]+')
-    patterns.push(new RegExp(`(^|[^\\p{L}\\p{N}])${literalName}(?=$|[^\\p{L}\\p{N}])`, 'giu'))
+    const literalName = words.join(NON_WORD_RUN_SRC)
+    patterns.push(new RegExp(`(^|${NON_WORD_CHAR_SRC})${literalName}(?=$|${NON_WORD_CHAR_SRC})`, WORD_CI_FLAGS))
   }
   // `masked`: results by source, valid as long as the names (the signature) are. `from`: the fields the names were read from.
   const entry = { signature, patterns, masked: new Map(), from: kept }

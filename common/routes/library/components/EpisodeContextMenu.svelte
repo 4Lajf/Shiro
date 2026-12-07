@@ -1,7 +1,8 @@
 <script>
   // The right-click menu of an episode row in a show's Library panel. Every gesture the row answers to is in it, named beside
   // its entry (owner 2026-11-10: hidden gestures are fine "as long as context menu documents this").
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { registerBackOverlay } from '@/modules/navigation.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { Search, Download, Play, Trash2, Info, FileQuestion, RotateCcw, RefreshCw } from 'lucide-svelte'
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
@@ -89,7 +90,19 @@
     }
   }
 
-  $: label = (action) => (gestures[action] || []).join(', ')
+  let unregisterBack = null
+  $: if (menuOpen && !unregisterBack) {
+    unregisterBack = registerBackOverlay(() => { close(); return true })
+  } else if (!menuOpen && unregisterBack) {
+    unregisterBack()
+    unregisterBack = null
+  }
+  onDestroy(() => {
+    unregisterBack?.()
+    unregisterBack = null
+  })
+
+  $: label = (action) => (SUPPORTS.isTV ? '' : (gestures[action] || []).join(', '))
 </script>
 
 <svelte:window on:keydown={onWindowKey} />

@@ -1,5 +1,6 @@
 import { navigateDPad as moveFocus } from './dpadNavigate.js'
 import { keepsArrowKey } from './dpadChoice.js'
+import { raiseMenu, MENU_OWNER } from './heldMenu.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, ELECTRON } from '@/modules/bridge.js'
 import { OPEN_WINDOW_SELECTOR, topWindow, entryControl } from '@/modules/lib/windowFocus.js'
@@ -630,9 +631,35 @@ function navigateDPad(direction = 'up') {
   // }
 }
 
+/**
+ * Open the context menu for the currently focused TV/keyboard element (called by native Android TV Hold-OK / Menu key
+ * in MainActivity.java, and by the ContextMenu key on keyboards/remotes).
+ */
+export function openFocusedContextMenu () {
+  const active = document.activeElement
+  if (!active || active === document.body) return false
+  const owner = active.closest?.(MENU_OWNER)
+  if (!owner) return false
+  const rect = owner.getBoundingClientRect()
+  const cx = Math.round(rect.left + rect.width * 0.5)
+  const cy = Math.round(rect.top + Math.min(rect.height * 0.5, 80))
+  return raiseMenu(owner, cx, cy)
+}
+
+if (typeof window !== 'undefined') {
+  window.__shiruOpenContextMenu = openFocusedContextMenu
+}
+
 // hacky, but make sure keybinds system loads first so it can prevent this from running
 queueMicrotask(() => {
   document.addEventListener('keydown', e => {
+    if (e.key === 'ContextMenu' && SUPPORTS.isAndroid) {
+      if (openFocusedContextMenu()) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      return
+    }
     if (!DirectionKeyMap[e.key]) {
       lastInteractionMethod = 'keyboard'
       return

@@ -1,6 +1,6 @@
 <script context='module'>
   const badgeKeys = ['title', 'search', 'genre', 'genre_not', 'tag', 'tag_not', 'season', 'year', 'format', 'format_not', 'status', 'status_not', 'sort', 'hideSubs', 'hideMyAnime', 'hideStatus', 'showMyAnime', 'showStatus']
-  const badgeDisplayNames = { title: BookUser, search: Type, genre: Hash, genre_not: Hash, tag: Hash, tag_not: Hash, season: CalendarRange, year: Leaf, format: Tv, format_not: MonitorUp, status: MonitorPlay, status_not: MonitorX, sort: ArrowDownWideNarrow, hideMyAnime: EyeOff, showMyAnime: Hourglass, hideSubs: Mic }
+  const badgeDisplayNames = { title: BookUser, search: Type, genre: Hash, genre_not: Hash, tag: Hash, tag_not: Hash, season: CalendarRange, year: Leaf, format: Tv, format_not: MonitorUp, status: MonitorPlay, status_not: MonitorX, sort: ArrowDownWideNarrow, hideMyAnime: EyeOff, showMyAnime: Hourglass, hideSubs: AudioLines }
   const sortOptions = { TITLE_ROMAJI: 'Title', SEARCH_MATCH: 'Relevance', START_DATE_DESC: 'Release Date', SCORE_DESC: 'Score', POPULARITY_DESC: 'Popularity', UPDATED_AT_DESC: 'Date Updated', UPDATED_TIME_DESC: 'Last Updated', STARTED_ON_DESC: 'Start Date', FINISHED_ON_DESC: 'Completed Date', PROGRESS_DESC: 'Your Progress', USER_SCORE_DESC: 'Your Score' }
   const formatOptions = { TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }
 
@@ -21,7 +21,7 @@
   import Helper from '@/modules/providers/helper.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
-  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
 
   const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
   const SEASON_OPTIONS = [
@@ -396,7 +396,7 @@
         <div class='align-self-end'>
           <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
             <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <Mic size='1.625rem' />
+              <AudioLines size='1.625rem' />
             </label>
           </button>
         </div>
@@ -542,7 +542,7 @@
     box-shadow: 0 0 0 0.2rem var(--danger-color) !important;
   }
 
-  @media (max-width: 768px), (max-height: 450px), (max-width: 1000px) and (max-height: 540px), (hover: none) and (pointer: none) {
+  @media (max-width: 768px), (max-height: 450px), (max-width: 1000px) and (max-height: 540px) {
     .d-advanced-title {
       flex-basis: 0;
       flex-grow: 1;
@@ -556,30 +556,34 @@
       display: flex !important;
     }
   }
-  /* A TV folds the filters behind their button as a narrow window does: at 1920 pixels its page still holds only a narrow
-     window's worth of rem (css.css :root.tv), and the six filters were cut to "Se..." (TV look of 3 Dec). */
-  :global(:root.tv) .d-advanced-title { flex-basis: 0; flex-grow: 1; max-width: 100%; min-width: 20rem !important; }
-  :global(:root.tv) .d-advanced-search { display: none !important; }
-  :global(:root.tv) .d-advanced-search-toggle { display: flex !important; }
-  /* A TV: the search bar scrolls away with the page, so it never covers the poster the remote is on (it hid its top and ring). */
+  /* At 0.64vw (156rem wide), Android TVs show the full PC desktop search bar (Title, Genres, Season, Format, Status, Sort)
+     on one clean row, even at 960x540 CSS viewport (< 992px lg breakpoint and <= 540px height). */
   :global(:root.tv) .search-container { position: static !important; }
-  /* A TV: no shade under the search bar, since nothing scrolls beneath it there; it hung as a dark band across the posters
-     with Advanced Search open (review of 3 Dec). */
   :global(:root.tv) form.search-container::after { display: none; }
-  /* A TV with Advanced Search open: three filters to a row, so each keeps room for its words (all six on one row cut Year
-     down to its arrow; look of 3 Dec). */
-  :global(:root.tv) .search-container > .row > .col-lg:not(.d-advanced-title),
+  :global(:root.tv) .d-advanced-search.d-flex { display: flex !important; }
+  :global(:root.tv) .d-advanced-search-toggle { display: none !important; }
+  :global(:root.tv) .search-container > .row > .col-lg,
   :global(:root.tv) .search-container > .row > .col-sm {
-    flex: 0 0 33.333%;
-    max-width: 33.333%;
-    min-width: 0;
+    flex: 1 1 0 !important;
+    max-width: none !important;
+    min-width: 0 !important;
+  }
+  :global(:root.tv) .search-container > .row > .col-lg:first-child {
+    flex: 1.75 1 0 !important;
   }
   @media (hover: none) and (pointer: none) {
-    .search-container > .row > .col-lg:not(.d-advanced-title),
+    .search-container { position: static !important; }
+    form.search-container::after { display: none; }
+    .d-advanced-search.d-flex { display: flex !important; }
+    .d-advanced-search-toggle { display: none !important; }
+    .search-container > .row > .col-lg,
     .search-container > .row > .col-sm {
-      flex: 0 0 33.333%;
-      max-width: 33.333%;
-      min-width: 0;
+      flex: 1 1 0 !important;
+      max-width: none !important;
+      min-width: 0 !important;
+    }
+    .search-container > .row > .col-lg:first-child {
+      flex: 1.75 1 0 !important;
     }
   }
   /* A phone: the field and its five buttons stay on one row (the last button went to a row of its own at a phone's text size). */

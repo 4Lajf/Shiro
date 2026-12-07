@@ -322,6 +322,10 @@
     overflow-x: scroll;
     cursor: grab;
   }
+  :global(:root.tv) .seasonal-row {
+    padding-top: 1.2rem;
+    padding-bottom: 1.8rem;
+  }
   .seasonal-row > :global(*) {
     flex-shrink: 0;
   }

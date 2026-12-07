@@ -234,6 +234,15 @@ const foldedParts = (path) => String(path || '').replace(/\\/g, '/').split('/').
 /** @param {string[]} parts @param {string[]} start */
 const startsWithParts = (parts, start) => start.length <= parts.length && start.every((part, at) => parts[at] === part)
 
+// capacitor-nodejs on Android is built --without-intl (no ICU), so avoid parse-time /\p{L}/u literals.
+const WORD_CHAR_RE = (() => {
+  try {
+    return new RegExp('[\\p{L}\\p{N}]', 'u')
+  } catch {
+    return /[a-zA-Z0-9\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u1E00-\u1EFF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF66-\uFF9F]/
+  }
+})()
+
 /**
  * The files that belong to the wanted videos and come with them: by what a release looks like on disk, never by a file's claim.
  * - A subtitle or audio file named after the video ("Show - 01.mkv": "Show - 01.ass", "Show - 01.eng.srt", "Show - 01 [5.1].mka"),
@@ -274,7 +283,7 @@ export function episodeCompanions (files, wanted) {
     const belongs = kept.some((video) => {
       if (!video.stem) return false
       // "01.mkv" owns "01.ass" and "01.eng.ass", never "010.ass": what follows the video's name is not a letter or a digit.
-      const named = file.name.startsWith(video.stem) && !/[\p{L}\p{N}]/u.test(file.name.charAt(video.stem.length))
+      const named = file.name.startsWith(video.stem) && !WORD_CHAR_RE.test(file.name.charAt(video.stem.length))
       return named || file.dir.includes(video.stem)
     })
     if (!belongs) continue

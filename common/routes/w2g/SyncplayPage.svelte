@@ -1450,6 +1450,12 @@
       grid-column: 1 / -1;
     }
   }
+  :global(:root.tv) .connect-row {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  :global(:root.tv) .connect-btn {
+    grid-column: auto;
+  }
   .field-label {
     display: block;
     font-size: 1.2rem;

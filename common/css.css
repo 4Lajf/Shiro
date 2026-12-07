@@ -346,20 +346,20 @@
   }
 }
 
-/* A TV (no touch screen and no mouse: only a remote) is read from a sofa: everything is sized from the screen's width, the same
-   share of it at every TV resolution (on the usual TV page 960 wide: 9.6 px to the rem, where a window that wide has 7.7). */
+/* A TV (no touch screen and no mouse: only a remote) is read from a sofa: sized from the screen's width at 0.64vw
+   (156rem x 88rem, ~1.24x desktop physical size on 1080p/4K TVs: crisp 10-foot legibility while keeping full PC desktop layouts). */
 @media (hover: none) and (pointer: none) {
   :root {
-    --default-html-font-size: 1vw;
-    --default-html-font-size-1600: 1vw;
-    --default-html-font-size-1920: 1vw;
+    --default-html-font-size: 0.64vw;
+    --default-html-font-size-1600: 0.64vw;
+    --default-html-font-size-1920: 0.64vw;
   }
 }
 /* The same for a TV the Android app recognises by its name (capacitor main.js). */
 :root.tv {
-  --default-html-font-size: 1vw;
-  --default-html-font-size-1600: 1vw;
-  --default-html-font-size-1920: 1vw;
+  --default-html-font-size: 0.64vw;
+  --default-html-font-size-1600: 0.64vw;
+  --default-html-font-size-1920: 0.64vw;
 }
 
 @media (min-width: 769px) {
@@ -959,27 +959,104 @@ img[src=''], img[src=' '] {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
   }
 }
-:root.tv .btn-secondary:focus-visible {
-  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+/* Native Android TV focus presentation:
+   - Dense controls (inputs, selects, headers, icon buttons) get a crisp inner white ring so they NEVER clip
+     inside headers, cover adjacent labels ("Unlimited", "On", mic icon), or alter layout positioning.
+   - Cards & primary CTAs get the iconic Android TV outer white ring + translucent halo + 1.03x elevation lift.
+   Applied on both :focus and :focus-visible so programmatic focus on boot, route change, or modal open is always visible. */
+:root.tv a[href],
+:root.tv button,
+:root.tv input,
+:root.tv select,
+:root.tv textarea,
+:root.tv [tabindex]:not([tabindex='-1']) {
+  scroll-margin-block: 6rem;
+  scroll-margin-inline: 5rem;
 }
-/* A blue button (Continue, Create Lobby, Update now, Choose show) is the ring's own blue, so on a TV its ring goes outside it with a
-   dark gap, as on a switch that is on; it is lifted over its neighbours so the field beside it does not cover the ring (review of
-   4 Dec). */
-@media (hover: none) and (pointer: none) {
-  .btn.btn-primary:focus-visible,
-  .dialog-btn.dialog-btn-primary:focus-visible,
-  .prompt-btn.prompt-btn-primary:focus-visible {
-    position: relative;
-    z-index: 1;
-    box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
-  }
+:root.tv *:focus:not([tabindex='-1'], .modal, .modal-soft, .modal-soft-dialog),
+:root.tv *:focus-visible:not([tabindex='-1'], .modal, .modal-soft, .modal-soft-dialog) {
+  outline: none !important;
+  box-shadow: inset 0 0 0 2.5px #ffffff !important;
+}
+:root.tv .episode-card,
+:root.tv .small-card-ct,
+:root.tv .poster-hitbox,
+:root.tv .full-card-ct,
+:root.tv .week-entry,
+:root.tv .hero-btn,
+:root.tv .cta {
+  transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 0.14s ease, outline-color 0.12s ease;
+}
+:root.tv .episode-card:focus,
+:root.tv .episode-card:focus-visible,
+:root.tv .small-card-ct:focus,
+:root.tv .small-card-ct:focus-visible,
+:root.tv .poster-hitbox:focus,
+:root.tv .poster-hitbox:focus-visible,
+:root.tv .full-card-ct:focus,
+:root.tv .full-card-ct:focus-visible,
+:root.tv .week-entry:focus,
+:root.tv .week-entry:focus-visible,
+:root.tv .hero-btn:focus,
+:root.tv .hero-btn:focus-visible,
+:root.tv .cta:focus,
+:root.tv .cta:focus-visible {
+  position: relative;
+  z-index: 6;
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.2), 0 10px 24px rgba(0, 0, 0, 0.52) !important;
+}
+:root.tv .episode-card:focus,
+:root.tv .episode-card:focus-visible,
+:root.tv .small-card-ct:focus,
+:root.tv .small-card-ct:focus-visible,
+:root.tv .poster-hitbox:focus,
+:root.tv .poster-hitbox:focus-visible,
+:root.tv .full-card-ct:focus,
+:root.tv .full-card-ct:focus-visible,
+:root.tv .hero-btn:focus,
+:root.tv .hero-btn:focus-visible,
+:root.tv .cta:focus,
+:root.tv .cta:focus-visible {
+  transform: scale(1.03);
+}
+:root.tv .sidebar .nav-link:focus,
+:root.tv .sidebar .nav-link:focus-visible {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 2.5px #ffffff !important;
+}
+:root.tv .sidebar .nav-link:focus .nav-link-text,
+:root.tv .sidebar .nav-link:focus-visible .nav-link-text,
+:root.tv .sidebar .nav-link:focus > span,
+:root.tv .sidebar .nav-link:focus-visible > span {
+  color: #ffffff !important;
+}
+:root.tv .custom-switch input[type='checkbox']:focus + label::before,
+:root.tv .custom-switch input[type='checkbox']:focus-visible + label::before,
+:root.tv .custom-checkbox input[type='checkbox']:focus + label::before,
+:root.tv .custom-checkbox input[type='checkbox']:focus-visible + label::before {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 1px !important;
+  box-shadow: none !important;
+}
+:root.tv .custom-switch input[type='checkbox']:focus,
+:root.tv .custom-checkbox input[type='checkbox']:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+:root.tv .btn-secondary:focus-visible,
+:root.tv .btn-secondary:focus {
+  box-shadow: inset 0 0 0 2.5px #ffffff, 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
 }
 :root.tv .btn.btn-primary:focus-visible,
+:root.tv .btn.btn-primary:focus,
 :root.tv .dialog-btn.dialog-btn-primary:focus-visible,
-:root.tv .prompt-btn.prompt-btn-primary:focus-visible {
-  position: relative;
-  z-index: 1;
-  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
+:root.tv .dialog-btn.dialog-btn-primary:focus,
+:root.tv .prompt-btn.prompt-btn-primary:focus-visible,
+:root.tv .prompt-btn.prompt-btn-primary:focus {
+  box-shadow: inset 0 0 0 2.5px #ffffff, 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
 }
 
 .modal-soft-ellipse {

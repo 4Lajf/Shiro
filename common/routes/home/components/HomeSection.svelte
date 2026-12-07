@@ -181,6 +181,10 @@
     min-height: 25rem;
     cursor: grab;
   }
+  :global(:root.tv) .gallery {
+    padding-top: 1.2rem;
+    padding-bottom: 1.8rem;
+  }
   .gallery :global(.item.small-card) {
     width: 19rem !important;
   }

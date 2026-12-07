@@ -1,7 +1,7 @@
 import { createHold, HELD_TIP_MS } from './pressHold.js'
 import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, FOCUS_STOP, holdsControl } from './tipPress.js'
 import { hasNoHover } from './noHover.js'
-import { raiseMenu, dropNativeEcho } from './heldMenu.js'
+import { raiseMenu, dropNativeEcho, MENU_OWNER } from './heldMenu.js'
 
 /**
  * Where there is no hover (owner 2026-11-10: Android/TV matters; 2026-11-11: hover text stays the desktop way and the same words
@@ -72,8 +72,18 @@ function placeForFocus (tip, rect, gap) {
   tip.style.top = `${spot.top}px`
 }
 
-/** Puts plain text with a hover text in the focus order where there is no hover. @param {Element} el */
+/** Puts plain text with a hover text in the focus order where there is no hover. On TV, plain labels/countdowns
+ * inside cards skip extra D-pad stops (cards surface their tips on card focus so navigation stays 1 card = 1 stop),
+ * while standalone plain-text tips outside cards (e.g. Details stats/spoiler tags) remain reachable per R145/R152.
+ * @param {Element} el */
 function giveFocusStop (el) {
+  if (onTV() && el.closest?.(`${MENU_OWNER}, .small-card-ct, .episode-card, .full-card-ct, .week-entry`)) {
+    if (el.hasAttribute(FOCUS_STOP)) {
+      el.removeAttribute('tabindex')
+      el.removeAttribute(FOCUS_STOP)
+    }
+    return
+  }
   // A stop given before its control showed up inside it is taken back: the remote goes to the control (review of 4 Dec).
   if (el.hasAttribute(FOCUS_STOP) && holdsControl(el)) {
     el.removeAttribute('tabindex')
@@ -95,7 +105,8 @@ function swallowNextClick () {
 /** Whether focus came by keyboard or remote (not by a click or a tap). @param {EventTarget | null} target */
 function focusedByKeys (target) {
   try {
-    return target instanceof Element && target.matches(':focus-visible')
+    if (!(target instanceof Element)) return false
+    return target.matches(':focus-visible') || (onTV() && target === document.activeElement)
   } catch {
     return false
   }
@@ -248,8 +259,14 @@ export function hoverTip (node, param) {
 
   function onFocusIn (e) {
     if (!hasContent() || !focusedByKeys(e.target)) return
-    // Under the element, or above it when there is no room below; never beside it over its neighbours (review of 4 Dec).
-    const showUnder = () => { const rect = node.getBoundingClientRect(); showFor(rect.left - GAP, rect.bottom); placeForFocus(tip, rect, GAP) }
+    // Under the element (or below the whole card on TV so the tip never covers the focused show's title),
+    // or above it when there is no room below; never beside it over its neighbours (review of 4 Dec + council review).
+    const showUnder = () => {
+      const anchor = onTV() ? (node.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? node) : node
+      const rect = anchor.getBoundingClientRect()
+      showFor(rect.left - GAP, rect.bottom)
+      placeForFocus(tip, rect, GAP)
+    }
     showUnder()
     if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (node.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }

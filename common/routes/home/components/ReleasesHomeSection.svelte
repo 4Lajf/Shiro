@@ -300,6 +300,10 @@
     min-height: 25rem;
     cursor: grab;
   }
+  :global(:root.tv) .gallery {
+    padding-top: 1.2rem;
+    padding-bottom: 1.8rem;
+  }
   .gallery::-webkit-scrollbar {
     display: none;
   }

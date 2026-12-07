@@ -665,7 +665,7 @@
   </div>
 </SettingCard>
 {#if !$playPage}
-  <SettingCard title='Auto-hide miniplayer' description='Tuck the miniplayer away while paused. It comes back on hover or when playback resumes.'>
+  <SettingCard title='Auto-hide miniplayer' description={SUPPORTS.isAndroid ? 'Tuck the miniplayer away while paused. It comes back when playback resumes.' : 'Tuck the miniplayer away while paused. It comes back on hover or when playback resumes.'}>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='autohide-miniplayer' bind:checked={settings.autoHideMiniplayer} />
       <label for='autohide-miniplayer'>{settings.autoHideMiniplayer ? 'On' : 'Off'}</label>
@@ -710,7 +710,7 @@
   </SettingCard>
 {/if}
 {#if SUPPORTS.isAndroid}
-  <SettingCard title='Subtitle fonts (Android)' description='Fonts embedded inside MKV files are loaded automatically by libmpv. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
+  <SettingCard title='Subtitle fonts (Android)' description='Fonts embedded inside MKV files are loaded automatically by the player. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
     <div class='d-flex flex-column gap-10 mw-full w-400'>
       <div class='font-size-12 text-muted'>
         MKV embedded fonts: <strong class='text-success'>Automatic</strong> (preserved even during server transcoding)
@@ -718,7 +718,7 @@
       {#if !SUPPORTS.isTV}
         <div class='d-flex flex-wrap align-items-center gap-10'>
           <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
-          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
+          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
             <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
           </button>
         </div>

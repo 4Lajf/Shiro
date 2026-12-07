@@ -3050,12 +3050,13 @@
   $: if (!immersed || miniplayer || paused || wasPaused != null) {
     seekbarProgress = safeduration ? (currentTime / safeduration) * 100 : 0
   }
-  $: updateAndroidMediaSession(media, !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), paused, safeduration, playbackRate, hasLast, hasNext)
+  $: updateAndroidMediaSession(media, !!src && !externalPlayback && ((((!$playPage && !SUPPORTS.isTV) || $page === page.PLAYER) && appActive) || $pictureInPicture), $page === page.PLAYER && !Object.keys($modal || {}).length, paused, safeduration, playbackRate, hasLast, hasNext)
 
-  function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
+  function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && ((((!$playPage && !SUPPORTS.isTV) || $page === page.PLAYER) && appActive) || $pictureInPicture), playerOnScreen = $page === page.PLAYER && !Object.keys($modal || {}).length, isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
     const liveTime = getEffectiveTime()
     ANDROID.setMediaSession?.({
       active,
+      playerOnScreen,
       playing: active && !isPaused,
       title: np?.title || 'Shiru',
       subtitle: np?.media?.format === 'MOVIE' && (np.media?.episodes ?? 0) <= 1 ? 'The Movie' : [np?.episode === 0 || np?.episode ? `Episode ${np.episode}${np.media?.episodes ? ` of ${np.media.episodes}` : ''}` : '', np?.episodeTitle].filter(Boolean).join(' - ') || 'Watching',

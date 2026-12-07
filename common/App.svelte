@@ -30,6 +30,7 @@
   import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
   import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
   import TvRemoteModal from '@/modals/TvRemoteModal.svelte'
+  import TvRemoteHint from '@/components/TvRemoteHint.svelte'
   import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import { SUPPORTS } from '@/modules/support.js'
@@ -38,6 +39,7 @@
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
   import { initGamepadNavigation } from '@/modules/lib/gamepadNavigate.js'
+  import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
   import { MPV } from '@/modules/bridge.js'
   import { settings as appSettings } from '@/modules/settings.js'
   import '@/modules/themes.js'
@@ -87,6 +89,12 @@
     }
     // Household TV startup profile picker when 2+ profiles exist on Android TV.
     if (SUPPORTS.isTV) {
+      // Auto-focus the initial page entry control on TV boot so the remote cursor is immediately visible.
+      setTimeout(() => {
+        if (!modal.length && (!document.activeElement || document.activeElement === document.body)) {
+          focusPageEntry()
+        }
+      }, 600)
       let alreadyPicked = false
       try { alreadyPicked = sessionStorage.getItem('tvProfilePicked') === '1' } catch {}
       if (!alreadyPicked) {
@@ -122,8 +130,9 @@
   <AnimeNoteModal />
   <BulkGrabConfirmDialog />
   <TvRemoteModal />
+  <TvRemoteHint />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
-    <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
+    <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS && !SUPPORTS.isTV ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
     <TorrentModal />
     <OverridesModal />

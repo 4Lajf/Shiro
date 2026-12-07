@@ -287,25 +287,14 @@
       grid-template-columns: repeat(7, minmax(25rem, 1fr));
     }
   }
-  /* A TV shows four whole days at a time and the remote moves a day at a time: the week opened with a half day cut at each edge. */
+  /* At 0.64vw (156rem wide), all 7 days of the week fit side-by-side (~21rem per column) identically to PC,
+     while respecting PC's 19rem column floor if text scale is increased. */
   :global(:root.tv) .week-grid {
-    grid-template-columns: repeat(7, 25%);
-  }
-  :global(:root.tv) .week-frame {
-    scroll-snap-type: x mandatory;
-  }
-  :global(:root.tv) .week-grid > :global(*) {
-    scroll-snap-align: start;
+    grid-template-columns: repeat(7, minmax(19rem, 1fr));
   }
   @media (hover: none) and (pointer: none) {
     .week-grid {
-      grid-template-columns: repeat(7, 25%);
-    }
-    .week-frame {
-      scroll-snap-type: x mandatory;
-    }
-    .week-grid > :global(*) {
-      scroll-snap-align: start;
+      grid-template-columns: repeat(7, minmax(19rem, 1fr));
     }
   }
   .week-empty {

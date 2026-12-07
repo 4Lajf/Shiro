@@ -1,4 +1,6 @@
 import { COMMON, ELECTRON, ANDROID } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
+import { rememberContentFocus, focusPageEntry } from '@/modules/lib/dpadNavigate.js'
 import { settings } from '@/modules/settings.js'
 import { writable } from 'simple-store-svelte'
 import { cache } from '@/modules/cache.js'
@@ -382,6 +384,23 @@ class HistoryManager {
         document.exitFullscreen()
         return
       }
+      // Native Android TV Back ergonomics: when deep inside non-player page content (no modal, no history to pop),
+      // pressing Back remembers focus and returns cleanly to the left navigation rail instead of immediately threatening to exit.
+      const isTv = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
+      if (isTv && !modal.length && !canGoBack.value && page.value !== page.PLAYER) {
+        const active = document.activeElement
+        if (active && active.closest?.('.router-slot')) {
+          rememberContentFocus(active)
+          const activeNav = /** @type {HTMLElement | null} */ (
+            document.querySelector('.sidebar [data-dpad-active]') ??
+            document.querySelector('.sidebar .nav-link')
+          )
+          if (activeNav) {
+            activeNav.focus({ preventScroll: true })
+            return
+          }
+        }
+      }
 
       if (canGoBack.value) this.goBack()
       else if (minimizeApp) {
@@ -569,8 +588,8 @@ class HistoryManager {
       }
     } finally {
       this.ignoreNext = false
+      this.isNavigating = false
     }
-    this.isNavigating = false
     this.syncState()
     debug('Navigated to index', index, 'state', JSON.stringify(state))
   }
@@ -670,6 +689,15 @@ class HistoryManager {
     } else {
       this.resetModals()
       this.setIgnoreNext(() => page.set(value))
+      if (SUPPORTS.isTV && value !== 'player') {
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            if (!modal.length && (!document.activeElement || document.activeElement === document.body)) {
+              focusPageEntry()
+            }
+          }, 80)
+        })
+      }
     }
   }
 

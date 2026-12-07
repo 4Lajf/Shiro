@@ -897,14 +897,24 @@
   :global(:root.tv) .details {
     overflow-y: auto;
   }
+  :global(:root.tv) .banner {
+    height: 12rem;
+  }
   :global(:root.tv) .body {
+    margin-top: -6rem;
     flex: 0 0 auto;
     overflow: visible;
+  }
+  :global(:root.tv) .poster {
+    width: 9.5rem;
   }
   :global(:root.tv) .static {
     flex: 0 0 auto;
     max-height: none;
     overflow: visible;
+  }
+  :global(:root.tv) .synopsis {
+    display: block;
   }
   :global(:root.tv) .episodes {
     flex: 0 0 auto;
@@ -926,14 +936,24 @@
     .details {
       overflow-y: auto;
     }
+    .banner {
+      height: 12rem;
+    }
     .body {
+      margin-top: -6rem;
       flex: 0 0 auto;
       overflow: visible;
+    }
+    .poster {
+      width: 9.5rem;
     }
     .static {
       flex: 0 0 auto;
       max-height: none;
       overflow: visible;
+    }
+    .synopsis {
+      display: block;
     }
     .episodes {
       flex: 0 0 auto;
