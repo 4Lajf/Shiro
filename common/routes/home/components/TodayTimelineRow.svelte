@@ -605,7 +605,6 @@
     aspect-ratio: 161 / 230;
     border-radius: 0.4rem;
     padding: 12px;
-    margin-bottom: 0 !important;
     background: var(--dark-color-light);
     border: 0;
   }

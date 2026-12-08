@@ -492,7 +492,7 @@
   <!-- Left side: calm #17191c editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
   {#key currentStatic?.id}
     <div class='hero-stagecol cursor-default'>
-      {#if logoUrl}
+      {#if logoUrl && !SUPPORTS.isPhone}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button
@@ -1304,66 +1304,57 @@
     }
   }
 
-  /* A phone's hero: clear artwork up top, full-width centered logo treatment over a smooth bottom scrim, clean metadata & actions. */
+  /* A phone's hero: unobstructed 16:9 artwork up top fading into --dark-color, crisp typography & actions underneath. */
+  :global(:root.phone) .hero-picture {
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: 224px !important;
+  }
   :global(:root.phone) .hero-mobile-scrim {
     background: linear-gradient(
-      0deg,
-      var(--dark-color) 0%,
-      hsla(var(--dark-color-hsl), 0.96) 24%,
-      hsla(var(--dark-color-hsl), 0.72) 44%,
-      hsla(var(--dark-color-hsl), 0.24) 62%,
-      hsla(var(--dark-color-hsl), 0) 76%
+      180deg,
+      hsla(var(--dark-color-hsl), 0) 0%,
+      hsla(var(--dark-color-hsl), 0) 34%,
+      hsla(var(--dark-color-hsl), 0.52) 48%,
+      var(--dark-color) 59%,
+      var(--dark-color) 100%
     ) !important;
   }
   :global(:root.phone) .hero-art :global(.hero-backdrop) {
-    object-position: center 18%;
+    object-position: center 20%;
   }
   :global(:root.phone) .hero-stagecol {
     top: max(12px, var(--safe-area-top, 0px)) !important;
     left: 14px !important;
     right: 14px !important;
     bottom: 8px !important;
-    align-items: center !important;
-  }
-  :global(:root.phone) .hero-logo-slot {
-    align-items: center !important;
-    width: 100% !important;
-    margin-bottom: 10px !important;
-  }
-  :global(:root.phone) .hero-logo-hit {
-    width: 100% !important;
-    align-items: center !important;
-  }
-  :global(:root.phone) .hero-logo {
-    max-height: min(94px, 100%) !important;
-    max-width: 80% !important;
-    width: auto;
-    object-position: center bottom;
-    filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.72));
+    align-items: flex-start !important;
   }
   :global(:root.phone) .hero-title-fallback {
-    font-size: 23px !important;
+    font-size: 20px !important;
     font-weight: 800 !important;
-    line-height: 1.15 !important;
-    text-align: center;
-    margin-bottom: 8px !important;
-    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+    line-height: 1.2 !important;
+    text-align: left;
+    margin-bottom: 6px !important;
+    color: #ffffff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
   }
   :global(:root.phone) .hero-meta {
     margin-bottom: 6px !important;
-    display: flex;
-    justify-content: center;
+    display: block;
   }
   :global(:root.phone) .hero-facts {
     --sep: 14px;
-    justify-content: center;
+    justify-content: flex-start;
     margin-left: 0 !important;
     clip-path: none !important;
     font-size: 12.5px !important;
     line-height: 18px !important;
     max-height: 20px;
     overflow: hidden;
-    color: hsla(0, 0%, 100%, 0.84);
+    color: hsla(0, 0%, 100%, 0.82);
   }
   :global(:root.phone) .hero-facts .fact:first-child {
     padding-left: 0 !important;
@@ -1375,11 +1366,11 @@
     display: -webkit-box !important;
     -webkit-line-clamp: 2 !important;
     line-clamp: 2 !important;
-    text-align: center;
+    text-align: left;
     margin-bottom: 12px !important;
     font-size: 12px !important;
     line-height: 1.45 !important;
-    color: hsla(0, 0%, 100%, 0.72);
+    color: hsla(0, 0%, 100%, 0.68);
   }
   :global(:root.phone) .hero-actions {
     width: 100%;

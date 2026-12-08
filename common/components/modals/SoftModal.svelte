@@ -88,4 +88,8 @@
     box-shadow: unset !important;
     outline: none;
   }
+  /* On phone, DetailsModal (.modal-full) sits at z-index 90 above Bottombar (80); SoftModal (TorrentModal, Overrides, Profiles, etc.) must stack above it. */
+  :global(:root.phone) .modal-soft {
+    z-index: 100 !important;
+  }
 </style>

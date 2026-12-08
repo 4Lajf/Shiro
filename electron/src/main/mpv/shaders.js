@@ -97,17 +97,43 @@ export function extractGlslFilesFromZip (buf) {
 /**
  * Manage Shiru's built-in, Anime4K v4.0.1, and custom user `.glsl` shaders in a single directory.
  * @param {string} rootDir
+ * @param {{ bundledAnime4kDir?: string }} [opts]
  */
-export function createShaderManager (rootDir) {
+export function createShaderManager (rootDir, { bundledAnime4kDir = '' } = {}) {
   const shaderRoot = path.resolve(rootDir)
   const builtinDir = path.join(shaderRoot, 'builtin')
   const anime4kDir = path.join(shaderRoot, 'anime4k')
   const customDir = path.join(shaderRoot, 'custom')
+  const bundledDir = bundledAnime4kDir ? path.resolve(bundledAnime4kDir) : ''
+  let bundledSynced = false
+  let userRemovedBundled = false
 
   function ensureDirs () {
     fs.mkdirSync(builtinDir, { recursive: true })
     fs.mkdirSync(anime4kDir, { recursive: true })
     fs.mkdirSync(customDir, { recursive: true })
+  }
+
+  function hasBundledAnime4K () {
+    return Boolean(bundledDir && fs.existsSync(path.join(bundledDir, 'Anime4K_Clamp_Highlights.glsl')))
+  }
+
+  function ensureBundledAnime4K () {
+    if (!bundledDir || userRemovedBundled) return
+    if (bundledSynced && fs.existsSync(path.join(anime4kDir, 'Anime4K_Clamp_Highlights.glsl'))) return
+    try {
+      if (!fs.existsSync(bundledDir)) return
+      const entries = listGlslInDir(bundledDir)
+      if (!entries.length) return
+      fs.mkdirSync(anime4kDir, { recursive: true })
+      for (const name of entries) {
+        const dest = path.join(anime4kDir, name)
+        if (!fs.existsSync(dest)) {
+          fs.copyFileSync(path.join(bundledDir, name), dest)
+        }
+      }
+      bundledSynced = true
+    } catch {}
   }
 
   function ensureBuiltinShader (filename) {
@@ -140,6 +166,7 @@ export function createShaderManager (rootDir) {
 
   function listShaders () {
     ensureDirs()
+    ensureBundledAnime4K()
     const a4kFiles = listGlslInDir(anime4kDir)
     const customFiles = listGlslInDir(customDir).map((name) => {
       const fullPath = path.join(customDir, name)
@@ -164,6 +191,7 @@ export function createShaderManager (rootDir) {
       supported: true,
       shaderDir: shaderRoot,
       anime4kInstalled,
+      anime4kBundled: hasBundledAnime4K(),
       anime4kCount: a4kFiles.length,
       anime4kVersion: ANIME4K_RELEASE.version,
       anime4kFiles: a4kFiles,
@@ -220,6 +248,8 @@ export function createShaderManager (rootDir) {
   }
 
   function removeAnime4K () {
+    userRemovedBundled = true
+    bundledSynced = false
     try {
       fs.rmSync(anime4kDir, { recursive: true, force: true })
     } catch {}
@@ -304,6 +334,7 @@ export function createShaderManager (rootDir) {
       return { presetId: 'custom', modeLabel: 'Custom', sharpen: 0, files, missingAnime4K: false }
     }
     if (spec.requiresAnime4K) {
+      ensureBundledAnime4K()
       const files = spec.anime4kFiles.map((f) => path.join(anime4kDir, f)).filter((p) => fs.existsSync(p))
       if (files.length === spec.anime4kFiles.length) {
         return { presetId: preset.id, modeLabel: spec.modeLabel, sharpen: 0, files, missingAnime4K: false }

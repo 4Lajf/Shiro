@@ -425,6 +425,25 @@ await engine.destroy()
     assert.equal(mgr.listShaders().customShaders.length, 0)
     mgr.removeAnime4K()
     assert.equal(mgr.listShaders().anime4kInstalled, false)
+
+    // Bundled Anime4K v4.0.1 assets exist in both Electron & Android and auto-sync on startup.
+    const electronBundled = path.resolve('electron/resources/shaders/anime4k')
+    const androidBundled = path.resolve('capacitor/android/app/src/main/assets/shaders/anime4k')
+    assert.equal(fs.existsSync(path.join(electronBundled, 'Anime4K_Clamp_Highlights.glsl')), true, 'Electron bundled Anime4K present')
+    assert.equal(fs.existsSync(path.join(androidBundled, 'Anime4K_Clamp_Highlights.glsl')), true, 'Android bundled Anime4K present')
+    const bundledTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-bundled-a4k-'))
+    try {
+      const bundledMgr = createShaderManager(bundledTmp, { bundledAnime4kDir: electronBundled })
+      const inv = bundledMgr.listShaders()
+      assert.equal(inv.anime4kInstalled, true, 'bundled Anime4K auto-installs on first listShaders')
+      assert.equal(inv.anime4kBundled, true, 'anime4kBundled reported true')
+      assert.ok(inv.anime4kCount >= 37, 'all official Anime4K shaders synced')
+      const autoChain = bundledMgr.resolveShaderChain('a4k-auto', [], { quality: 'fast', videoHeight: 1080 })
+      assert.equal(autoChain.missingAnime4K, false)
+      assert.equal(autoChain.files.length, 6)
+    } finally {
+      fs.rmSync(bundledTmp, { recursive: true, force: true })
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }

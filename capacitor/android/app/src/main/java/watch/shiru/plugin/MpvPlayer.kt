@@ -1524,11 +1524,18 @@ vec4 hook() {
         val a4kArr = JSArray()
         for (n in a4kList) a4kArr.put(n)
 
+        val a4kBundled = try {
+            (context.assets.list("shaders/anime4k") ?: emptyArray()).contains("Anime4K_Clamp_Highlights.glsl")
+        } catch (_: Exception) {
+            false
+        }
+
         return JSObject()
             .put("ok", true)
             .put("supported", true)
             .put("shaderDir", shaderRootDir().absolutePath)
             .put("anime4kInstalled", a4kInstalled)
+            .put("anime4kBundled", a4kBundled)
             .put("anime4kCount", a4kList.size)
             .put("anime4kVersion", "4.0.1")
             .put("anime4kFiles", a4kArr)

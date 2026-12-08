@@ -215,6 +215,7 @@
   let shaderInventory = {
     supported: false,
     anime4kInstalled: false,
+    anime4kBundled: false,
     anime4kCount: 0,
     anime4kVersion: ANIME4K_RELEASE.version,
     customShaders: []
@@ -246,6 +247,7 @@
         shaderInventory = {
           supported: !!res.supported,
           anime4kInstalled: !!res.anime4kInstalled,
+          anime4kBundled: !!res.anime4kBundled,
           anime4kCount: Number(res.anime4kCount) || 0,
           anime4kVersion: res.anime4kVersion || ANIME4K_RELEASE.version,
           customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
@@ -1030,9 +1032,11 @@
           {#if shaderInventory.anime4kInstalled}
             <span class='shader-gpu-tag gpu-tag-light d-inline-flex align-items-center gap-5'>
               <CheckCircle2 size='1.35rem' />
-              <span>Anime4K v{shaderInventory.anime4kVersion} ready ({shaderInventory.anime4kCount} shaders)</span>
+              <span>Anime4K v{shaderInventory.anime4kVersion} {shaderInventory.anime4kBundled ? 'included' : 'ready'} ({shaderInventory.anime4kCount} shaders)</span>
             </span>
-            <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Remove Anime4K</button>
+            {#if !shaderInventory.anime4kBundled}
+              <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Remove Anime4K</button>
+            {/if}
           {:else}
             <span class='font-size-12 {activeShaderPreset.requiresAnime4K ? "text-warning" : "text-muted"}'>
               {activeShaderPreset.requiresAnime4K

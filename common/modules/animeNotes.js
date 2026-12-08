@@ -38,6 +38,31 @@ export {
   matchesNoteFilter
 }
 
+const LOCAL_NOTES_KEY = 'shiru-local-anime-notes'
+
+/** @returns {Record<string, { text: string, updatedAt: number }>} */
+function readLocalNotes () {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = localStorage.getItem(LOCAL_NOTES_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** @param {Record<string, { text: string, updatedAt: number }>} map */
+function writeLocalNotes (map) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(LOCAL_NOTES_KEY, JSON.stringify(map))
+  } catch {}
+}
+
+let localNotesMap = readLocalNotes()
+
 /** Monotonic version counter bumped whenever any note is saved, so all surfaces react immediately. */
 export const notesVersion = writable(0)
 
@@ -45,8 +70,8 @@ export const notesVersion = writable(0)
 export const noteEditorState = writable(null)
 
 /**
- * A show's note as it is now. A screen may hold its own copy of a show (a Library row, the open show page): a note saved a
- * moment ago is in the app's show data before that copy is replaced, so that one is read when it carries a note.
+ * A show's note as it is now. Checks the live list entry in mediaCache / media first, then
+ * falls back to Shiru's local-only note store (for shows not on any list, so notes never alter list status).
  * @param {any} media
  * @returns {string}
  */
@@ -54,10 +79,13 @@ export function liveNoteOf (media) {
   const own = noteOf(media)
   if (media?.id == null) return own
   const cached = mediaCache.value?.[media.id]
-  if (!cached || cached === media) return own
-  const notes = cached.mediaListEntry?.notes
-  if (notes === undefined) return own
-  return typeof notes === 'string' ? notes : ''
+  if (cached && cached !== media) {
+    const notes = cached.mediaListEntry?.notes
+    if (notes !== undefined) return typeof notes === 'string' ? notes : ''
+  }
+  if (own) return own
+  const local = localNotesMap[String(media.id)]
+  return typeof local?.text === 'string' ? local.text : ''
 }
 
 /**
@@ -75,18 +103,23 @@ export function closeNoteEditor () {
 }
 
 /**
- * Gather all distinct note labels currently present in the app's media cache (plus optional extra list).
+ * Gather all distinct note labels currently present in the app's media cache and local-only notes.
  * @param {any[]} [extraMedias]
  * @param {{ limit?: number }} [opts]
  */
 export function getKnownNoteLabels (extraMedias = [], opts = {}) {
   const cached = Object.values(mediaCache.value || {})
-  return collectKnownNoteLabels([...(extraMedias || []), ...cached], opts)
+  const localEntries = Object.entries(localNotesMap).map(([id, entry]) => ({
+    id: `local-${id}`,
+    mediaListEntry: { notes: entry?.text || '', updatedAt: entry?.updatedAt || 0 }
+  }))
+  return collectKnownNoteLabels([...(extraMedias || []), ...cached, ...localEntries], opts)
 }
 
 /**
- * Save (or clear with `''`) an anime's note through the ONE unified list writer (`Helper.entry`),
- * keeping AniList, MyAnimeList, LocalList, Companion Sync, and mediaCache 100% in sync.
+ * Save (or clear with `''`) an anime's note without ever changing the show's media list status.
+ * Shows already on a list sync their note via `Helper.entry` (preserving their existing status);
+ * shows not on any list store their note locally in Shiru without adding them to Planning.
  * @param {any} media
  * @param {string} nextNoteText
  * @returns {Promise<{ ok: boolean, notes: string, addedToPlanning: boolean }>}
@@ -94,12 +127,22 @@ export function getKnownNoteLabels (extraMedias = [], opts = {}) {
 export async function saveAnimeNote (media, nextNoteText) {
   if (!media?.id) return { ok: false, notes: '', addedToPlanning: false }
   const latest = mediaCache.value?.[media.id] || media
-  const wasOnList = Boolean(latest?.mediaListEntry)
+  const wasOnList = Boolean(latest?.mediaListEntry?.status)
   const cleanNote = String(nextNoteText || '').slice(0, MAX_NOTE_LENGTH)
 
-  // Clearing a note on a show that is not on any list is a clean no-op.
-  if (!wasOnList && !cleanNote.trim()) {
-    return { ok: true, notes: '', addedToPlanning: false }
+  // Unlisted shows keep notes locally so saving a note never changes the show's media list status.
+  if (!wasOnList) {
+    const key = String(latest.id)
+    const nextMap = { ...localNotesMap }
+    if (cleanNote.trim()) {
+      nextMap[key] = { text: cleanNote, updatedAt: Math.floor(Date.now() / 1000) }
+    } else {
+      delete nextMap[key]
+    }
+    localNotesMap = nextMap
+    writeLocalNotes(nextMap)
+    notesVersion.update((n) => n + 1)
+    return { ok: true, notes: cleanNote, addedToPlanning: false }
   }
 
   const variables = buildNoteVariables(latest, cleanNote, { isAniAuth: Helper.isAniAuth() })
@@ -111,7 +154,13 @@ export async function saveAnimeNote (media, nextNoteText) {
         description: 'Could not save the note right now. Check your connection and try again.',
         duration: 5_000
       })
-      return { ok: false, notes: noteOf(latest), addedToPlanning: false }
+      return { ok: false, notes: liveNoteOf(latest), addedToPlanning: false }
+    }
+    if (localNotesMap[String(latest.id)]) {
+      const nextMap = { ...localNotesMap }
+      delete nextMap[String(latest.id)]
+      localNotesMap = nextMap
+      writeLocalNotes(nextMap)
     }
     const mergedEntry = {
       ...(latest.mediaListEntry || {}),
@@ -126,13 +175,13 @@ export async function saveAnimeNote (media, nextNoteText) {
       }
     }))
     notesVersion.update((n) => n + 1)
-    return { ok: true, notes: mergedEntry.notes, addedToPlanning: !wasOnList }
+    return { ok: true, notes: mergedEntry.notes, addedToPlanning: false }
   } catch (err) {
     console.error('[animeNotes] failed to save note', err)
     toast.error(anilistClient.title(latest) || 'Could not save note', {
       description: 'Could not save the note right now. Try again in a moment.',
       duration: 5_000
     })
-    return { ok: false, notes: noteOf(latest), addedToPlanning: false }
+    return { ok: false, notes: liveNoteOf(latest), addedToPlanning: false }
   }
 }

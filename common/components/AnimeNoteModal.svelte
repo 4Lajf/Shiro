@@ -18,7 +18,7 @@
     parseAnimeNote,
     composeAnimeNote,
     normalizeNoteKey,
-    noteOf
+    liveNoteOf
   } from '@/modules/animeNotes.js'
 
   const SUGGESTIONS_SHOWN = 8
@@ -49,7 +49,7 @@
   function start (state) {
     openedAt = state.openedAt
     media = state.media
-    const parsed = parseAnimeNote(noteOf(media))
+    const parsed = parseAnimeNote(liveNoteOf(media))
     original = composeAnimeNote(parsed.label, parsed.details)
     label = parsed.label
     details = parsed.details
@@ -87,10 +87,6 @@
     try {
       const res = await saveAnimeNote(show, text)
       if (!res?.ok) return
-      // A show on no list is put on Planning with its note: said, since the list changed.
-      if (res.addedToPlanning && (settings.value.toasts.includes('All') || settings.value.toasts.includes('Successes'))) {
-        toast.success(anilistClient.title(show) || 'Note saved', { description: 'Added to Planning with your note.', duration: 6000 })
-      }
       closeNoteEditor()
     } finally {
       saving = false
@@ -241,7 +237,7 @@
           {#if hadNote}
             <button type='button' class='note-btn quiet pointer' disabled={saving} on:click={() => save('')}>Clear</button>
           {/if}
-          <button type='button' class='note-btn primary pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>{onList ? 'Save' : 'Save & add to Planning'}</button>
+          <button type='button' class='note-btn primary pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>Save</button>
         </footer>
       </div>
     {/key}

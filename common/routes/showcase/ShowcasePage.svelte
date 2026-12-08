@@ -1,9 +1,12 @@
 <script>
   import { onDestroy } from 'svelte'
-  import { Search, X } from 'lucide-svelte'
+  import { Search, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-svelte'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { dragScroll } from '@/modules/lib/click.js'
   import { page } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
+  import BottomSheet from '@/components/BottomSheet.svelte'
   import { seedShowcaseData } from './seed.js'
   import { SCENES } from './scenes.js'
 
@@ -16,9 +19,14 @@
 
   const groupedIds = new Set(GROUPS.flatMap((g) => g.ids))
   const byId = new Map(SCENES.map((s) => [s.id, s]))
+  const orderedIds = [
+    ...GROUPS.flatMap((g) => g.ids.filter((id) => byId.has(id))),
+    ...SCENES.filter((v) => !groupedIds.has(v.id)).map((v) => v.id)
+  ]
 
   let activeView = 'library'
   let filter = ''
+  let phonePickerOpen = false
   let allowed = COMMON.getPlatformInfo().development
   let cleanup = () => {}
 
@@ -43,59 +51,137 @@
       items: SCENES.filter((v) => !groupedIds.has(v.id) && (!q || v.label.toLowerCase().includes(q) || v.id.toLowerCase().includes(q)))
     }
   ].filter((s) => s.items.length > 0)
-  $: activeComponent = SCENES.find((v) => v.id === activeView)?.component
+  $: activeScene = SCENES.find((v) => v.id === activeView)
+  $: activeComponent = activeScene?.component
+  $: activeIdx = Math.max(0, orderedIds.indexOf(activeView))
+
+  function stepScene (delta) {
+    if (!orderedIds.length) return
+    const next = (activeIdx + delta + orderedIds.length) % orderedIds.length
+    activeView = orderedIds[next]
+  }
+
+  function pickPhoneScene (id) {
+    activeView = id
+    phonePickerOpen = false
+  }
 </script>
 
 {#if allowed}
-  <div class='showcase-page h-full w-full d-flex overflow-hidden'>
-    <aside class='showcase-nav flex-shrink-0 d-flex flex-column'>
-      <div class='nav-head status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-        <div class='d-flex align-items-center justify-content-between'>
-          <h1 class='showcase-title mb-0'>UI Kit</h1>
-          <span class='dev-badge'>DEV</span>
+  {#if SUPPORTS.isPhone}
+    <div class='showcase-page showcase-phone h-full w-full d-flex flex-column overflow-hidden'>
+      <header class='phone-sc-bar'>
+        <button type='button' class='phone-sc-picker' aria-haspopup='dialog' on:click={() => { phonePickerOpen = true }}>
+          <span class='phone-sc-kicker'>UI Kit</span>
+          <span class='phone-sc-name text-truncate'>{activeScene?.label || 'Scenes'}</span>
+          <ChevronDown size='16' class='phone-sc-chev' />
+        </button>
+        <div class='phone-sc-step'>
+          <button type='button' class='phone-sc-step-btn' aria-label='Previous scene' on:click={() => stepScene(-1)}>
+            <ChevronLeft size='18' />
+          </button>
+          <span class='phone-sc-pos'>{activeIdx + 1}/{orderedIds.length}</span>
+          <button type='button' class='phone-sc-step-btn' aria-label='Next scene' on:click={() => stepScene(1)}>
+            <ChevronRight size='18' />
+          </button>
         </div>
-        <p class='nav-sub mb-0'>Interactive app states with fixture data.</p>
-        <div class='nav-search'>
-          <Search size='1.4rem' class='nav-search-icon' />
+      </header>
+
+      <main class='showcase-main phone-sc-main flex-grow-1 min-w-0 min-h-0 overflow-y-auto'>
+        <svelte:component this={activeComponent} />
+      </main>
+    </div>
+
+    <BottomSheet open={phonePickerOpen} title='UI Kit Scenes' maxHeight='82dvh' onClose={() => { phonePickerOpen = false; filter = '' }}>
+      <div class='phone-sc-sheet'>
+        <div class='nav-search mt-0'>
+          <Search size='16' class='nav-search-icon' />
           <input
             type='text'
-            class='nav-search-input'
+            class='nav-search-input phone-sc-search'
             placeholder='Filter scenes…'
             aria-label='Filter UI Kit scenes'
             bind:value={filter}
           />
           {#if filter}
             <button type='button' class='nav-search-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
-              <X size='1.25rem' />
+              <X size='15' />
             </button>
           {/if}
         </div>
+        <div class='phone-sc-groups'>
+          {#each sections as section (section.label)}
+            <div class='phone-sc-group'>
+              <div class='nav-group-label'>{section.label}</div>
+              <div class='phone-sc-grid'>
+                {#each section.items as view (view.id)}
+                  <button
+                    type='button'
+                    class='phone-sc-item'
+                    class:active={activeView === view.id}
+                    aria-current={activeView === view.id ? 'page' : undefined}
+                    on:click={() => pickPhoneScene(view.id)}
+                  >{view.label}</button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class='nav-empty'>No matching scenes</div>
+          {/each}
+        </div>
       </div>
-
-      <nav class='nav-list flex-grow-1 overflow-y-auto' aria-label='UI Kit views'>
-        {#each sections as section (section.label)}
-          <div class='nav-group'>
-            <div class='nav-group-label'>{section.label}</div>
-            {#each section.items as view (view.id)}
-              <button
-                type='button'
-                class='nav-item w-full text-left'
-                class:active={activeView === view.id}
-                aria-current={activeView === view.id ? 'page' : undefined}
-                on:click={() => { activeView = view.id }}
-              >{view.label}</button>
-            {/each}
+    </BottomSheet>
+  {:else}
+    <div class='showcase-page h-full w-full d-flex overflow-hidden'>
+      <aside class='showcase-nav flex-shrink-0 d-flex flex-column'>
+        <div class='nav-head status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+          <div class='d-flex align-items-center justify-content-between'>
+            <h1 class='showcase-title mb-0'>UI Kit</h1>
+            <span class='dev-badge'>DEV</span>
           </div>
-        {:else}
-          <div class='nav-empty'>No matching scenes</div>
-        {/each}
-      </nav>
-    </aside>
+          <p class='nav-sub mb-0'>Interactive app states with fixture data.</p>
+          <div class='nav-search'>
+            <Search size='1.4rem' class='nav-search-icon' />
+            <input
+              type='text'
+              class='nav-search-input'
+              placeholder='Filter scenes…'
+              aria-label='Filter UI Kit scenes'
+              bind:value={filter}
+            />
+            {#if filter}
+              <button type='button' class='nav-search-clear' aria-label='Clear filter' on:click={() => { filter = '' }}>
+                <X size='1.25rem' />
+              </button>
+            {/if}
+          </div>
+        </div>
 
-    <main class='showcase-main flex-grow-1 min-w-0 min-h-0 overflow-hidden'>
-      <svelte:component this={activeComponent} />
-    </main>
-  </div>
+        <nav class='nav-list flex-grow-1 overflow-y-auto' aria-label='UI Kit views' use:dragScroll>
+          {#each sections as section (section.label)}
+            <div class='nav-group'>
+              <div class='nav-group-label'>{section.label}</div>
+              {#each section.items as view (view.id)}
+                <button
+                  type='button'
+                  class='nav-item w-full text-left'
+                  class:active={activeView === view.id}
+                  aria-current={activeView === view.id ? 'page' : undefined}
+                  on:click={() => { activeView = view.id }}
+                >{view.label}</button>
+              {/each}
+            </div>
+          {:else}
+            <div class='nav-empty'>No matching scenes</div>
+          {/each}
+        </nav>
+      </aside>
+
+      <main class='showcase-main flex-grow-1 min-w-0 min-h-0 overflow-hidden'>
+        <svelte:component this={activeComponent} />
+      </main>
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -284,9 +370,128 @@
       display: none;
     }
     .nav-item {
-      width: auto;
+      width: auto !important;
       white-space: nowrap;
       padding: 0.5rem 0.85rem;
     }
+  }
+  .phone-sc-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: max(8px, var(--safe-area-top, 0px)) 12px 8px;
+    background: var(--dark-color);
+    flex-shrink: 0;
+  }
+  .phone-sc-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
+  }
+  .phone-sc-kicker {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: hsla(0, 0%, 100%, 0.52);
+    flex-shrink: 0;
+  }
+  .phone-sc-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: hsla(0, 0%, 100%, 0.94);
+  }
+  .phone-sc-picker :global(.phone-sc-chev) {
+    color: hsla(0, 0%, 100%, 0.56);
+    flex-shrink: 0;
+  }
+  .phone-sc-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 2px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    flex-shrink: 0;
+  }
+  .phone-sc-step-btn {
+    width: 30px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.85);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .phone-sc-pos {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.56);
+    font-variant-numeric: tabular-nums;
+    padding: 0 2px;
+  }
+  .phone-sc-main {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .phone-sc-main::-webkit-scrollbar {
+    display: none;
+  }
+  .phone-sc-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .phone-sc-search {
+    height: 36px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    font-size: 13px;
+  }
+  .phone-sc-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .phone-sc-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .phone-sc-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .phone-sc-item {
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(0, 0%, 100%, 0.82);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .phone-sc-item.active {
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
 </style>

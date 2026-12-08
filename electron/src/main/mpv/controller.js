@@ -73,6 +73,27 @@ export function resolveBundledLibmpvPath () {
   return ''
 }
 
+/**
+ * Locate the bundled Anime4K v4.0.1 `.glsl` shaders directory in packaged or dev builds.
+ */
+export function resolveBundledAnime4kDir () {
+  const isPackaged = Boolean(app?.isPackaged)
+  const candidates = [
+    path.join(process.resourcesPath || '', 'shaders', 'anime4k'),
+    ...(isPackaged ? [] : [
+      path.join(app.getAppPath(), 'resources', 'shaders', 'anime4k'),
+      path.join(MODULE_DIR, '..', 'resources', 'shaders', 'anime4k'),
+      path.join(MODULE_DIR, '..', '..', '..', 'resources', 'shaders', 'anime4k'),
+      path.join(process.cwd(), 'electron', 'resources', 'shaders', 'anime4k'),
+      path.join(process.cwd(), 'resources', 'shaders', 'anime4k')
+    ])
+  ]
+  for (const cand of candidates) {
+    if (cand && fs.existsSync(path.join(cand, 'Anime4K_Clamp_Highlights.glsl'))) return cand
+  }
+  return ''
+}
+
 function sanitizeFilename (name, fallback = 'sub.ass') {
   const base = path.basename(String(name || fallback)).replace(/[^\w.\-()[\] ]+/g, '_').trim()
   return base || fallback
@@ -123,7 +144,7 @@ export class ElectronMpvController {
     } catch {
       shaderRoot = path.join(os.tmpdir(), 'shiru-mpv-shaders')
     }
-    this.shaderManager = createShaderManager(shaderRoot)
+    this.shaderManager = createShaderManager(shaderRoot, { bundledAnime4kDir: resolveBundledAnime4kDir() })
     purgeTmpDirBestEffort(getShotTmpDir())
   }
 

@@ -1338,9 +1338,10 @@
   }
   :global(:root.phone) .wt-stage-sub {
     display: block;
-    max-width: 280px;
-    font-size: 13px;
+    max-width: 100%;
+    font-size: clamp(11px, 3.35vw, 13px);
     line-height: 1.4;
+    white-space: nowrap;
   }
   :global(:root.phone) .wt-frame {
     border: 0 !important;
