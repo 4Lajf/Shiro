@@ -1,0 +1,195 @@
+/**
+ * Android runtime & manifest guard selftest (H3 / B1 / B5):
+ * 1. Walks the import graph of `client/core/webtorrent.js` and `capacitor/src/background/background.js`
+ *    to guarantee no Unicode property escape (`\p{...}` / `\P{...}`) enters the Android Node background
+ *    bundle, because nodejs-mobile on Android is compiled `--without-intl` and crashes at parse time.
+ * 2. Verifies Android static launcher shortcuts (`main` and `debug`) match the Gradle applicationId
+ *    and applicationIdSuffix so shortcuts never silently dead-end on either release or debug APKs.
+ *
+ * Run: node --experimental-default-type=module scripts/android-guards-selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+function resolveLocalImport (fromFile, spec) {
+  let target = null
+  if (spec.startsWith('@/')) {
+    target = path.join(ROOT, 'common', spec.slice(2))
+  } else if (spec.startsWith('@client/')) {
+    target = path.join(ROOT, 'client', spec.slice(8))
+  } else if (spec.startsWith('./') || spec.startsWith('../')) {
+    target = path.resolve(path.dirname(fromFile), spec)
+  } else {
+    return null
+  }
+  const candidates = [
+    target,
+    `${target}.js`,
+    `${target}.mjs`,
+    `${target}.cjs`,
+    path.join(target, 'index.js'),
+    path.join(target, 'index.mjs')
+  ]
+  for (const c of candidates) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c
+  }
+  return null
+}
+
+function extractImports (code) {
+  const specs = []
+  const importRe = /(?:^|[\s;])(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm
+  for (const m of code.matchAll(importRe)) specs.push(m[1])
+  const dynRe = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+  for (const m of code.matchAll(dynRe)) specs.push(m[1])
+  const reqRe = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+  for (const m of code.matchAll(reqRe)) specs.push(m[1])
+  return specs
+}
+
+/**
+ * Strip comments AND quoted string contents so we inspect regex literals accurately.
+ * Why: on Android nodejs-mobile (`--without-intl`), a regex *literal* containing `\p{...}` / `\P{...}`
+ * crashes V8 at script parse time (preventing the background engine from even booting), whereas a
+ * `try { new RegExp('\\p{L}', 'u') } catch { ... }` or `!SUPPORTS.isAndroid ? new RegExp(...) : ...`
+ * string only runs at runtime when guarded.
+ */
+function stripCommentsAndStrings (src) {
+  let out = ''
+  let i = 0
+  const n = src.length
+  while (i < n) {
+    const ch = src[i]
+    const next = src[i + 1]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      out += quote
+      i++
+      while (i < n) {
+        const c = src[i]
+        if (c === '\\') {
+          i += 2
+          continue
+        }
+        if (c === '\n') out += '\n'
+        if (c === quote) {
+          out += quote
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (ch === '/' && next === '/') {
+      while (i < n && src[i] !== '\n') i++
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] === '\n') out += '\n'
+        i++
+      }
+      i += 2
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+function walkImportGraph (entryPaths) {
+  const visited = new Set()
+  const queue = entryPaths.map((p) => path.resolve(ROOT, p)).filter((p) => fs.existsSync(p))
+  while (queue.length) {
+    const file = queue.shift()
+    if (visited.has(file)) continue
+    visited.add(file)
+    const src = fs.readFileSync(file, 'utf8')
+    for (const spec of extractImports(src)) {
+      const resolved = resolveLocalImport(file, spec)
+      if (resolved && !visited.has(resolved)) queue.push(resolved)
+    }
+  }
+  return [...visited]
+}
+
+// 1. No regex literals with \p{...} / \P{...} in Android nodejs-mobile bundle graph.
+const entries = [
+  'client/core/webtorrent.js',
+  'capacitor/src/background/background.js'
+]
+const graphFiles = walkImportGraph(entries)
+assert.ok(graphFiles.length >= 10, `expected >= 10 files in Android Node import graph, found ${graphFiles.length}`)
+
+const offenders = []
+const unguardedNewRegExpOffenders = []
+const unicodePropRe = /\\[pP]\{[^}]+\}/
+const newRegExpUnicodeRe = /new\s+RegExp\s*\([^)]*\\\\[pP]\{[^}]+\}/
+for (const file of graphFiles) {
+  const raw = fs.readFileSync(file, 'utf8')
+  const stripped = stripCommentsAndStrings(raw)
+  const rawLines = raw.split(/\r?\n/)
+  const strippedLines = stripped.split(/\r?\n/)
+  for (let idx = 0; idx < strippedLines.length; idx++) {
+    if (unicodePropRe.test(strippedLines[idx])) {
+      offenders.push(`${path.relative(ROOT, file)}:${idx + 1}: ${(rawLines[idx] || '').trim().slice(0, 120)}`)
+    }
+    // Also guard dynamic `new RegExp('...\\p{...}', 'u')` calls so they are never unguarded at runtime on Android.
+    if (newRegExpUnicodeRe.test(rawLines[idx] || '')) {
+      const contextWindow = rawLines.slice(Math.max(0, idx - 6), idx + 1).join('\n')
+      const isGuarded = /\btry\s*\{/.test(contextWindow) || /!SUPPORTS\.isAndroid\b/.test(contextWindow)
+      if (!isGuarded) {
+        unguardedNewRegExpOffenders.push(`${path.relative(ROOT, file)}:${idx + 1}: ${(rawLines[idx] || '').trim().slice(0, 120)}`)
+      }
+    }
+  }
+}
+assert.deepEqual(offenders, [], `Regex literal Unicode property escapes crash Android nodejs-mobile (--without-intl) at parse time:\n${offenders.join('\n')}`)
+assert.deepEqual(unguardedNewRegExpOffenders, [], `Unguarded new RegExp('\\p{...}') throws at runtime on Android nodejs-mobile (--without-intl):\n${unguardedNewRegExpOffenders.join('\n')}`)
+
+// 2. Android static shortcuts match Gradle applicationId & debug applicationIdSuffix.
+const gradleSrc = fs.readFileSync(path.join(ROOT, 'capacitor/android/app/build.gradle'), 'utf8')
+const appIdMatch = gradleSrc.match(/applicationId\s*=\s*["']([^"']+)["']/)
+assert.ok(appIdMatch, 'applicationId must be defined in capacitor/android/app/build.gradle')
+const releasePkg = appIdMatch[1]
+const debugSuffixMatch = gradleSrc.match(/debug\s*\{[\s\S]*?applicationIdSuffix\s*=\s*["']([^"']+)["']/)
+assert.ok(debugSuffixMatch, 'debug applicationIdSuffix must be defined in capacitor/android/app/build.gradle')
+const debugPkg = `${releasePkg}${debugSuffixMatch[1]}`
+
+const mainShortcutsPath = path.join(ROOT, 'capacitor/android/app/src/main/res/xml/shortcuts.xml')
+const debugShortcutsPath = path.join(ROOT, 'capacitor/android/app/src/debug/res/xml/shortcuts.xml')
+assert.ok(fs.existsSync(mainShortcutsPath), 'main shortcuts.xml must exist')
+assert.ok(fs.existsSync(debugShortcutsPath), 'debug shortcuts.xml override must exist')
+
+const mainShortcuts = fs.readFileSync(mainShortcutsPath, 'utf8')
+const mainTargets = [...mainShortcuts.matchAll(/android:targetPackage="([^"]+)"/g)].map((m) => m[1])
+assert.ok(mainTargets.length >= 3, 'main shortcuts.xml must define static shortcuts')
+for (const pkg of mainTargets) {
+  assert.equal(pkg, releasePkg, `main shortcuts.xml targetPackage must equal ${releasePkg}, got ${pkg}`)
+}
+
+const debugShortcuts = fs.readFileSync(debugShortcutsPath, 'utf8')
+const debugTargets = [...debugShortcuts.matchAll(/android:targetPackage="([^"]+)"/g)].map((m) => m[1])
+assert.ok(debugTargets.length >= 3, 'debug shortcuts.xml must define static shortcuts')
+for (const pkg of debugTargets) {
+  assert.equal(pkg, debugPkg, `debug shortcuts.xml targetPackage must equal ${debugPkg}, got ${pkg}`)
+}
+
+// 3. Phone UI isolation guard: SUPPORTS.isPhone & :root.phone exist and stay strictly disjoint from TV (:root.tv).
+const capSupport = fs.readFileSync(path.join(ROOT, 'capacitor/src/main/support.js'), 'utf8')
+const commonSupport = fs.readFileSync(path.join(ROOT, 'common/modules/support.js'), 'utf8')
+const capMain = fs.readFileSync(path.join(ROOT, 'capacitor/src/main/main.js'), 'utf8')
+const cssSrc = fs.readFileSync(path.join(ROOT, 'common/css.css'), 'utf8')
+assert.match(capSupport, /isPhone:\s*!isTV/, 'capacitor support.js must define isPhone: !isTV')
+assert.match(commonSupport, /isPhone:\s*emulateMobile/, 'common support.js must define isPhone: emulateMobile')
+assert.match(capMain, /classList\.add\('phone'\)/, 'capacitor main.js must mark non-TV Android devices with html.phone')
+assert.match(cssSrc, /:root\.phone\s*\{/, 'common/css.css must scope phone design tokens under :root.phone')
+
+console.log(`android-guards-selftest: ok (${graphFiles.length} graph files scanned, shortcuts ${releasePkg} / ${debugPkg}, phone isolation ok)`)

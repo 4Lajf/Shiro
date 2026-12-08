@@ -8,6 +8,7 @@
   import { writable } from 'simple-store-svelte'
   import SectionsManager from '@/modules/sections.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {any} Reactive key, changing this triggers a fresh search */
   export let key
@@ -127,6 +128,9 @@
    * @param {any} _container Scroll event or container element
    */
   async function handleScroll(_container) {
+    if (SUPPORTS.isPhone && document.activeElement instanceof HTMLInputElement) {
+      document.activeElement.blur()
+    }
     const cachedKey = $key
     const scrollContainer = _container?.currentTarget || _container
     if (scrollContainer && canScroll && $hasNextPage && scrollContainer.scrollTop + scrollContainer.clientHeight > scrollContainer.scrollHeight - scrollThreshold) {
@@ -208,5 +212,24 @@
     .d-grid :global(.small-card-ct .absolute-container) {
       width: min(35rem, 175cqi) !important;
     }
+  }
+  /* Android Phone: symmetric 16px gutters and clean 3-column poster grid (compact) or 2-column (large). */
+  :global(:root.phone) .d-grid {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    gap: 12px 10px !important;
+  }
+  :global(:root.phone) .d-grid:has(.item.small-card) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  :global(:root.phone) .d-grid :global(.small-card-ct) {
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  :global(:root.phone) .d-grid :global(.item.small-card) {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 </style>

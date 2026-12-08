@@ -345,4 +345,19 @@
       font-size: 1.4rem !important;
     }
   }
+  /* Android Phone: 264x148 landscape episode rail cards (>=35% peek of next card) with readable bottom scrim. */
+  :global(:root.phone) .episode-card {
+    padding: 8px 6px 12px !important;
+  }
+  :global(:root.phone) .item {
+    width: 264px !important;
+    contain-intrinsic-height: 204px;
+  }
+  :global(:root.phone) .item .image {
+    height: 148px !important;
+    border-radius: 12px !important;
+  }
+  :global(:root.phone) .item .image:after {
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;
+  }
 </style>

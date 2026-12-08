@@ -1,5 +1,5 @@
 <script>
-  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate, BarChart3 } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { unreadCount } from '@/modules/notification/manager.js'
@@ -78,8 +78,15 @@
       }
     } else if (Object.values(page).includes(item)) return () => {
       const clickedNav = document.activeElement
+      const alreadyOnSearch = SUPPORTS.isPhone && item === page.SEARCH && page.value === page.SEARCH && !modal.length
       closeDrawer()
       page.navigateTo(item)
+      if (alreadyOnSearch) {
+        requestAnimationFrame(() => {
+          const searchInput = /** @type {HTMLInputElement | null} */ (document.querySelector('input[type="search"], .phone-search-input, input[placeholder*="Search"]'))
+          searchInput?.focus?.()
+        })
+      }
       if (SUPPORTS.isTV) {
         const land = () => {
           if (modal.length) return
@@ -131,10 +138,6 @@
     {:else}
       <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
     {/if}
-  </NavLink>
-{:else if item === page.HISTORY}
-  <NavLink click={getClick(item)} page={page.HISTORY} text='History' class={$$restProps.class} {drawer} {sidebar}>
-    <BarChart3 class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.UI_SHOWCASE}
   <NavLink click={getClick(item)} page={page.UI_SHOWCASE} text='UI Kit' class={$$restProps.class} {drawer} {sidebar}>

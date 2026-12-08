@@ -76,8 +76,8 @@
   $: playerPage = $page === page.PLAYER && (!$modal || !modal.length || !modal.exists(modal.ANIME_DETAILS))
   $: shelveTabLeft = shelved ? shelveLeft : !!(position + draggingPos).match(/left/i)
   $: {
-    if (active && !dragging && !resizing) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
-    else if (shelved && playerPage && (!$modal || !modal.length)) unshelve()
+    if (active && !dragging && !resizing && !SUPPORTS.isPhone) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
+    else if (shelved && (playerPage || SUPPORTS.isPhone) && (!$modal || !modal.length)) unshelve()
   }
   $: paddingTop = (() => {
     const base = (() => {
@@ -633,6 +633,27 @@
     color: var(--white-color);
     padding: 0;
     cursor: pointer;
+  }
+  /* Phone: Dock miniplayer cleanly above the bottom bar (no tiny right-edge shelf colliding with Android Back). */
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: calc(100% - 20px) !important;
+    border-radius: 14px !important;
+    overflow: hidden;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6) !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab {
+    display: none !important;
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
   .miniplayer-container.animate:not(.player-page) {
     transition-duration: 0.5s;

@@ -94,7 +94,8 @@ if (!SUPPORTS.isAndroid) {
 }
 
 if (SUPPORTS.isAndroid) {
-  document.addEventListener('touchstart', ANDROID.hideStatusBar, { passive: true })
+  // On phones, keep the edge-to-edge status bar visible during normal browsing (only hidden in fullscreen player).
+  if (!SUPPORTS.isPhone) document.addEventListener('touchstart', ANDROID.hideStatusBar, { passive: true })
 } else {
   // don't focus what we can't even tab to, fixes function keys being used to focus.
   document.addEventListener('focusin', (e) => {

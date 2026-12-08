@@ -1,3 +1,4 @@
+import './webviewPolyfills.js'
 import { App as Capacitor } from '@capacitor/app'
 import { Toast } from '@capacitor/toast'
 import { Browser } from '@capacitor/browser'
@@ -5,6 +6,7 @@ import { LocalNotifications } from '@capacitor/local-notifications'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
+import { SUPPORTS } from '../main/support.js'
 import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
@@ -183,6 +185,8 @@ window.common = {
   notify: (opts) => ipcWire.send('common:notify', opts),
   windowReady: () => ipcWire.send('common:windowReady'),
   openURI: async (uri) => {
+    // Never open external web links on Android TV (many TVs have no browser; keep users inside the TV app).
+    if (SUPPORTS.isTV) return
     const raw = String(uri || '').trim()
     try {
       const parsed = new URL(raw)
@@ -193,6 +197,8 @@ window.common = {
   pickFile: async (title) => '', // Currently not used for Capacitor...
   pickFolder: async (title) => ipcWire.invoke('common:pickFolder'),
   linkAccount: async (uri) => {
+    // On Android TV, OAuth is only performed via Shiru PC pairing (never open an external browser).
+    if (SUPPORTS.isTV) return null
     const raw = String(uri || '').trim()
     try {
       const parsed = new URL(raw)
@@ -265,6 +271,10 @@ window.android = {
   /** Hides the status bar if the keyboard is not visible. */
   hideStatusBar: () => {
     if (!keyboardVisible) SystemBars.hide({ bar: SystemBarType.StatusBar })
+  },
+  /** Restores the edge-to-edge transparent status bar on Android phones. */
+  showStatusBar: () => {
+    SystemBars.show({ bar: SystemBarType.StatusBar })
   },
   /**
    * Sets the system bar icon and text style to light or dark.

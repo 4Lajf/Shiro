@@ -175,4 +175,65 @@
   @media (hover: none) and (pointer: none) {
     .nav-link-text { font-size: 1.4rem !important; }
   }
+
+  /* Android phone bottom nav & More bottom sheet styling (R6 plain elevated highlights, left-aligned 52px drawer rows). */
+  :global(:root.phone) .navbar-button:not(.w-full) {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+  :global(:root.phone) .nav-link:not(.drawer) {
+    width: 100%;
+    height: 52px;
+    padding: 4px 2px 2px !important;
+    min-width: 0 !important;
+    justify-content: center;
+    gap: 3px;
+    background: transparent !important;
+  }
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) {
+    padding: 5px 12px;
+    border-radius: 8px !important;
+    transition: background-color 0.18s ease, color 0.18s ease !important;
+  }
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text):not(.inactive) {
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+  }
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) :global(svg) {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
+    font-size: 11px !important;
+    line-height: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: hsla(0, 0%, 100%, 0.58);
+  }
+  :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.active {
+    color: hsla(0, 0%, 100%, 0.96);
+  }
+  :global(:root.phone) .nav-link.drawer {
+    flex-direction: row !important;
+    justify-content: flex-start;
+    align-items: center;
+    min-height: 52px;
+    height: auto;
+    margin: 0 !important;
+    padding: 12px 16px !important;
+    gap: 14px;
+    border-radius: 0 !important;
+    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
+  }
+  :global(:root.phone .phone-more-group) > .navbar-button:last-child .nav-link.drawer,
+  :global(:root.phone .phone-more-footer) .nav-link.drawer {
+    border-bottom: 0;
+  }
+  :global(:root.phone) .nav-link.drawer .nav-link-text {
+    text-align: left !important;
+    font-size: 15px !important;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.9);
+  }
 </style>

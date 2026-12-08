@@ -78,6 +78,7 @@
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import { MoreHorizontal } from 'lucide-svelte'
 
   export let media
 
@@ -481,7 +482,7 @@
             {@const largeCard = image}
             {@const resolvedHash = resolveEpisodeHash(media?.id, episode, torrentSetKey)}
             <div class='w-full content-visibility-auto scale my-20' class:load-in={!loadScroll} class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
-              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} on:keydown={stayOnCard} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
+              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid} class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} data-held-menu on:keydown={stayOnCard} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
                 <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
                 {#if image}
                   <div class='d-flex'>
@@ -521,6 +522,17 @@
                       <div class='ml-auto pl-5' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>
                         {length}m
                       </div>
+                    {/if}
+                    {#if SUPPORTS.isPhone && !unreleased}
+                      <button
+                        type='button'
+                        class='phone-ep-picker-btn'
+                        aria-label={`Choose release for Episode ${episode}`}
+                        title='Choose release'
+                        on:click|stopPropagation={() => play(media, episode, true)}
+                      >
+                        <MoreHorizontal size='18' />
+                      </button>
                     {/if}
                   </div>
                   {#if completed}
@@ -757,5 +769,81 @@
   :global(:root.tv) .ep-summary, :global(:root.tv) .ep-date { font-size: 1.4rem !important; }
   @media (hover: none) and (pointer: none) {
     .ep-summary, .ep-date { font-size: 1.4rem !important; }
+  }
+
+  /* Android Phone: Compact 76px horizontal episode rows with always-visible release picker button. */
+  .phone-ep-picker-btn {
+    width: 34px;
+    height: 34px;
+    margin: -6px -8px -6px 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.72);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .phone-ep-picker-btn:active {
+    background: hsla(0, 0%, 100%, 0.12);
+    color: #fff;
+  }
+  :global(:root.phone) .scale {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin-top: 8px !important;
+    margin-bottom: 8px !important;
+    height: auto !important;
+  }
+  :global(:root.phone) .episode-card,
+  :global(:root.phone) .episode-card.android:not(.smallCard),
+  :global(:root.phone) .episode-card:not(.smallCard) {
+    flex-direction: row !important;
+    align-items: center;
+    min-height: 76px !important;
+    height: auto !important;
+    border-radius: 12px !important;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+  }
+  :global(:root.phone) .episode-card > .d-flex:first-of-type {
+    width: 112px;
+    min-width: 112px;
+    height: 68px;
+    margin: 6px 0 6px 6px;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .episode-card > .d-flex:first-of-type :global(img) {
+    width: 112px !important;
+    height: 68px !important;
+    object-fit: cover;
+  }
+  :global(:root.phone) .episode-card > .h-full.w-full {
+    padding: 8px 12px !important;
+    min-width: 0;
+    justify-content: center;
+  }
+  :global(:root.phone) .episode-card .mb-15 {
+    margin-bottom: 4px !important;
+    align-items: center;
+  }
+  :global(:root.phone) .episode-card .title {
+    font-size: 14px !important;
+    line-height: 18px !important;
+    -webkit-line-clamp: 2 !important;
+    word-break: normal !important;
+  }
+  :global(:root.phone) .episode-card .ep-summary {
+    display: none !important;
+  }
+  :global(:root.phone) .episode-card .ep-date {
+    font-size: 12px !important;
+    margin-bottom: 0 !important;
+    color: hsla(0, 0%, 100%, 0.56);
+  }
+  :global(:root.phone) .episode-card .torrent-button-container {
+    opacity: 1 !important;
   }
 </style>

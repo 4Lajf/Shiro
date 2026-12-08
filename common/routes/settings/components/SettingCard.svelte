@@ -70,4 +70,43 @@
   .setting-control :global(.btn:not(.btn-square):not(.input-group .btn)) {
     width: 100%;
   }
+
+  /* Android Phone: Native inset surface-1 cards with inline right-aligned switches (saving ~40px vertical space per toggle). */
+  :global(:root.phone) .setting-card {
+    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+    border: 0 !important;
+    border-radius: 14px !important;
+    padding: 14px 16px !important;
+    margin-bottom: 10px !important;
+  }
+  :global(:root.phone) .setting-card .setting-copy > .font-size-16 {
+    font-size: 15px !important;
+    line-height: 20px !important;
+    font-weight: 600 !important;
+    color: hsla(0, 0%, 100%, 0.94);
+  }
+  :global(:root.phone) .setting-card .setting-copy > .text-muted {
+    font-size: 13px !important;
+    line-height: 18px !important;
+    margin-top: 3px;
+    color: hsla(0, 0%, 100%, 0.58) !important;
+  }
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 14px;
+  }
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy {
+    flex: 1 1 auto;
+    margin-bottom: 0 !important;
+  }
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control {
+    width: auto !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .setting-control :global(.custom-switch label) {
+    font-size: 0 !important;
+    padding-left: 44px !important;
+    min-height: 28px;
+  }
 </style>

@@ -118,6 +118,7 @@ const androidDefaults = {
   setMediaSession: noopVoid,
   exitPiP: noopVoid,
   hideStatusBar: noopVoid,
+  showStatusBar: noopVoid,
   /** @param {'LIGHT' | 'DARK'} style */
   setSystemStyle: (style = 'LIGHT') => {},
   requestFileAccess: async () => ({ granted: true }),
@@ -193,6 +194,7 @@ const remoteHostDefaults = {
   syncLibrary: async () => false,
   syncProgress: async () => false,
   syncProfile: async () => null,
+  syncAccounts: async () => false,
   sendCast: async () => ({ ok: false, error: 'Desktop only' }),
   runStorageCleanup: async () => ({ ok: false, deleted: [], freedBytes: 0 }),
   discoverLan: async () => [],

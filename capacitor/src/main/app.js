@@ -14,6 +14,7 @@ import Dialog from './dialog.js'
 
 import { development, loadingClient } from './util.js'
 import { ipcWire } from './ipc.js'
+import { SUPPORTS } from './support.js'
 
 export default class App {
   protocol = new Protocol()
@@ -49,11 +50,15 @@ export default class App {
   ]
 
   constructor() {
-    SystemBars.hide({ bar: SystemBarType.StatusBar })
-    Keyboard.addListener('keyboardWillHide', () => SystemBars.hide({ bar: SystemBarType.StatusBar }))
-    Capacitor.addListener('appStateChange', (state) => {
-      if (state.isActive) SystemBars.hide({ bar: SystemBarType.StatusBar })
-    })
+    if (!SUPPORTS.isPhone) {
+      SystemBars.hide({ bar: SystemBarType.StatusBar })
+      Keyboard.addListener('keyboardWillHide', () => SystemBars.hide({ bar: SystemBarType.StatusBar }))
+      Capacitor.addListener('appStateChange', (state) => {
+        if (state.isActive) SystemBars.hide({ bar: SystemBarType.StatusBar })
+      })
+    } else {
+      SystemBars.show({ bar: SystemBarType.StatusBar })
+    }
     if (development) SplashScreen.hide()
     else ipcWire.once('common:windowReady', () => setTimeout(() => SplashScreen.hide({ fadeOutDuration: 200 }), 150).unref?.()) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
 
@@ -112,9 +117,9 @@ export default class App {
       const url = ['watch_anime', 'update_now'].includes(notification.actionId) ? notification.notification.extra?.buttons?.[0]?.activation : notification.notification.extra?.buttons?.[notification.notification.extra?.buttons?.length - 1]?.activation
       if (url) {
         loadingClient.promise.then(() => {
-          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme).
+          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme or open external web links on TV).
           if (/^shiru:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
-          else if (/^https?:\/\//i.test(url)) window.location.href = url
+          else if (!SUPPORTS.isTV && /^https?:\/\//i.test(url)) window.location.href = url
         }).catch(() => {})
       }
     })

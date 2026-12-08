@@ -154,6 +154,7 @@
     aria-valuetext={length ? toTS(length * (progress / 100)) : `${Math.round(progress)}%`}
     class='seekbar position-relative d-flex flex-row align-items-end h-25px w-full pointer font-size-14 text-white {$$restProps.class}'
     class:chapters={processedChapters?.length}
+    class:seeking={seeking}
     bind:this={seekbar}
     on:pointerdown={startSeeking}
     on:pointerup={stopSeeking}
@@ -203,10 +204,23 @@
   .h-25px {
     height: 25px;
   }
-  /* A finger: the bar is 4.2rem tall so it is easy to touch; the track keeps its place at the bottom (review of 3 Dec). */
+  /* A finger: 48px touch hit area and visible drag preview offset above thumb (zero blind scrubbing). */
   @media (pointer: coarse) {
     .seekbar.h-25px {
-      height: 4.2rem;
+      height: 48px;
+    }
+    .seekbar.seeking .hover-container {
+      display: flex !important;
+    }
+    .seekbar.seeking .chapter div {
+      height: 7px;
+    }
+    .seekbar.seeking .thumb {
+      width: 18px;
+      height: 18px;
+    }
+    .seekbar .tooltip-inner {
+      bottom: 52px;
     }
   }
   .seekbar {

@@ -137,7 +137,7 @@
       {anilistClient.title(media)}
     </div>
     <div class='note-line' class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
-    <div class='d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
+    <div class='card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
       <div class='d-flex align-items-center pr-5'>
         <CalendarDays class='pr-5' size='2.6rem' />
         <span class='line-height-1'>{airingWeekday || media.seasonYear || media.startDate?.year || (media.status === 'NOT_YET_RELEASED' && 'TBA') || (media.status === 'RELEASING' && currentYear) || '-'}</span>
@@ -270,5 +270,36 @@
     height: 1.1rem;
     width: 1.1rem;
     border-radius: 50%;
+  }
+  /* Android Phone: clean 3-column card proportions without icon crowding across the 10px gutter. */
+  :global(:root.phone) .item {
+    overflow: hidden;
+    aspect-ratio: auto !important;
+  }
+  :global(:root.phone) .item :global(.cover-img) {
+    aspect-ratio: 7 / 10;
+    border-radius: 10px !important;
+  }
+  :global(:root.phone) .title {
+    font-size: 13px !important;
+    line-height: 17px !important;
+    margin-top: 6px !important;
+  }
+  :global(:root.phone) .card-meta-row {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    margin-top: 4px !important;
+    gap: 4px;
+    overflow: hidden;
+  }
+  :global(:root.phone) .card-meta-row :global(svg) {
+    display: none !important;
+  }
+  :global(:root.phone) .card-meta-row > div {
+    padding: 0 !important;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

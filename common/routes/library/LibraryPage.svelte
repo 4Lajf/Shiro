@@ -854,17 +854,27 @@
       {/if}
     </div>
     <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.75rem;'>
-      <button
-        type='button'
-        class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
-        style='gap: 0.55rem; padding: 0 1.2rem;'
-        title='Pick a random anime from this tab'
-        disabled={!filteredCards.length}
-        on:click={pickRandomAnime}
-      >
-        <Shuffle size='1.6rem' />
-        <span>Random</span>
-      </button>
+        <button
+          type='button'
+          class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
+          style='gap: 0.55rem; padding: 0 1.2rem;'
+          title='Pick a random anime from this tab'
+          disabled={!filteredCards.length}
+          on:click={pickRandomAnime}
+        >
+          <Shuffle size='1.6rem' />
+          <span>Random</span>
+        </button>
+        {#if SUPPORTS.isPhone && !SUPPORTS.isTV}
+          <button
+            type='button'
+            class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 phone-downloads-trigger'
+            title='Downloads'
+            on:click={() => { drawerRequest.value = { sort: 'size' } }}
+          >
+            <span>Downloads</span>
+          </button>
+        {/if}
       <div class='input-group filter-input h-40 flex-shrink-0'>
         <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
         <input
@@ -904,7 +914,11 @@
       </div>
     {/if}
     {#if !hasList()}
-      <div class='text-muted py-40 text-center'>Sign in to see your library.</div>
+      <div class='phone-lib-empty text-muted py-40 text-center'>
+        <div class='phone-lib-empty-title'>Your anime library</div>
+        <div class='phone-lib-empty-sub'>Sign in with AniList or MyAnimeList to see your shows, progress, and downloads.</div>
+        <button type='button' class='phone-lib-signin-btn' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+      </div>
     {:else if loadingLists}
       <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
     {:else if listsError}
@@ -1388,6 +1402,110 @@
     .list-scroll .library-list :global(.library-row) {
       content-visibility: visible;
     }
+  }
+  /* Android Phone Library: clean header, warm empty state, vertical show cards (zero 2D horizontal table panning!). */
+  .phone-lib-empty {
+    max-width: 320px;
+    margin: 24px auto;
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-lib-empty-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: hsla(0, 0%, 100%, 0.92);
+  }
+  .phone-lib-empty-sub {
+    font-size: 14px;
+    line-height: 20px;
+    color: hsla(0, 0%, 100%, 0.58);
+    margin-bottom: 8px;
+  }
+  .phone-lib-signin-btn {
+    min-width: 132px;
+    height: 40px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: hsl(220, 12%, 7%);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  :global(:root.phone) .toolbar {
+    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 10px !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .toolbar h2 {
+    font-size: 24px !important;
+    font-weight: 800 !important;
+  }
+  :global(:root.phone) .toolbar > .d-flex {
+    flex: 1 1 100%;
+    order: 2;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .toolbar .filter-input {
+    flex: 1 1 auto !important;
+    height: 40px !important;
+  }
+  :global(:root.phone) .toolbar .filter-input input {
+    height: 40px !important;
+    border-radius: 8px !important;
+    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
+  }
+  :global(:root.phone) .content {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 12px !important;
+  }
+  :global(:root.phone) .list-pane {
+    border: 0 !important;
+    background: transparent !important;
+  }
+  :global(:root.phone) .list-scroll {
+    overflow-x: hidden !important;
+  }
+  :global(:root.phone) .library-head {
+    display: none !important;
+  }
+  :global(:root.phone) .library-list {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row) {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px;
+    padding: 12px !important;
+    border-radius: 14px !important;
+    border: 0 !important;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col) {
+    padding: 0 !important;
+    width: 100% !important;
+    text-align: left !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-episodes),
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-size),
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-score) {
+    display: inline-block;
+    width: auto !important;
+    font-size: 12.5px;
+    margin-right: 10px;
   }
   .storage-line {
     gap: 0.6rem 1.6rem;

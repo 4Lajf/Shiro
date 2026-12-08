@@ -175,6 +175,11 @@
     <button type='button' class='note-scrim' tabindex='-1' aria-label='Close' on:click={close}></button>
     {#key openedAt}
       <div class='note-dialog' role='dialog' aria-modal='true' aria-label='Note for {title}' use:focusStart>
+        {#if SUPPORTS.isPhone}
+          <div class='phone-note-handle-wrap' role='button' tabindex='-1' aria-label='Close' on:click={close}>
+            <div class='phone-note-handle'></div>
+          </div>
+        {/if}
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.8rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
@@ -567,5 +572,41 @@
     .note-dialog, .note-scrim {
       animation: none;
     }
+  }
+
+  /* Android Phone Note Sheet Polish (:root.phone only) */
+  .phone-note-handle-wrap {
+    padding: 10px 0 4px;
+    display: flex;
+    justify-content: center;
+  }
+  .phone-note-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(0, 0%, 100%, 0.24);
+  }
+  :global(:root.phone) .note-dialog {
+    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
+  }
+  :global(:root.phone) .note-field:focus,
+  :global(:root.phone) .note-field:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+    border: 1.5px solid hsla(0, 0%, 100%, 0.45) !important;
+  }
+  :global(:root.phone) .note-foot {
+    display: flex;
+    gap: 10px;
+  }
+  :global(:root.phone) .note-btn.primary {
+    flex: 1 1 auto;
+    height: 42px !important;
+    border-radius: 8px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
   }
 </style>

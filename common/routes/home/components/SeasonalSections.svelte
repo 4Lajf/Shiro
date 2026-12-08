@@ -209,10 +209,10 @@
     {/if}
   {:else}
     {#if !signedIn}
-      <div class="px-20">
-        <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
+      <div class="px-20 phone-signin-wrap">
+        <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span>Sign in to see your own shows here.</span>
-          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {/if}
@@ -582,5 +582,29 @@
   }
   .backlog-solid-btn:hover {
     background: #e6e7ea;
+  }
+
+  /* Android Phone Sign-In row polish (:root.phone only) */
+  :global(:root.phone) .phone-signin-wrap {
+    padding-inline: 16px !important;
+  }
+  :global(:root.phone) .phone-signin-row {
+    min-height: 56px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    justify-content: space-between;
+    gap: 12px;
+    border: 0 !important;
+  }
+  :global(:root.phone) .phone-signin-cta {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 8px !important;
+    background: #ffffff !important;
+    color: hsl(220, 12%, 7%) !important;
+    font-weight: 700 !important;
+    font-size: 13px !important;
   }
 </style>

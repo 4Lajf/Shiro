@@ -123,14 +123,19 @@
     // The notes used most, read when the menu opens: a closed menu reads nothing.
     try { quickNotes = getKnownNoteLabels([], { limit: QUICK_NOTES }) } catch { quickNotes = [] }
     menuByKeys = openedByKeys()
+    if (SUPPORTS.isPhone) {
+      try { navigator.vibrate?.(18) } catch {}
+    }
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
-    clampMenu(clientX, clientY)
-    requestAnimationFrame(() => {
-      ensureBody(menuLayerEl)
+    if (!SUPPORTS.isPhone) {
       clampMenu(clientX, clientY)
-    })
+      requestAnimationFrame(() => {
+        ensureBody(menuLayerEl)
+        clampMenu(clientX, clientY)
+      })
+    }
   }
 
   export function close () {
@@ -357,16 +362,34 @@
 </script>
 
 {#if menuOpen}
-  <div class='menu-layer' bind:this={menuLayerEl} use:portal>
+  <div class='menu-layer' class:phone-action-layer={SUPPORTS.isPhone} bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
-    <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+    <div bind:this={menuEl} class='card-menu' class:phone-action-sheet={SUPPORTS.isPhone} style={SUPPORTS.isPhone ? '' : `left: ${menuX}px; top: ${menuY}px;`} role='menu'>
+      {#if SUPPORTS.isPhone}
+        <div class='phone-sheet-handle-wrap' role='button' tabindex='-1' aria-label='Close menu' on:click={close}>
+          <div class='phone-sheet-handle'></div>
+        </div>
+        <div class='phone-sheet-header'>
+          {#if media?.coverImage?.medium || media?.coverImage?.large}
+            <img src={media.coverImage.medium || media.coverImage.large} alt='' class='phone-sheet-poster' />
+          {/if}
+          <div class='phone-sheet-meta'>
+            <div class='phone-sheet-title'>{showName()}</div>
+            {#if rows?.openEpisode != null}
+              <div class='phone-sheet-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
+            {:else if airedCount}
+              <div class='phone-sheet-sub'>{airedCount} aired episode{airedCount === 1 ? '' : 's'}</div>
+            {/if}
+          </div>
+        </div>
+      {/if}
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
       <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
            "Find downloads", not in his list, stays below them (R445, answered for him). -->
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
            it offers sending the download there. -->
@@ -374,7 +397,7 @@
         <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
           <Download size='1.8rem' class='menu-icon' />
           <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
-          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
         {#if !SUPPORTS.isTV}
           <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
@@ -394,20 +417,20 @@
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
            enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
-      <button type='button' class='card-menu-item' disabled>
+      <button type='button' class='card-menu-item phone-hide-placeholder' disabled>
         <MonitorPlay size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>{!SUPPORTS.isTV && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
+        <span class='menu-gesture'>{!SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
       </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
-        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
-        {#if !SUPPORTS.isTV && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
+        {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
       </button>
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>
@@ -458,3 +481,88 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .phone-action-layer .menu-backdrop {
+    background: rgba(0, 0, 0, 0.62) !important;
+  }
+  .card-menu.phone-action-sheet {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: min(78dvh, calc(100dvh - 48px)) !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    border: 0 !important;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding: 0 12px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55) !important;
+  }
+  .phone-sheet-handle-wrap {
+    padding: 10px 0 8px;
+    display: flex;
+    justify-content: center;
+  }
+  .phone-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(0, 0%, 100%, 0.24);
+  }
+  .phone-sheet-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 8px 12px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07));
+  }
+  .phone-sheet-poster {
+    width: 38px;
+    height: 54px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .phone-sheet-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .phone-sheet-title {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 700;
+    color: hsla(0, 0%, 100%, 0.94);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .phone-sheet-sub {
+    font-size: 12.5px;
+    line-height: 16px;
+    color: hsla(0, 0%, 100%, 0.6);
+    margin-top: 2px;
+  }
+  .phone-action-sheet :global(.card-menu-item) {
+    min-height: 48px !important;
+    padding: 10px 12px !important;
+    border-radius: 12px !important;
+    font-size: 15px !important;
+    font-weight: 600;
+    gap: 12px !important;
+  }
+  .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
+    display: none !important;
+  }
+  .phone-action-sheet :global(.menu-sep) {
+    margin: 6px 4px !important;
+    background: var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+  }
+</style>

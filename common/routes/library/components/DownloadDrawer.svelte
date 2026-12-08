@@ -189,9 +189,11 @@
     if (appLevel) downloadDrawerVisible.value = false
   })
   $: heading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
-  // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
+  // Always docked on the Library page on PC; on phones, only dock above the Bottombar when something is active/present or expanded
+  // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar).
   $: onLibrary = $page === page.TORRENT_MANAGER
-  $: visible = onLibrary || activeDownloads > 0
+  $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded
+  $: visible = SUPPORTS.isPhone ? (activeDownloads > 0 || expanded || (onLibrary && hasAnyDownloadRows)) : (onLibrary || activeDownloads > 0)
   $: if (appLevel) downloadDrawerVisible.value = visible
   $: expanded = onLibrary ? libraryOpen : open
 

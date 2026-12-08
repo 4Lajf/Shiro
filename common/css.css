@@ -1367,10 +1367,259 @@ body.window-minimized *::after {
   .long-button:not([disabled]):hover {
     scale: 1.01;
   }
-  .custom-switch:not([disabled]):hover {
-    scale: 1.05;
-  }
   button.btn-square:not([disabled]):hover {
     scale: 1.1;
+  }
+}
+
+/* Modern, centered toggles across all dark surfaces (replaces Quartermoon's misaligned default pill switch). */
+.custom-switch {
+  min-height: 2.4rem;
+  justify-content: center;
+}
+.custom-switch label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.4rem;
+  padding-left: 4.9rem;
+  line-height: 1.25;
+  color: hsla(var(--white-color-hsl), 0.8);
+  font-size: 1.35rem;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+.custom-switch label.blank {
+  padding-left: 4.0rem;
+}
+.custom-switch label::before,
+.dark-mode .custom-switch label::before {
+  width: 4.0rem;
+  height: 2.2rem;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  border: 1px solid hsla(var(--white-color-hsl), 0.16);
+  background-color: hsla(var(--white-color-hsl), 0.1);
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.25);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:hover + label::before,
+.dark-mode .custom-switch input[type='checkbox']:hover + label::before {
+  background-color: hsla(var(--white-color-hsl), 0.15);
+  border-color: hsla(var(--white-color-hsl), 0.24);
+}
+.custom-switch input[type='checkbox']:checked + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.18);
+}
+.custom-switch input[type='checkbox']:checked:hover + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked:hover + label::before {
+  background-color: var(--tertiary-color-light);
+  border-color: transparent;
+}
+.custom-switch label::after,
+.dark-mode .custom-switch label::after {
+  width: 1.6rem;
+  height: 1.6rem;
+  top: 50%;
+  left: 0.3rem;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 50%;
+  background-color: hsla(var(--white-color-hsl), 0.88);
+  box-shadow: 0 1px 3px hsla(var(--black-color-hsl), 0.45);
+  transition: left 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:checked + label::after,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::after {
+  top: 50%;
+  left: 2.1rem;
+  background-color: #ffffff;
+}
+.custom-switch input[type='checkbox']:disabled + label {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.custom-switch input[type='checkbox']:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:disabled + label::before {
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  border-color: hsla(var(--white-color-hsl), 0.12);
+}
+.custom-switch input[type='checkbox']:checked:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked:disabled + label::before {
+  background-color: hsla(var(--tertiary-color-hsl), 0.55);
+  border-color: transparent;
+}
+
+/* Consistent checkboxes and radios across dark surfaces. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--tertiary-color);
+}
+.custom-checkbox label::before,
+.dark-mode .custom-checkbox label::before {
+  border-radius: 0.45rem;
+  border: 1px solid hsla(var(--white-color-hsl), 0.22);
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.custom-checkbox input[type='checkbox']:checked + label::before,
+.dark-mode .custom-checkbox input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+}
+
+/* Sleek global styling for range sliders (excluding player volume's dedicated .custom-range). */
+input[type='range']:not(.custom-range) {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 2.4rem;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+input[type='range']:not(.custom-range)::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--tertiary-color) 0%,
+    var(--tertiary-color) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) 100%
+  );
+}
+input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  margin-top: -0.575rem;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--tertiary-color);
+  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+input[type='range']:not(.custom-range):hover::-webkit-slider-thumb,
+input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+input[type='range']:not(.custom-range)::-moz-range-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: hsla(var(--white-color-hsl), 0.16);
+}
+input[type='range']:not(.custom-range)::-moz-range-progress {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--tertiary-color);
+}
+input[type='range']:not(.custom-range)::-moz-range-thumb {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--tertiary-color);
+  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
+}
+@media (pointer: coarse) {
+  input[type='range']:not(.custom-range) {
+    height: 3.6rem;
+  }
+  input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+    width: 2rem;
+    height: 2rem;
+    margin-top: -0.75rem;
+  }
+}
+
+/* ==========================================================================
+   Android Phone Design Language (:root.phone)
+   Strictly scoped to :root.phone — PC (Electron) and Android TV (:root.tv)
+   are never affected.
+   ========================================================================== */
+:root.phone {
+  --phone-bg: hsl(220, 12%, 7%);
+  --phone-surface-1: hsl(220, 10%, 11%);
+  --phone-surface-2: hsl(220, 10%, 16%);
+  --phone-sheet: hsl(220, 10%, 13%);
+  --phone-hairline: hsla(0, 0%, 100%, 0.07);
+  --phone-glass: hsla(220, 12%, 7%, 0.84);
+  --phone-gutter: 16px;
+  --phone-touch-min: 48px;
+
+  --dark-color-hsl: 220deg, 12%, 7% !important;
+  --dark-color-light-hsl: 220deg, 10%, 11%;
+  --dark-color-very-light-hsl: 220deg, 10%, 16%;
+  --dark-color-dim-hsl: 220deg, 12%, 5%;
+  --default-bottombar-height: 58px;
+  --bottombar-height: 58px;
+  --button-height: 40px;
+  --input-height: 40px;
+  --nav-button-size: 20px;
+}
+
+/* Hide Bottombar when IME keyboard or a full-screen phone sheet (Details, Release Picker, Player) is open. */
+:root.phone.ime-open,
+:root.phone.phone-hide-bottombar {
+  --bottombar-height: 0px !important;
+}
+:root.phone.ime-open .navbar.navbar-fixed-bottom,
+:root.phone.phone-hide-bottombar .navbar.navbar-fixed-bottom {
+  display: none !important;
+}
+
+/* Crisp PC-style rounded-rectangle touch targets on phones */
+:root.phone .btn:not(.btn-sm):not(.phone-compact-btn) {
+  min-height: 40px;
+  border-radius: 8px;
+}
+:root.phone .form-control:not(textarea) {
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px !important;
+}
+
+/* Full-bleed edge-to-edge safe-area helper for phone pages */
+:root.phone .phone-safe-top {
+  padding-top: max(12px, var(--safe-area-top, 0px)) !important;
+}
+
+/* Short-height landscape phones: convert bottom nav to a compact left rail so video/browsing keeps vertical height. */
+@media (max-height: 500px) and (orientation: landscape) {
+  :root.phone {
+    --bottombar-height: 0px !important;
+    --sidebar-minimised: 0px;
+  }
+  :root.phone:not(.phone-hide-bottombar):not(.ime-open) .page-wrapper > .content-wrapper {
+    margin-left: calc(64px + var(--safe-area-left, 0px)) !important;
+    width: calc(100% - 64px - var(--safe-area-left, 0px)) !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom {
+    top: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: calc(64px + var(--safe-area-left, 0px)) !important;
+    height: 100% !important;
+    padding-left: var(--safe-area-left, 0px) !important;
+    margin-bottom: 0 !important;
+    border-top: 0 !important;
+    border-right: 1px solid var(--phone-hairline) !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom::after {
+    display: none !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom .navbar-menu,
+  :root.phone .navbar.navbar-fixed-bottom .nav-items {
+    flex-direction: column !important;
+    justify-content: space-around !important;
+    padding: 8px 0 !important;
   }
 }

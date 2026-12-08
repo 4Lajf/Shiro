@@ -43,7 +43,7 @@
   import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight } from 'lucide-svelte'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -392,6 +392,14 @@
     if (wide !== pairWide) pairWide = wide
   })
 
+  let synopsisExpanded = false
+  $: if (staticMedia?.id) synopsisExpanded = false
+
+  function openExtUrl (url) {
+    if (SUPPORTS.isPhone) COMMON.openURI(url)
+    else copyToClipboard(url, 'the link')
+  }
+
   let rightColumn
   const syncColumnHeights = resizeObserver((node) => {
     if (rightColumn) {
@@ -408,7 +416,13 @@
 <div class='modal modal-full z-50' class:show={staticMedia} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
-      <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
+      {#if SUPPORTS.isPhone}
+        <button class='phone-details-back' type='button' aria-label='Back' use:click={() => close()}>
+          <ArrowLeft size='22' strokeWidth='2.4' />
+        </button>
+      {:else}
+        <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
+      {/if}
       <SmartImage class='w-full cover-img anime-details position-absolute' images={[
         staticMedia.bannerImage,
         ...(staticMedia.trailer?.id ? [
@@ -469,7 +483,7 @@
                     {#if remainingUnwatched > 1 && (!SUPPORTS.isTV || $remoteServerEnabled)}
                       <button
                         type='button'
-                        class='btn btn-lg bg-dark-light font-weight-semi-bold shadow-none border-0 d-inline-flex align-items-center ml-10'
+                        class='btn btn-lg bg-dark-light font-weight-semi-bold shadow-none border-0 d-inline-flex align-items-center ml-10 download-remaining-btn'
                         style='gap: 0.6rem; padding: 0 1.4rem;'
                         title='Download all remaining aired unwatched episodes'
                         disabled={downloadingRemaining}
@@ -483,14 +497,14 @@
                   <div class='hero-footer d-flex flex-wrap align-items-center' class:wrapped={footerWrapped} use:watchFooter>
                     {#if staticMedia.id || staticMedia.idMal}
                       <span class='ext-links d-inline-flex flex-wrap align-items-center'>
-                        {#if staticMedia.id}
-                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://anilist.co/anime/${staticMedia.id}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://anilist.co/anime/${staticMedia.id}`)}>
+                        {#if !SUPPORTS.isTV && staticMedia.id}
+                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title={SUPPORTS.isPhone ? 'Open on AniList' : 'Copy link (right-click opens the site)'} use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)} on:contextmenu|preventDefault={() => COMMON.openURI(`https://anilist.co/anime/${staticMedia.id}`)}>
                             <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
                             <span>AniList</span>
                           </button>
                         {/if}
-                        {#if staticMedia.idMal}
-                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://myanimelist.net/anime/${staticMedia.idMal}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
+                        {#if !SUPPORTS.isTV && staticMedia.idMal}
+                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title={SUPPORTS.isPhone ? 'Open on MyAnimeList' : 'Copy link (right-click opens the site)'} use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)} on:contextmenu|preventDefault={() => COMMON.openURI(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
                             <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
                             <span>MyAnimeList</span>
                           </button>
@@ -512,9 +526,19 @@
                 <hr class='w-full' />
               </div>
               <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-              <div class='font-size-16 pt-20 select-all' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)} on:click={openDescriptionLink}>
+              <div
+                class='font-size-16 pt-20 select-all'
+                class:phone-synopsis-clamp={SUPPORTS.isPhone && !synopsisExpanded}
+                class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}
+                on:click={openDescriptionLink}
+              >
                 {@html sanitize(staticMedia.description)}
               </div>
+              {#if SUPPORTS.isPhone && (staticMedia.description?.length || 0) > 220}
+                <button type='button' class='phone-synopsis-more' on:click={() => { synopsisExpanded = !synopsisExpanded }}>
+                  {synopsisExpanded ? 'Show less' : 'Read more'}
+                </button>
+              {/if}
             {/if}
             {#if episodeList?.length}
               <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 pointer ep-stack-head' aria-hidden='true' use:click={() => { episodeOrder = !episodeOrder }}>
@@ -685,6 +709,31 @@
           <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} />
         </div>
       </div>
+      {#if SUPPORTS.isPhone}
+        <div class='phone-details-sticky-bar'>
+          <button
+            type='button'
+            class='phone-sticky-play'
+            use:click={() => play(media)}
+            disabled={staticMedia.status === 'NOT_YET_RELEASED'}
+          >
+            <Play fill='currentColor' size='18' />
+            <span>{playButtonText}</span>
+          </button>
+          {#if remainingUnwatched > 1 && (!SUPPORTS.isTV || $remoteServerEnabled)}
+            <button
+              type='button'
+              class='phone-sticky-dl'
+              aria-label={`Download Remaining (${remainingUnwatched})`}
+              title={`Download Remaining (${remainingUnwatched})`}
+              disabled={downloadingRemaining}
+              use:click={downloadRemainingEpisodes}
+            >
+              <Download size='20' />
+            </button>
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
 </div>
@@ -942,6 +991,135 @@
     .icon-tray { padding: 0; gap: .6rem; }
     .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
   }
+  /* Mobile AniList-style compact hero: clear top banner art, compact overlapping left poster, title beside it, full-width actions below. */
+  @media (max-width: 576px) {
+    .details-close {
+      top: calc(1.2rem + var(--safe-area-top, 0px)) !important;
+      right: 1.4rem !important;
+      background: rgba(16, 18, 24, 0.72) !important;
+      backdrop-filter: blur(8px);
+    }
+    .modal-content :global(.anime-details) {
+      aspect-ratio: auto;
+      height: 18.5rem;
+      min-height: 18.5rem;
+      opacity: 0.92;
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, rgba(0, 0, 0, .45) 84%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 58%, rgba(0, 0, 0, .45) 84%, transparent 100%);
+    }
+    .row {
+      padding-top: 9.8rem !important;
+      padding-left: 1.4rem !important;
+      padding-right: 1.4rem !important;
+    }
+    .hero {
+      display: grid !important;
+      grid-template-columns: 10.6rem minmax(0, 1fr);
+      column-gap: 1.4rem;
+      row-gap: 1.4rem;
+      align-items: end;
+      padding-bottom: 1.4rem !important;
+      margin-bottom: 1rem !important;
+    }
+    .cover {
+      width: 10.6rem !important;
+      max-width: 10.6rem !important;
+      max-height: none !important;
+      aspect-ratio: 7 / 10;
+      margin-bottom: 0 !important;
+      align-self: end;
+    }
+    .poster-frame {
+      border-radius: 0.7rem;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px hsla(var(--white-color-hsl), 0.12), 0 1.2rem 2.8rem -0.6rem hsla(var(--black-color-hsl), 0.85);
+    }
+    .hero-info {
+      display: contents;
+    }
+    .identity {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: end;
+      text-align: left;
+      min-width: 0;
+      padding-bottom: 0.2rem;
+    }
+    .details-title {
+      font-size: 2.05rem !important;
+      line-height: 1.2;
+      text-wrap: pretty;
+    }
+    .details-title.long-title {
+      font-size: 1.8rem !important;
+      line-height: 1.22;
+    }
+    .alt-titles {
+      margin-top: 0.45rem;
+      font-size: 1.2rem;
+      line-height: 1.35;
+      -webkit-line-clamp: 1;
+    }
+    .hero-actions {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      min-width: 0;
+    }
+    .play {
+      justify-content: flex-start;
+      gap: 0.8rem;
+    }
+    .play .cta {
+      flex: 1 1 0;
+      width: auto !important;
+      min-width: 14rem;
+      height: 4.2rem;
+      font-size: 1.5rem;
+    }
+    .icon-tray {
+      height: 4.2rem;
+      padding: 0.3rem;
+      gap: 0.3rem;
+      flex-shrink: 0;
+    }
+    .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+      width: 3.6rem !important;
+      height: 3.6rem !important;
+    }
+    .play :global(.download-remaining-btn) {
+      margin-left: 0 !important;
+      flex: 1 1 100%;
+      height: 4rem;
+      font-size: 1.35rem;
+      justify-content: center;
+      border-radius: 0.6rem;
+    }
+    .wait-slot {
+      flex: 1 1 100%;
+    }
+    .wait-slot :global(.btn) {
+      width: 100%;
+      justify-content: center;
+      height: 4rem;
+    }
+    .hero-footer {
+      margin-top: 1rem;
+      justify-content: flex-start;
+      gap: 0.4rem 1.4rem;
+    }
+    .ext-links {
+      gap: 0.4rem 1.4rem;
+    }
+    .ext-link-btn {
+      height: 3.4rem;
+      font-size: 1.3rem;
+      gap: 0.65rem;
+    }
+    .ext-link-icon {
+      width: 2rem;
+      height: 2rem;
+    }
+  }
   .franchise-graph-wrap {
     background: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1049,5 +1227,177 @@
   }
   .fg-branch-section {
     border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  }
+
+  /* Android Phone Full-Screen Details Sheet (:root.phone only) */
+  :global(:root.phone) .modal-full {
+    z-index: 90 !important;
+  }
+  .phone-details-back {
+    position: fixed;
+    top: calc(max(12px, var(--safe-area-top, 0px)) + 4px);
+    left: 14px;
+    z-index: 35;
+    width: 38px;
+    height: 38px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(16, 18, 22, 0.72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  }
+  :global(:root.phone) .modal-content {
+    padding-bottom: calc(82px + max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+  }
+  :global(:root.phone) .modal-content :global(.anime-details) {
+    height: 240px !important;
+    min-height: 240px !important;
+    aspect-ratio: auto !important;
+    object-fit: cover;
+  }
+  :global(:root.phone) .row {
+    padding-top: calc(108px + var(--safe-area-top, 0px)) !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    margin: 0 !important;
+  }
+  :global(:root.phone) .details-main {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+  :global(:root.phone) .hero {
+    flex-direction: row !important;
+    align-items: flex-end !important;
+    gap: 14px;
+    padding-bottom: 14px !important;
+    margin-bottom: 10px !important;
+  }
+  :global(:root.phone) .cover {
+    width: 104px !important;
+    min-width: 104px !important;
+    max-width: 104px !important;
+    max-height: 152px !important;
+    margin-bottom: 0 !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .poster-frame {
+    width: 104px;
+    height: 148px;
+    border-radius: 12px !important;
+    overflow: hidden;
+  }
+  :global(:root.phone) .hero-info {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: left !important;
+    padding-left: 0 !important;
+    margin-left: 0 !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .details-title {
+    font-size: 20px !important;
+    line-height: 24px !important;
+    font-weight: 800 !important;
+    -webkit-line-clamp: 3;
+  }
+  :global(:root.phone) .alt-titles {
+    margin-top: 4px !important;
+    font-size: 12.5px !important;
+    line-height: 16px !important;
+    -webkit-line-clamp: 1;
+  }
+  :global(:root.phone) .play {
+    justify-content: flex-start !important;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .play .cta,
+  :global(:root.phone) .play .download-remaining-btn {
+    display: none !important;
+  }
+  :global(:root.phone) .icon-tray {
+    height: 44px !important;
+    border-radius: 12px !important;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+  }
+  :global(:root.phone) .icon-tray > :global(.btn),
+  :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+    width: 40px !important;
+    height: 40px !important;
+  }
+  :global(:root.phone) .hero-footer {
+    justify-content: flex-start !important;
+  }
+  .phone-synopsis-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    overflow: hidden;
+  }
+  .phone-synopsis-more {
+    margin-top: 6px;
+    padding: 6px 0;
+    border: 0;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.78);
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  :global(:root.phone) .ep-stack {
+    padding: 0 !important;
+    margin-top: 8px !important;
+  }
+  :global(:root.phone) .ep-stack :global(.h-600) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .phone-details-sticky-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 36;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    background: var(--phone-glass, hsla(220, 12%, 7%, 0.88));
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    border-top: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.08));
+  }
+  .phone-sticky-play {
+    flex: 1 1 auto;
+    height: 42px;
+    border: 0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: hsl(220, 12%, 7%);
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .phone-sticky-play:disabled {
+    opacity: 0.45;
+  }
+  .phone-sticky-dl {
+    width: 42px;
+    height: 42px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
 </style>

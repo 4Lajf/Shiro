@@ -77,7 +77,28 @@
   function selectDay (column) {
     if (!column?.date) return
     const ms = startOfLocalDay(column.date).getTime()
+    if (SUPPORTS.isPhone) {
+      selectedScheduleDay.value = ms
+      return
+    }
     selectedScheduleDay.value = $selectedScheduleDay === ms ? null : ms
+  }
+
+  $: phoneActiveColumn = (() => {
+    if (!SUPPORTS.isPhone || !$weekColumns.length) return null
+    return $weekColumns.find(c => isColumnSelected(c, $selectedScheduleDay))
+      || $weekColumns.find(c => c.isToday)
+      || $weekColumns[0]
+  })()
+
+  const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  function dayShortName (col) {
+    if (!col?.date) return ''
+    return SHORT_DAYS[new Date(col.date).getDay()] || ''
+  }
+  function dayNum (col) {
+    if (!col?.date) return ''
+    return new Date(col.date).getDate()
   }
 
   // On a TV the remote's first press lands on the day the page brings into view (the chosen day, else today), not on the
@@ -140,9 +161,44 @@
     </div>
   </div>
 
+  {#if SUPPORTS.isPhone && $weekColumns.length}
+    <div class='phone-day-strip' role='tablist' aria-label='Day of week'>
+      {#each $weekColumns as column (column.dayKey)}
+        {@const isActive = phoneActiveColumn?.dayKey === column.dayKey}
+        <button
+          type='button'
+          role='tab'
+          class='phone-day-pill'
+          class:active={isActive}
+          class:is-today={column.isToday}
+          aria-selected={isActive}
+          on:click={() => selectDay(column)}
+        >
+          <span class='phone-day-dow'>{dayShortName(column)}</span>
+          <span class='phone-day-num'>{dayNum(column)}</span>
+          <span class='phone-day-dot' class:has-shows={column.entries?.length > 0}></span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     {#if $weekStatus === 'loading' && !$weekColumns.length}
-      <div class='text-muted py-40 text-center'>Loading the week&hellip;</div>
+      {#if SUPPORTS.isPhone}
+        <div class='phone-sched-skeletons'>
+          {#each Array(5) as _}
+            <div class='phone-sched-sk-row'>
+              <div class='phone-sched-sk-thumb'></div>
+              <div class='phone-sched-sk-lines'>
+                <div class='phone-sched-sk-line lg'></div>
+                <div class='phone-sched-sk-line sm'></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class='text-muted py-40 text-center'>Loading the week&hellip;</div>
+      {/if}
     {:else if $weekStatus === 'error'}
       <div class='py-40 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
@@ -154,6 +210,18 @@
         <div class='mb-15'>Sign in to see your list's schedule.</div>
         <button type='button' class='btn btn-primary' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
+    {:else if SUPPORTS.isPhone && phoneActiveColumn}
+      <div class='phone-day-timeline flex-1 min-h-0' class:loading>
+        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} />
+        {#if !phoneActiveColumn.entries?.length}
+          <div class='week-empty text-muted'>Nothing airing on this day.</div>
+        {/if}
+      </div>
+      {#if Object.keys($scheduleCredited).length}
+        <div class='text-muted font-size-12 pt-10'>
+          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+        </div>
+      {/if}
     {:else}
       <!-- The Library's framed table: one border, a sticky shaded head, the days as columns down to the bottom. -->
       <div class='week-frame flex-1 min-h-0' class:loading bind:this={frame}>
@@ -306,4 +374,118 @@
     font-size: 1.4rem;
     pointer-events: none;
   }
+
+  /* Android Phone Schedule: 7-day pill strip + clean single-day vertical timeline + skeleton loader. */
+  :global(:root.phone) .toolbar {
+    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 10px !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .toolbar h2 {
+    font-size: 24px !important;
+    font-weight: 800 !important;
+  }
+  :global(:root.phone) .content {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 12px !important;
+  }
+  .phone-day-strip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+    padding: 0 16px 12px;
+    flex-shrink: 0;
+  }
+  .phone-day-pill {
+    min-height: 48px;
+    padding: 5px 2px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    color: hsla(0, 0%, 100%, 0.68);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  .phone-day-pill.is-today:not(.active) {
+    box-shadow: inset 0 0 0 1.5px hsla(0, 0%, 100%, 0.35);
+    color: hsla(0, 0%, 100%, 0.92);
+  }
+  .phone-day-pill.active {
+    background: #ffffff;
+    color: hsl(220, 12%, 7%);
+  }
+  .phone-day-dow {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 13px;
+    text-transform: uppercase;
+  }
+  .phone-day-num {
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 18px;
+  }
+  .phone-day-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .phone-day-dot.has-shows {
+    background: currentColor;
+    opacity: 0.6;
+  }
+  .phone-day-timeline {
+    position: relative;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 14px;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+  }
+  .phone-day-timeline :global(.week-col) {
+    border-right: 0 !important;
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  .phone-sched-skeletons {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+  }
+  .phone-sched-sk-row {
+    height: 76px;
+    padding: 10px;
+    border-radius: 14px;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .phone-sched-sk-thumb {
+    width: 44px;
+    height: 58px;
+    border-radius: 8px;
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    flex-shrink: 0;
+  }
+  .phone-sched-sk-lines {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .phone-sched-sk-line {
+    height: 12px;
+    border-radius: 6px;
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+  }
+  .phone-sched-sk-line.lg { width: 72%; }
+  .phone-sched-sk-line.sm { width: 42%; }
 </style>

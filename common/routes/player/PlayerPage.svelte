@@ -25,7 +25,6 @@
   import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice } from '@/modules/remoteServer/tvCast.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
-  import { recordWatchHistoryEntry } from '@/modules/watchHistory.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
@@ -572,7 +571,6 @@
   let seriesRateSaving = false
   let nextSequelMedia = null
   let nextSequelLoading = false
-  let historyRecordedFor = null
   const ratedSeriesPrompted = new Set()
   let audioDevices = []
   let lastExternalSub = { content: '', name: '' }
@@ -818,18 +816,28 @@
   function onFullscreenChange () {
     isFullscreen = !!document.fullscreenElement
     if (document.fullscreenElement) {
-      if (SUPPORTS.isAndroid) window.AndroidFullScreen?.immersiveMode()
+      if (SUPPORTS.isAndroid) {
+        window.AndroidFullScreen?.immersiveMode()
+        ANDROID.hideStatusBar()
+      }
       if (orientationLockable) screen.orientation.lock('landscape').then(success => debug(success), failure => { if (!failure?.toString()?.includes('NotSupportedError')) { debug(failure) } else { orientationLockable = false } })
     } else {
       if (SUPPORTS.isAndroid) {
         window.AndroidFullScreen?.showSystemUI()
-        ANDROID.hideStatusBar()
+        if (SUPPORTS.isPhone) ANDROID.showStatusBar()
+        else ANDROID.hideStatusBar()
       }
       if (orientationLockable) screen.orientation.unlock()
     }
     syncAndroidViewport()
   }
   document.addEventListener('fullscreenchange', onFullscreenChange)
+
+  // Keep phone status bar hidden only while viewing the full player, and restore it on every other screen.
+  $: if (SUPPORTS.isPhone) {
+    if ($page === page.PLAYER && !miniplayer) ANDROID.hideStatusBar()
+    else if (!isFullscreen) ANDROID.showStatusBar()
+  }
 
   function updateFiles (files) {
     if (files?.length) {
@@ -985,7 +993,6 @@
       clipMarkingLive = false
       clipLiveStartSec = null
       nextSequelMedia = null
-      historyRecordedFor = null
       clearUpNext()
       if (chapters) {
         chapters.destroy()
@@ -2603,7 +2610,7 @@
       id: 'toggle_subtitles',
       icon: CaptionsOff,
       type: 'icon',
-      desc: 'Toggle Subtitles On/Off'
+      desc: 'Toggle Subtitles On / Off'
     },
     KeyD: {
       fn: (e) => {
@@ -2657,14 +2664,14 @@
       id: 'mpv_vol_down',
       icon: Volume1,
       type: 'icon',
-      desc: 'Volume Down (mpv 9)'
+      desc: 'Volume Down (Key 9)'
     },
     Digit0: {
       fn: () => !viewAnime && volume.adjust(0.05, media),
       id: 'mpv_vol_up',
       icon: Volume2,
       type: 'icon',
-      desc: 'Volume Up (mpv 0)'
+      desc: 'Volume Up (Key 0)'
     },
     PageUp: {
       fn: () => !viewAnime && jumpChapter(-1),
@@ -2685,14 +2692,14 @@
       icon: List,
       id: 'list',
       type: 'icon',
-      desc: 'Toggle Stats'
+      desc: 'Toggle Playback Stats'
     },
     KeyO: {
       fn: () => { if (media?.media) modal.toggle(modal.ANIME_DETAILS, media.media) },
       icon: Eye,
       id: 'eye',
       type: 'icon',
-      desc: 'Toggle Now Playing'
+      desc: 'Toggle Anime Details'
     },
     KeyE: {
       fn: () => {
@@ -2722,14 +2729,14 @@
       id: 'help_outline',
       icon: CircleHelp,
       type: 'icon',
-      desc: 'Toggle Keybinds'
+      desc: 'Toggle Keybinds Overlay'
     },
     Space: {
       fn: event => !viewAnime && (syncplayActive ? playPause() : holdSpeed.handleKeyDown(event)),
       id: 'play_arrow',
       icon: Play,
       type: 'icon',
-      desc: 'Play/Pause / Hold to Speed Up'
+      desc: 'Play / Pause (Hold to Speed Up)'
     },
     KeyN: {
       fn: () => !viewAnime && playNext(),
@@ -2776,14 +2783,14 @@
     KeyS: {
       fn: () => !viewAnime && skip(),
       id: '+90',
-      desc: 'Skip Intro/90s'
+      desc: 'Skip Intro / 90s'
     },
     KeyW: {
       fn: () => !viewAnime && toggleFitWidth(),
       id: 'fit_width',
       icon: Proportions,
       type: 'icon',
-      desc: 'Toggle Video Cover'
+      desc: 'Toggle Fill Screen'
     },
     KeyC: {
       fn: () => !viewAnime && cycleSubtitles(),
@@ -2797,7 +2804,7 @@
       id: 'toggle_gain',
       icon: SlidersVertical,
       type: 'icon',
-      desc: 'Toggle Volume Limit Increase'
+      desc: 'Toggle Volume Boost'
     },
     KeyL: {
       fn: () => !viewAnime && triggerAbLoop('cycle'),
@@ -2878,7 +2885,7 @@
       id: 'fast_forward',
       icon: FastForward,
       type: 'icon',
-      desc: 'Seek'
+      desc: 'Fast Forward'
     },
     ArrowUp: {
       fn: e => {
@@ -2909,28 +2916,28 @@
       id: 'volume_down',
       icon: Volume1,
       type: 'icon',
-      desc: 'Volume Down (TV Hidden Controls: Quick Actions)'
+      desc: 'Volume Down'
     },
     BracketLeft: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.max(0.1, Number((playbackRate - 0.1).toFixed(1)))),
       id: 'history',
       icon: RotateCcw,
       type: 'icon',
-      desc: 'Decrease Playback Rate'
+      desc: 'Decrease Playback Speed'
     },
     BracketRight: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.min(16, Number((playbackRate + 0.1).toFixed(1)))),
       id: 'update',
       icon: RotateCw,
       type: 'icon',
-      desc: 'Increase Playback Rate'
+      desc: 'Increase Playback Speed'
     },
     Backslash: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(1),
       id: 'schedule',
       icon: RefreshCcw,
       type: 'icon',
-      desc: 'Reset Playback Rate'
+      desc: 'Reset Playback Speed (1x)'
     },
     Comma: {
       fn: (e) => {
@@ -2978,9 +2985,10 @@
     const token = ++immerseToken
     const scheduleHide = () => {
       if (!paused || miniplayer) {
+        const activeSeconds = SUPPORTS.isPhone ? 3.5 : 1.5
         immerseTimeout = setTimeout(() => {
           if (token === immerseToken) immersePlayer()
-        }, (paused ? 5 : 1.5) * 1_000)
+        }, (paused ? 5 : activeSeconds) * 1_000)
       }
     }
     // Fast path when controls are already shown: avoid allocating an extra 0ms setTimeout on every mousemove pixel.
@@ -3166,36 +3174,23 @@
   }
 
   let completed = false
+
+  function completionThreshold () {
+    const threshold = (Number($settings.playerAutocompleteThreshold) || 85) / 100
+    return externalPlayerReady && threshold > 0.7 ? 0.7 : threshold // accommodates skipping op/ed in external player.
+  }
+
   function checkCompletion () {
-    if (historyRecordedFor !== current && current && getEffectiveTime() >= 30 && (media?.media?.id || media?.title)) {
-      historyRecordedFor = current
-      recordWatchHistoryEntry({
-        media: media?.media || media,
-        episode: media?.episode ?? null,
-        episodeTitle: media?.episodeTitle || '',
-        durationSec: safeduration,
-        completed: false
-      })
-    }
     if (!completed && $settings.playerAutocomplete) {
       checkCompletionByTime(currentTime, safeduration)
     }
   }
 
   function checkCompletionByTime (currentTime, safeduration) {
-    let threshold = $settings.playerAutocompleteThreshold / 100
-    if (externalPlayerReady && threshold > 0.7) threshold = 0.7 // accommodates skipping op/ed in external player.
+    const threshold = completionThreshold()
     if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
       debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
       completed = true
-      historyRecordedFor = current
-      recordWatchHistoryEntry({
-        media: media?.media || media,
-        episode: media?.episode ?? null,
-        episodeTitle: media?.episodeTitle || '',
-        durationSec: safeduration,
-        completed: true
-      })
       externalPlayerReady = false
       if (media?.media?.id && media?.episode != null) {
         cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
@@ -3681,7 +3676,6 @@
   bind:this={container}
   role='none'
   on:mousemove={resetImmerse}
-  on:touchmove={resetImmerse}
   on:keypress={resetImmerse}
   on:keydown={resetImmerse}
   on:mouseleave={immersePlayer}
@@ -3896,7 +3890,7 @@
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='inset: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
     {#if touchLocked && !SUPPORTS.isTV && !miniplayer}
-      <button type='button' class='touch-unlock-pill btn btn-dark position-absolute z-50 d-flex align-items-center' style='top: 1.4rem; right: 1.4rem; gap: 0.5rem;' on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
+      <button type='button' class='touch-unlock-pill btn btn-dark position-absolute z-50 d-flex align-items-center' style={SUPPORTS.isPhone ? 'bottom: max(24px, var(--safe-area-bottom, 0px)); left: 50%; transform: translateX(-50%); min-height: 38px; padding: 0 14px; border-radius: 8px; gap: 0.6rem;' : 'top: 1.4rem; right: 1.4rem; gap: 0.5rem;'} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
         <Unlock size='1.6rem' />
         <span>Unlock</span>
       </button>
@@ -4344,7 +4338,7 @@
       </div>
     {/if}
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
-    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' on:dblclick={toggleFullscreen} use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
+    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute mobile-focus-target d-none' use:holdSpeed on:click|self={handleMiniplayerClick} />
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
@@ -5526,6 +5520,36 @@
   .immersed .bottom, .immersed .skip {
     pointer-events: none;
     opacity: 0;
+  }
+  /* Phone: Keep Skip Intro/Outro visible & tappable throughout its active window even when HUD immerses, and pad HUD safely around cutouts. */
+  :global(:root.phone) .immersed .skip {
+    pointer-events: auto !important;
+    opacity: 0.92 !important;
+  }
+  :global(:root.phone) .skip {
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: 8px;
+    bottom: max(20px, var(--safe-area-bottom, 0px)) !important;
+    right: max(16px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .top {
+    padding-top: max(10px, var(--safe-area-top, 0px)) !important;
+    padding-left: max(12px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(12px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .bottom {
+    padding-bottom: max(10px, var(--safe-area-bottom, 0px)) !important;
+    padding-left: max(12px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(12px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .bottom .controls {
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  :global(:root.phone) .bottom .controls::-webkit-scrollbar {
+    display: none;
   }
 
   .bufferingDisplay {

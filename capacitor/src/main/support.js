@@ -18,6 +18,7 @@ export const SUPPORTS = {
   keybinds: isTV,
   isAndroid: true,
   isTV,
+  isPhone: !isTV,
   maxSeeding: 10,
   externalPlayer: false,
   permamentNAT: false // no way of safely closing app

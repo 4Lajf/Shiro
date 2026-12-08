@@ -3,14 +3,19 @@ package watch.shiru;
 import android.app.SearchManager;
 import android.app.UiModeManager;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.WebSettings;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebResourceRequest;
@@ -70,6 +75,23 @@ public class MainActivity extends BridgeActivity {
     setupStatusBarOverlay();
 
     getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+      @Override
+      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+        if (request != null && isBlockedTvExternalUrl(request.getUrl())) {
+          return true;
+        }
+        return super.shouldOverrideUrlLoading(view, request);
+      }
+
+      @SuppressWarnings("deprecation")
+      @Override
+      public boolean shouldOverrideUrlLoading(WebView view, String url) {
+        if (url != null && isBlockedTvExternalUrl(Uri.parse(url))) {
+          return true;
+        }
+        return super.shouldOverrideUrlLoading(view, url);
+      }
+
       @Override
       public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         if (isBlockedCapacitorRequest(request, false)) {
@@ -196,6 +218,14 @@ public class MainActivity extends BridgeActivity {
       tvDeviceChecked = true;
     }
     return isTvDeviceCached;
+  }
+
+  private boolean isBlockedTvExternalUrl(Uri uri) {
+    if (!isTvDevice() || uri == null) return false;
+    String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+    if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+    String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+    return !"localhost".equals(host) && !"127.0.0.1".equals(host);
   }
 
   private void triggerWebContextMenu(KeyEvent fallbackDown, int gen) {
@@ -362,6 +392,7 @@ public class MainActivity extends BridgeActivity {
       view.setPadding(0, 0, 0, keyboardVisible ? imeInsets.bottom : 0);
 
       Insets systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+      Insets statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars());
       Insets navBarInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
       Insets cutoutInsets = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
       float density = getResources().getDisplayMetrics().density;
@@ -369,14 +400,30 @@ public class MainActivity extends BridgeActivity {
       int bottom = !keyboardVisible ? (int) (systemInsets.bottom / density) : 0;
       int gestureBottom = isGestureNav && !keyboardVisible ? bottom : 0;
       int navBarRight = (int) (navBarInsets.right / density);
+      int cutoutLeft = (int) (cutoutInsets.left / density);
+      int cutoutTop = (int) (cutoutInsets.top / density);
       int cutoutRight = (int) (cutoutInsets.right / density);
+      int safeTop = (int) (Math.max(statusBarInsets.top, cutoutInsets.top) / density);
+      int safeLeft = (int) (Math.max(systemInsets.left, cutoutInsets.left) / density);
+      int safeRight = (int) (Math.max(systemInsets.right, cutoutInsets.right) / density);
       getBridge().getWebView().evaluateJavascript(
           "if (document.documentElement) {" +
+              "  document.documentElement.style.setProperty('--notch-inset-left', '" + cutoutLeft + "px');" +
+              "  document.documentElement.style.setProperty('--notch-inset-top', '" + cutoutTop + "px');" +
               "  document.documentElement.style.setProperty('--notch-inset-right', '" + cutoutRight + "px');" +
+              "  document.documentElement.style.setProperty('--safe-inset-top', '" + safeTop + "px');" +
+              "  document.documentElement.style.setProperty('--safe-inset-bottom', '" + bottom + "px');" +
+              "  document.documentElement.style.setProperty('--safe-inset-left', '" + safeLeft + "px');" +
+              "  document.documentElement.style.setProperty('--safe-inset-right', '" + safeRight + "px');" +
+              "  document.documentElement.style.setProperty('--safe-area-inset-top', '" + safeTop + "px');" +
+              "  document.documentElement.style.setProperty('--safe-area-inset-bottom', '" + bottom + "px');" +
+              "  document.documentElement.style.setProperty('--safe-area-inset-left', '" + safeLeft + "px');" +
+              "  document.documentElement.style.setProperty('--safe-area-inset-right', '" + safeRight + "px');" +
               "  document.documentElement.style.setProperty('--navigation-inset-right', '" + navBarRight + "px');" +
               "  document.documentElement.style.setProperty('--navigation-inset-bottom', '" + bottom + "px');" +
               "  document.documentElement.style.setProperty('--gesture-inset-bottom', '" + gestureBottom + "px');" +
-              (isTv ? "  document.documentElement.classList.add('tv');" : "") +
+              "  document.documentElement.classList.toggle('ime-open', " + keyboardVisible + ");" +
+              (isTv ? "  document.documentElement.classList.add('tv');" : "  document.documentElement.classList.add('phone');") +
           "}", null
       );
 
@@ -385,18 +432,46 @@ public class MainActivity extends BridgeActivity {
   }
 
   /**
-   * Fixes older Android behavior where the status bar prevents true overlay,
-   * ensuring the WebView can render behind the status bar correctly.
+   * Configures edge-to-edge display and status bar behavior.
+   * Phones keep a transparent visible status bar while browsing (hidden only in fullscreen player);
+   * Android TV preserves its existing fullscreen sticky immersive behavior untouched.
    */
   private void setupStatusBarOverlay() {
-    ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, insets) -> {
-      getWindow().getDecorView().setSystemUiVisibility(
-          view.getSystemUiVisibility()
-              | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-              | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+    final boolean isTv = uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
 
-      return insets;
-    });
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      WindowManager.LayoutParams lp = getWindow().getAttributes();
+      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+      getWindow().setAttributes(lp);
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      WindowManager.LayoutParams lp = getWindow().getAttributes();
+      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+      getWindow().setAttributes(lp);
+    }
+
+    if (isTv) {
+      ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, insets) -> {
+        getWindow().getDecorView().setSystemUiVisibility(
+            view.getSystemUiVisibility()
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+
+        return insets;
+      });
+      return;
+    }
+
+    WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+    getWindow().setStatusBarColor(Color.TRANSPARENT);
+    getWindow().setNavigationBarColor(Color.TRANSPARENT);
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+    if (controller != null) {
+      controller.setAppearanceLightStatusBars(false);
+      controller.setAppearanceLightNavigationBars(false);
+      controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+      controller.show(WindowInsetsCompat.Type.statusBars());
+    }
   }
 }

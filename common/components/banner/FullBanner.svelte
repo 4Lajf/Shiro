@@ -485,7 +485,9 @@
   <!-- Mobile bottom scrim for readability when the split collapses vertically -->
   <div class='hero-mobile-scrim' aria-hidden='true' />
 
-  <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
+  {#if !SUPPORTS.isPhone}
+    <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
+  {/if}
 
   <!-- Left side: calm #17191c editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
   {#key currentStatic?.id}
@@ -1317,5 +1319,58 @@
     to {
       opacity: 1;
     }
+  }
+
+  /* Android Phone Hero Polish (:root.phone only) */
+  :global(:root.phone) .hero-mobile-scrim {
+    background: linear-gradient(
+      0deg,
+      var(--phone-bg, hsl(220, 12%, 7%)) 0%,
+      hsla(220, 12%, 7%, 0.94) 36%,
+      hsla(220, 12%, 7%, 0.45) 64%,
+      hsla(220, 12%, 7%, 0.12) 100%
+    ) !important;
+  }
+  :global(:root.phone) .hero-stagecol {
+    top: max(18px, var(--safe-area-top, 0px)) !important;
+    left: 16px !important;
+    right: 16px !important;
+    bottom: 14px !important;
+  }
+  :global(:root.phone) .hero-desc {
+    display: none !important;
+  }
+  :global(:root.phone) .hero-logo-slot {
+    margin-bottom: 10px !important;
+  }
+  :global(:root.phone) .hero-meta {
+    margin-bottom: 14px !important;
+  }
+  :global(:root.phone) .hero-facts {
+    font-size: 13px !important;
+    line-height: 18px !important;
+    color: hsla(0, 0%, 100%, 0.84);
+  }
+  :global(:root.phone) .hero-kicker {
+    font-size: 11px !important;
+    letter-spacing: 0.06em;
+    color: hsla(0, 0%, 100%, 0.68);
+  }
+  :global(:root.phone) .hero-actions {
+    gap: 10px !important;
+  }
+  :global(:root.phone) .hero-btn {
+    height: 42px !important;
+    border-radius: 8px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+  }
+  :global(:root.phone) .hero-btn-primary {
+    flex: 1.65 1 0 !important;
+  }
+  :global(:root.phone) .hero-btn-secondary {
+    flex: 1 1 0 !important;
+    background: hsla(0, 0%, 100%, 0.12) !important;
+    backdrop-filter: blur(12px);
   }
 </style>

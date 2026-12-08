@@ -436,6 +436,10 @@
     .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
 
   function onEpClick (ep) {
+    if (SUPPORTS.isPhone && available?.has?.(ep)) {
+      onPlay(card, ep)
+      return
+    }
     runEpisodeAction(clickAction, ep)
   }
 

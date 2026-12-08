@@ -13,6 +13,8 @@ export default class HoldSpeed {
   #holdPointerId = null
   #holdPointerType = null
   #holdPointerTarget = null
+  #holdStartX = 0
+  #holdStartY = 0
   #suppressClick = false
   #suppressClickTarget = null
   #holdSession = 0
@@ -54,6 +56,7 @@ export default class HoldSpeed {
     const endPointerHold = this.#endPointerHold.bind(this)
     const listeners = [
       ['pointerdown', this.#startPointerHold.bind(this)],
+      ['pointermove', this.#movePointerHold.bind(this)],
       ['pointerup', endPointerHold],
       ['pointercancel', endPointerHold],
       ['lostpointercapture', endPointerHold],
@@ -81,6 +84,9 @@ export default class HoldSpeed {
     if (!this.engine || !this.src || this.externalPlayback) return
 
     this.#holdActive = true
+    if (this.#holdPointerType === 'touch') {
+      try { navigator.vibrate?.(12) } catch {}
+    }
     this.#holdRate = this.engine.playbackRate || 1
     this.#holdWasPaused = this.engine.paused
     const nextRate = Math.min(16, Number((this.#holdRate * 2).toFixed(1)))
@@ -121,7 +127,20 @@ export default class HoldSpeed {
       this.#holdPointerId = event.pointerId
       this.#holdPointerType = event.pointerType
       this.#holdPointerTarget = event.currentTarget
+      this.#holdStartX = event.clientX ?? 0
+      this.#holdStartY = event.clientY ?? 0
       try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
+    }
+  }
+
+  #movePointerHold (event) {
+    if (event.pointerId !== this.#holdPointerId || !this.#holdTimer || this.#holdActive) return
+    const dx = (event.clientX ?? 0) - this.#holdStartX
+    const dy = (event.clientY ?? 0) - this.#holdStartY
+    if (Math.hypot(dx, dy) > 10) {
+      clearTimeout(this.#holdTimer)
+      this.#holdTimer = null
+      this.#clearPointerState()
     }
   }
 

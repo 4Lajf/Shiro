@@ -65,8 +65,17 @@
     isFullscreen = !!document.fullscreenElement
   }
 
+  // Phone-only isolation: hide Bottombar when full-screen sheets (Details, Release Picker) or Player are open.
+  $: if (SUPPORTS.isPhone && typeof document !== 'undefined') {
+    const hideBottom = $page === page.PLAYER || Boolean($modal?.[modal.ANIME_DETAILS]) || Boolean($modal?.[modal.TORRENT_MENU])
+    document.documentElement.classList.toggle('phone-hide-bottombar', hideBottom)
+  }
+
   let stopGamepadNav = null
   onMount(() => {
+    if (SUPPORTS.isPhone && !SUPPORTS.isTV) {
+      document.documentElement.classList.add('phone')
+    }
     enableHistory()
     COMMON.windowReady()
     stopGamepadNav = initGamepadNavigation({ isInPlayer: () => page.value === page.PLAYER })
@@ -78,6 +87,8 @@
     import('@/modules/library/index.js').then(({ initLibrary }) => initLibrary())
     // Extension first-time setup & embedded local index server bridge
     import('@/modules/extensions/localIndex.js').then(({ initLocalIndexBridge }) => initLocalIndexBridge())
+    // Pre-add default anime-index extension repo link once (disabled by default)
+    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources())
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())

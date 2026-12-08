@@ -335,21 +335,60 @@
   /* A phone: the eight tab icons fit the screen without scrolling (the last one, App, was off it at 360 pixels). */
   @media (max-width: 575px) {
     .tab-row {
-      padding-left: 0.4rem;
-      padding-right: 0.4rem;
+      padding-left: 0.5rem;
+      padding-right: 0.5rem;
+      gap: 0.2rem;
     }
     .tab-row > :global(.tab-label) {
       flex: 1 1 0;
       display: flex;
       justify-content: center;
-      padding: 0.4rem 0 !important;
+      align-items: center;
+      padding: 0.3rem 0 !important;
+      height: 4.8rem;
+    }
+    .tab-row > :global(.tab-label > span) {
+      padding: 0.45rem;
+      border-radius: 0.8rem;
     }
     .tab-row > :global(.tab-label svg) {
-      width: 3.2rem;
-      height: 3.2rem;
-      padding: 0.3rem !important;
+      width: 2.8rem;
+      height: 2.8rem;
+      padding: 0.2rem !important;
       margin: 0 !important;
     }
+  }
+  /* Crisp, consistent surface borders on Settings inputs and unit-suffix groups. */
+  .page :global(.form-control),
+  .page :global(.menu-main.menu-control) {
+    border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
+    border-radius: 0.6rem;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .page :global(.form-control:focus),
+  .page :global(.menu-main.menu-control:focus) {
+    border-color: hsla(var(--white-color-hsl), 0.28) !important;
+  }
+  .page :global(.input-group) {
+    border-radius: 0.6rem;
+  }
+  .page :global(.input-group > .form-control:not(:last-child)) {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right: 0 !important;
+  }
+  .page :global(.input-group > .form-control:not(:first-child)) {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .page :global(.input-group-text) {
+    background-color: hsla(var(--white-color-hsl), 0.05) !important;
+    color: hsla(var(--white-color-hsl), 0.72) !important;
+    border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
+    border-left: 1px solid hsla(var(--white-color-hsl), 0.08) !important;
+    border-radius: 0 0.6rem 0.6rem 0;
+    font-size: 1.3rem;
+    font-weight: 500;
   }
   /* A phone (tabs above the settings): the settings fill the room under the tab row, so each tab is its own scroller there too
      (review of 3 Dec). */
@@ -358,6 +397,76 @@
       flex: 1 1 0;
       min-height: 0;
     }
+  }
+
+  /* Android Phone Settings: Show Settings title + clearly labeled scrollable pill tabs (zero unlabeled mystery icons!). */
+  :global(:root.phone) .tab-container {
+    position: relative !important;
+    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-bottom: 0 !important;
+    border-right: 0 !important;
+    background: var(--phone-bg, hsl(220, 12%, 7%)) !important;
+  }
+  :global(:root.phone) .tab-column {
+    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+  }
+  :global(:root.phone) .settings-heading {
+    display: block !important;
+    position: relative !important;
+    padding: 0 16px 10px !important;
+    font-size: 26px !important;
+    line-height: 30px !important;
+    font-weight: 800 !important;
+    color: hsla(0, 0%, 100%, 0.94);
+  }
+  :global(:root.phone) .tab-row {
+    justify-content: flex-start !important;
+    overflow-x: auto !important;
+    flex-wrap: nowrap !important;
+    padding: 0 16px 12px !important;
+    gap: 8px !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  :global(:root.phone) .tab-row::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.phone) .tab-row > :global(.tab-label) {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+  :global(:root.phone) .tab-row > :global(.tab-label > span) {
+    height: 36px;
+    padding: 0 12px !important;
+    border-radius: 8px !important;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    display: inline-flex !important;
+    align-items: center;
+    gap: 7px;
+  }
+  :global(:root.phone) .tab-row > :global(.tab-label[aria-selected='true'] > span),
+  :global(:root.phone) .tab-row > :global(.tab-label.active > span) {
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+  }
+  :global(:root.phone) .tab-row > :global(.tab-label svg) {
+    width: 18px !important;
+    height: 18px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  :global(:root.phone) .tab-row > :global(.tab-label .d-none.d-sm-block) {
+    display: inline-flex !important;
+    font-size: 13.5px !important;
+    font-weight: 700 !important;
+    margin-right: 0 !important;
+  }
+  :global(:root.phone) .settings-pages {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  :global(:root.phone) .settings-pages :global(.root) {
+    padding: 14px 16px !important;
   }
   /* A tab that is not open shows its icon and name dim. */
   .tab-row :global(.tab-dim) {

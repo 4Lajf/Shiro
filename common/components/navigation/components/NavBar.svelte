@@ -7,6 +7,8 @@
   import { resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { unreadCount } from '@/modules/notification/manager.js'
   import { onMount, onDestroy } from 'svelte'
 
   /** @type {boolean} */
@@ -29,7 +31,7 @@
    *
    * @type {Record<string, number>}
    */
-  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.HISTORY]: 7, [page.WATCH_TOGETHER]: 8, [page.UI_SHOWCASE]: 9, UPDATE_DOWNLOADING: 10, UPDATE_READY: 11, DONATE: 12, [modal.PROFILE]: 13, [page.SETTINGS]: 14 }
+  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, DONATE: 11, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
 
   /** @type {number} */
   let navbarSize = 768
@@ -53,7 +55,6 @@
       page.SCHEDULE,
       ...($settings.syncplay || COMMON.getPlatformInfo().development) ? [page.WATCH_TOGETHER] : [],
       page.TORRENT_MANAGER,
-      page.HISTORY,
       ...(COMMON.getPlatformInfo().development ? [page.UI_SHOWCASE] : []),
     ]
     const append = [
@@ -70,7 +71,14 @@
    *
    * @type {string[]}
    */
+  const PHONE_PRIMARY_TABS = [page.HOME, page.SEARCH, page.SCHEDULE, page.TORRENT_MANAGER]
+  const PHONE_DRAWER_ORDER = [modal.PROFILE, modal.NOTIFICATIONS, page.WATCH_TOGETHER, page.SETTINGS, page.UI_SHOWCASE, 'UPDATE_DOWNLOADING', 'UPDATE_READY', 'DONATE']
+
   $: barItems = (() => {
+    // Fixed 5-slot phone bottom bar (4 primary tabs + More) so tab membership never shifts by screen width.
+    if (!sidebar && SUPPORTS.isPhone) {
+      return PHONE_PRIMARY_TABS.filter(item => items.includes(item))
+    }
     // 16, was 48: the bar spaces its buttons evenly anyway, and at a phone's text size 48 sent Library into More on a 360-pixel phone.
     const pad = !sidebar ? 16 : 0
     const fits = (list) => {
@@ -94,7 +102,9 @@
   /** @type {string | undefined} */
   $: firstBottom = barItems.find(item => bottomGroup.includes(item))
   /** @type {string[]} */
-  $: drawerItems = items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
+  $: drawerItems = (!sidebar && SUPPORTS.isPhone)
+    ? PHONE_DRAWER_ORDER.filter(item => items.includes(item) && !barItems.includes(item))
+    : items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
   /** @type {boolean} */
   $: drawerActive = drawerOpen || drawerItems?.some(item => item === page.HOME ? ($page === page.HOME || $page === page.CONTINUE_WATCHING) : (Object.values(page).includes(item) ? $page === item : $modal && item === modal.focused))
   $: if (!drawerItems.length) closeDrawer()
@@ -152,8 +162,11 @@
       <div class='mt-md-h-auto' />
     {/if}
     <NavLink {sidebar} click={() => drawerOpen = !drawerOpen} text='More' class={`more-button ${drawerActive ? 'active' : ''} ${sidebar ? 'my-sm-h-auto' : ''}`}>
-      <div class='more-icon d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
+      <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
         <span /><span /><span />
+        {#if !sidebar && SUPPORTS.isPhone && $unreadCount > 0 && !drawerOpen}
+          <i class='more-unread-dot' aria-label='Unread notifications'></i>
+        {/if}
       </div>
     </NavLink>
   {/if}
@@ -191,6 +204,32 @@
   }
   .more-icon.active span {
     background: var(--highlight-color);
+  }
+  :global(:root.phone) .more-icon {
+    margin: 0 !important;
+    width: var(--nav-button-size, 20px);
+    height: var(--nav-button-size, 20px);
+    --line-width: 17px;
+    --line-height: 2px;
+    --line-gap: 3.5px;
+  }
+  :global(:root.phone) .more-icon {
+    margin: 0 !important;
+    width: 22px;
+    height: 22px;
+    --line-width: 18px;
+    --line-height: 2px;
+    --line-gap: 4px;
+  }
+  .more-unread-dot {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--notify-color, #af68fa);
+    pointer-events: none;
   }
   :global(.nav-current-slot) {
     transition: opacity .2s ease, visibility .2s ease;

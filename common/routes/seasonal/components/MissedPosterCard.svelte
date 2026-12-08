@@ -434,6 +434,10 @@
     // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (Date.now() - keyOpenedAt < 600) return
+    if (SUPPORTS.isPhone) {
+      if (media) openAnimeDetails(media)
+      return
+    }
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -637,6 +641,7 @@
           on:focusin={onGrabBadgeEnter}
           on:focusout={onGrabBadgeFocusOut}
           on:keydown={onGrabBadgeKey}
+          on:click|stopPropagation={() => { if (grabHover) grabHover = false; else onGrabBadgeEnter() }}
         >
           <div
             class="grab-mark"
