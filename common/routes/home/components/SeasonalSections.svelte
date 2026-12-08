@@ -116,7 +116,7 @@
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
-    if (grabBusy || SUPPORTS.isTV) return
+    if (grabBusy || SUPPORTS.isTV || !KEEPS_DOWNLOAD_RECORDS) return
     checking = true
     try {
       const said = missingCheckWords(await checkMissingNow(), { limit: DOWNLOADS_PER_CHECK })
@@ -248,24 +248,17 @@
             onNextDay={() => openDayInSchedule(1)}
           >
             <svelte:fragment slot="actions">
-              {#if signedIn}
+              {#if signedIn && KEEPS_DOWNLOAD_RECORDS}
                 {#if !autoOn}
-                  {#if KEEPS_DOWNLOAD_RECORDS}
-                    <button
-                      type="button"
-                      class="toolbar-state toolbar-state-btn"
-                      use:click={turnAutoGrabOn}
-                      title="Turn on automatic downloads"
-                    >
-                      <span class="state-dot state-dot-off" aria-hidden="true" />
-                      <span>Auto-download off</span>
-                    </button>
-                  {:else}
-                    <span class="toolbar-state">
-                      <span class="state-dot state-dot-off" aria-hidden="true" />
-                      <span>Auto-download off</span>
-                    </span>
-                  {/if}
+                  <button
+                    type="button"
+                    class="toolbar-state toolbar-state-btn"
+                    use:click={turnAutoGrabOn}
+                    title="Turn on automatic downloads"
+                  >
+                    <span class="state-dot state-dot-off" aria-hidden="true" />
+                    <span>Auto-download off</span>
+                  </button>
                 {:else if backlogWords}
                   <div class="backlog-slot" bind:this={backlogSlotEl}>
                     <button

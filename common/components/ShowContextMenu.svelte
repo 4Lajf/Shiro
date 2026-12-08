@@ -458,7 +458,7 @@
       <!-- A show's own switch means something only while automatic downloads are on as a whole: with them off it changed
            nothing and still said "Automatic downloads on for this show" (half-built audit HB10). "Download when available"
            above is the offer that works then. -->
-      {#if $seasonalSettings.autoGrab}
+      {#if KEEPS_DOWNLOAD_RECORDS && $seasonalSettings.autoGrab}
         <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
           {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
         </button>

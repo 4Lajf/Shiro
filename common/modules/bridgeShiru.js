@@ -1,5 +1,7 @@
 // Shiru's own bridges to the main process, beside upstream's (bridge.js): AutoGrab's seasonal queue and Syncplay. Each is the
 // preload's object when the app provides one (Electron), else a stand-in that does nothing (web, Android, tests).
+import { SUPPORTS } from '@/modules/support.js'
+
 const noopVoid = () => {}
 const noopAsyncVoid = async () => {}
 
@@ -37,11 +39,11 @@ const syncplayDefaults = {
   onEvent: () => noopVoid
 }
 
-export const SEASONAL = window.seasonal || seasonalDefaults
+export const SEASONAL = (typeof window !== 'undefined' && window.seasonal) || seasonalDefaults
 /**
- * Whether this system keeps the record of automatic downloads (the desktop's main process does: `window.seasonal`). Android
- * and the web page have only the stand-in above: a download started there would be remembered nowhere, so automatic
- * downloads are neither started nor offered there (half-built audit 2026-11-12, HB09; seasonal/index.js, seasonal/settings.js).
+ * Whether this system keeps the record of automatic downloads (the desktop's main process does: `window.seasonal`). Android,
+ * mobile emulation, and the web page do not run unreliable background auto-downloads, so automatic downloads are neither
+ * started nor offered there (half-built audit 2026-11-12, HB09; seasonal/index.js, seasonal/settings.js).
  */
-export const KEEPS_DOWNLOAD_RECORDS = !!window.seasonal
-export const SYNCPLAY = window.syncplay || syncplayDefaults
+export const KEEPS_DOWNLOAD_RECORDS = typeof window !== 'undefined' && !!window.seasonal && !SUPPORTS.isAndroid && !SUPPORTS.isPhone
+export const SYNCPLAY = (typeof window !== 'undefined' && window.syncplay) || syncplayDefaults
