@@ -20,10 +20,11 @@ let devServerReady = null
 export function whenDevServerReady () {
   if (!development) return Promise.resolve()
   if (!devServerReady) {
+    const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
     devServerReady = new Promise((resolve, reject) => {
       const deadline = Date.now() + 120_000
       const tryConnect = () => {
-        const socket = net.connect({ host: 'localhost', port: 5000 }, () => {
+        const socket = net.connect({ host: 'localhost', port: devPort }, () => {
           socket.end()
           resolve()
         })
