@@ -123,14 +123,31 @@
   let pageInitFor = null
   let lastOrder = episodeOrder
 
-  $: orderedEpisodes = episodeList?.length ? (episodeOrder ? episodeList : [...episodeList].reverse()) : []
+  // Only paginate episodes that are actually shown (all episodes once finished; aired + next upcoming while airing),
+  // so pagination and Reverse never land on blank future pages.
+  $: visibleEpisodes = (() => {
+    if (!episodeList?.length) return []
+    if (media?.status === 'FINISHED') return episodeList
+    const now = Date.now()
+    return episodeList.filter((ep, i) => {
+      if (i === 0) return true
+      const prev = episodeList[i - 1]
+      if (!prev?.airdate) return false
+      const prevTime = new Date(prev.airdate).getTime()
+      if (Number.isFinite(prevTime) && prevTime <= now) return true
+      if (media?.status !== 'NOT_YET_RELEASED' && ep.airdate && prev.airdate === ep.airdate) return true
+      return false
+    })
+  })()
+
+  $: orderedEpisodes = visibleEpisodes.length ? (episodeOrder ? visibleEpisodes : [...visibleEpisodes].reverse()) : []
   $: paginated = orderedEpisodes.length >= PAGINATE_THRESHOLD
   $: totalPages = paginated ? Math.ceil(orderedEpisodes.length / PAGE_SIZE) : 1
   $: if (episodeOrder !== lastOrder) {
     lastOrder = episodeOrder
     page = 0
   }
-  $: if (episodeList?.length && pageInitFor !== id) {
+  $: if (visibleEpisodes.length && pageInitFor !== id) {
     pageInitFor = id
     if (paginated) {
       const nextEp = (Number(userProgress) || 0) + 1
@@ -168,7 +185,7 @@
   })()
 
   $: visibleSpan = paginated ? pageSpan(safePage) : ''
-  $: totalLastEp = episodeList?.length ? episodeList[episodeList.length - 1]?.episode : ''
+  $: totalLastEp = visibleEpisodes.length ? visibleEpisodes[visibleEpisodes.length - 1]?.episode : ''
 
   function goToPage (next, fromBottom = false) {
     const target = Math.min(Math.max(next, 0), totalPages - 1)
@@ -1180,6 +1197,7 @@
     background: var(--dark-color-light);
   }
   :global(:root.phone) .ep-thumb {
+    position: relative;
     width: 120px;
     min-width: 120px;
     height: auto;
@@ -1187,7 +1205,17 @@
     aspect-ratio: auto;
     align-self: stretch;
     margin: 0;
+    overflow: hidden;
     border-radius: 0.4rem 0 0 0.4rem;
+  }
+  /* Pin the image to the thumb box so portrait cover fallbacks never stretch the row taller than 16:9 thumbnails. */
+  :global(:root.phone) .ep-thumb :global(.ep-thumb-img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 22%;
   }
   :global(:root.phone) .ep-num-badge,
   :global(:root.phone) .ep-dur-badge,
