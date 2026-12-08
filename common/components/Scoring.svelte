@@ -660,11 +660,13 @@
   .list-status-dot.dot-done { background: var(--success-color, #4ade80); }
   .list-status-dot.dot-plan { background: #f5b942; }
   :global(:root.phone) .scoring-labeled {
-    height: 34px;
-    min-height: 34px;
+    height: 36px;
+    min-height: 36px;
     padding: 0 12px;
     gap: 6px;
-    border-radius: 6px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     font-size: 13px;
   }
   .editor-layer {

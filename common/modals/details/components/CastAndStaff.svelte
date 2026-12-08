@@ -133,15 +133,15 @@
   .tabs {
     padding: 2px;
     gap: 2px;
-    border-radius: 5px;
-    background: hsla(var(--white-color-hsl), 0.06);
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
   }
   .tab {
     height: 28px;
     min-height: 28px;
     padding: 0 11px;
     border: 0;
-    border-radius: 4px;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.65);
     font-size: 12.5px;
@@ -155,14 +155,14 @@
   .tab.active {
     color: hsl(var(--white-color-hsl));
     font-weight: 600;
-    background: hsla(var(--white-color-hsl), 0.13);
+    background: var(--gray-color-light);
   }
   .fold {
     height: 28px;
     min-height: 28px;
     padding: 0 9px;
     border: 0;
-    border-radius: 4px;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.6);
     font-size: 12px;
@@ -186,6 +186,9 @@
     height: 10rem;
     overflow: hidden;
     border-radius: .7rem;
+  }
+  :global(:root.phone) .person-card {
+    border-radius: 0.4rem;
   }
   .half {
     flex: 1 1 0;

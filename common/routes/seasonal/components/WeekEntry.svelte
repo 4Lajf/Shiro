@@ -160,6 +160,27 @@
   .week-entry:hover {
     background: hsla(0, 0%, 100%, 0.065);
   }
+  /* A phone: the app's own borderless card on the page. */
+  :global(:root.phone) .week-entry {
+    column-gap: 10px;
+    padding: 8px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .week-entry:hover,
+  :global(:root.phone) .week-entry:focus-visible {
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .week-entry .clock {
+    font-size: 13px;
+  }
+  :global(:root.phone) .week-entry .meta {
+    font-size: 12px;
+  }
+  :global(:root.phone) .week-entry .title {
+    font-size: 13px;
+    line-height: 17px;
+  }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .week-entry:focus-visible {
     background: hsla(0, 0%, 100%, 0.085);

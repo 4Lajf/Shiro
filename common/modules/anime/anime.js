@@ -322,6 +322,19 @@ export const formatMap = {
   null: 'N/A'
 }
 
+/** The format in as few letters as it takes, for a phone's narrow cards ("2026  TV"). */
+export const formatMapShort = {
+  TV: 'TV',
+  TV_SHORT: 'Short',
+  MOVIE: 'Movie',
+  SPECIAL: 'Special',
+  OVA: 'OVA',
+  ONA: 'ONA',
+  MUSIC: 'Music',
+  undefined: 'N/A',
+  null: 'N/A'
+}
+
 export const statusColorMap = {
   CURRENT: 'var(--current-color)',
   PLANNING: 'var(--planning-color)',

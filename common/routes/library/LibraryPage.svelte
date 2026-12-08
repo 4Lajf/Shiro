@@ -1428,7 +1428,7 @@
     height: 34px;
     padding: 0 16px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 0.4rem;
     background: #ffffff;
     color: #111417;
     font-size: 13px;
@@ -1454,7 +1454,7 @@
     height: 32px !important;
     min-height: 32px !important;
     padding: 0 10px !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     font-size: 12px !important;
   }
   :global(:root.phone) .toolbar .filter-input {
@@ -1464,9 +1464,9 @@
   :global(:root.phone) .toolbar .filter-input input {
     height: 32px !important;
     min-height: 32px !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     background: var(--dark-color-light) !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.08) !important;
+    border: 0 !important;
     font-size: 12.5px !important;
   }
   :global(:root.phone) .content {
@@ -1497,8 +1497,8 @@
     align-items: stretch !important;
     gap: 8px;
     padding: 10px 12px !important;
-    border-radius: 6px !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
+    border-radius: 0.4rem !important;
+    border: 0 !important;
     background: var(--dark-color-light) !important;
     width: 100% !important;
     height: auto !important;

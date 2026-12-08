@@ -455,6 +455,7 @@
       <div class='wt-stage'>
       <header class='wt-stage-head'>
         <h2 class='wt-title wt-stage-title'>Watch anime together, in sync</h2>
+        <p class='wt-stage-sub wt-muted'>Join a friend's lobby with their code, or start your own.</p>
       </header>
 
       {#if !showSyncplayTab && mode === 'web'}
@@ -841,6 +842,11 @@
     gap: calc(var(--u) * 8);
     margin-bottom: calc(var(--u) * 10);
     text-align: center;
+  }
+  /* A phone's line under the heading; a wide page says the same in its cards. */
+  .wt-stage-sub {
+    display: none;
+    margin: 0;
   }
   .wt-stage-title {
     font-size: calc(var(--u) * 44);
@@ -1309,34 +1315,47 @@
     box-shadow: inset 0 0 0 0.1rem hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
   }
 
-  /* Android Phone Watch Together: compact top-aligned header, clean Join + Create cards, crisp 34px buttons, no giant void or bright blue primary. */
+  /* A phone's Watch Together: the stage in the middle of the screen, the heading and one line under it, then Join and Create as
+     the app's borderless cards (Settings' cards: the lighter surface, controls set into it in the page's own dark). */
   :global(:root.phone) .wt-landing {
-    padding: max(10px, var(--safe-area-top, 0px)) 14px 20px !important;
+    padding: max(12px, var(--safe-area-top, 0px)) 14px 16px !important;
   }
   :global(:root.phone) .wt-stage {
-    margin: 0 !important;
-    gap: 12px !important;
+    margin: auto 0 !important;
+    gap: 10px !important;
   }
   :global(:root.phone) .wt-stage-head {
-    align-items: flex-start;
-    text-align: left;
-    margin-bottom: 2px;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    margin-bottom: 10px;
   }
   :global(:root.phone) .wt-stage-title {
-    font-size: 20px !important;
+    font-size: 21px !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
+    letter-spacing: 0;
+  }
+  :global(:root.phone) .wt-stage-sub {
+    display: block;
+    max-width: 280px;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  :global(:root.phone) .wt-frame {
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light);
   }
   :global(:root.phone) .wt-actions {
     grid-template-columns: minmax(0, 1fr) !important;
-    gap: 10px !important;
+    gap: 8px !important;
   }
   :global(:root.phone) .wt-action {
     align-items: stretch !important;
     text-align: left !important;
     padding: 14px !important;
     gap: 8px !important;
-    border-radius: 6px !important;
   }
   :global(:root.phone) .wt-action-head {
     flex-direction: row !important;
@@ -1347,7 +1366,9 @@
     width: 32px !important;
     height: 32px !important;
     margin-bottom: 0 !important;
-    border-radius: 5px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-very-light) !important;
   }
   :global(:root.phone) .wt-action-icon :global(svg) {
     width: 17px !important;
@@ -1365,11 +1386,14 @@
     padding-top: 4px !important;
     max-width: none !important;
   }
-  :global(:root.phone) .wt-action-controls .wt-input {
-    height: 34px !important;
-    min-height: 34px !important;
+  :global(:root.phone) .wt-root:not(.wt-web) .wt-action-controls .wt-input {
+    height: 36px !important;
+    min-height: 36px !important;
     font-size: 13px !important;
-    border-radius: 5px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background-color: var(--dark-color) !important;
+    box-shadow: none;
     text-align: left !important;
     padding: 0 10px !important;
   }
@@ -1377,24 +1401,30 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    height: 36px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .wt-join-submit:not(:disabled) {
+    background: var(--gray-color-light);
   }
   :global(:root.phone) .wt-action-controls .wt-primary-btn,
   :global(:root.phone) .wt-active-actions .wt-primary-btn {
-    height: 34px !important;
-    min-height: 34px !important;
+    height: 36px !important;
+    min-height: 36px !important;
     font-size: 13px !important;
     font-weight: 700 !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     background: #ffffff !important;
-    color: hsl(220, 12%, 7%) !important;
+    color: var(--dark-color) !important;
     border: 0 !important;
   }
   :global(:root.phone) .wt-hint {
-    justify-content: flex-start;
-    text-align: left;
+    justify-content: center;
+    text-align: center;
     font-size: 11.5px !important;
     gap: 6px !important;
-    margin-top: 2px !important;
+    margin-top: 6px !important;
   }
   :global(:root.phone) .wt-toolbar {
     padding: max(8px, var(--safe-area-top, 0px)) 14px 8px !important;
@@ -1408,12 +1438,22 @@
     height: 32px !important;
     min-height: 32px !important;
     padding: 0 10px !important;
-    border-radius: 5px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
     font-size: 12.5px !important;
   }
   :global(:root.phone) .wt-active-hero {
     padding: 16px 14px !important;
     gap: 8px !important;
+    border-bottom: 0;
+  }
+  :global(:root.phone) .wt-active-badge {
+    border: 0;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .wt-pane-head {
+    border-bottom: 0;
+    background: var(--dark-color-very-light);
   }
   :global(:root.phone) .wt-active-title {
     font-size: 17px !important;

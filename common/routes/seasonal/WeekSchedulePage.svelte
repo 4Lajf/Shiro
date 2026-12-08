@@ -74,14 +74,25 @@
     return startOfLocalDay(column.date).getTime() === selectedMs
   }
 
+  let phonePlaceNonce = 0
+
   function selectDay (column) {
     if (!column?.date) return
     const ms = startOfLocalDay(column.date).getTime()
     if (SUPPORTS.isPhone) {
       selectedScheduleDay.value = ms
+      if (column.isToday) phonePlaceNonce += 1
       return
     }
     selectedScheduleDay.value = $selectedScheduleDay === ms ? null : ms
+  }
+
+  function handleTodayClick () {
+    goToThisWeek()
+    if (SUPPORTS.isPhone) {
+      selectedScheduleDay.value = startOfLocalDay(Date.now()).getTime()
+      phonePlaceNonce += 1
+    }
   }
 
   $: phoneActiveColumn = (() => {
@@ -150,7 +161,7 @@
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
-      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={goToThisWeek}>Today</button>
+      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
         {#if loading}
           <Spinner size='1.6rem' />
@@ -212,7 +223,7 @@
       </div>
     {:else if SUPPORTS.isPhone && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
-        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} />
+        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} placeNonce={phonePlaceNonce} />
         {#if !phoneActiveColumn.entries?.length}
           <div class='week-empty text-muted'>Nothing airing on this day.</div>
         {/if}
@@ -375,9 +386,11 @@
     pointer-events: none;
   }
 
-  /* Android Phone Schedule: Old PC dark styling + flat PC day tabs (no horizontal 7-col scroll, no redundant day header). */
+  /* A phone's Schedule: the title, then the week on one row, then the seven days as one borderless strip; the picked day a plain
+     lighter fill (R6). One day's entries fill the rest and scroll with no scrollbar. */
   :global(:root.phone) .toolbar {
-    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
+    flex-wrap: wrap;
+    padding-top: max(10px, var(--safe-area-top, 0px)) !important;
     padding-left: 14px !important;
     padding-right: 14px !important;
     padding-bottom: 8px !important;
@@ -386,92 +399,108 @@
   :global(:root.phone) .toolbar h2 {
     font-size: 19px !important;
     font-weight: 700 !important;
+    line-height: 26px;
   }
   :global(:root.phone) .mode-tab {
     height: 28px !important;
     min-height: 28px !important;
     padding: 0 10px !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     font-size: 12px !important;
+  }
+  :global(:root.phone) .mode-tab:not(.active) {
+    background: var(--dark-color-light) !important;
   }
   :global(:root.phone) .week-nav {
-    gap: 4px !important;
+    flex: 1 1 100%;
+    margin-left: 0 !important;
+    gap: 6px !important;
   }
   :global(:root.phone) .week-nav .control {
-    height: 30px !important;
-    min-height: 30px !important;
-    border-radius: 5px !important;
-    font-size: 12px !important;
-    padding: 0 9px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light) !important;
+    box-shadow: none !important;
+    font-size: 12.5px !important;
+    font-weight: 600;
+    padding: 0 12px !important;
   }
   :global(:root.phone) .week-nav .icon-control {
-    width: 30px !important;
+    width: 32px !important;
     padding: 0 !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .week-nav .icon-control :global(svg) {
-    width: 15px !important;
-    height: 15px !important;
+    width: 16px !important;
+    height: 16px !important;
   }
   :global(:root.phone) .week-label {
-    min-width: auto !important;
-    font-size: 12px !important;
-    padding: 0 4px !important;
+    flex: 1 1 auto;
+    min-width: 0 !important;
+    font-size: 13px !important;
+    font-weight: 600;
+    padding: 0 2px !important;
+    color: hsla(0, 0%, 100%, 0.92);
   }
   :global(:root.phone) .content {
     padding-left: 14px !important;
     padding-right: 14px !important;
-    padding-bottom: 10px !important;
+    padding-bottom: 0 !important;
   }
   .phone-day-strip {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    padding: 0 14px 8px;
+    gap: 2px;
+    margin: 0 14px 10px;
+    padding: 3px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     flex-shrink: 0;
   }
   .phone-day-pill {
-    min-height: 40px;
-    padding: 4px 2px;
-    border: 1px solid hsla(0, 0%, 100%, 0.06);
-    border-radius: 5px;
-    background: var(--dark-color-very-light, hsl(220, 10%, 14%));
-    color: hsla(0, 0%, 100%, 0.62);
+    min-height: 44px;
+    padding: 4px 0 3px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.56);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
   }
-  .phone-day-pill.is-today:not(.active) {
-    border-color: hsla(0, 0%, 100%, 0.24);
-    color: hsla(0, 0%, 100%, 0.9);
+  .phone-day-pill.is-today {
+    color: #ffffff;
   }
-  /* Plain lighter fill per R6 matching PC StatusTabs (not giant white pill blocks). */
   .phone-day-pill.active {
-    background: var(--gray-color-light, hsla(0, 0%, 100%, 0.18));
-    border-color: hsla(0, 0%, 100%, 0.2);
+    background: var(--gray-color-light);
     color: #ffffff;
   }
   .phone-day-dow {
-    font-size: 9.5px;
+    font-size: 10.5px;
     font-weight: 600;
-    line-height: 11px;
-    text-transform: uppercase;
+    line-height: 13px;
   }
   .phone-day-num {
-    font-size: 12.5px;
+    font-size: 14px;
     font-weight: 700;
-    line-height: 14px;
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
   }
   .phone-day-dot {
     width: 4px;
     height: 4px;
+    margin-top: 1px;
     border-radius: 50%;
     background: transparent;
   }
   .phone-day-dot.has-shows {
-    background: hsla(0, 0%, 100%, 0.36);
+    background: hsla(0, 0%, 100%, 0.3);
   }
+  .phone-day-pill.is-today .phone-day-dot.has-shows,
   .phone-day-pill.active .phone-day-dot.has-shows {
     background: rgba(255, 255, 255, 0.9);
   }
@@ -479,9 +508,18 @@
     position: relative;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 5px;
-    background: var(--dark-color, hsl(220, 12%, 7%));
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    border: 0;
+    background: transparent;
+    padding-bottom: 12px;
+    transition: opacity 0.15s ease;
+  }
+  .phone-day-timeline::-webkit-scrollbar {
+    display: none;
+  }
+  .phone-day-timeline.loading {
+    opacity: 0.5;
   }
   .phone-day-timeline :global(.week-col) {
     border-right: 0 !important;
@@ -490,30 +528,33 @@
     background: transparent !important;
     box-shadow: none !important;
   }
-  /* Active day tab already shows the day — hide redundant grey column header bar. */
+  /* The picked day in the strip already says which day this is. */
   .phone-day-timeline :global(.col-head) {
     display: none !important;
+  }
+  .phone-day-timeline :global(.col-body) {
+    padding: 0 !important;
+    gap: 6px !important;
   }
   .phone-sched-skeletons {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-top: 6px;
+    gap: 6px;
   }
   .phone-sched-sk-row {
-    height: 68px;
+    height: 76px;
     padding: 8px;
-    border-radius: 6px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     display: flex;
     align-items: center;
     gap: 12px;
   }
   .phone-sched-sk-thumb {
-    width: 44px;
-    height: 58px;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    width: 42px;
+    height: 60px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     flex-shrink: 0;
   }
   .phone-sched-sk-lines {
@@ -524,8 +565,8 @@
   }
   .phone-sched-sk-line {
     height: 12px;
-    border-radius: 6px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
   }
   .phone-sched-sk-line.lg { width: 72%; }
   .phone-sched-sk-line.sm { width: 42%; }

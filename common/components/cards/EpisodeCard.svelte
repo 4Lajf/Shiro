@@ -355,7 +355,7 @@
   }
   :global(:root.phone) .item .image {
     height: 144px !important;
-    border-radius: 6px !important;
+    border-radius: 0.4rem !important;
   }
   :global(:root.phone) .item .image:after {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;

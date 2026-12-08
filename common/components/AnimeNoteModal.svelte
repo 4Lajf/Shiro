@@ -583,13 +583,12 @@
   .phone-note-handle {
     width: 38px;
     height: 4px;
-    border-radius: 999px;
+    border-radius: 0.4rem;
     background: hsla(0, 0%, 100%, 0.24);
   }
   :global(:root.phone) .note-dialog {
     background: var(--dark-color-light, #191c20) !important;
-    border-radius: 10px 10px 0 0 !important;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    border-radius: 1rem 1rem 0 0 !important;
     max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
   }
   :global(:root.phone) .note-field:focus,
@@ -605,7 +604,7 @@
   :global(:root.phone) .note-btn.primary {
     flex: 1 1 auto;
     height: 36px !important;
-    border-radius: 6px !important;
+    border-radius: 0.4rem !important;
     font-size: 13.5px !important;
     font-weight: 700 !important;
   }

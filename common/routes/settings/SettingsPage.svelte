@@ -412,7 +412,7 @@
     display: none !important;
   }
   :global(:root.phone) .tab-column {
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+    border-bottom: 0 !important;
   }
   :global(:root.phone) .settings-heading {
     display: block !important;
@@ -443,7 +443,7 @@
   :global(:root.phone) .tab-row > :global(.tab-label > span) {
     height: 32px;
     padding: 0 10px !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     background: var(--dark-color-light);
     display: inline-flex !important;
     align-items: center;

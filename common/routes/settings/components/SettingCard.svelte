@@ -74,8 +74,8 @@
   /* Android Phone: compact PC-styled cards with inline right-aligned switches (no dangling On/Off text). */
   :global(:root.phone) .setting-card {
     background: var(--dark-color-light) !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
-    border-radius: 6px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
     padding: 11px 13px !important;
     margin-bottom: 8px !important;
   }

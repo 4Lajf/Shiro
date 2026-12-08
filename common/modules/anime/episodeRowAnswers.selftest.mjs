@@ -46,7 +46,7 @@ for (const ascending of [true, false]) {
 // 4. The column uses it: no row's {#await} builds a fresh Promise.all on every render.
 {
   const svelte = readFileSync(new URL('../../modals/details/components/EpisodeList.svelte', import.meta.url), 'utf8')
-  assert.match(svelte, /\{#await rowAnswers\(currentEpisodes\[index\], currentEpisodes\[episodeOrder \? index - 1 : index \+ 1\]\)\}/)
+  assert.match(svelte, /\{#await rowAnswers\(currentEpisodes\[index\], prevEp\)\}/)
   assert.doesNotMatch(svelte, /\{#await Promise\.all\(\[title, filler/)
 }
 

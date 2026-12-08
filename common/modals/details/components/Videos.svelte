@@ -545,7 +545,7 @@
     .now-badge, .now-meta { font-size: 1.3rem; }
   }
   :global(:root.phone) .player-shell {
-    border-radius: 6px;
+    border-radius: 0.4rem;
   }
   :global(:root.phone) .browser-tab {
     height: 32px;

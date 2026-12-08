@@ -40,8 +40,11 @@
   export let dubSection
   export let index = 0
 
+  // A phone has no switch beside the heading: the row follows the Audio choice of More's quick settings (Prefer dubs), and changes
+  // with it at once. Elsewhere the switch beside the heading keeps its own saved pick.
   /** @type {'sub' | 'dub'} */
-  let mode = readSavedMode(!!$settings.preferDubs)
+  let mode = SUPPORTS.isPhone ? ($settings.preferDubs ? 'dub' : 'sub') : readSavedMode(!!$settings.preferDubs)
+  $: if (SUPPORTS.isPhone) setMode($settings.preferDubs ? 'dub' : 'sub', false)
 
   $: activeSection = mode === 'dub' ? dubSection : subSection
   $: preview = activeSection.preview
@@ -71,11 +74,14 @@
     return { destroy () { observer.unobserve(element) } }
   }
 
-  /** @param {'sub' | 'dub'} next */
-  function setMode (next) {
+  /**
+   * @param {'sub' | 'dub'} next
+   * @param {boolean} [remember] Keep it as this row's own pick.
+   */
+  function setMode (next, remember = true) {
     if (mode === next) return
     mode = next
-    saveMode(next)
+    if (remember) saveMode(next)
     visibleLength = 0
     if (scrollContainer) scrollContainer.scrollLeft = 0
     if (sectionVisible) ensureLoaded(next === 'dub' ? dubSection : subSection)
@@ -155,7 +161,7 @@
   <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  <div class='release-switch d-inline-flex align-items-center ml-15' role='tablist' aria-label='Episode audio'>
+  <div class='release-switch d-inline-flex align-items-center ml-15' class:d-none={SUPPORTS.isPhone} class:d-md-inline-flex={SUPPORTS.isPhone} role='tablist' aria-label='Episode audio'>
     <button
       type='button'
       role='tab'
@@ -290,18 +296,6 @@
   }
   :global(:root.phone) .title-btn::after {
     display: none;
-  }
-  :global(:root.phone) .release-switch {
-    margin-left: 2px !important;
-    padding: 2px;
-    border-radius: 5px;
-  }
-  :global(:root.phone) .switch-opt {
-    padding: 0 10px !important;
-    height: 26px !important;
-    min-height: 26px !important;
-    font-size: 12px !important;
-    border-radius: 4px !important;
   }
   :global(:root.phone) .release-carousel-arrow {
     display: none !important;

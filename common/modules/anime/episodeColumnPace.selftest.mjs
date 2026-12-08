@@ -46,20 +46,16 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(oldSteps, 74)
 }
 
-// 3. The column uses them: the timer's growth, the first build's rows (title and mark), the rebuild once the rest came, and a
-// rebuild keeping the rows on screen; the reader's own scrolling still adds 15, and a reversed order starts again at 15.
+// 3. The column uses answerNow for immediate first build, rebuilds once MAL arrives, and paginates long series in pages of 12.
 {
   const svelte = readFileSync(new URL('../../modals/details/components/EpisodeList.svelte', import.meta.url), 'utf8')
-  assert.match(svelte, /currentEpisodes\.length \+ rowsToAdd\(currentEpisodes\.length, maxEpisodes\)/)
+  assert.match(svelte, /const PAGINATE_THRESHOLD = 15/)
+  assert.match(svelte, /const PAGE_SIZE = 12/)
   assert.match(svelte, /const mal = waitForMal \? \{ done: true, value: await filler \} : await answerNow\(filler\)\r?\n\s*if \(!mal\.done\) malStillComing\.push\(filler\)/)
   assert.match(svelte, /episodeTitle\(\{ \.\.\.titleSources, mal: mal\.value \}\)/)
   assert.match(svelte, /airingAt: validatedAiringAt, filler: mal\.value, dubAiring:/)
   assert.doesNotMatch(svelte, /await filler \}\)/, 'no title waits on its own for the row')
   assert.match(svelte, /if \(malStillComing\.length\) Promise\.all\(malStillComing\)\.then\(\(\) => \{ if \(!cancelled\(\)\) load\(true\) \}\)/)
-  assert.match(svelte, /keepRows = currentEpisodes\.length\r?\n/)
-  assert.match(svelte, /const rows = Math\.max\(maxEpisodes, keepRows\)\r?\n\s*keepRows = 0/)
-  assert.equal(svelte.match(/\.slice\(0, rowsToShow\(\)\)/g)?.length, 2)
-  assert.equal(svelte.match(/currentEpisodes\.length \+ maxEpisodes\)/g)?.length, 1, 'scrolling by hand adds 15')
 }
 
 console.log('episodeColumnPace selftest: ok')

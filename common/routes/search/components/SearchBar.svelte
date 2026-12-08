@@ -22,7 +22,7 @@
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
-  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, Search, Grid3X3, Grid2X2, ChevronDown } from 'lucide-svelte'
 
   const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
   const SEASON_OPTIONS = [
@@ -122,9 +122,40 @@
     triggerSearchInput()
   }
 
-  function togglePhoneArrayFilter (key, val) {
-    const arr = Array.isArray(search[key]) ? search[key] : []
-    search[key] = arr.includes(val) ? arr.filter(v => v !== val) : [...arr, val]
+  const STATUS_CHOICES = [['RELEASING', 'Releasing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Not yet released'], ['CANCELLED', 'Cancelled']]
+  const YEAR_CHOICES = Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)
+
+  /** One pick from a sheet's list for a filter the PC bar keeps as a list ('' clears it and any stale exclusions). */
+  function setPhoneListFilter (key, val) {
+    search[key] = val ? [val] : []
+    search[`${key}_not`] = []
+    triggerSearchInput()
+  }
+
+  let phoneGenresOpen = false
+  let phoneGenreQuery = ''
+  // Genres as they are; a typed word also finds tags, as the PC bar's one Genres list does.
+  $: phoneGenreNeedle = phoneGenreQuery.trim().toLowerCase()
+  $: phoneGenreChoices = phoneGenreNeedle
+    ? [...genreList, ...tagList].filter(name => name.toLowerCase().includes(phoneGenreNeedle)).slice(0, 30)
+    : genreList
+  $: phoneGenresLocked = !!search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))
+  $: phonePickedGenres = [
+    ...searchTags.tags.map(name => ({ name, excluded: false })),
+    ...searchTags.tags_not.map(name => ({ name, excluded: true }))
+  ]
+  function dropPhoneGenre (name) {
+    searchTags.tags = searchTags.tags.filter(g => g !== name)
+    searchTags.tags_not = searchTags.tags_not.filter(g => g !== name)
+    searchTags = searchTags
+    triggerSearchInput()
+  }
+  function setMyAnimeMode (mode) {
+    if (search.disableHide || search.disableSearch || !Helper.isAuthorized() || mode === myAnimeMode) return
+    search.hideMyAnime = mode === 'hide'
+    search.hideStatus = mode === 'hide' ? MY_ANIME_STATUSES : ''
+    search.showMyAnime = mode === 'show'
+    search.showStatus = mode === 'show' ? MY_ANIME_STATUSES : ''
     triggerSearchInput()
   }
 
@@ -328,134 +359,135 @@
     </div>
   </form>
 
-  <BottomSheet open={phoneFilterOpen} title='Filters & Sort' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false }}>
+  <BottomSheet open={phoneFilterOpen} title='Filters' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false; phoneGenreQuery = '' }}>
     <div class='phone-fs-stack'>
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Quick filters</div>
-        <div class='phone-fs-pills'>
-          <button
-            type='button'
-            class='phone-fs-pill'
-            class:selected={!!search.hideSubs}
-            disabled={search.disableSearch}
-            on:click={toggleSubs}
-          >Dubbed only</button>
-          {#if Helper.isAuthorized()}
-            <button
-              type='button'
-              class='phone-fs-pill'
-              class:selected={!!(search.hideMyAnime || search.showMyAnime)}
-              disabled={search.disableHide || search.disableSearch}
-              on:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
-            >{search.hideMyAnime ? 'Hiding my anime' : search.showMyAnime ? 'Only my anime' : 'Hide my anime'}</button>
-          {/if}
-        </div>
-      </div>
-
-      {#if !search.scheduleList}
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Sort by</div>
-          <div class='phone-fs-pills'>
-            {#each sortMenuOptions.filter(o => o.value) as opt (opt.value)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={(search.sort || 'TRENDING_DESC') === opt.value}
-                on:click={() => { search.sort = opt.value; clearTags(); triggerSearchInput() }}
-              >{opt.label}</button>
-            {/each}
-          </div>
-        </div>
-      {/if}
-
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Format</div>
-        <div class='phone-fs-pills'>
-          {#each Object.entries(formatOptions) as [key, label] (key)}
-            <button
-              type='button'
-              class='phone-fs-pill'
-              class:selected={Array.isArray(search.format) && search.format.includes(key)}
-              on:click={() => togglePhoneArrayFilter('format', key)}
-            >{label}</button>
-          {/each}
-        </div>
-      </div>
-
-      {#if !search.scheduleList}
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Status</div>
-          <div class='phone-fs-pills'>
-            {#each [['RELEASING', 'Releasing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Not Yet Released']] as [key, label] (key)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={Array.isArray(search.status) && search.status.includes(key)}
-                on:click={() => togglePhoneArrayFilter('status', key)}
-              >{label}</button>
-            {/each}
-          </div>
-        </div>
-
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Season</div>
-          <div class='phone-fs-pills'>
-            {#each SEASON_OPTIONS as opt (opt.value)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={(search.season || '') === opt.value}
-                on:click={() => { search.season = opt.value; triggerSearchInput() }}
-              >{opt.label}</button>
-            {/each}
-          </div>
-        </div>
-
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Year</div>
-          <select
-            class='phone-fs-select'
-            aria-label='Year'
-            value={search.year || ''}
-            on:change={(e) => { search.year = e.currentTarget.value ? Number(e.currentTarget.value) : ''; triggerSearchInput() }}
-          >
-            <option value=''>Any year</option>
-            {#each Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i) as yr (yr)}
-              <option value={yr}>{yr}</option>
+      <div class='phone-fs-grid'>
+        {#if !search.scheduleList}
+          <label class='phone-fs-field'>
+            <span class='phone-fs-label'>Sort</span>
+            <select class='phone-fs-select' disabled={search.disableSearch} value={sortMenuOptions.some(o => o.value === (search.sort || '')) ? (search.sort || '') : ''} on:change={(e) => { search.sort = e.currentTarget.value; clearTags(); triggerSearchInput() }}>
+              {#each sortMenuOptions as opt (opt.label)}
+                <option value={opt.value}>{opt.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        <label class='phone-fs-field'>
+          <span class='phone-fs-label'>Format</span>
+          <select class='phone-fs-select' disabled={search.disableSearch} value={(Array.isArray(search.format) && search.format[0]) || ''} on:change={(e) => setPhoneListFilter('format', e.currentTarget.value)}>
+            <option value=''>Any</option>
+            {#each Object.entries(formatOptions) as [key, label] (key)}
+              <option value={key}>{label}</option>
             {/each}
           </select>
-        </div>
-      {/if}
-
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Genres <span class='phone-fs-hint'>(tap once to include, twice to exclude)</span></div>
-        <div class='phone-fs-pills'>
-          {#each genreList as genre (genre)}
-            {@const isInc = searchTags.tags.includes(genre)}
-            {@const isExc = searchTags.tags_not.includes(genre)}
-            <button
-              type='button'
-              class='phone-fs-pill'
-              class:selected={isInc}
-              class:excluded={isExc}
-              on:click={() => cyclePhoneGenre(genre)}
-            >{genre}</button>
-          {/each}
-        </div>
+        </label>
+        {#if !search.scheduleList}
+          <label class='phone-fs-field'>
+            <span class='phone-fs-label'>Status</span>
+            <select class='phone-fs-select' disabled={search.disableSearch} value={(Array.isArray(search.status) && search.status[0]) || ''} on:change={(e) => setPhoneListFilter('status', e.currentTarget.value)}>
+              <option value=''>Any</option>
+              {#each STATUS_CHOICES as [key, label] (key)}
+                <option value={key}>{label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class='phone-fs-field'>
+            <span class='phone-fs-label'>Season</span>
+            <select class='phone-fs-select' disabled={search.disableSearch} value={search.season || ''} on:change={(e) => { search.season = e.currentTarget.value; triggerSearchInput() }}>
+              {#each SEASON_OPTIONS as opt (opt.value)}
+                <option value={opt.value}>{opt.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class='phone-fs-field'>
+            <span class='phone-fs-label'>Year</span>
+            <select class='phone-fs-select' disabled={search.disableSearch} value={search.year || ''} on:change={(e) => { search.year = e.currentTarget.value ? Number(e.currentTarget.value) : ''; triggerSearchInput() }}>
+              <option value=''>Any</option>
+              {#each YEAR_CHOICES as yr (yr)}
+                <option value={yr}>{yr}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
       </div>
 
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Card size</div>
-        <div class='phone-fs-pills'>
-          <button type='button' class='phone-fs-pill' class:selected={$settings.cards === 'small'} on:click={() => changeCardMode('small')}>Compact grid</button>
-          <button type='button' class='phone-fs-pill' class:selected={$settings.cards === 'full'} on:click={() => changeCardMode('full')}>Large cards</button>
+      <div class='phone-fs-block'>
+        <button type='button' class='phone-fs-row phone-fs-row-btn' aria-expanded={phoneGenresOpen} disabled={phoneGenresLocked} on:click={() => { phoneGenresOpen = !phoneGenresOpen }}>
+          <span class='phone-fs-row-label'>Genres</span>
+          <span class='phone-fs-row-value'>{phonePickedGenres.length ? `${phonePickedGenres.length} chosen` : 'Any'}</span>
+          <ChevronDown size='16' class={phoneGenresOpen ? 'phone-fs-chev open' : 'phone-fs-chev'} />
+        </button>
+        {#if phonePickedGenres.length && !phoneGenresOpen}
+          <div class='phone-fs-picked'>
+            {#each phonePickedGenres as picked (picked.name)}
+              <button type='button' class='phone-fs-chip' class:excluded={picked.excluded} aria-label={`Remove ${picked.name}`} on:click={() => dropPhoneGenre(picked.name)}>
+                <span>{picked.name}</span><X size='12' strokeWidth='2.6' />
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if phoneGenresOpen && !phoneGenresLocked}
+          <div class='phone-fs-genres'>
+            <input type='search' class='phone-fs-find no-bubbles' autocomplete='off' spellcheck='false' placeholder='Find a genre or tag' bind:value={phoneGenreQuery} />
+            <div class='phone-fs-genre-grid'>
+              {#each phoneGenreChoices as genre (genre)}
+                <button
+                  type='button'
+                  class='phone-fs-chip phone-fs-cell'
+                  class:selected={searchTags.tags.includes(genre)}
+                  class:excluded={searchTags.tags_not.includes(genre)}
+                  on:click={() => cyclePhoneGenre(genre)}
+                ><span>{genre}</span></button>
+              {:else}
+                <div class='phone-fs-none'>Nothing by that name.</div>
+              {/each}
+            </div>
+            <div class='phone-fs-hint'>Tap to include, again to exclude, once more to clear.</div>
+          </div>
+        {/if}
+      </div>
+
+      <div class='phone-fs-block'>
+        <div class='phone-fs-row'>
+          <label class='phone-fs-row-label' for='phone-fs-dubbed'>Dubbed only</label>
+          <div class='custom-switch phone-fs-switch'>
+            <input type='checkbox' id='phone-fs-dubbed' checked={!!search.hideSubs} disabled={search.disableSearch} on:change={toggleSubs} />
+            <label for='phone-fs-dubbed' aria-label='Dubbed only'></label>
+          </div>
+        </div>
+        {#if Helper.isAuthorized()}
+          {#if useMyAnimeCycle}
+            <div class='phone-fs-row'>
+              <span class='phone-fs-row-label'>My anime</span>
+              <div class='phone-fs-seg' role='radiogroup' aria-label='My anime'>
+                {#each [['all', 'All'], ['hide', 'Hide'], ['show', 'Only']] as [mode, label] (mode)}
+                  <button type='button' role='radio' class='phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class='phone-fs-row'>
+              <label class='phone-fs-row-label' for='phone-fs-hide-mine'>Hide my anime</label>
+              <div class='custom-switch phone-fs-switch'>
+                <input type='checkbox' id='phone-fs-hide-mine' checked={!!search.hideMyAnime} disabled={search.disableHide || search.disableSearch} on:change={toggleHideMyAnime} />
+                <label for='phone-fs-hide-mine' aria-label='Hide my anime'></label>
+              </div>
+            </div>
+          {/if}
+        {/if}
+        <div class='phone-fs-row'>
+          <span class='phone-fs-row-label'>Card size</span>
+          <div class='phone-fs-seg' role='radiogroup' aria-label='Card size'>
+            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'small'} aria-checked={$settings.cards === 'small'} on:click={() => { if ($settings.cards !== 'small') changeCardMode('small') }}>Compact</button>
+            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'full'} aria-checked={$settings.cards === 'full'} on:click={() => { if ($settings.cards !== 'full') changeCardMode('full') }}>Large</button>
+          </div>
         </div>
       </div>
     </div>
 
     <svelte:fragment slot='footer' let:close>
       <div class='phone-fs-footer'>
-        <button type='button' class='phone-fs-btn-secondary' on:click={() => { searchClear() }}>Reset all</button>
+        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; searchClear() }}>Reset all</button>
         <button type='button' class='phone-fs-btn-primary' on:click={close}>Show results</button>
       </div>
     </svelte:fragment>
@@ -661,9 +693,8 @@
     margin-left: auto;
   }
   .phone-search-shell {
-    background: var(--dark-color, hsl(220, 12%, 7%));
+    background: var(--dark-color);
     padding: max(8px, var(--safe-area-top, 0px)) 14px 8px;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
   }
   .phone-search-row {
     display: flex;
@@ -673,14 +704,14 @@
   .phone-search-box {
     flex: 1 1 auto;
     min-width: 0;
-    height: 34px;
+    height: 36px;
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 0 4px 0 10px;
-    border-radius: 5px;
-    background: var(--dark-color-light, hsl(220, 10%, 13%));
-    border: 1px solid hsla(0, 0%, 100%, 0.07);
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
   }
   :global(.phone-search-icon) {
     color: hsla(0, 0%, 100%, 0.5);
@@ -695,15 +726,19 @@
     color: hsla(0, 0%, 100%, 0.94);
     font-size: 13px;
     outline: none;
+    box-shadow: none !important;
   }
   .phone-search-input::placeholder {
     color: hsla(0, 0%, 100%, 0.45);
+  }
+  .phone-search-input::-webkit-search-cancel-button {
+    display: none;
   }
   .phone-search-inline-btn {
     width: 28px;
     height: 28px;
     border: 0;
-    border-radius: 4px;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.68);
     display: inline-flex;
@@ -713,11 +748,11 @@
   }
   .phone-filter-btn {
     position: relative;
-    width: 34px;
-    height: 34px;
-    border: 1px solid hsla(0, 0%, 100%, 0.07);
-    border-radius: 5px;
-    background: var(--dark-color-light, hsl(220, 10%, 13%));
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     color: hsla(0, 0%, 100%, 0.85);
     display: inline-flex;
     align-items: center;
@@ -725,7 +760,7 @@
     flex-shrink: 0;
   }
   .phone-filter-btn.has-active {
-    background: var(--gray-color-light, hsl(220, 10%, 24%));
+    background: var(--gray-color-light);
     color: #ffffff;
   }
   .phone-reset-btn {
@@ -738,67 +773,207 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 999px;
-    background: var(--accent-color, #e5204c);
-    color: #fff;
+    border-radius: 0.4rem;
+    background: #ffffff;
+    color: var(--dark-color);
     font-size: 10px;
     font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
+  /* The filter sheet: the app's own borderless controls on the sheet's surface, a lighter fill for what is picked (R6). */
   .phone-fs-stack {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
+  }
+  .phone-fs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .phone-fs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
   }
   .phone-fs-label {
     font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: hsla(0, 0%, 100%, 0.56);
-    margin-bottom: 6px;
-  }
-  .phone-fs-hint {
-    font-weight: 500;
-    text-transform: none;
-    letter-spacing: 0;
-    color: hsla(0, 0%, 100%, 0.42);
-  }
-  .phone-fs-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .phone-fs-pill {
-    min-height: 28px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 5px;
-    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.85);
-    font-size: 12px;
     font-weight: 600;
-  }
-  .phone-fs-pill.selected {
-    background: var(--gray-color-light, hsla(0, 0%, 100%, 0.2));
-    color: #ffffff;
-  }
-  .phone-fs-pill.excluded {
-    background: hsla(0, 72%, 34%, 0.45);
-    color: #ffb4b4;
-    text-decoration: line-through;
+    color: hsla(0, 0%, 100%, 0.56);
   }
   .phone-fs-select {
     width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(0, 0%, 100%, 0.92);
+    font-size: 13px;
+    font-weight: 600;
+    outline: none;
+  }
+  .phone-fs-select:disabled {
+    opacity: 0.5;
+  }
+  .phone-fs-block {
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    overflow: hidden;
+  }
+  .phone-fs-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 42px;
+    padding: 4px 8px 4px 12px;
+  }
+  .phone-fs-row-btn {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    padding-right: 12px;
+  }
+  .phone-fs-row-btn:disabled {
+    opacity: 0.5;
+  }
+  .phone-fs-row-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.92);
+  }
+  .phone-fs-row-value {
+    font-size: 12.5px;
+    color: hsla(0, 0%, 100%, 0.56);
+    white-space: nowrap;
+  }
+  .phone-fs-block :global(.phone-fs-chev) {
+    color: hsla(0, 0%, 100%, 0.5);
+    flex-shrink: 0;
+    transition: rotate 0.15s ease;
+  }
+  .phone-fs-block :global(.phone-fs-chev.open) {
+    rotate: 180deg;
+  }
+  .phone-fs-switch {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+  .phone-fs-switch label {
+    font-size: 0;
+    padding-left: 36px !important;
+    min-height: 20px !important;
+    margin: 0;
+  }
+  .phone-fs-picked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 12px 10px;
+  }
+  .phone-fs-genres {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 10px;
+  }
+  .phone-fs-find {
+    width: 100%;
     height: 34px;
     padding: 0 10px;
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 5px;
-    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
     color: hsla(0, 0%, 100%, 0.92);
+    font-size: 13px;
+    outline: none;
+    box-shadow: none !important;
+  }
+  .phone-fs-find::placeholder {
+    color: hsla(0, 0%, 100%, 0.42);
+  }
+  .phone-fs-genre-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .phone-fs-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(0, 0%, 100%, 0.82);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .phone-fs-chip > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone-fs-cell {
+    width: 100%;
+  }
+  .phone-fs-picked .phone-fs-chip,
+  .phone-fs-chip.selected {
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .phone-fs-chip.excluded {
+    background: var(--error-color-light);
+    color: #ffffff;
+    text-decoration: line-through;
+  }
+  .phone-fs-hint,
+  .phone-fs-none {
+    font-size: 11.5px;
+    line-height: 15px;
+    color: hsla(0, 0%, 100%, 0.46);
+  }
+  .phone-fs-none {
+    grid-column: 1 / -1;
+    padding: 6px 0;
+  }
+  .phone-fs-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    flex-shrink: 0;
+  }
+  .phone-fs-seg-opt {
+    height: 28px;
+    min-width: 56px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.62);
     font-size: 12.5px;
+    font-weight: 600;
+  }
+  .phone-fs-seg-opt.active {
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
   .phone-fs-footer {
     display: flex;
@@ -806,22 +981,22 @@
   }
   .phone-fs-btn-secondary {
     flex: 1 1 0;
-    height: 34px;
+    height: 36px;
     border: 0;
-    border-radius: 5px;
-    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     color: hsla(0, 0%, 100%, 0.88);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 700;
   }
   .phone-fs-btn-primary {
     flex: 1.5 1 0;
-    height: 34px;
+    height: 36px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 0.4rem;
     background: #ffffff;
-    color: hsl(220, 12%, 7%);
-    font-size: 12.5px;
+    color: var(--dark-color);
+    font-size: 13px;
     font-weight: 700;
   }
   .search-tags-row {

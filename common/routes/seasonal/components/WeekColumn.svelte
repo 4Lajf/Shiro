@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import WeekEntry from './WeekEntry.svelte'
   import { humanTime } from '@/modules/humanDate.js'
 
@@ -10,6 +11,8 @@
   export let onSelect = null
   /** The day the remote's first press lands on (the page passes it only on a TV). */
   export let entry = false
+  /** Incrementing nonce from the parent (e.g. tapping Today again) to re-center on today's live line. */
+  export let placeNonce = 0
 
   $: showNow = column.isToday
   /** Split entries into before/after now for placing the marker */
@@ -17,12 +20,41 @@
   $: after = showNow ? column.entries.filter((e) => e.airsAtMs > nowMs) : []
   // The same clock as every airing time on the page (humanDate.js, the viewer's own; the viewer walk once saw "12:16 AM" beside 13:25).
   $: nowClock = humanTime(nowMs)
+
+  // A phone shows one day at a time in its own scrolling list (WeekSchedulePage .phone-day-timeline). Opening today starts at the
+  // line of now, with what airs next right under it; with everything aired, at the end of the day.
+  // Another day starts at its top. Re-places when switching list filters (My anime / All) or tapping Today again,
+  // while leaving the list alone as the clock ticks.
+  /** @type {HTMLElement} */
+  let columnEl
+  let placedFor = ''
+  $: if (columnEl) placeDay(column.dayKey, column.isToday, column.entries.length, column.entries[0]?.id ?? '', column.entries[column.entries.length - 1]?.id ?? '', placeNonce)
+  async function placeDay (dayKey, isToday, count, firstId, lastId, nonce) {
+    const key = `${dayKey}:${isToday}:${count}:${firstId}:${lastId}:${nonce}`
+    if (key === placedFor) return
+    placedFor = key
+    await tick()
+    const scroller = /** @type {HTMLElement | null} */ (columnEl?.closest('.phone-day-timeline'))
+    if (!scroller || placedFor !== key) return
+    if (!isToday || !count) {
+      scroller.scrollTop = 0
+      return
+    }
+    if (!after.length) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
+      return
+    }
+    const marker = /** @type {HTMLElement | null} */ (columnEl.querySelector('.now-marker'))
+    if (!marker) return
+    const top = marker.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+    scroller.scrollTo({ top: Math.max(0, top - 6), behavior: 'smooth' })
+  }
 </script>
 
 <!-- One column of the framed week table: a sticky shaded head (as the Library's), the day's entries below. An empty
      day stays empty: the date above it already says which day it is. The arrows' Up and Down stay in the day (data-dpad-column):
      Down at the end of a day went to another day's show (review of 4 Dec). -->
-<div class='week-col d-flex flex-column' class:today={column.isToday} class:selected data-dpad-column>
+<div class='week-col d-flex flex-column' class:today={column.isToday} class:selected bind:this={columnEl} data-dpad-column>
   {#if onSelect}
     <!-- On a TV the remote's first press lands on this day's head (today, or the chosen day), not on the previous-week arrow
          (review of 4 Dec). -->

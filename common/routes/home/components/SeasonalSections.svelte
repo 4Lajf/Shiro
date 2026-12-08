@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte'
   import { humanDay } from '@/modules/humanDate.js'
-  import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download } from 'lucide-svelte'
+  import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
@@ -71,6 +71,16 @@
   let catchUpRow
   // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
   const signedIn = Helper.hasList()
+
+  // The sign-in line can be put away for good; signing in stays in More, the Library and Settings.
+  const DISMISS_SIGN_IN_KEY = 'shiru:dismissHomeSignIn'
+  let signInDismissed = (() => {
+    try { return localStorage.getItem(DISMISS_SIGN_IN_KEY) === '1' } catch { return false }
+  })()
+  function dismissSignIn () {
+    signInDismissed = true
+    try { localStorage.setItem(DISMISS_SIGN_IN_KEY, '1') } catch {}
+  }
 
   onMount(() => {
     refreshMissedCards()
@@ -208,11 +218,15 @@
       </div>
     {/if}
   {:else}
-    {#if !signedIn}
+    {#if !signedIn && !signInDismissed}
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
-          <span>Sign in to see your own shows here.</span>
+          <span class="signin-text">Sign in to see your own shows here.</span>
           <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
+          {#if !SUPPORTS.isTV}
+            <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
+          {/if}
         </div>
       </div>
     {/if}
@@ -409,6 +423,25 @@
     background: rgba(255, 255, 255, 0.05);
     font-size: 1.4rem;
   }
+  .signin-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.8rem;
+    height: 2.8rem;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .signin-dismiss:hover {
+    background: var(--gray-color-light);
+    color: #fff;
+  }
   /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
   @media (pointer: coarse) {
     .quiet-line .btn {
@@ -602,31 +635,46 @@
     height: 26px !important;
     min-height: 26px !important;
     padding: 0 10px !important;
-    border-radius: 5px !important;
+    border-radius: 0.4rem !important;
     font-size: 12px !important;
   }
   :global(:root.phone) .phone-signin-wrap {
     padding-inline: 14px !important;
   }
   :global(:root.phone) .phone-signin-row {
+    flex-wrap: nowrap !important;
     min-height: 40px;
-    padding: 7px 11px;
+    padding: 6px 6px 6px 12px;
     margin-bottom: 12px !important;
-    border-radius: 6px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    justify-content: space-between;
-    gap: 10px;
-    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
+    border: 0 !important;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    gap: 8px;
     font-size: 12.5px;
+  }
+  :global(:root.phone) .signin-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: hsla(0, 0%, 100%, 0.8);
   }
   :global(:root.phone) .phone-signin-cta {
     height: 28px !important;
     min-height: 28px !important;
     padding: 0 11px !important;
-    border-radius: 5px !important;
-    background: #ffffff !important;
-    color: hsl(220, 12%, 7%) !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-very-light) !important;
+    color: #fff !important;
     font-weight: 700 !important;
     font-size: 12px !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .signin-dismiss {
+    width: 28px;
+    height: 28px;
+    margin-left: 0;
+  }
+  :global(:root.phone) .signin-dismiss :global(svg) {
+    width: 15px;
+    height: 15px;
   }
 </style>

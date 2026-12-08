@@ -8,6 +8,32 @@
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
   import { LogIn, ChevronRight } from 'lucide-svelte'
+  import { settings } from '@/modules/settings.js'
+  import { setStyle } from '@/modules/themes.js'
+
+  const QUALITY_CHOICES = [['720', '720p'], ['1080', '1080p'], ['2160', '2160p'], ['', 'Any']]
+
+  /** @param {boolean} dub */
+  function setAudio (dub) {
+    if (!!$settings.preferDubs === dub) return
+    $settings.preferDubs = dub
+  }
+  /** @param {'romaji' | 'english'} lang */
+  function setTitleLang (lang) {
+    if ($settings.titleLang === lang) return
+    $settings.titleLang = lang
+  }
+  /** @param {'default-dark' | 'default-amoled'} theme */
+  function setTheme (theme) {
+    if ($settings.presetTheme === theme) return
+    $settings.presetTheme = theme
+    setStyle()
+  }
+  /** The quality asked of releases, for the release window and for automatic downloads alike (as the first-run setup saves it). @param {string} quality */
+  function setQuality (quality) {
+    if (quality === currentQuality) return
+    $settings = { ...$settings, rssQuality: quality, seasonal: { ...($settings.seasonal || {}), resolution: quality } }
+  }
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
@@ -47,6 +73,10 @@
   $: phoneAvatar = $drawerOpen && SUPPORTS.isPhone ? Helper.getUserAvatar() : null
   $: phoneMenuItems = SUPPORTS.isPhone ? $drawerItems.filter(item => item !== modal.PROFILE && item !== 'DONATE') : $drawerItems
   $: hasPhoneDonate = SUPPORTS.isPhone && $drawerItems.includes('DONATE')
+  // AniList's own title setting decides the titles for a viewer signed in there (Settings hides its title card then too).
+  $: showTitleLang = $drawerOpen && SUPPORTS.isPhone ? !Helper.isAniAuth() : false
+  $: amoled = $settings.presetTheme === 'default-amoled'
+  $: currentQuality = String($settings.seasonal?.resolution ?? $settings.rssQuality ?? '')
 </script>
 
 <nav class='navbar navbar-fixed-bottom d-block d-md-none border-bottom-0 border-left-0 border-right-0 bg-dark z-80 bt-10 mb-navigation-safe-area' class:phone-bottombar={SUPPORTS.isPhone}>
@@ -101,9 +131,45 @@
       </button>
       <div class='phone-more-group'>
         {#each phoneMenuItems as item (item)}
-          <NavItem {item} size={'22px'} drawer={true} {closeDrawer} />
+          <NavItem {item} size={'20px'} drawer={true} {closeDrawer} />
         {/each}
       </div>
+      <section class='phone-quick' aria-label='Quick settings'>
+        <h4 class='phone-quick-title'>Quick settings</h4>
+        <div class='phone-quick-group'>
+          <div class='phone-quick-row'>
+            <span class='phone-quick-label'>Audio</span>
+            <div class='phone-seg' role='radiogroup' aria-label='Audio'>
+              <button type='button' role='radio' class='phone-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
+              <button type='button' role='radio' class='phone-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
+            </div>
+          </div>
+          {#if showTitleLang}
+            <div class='phone-quick-row'>
+              <span class='phone-quick-label'>Titles</span>
+              <div class='phone-seg' role='radiogroup' aria-label='Title language'>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+              </div>
+            </div>
+          {/if}
+          <div class='phone-quick-row'>
+            <span class='phone-quick-label'>Theme</span>
+            <div class='phone-seg' role='radiogroup' aria-label='Theme'>
+              <button type='button' role='radio' class='phone-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
+              <button type='button' role='radio' class='phone-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
+            </div>
+          </div>
+          <div class='phone-quick-row'>
+            <span class='phone-quick-label'>Quality</span>
+            <div class='phone-seg' role='radiogroup' aria-label='Video quality'>
+              {#each QUALITY_CHOICES as [value, label] (value)}
+                <button type='button' role='radio' class='phone-seg-opt' class:active={currentQuality === value} aria-checked={currentQuality === value} on:click={() => setQuality(value)}>{label}</button>
+              {/each}
+            </div>
+          </div>
+        </div>
+      </section>
       {#if hasPhoneDonate}
         <div class='phone-more-footer'>
           <NavItem item='DONATE' size={'18px'} drawer={true} {closeDrawer} />
@@ -125,7 +191,8 @@
   }
   .navbar.phone-bottombar {
     background: var(--dark-color) !important;
-    border-top: 1px solid var(--border-color-sp, hsla(0, 0%, 100%, 0.08)) !important;
+    border-top: 0 !important;
+    box-shadow: 0 -1px 0 hsla(var(--black-color-hsl, 0, 0%, 0%), 0.35);
   }
   .navbar.phone-bottombar .navbar-menu {
     padding-bottom: 0 !important;
@@ -143,10 +210,10 @@
     right: 0;
     width: 100%;
     z-index: 95 !important;
-    background: var(--dark-color-light, #191c20) !important;
+    background: var(--dark-color-light) !important;
     border-left: 0 !important;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
-    border-radius: 10px 10px 0 0;
+    border-top: 0 !important;
+    border-radius: 1rem 1rem 0 0;
     padding: 0 14px max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
   }
@@ -162,7 +229,7 @@
   .drawer-handle {
     width: 3.6rem;
     height: .4rem;
-    border-radius: 999px;
+    border-radius: 0.4rem;
     background: hsla(0, 0%, 100%, 0.24);
   }
   .drawer-backdrop {
@@ -179,10 +246,14 @@
   .phone-sheet-scroll {
     max-height: min(74dvh, calc(100dvh - 80px));
     overflow-y: auto;
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     padding-bottom: 4px;
+  }
+  .phone-sheet-scroll::-webkit-scrollbar {
+    display: none;
   }
   .phone-account-card {
     width: 100%;
@@ -191,9 +262,9 @@
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
-    border: 1px solid hsla(0, 0%, 100%, 0.07);
-    border-radius: 6px;
-    background: var(--dark-color-very-light, #22252b);
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     color: hsla(0, 0%, 100%, 0.94);
     text-align: left;
   }
@@ -240,10 +311,62 @@
     flex-shrink: 0;
   }
   .phone-more-group {
-    background: var(--dark-color, #111417);
-    border: 1px solid hsla(0, 0%, 100%, 0.06);
-    border-radius: 6px;
+    background: var(--dark-color);
+    border: 0;
+    border-radius: 0.4rem;
     overflow: hidden;
+  }
+  .phone-quick-title {
+    margin: 2px 2px 6px;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.56);
+  }
+  .phone-quick-group {
+    background: var(--dark-color);
+    border-radius: 0.4rem;
+    padding: 4px 0;
+  }
+  .phone-quick-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 5px 8px 5px 14px;
+  }
+  .phone-quick-label {
+    font-size: 14px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.9);
+    white-space: nowrap;
+  }
+  /* The Characters | Staff switch of a show's page: a borderless track, the picked side a plain lighter fill (R6). */
+  .phone-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    min-width: 0;
+  }
+  .phone-seg-opt {
+    height: 30px;
+    min-width: 48px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.62);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .phone-seg-opt.active {
+    background: var(--gray-color-light);
+    color: #fff;
   }
   .phone-more-footer {
     opacity: 0.78;
@@ -260,7 +383,7 @@
       background: var(--dark-color);
     }
     .navbar.phone-bottombar::after {
-      background: var(--phone-bg, hsl(220, 12%, 7%));
+      background: var(--dark-color);
     }
   }
 </style>

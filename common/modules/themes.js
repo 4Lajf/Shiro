@@ -34,7 +34,12 @@ export function setStyle(value) {
 
 export function setScale() {
   document.documentElement.style.setProperty('--ui-scale', settings.value.uiScale)
-  if (SUPPORTS.isAndroid) {
+  // A phone's bottom bar has its own fixed sizes (css.css `:root.phone`): a value set here on the element would win over them,
+  // and drew four of its five icons at the tablet's size next to a small More.
+  if (SUPPORTS.isAndroid && SUPPORTS.isPhone && !SUPPORTS.isTV) {
+    document.documentElement.style.removeProperty('--nav-button-size')
+    document.documentElement.style.removeProperty('--default-bottombar-height')
+  } else if (SUPPORTS.isAndroid) {
     document.documentElement.style.setProperty('--nav-button-size', '3.6rem')
     document.documentElement.style.setProperty('--default-bottombar-height', settings.value.showLabels ? '7.5rem' : '7rem')
   }

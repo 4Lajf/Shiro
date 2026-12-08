@@ -1547,12 +1547,13 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
    are never affected.
    ========================================================================== */
 :root.phone {
-  --phone-bg: hsl(220, 12%, 7%);
-  --phone-surface-1: hsl(220, 10%, 11%);
-  --phone-surface-2: hsl(220, 10%, 16%);
-  --phone-sheet: hsl(220, 10%, 13%);
+  /* The phone's names for the app's own surfaces, so they follow the theme (Dark or AMOLED). */
+  --phone-bg: var(--dark-color);
+  --phone-surface-1: var(--dark-color-light);
+  --phone-surface-2: var(--dark-color-very-light);
+  --phone-sheet: var(--dark-color-light);
   --phone-hairline: hsla(0, 0%, 100%, 0.07);
-  --phone-glass: hsla(220, 12%, 7%, 0.84);
+  --phone-glass: hsla(var(--dark-color-hsl), 0.84);
   --phone-gutter: 14px;
   --phone-touch-min: 36px;
 
@@ -1580,12 +1581,22 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
 /* Crisp PC-style rounded-rectangle controls on phones (compact proportions matching desktop) */
 :root.phone .btn:not(.btn-sm):not(.phone-compact-btn) {
   min-height: 32px;
-  border-radius: 5px;
+  border-radius: 0.4rem;
 }
 :root.phone .form-control:not(textarea) {
   min-height: 34px;
-  border-radius: 5px;
+  border-radius: 0.4rem;
   font-size: 13px !important;
+}
+/* A phone scrolls by touch: no scrollbar track, thumb or arrows anywhere (lists, sheets, the Schedule's day). */
+:root.phone,
+:root.phone * {
+  scrollbar-width: none;
+}
+:root.phone *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 /* Sleek custom toggle switch sizing on phone (compact pill, no bloated Quartermoon stretch) */
 :root.phone .custom-switch label::before {
@@ -1627,7 +1638,7 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
     padding-left: var(--safe-area-left, 0px) !important;
     margin-bottom: 0 !important;
     border-top: 0 !important;
-    border-right: 1px solid var(--phone-hairline) !important;
+    border-right: 0 !important;
   }
   :root.phone .navbar.navbar-fixed-bottom::after {
     display: none !important;

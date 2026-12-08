@@ -176,7 +176,7 @@
     .nav-link-text { font-size: 1.4rem !important; }
   }
 
-  /* Android phone bottom nav: compact flat PC-style icon+label tabs (no chunky active box or clipped labels). */
+  /* A phone's bottom bar: five equal slots, every icon the same size and line weight, its name under it. */
   :global(:root.phone) .navbar-button:not(.w-full) {
     flex: 1 1 0;
     min-width: 0;
@@ -184,34 +184,47 @@
     margin-right: 0 !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) {
+    --nav-inactive-color: hsla(var(--white-color-hsl), .52);
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     width: 100%;
     height: 54px;
-    padding: 5px 2px 4px !important;
+    padding: 0 2px !important;
     min-width: 0 !important;
-    justify-content: center;
-    gap: 3px;
+    gap: 4px;
     background: transparent !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) {
+    align-items: center;
+    justify-content: center;
+    width: var(--nav-button-size);
+    height: var(--nav-button-size);
     padding: 0 !important;
     margin: 0 !important;
-    border-radius: 6px !important;
+    border-radius: 0.4rem !important;
     background: transparent !important;
     transition: color 0.16s ease !important;
   }
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) :global(svg) {
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(div) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(.phone-more-icon) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(img) {
+    display: block;
+    width: var(--nav-button-size) !important;
+    height: var(--nav-button-size) !important;
     margin: 0 !important;
     padding: 0 !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
     font-size: 11px !important;
     line-height: 13px;
     font-weight: 500;
     letter-spacing: 0.01em;
-    color: hsla(0, 0%, 100%, 0.52);
   }
   :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.active {
-    color: hsla(0, 0%, 100%, 0.96);
     font-weight: 600;
   }
   :global(:root.phone) .nav-link.drawer {
@@ -224,15 +237,10 @@
     padding: 10px 14px !important;
     gap: 12px;
     border-radius: 0 !important;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
-  }
-  :global(:root.phone .phone-more-group) > .navbar-button:last-child .nav-link.drawer,
-  :global(:root.phone .phone-more-footer) .nav-link.drawer {
-    border-bottom: 0;
   }
   :global(:root.phone) .nav-link.drawer .nav-link-text {
     text-align: left !important;
-    font-size: 15px !important;
+    font-size: 14px !important;
     font-weight: 600;
     color: hsla(0, 0%, 100%, 0.9);
   }

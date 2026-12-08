@@ -6,7 +6,7 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
+  import { formatMap, formatMapShort, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
@@ -861,7 +861,7 @@
       on:auxclick={handlePosterAuxClick}
       on:keydown={openFromKey}
     >
-      {anilistClient.title(media)}
+      {($settings.titleLang, anilistClient.title(media))}
     </div>
     <div class="note-line" class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
     <div class="missed-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
@@ -874,7 +874,7 @@
           <span class="line-height-1">{airingClock}</span>
           <Clock class="pl-5" size="2.6rem" />
         {:else}
-          <span class="line-height-1">{formatMap[media?.format]}</span>
+          <span class="line-height-1">{(SUPPORTS.isPhone ? formatMapShort : formatMap)[media?.format]}</span>
           <Tv class="pl-5" size="2.6rem" />
         {/if}
       </div>
@@ -1376,8 +1376,13 @@
     }
   }
   /* Android Phone: match SmallCard cover aspect ratio, crisp PC rounding, title sizing, and centered PC metadata. */
+  :global(:root.phone) .seasonal-card-ct {
+    align-items: stretch;
+  }
   :global(:root.phone) .item {
     aspect-ratio: auto !important;
+    height: auto;
+    align-self: stretch;
   }
   :global(:root.phone) .airing-line {
     font-size: 11px !important;
@@ -1388,12 +1393,22 @@
     aspect-ratio: 161 / 230 !important;
     border-radius: 0.4rem !important;
   }
+  /* Two lines of room whatever the title's length (2 x 17px); with a note, one line each. */
   :global(:root.phone) .title {
     font-size: 13px !important;
     line-height: 17px !important;
     margin-top: 5px !important;
+    min-height: 34px;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .title.one-line {
+    min-height: 17px;
+  }
+  :global(:root.phone) .note-line {
+    height: 17px;
   }
   :global(:root.phone) .missed-meta-row {
+    flex-shrink: 0;
     justify-content: center !important;
     align-items: center !important;
     gap: 8px;

@@ -67,7 +67,12 @@
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash, animeHashVersion } from '@/modules/anime/animehash.js'
   import { wrongEpisodeChanged } from '@/modules/library/wrongEpisode.js'
-  import { getAniMappings, getMappedEpisodeCount, hasZeroEpisode, durationMap, dueDateOf } from '@/modules/anime/anime.js'
+  import { getAniMappings, getMappedEpisodeCount, hasZeroEpisode, durationMap, dueDateOf, setStatus } from '@/modules/anime/anime.js'
+  import { mediaCache } from '@/modules/cache.js'
+  import { modal } from '@/modules/navigation.js'
+  import Helper from '@/modules/providers/helper.js'
+  import BottomSheet from '@/components/BottomSheet.svelte'
+  import { toast } from 'svelte-sonner'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
@@ -78,7 +83,7 @@
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
-  import { MoreHorizontal, ChevronLeft, ChevronRight } from 'lucide-svelte'
+  import { MoreHorizontal, ChevronLeft, ChevronRight, Play, ListVideo, CheckCheck } from 'lucide-svelte'
 
   export let media
 
@@ -441,6 +446,42 @@
     hoverWarmTimer = null
   }
 
+  // A phone: an episode's own actions open in a sheet from its "more" button.
+  /** @type {{ episode: number, listEpisode: number, name: string } | null} */
+  let sheetFor = null
+  $: if (id) sheetFor = null
+  $: sheetEntry = sheetFor ? ($mediaCache[id]?.mediaListEntry ?? media?.mediaListEntry) : null
+  // Offered where there is a list to keep it on, unless the list already stands exactly there.
+  $: sheetCanMark = !!sheetFor && Helper.keepsList() && !media?.unlinked && Number(sheetEntry?.progress || 0) !== sheetFor.listEpisode
+
+  /** @param {number} episode @param {any} zeroEpisode @param {string | null} name */
+  function openEpisodeSheet (episode, zeroEpisode, name) {
+    sheetFor = { episode, listEpisode: episode + (zeroEpisode ? 1 : 0), name: name || `Episode ${episode}` }
+  }
+  /** Closes the sheet first, so the window an action opens is not opened under it. @param {(picked: { episode: number, listEpisode: number, name: string }) => void} action */
+  async function fromSheet (action) {
+    const picked = sheetFor
+    sheetFor = null
+    if (!picked) return
+    await tick()
+    action(picked)
+  }
+  /** @param {{ episode: number, listEpisode: number }} picked */
+  async function markWatchedUpTo (picked) {
+    const show = mediaCache.value[id] || media
+    const total = Number(show?.episodes) || 0
+    const current = show?.mediaListEntry?.status
+    const status = total && picked.listEpisode >= total ? 'COMPLETED' : (current === 'REPEATING' ? 'REPEATING' : 'CURRENT')
+    try {
+      const res = await setStatus(status, { episode: picked.listEpisode }, show)
+      if (res?.errors?.length || res === null) throw new Error(res?.errors?.[0]?.message || 'not saved')
+      toast.success(`Watched up to episode ${picked.episode}`)
+    } catch (error) {
+      console.warn('[episodes] could not save the progress', error)
+      toast.error('Your progress was not saved', { description: 'Your list did not take the change. Try again in a moment.' })
+    }
+  }
+
   onDestroy(() => {
     cancelHoverWarm()
     mobileWaiting = null
@@ -511,13 +552,14 @@
                     : (((media.status === 'NOT_YET_RELEASED' || episode <= 1) && media.startDate?.month)
                       ? (windowsDate(new Date(media.startDate.year, media.startDate.month, media.startDate.day), { long: false, day: false }) || monthDay(new Date(media.startDate.year, media.startDate.month, media.startDate.day), true))
                       : (media.status === 'FINISHED' ? 'Released' : '–')))))}
+            {@const thumb = image || (SUPPORTS.isPhone ? (media?.bannerImage || media?.coverImage?.extraLarge || './no_image_episode.jpg') : null)}
             <div class='ep-item content-visibility-auto' class:is-completed={completed} class:is-target={target} class:is-unreleased={unreleased}>
               <div
                 role='button'
                 tabindex='0'
                 class='episode-card ep-card {unreleased ? "unreleased not-allowed" : "pointer"}'
                 class:not-reactive={!$reactive}
-                class:no-thumb={!image}
+                class:no-thumb={!thumb}
                 class:has-filler={hasFiller}
                 use:click={() => play(media, episode)}
                 on:contextmenu|preventDefault={() => play(media, episode, true)}
@@ -526,9 +568,9 @@
                 on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
                 on:pointerleave={cancelHoverWarm}
               >
-                {#if image}
+                {#if thumb}
                   <div class='ep-thumb'>
-                    <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={[image, './no_image_episode.jpg']} />
+                    <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={SUPPORTS.isPhone ? [...new Set([image, media?.bannerImage, media?.coverImage?.extraLarge, './no_image_episode.jpg'].filter(Boolean))] : [image, './no_image_episode.jpg']} />
                     {#if media?.episodes !== 1}
                       <span class='ep-num-badge'>EP {episode}</span>
                     {/if}
@@ -550,15 +592,15 @@
                 <div class='ep-body'>
                   <div class='ep-head'>
                     <div class='ep-title'>
-                      {#if !image && media?.episodes !== 1 && (!resolvedTitle || !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle))}<span class='ep-inline-num'>{episode}.</span> {/if}{resolvedTitle || `Episode ${episode}`}
+                      {#if (!thumb || SUPPORTS.isPhone) && media?.episodes !== 1 && (!resolvedTitle || !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle))}<span class='ep-inline-num'>{episode}.</span> {/if}{resolvedTitle || `Episode ${episode}`}
                     </div>
                     {#if hasFiller}
                       <span class='ep-flag'>{filler?.filler ? 'Filler' : 'Recap'}</span>
                     {/if}
-                    {#if !image && length}
+                    {#if !thumb && length}
                       <span class='ep-inline-dur' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>{length}m</span>
                     {/if}
-                    {#if !image && resolvedHash}
+                    {#if !thumb && resolvedHash}
                       <div class='ep-inline-torrent torrent-button-container'>
                         <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-30 w-30' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
                       </div>
@@ -567,15 +609,24 @@
                       <button
                         type='button'
                         class='phone-ep-picker-btn'
-                        aria-label={`Choose release for Episode ${episode}`}
-                        title='Choose release'
-                        on:click|stopPropagation={() => play(media, episode, true)}
+                        aria-label={`More for episode ${episode}`}
+                        aria-haspopup='dialog'
+                        on:click|stopPropagation={() => openEpisodeSheet(episode, zeroEpisode, resolvedTitle)}
+                        on:pointerdown|stopPropagation
+                        on:pointerup|stopPropagation
+                        on:contextmenu|stopPropagation|preventDefault
+                        on:keydown|stopPropagation
                       >
-                        <MoreHorizontal size='17' />
+                        <MoreHorizontal size='18' />
                       </button>
                     {/if}
                   </div>
-                  {#if !image && (completed || progress)}
+                  {#if SUPPORTS.isPhone}
+                    <div class='ep-track' aria-hidden='true'>
+                      <div class='ep-thumb-progress-fill' style='width: {completed ? 100 : (progress || 0)}%'></div>
+                    </div>
+                  {/if}
+                  {#if !thumb && (completed || progress)}
                     <div class='ep-inline-progress' aria-hidden='true'>
                       <div class='ep-thumb-progress-fill' style='width: {completed ? 100 : progress}%'></div>
                     </div>
@@ -591,6 +642,9 @@
                       <span class='ep-chip-dub' class:is-delayed={dubAiring.delayed}>Dub {dubAiring.text}</span>
                     {:else}
                       <span class='ep-date-text'>{subDateText}</span>
+                    {/if}
+                    {#if SUPPORTS.isPhone && length}
+                      <span class='ep-meta-dur' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>{length}m</span>
                     {/if}
                     {#if dubAiring && !SUPPORTS.isPhone}
                       <span class='ep-audio-slot'>
@@ -634,6 +688,29 @@
     {/if}
   {/await}
 </div>
+
+{#if SUPPORTS.isPhone}
+  <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={() => { sheetFor = null }}>
+    {#if sheetFor}
+      <div class='ep-sheet'>
+        <button type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
+          <Play size='17' strokeWidth='2' class='ep-sheet-icon' />
+          <span>Play episode {sheetFor.episode}</span>
+        </button>
+        <button type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
+          <ListVideo size='17' strokeWidth='2' class='ep-sheet-icon' />
+          <span>Choose release</span>
+        </button>
+        {#if sheetCanMark}
+          <button type='button' class='ep-sheet-row' on:click={() => fromSheet(markWatchedUpTo)}>
+            <CheckCheck size='17' strokeWidth='2' class='ep-sheet-icon' />
+            <span>Mark watched up to episode {sheetFor.episode}</span>
+          </button>
+        {/if}
+      </div>
+    {/if}
+  </BottomSheet>
+{/if}
 
 <style>
   /* Holistic episode list redesign: crisp horizontal 16:9 rows across desktop, TV, and mobile. */
@@ -948,12 +1025,13 @@
   }
 
   .phone-ep-picker-btn {
-    width: 28px;
-    height: 28px;
-    min-height: 28px;
-    margin: -3px -4px -3px 2px;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    margin: -6px -2px -6px 0;
+    padding: 0;
     border: 0;
-    border-radius: 5px;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.65);
     display: inline-flex;
@@ -962,8 +1040,48 @@
     flex-shrink: 0;
   }
   .phone-ep-picker-btn:active {
-    background: hsla(0, 0%, 100%, 0.12);
+    background: var(--gray-color-light);
     color: #fff;
+  }
+  /* A phone's episode row: how far the episode was watched, as one thin track under its title. */
+  .ep-track {
+    height: 3px;
+    width: 100%;
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl), 0.1);
+    overflow: hidden;
+  }
+  .ep-meta-dur::before {
+    content: '·';
+    margin-right: 5px;
+    color: hsla(var(--white-color-hsl), 0.35);
+  }
+  .ep-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ep-sheet-row {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.92);
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ep-sheet-row:active {
+    background: var(--gray-color-light);
+  }
+  .ep-sheet-row :global(.ep-sheet-icon) {
+    color: hsla(0, 0%, 100%, 0.65);
+    flex-shrink: 0;
   }
 
   /* Compact horizontal mobile rows (both :root.phone and narrow <= 576px viewports). */
@@ -1040,5 +1158,89 @@
   :global(:root.tv) .ep-summary,
   :global(:root.tv) .ep-meta {
     font-size: 1.35rem;
+  }
+
+  /* A phone: every episode is one borderless card of the app's own surface: its picture at the left edge (the show's banner or
+     poster where the episode has none), then its number and title, the watched track, and when it came out and how long it is. */
+  :global(:root.phone) .ep-item {
+    padding: 0;
+    margin: 6px 0;
+  }
+  :global(:root.phone) .ep-card {
+    min-height: 68px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .ep-item.is-target .ep-card,
+  :global(:root.phone) .ep-card:not(.unreleased):hover {
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .ep-item.is-completed .ep-card {
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .ep-thumb {
+    width: 120px;
+    min-width: 120px;
+    height: auto;
+    min-height: 68px;
+    aspect-ratio: auto;
+    align-self: stretch;
+    margin: 0;
+    border-radius: 0.4rem 0 0 0.4rem;
+  }
+  :global(:root.phone) .ep-num-badge,
+  :global(:root.phone) .ep-dur-badge,
+  :global(:root.phone) .ep-thumb-progress {
+    display: none;
+  }
+  :global(:root.phone) .ep-body {
+    padding: 8px 8px 8px 10px;
+    gap: 6px;
+    justify-content: center;
+  }
+  :global(:root.phone) .ep-head {
+    align-items: flex-start;
+    gap: 6px;
+  }
+  :global(:root.phone) .ep-title {
+    font-size: 13.5px;
+    line-height: 17px;
+    -webkit-line-clamp: 2;
+  }
+  :global(:root.phone) .ep-flag {
+    border-radius: 0.4rem;
+    font-size: 10.5px;
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone) .ep-summary {
+    display: none;
+  }
+  :global(:root.phone) .ep-meta {
+    margin-top: 0;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  :global(:root.phone) .ep-chip-sub,
+  :global(:root.phone) .ep-chip-dub {
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    font-size: 10.5px;
+    padding: 1px 5px;
+  }
+  :global(:root.phone) .ep-item.is-target .ep-chip-sub,
+  :global(:root.phone) .ep-item.is-target .ep-chip-dub {
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone) .ep-torrent-overlay {
+    opacity: 1;
+  }
+  :global(:root.phone) .pager-bar {
+    border: 0;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .pg[aria-current='page'] {
+    background: var(--gray-color-light);
   }
 </style>

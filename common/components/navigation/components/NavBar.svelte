@@ -9,7 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { unreadCount } from '@/modules/notification/manager.js'
-  import { Bell } from 'lucide-svelte'
+  import { Bell, Menu, X } from 'lucide-svelte'
   import { onMount, onDestroy } from 'svelte'
 
   /** @type {boolean} */
@@ -163,14 +163,21 @@
       <div class='mt-md-h-auto' />
     {/if}
     <NavLink {sidebar} click={() => drawerOpen = !drawerOpen} text='More' class={`more-button ${drawerActive ? 'active' : ''} ${sidebar ? 'my-sm-h-auto' : ''}`}>
-      <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
-        <span /><span /><span />
-        {#if !sidebar && $unreadCount > 0 && !drawerOpen && drawerItems.includes(modal.NOTIFICATIONS)}
-          <span class='more-notify-badge' aria-label={`${$unreadCount} unread notifications`}>
-            <Bell size='9' strokeWidth='2.6' fill='currentColor' />
-          </span>
-        {/if}
-      </div>
+      {#if !sidebar && SUPPORTS.isPhone}
+        <!-- A phone: the same drawn icon as its four neighbours (size and line weight), not three bars of another thickness. -->
+        <span class='phone-more-icon position-relative d-flex'>
+          <svelte:component this={drawerOpen ? X : Menu} style='height: var(--nav-button-size); width: var(--nav-button-size);' strokeWidth='2.5' />
+          {#if $unreadCount > 0 && !drawerOpen && drawerItems.includes(modal.NOTIFICATIONS)}
+            <span class='more-notify-badge' aria-label={`${$unreadCount} unread notifications`}>
+              <Bell size='9' strokeWidth='2.6' fill='currentColor' />
+            </span>
+          {/if}
+        </span>
+      {:else}
+        <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
+          <span /><span /><span />
+        </div>
+      {/if}
     </NavLink>
   {/if}
 </div>
@@ -208,27 +215,19 @@
   .more-icon.active span {
     background: var(--highlight-color);
   }
-  :global(:root.phone) .more-icon {
-    margin: 0 !important;
-    width: var(--nav-button-size, 20px);
-    height: var(--nav-button-size, 20px);
-    --line-width: 17px;
-    --line-height: 2px;
-    --line-gap: 3.5px;
-  }
   .more-notify-badge {
     position: absolute;
-    top: -4px;
-    right: -6px;
-    width: 15px;
-    height: 15px;
+    top: -5px;
+    right: -7px;
+    width: 15px !important;
+    height: 15px !important;
     border-radius: 50%;
     background: var(--notify-color, #af68fa);
     color: #fff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 0 0 2px var(--dark-color, #111417);
+    box-shadow: 0 0 0 2px var(--dark-color);
     pointer-events: none;
   }
   :global(.nav-current-slot) {

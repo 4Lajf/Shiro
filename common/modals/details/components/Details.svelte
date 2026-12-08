@@ -6,6 +6,7 @@
   import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
   import { click } from '@/modules/lib/click.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { slide } from 'svelte/transition'
   import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
 
@@ -327,7 +328,45 @@
         </dl>
       </div>
     {/if}
-    {#if genres.length || tags.length}
+    {#if SUPPORTS.isPhone && (genres.length || tags.length)}
+      <!-- A phone: the genres on one strip, the tags behind their own row, opening as two even columns (a name, its share, a
+           thin bar of that share). -->
+      <div class='phone-meta' class:split={stats.length || facts.length}>
+        {#if genres.length}
+          <div class='genre-strip'>
+            {#each genres as genre (genre)}
+              <span class='genre-chip select-all'>{genre}</span>
+            {/each}
+          </div>
+        {/if}
+        {#if tags.length}
+          <button type='button' class='tags-toggle not-reactive' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
+            <span>Tags</span>
+            <span class='tags-count'>{tags.length}</span>
+            <span class='chevron d-inline-flex ml-auto' class:up={allTags} aria-hidden='true'><ChevronDown size='15' /></span>
+          </button>
+          {#if allTags}
+            <div class='tag-grid' transition:slide={{ duration: 160 }}>
+              {#each tags as tag (tag.name)}
+                {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
+                {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
+                {#if blurred}
+                  <button type='button' class='tag-row spoiler' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+                    <EyeOff size='12' class='spoiler-icon' />
+                    <span class='tag-name text-spoiler'>{tag.name}</span>
+                  </button>
+                {:else}
+                  <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%'>
+                    <span class='tag-name'>{tag.name}</span>
+                    {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
+                  </div>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {:else if genres.length || tags.length}
       <div class='chips position-relative' class:split={stats.length || facts.length} use:watchChips={{ id: media?.id, genres, tags, completed }}>
         {#each genres as genre (genre)}
           <span class='chip genre select-all'>{genre}</span>
@@ -679,9 +718,10 @@
     .more-fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
   }
-  /* Android phone: crisp compact PC proportions with zero empty half-row bloat. */
+  /* A phone: the app's borderless card, its chips and rows a step lighter on it. */
   :global(:root.phone) .about {
-    border-radius: 6px;
+    border: 0;
+    border-radius: 0.4rem;
   }
   :global(:root.phone) .stats {
     padding: 8px 11px;
@@ -710,35 +750,115 @@
     font-size: 12.5px;
     margin-top: 1px;
   }
-  :global(:root.phone) .chips {
-    padding: 8px 11px;
+  .phone-meta {
+    padding: 10px 11px;
+  }
+  .genre-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .genre-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .tags-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 32px;
+    margin-top: 8px;
+    padding: 0 8px 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .genre-strip:empty + .tags-toggle,
+  .phone-meta > .tags-toggle:first-child {
+    margin-top: 0;
+  }
+  .tags-count {
+    color: hsla(var(--white-color-hsl), 0.5);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .tag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
+    margin-top: 6px;
   }
-  :global(:root.phone) .chip,
-  :global(:root.phone) button.chip {
-    height: 24px;
-    min-height: 24px;
-    padding: 0 9px;
+  .tag-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.82);
     font-size: 11.5px;
+    text-align: left;
+    overflow: hidden;
   }
-  :global(:root.phone) .chip.genre {
-    padding: 0 9px;
+  /* How much of the show the tag is, as a thin bar along the row's foot. */
+  .tag-row::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: var(--share, 0%);
+    height: 2px;
+    background: hsla(var(--white-color-hsl), 0.22);
   }
-  :global(:root.phone) .tag-rank {
+  .tag-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-share {
+    flex-shrink: 0;
     font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .tag-row.spoiler :global(.spoiler-icon) {
+    flex: none;
+    opacity: .55;
   }
   :global(:root.phone) .more-panel {
     padding: 10px 11px;
     gap: 10px;
   }
   :global(:root.phone) .more-toggle {
-    height: 30px;
-    min-height: 30px;
+    height: 32px;
+    min-height: 32px;
     font-size: 12px;
   }
+  :global(:root.phone) .rank,
   :global(:root.phone) .link {
     min-height: 26px;
     padding: 3px 8px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     font-size: 11.5px;
   }
 </style>

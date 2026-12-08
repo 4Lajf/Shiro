@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte'
-  import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp, formatMapShort } from '@/modules/anime/anime.js'
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
   import { status as networkStatus } from '@/modules/networking.js'
@@ -48,7 +48,7 @@
   import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote } from 'lucide-svelte'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -352,15 +352,17 @@
     if (link) COMMON.openURI(link)
   }
 
-  // Show only one clean Romaji/Japanese alternative title under the main title (never English + Japanese mashed together).
+  // The show's other name under its title: the romaji one under an English title, the English one under a romaji title. Never the
+  // name in Japanese script.
   $: shownTitle = staticMedia ? anilistClient.title(staticMedia) : null
   $: altTitle = (() => {
-    const romaji = staticMedia?.title?.romaji?.trim() || ''
-    const native = staticMedia?.title?.native?.trim() || ''
     if (!shownTitle) return ''
-    if (romaji && romaji !== shownTitle) return romaji
-    if (native && native !== shownTitle) return native
-    return ''
+    const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+    const romaji = staticMedia?.title?.romaji?.trim() || ''
+    const english = staticMedia?.title?.english?.trim() || ''
+    const otherRomaji = romaji && !sameName(romaji, shownTitle) ? romaji : ''
+    if (english && sameName(english, shownTitle)) return otherRomaji
+    return english || otherRomaji
   })()
 
   let episodeList = []
@@ -716,9 +718,8 @@
             <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
               {#if filteredRelations.length}
-                <div class='relations-view-bar d-flex align-items-center justify-content-end mt-15 mb-5'>
-                  <span class='relations-view-label'>View</span>
-                  <div class='relations-seg' role='tablist' aria-label='Relations view'>
+                <div class='relations-view-bar d-flex align-items-center mt-15 mb-5'>
+                  <div class='relations-seg d-inline-flex' role='tablist' aria-label='Relations view'>
                     <button
                       type='button'
                       role='tab'
@@ -726,10 +727,7 @@
                       class:active={relationsViewMode === 'cards'}
                       aria-selected={relationsViewMode === 'cards'}
                       on:click={() => { relationsViewMode = 'cards' }}
-                    >
-                      <LayoutGrid size='13' />
-                      <span>Cards</span>
-                    </button>
+                    >Cards</button>
                     <button
                       type='button'
                       role='tab'
@@ -737,10 +735,7 @@
                       class:active={relationsViewMode === 'timeline'}
                       aria-selected={relationsViewMode === 'timeline'}
                       on:click={() => { relationsViewMode = 'timeline' }}
-                    >
-                      <GitBranch size='13' />
-                      <span>Watch Order</span>
-                    </button>
+                    >Watch Order</button>
                   </div>
                 </div>
               {/if}
@@ -752,15 +747,15 @@
                     <hr class='w-full' />
                   </div>
                   {#if franchiseGraph.totalCount > 1}
-                    <div class='font-size-12 text-muted mb-12 text-center'>
-                      {franchiseGraph.completedCount} of {franchiseGraph.totalCount} entries completed · Click any entry to open details
+                    <div class='fg-count text-muted text-center'>
+                      {franchiseGraph.completedCount} of {franchiseGraph.totalCount} completed
                     </div>
                   {/if}
-                  <div class='fg-chain d-flex align-items-stretch overflow-x-auto pb-10'>
+                  <div class='fg-chain d-flex align-items-stretch'>
                     {#each franchiseGraph.mainChain as node, idx (node.id)}
                       {#if idx > 0}
                         <div class='fg-connector d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
-                          <ArrowRight size='1.8rem' class='text-muted' />
+                          <ArrowRight size='1.6rem' class='text-muted' />
                         </div>
                       {/if}
                       <button
@@ -774,24 +769,24 @@
                           <img src={node.cover} alt='' class='fg-poster flex-shrink-0' />
                         {/if}
                         <div class='fg-meta mw-0'>
-                          <div class='d-flex align-items-center flex-wrap' style='gap: 0.35rem;'>
+                          <div class='fg-tags d-flex align-items-center flex-wrap'>
                             <span class='fg-rel-tag'>{node.relationLabel}</span>
                             {#if statusBadgeLabel(node.listStatus)}
                               <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
                             {/if}
                           </div>
                           <div class='fg-title text-white font-weight-bold text-truncate' title={node.title}>{node.title}</div>
-                          <div class='fg-sub text-muted font-size-11'>
-                            {node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
+                          <div class='fg-sub text-muted'>
+                            {formatMapShort[node.format] || node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
                           </div>
                         </div>
                       </button>
                     {/each}
                   </div>
                   {#if franchiseGraph.sideBranches.length}
-                    <div class='fg-branch-section mt-10 pt-10'>
-                      <div class='font-size-12 text-muted font-weight-semi-bold mb-8'>Side Stories, Movies &amp; Spin-Offs</div>
-                      <div class='fg-branches d-flex flex-wrap' style='gap: 0.7rem;'>
+                    <div class='fg-branch-section'>
+                      <div class='fg-branch-title text-muted font-weight-semi-bold'>Side Stories, Movies &amp; Spin-Offs</div>
+                      <div class='fg-branches d-flex flex-wrap'>
                         {#each franchiseGraph.sideBranches as node (node.id)}
                           <button
                             type='button'
@@ -802,15 +797,15 @@
                               <img src={node.cover} alt='' class='fg-poster-sm flex-shrink-0' />
                             {/if}
                             <div class='fg-meta mw-0'>
-                              <div class='d-flex align-items-center flex-wrap' style='gap: 0.35rem;'>
+                              <div class='fg-tags d-flex align-items-center flex-wrap'>
                                 <span class='fg-rel-tag'>{node.relationLabel}</span>
                                 {#if statusBadgeLabel(node.listStatus)}
                                   <span class='fg-status-pill {statusBadgeClass(node.listStatus)}'>{statusBadgeLabel(node.listStatus)}</span>
                                 {/if}
                               </div>
                               <div class='fg-title text-white font-weight-semi-bold text-truncate' title={node.title}>{node.title}</div>
-                              <div class='fg-sub text-muted font-size-11'>
-                                {node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
+                              <div class='fg-sub text-muted'>
+                                {formatMapShort[node.format] || node.format}{#if node.year} · {node.year}{/if}{#if node.episodes} · {node.episodes} ep{node.episodes === 1 ? '' : 's'}{/if}
                               </div>
                             </div>
                           </button>
@@ -884,29 +879,6 @@
             {/each}
           </div>
         </BottomSheet>
-        <div class='phone-details-sticky-bar'>
-          <button
-            type='button'
-            class='phone-sticky-play'
-            use:click={() => play(media)}
-            disabled={staticMedia.status === 'NOT_YET_RELEASED'}
-          >
-            <Play fill='currentColor' size='18' />
-            <span>{playButtonText}</span>
-          </button>
-          {#if remainingUnwatched > 1 && (!SUPPORTS.isTV || $remoteServerEnabled)}
-            <button
-              type='button'
-              class='phone-sticky-dl'
-              aria-label={`Download Remaining (${remainingUnwatched})`}
-              title={`Download Remaining (${remainingUnwatched})`}
-              disabled={downloadingRemaining}
-              use:click={downloadRemainingEpisodes}
-            >
-              <Download size='20' />
-            </button>
-          {/if}
-        </div>
       {/if}
     {/if}
   </div>
@@ -1208,39 +1180,47 @@
       height: 2rem;
     }
   }
+  /* The franchise's watch order: the app's borderless cards. In a wide column the main line runs left to right and wraps, an
+     arrow between entries; in a narrow one (a phone) it stands as numbered steps down one rail. The open show is a plain lighter
+     fill with a "Current" mark (R6): no coloured edge, and nothing scrolls sideways. */
   .franchise-graph-wrap {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.9rem;
-    padding: 1.2rem 1.4rem;
+    container-type: inline-size;
+    container-name: fgwrap;
+  }
+  .fg-count {
+    margin-bottom: 1.2rem;
+    font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
   }
   .fg-chain {
-    gap: 0.55rem;
+    flex-wrap: wrap;
+    gap: 1.6rem 0.6rem;
+    padding: 0.8rem 0 0 0.8rem;
   }
   .fg-connector {
-    min-width: 2.2rem;
-    opacity: 0.7;
+    min-width: 2rem;
+    opacity: 0.6;
   }
   .fg-node {
     position: relative;
     width: 24rem;
-    gap: 0.85rem;
-    padding: 0.75rem 0.9rem;
-    border-radius: 0.75rem;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(24, 28, 38, 0.85);
+    max-width: 100%;
+    gap: 1rem;
+    padding: 0.8rem 1rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     color: inherit;
     cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.15s ease;
   }
   .fg-node:hover, .fg-node:focus-visible {
-    border-color: rgba(120, 175, 255, 0.85);
-    background: rgba(44, 58, 86, 0.85);
-    outline: none;
+    background: var(--dark-color-very-light);
   }
   .fg-node.fg-current {
-    border-color: var(--tertiary-color, #4e84eb);
-    background: rgba(65, 118, 220, 0.22);
+    background: var(--gray-color-light);
     cursor: default;
   }
   .fg-side-node {
@@ -1248,19 +1228,25 @@
   }
   .fg-order-pill {
     position: absolute;
-    top: -0.55rem;
-    left: -0.55rem;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 999px;
-    background: var(--tertiary-color, #4e84eb);
-    color: #fff;
-    font-size: 1.1rem;
+    top: -0.8rem;
+    left: -0.8rem;
+    z-index: 1;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 50%;
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-size: 1.15rem;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 0 0.3rem var(--dark-color);
+  }
+  .fg-current .fg-order-pill {
+    background: hsl(var(--white-color-hsl));
+    color: var(--dark-color);
   }
   .fg-poster {
     width: 4.4rem;
@@ -1272,49 +1258,102 @@
     width: 3.6rem;
     height: 5rem;
     object-fit: cover;
-    border-radius: 0.35rem;
+    border-radius: 0.4rem;
   }
   .fg-meta {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.3rem;
     flex: 1;
   }
+  .fg-tags {
+    gap: 0.5rem;
+  }
   .fg-title {
-    font-size: 1.3rem;
+    font-size: 1.35rem;
     line-height: 1.25;
   }
+  .fg-sub {
+    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+  }
   .fg-rel-tag {
-    font-size: 1rem;
+    font-size: 1.05rem;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: rgba(255, 255, 255, 0.72);
+    line-height: 1.3;
+    color: hsla(var(--white-color-hsl), 0.62);
   }
+  .fg-current .fg-rel-tag {
+    padding: 0.1rem 0.6rem;
+    border-radius: 0.4rem;
+    background: hsl(var(--white-color-hsl));
+    color: var(--dark-color);
+  }
+  /* The app's list-status chip (the Schedule's Watched chip): a soft fill of the status colour, a light tint as text. */
   .fg-status-pill {
-    font-size: 1rem;
+    padding: 0.1rem 0.6rem;
+    border-radius: 0.4rem;
+    font-size: 1.05rem;
     font-weight: 700;
-    padding: 0.1rem 0.45rem;
-    border-radius: 999px;
+    line-height: 1.3;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
-  .fg-status-done {
-    background: rgba(52, 199, 89, 0.22);
-    color: #7ae596;
-  }
-  .fg-status-watching {
-    background: rgba(78, 132, 235, 0.28);
-    color: #9dc2ff;
-  }
-  .fg-status-plan {
-    background: rgba(245, 185, 66, 0.2);
-    color: #ffd166;
-  }
-  .fg-status-other {
-    background: rgba(255, 255, 255, 0.12);
-    color: rgba(255, 255, 255, 0.8);
-  }
+  .fg-status-done { --chip: var(--completed-color); }
+  .fg-status-watching { --chip: var(--current-color); }
+  .fg-status-plan { --chip: var(--planning-color); }
+  .fg-status-other { --chip: #ffffff; }
   .fg-branch-section {
-    border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    margin-top: 2rem;
+  }
+  .fg-branch-title {
+    margin-bottom: 0.8rem;
+    font-size: 1.2rem;
+  }
+  .fg-branches {
+    gap: 0.8rem;
+  }
+  @container fgwrap (max-width: 64rem) {
+    .fg-chain {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      gap: 0.8rem;
+      padding: 0;
+    }
+    .fg-connector {
+      display: none !important;
+    }
+    .fg-chain > .fg-node {
+      width: auto;
+      margin-left: 3.8rem;
+    }
+    /* The rail: one line down the left, each entry's number standing on it. */
+    .fg-chain > .fg-node::before {
+      content: '';
+      position: absolute;
+      left: -2.8rem;
+      top: -0.8rem;
+      bottom: 0;
+      width: 0.2rem;
+      background: var(--dark-color-very-light);
+    }
+    .fg-chain > .fg-node:first-of-type::before {
+      top: 50%;
+    }
+    .fg-chain > .fg-node:last-of-type::before {
+      bottom: 50%;
+    }
+    .fg-chain > .fg-node:first-of-type:last-of-type::before {
+      display: none;
+    }
+    .fg-chain .fg-order-pill {
+      top: 50%;
+      left: -3.8rem;
+      margin-top: -1.1rem;
+    }
+    .fg-side-node {
+      width: 100%;
+    }
   }
 
   /* Android Phone Full-Screen Details Sheet (:root.phone only) */
@@ -1328,9 +1367,9 @@
     z-index: 35;
     width: 34px;
     height: 34px;
-    border: 1px solid hsla(0, 0%, 100%, 0.12);
-    border-radius: 6px;
-    background: rgba(16, 18, 22, 0.74);
+    border: 0;
+    border-radius: 0.4rem;
+    background: hsla(var(--dark-color-hsl), 0.74);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     color: #fff;
@@ -1340,7 +1379,7 @@
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   }
   :global(:root.phone) .modal-content {
-    padding-bottom: calc(68px + max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+    padding-bottom: max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
   :global(:root.phone) .modal-content :global(.anime-details) {
     height: 210px !important;
@@ -1408,21 +1447,44 @@
     line-height: 15px !important;
     -webkit-line-clamp: 1;
   }
+  /* One row across the page's width: Watch Now takes the room there is, then the list entry (Add or Edit, with its score),
+     Favourite and More. */
   :global(:root.phone) .play {
+    flex-wrap: nowrap !important;
     justify-content: flex-start !important;
     gap: 8px !important;
   }
-  :global(:root.phone) .play .cta,
-  :global(:root.phone) .play .download-remaining-btn {
-    display: none !important;
+  :global(:root.phone) .play .cta {
+    flex: 1 1 0;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 10px !important;
+    border-radius: 0.4rem !important;
+    font-size: 13px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :global(:root.phone) .play .cta :global(svg) {
+    width: 14px;
+    height: 14px;
+    margin-right: 6px !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .play > :global(.score-dropdown) {
+    margin: 0 !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .icon-tray {
-    height: 34px !important;
-    padding: 2px !important;
+    height: 36px !important;
+    padding: 3px !important;
     gap: 2px !important;
-    border-radius: 6px !important;
+    border: 0;
+    border-radius: 0.4rem !important;
     background: var(--dark-color-light) !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    flex-shrink: 0;
   }
   :global(:root.phone) .icon-tray > :global(.btn),
   :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
@@ -1430,7 +1492,7 @@
     width: 30px !important;
     height: 30px !important;
     min-height: 30px !important;
-    border-radius: 4px !important;
+    border-radius: 0.4rem !important;
   }
   :global(:root.phone) .hero-footer {
     justify-content: flex-start !important;
@@ -1460,90 +1522,38 @@
     max-height: none !important;
     overflow: visible !important;
   }
-  .phone-details-sticky-bar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 36;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
-    background: var(--dark-color, #111417);
-    border-top: 1px solid hsla(0, 0%, 100%, 0.08);
-  }
-  .relations-view-bar {
-    gap: 8px;
-  }
-  .relations-view-label {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.5);
-  }
+  /* The same switch as Characters | Staff (CastAndStaff .tabs): a borderless track, the picked side a plain lighter fill (R6). */
   .relations-seg {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
     padding: 2px;
-    border-radius: 5px;
-    background: var(--dark-color-light, #1e2024);
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    gap: 2px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
   }
   .relations-seg-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 9px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 11px;
     border: 0;
-    border-radius: 4px;
+    border-radius: 0.4rem;
     background: transparent;
-    color: rgba(255, 255, 255, 0.65);
-    font-size: 12px;
-    font-weight: 600;
+    color: hsla(var(--white-color-hsl), 0.65);
+    font-size: 12.5px;
+    font-weight: 500;
     line-height: 1;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
+    transition: background-color .15s ease, color .15s ease;
   }
-  .relations-seg-btn:hover {
-    color: #fff;
+  .relations-seg-btn:hover, .relations-seg-btn:focus-visible {
+    color: hsl(var(--white-color-hsl));
   }
   .relations-seg-btn.active {
-    background: var(--gray-color-light, rgba(255, 255, 255, 0.16));
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
+    font-weight: 600;
+    background: var(--gray-color-light);
   }
-  .phone-sticky-play {
-    flex: 1 1 auto;
-    height: 34px;
-    border: 0;
-    border-radius: 5px;
-    background: #ffffff;
-    color: #111417;
-    font-size: 13px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-  }
-  .phone-sticky-play:disabled {
-    opacity: 0.45;
-  }
-  .phone-sticky-dl {
-    width: 34px;
-    height: 34px;
-    border: 1px solid hsla(0, 0%, 100%, 0.12);
-    border-radius: 5px;
-    background: var(--dark-color-light, #191c20);
-    color: #fff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
+  :global(:root.tv) .relations-seg-btn { font-size: 1.35rem; }
   .phone-more-actions {
     display: flex;
     flex-direction: column;
@@ -1554,7 +1564,7 @@
     min-height: 40px;
     padding: 8px 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.9);
     font-size: 13.5px;

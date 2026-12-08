@@ -1,13 +1,15 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { listStatusName } from '@/modules/listStatusNames.js'
-  import { airingAt, getAiringInfo, formatMap, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
+  import { airingAt, getAiringInfo, formatMap, formatMapShort, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { baseFontSize, resizeObserver, minuteClock } from '@/modules/util.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
+  import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
@@ -134,7 +136,7 @@
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}
-      {anilistClient.title(media)}
+      {($settings.titleLang, anilistClient.title(media))}
     </div>
     <div class='note-line' class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
     <div class='card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
@@ -147,7 +149,7 @@
           <span class='line-height-1'>{airingClock}</span>
           <Clock class='pl-5' size='2.6rem' />
         {:else}
-          <span class='line-height-1'>{formatMap[media.format]}</span>
+          <span class='line-height-1'>{(SUPPORTS.isPhone ? formatMapShort : formatMap)[media.format]}</span>
           <Tv class='pl-5' size='2.6rem' />
         {/if}
       </div>
@@ -272,20 +274,36 @@
     border-radius: 50%;
   }
   /* Android Phone: PC cover proportions & crisp PC rounding, with centered PC metadata & icons. */
+  /* Every card of a row is as tall as the tallest, so the year and format line of each sits on one line across the row. */
+  :global(:root.phone) .small-card-ct {
+    align-items: stretch;
+  }
   :global(:root.phone) .item {
     overflow: hidden;
     aspect-ratio: auto !important;
+    height: auto;
+    align-self: stretch;
   }
   :global(:root.phone) .item :global(.cover-img) {
     aspect-ratio: 161 / 230;
     border-radius: 0.4rem !important;
   }
+  /* Two lines of room whatever the title's length (2 x 17px); with a note, one line each. */
   :global(:root.phone) .title {
     font-size: 13px !important;
     line-height: 17px !important;
     margin-top: 5px !important;
+    min-height: 34px;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .title.one-line {
+    min-height: 17px;
+  }
+  :global(:root.phone) .note-line {
+    height: 17px;
   }
   :global(:root.phone) .card-meta-row {
+    flex-shrink: 0;
     justify-content: center !important;
     align-items: center !important;
     font-size: 11px !important;

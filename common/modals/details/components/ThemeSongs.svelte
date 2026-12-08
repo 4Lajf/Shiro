@@ -92,9 +92,15 @@
       .map((part) => part.trim())
       .filter(Boolean)
       .map((part) => {
-        if (/^\d+\s*-\s*$/.test(part)) return `${part.replace(/\s*-\s*$/, '')}+`
+        // "4-": from episode 4 to the show's last.
+        if (/^\d+\s*-\s*$/.test(part)) return `${part.replace(/\s*-\s*$/, '')}–end`
         return part.replace(/\s*-\s*/g, '–')
       })
+  }
+
+  /** One run in words: "All episodes" for the whole show ("1-"), else "Ep 4–end", "Ep 1–12", "Ep 3". @param {string} run */
+  function runWords (run) {
+    return run === '1–end' ? 'All episodes' : `Ep ${run}`
   }
 
   /** @param {boolean} spoiler @param {boolean} nsfw */
@@ -202,7 +208,7 @@
                   <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
                 {/if}
                 {#if epRanges.length === 1}
-                  <span class='ep-single'>Ep {epRanges[0]}</span>
+                  <span class='ep-single'>{runWords(epRanges[0])}</span>
                 {/if}
               </span>
             {/if}
@@ -435,6 +441,7 @@
       white-space: normal;
     }
   }
+  /* A phone: the app's borderless cards, one to a row. */
   :global(:root.phone) .themes {
     padding-top: 12px;
   }
@@ -446,17 +453,30 @@
     min-height: 48px;
     padding: 8px 10px;
     gap: 8px;
-    border-radius: 6px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light) !important;
+  }
+  :global(:root.phone) .theme-row:hover,
+  :global(:root.phone) .theme-row:focus-visible {
+    background: var(--dark-color-very-light) !important;
   }
   :global(:root.phone) .play-pill {
     width: 28px;
     height: 28px;
-    border-radius: 5px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
   }
   :global(:root.phone) .kind {
     min-width: 36px;
     padding: 2px 5px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     font-size: 11px;
+  }
+  :global(:root.phone) .kind.op {
+    background: var(--gray-color-light);
   }
   :global(:root.phone) .song {
     font-size: 13px;
@@ -464,8 +484,21 @@
   :global(:root.phone) .artist {
     font-size: 11.5px;
   }
+  :global(:root.phone) .ep-single,
+  :global(:root.phone) .ep-chip {
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    font-size: 11px;
+  }
+  :global(:root.phone) .tag {
+    border-radius: 0.4rem;
+    font-size: 11px;
+  }
   :global(:root.phone) .page-btn {
     width: 28px;
     height: 28px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
   }
 </style>
