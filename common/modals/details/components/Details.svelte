@@ -69,15 +69,116 @@
   let tagsFor = null
   /** How many tags fit on the single collapsed row beside the genres; null until measured. */
   let tagRowLimit = null
+  /** On phone: how many genres + preview tags fit on the single collapsed row alongside "+N". */
+  let phoneGenreFit = null
+  let phoneTagFit = 0
   $: if (media?.id !== tagsFor) {
     tagsFor = media?.id
     allTags = false
     revealedSpoilers = new Set()
     tagRowLimit = null
+    phoneGenreFit = null
+    phoneTagFit = 0
   }
   $: effectiveTagLimit = tagRowLimit ?? TAGS_SHOWN
   $: shownTags = allTags ? tags : tags.slice(0, effectiveTagLimit)
   $: hiddenTagCount = Math.max(0, tags.length - effectiveTagLimit)
+  $: phonePreviewableTags = tags.filter((t) => completed || !(t.isGeneralSpoiler || t.isMediaSpoiler))
+  $: phoneShownGenres = allTags || phoneGenreFit == null ? genres : genres.slice(0, phoneGenreFit)
+  $: phoneShownInlineTags = allTags ? [] : phonePreviewableTags.slice(0, phoneTagFit)
+  $: phoneHiddenCount = Math.max(0, (genres.length - phoneShownGenres.length) + (tags.length - phoneShownInlineTags.length))
+
+  /**
+   * Measures the single collapsed Genres + Tags row on phone so genres, a few preview tags (in a distinct style),
+   * and the "+N" expander always fit strictly on ONE line without wrapping.
+   */
+  function watchPhoneChips (row, params) {
+    let current = params
+    let stopped = false
+
+    const measure = () => {
+      if (stopped || !row?.isConnected) return
+      const genreList = current?.genres || []
+      const previewTags = current?.previewTags || []
+      const allCount = (current?.totalTags || 0) + genreList.length
+      const width = Math.floor(row.getBoundingClientRect().width || row.clientWidth)
+      if (width <= 0) return
+
+      const gap = 5
+      const scope = [...row.classList].filter((c) => c !== 'phone-chip-row')
+      const probe = document.createElement('div')
+      probe.setAttribute('aria-hidden', 'true')
+      probe.style.cssText = 'position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap;display:flex;gap:5px'
+
+      const makeChip = (cls, text) => {
+        const el = document.createElement('span')
+        el.className = [...cls, ...scope].join(' ')
+        el.textContent = text
+        probe.append(el)
+        return el
+      }
+
+      const genreEls = genreList.map((g) => makeChip(['genre-chip'], g))
+      const tagEls = previewTags.slice(0, 6).map((t) => makeChip(['inline-tag-chip'], t.name))
+      const moreEl = makeChip(['phone-chip-more'], `+${Math.max(1, allCount)}`)
+
+      let gFit = 0
+      let tFit = 0
+      try {
+        row.append(probe)
+        const moreW = Math.ceil(moreEl.getBoundingClientRect().width) + 16
+        const gWidths = genreEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
+        const tWidths = tagEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
+
+        // First try fitting genres + tags without "+N" if everything fits on one line.
+        const totalAllTags = current?.totalTags || 0
+        let used = 0
+        let count = 0
+        for (let i = 0; i < gWidths.length; i += 1) {
+          const next = used + (count > 0 ? gap : 0) + gWidths[i]
+          const remainingAfter = (gWidths.length - 1 - i) + totalAllTags
+          const reserve = remainingAfter > 0 ? gap + moreW : 0
+          if (count > 0 && next + reserve > width) break
+          used = next
+          count += 1
+          gFit += 1
+        }
+        // Only add inline tags if all genres fit on the row.
+        if (gFit === gWidths.length) {
+          for (let i = 0; i < tWidths.length; i += 1) {
+            const next = used + (count > 0 ? gap : 0) + tWidths[i]
+            const remainingAfter = totalAllTags - (i + 1)
+            const reserve = remainingAfter > 0 ? gap + moreW : 0
+            if (next + reserve > width) break
+            used = next
+            count += 1
+            tFit += 1
+          }
+        }
+      } finally {
+        probe.remove()
+      }
+      if (gFit !== phoneGenreFit) phoneGenreFit = gFit
+      if (tFit !== phoneTagFit) phoneTagFit = tFit
+    }
+
+    const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure())
+    resizes?.observe(row)
+    requestAnimationFrame(measure)
+    if (typeof document !== 'undefined' && document.fonts) {
+      document.fonts.ready.then(() => { if (!stopped) measure() })
+    }
+    return {
+      update (nextParams) {
+        current = nextParams
+        requestAnimationFrame(measure)
+      },
+      destroy () {
+        stopped = true
+        resizes?.disconnect()
+      }
+    }
+  }
 
   function revealSpoiler (name) {
     revealedSpoilers = new Set([...revealedSpoilers, name])
@@ -329,41 +430,49 @@
       </div>
     {/if}
     {#if SUPPORTS.isPhone && (genres.length || tags.length)}
-      <!-- A phone: the genres on one strip, the tags behind their own row, opening as two even columns (a name, its share, a
-           thin bar of that share). -->
+      <!-- A phone: genres and top tags share ONE single row (genres filled, tags recessed), with "+N" expanding all tags below. -->
       <div class='phone-meta' class:split={stats.length || facts.length}>
-        {#if genres.length}
-          <div class='genre-strip'>
-            {#each genres as genre (genre)}
-              <span class='genre-chip select-all'>{genre}</span>
+        <div
+          class='phone-chip-row position-relative'
+          class:expanded={allTags}
+          use:watchPhoneChips={{ id: media?.id, genres, previewTags: phonePreviewableTags, totalTags: tags.length }}
+        >
+          {#each phoneShownGenres as genre (genre)}
+            <span class='genre-chip select-all'>{genre}</span>
+          {/each}
+          {#each phoneShownInlineTags as tag (tag.name)}
+            <span class='inline-tag-chip select-all'>{tag.name}</span>
+          {/each}
+          {#if allTags || phoneHiddenCount > 0}
+            <button
+              type='button'
+              class='phone-chip-more not-reactive'
+              aria-expanded={allTags}
+              on:click={() => { allTags = !allTags }}
+            >
+              <span>{allTags ? 'Less' : `+${phoneHiddenCount}`}</span>
+              <ChevronDown size='12' class={allTags ? 'phone-chip-chev up' : 'phone-chip-chev'} />
+            </button>
+          {/if}
+        </div>
+        {#if allTags && tags.length}
+          <div class='tag-grid' transition:slide={{ duration: 160 }}>
+            {#each tags as tag (tag.name)}
+              {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
+              {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
+              {#if blurred}
+                <button type='button' class='tag-row spoiler' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+                  <EyeOff size='12' class='spoiler-icon' />
+                  <span class='tag-name text-spoiler'>{tag.name}</span>
+                </button>
+              {:else}
+                <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%'>
+                  <span class='tag-name'>{tag.name}</span>
+                  {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
+                </div>
+              {/if}
             {/each}
           </div>
-        {/if}
-        {#if tags.length}
-          <button type='button' class='tags-toggle not-reactive' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
-            <span>Tags</span>
-            <span class='tags-count'>{tags.length}</span>
-            <span class='chevron d-inline-flex ml-auto' class:up={allTags} aria-hidden='true'><ChevronDown size='15' /></span>
-          </button>
-          {#if allTags}
-            <div class='tag-grid' transition:slide={{ duration: 160 }}>
-              {#each tags as tag (tag.name)}
-                {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
-                {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
-                {#if blurred}
-                  <button type='button' class='tag-row spoiler' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
-                    <EyeOff size='12' class='spoiler-icon' />
-                    <span class='tag-name text-spoiler'>{tag.name}</span>
-                  </button>
-                {:else}
-                  <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%'>
-                    <span class='tag-name'>{tag.name}</span>
-                    {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
-                  </div>
-                {/if}
-              {/each}
-            </div>
-          {/if}
         {/if}
       </div>
     {:else if genres.length || tags.length}
@@ -751,55 +860,78 @@
     margin-top: 1px;
   }
   .phone-meta {
-    padding: 10px 11px;
+    padding: 9px 11px;
   }
-  .genre-strip {
+  .phone-chip-row {
     display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;
+  }
+  .phone-chip-row.expanded {
     flex-wrap: wrap;
-    gap: 6px;
+    overflow: visible;
   }
   .genre-chip {
     display: inline-flex;
     align-items: center;
-    height: 26px;
-    padding: 0 10px;
+    flex-shrink: 0;
+    height: 25px;
+    padding: 0 9px;
     border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    font-size: 12px;
+    background: var(--gray-color-light);
+    color: #ffffff;
+    font-size: 11.5px;
     font-weight: 600;
     white-space: nowrap;
   }
-  .tags-toggle {
-    display: flex;
+  .inline-tag-chip {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    width: 100%;
-    height: 32px;
-    margin-top: 8px;
-    padding: 0 8px 0 10px;
+    flex-shrink: 0;
+    height: 25px;
+    padding: 0 8px;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .phone-chip-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    height: 25px;
+    padding: 0 8px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 12.5px;
+    color: hsla(var(--white-color-hsl), 0.84);
+    font-size: 11.5px;
     font-weight: 600;
-    text-align: left;
-  }
-  .genre-strip:empty + .tags-toggle,
-  .phone-meta > .tags-toggle:first-child {
-    margin-top: 0;
-  }
-  .tags-count {
-    color: hsla(var(--white-color-hsl), 0.5);
-    font-weight: 500;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    outline: none;
+  }
+  .phone-chip-more:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .phone-chip-more :global(.phone-chip-chev) {
+    opacity: 0.7;
+    transition: rotate 0.16s ease;
+  }
+  .phone-chip-more :global(.phone-chip-chev.up) {
+    rotate: 180deg;
   }
   .tag-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
-    margin-top: 6px;
+    margin-top: 8px;
   }
   .tag-row {
     position: relative;
