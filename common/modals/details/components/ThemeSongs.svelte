@@ -26,7 +26,13 @@
   const MIN_PAIRED_PAGE_SIZE = 3
 
   $: extras = showVideoExtras(media)
-  $: themes = videoSourcesFor(media, $extras).filter((source) => source.source === 'animethemes')
+  $: rawThemes = videoSourcesFor(media, $extras).filter((source) => source.source === 'animethemes')
+  // Group Openings together first, then Endings (instead of interleaving OP 1 / ED 1 / OP 2).
+  $: themes = [
+    ...rawThemes.filter((t) => t.themeType === 'OP'),
+    ...rawThemes.filter((t) => t.themeType === 'ED'),
+    ...rawThemes.filter((t) => t.themeType !== 'OP' && t.themeType !== 'ED')
+  ]
   $: present = themes.length > 0
   $: hasOp = themes.some((t) => t.themeType === 'OP')
   $: hasEd = themes.some((t) => t.themeType === 'ED')
@@ -84,23 +90,23 @@
   }
 
   /** Parse AnimeThemes episode strings ("1-2, 4-", "2, 5, 8", "3") into clean display segments. */
-  function parseEpisodeRanges (raw) {
+  function parseEpisodeRanges (raw, show = media) {
     const text = String(raw || '').trim()
     if (!text) return []
+    const knownEnd = show?.status === 'FINISHED' && Number(show?.episodes) > 0 ? Number(show.episodes) : null
     return text
       .split(/\s*,\s*/)
       .map((part) => part.trim())
       .filter(Boolean)
       .map((part) => {
-        // "4-": from episode 4 to the show's last.
-        if (/^\d+\s*-\s*$/.test(part)) return `${part.replace(/\s*-\s*$/, '')}–end`
+        // Open-ended range like "4-": show known final episode only for finished shows, otherwise "4–?".
+        if (/^\d+\s*-\s*$/.test(part)) {
+          const start = Number(part.replace(/\s*-\s*$/, ''))
+          if (knownEnd && start <= knownEnd) return start === knownEnd ? `${start}` : `${start}–${knownEnd}`
+          return `${start}–?`
+        }
         return part.replace(/\s*-\s*/g, '–')
       })
-  }
-
-  /** One run in words: "All episodes" for the whole show ("1-"), else "Ep 4–end", "Ep 1–12", "Ep 3". @param {string} run */
-  function runWords (run) {
-    return run === '1–end' ? 'All episodes' : `Ep ${run}`
   }
 
   /** @param {boolean} spoiler @param {boolean} nsfw */
@@ -166,8 +172,7 @@
           {@const isNsfw = Boolean(theme.nsfw)}
           {@const guarded = isSpoiler || isNsfw}
           {@const locked = guarded && !revealed.has(theme.key)}
-          {@const epRanges = parseEpisodeRanges(theme.episodes)}
-          {@const isSplitRun = epRanges.length > 1}
+          {@const epRanges = parseEpisodeRanges(theme.episodes, media)}
           <button
             type='button'
             class='theme-row not-reactive bg-dark-light pointer text-left'
@@ -190,7 +195,7 @@
               {#if theme.artistText}
                 <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
               {/if}
-              {#if isSplitRun}
+              {#if epRanges.length}
                 <span class='split-eps' aria-label={`Episodes ${epRanges.join(', ')}`}>
                   <span class='split-eps-label'>Ep</span>
                   {#each epRanges as seg (seg)}
@@ -199,16 +204,13 @@
                 </span>
               {/if}
             </span>
-            {#if isSpoiler || isNsfw || epRanges.length === 1}
+            {#if isSpoiler || isNsfw}
               <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
                 {#if isSpoiler}
                   <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
                 {/if}
                 {#if isNsfw}
                   <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
-                {/if}
-                {#if epRanges.length === 1}
-                  <span class='ep-single'>{runWords(epRanges[0])}</span>
                 {/if}
               </span>
             {/if}
@@ -331,15 +333,6 @@
     font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.54);
-  }
-  .ep-single {
-    padding: .22rem .6rem;
-    border-radius: .35rem;
-    background: hsla(var(--white-color-hsl), 0.05);
-    color: hsla(var(--white-color-hsl), 0.65);
-    font-size: 1.1rem;
-    font-weight: 500;
-    line-height: 1.2;
   }
   .split-eps {
     display: flex;
@@ -484,7 +477,6 @@
   :global(:root.phone) .artist {
     font-size: 11.5px;
   }
-  :global(:root.phone) .ep-single,
   :global(:root.phone) .ep-chip {
     border: 0;
     border-radius: 0.4rem;
