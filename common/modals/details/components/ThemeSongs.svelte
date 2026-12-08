@@ -4,6 +4,7 @@
   import SectionHead from '@/modals/details/components/SectionHead.svelte'
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
 
   /**
@@ -173,46 +174,77 @@
           {@const guarded = isSpoiler || isNsfw}
           {@const locked = guarded && !revealed.has(theme.key)}
           {@const epRanges = parseEpisodeRanges(theme.episodes, media)}
+          {@const epText = epRanges.join(', ')}
           <button
             type='button'
             class='theme-row not-reactive bg-dark-light pointer text-left'
+            class:phone-theme-row={SUPPORTS.isPhone}
             class:spoiler={locked}
             title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}\nClick to reveal` : (guarded && theme.notes ? theme.notes : undefined)}
             use:click={() => openTheme(theme)}
           >
-            <span class='play-pill d-inline-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
-              {#if locked}
-                <EyeOff size='1.35rem' />
-              {:else}
-                <Play size='1.25rem' fill='currentColor' />
-              {/if}
-            </span>
-            <span class='kind flex-shrink-0 text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
-              {theme.tag || theme.label}
-            </span>
-            <span class='credit mw-0'>
-              <span class='song text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
-              {#if theme.artistText}
-                <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
-              {/if}
-              {#if epRanges.length}
-                <span class='split-eps' aria-label={`Episodes ${epRanges.join(', ')}`}>
-                  <span class='split-eps-label'>Ep</span>
-                  {#each epRanges as seg (seg)}
-                    <span class='ep-chip'>{seg}</span>
-                  {/each}
-                </span>
-              {/if}
-            </span>
-            {#if isSpoiler || isNsfw}
-              <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
-                {#if isSpoiler}
-                  <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
-                {/if}
-                {#if isNsfw}
-                  <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
+            {#if SUPPORTS.isPhone}
+              <span class='play-pill phone-play-pill d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
+                {#if locked}
+                  <EyeOff size='14' />
+                {:else}
+                  <Play size='13' fill='currentColor' />
                 {/if}
               </span>
+              <span class='phone-line-1'>
+                <span class='song text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler}>{theme.songTitle || theme.tag || theme.label}</span>
+                <span class='phone-right-top'>
+                  {#if isNsfw}
+                    <span class='tag nsfw-tag phone-nsfw'>NSFW</span>
+                  {/if}
+                  <span class='kind text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
+                    {theme.tag || theme.label}
+                  </span>
+                </span>
+              </span>
+              <span class='phone-line-2'>
+                <span class='artist text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler}>{theme.artistText || ''}</span>
+                {#if epText}
+                  <span class='phone-ep-text text-truncate' aria-label={`Episodes ${epText}`}>
+                    <span class='phone-ep-kicker'>EP</span> {epText}
+                  </span>
+                {/if}
+              </span>
+            {:else}
+              <span class='play-pill d-inline-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
+                {#if locked}
+                  <EyeOff size='1.35rem' />
+                {:else}
+                  <Play size='1.25rem' fill='currentColor' />
+                {/if}
+              </span>
+              <span class='kind flex-shrink-0 text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
+                {theme.tag || theme.label}
+              </span>
+              <span class='credit mw-0'>
+                <span class='song text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
+                {#if theme.artistText}
+                  <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
+                {/if}
+                {#if epRanges.length}
+                  <span class='split-eps' aria-label={`Episodes ${epText}`}>
+                    <span class='split-eps-label'>Ep</span>
+                    {#each epRanges as seg (seg)}
+                      <span class='ep-chip'>{seg}</span>
+                    {/each}
+                  </span>
+                {/if}
+              </span>
+              {#if isSpoiler || isNsfw}
+                <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
+                  {#if isSpoiler}
+                    <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
+                  {/if}
+                  {#if isNsfw}
+                    <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
+                  {/if}
+                </span>
+              {/if}
             {/if}
           </button>
         {/each}
@@ -434,7 +466,7 @@
       white-space: normal;
     }
   }
-  /* A phone: the app's borderless cards, one to a row. */
+  /* A phone: compact 2-line borderless rows — play square left, song/artist middle, OP/ED pill & plain tabular episodes right. */
   :global(:root.phone) .themes {
     padding-top: 12px;
   }
@@ -442,50 +474,98 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
-  :global(:root.phone) .theme-row {
+  :global(:root.phone) .theme-row.phone-theme-row {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 9px;
+    row-gap: 2px;
+    align-items: center;
     min-height: 48px;
     padding: 8px 10px;
-    gap: 8px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-light) !important;
+  }
+  :global(:root.phone) .theme-row.phone-theme-row.spoiler {
+    border: 0;
   }
   :global(:root.phone) .theme-row:hover,
   :global(:root.phone) .theme-row:focus-visible {
     background: var(--dark-color-very-light) !important;
   }
-  :global(:root.phone) .play-pill {
-    width: 28px;
-    height: 28px;
+  :global(:root.phone) .phone-play-pill {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: 30px;
+    height: 30px;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
   }
+  :global(:root.phone) .phone-line-1,
+  :global(:root.phone) .phone-line-2 {
+    grid-column: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  :global(:root.phone) .phone-line-1 .song {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 17px;
+  }
+  :global(:root.phone) .phone-right-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   :global(:root.phone) .kind {
     min-width: 36px;
-    padding: 2px 5px;
+    padding: 1.5px 6px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
-    font-size: 11px;
+    font-size: 10.5px;
+    line-height: 14px;
   }
   :global(:root.phone) .kind.op {
     background: var(--gray-color-light);
   }
-  :global(:root.phone) .song {
-    font-size: 13px;
-  }
-  :global(:root.phone) .artist {
-    font-size: 11.5px;
-  }
-  :global(:root.phone) .ep-chip {
+  :global(:root.phone) .phone-nsfw {
     border: 0;
+    padding: 1.5px 5px;
     border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    font-size: 11px;
+    font-size: 10px;
+    line-height: 14px;
   }
-  :global(:root.phone) .tag {
-    border-radius: 0.4rem;
+  :global(:root.phone) .phone-line-2 .artist {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-top: 0;
+    font-size: 11.5px;
+    line-height: 15px;
+  }
+  :global(:root.phone) .phone-ep-text {
+    flex: 0 1 auto;
+    max-width: 45%;
     font-size: 11px;
+    line-height: 15px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.68);
+    text-align: right;
+    white-space: nowrap;
+  }
+  :global(:root.phone) .phone-ep-kicker {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: hsla(var(--white-color-hsl), 0.42);
+    margin-right: 1px;
   }
   :global(:root.phone) .page-btn {
     width: 28px;
