@@ -108,6 +108,12 @@
     return day ? `${day} · ${countText}` : countText
   })()
 
+  $: mobileNextLabel = (() => {
+    const ms = upcomingCards[0]?.airsAtMs
+    const day = relativeDayLabel(ms, nowMs)
+    return day || 'Next'
+  })()
+
   $: nextDayTitle = (() => {
     const ms = upcomingCards[0]?.airsAtMs
     const exact = Number.isFinite(ms) ? humanDay(new Date(ms), { relative: false, capital: true }) : ''
@@ -269,11 +275,13 @@
               class='divider-arrow-btn'
               use:click={scrollToUpcoming}
               title={nextDayTitle}
+              aria-label={`Airing next: ${nextDayCaption}`}
             >
               <span class='divider-arrow-body'>
                 <span class='divider-arrow-text'>Airing next</span>
               </span>
               <span class='divider-sub'>{nextDayCaption}</span>
+              <span class='divider-mobile-pill' aria-hidden='true'>{mobileNextLabel}</span>
             </button>
           </div>
 
@@ -531,21 +539,35 @@
       font-size: 1.4rem;
     }
   }
+  .divider-mobile-pill {
+    display: none;
+  }
   :global(:root.phone) .today-timeline {
     margin-bottom: 16px !important;
   }
   :global(:root.phone) .timeline-header {
-    min-height: 30px;
+    min-height: 28px;
     margin-bottom: 4px !important;
+  }
+  :global(:root.phone) .timeline-header-left {
+    gap: 2px;
+    margin-left: -4px;
+  }
+  :global(:root.phone) .timeline-header-left .mx-5 {
+    margin-left: 2px !important;
+    margin-right: 2px !important;
+  }
+  :global(:root.phone) .timeline-header-right {
+    margin-right: -4px;
   }
   :global(:root.phone) .timeline-header h3 {
     font-size: 16px !important;
     line-height: 22px;
   }
   :global(:root.phone) .timeline-header .btn-square {
-    width: 28px !important;
-    height: 28px !important;
-    min-height: 28px !important;
+    width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
     padding: 0 !important;
     display: inline-flex;
     align-items: center;
@@ -596,16 +618,43 @@
     padding: 0 !important;
     margin-right: 4px;
   }
+  /* Mobile separation: slim vertical rail locked to the exact poster band (10px card pad + 19px airing line = 29px top, 189px tall). */
   :global(:root.phone) .timeline-divider {
-    padding: 22px 2px 8px;
-    height: 220px;
+    width: 28px;
+    margin: 29px 2px 0;
+    padding: 0;
+    height: 189px;
   }
-  :global(:root.phone) .divider-arrow-body {
-    font-size: 11px !important;
-    padding: 5px 14px 5px 9px;
+  :global(:root.phone) .divider-rail {
+    top: 4px;
+    bottom: 4px;
   }
+  :global(:root.phone) .divider-arrow-body,
   :global(:root.phone) .divider-sub {
-    font-size: 10px !important;
+    display: none !important;
+  }
+  :global(:root.phone) .divider-arrow-btn {
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    justify-content: center;
+  }
+  :global(:root.phone) .divider-mobile-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    padding: 8px 4px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    color: hsla(0, 0%, 100%, 0.72);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
   }
   :global(:root.phone) .seasonal-row::after {
     right: -14px;

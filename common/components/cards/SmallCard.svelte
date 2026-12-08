@@ -304,12 +304,12 @@
   }
   :global(:root.phone) .card-meta-row {
     flex-shrink: 0;
-    justify-content: center !important;
+    justify-content: space-between !important;
     align-items: center !important;
     font-size: 11px !important;
     line-height: 14px !important;
     margin-top: 4px !important;
-    gap: 8px;
+    gap: 6px;
     overflow: hidden;
   }
   :global(:root.phone) .card-meta-row :global(svg) {

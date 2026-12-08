@@ -1385,9 +1385,12 @@
     align-self: stretch;
   }
   :global(:root.phone) .airing-line {
+    text-align: left !important;
     font-size: 11px !important;
     line-height: 14px !important;
     padding-bottom: 5px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   :global(:root.phone) .poster-hitbox :global(.cover-img) {
     aspect-ratio: 161 / 230 !important;
@@ -1409,9 +1412,9 @@
   }
   :global(:root.phone) .missed-meta-row {
     flex-shrink: 0;
-    justify-content: center !important;
+    justify-content: space-between !important;
     align-items: center !important;
-    gap: 8px;
+    gap: 6px;
     font-size: 11px !important;
     line-height: 14px !important;
     margin-top: 4px !important;
