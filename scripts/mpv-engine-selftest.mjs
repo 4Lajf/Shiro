@@ -426,11 +426,11 @@ await engine.destroy()
     mgr.removeAnime4K()
     assert.equal(mgr.listShaders().anime4kInstalled, false)
 
-    // Bundled Anime4K v4.0.1 assets exist in both Electron & Android and auto-sync on startup.
+    // Bundled Anime4K v4.0.1 assets exist in Electron and are wired into Android APK builds, auto-syncing on startup.
     const electronBundled = path.resolve('electron/resources/shaders/anime4k')
-    const androidBundled = path.resolve('capacitor/android/app/src/main/assets/shaders/anime4k')
+    const androidGradle = fs.readFileSync(path.resolve('capacitor/android/app/build.gradle'), 'utf8')
     assert.equal(fs.existsSync(path.join(electronBundled, 'Anime4K_Clamp_Highlights.glsl')), true, 'Electron bundled Anime4K present')
-    assert.equal(fs.existsSync(path.join(androidBundled, 'Anime4K_Clamp_Highlights.glsl')), true, 'Android bundled Anime4K present')
+    assert.ok(androidGradle.includes('copyBundledAnime4KShaders'), 'Android build copies bundled Anime4K into assets/shaders/anime4k')
     const bundledTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-bundled-a4k-'))
     try {
       const bundledMgr = createShaderManager(bundledTmp, { bundledAnime4kDir: electronBundled })

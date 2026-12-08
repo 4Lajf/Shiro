@@ -95,6 +95,13 @@ android {
     }
 }
 
+// Bundle the tracked Anime4K v4.0.1 shaders into Android APK assets on every build (single source of truth in electron/resources/shaders).
+tasks.register('copyBundledAnime4KShaders', Copy) {
+    from('../../../electron/resources/shaders/anime4k')
+    into("$projectDir/src/main/assets/shaders/anime4k")
+}
+preBuild.dependsOn(tasks.named('copyBundledAnime4KShaders'))
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
