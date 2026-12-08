@@ -14,6 +14,7 @@
   import FirstLaunchSetupModal from '@/components/FirstLaunchSetupModal.svelte'
   import ExtensionSetupModal from '@/components/ExtensionSetupModal.svelte'
   import ConfirmDialog from '@/components/ConfirmDialog.svelte'
+  import ForkNoticeModal from '@/components/ForkNoticeModal.svelte'
   import BulkGrabConfirmDialog from '@/components/BulkGrabConfirmDialog.svelte'
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
@@ -138,6 +139,7 @@
   <FirstLaunchSetupModal />
   <ExtensionSetupModal />
   <ConfirmDialog />
+  <ForkNoticeModal />
   <AnimeNoteModal />
   <BulkGrabConfirmDialog />
   <TvRemoteModal />

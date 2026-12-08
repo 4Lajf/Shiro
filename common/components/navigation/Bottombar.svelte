@@ -7,11 +7,9 @@
   import { fadeIn, fadeOut } from '@/modules/util.js'
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
-  import { LogIn, ChevronRight } from 'lucide-svelte'
+  import { LogIn, ChevronRight, ChevronDown, SlidersHorizontal } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { setStyle } from '@/modules/themes.js'
-
-  const QUALITY_CHOICES = [['720', '720p'], ['1080', '1080p'], ['2160', '2160p'], ['', 'Any']]
 
   /** @param {boolean} dub */
   function setAudio (dub) {
@@ -29,15 +27,11 @@
     $settings.presetTheme = theme
     setStyle()
   }
-  /** The quality asked of releases, for the release window and for automatic downloads alike (as the first-run setup saves it). @param {string} quality */
-  function setQuality (quality) {
-    if (quality === currentQuality) return
-    $settings = { ...$settings, rssQuality: quality, seasonal: { ...($settings.seasonal || {}), resolution: quality } }
-  }
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
 
+  let quickSettingsOpen = false
   let dragStartY = 0
   let dragOffsetY = 0
   let dragging = false
@@ -46,6 +40,7 @@
   function closeDrawer() {
     dragOffsetY = 0
     dragging = false
+    quickSettingsOpen = false
     drawerOpen.set(false)
   }
 
@@ -76,7 +71,11 @@
   // AniList's own title setting decides the titles for a viewer signed in there (Settings hides its title card then too).
   $: showTitleLang = $drawerOpen && SUPPORTS.isPhone ? !Helper.isAniAuth() : false
   $: amoled = $settings.presetTheme === 'default-amoled'
-  $: currentQuality = String($settings.seasonal?.resolution ?? $settings.rssQuality ?? '')
+  $: quickSummary = [
+    $settings.preferDubs ? 'Dub' : 'Sub',
+    ...(showTitleLang ? [$settings.titleLang === 'english' ? 'English' : 'Romaji'] : []),
+    amoled ? 'AMOLED' : 'Dark'
+  ].join(' · ')
 </script>
 
 <nav class='navbar navbar-fixed-bottom d-block d-md-none border-bottom-0 border-left-0 border-right-0 bg-dark z-80 bt-10 mb-navigation-safe-area' class:phone-bottombar={SUPPORTS.isPhone}>
@@ -135,40 +134,50 @@
         {/each}
       </div>
       <section class='phone-quick' aria-label='Quick settings'>
-        <h4 class='phone-quick-title'>Quick settings</h4>
-        <div class='phone-quick-group'>
-          <div class='phone-quick-row'>
-            <span class='phone-quick-label'>Audio</span>
-            <div class='phone-seg' role='radiogroup' aria-label='Audio'>
-              <button type='button' role='radio' class='phone-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
-              <button type='button' role='radio' class='phone-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
-            </div>
-          </div>
-          {#if showTitleLang}
+        <button
+          type='button'
+          class='phone-quick-toggle'
+          aria-expanded={quickSettingsOpen}
+          on:click={() => { quickSettingsOpen = !quickSettingsOpen }}
+        >
+          <span class='phone-quick-toggle-left'>
+            <SlidersHorizontal size='18' class='phone-quick-icon' />
+            <span class='phone-quick-toggle-title'>Quick settings</span>
+          </span>
+          <span class='phone-quick-toggle-right'>
+            {#if !quickSettingsOpen}
+              <span class='phone-quick-summary'>{quickSummary}</span>
+            {/if}
+            <ChevronDown size='16' class={quickSettingsOpen ? 'phone-quick-chev open' : 'phone-quick-chev'} />
+          </span>
+        </button>
+        {#if quickSettingsOpen}
+          <div class='phone-quick-body'>
             <div class='phone-quick-row'>
-              <span class='phone-quick-label'>Titles</span>
-              <div class='phone-seg' role='radiogroup' aria-label='Title language'>
-                <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
-                <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+              <span class='phone-quick-label'>Audio</span>
+              <div class='phone-seg' role='radiogroup' aria-label='Audio'>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
               </div>
             </div>
-          {/if}
-          <div class='phone-quick-row'>
-            <span class='phone-quick-label'>Theme</span>
-            <div class='phone-seg' role='radiogroup' aria-label='Theme'>
-              <button type='button' role='radio' class='phone-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
-              <button type='button' role='radio' class='phone-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
+            {#if showTitleLang}
+              <div class='phone-quick-row'>
+                <span class='phone-quick-label'>Titles</span>
+                <div class='phone-seg' role='radiogroup' aria-label='Title language'>
+                  <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
+                  <button type='button' role='radio' class='phone-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+                </div>
+              </div>
+            {/if}
+            <div class='phone-quick-row'>
+              <span class='phone-quick-label'>Theme</span>
+              <div class='phone-seg' role='radiogroup' aria-label='Theme'>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
+                <button type='button' role='radio' class='phone-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
+              </div>
             </div>
           </div>
-          <div class='phone-quick-row'>
-            <span class='phone-quick-label'>Quality</span>
-            <div class='phone-seg' role='radiogroup' aria-label='Video quality'>
-              {#each QUALITY_CHOICES as [value, label] (value)}
-                <button type='button' role='radio' class='phone-seg-opt' class:active={currentQuality === value} aria-checked={currentQuality === value} on:click={() => setQuality(value)}>{label}</button>
-              {/each}
-            </div>
-          </div>
-        </div>
+        {/if}
       </section>
       {#if hasPhoneDonate}
         <div class='phone-more-footer'>
@@ -316,25 +325,73 @@
     border-radius: 0.4rem;
     overflow: hidden;
   }
-  .phone-quick-title {
-    margin: 2px 2px 6px;
-    font-size: 12px;
-    line-height: 16px;
-    font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.56);
-  }
-  .phone-quick-group {
+  .phone-quick {
     background: var(--dark-color);
+    border: 0;
     border-radius: 0.4rem;
-    padding: 4px 0;
+    overflow: hidden;
+  }
+  .phone-quick-toggle {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px 0 14px;
+    border: 0;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.92);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    scale: 1 !important;
+  }
+  .phone-quick-toggle-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  :global(.phone-quick-icon) {
+    color: hsla(0, 0%, 100%, 0.65);
+    flex-shrink: 0;
+  }
+  .phone-quick-toggle-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.92);
+    white-space: nowrap;
+  }
+  .phone-quick-toggle-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .phone-quick-summary {
+    font-size: 12px;
+    color: hsla(0, 0%, 100%, 0.5);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(.phone-quick-chev) {
+    color: hsla(0, 0%, 100%, 0.48);
+    flex-shrink: 0;
+    transition: transform 0.16s ease;
+  }
+  :global(.phone-quick-chev.open) {
+    transform: rotate(180deg);
+  }
+  .phone-quick-body {
+    padding: 2px 0 6px;
   }
   .phone-quick-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    min-height: 44px;
-    padding: 5px 8px 5px 14px;
+    min-height: 40px;
+    padding: 4px 10px 4px 14px;
   }
   .phone-quick-label {
     font-size: 14px;
