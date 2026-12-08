@@ -276,6 +276,12 @@
     background: var(--gray-color-light, rgba(255, 255, 255, 0.14));
     color: #fff;
   }
+  :global(:root.phone) .switch-opt {
+    padding: 4px 10px !important;
+    min-height: 28px !important;
+    font-size: 12.5px !important;
+    border-radius: 4px !important;
+  }
   .btn {
     border-radius: 2rem;
   }

@@ -413,9 +413,9 @@
   :global(:root.phone) .settings-heading {
     display: block !important;
     position: relative !important;
-    padding: 0 16px 10px !important;
-    font-size: 26px !important;
-    line-height: 30px !important;
+    padding: 0 14px 8px !important;
+    font-size: 21px !important;
+    line-height: 25px !important;
     font-weight: 800 !important;
     color: hsla(0, 0%, 100%, 0.94);
   }
@@ -423,8 +423,8 @@
     justify-content: flex-start !important;
     overflow-x: auto !important;
     flex-wrap: nowrap !important;
-    padding: 0 16px 12px !important;
-    gap: 8px !important;
+    padding: 0 14px 10px !important;
+    gap: 6px !important;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
@@ -437,28 +437,28 @@
     padding: 0 !important;
   }
   :global(:root.phone) .tab-row > :global(.tab-label > span) {
-    height: 36px;
-    padding: 0 12px !important;
-    border-radius: 8px !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    height: 32px;
+    padding: 0 10px !important;
+    border-radius: 5px !important;
+    background: var(--dark-color-light);
     display: inline-flex !important;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
   }
   :global(:root.phone) .tab-row > :global(.tab-label[aria-selected='true'] > span),
   :global(:root.phone) .tab-row > :global(.tab-label.active > span) {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    background: var(--dark-color-very-light);
   }
   :global(:root.phone) .tab-row > :global(.tab-label svg) {
-    width: 18px !important;
-    height: 18px !important;
+    width: 16px !important;
+    height: 16px !important;
     margin: 0 !important;
     padding: 0 !important;
   }
   :global(:root.phone) .tab-row > :global(.tab-label .d-none.d-sm-block) {
     display: inline-flex !important;
-    font-size: 13.5px !important;
-    font-weight: 700 !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
     margin-right: 0 !important;
   }
   :global(:root.phone) .settings-pages {

@@ -26,8 +26,13 @@
   import Videos from '@/modals/details/components/Videos.svelte'
   import ThemeSongs from '@/modals/details/components/ThemeSongs.svelte'
   import CastAndStaff from '@/modals/details/components/CastAndStaff.svelte'
-  import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
+  import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import { openNoteEditor, liveNoteOf, notesVersion } from '@/modules/animeNotes.js'
+  import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
+  import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
+  import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { COMMON } from '@/modules/bridge.js'
   import SmallCard from '@/components/cards/SmallCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
@@ -43,7 +48,7 @@
   import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-svelte'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, Copy } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -378,26 +383,179 @@
     if (wrapped !== footerWrapped) footerWrapped = wrapped
   })
 
-  // The show's videos and the people you follow stand side by side when both are there and the column is wide enough for two
-  // (70rem, which fits 1440px+ windows cleanly); otherwise one under the other, each at its own tidy width. Measured on the
-  // column, not the window: beside the episode list the column is a little over half of it. (Not a container query: that would
-  // shut each person's card, which opens past the section's edge, inside the section.)
+  // The trailer stands on the left and the theme songs on the right in a wide column (70rem+);
+  // otherwise they stack cleanly one under the other (ported from lycoris-cafe-v2).
   let hasVideos = false
-  let hasSocial = false
+  let hasThemes = false
   let pairWide = false
-  $: duo = pairWide && hasVideos && hasSocial
+  $: duo = pairWide && hasVideos && hasThemes
   const watchPair = resizeObserver((node) => {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
-    const wide = node.clientWidth >= 70 * rem
+    const roomy = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 901px)').matches
+    const wide = roomy && node.clientWidth >= 70 * rem
     if (wide !== pairWide) pairWide = wide
   })
+
+  // Track the trailer player height so ThemeSongs beside it fills the exact same height flush.
+  let trailerHeightPx = 0
+  function watchTrailer (cell) {
+    if (typeof ResizeObserver !== 'function') return
+    let shell = null
+    const measure = () => {
+      const height = shell ? Math.round(shell.getBoundingClientRect().height) : 0
+      if (height !== trailerHeightPx) trailerHeightPx = height
+    }
+    const sizes = new ResizeObserver(measure)
+    const follow = () => {
+      const next = cell.querySelector('.player-shell')
+      if (next !== shell) {
+        if (shell) sizes.unobserve(shell)
+        shell = next
+        if (shell) sizes.observe(shell)
+      }
+      measure()
+    }
+    follow()
+    const nodes = typeof MutationObserver === 'function' ? new MutationObserver(follow) : null
+    nodes?.observe(cell, { childList: true, subtree: true })
+    return {
+      destroy () {
+        nodes?.disconnect()
+        sizes.disconnect()
+        trailerHeightPx = 0
+      }
+    }
+  }
+
+  // AniList & MAL live in a compact icon-only tray beside the main icon tray while the row fits on one line,
+  // automatically folding into the "More options" menu whenever the row would wrap (and always on phone).
+  let foldExtLinks = false
+  function watchPlayRow (node) {
+    let extWidth = null
+    const measure = () => {
+      if (SUPPORTS.isPhone) {
+        foldExtLinks = true
+        return
+      }
+      const available = node.clientWidth
+      if (available <= 0) {
+        foldExtLinks = false
+        return
+      }
+      const extEl = node.querySelector(':scope > .ext-links')
+      if (extEl && extEl.offsetWidth > 0) extWidth = extEl.offsetWidth
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+      const gap = parseFloat(getComputedStyle(node).columnGap) || 0
+      let needed = extWidth ?? (staticMedia?.idMal ? 8.2 : 4.4) * rem
+      for (const child of node.children) {
+        if (!(child instanceof HTMLElement) || child === extEl) continue
+        if (child.offsetWidth > 0) needed += child.offsetWidth + gap
+      }
+      const fold = available < Math.ceil(needed)
+      if (fold !== foldExtLinks) foldExtLinks = fold
+    }
+    const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    const observeAll = () => {
+      if (!resizes) return
+      resizes.disconnect()
+      resizes.observe(node)
+      for (const child of node.children) resizes.observe(child)
+    }
+    const swaps = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
+      observeAll()
+      measure()
+    })
+    swaps?.observe(node, { childList: true })
+    observeAll()
+    requestAnimationFrame(measure)
+    return {
+      destroy () {
+        resizes?.disconnect()
+        swaps?.disconnect()
+      }
+    }
+  }
+
+  $: seasonalSettings = $settings.seasonal || {}
+  $: autoDownloadAsked = staticMedia?.id ? askedFrom(seasonalSettings.perShow, staticMedia.id) != null : false
+  $: autoDownloadRefused = staticMedia?.id ? ($settings.adult, adultRefused(staticMedia.id, staticMedia)) : true
+  $: autoDownloadOffered = !autoDownloadRefused && !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!seasonalSettings.autoGrab })
+  $: hasExistingNote = Boolean(staticMedia && ($notesVersion, media?.mediaListEntry?.notes, liveNoteOf(staticMedia)))
+
+  function toggleAutoDownload () {
+    if (!staticMedia?.id) return
+    if (autoDownloadAsked) {
+      stopWhenAvailable(staticMedia.id)
+    } else {
+      const fromEp = Number(staticMedia?.nextAiringEpisode?.episode) || 1
+      askWhenAvailable({ anilistId: staticMedia.id, episode: fromEp, title: anilistClient.title(staticMedia) || null, aired: false })
+    }
+  }
+
+  $: moreMenuItems = buildMoreMenuItems(staticMedia, media, foldExtLinks, hasExistingNote, autoDownloadAsked, autoDownloadOffered, remainingUnwatched, downloadingRemaining, $remoteServerEnabled)
+  function buildMoreMenuItems (show, liveMedia, folded, hasNote, asked, offered, remaining, downloading, remoteEnabled) {
+    if (!show) return []
+    const items = []
+    if (!SUPPORTS.isTV && (folded || SUPPORTS.isPhone)) {
+      if (show.id) {
+        items.push({
+          label: 'Open on AniList',
+          icon: ExternalLink,
+          close: true,
+          onSelect: () => COMMON.openURI(`https://anilist.co/anime/${show.id}`)
+        })
+      }
+      if (show.idMal) {
+        items.push({
+          label: 'Open on MyAnimeList',
+          icon: ExternalLink,
+          close: true,
+          onSelect: () => COMMON.openURI(`https://myanimelist.net/anime/${show.idMal}`)
+        })
+      }
+    }
+    const secondary = []
+    if (Helper.keepsList() && show.id && !show.unlinked) {
+      secondary.push({
+        label: hasNote ? 'Edit note' : 'Add note',
+        icon: StickyNote,
+        close: true,
+        onSelect: () => openNoteEditor(show)
+      })
+    }
+    if (KEEPS_DOWNLOAD_RECORDS && (asked || offered)) {
+      secondary.push({
+        label: asked ? WHEN_AVAILABLE_WORDS.stop : WHEN_AVAILABLE_WORDS.ask,
+        icon: Download,
+        close: true,
+        onSelect: () => toggleAutoDownload()
+      })
+    }
+    if (remaining > 1 && (!SUPPORTS.isTV || remoteEnabled)) {
+      secondary.push({
+        label: downloading ? 'Queueing remaining...' : `Download remaining (${remaining})`,
+        icon: Download,
+        close: true,
+        onSelect: () => downloadRemainingEpisodes()
+      })
+    }
+    if (!SUPPORTS.isTV && show.id) {
+      secondary.push({
+        label: 'Copy AniList link',
+        icon: Copy,
+        close: true,
+        onSelect: () => copyToClipboard(`https://anilist.co/anime/${show.id}`, 'the link')
+      })
+    }
+    if (items.length && secondary.length) items.push({ type: 'separator' })
+    return [...items, ...secondary]
+  }
 
   let synopsisExpanded = false
   $: if (staticMedia?.id) synopsisExpanded = false
 
   function openExtUrl (url) {
-    if (SUPPORTS.isPhone) COMMON.openURI(url)
-    else copyToClipboard(url, 'the link')
+    COMMON.openURI(url)
   }
 
   let rightColumn
@@ -452,7 +610,7 @@
                   {/if}
                 </div>
                 <div class='hero-actions'>
-                  <div class='play d-flex flex-row flex-wrap align-items-center'>
+                  <div class='play d-flex flex-row flex-wrap align-items-center' use:watchPlayRow>
                     <button class='btn btn-lg btn-secondary cta w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center'
                             data-dpad-entry
                             use:click={() => play(media)}
@@ -460,10 +618,10 @@
                       <Play class='mr-10' fill='currentColor' size='1.6rem' />
                       {playButtonText}
                     </button>
+                    {#if Helper.keepsList()}
+                      <Scoring class='hero-list-btn' {media} viewAnime={true} labeled={true} />
+                    {/if}
                     <div class='icon-tray'>
-                      {#if Helper.keepsList()}
-                        <Scoring class='tray-item' {media} viewAnime={true} />
-                      {/if}
                       {#if Helper.isAniAuth()}
                         <button class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0' title={media.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
                           <div class='favourite d-flex align-items-center justify-content-center'>
@@ -472,47 +630,31 @@
                         </button>
                       {/if}
                       <TrailerModal {staticMedia} {hasSpoiler} />
+                      {#if moreMenuItems.length}
+                        <NestedDropdown direction='bottom' align='right' compact panelWidth={22} items={moreMenuItems}>
+                          <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options'>
+                            <MoreHorizontal size='1.7rem' />
+                          </button>
+                        </NestedDropdown>
+                      {/if}
                     </div>
-                    <span class='wait-slot'>
-                      <WhenAvailableButton media={staticMedia}>
-                        <svelte:fragment slot='icon' let:asked>
-                          <Download size='1.6rem' class='wait-icon' color={asked ? 'var(--tertiary-color)' : 'currentColor'} />
-                        </svelte:fragment>
-                      </WhenAvailableButton>
-                    </span>
-                    {#if remainingUnwatched > 1 && (!SUPPORTS.isTV || $remoteServerEnabled)}
-                      <button
-                        type='button'
-                        class='btn btn-lg bg-dark-light font-weight-semi-bold shadow-none border-0 d-inline-flex align-items-center ml-10 download-remaining-btn'
-                        style='gap: 0.6rem; padding: 0 1.4rem;'
-                        title='Download all remaining aired unwatched episodes'
-                        disabled={downloadingRemaining}
-                        use:click={downloadRemainingEpisodes}
-                      >
-                        <Download size='1.6rem' />
-                        <span>{downloadingRemaining ? 'Queueing...' : `Download Remaining (${remainingUnwatched})`}</span>
-                      </button>
+                    {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && !foldExtLinks && (staticMedia.id || staticMedia.idMal)}
+                      <div class='icon-tray ext-links' role='group' aria-label='External links'>
+                        {#if staticMedia.id}
+                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='AniList' title='Open on AniList (right-click copies link)' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)} on:contextmenu|preventDefault={() => copyToClipboard(`https://anilist.co/anime/${staticMedia.id}`, 'the link')}>
+                            <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
+                          </button>
+                        {/if}
+                        {#if staticMedia.idMal}
+                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='MyAnimeList' title='Open on MyAnimeList (right-click copies link)' use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)} on:contextmenu|preventDefault={() => copyToClipboard(`https://myanimelist.net/anime/${staticMedia.idMal}`, 'the link')}>
+                            <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
+                          </button>
+                        {/if}
+                      </div>
                     {/if}
                   </div>
                   <div class='hero-footer d-flex flex-wrap align-items-center' class:wrapped={footerWrapped} use:watchFooter>
-                    {#if staticMedia.id || staticMedia.idMal}
-                      <span class='ext-links d-inline-flex flex-wrap align-items-center'>
-                        {#if !SUPPORTS.isTV && staticMedia.id}
-                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title={SUPPORTS.isPhone ? 'Open on AniList' : 'Copy link (right-click opens the site)'} use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)} on:contextmenu|preventDefault={() => COMMON.openURI(`https://anilist.co/anime/${staticMedia.id}`)}>
-                            <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
-                            <span>AniList</span>
-                          </button>
-                        {/if}
-                        {#if !SUPPORTS.isTV && staticMedia.idMal}
-                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title={SUPPORTS.isPhone ? 'Open on MyAnimeList' : 'Copy link (right-click opens the site)'} use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)} on:contextmenu|preventDefault={() => COMMON.openURI(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
-                            <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
-                            <span>MyAnimeList</span>
-                          </button>
-                        {/if}
-                        <!-- The show's note beside its links: read here, changed or added in one press. -->
-                        <AnimeNoteBadge media={staticMedia} interactive showEmptyPrompt />
-                      </span>
-                    {/if}
+                    <AnimeNoteBadge media={staticMedia} interactive />
                     <Following media={staticMedia} on:open={showSocial} />
                   </div>
                 </div>
@@ -552,16 +694,18 @@
               <EpisodeList bind:episodeList={episodeList} mobileList={true} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} class='h-600' />
             </div>
             <div class='pair' class:duo use:watchPair>
-              <div class='pair-cell'>
+              <div class='pair-cell' use:watchTrailer>
                 <Videos media={staticMedia} paired={duo} {hasSpoiler} bind:present={hasVideos} />
               </div>
-              {#if Helper.isAniAuth()}
-                <div class='pair-cell social-anchor' bind:this={socialSection}>
-                  <FollowingActivity media={staticMedia} paired={duo} bind:present={hasSocial} />
-                </div>
-              {/if}
+              <div class='pair-cell'>
+                <ThemeSongs media={staticMedia} paired={duo} maxHeightPx={duo ? trailerHeightPx : null} {hasSpoiler} bind:present={hasThemes} />
+              </div>
             </div>
-            <ThemeSongs media={staticMedia} {hasSpoiler} />
+            {#if Helper.isAniAuth()}
+              <div class='social-anchor' bind:this={socialSection}>
+                <FollowingActivity media={staticMedia} paired={false} />
+              </div>
+            {/if}
             <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
               {#if filteredRelations.length}
@@ -845,40 +989,6 @@
     gap: 1.2rem;
     justify-content: center;
   }
-  .wait-slot {
-    display: inline-flex;
-    max-width: 100%;
-  }
-  /* No gap left behind when the show needs no such button. */
-  .wait-slot:not(:has(.btn)) {
-    display: none;
-  }
-  .wait-slot :global(.btn) {
-    display: inline-flex;
-    align-items: center;
-    gap: .8rem;
-    height: 4.4rem;
-    padding: 0 1.6rem 0 1.3rem;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.16) !important;
-    border-radius: .6rem;
-    background: transparent !important;
-    box-shadow: none !important;
-    color: hsla(var(--white-color-hsl), 0.82) !important;
-    font-size: 1.4rem;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    text-decoration: none !important;
-    transition: scale .2s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
-  }
-  .wait-slot :global(.btn:not([disabled]):hover), .wait-slot :global(.btn:focus-visible) {
-    border-color: hsla(var(--white-color-hsl), 0.32) !important;
-    background: hsla(var(--white-color-hsl), 0.07) !important;
-    color: hsl(var(--white-color-hsl)) !important;
-  }
-  .wait-slot :global(.wait-icon) {
-    flex: none;
-  }
   .play .cta {
     height: 4.4rem;
     line-height: 1;
@@ -894,14 +1004,18 @@
     border-radius: .6rem;
     background: hsla(var(--white-color-hsl), 0.07);
   }
-  /* No tray when it would hold nothing (signed out, and the show has no videos). */
-  .icon-tray:not(:has(> .btn.d-flex, > .score-dropdown)) {
+  /* No tray when it would hold nothing. */
+  .icon-tray:not(:has(> .btn.d-flex, > .score-dropdown, > :global(.nd-root), > .ext-icon-btn)) {
     display: none;
   }
-  .icon-tray > :global(.score-dropdown) {
+  .icon-tray > :global(.score-dropdown),
+  .icon-tray > :global(.nd-root) {
     margin: 0 !important;
+    display: inline-flex;
   }
-  .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+  .icon-tray > :global(.btn),
+  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
+  .icon-tray :global(.more-opts-btn) {
     width: 3.6rem !important;
     height: 3.6rem !important;
     min-width: 0;
@@ -913,7 +1027,8 @@
     transition: scale .2s ease, background-color .15s ease, color .15s ease;
   }
   .icon-tray > :global(.btn:not([disabled]):hover), .icon-tray > :global(.btn:focus-visible),
-  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible) {
+  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
+  .icon-tray :global(.more-opts-btn:hover), .icon-tray :global(.more-opts-btn:focus-visible) {
     background: hsla(var(--white-color-hsl), 0.12) !important;
     color: hsl(var(--white-color-hsl));
   }
@@ -921,70 +1036,37 @@
   .social-anchor {
     scroll-margin-top: 6rem;
   }
-  /* The show's videos and the people you follow: side by side in a wide column (the videos' half never wider than 64rem, so
-     the player stays small), one under the other in a narrow one. */
+  /* Trailer & ThemeSongs side by side on wide columns, stacking cleanly on narrow columns/phone. */
   .pair-cell {
     min-width: 0;
   }
   .pair.duo {
     display: grid;
-    grid-template-columns: min(52%, 64rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
     column-gap: 2.8rem;
     align-items: start;
   }
-  /* The quiet line under the controls: plain words with no plates. The site links, a hairline, then the expanded faces of the
-     people you follow; every item the same height and weight, so it reads as one balanced row. */
   .hero-footer {
-    margin-top: 1.8rem;
-    gap: .8rem 3.2rem;
+    margin-top: 1.4rem;
+    gap: .8rem 1.8rem;
     justify-content: center;
+  }
+  .hero-footer:not(:has(> *)) {
+    display: none;
   }
   @media (min-width: 577px) {
     .play, .hero-footer {
       justify-content: flex-start;
     }
   }
-  /* The hairline stands in the middle of the gap and takes no room of its own. */
-  .hero-footer:not(.wrapped) > .ext-links + :global(.friends)::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: -1.6rem;
-    width: var(--base-border-width, 1px);
-    height: 2.2rem;
-    translate: 0 -50%;
-    background: hsla(var(--white-color-hsl), 0.16);
-  }
-  .ext-links {
-    gap: .6rem 2rem;
-  }
-  .ext-link-btn {
-    height: 4.2rem;
-    gap: .85rem;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    font-size: 1.45rem;
-    font-weight: 500;
-    line-height: 1;
-    transition: color .15s ease;
-  }
-  .ext-link-btn:hover, .ext-link-btn:focus-visible {
-    color: hsl(var(--white-color-hsl));
-  }
-  .ext-link-btn:hover span, .ext-link-btn:focus-visible span {
-    text-decoration: underline;
-    text-underline-offset: .3rem;
-  }
   .ext-link-icon {
-    width: 2.4rem;
-    height: 2.4rem;
+    width: 2.1rem;
+    height: 2.1rem;
     object-fit: contain;
-    opacity: .85;
+    opacity: .88;
     transition: opacity .15s ease;
   }
-  .ext-link-btn:hover .ext-link-icon, .ext-link-btn:focus-visible .ext-link-icon {
+  .ext-icon-btn:hover .ext-link-icon, .ext-icon-btn:focus-visible .ext-link-icon {
     opacity: 1;
   }
   @media (pointer: coarse) {
@@ -1086,34 +1168,10 @@
       width: 3.6rem !important;
       height: 3.6rem !important;
     }
-    .play :global(.download-remaining-btn) {
-      margin-left: 0 !important;
-      flex: 1 1 100%;
-      height: 4rem;
-      font-size: 1.35rem;
-      justify-content: center;
-      border-radius: 0.6rem;
-    }
-    .wait-slot {
-      flex: 1 1 100%;
-    }
-    .wait-slot :global(.btn) {
-      width: 100%;
-      justify-content: center;
-      height: 4rem;
-    }
     .hero-footer {
       margin-top: 1rem;
       justify-content: flex-start;
       gap: 0.4rem 1.4rem;
-    }
-    .ext-links {
-      gap: 0.4rem 1.4rem;
-    }
-    .ext-link-btn {
-      height: 3.4rem;
-      font-size: 1.3rem;
-      gap: 0.65rem;
     }
     .ext-link-icon {
       width: 2rem;
@@ -1234,36 +1292,36 @@
     z-index: 90 !important;
   }
   .phone-details-back {
-    position: fixed;
-    top: calc(max(12px, var(--safe-area-top, 0px)) + 4px);
-    left: 14px;
+    position: absolute;
+    top: calc(max(10px, var(--safe-area-top, 0px)) + 4px);
+    left: 12px;
     z-index: 35;
-    width: 38px;
-    height: 38px;
-    border: 0;
-    border-radius: 8px;
-    background: rgba(16, 18, 22, 0.72);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    width: 34px;
+    height: 34px;
+    border: 1px solid hsla(0, 0%, 100%, 0.12);
+    border-radius: 6px;
+    background: rgba(16, 18, 22, 0.74);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     color: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   }
   :global(:root.phone) .modal-content {
-    padding-bottom: calc(82px + max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+    padding-bottom: calc(68px + max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
   }
   :global(:root.phone) .modal-content :global(.anime-details) {
-    height: 240px !important;
-    min-height: 240px !important;
+    height: 210px !important;
+    min-height: 210px !important;
     aspect-ratio: auto !important;
     object-fit: cover;
   }
   :global(:root.phone) .row {
-    padding-top: calc(108px + var(--safe-area-top, 0px)) !important;
-    padding-left: 16px !important;
-    padding-right: 16px !important;
+    padding-top: calc(92px + var(--safe-area-top, 0px)) !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
     margin: 0 !important;
   }
   :global(:root.phone) .details-main {
@@ -1271,44 +1329,53 @@
     padding-right: 0 !important;
   }
   :global(:root.phone) .hero {
-    flex-direction: row !important;
-    align-items: flex-end !important;
-    gap: 14px;
-    padding-bottom: 14px !important;
-    margin-bottom: 10px !important;
+    display: grid !important;
+    grid-template-columns: 96px minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 10px;
+    align-items: end;
+    padding-bottom: 12px !important;
+    margin-bottom: 8px !important;
   }
   :global(:root.phone) .cover {
-    width: 104px !important;
-    min-width: 104px !important;
-    max-width: 104px !important;
-    max-height: 152px !important;
+    width: 96px !important;
+    min-width: 96px !important;
+    max-width: 96px !important;
+    max-height: 138px !important;
     margin-bottom: 0 !important;
     flex-shrink: 0;
   }
   :global(:root.phone) .poster-frame {
-    width: 104px;
-    height: 148px;
-    border-radius: 12px !important;
+    width: 96px;
+    height: 138px;
+    border-radius: 0.4rem !important;
     overflow: hidden;
   }
   :global(:root.phone) .hero-info {
-    flex: 1 1 0;
+    display: contents;
+  }
+  :global(:root.phone) .identity {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    text-align: left;
     min-width: 0;
-    text-align: left !important;
-    padding-left: 0 !important;
-    margin-left: 0 !important;
-    gap: 10px !important;
+  }
+  :global(:root.phone) .hero-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
   }
   :global(:root.phone) .details-title {
-    font-size: 20px !important;
-    line-height: 24px !important;
+    font-size: 19px !important;
+    line-height: 23px !important;
     font-weight: 800 !important;
     -webkit-line-clamp: 3;
   }
   :global(:root.phone) .alt-titles {
-    margin-top: 4px !important;
-    font-size: 12.5px !important;
-    line-height: 16px !important;
+    margin-top: 3px !important;
+    font-size: 12px !important;
+    line-height: 15px !important;
     -webkit-line-clamp: 1;
   }
   :global(:root.phone) .play {
@@ -1320,17 +1387,24 @@
     display: none !important;
   }
   :global(:root.phone) .icon-tray {
-    height: 44px !important;
-    border-radius: 12px !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+    height: 34px !important;
+    padding: 2px !important;
+    gap: 2px !important;
+    border-radius: 6px !important;
+    background: var(--dark-color-light) !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
   }
   :global(:root.phone) .icon-tray > :global(.btn),
-  :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
-    width: 40px !important;
-    height: 40px !important;
+  :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
+  :global(:root.phone) .icon-tray :global(.more-opts-btn) {
+    width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    border-radius: 4px !important;
   }
   :global(:root.phone) .hero-footer {
     justify-content: flex-start !important;
+    margin-top: 8px !important;
   }
   .phone-synopsis-clamp {
     display: -webkit-box;
@@ -1339,13 +1413,13 @@
     overflow: hidden;
   }
   .phone-synopsis-more {
-    margin-top: 6px;
-    padding: 6px 0;
+    margin-top: 4px;
+    padding: 4px 0;
     border: 0;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.78);
-    font-size: 13.5px;
-    font-weight: 700;
+    font-size: 13px;
+    font-weight: 600;
   }
   :global(:root.phone) .ep-stack {
     padding: 0 !important;
@@ -1364,36 +1438,34 @@
     z-index: 36;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 16px max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
-    background: var(--phone-glass, hsla(220, 12%, 7%, 0.88));
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    border-top: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.08));
+    gap: 8px;
+    padding: 8px 14px max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    background: var(--dark-color, #111417);
+    border-top: 1px solid hsla(0, 0%, 100%, 0.08);
   }
   .phone-sticky-play {
     flex: 1 1 auto;
-    height: 42px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 6px;
     background: #ffffff;
-    color: hsl(220, 12%, 7%);
-    font-size: 14px;
-    font-weight: 800;
+    color: #111417;
+    font-size: 13.5px;
+    font-weight: 700;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 7px;
   }
   .phone-sticky-play:disabled {
     opacity: 0.45;
   }
   .phone-sticky-dl {
-    width: 42px;
-    height: 42px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    width: 36px;
+    height: 36px;
+    border: 1px solid hsla(0, 0%, 100%, 0.12);
+    border-radius: 6px;
+    background: var(--dark-color-light, #191c20);
     color: #fff;
     display: inline-flex;
     align-items: center;

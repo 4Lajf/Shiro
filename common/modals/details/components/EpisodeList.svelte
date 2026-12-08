@@ -60,9 +60,9 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
-  import { since, monthDay, matchPhrase, capitalize, resizeObserver } from '@/modules/util.js'
+  import { since, monthDay, matchPhrase, capitalize } from '@/modules/util.js'
   import { click } from '@/modules/lib/click.js'
-  import { onMount, onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { episodeByAirDate } from '@/modules/extensions/handler.js'
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash, animeHashVersion } from '@/modules/anime/animehash.js'
@@ -73,12 +73,12 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
   import { createRowAnswers } from '@/modules/anime/episodeRowAnswers.js'
-  import { answerNow, rowsToAdd } from '@/modules/anime/episodeColumnPace.js'
+  import { answerNow } from '@/modules/anime/episodeColumnPace.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
-  import { MoreHorizontal } from 'lucide-svelte'
+  import { MoreHorizontal, ChevronLeft, ChevronRight } from 'lucide-svelte'
 
   export let media
 
@@ -107,15 +107,73 @@
   $: duration = media.duration
   $: animeProgress = liveAnimeProgress(id)
 
-  let loadScroll = false
-  let maxEpisodes = 15
-  let currentEpisodes = []
-  function handleScroll(event) {
-    const container = event.target
-    if (currentEpisodes.length !== episodeList.length && container.scrollTop + container.clientHeight + 80 >= container.scrollHeight) {
-      loadScroll = true
-      const nextBatch = (episodeOrder ? episodeList : [...episodeList]?.reverse())?.slice(currentEpisodes.length, currentEpisodes.length + maxEpisodes)
-      currentEpisodes = [...new Set([...currentEpisodes, ...nextBatch])]
+  // Ported from lycoris-cafe-v2: series of 15+ episodes split into clean pages of 12,
+  // opening on the page holding the viewer's next episode.
+  const PAGINATE_THRESHOLD = 15
+  const PAGE_SIZE = 12
+  const PAGER_SLOTS = 7
+
+  let maxEpisodes = 12
+  let page = 0
+  let pageInitFor = null
+  let lastOrder = episodeOrder
+
+  $: orderedEpisodes = episodeList?.length ? (episodeOrder ? episodeList : [...episodeList].reverse()) : []
+  $: paginated = orderedEpisodes.length >= PAGINATE_THRESHOLD
+  $: totalPages = paginated ? Math.ceil(orderedEpisodes.length / PAGE_SIZE) : 1
+  $: if (episodeOrder !== lastOrder) {
+    lastOrder = episodeOrder
+    page = 0
+  }
+  $: if (episodeList?.length && pageInitFor !== id) {
+    pageInitFor = id
+    if (paginated) {
+      const nextEp = (Number(userProgress) || 0) + 1
+      const idx = orderedEpisodes.findIndex((ep) => ep.episode === nextEp)
+      page = idx >= 0 ? Math.floor(idx / PAGE_SIZE) : 0
+    } else {
+      page = 0
+    }
+  }
+  $: safePage = Math.min(Math.max(page, 0), totalPages - 1)
+  $: pageOffset = paginated ? safePage * PAGE_SIZE : 0
+  $: currentEpisodes = paginated
+    ? orderedEpisodes.slice(pageOffset, pageOffset + PAGE_SIZE)
+    : orderedEpisodes
+
+  function pageSpan (index) {
+    const start = index * PAGE_SIZE
+    const first = orderedEpisodes[start]
+    const last = orderedEpisodes[Math.min(orderedEpisodes.length, start + PAGE_SIZE) - 1]
+    if (!first || !last) return ''
+    return first.episode === last.episode ? `${first.episode}` : `${first.episode}–${last.episode}`
+  }
+
+  $: pagerSlots = (() => {
+    const last = totalPages - 1
+    const at = (index) => ({ key: `page-${index}`, page: index })
+    const run = (from, count) => Array.from({ length: count }, (_, i) => at(from + i))
+    if (totalPages <= PAGER_SLOTS) return run(0, totalPages)
+    const edge = PAGER_SLOTS - 2
+    const gapStart = { key: 'gap-start', page: null }
+    const gapEnd = { key: 'gap-end', page: null }
+    if (safePage < edge - 1) return [...run(0, edge), gapEnd, at(last)]
+    if (safePage > last - (edge - 1)) return [at(0), gapStart, ...run(last - edge + 1, edge)]
+    return [at(0), gapStart, ...run(safePage - 1, 3), gapEnd, at(last)]
+  })()
+
+  $: visibleSpan = paginated ? pageSpan(safePage) : ''
+  $: totalLastEp = episodeList?.length ? episodeList[episodeList.length - 1]?.episode : ''
+
+  function goToPage (next, fromBottom = false) {
+    const target = Math.min(Math.max(next, 0), totalPages - 1)
+    if (target === safePage) return
+    page = target
+    if (fromBottom && container) {
+      tick().then(() => {
+        if (mobileList) container.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+        else container.scrollTo?.({ top: 0, behavior: 'smooth' })
+      })
     }
   }
 
@@ -286,13 +344,10 @@
     }
 
     if (cancelled()) return null
-    // A rebuild of the same show keeps the rows already on screen (the first build has none).
-    keepRows = currentEpisodes.length
     titleCredits = usedTvmaze ? [TVMAZE_CREDIT] : []
     if (zeroEpisode && result.length === alEpisodes.length) result = result.slice(0, -1)
     const bannerImage = media?.bannerImage || media?.coverImage?.extraLarge || mappings?.images?.find(image => image.coverType === 'Fanart')?.url || mappings?.images?.find(image => image.coverType === 'Poster')?.url || mappings?.images?.find(image => image.coverType === 'Banner')?.url || mappings?.images?.find(image => image.coverType === 'Clearlogo')?.url
     if (bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: bannerImage })
-    currentEpisodes = result?.slice(0, maxEpisodes)
     episodeList = result
     if (malStillComing.length) Promise.all(malStillComing).then(() => { if (!cancelled()) load(true) })
     return result?.length > 0 ? result : null
@@ -301,35 +356,14 @@
   $: if (media) {
     episodeList = []
     episodeOrder = true
-    currentEpisodes = []
+    page = 0
+    pageInitFor = null
     mobileWaiting = null
-    loadScroll = false
     if (!mobileList) episodeLoad = load()
-  }
-
-  let keepRows = 0
-  // Rows to show from a new list: those a rebuild keeps, once, else the first batch (a reversed order starts again at 15).
-  function rowsToShow () {
-    const rows = Math.max(maxEpisodes, keepRows)
-    keepRows = 0
-    return rows
-  }
-  $: {
-    if (episodeList?.length) {
-      if (episodeOrder) currentEpisodes = episodeList.slice(0, rowsToShow())
-      else currentEpisodes = [...episodeList].reverse().slice(0, rowsToShow())
-    }
   }
 
   let container
   $: if (id && container) container.scrollTo({top: 0, behavior: 'smooth'})
-  function renderVisible() {
-    if (!container || container.scrollHeight === 0 || container.clientHeight === 0) return
-    if (currentEpisodes.length !== episodeList.length && !(container.scrollHeight > container.clientHeight)) {
-      const nextBatch = (episodeOrder ? episodeList : [...episodeList]?.reverse())?.slice(currentEpisodes.length, currentEpisodes.length + rowsToAdd(currentEpisodes.length, maxEpisodes))
-      currentEpisodes = [...new Set([...currentEpisodes, ...nextBatch])]
-    }
-  }
 
   function mobileWait(condition, interval = 1000) {
     if (mobileWaiting) return mobileList ? mobileWaiting : null
@@ -386,42 +420,6 @@
     return found
   }
 
-  let renderTick = null
-  function startRenderTick () {
-    if (mobileList || renderTick || !episodeList?.length || episodeList.length <= maxEpisodes || !container || container.clientHeight === 0) return
-    renderTick = setInterval(() => {
-      if (
-        mobileList ||
-        !episodeList?.length ||
-        episodeList.length <= maxEpisodes ||
-        currentEpisodes.length >= episodeList.length ||
-        !container ||
-        container.clientHeight === 0 ||
-        container.scrollHeight > container.clientHeight
-      ) {
-        clearInterval(renderTick)
-        renderTick = null
-        return
-      }
-      renderVisible()
-    }, 100)
-  }
-  // Restart fill check when the episode list expands or reverses, and whenever the container resizes (e.g., left column grows).
-  $: if (media && container && episodeList?.length > maxEpisodes) {
-    void episodeOrder
-    startRenderTick()
-  }
-  const observeContainer = resizeObserver(() => {
-    if (mobileList) return
-    renderVisible()
-    if (episodeList?.length > maxEpisodes && currentEpisodes.length < episodeList.length && container && container.clientHeight > 0 && container.scrollHeight <= container.clientHeight) {
-      startRenderTick()
-    }
-  })
-  onMount(() => {
-    if (episodeList?.length > maxEpisodes) startRenderTick()
-  })
-
   let hoverWarmTimer = null
   function scheduleHoverWarm (episode, unreleased) {
     clearTimeout(hoverWarmTimer)
@@ -444,9 +442,6 @@
   }
 
   onDestroy(() => {
-    // The list is re-created on every show open: a timer left running keeps waking 10 times a second and holds the old list alive.
-    clearInterval(renderTick)
-    renderTick = null
     cancelHoverWarm()
     mobileWaiting = null
     episodeList = []
@@ -454,7 +449,7 @@
   })
 </script>
 
-<div bind:this={container} use:observeContainer class='episode-list overflow-y-auto overflow-x-hidden {$$restProps.class}' on:scroll={handleScroll}>
+<div bind:this={container} class='episode-list overflow-y-auto overflow-x-hidden {$$restProps.class}'>
   {#await (episodeLoad || mobileWait(() => episodeList?.length > 0 || !episodeList)?.then(() => episodeList))}
     {#each Array.from({ length: media?.status !== 'NOT_YET_RELEASED' ? Math.max(Math.min(episodeCount || 0, maxEpisodes), 1) : 1 }) as _}
       <div class='w-full px-20 my-20 content-visibility-auto scale h-150' class:h-165={SUPPORTS.isAndroid}>
@@ -463,15 +458,39 @@
     {/each}
   {:then _}
     {#if episodeList}
-      {#each currentEpisodes as { zeroEpisode, episode, image, summary, rating, title, length, airdate, filler, dubAiring}, index}
-        {#await rowAnswers(currentEpisodes[index], currentEpisodes[episodeOrder ? index - 1 : index + 1])}
-          {#each Array.from({length: Math.min(episodeCount || 0, maxEpisodes)}) as _, index}
-            <div class='w-full px-20 content-visibility-auto scale h-150' class:h-165={SUPPORTS.isAndroid} class:my-20={!mobileList || index !== 0}>
-              <EpisodeListSk/>
+      {#if paginated}
+        <nav class='ep-pager top' aria-label='Episode pages'>
+          <div class='pager-bar'>
+            <div class='pager-pages'>
+              <button type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, false)}>
+                <ChevronLeft size='1.6rem' strokeWidth={2.4} />
+              </button>
+              {#each pagerSlots as slot (slot.key)}
+                {#if slot.page === null}
+                  <span class='pg gap' aria-hidden='true'>…</span>
+                {:else}
+                  <button type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, false)}>
+                    {slot.page + 1}
+                  </button>
+                {/if}
+              {/each}
+              <button type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, false)}>
+                <ChevronRight size='1.6rem' strokeWidth={2.4} />
+              </button>
             </div>
-          {/each}
+            <span class='pager-span'>Ep {visibleSpan} / {totalLastEp}</span>
+          </div>
+        </nav>
+      {/if}
+      {#each currentEpisodes as { zeroEpisode, episode, image, summary, rating, title, length, airdate, filler, dubAiring}, index (episode)}
+        {@const absIndex = pageOffset + index}
+        {@const prevEp = orderedEpisodes[episodeOrder ? absIndex - 1 : absIndex + 1]}
+        {#await rowAnswers(currentEpisodes[index], prevEp)}
+          <div class='w-full px-20 content-visibility-auto scale h-150 my-20' class:h-165={SUPPORTS.isAndroid}>
+            <EpisodeListSk/>
+          </div>
         {:then [title, filler, dubAiring, nextDubAiring]}
-          {#if media?.status === 'FINISHED' || (episodeOrder ? (index === 0 || ((currentEpisodes[index - 1]?.airdate && (new Date(currentEpisodes[index - 1].airdate).getTime() <= new Date().getTime())) || (media?.status !== 'NOT_YET_RELEASED' && airdate && currentEpisodes[index - 1]?.airdate && (currentEpisodes[index - 1]?.airdate === airdate)) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime()))) : (index === currentEpisodes.length - 1 || (currentEpisodes[index + 1]?.airdate && (new Date(currentEpisodes[index + 1]?.airdate).getTime() <= new Date().getTime())) || (currentEpisodes[index + 1]?.airdate && currentEpisodes[index + 1]?.airdate === airdate) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime())))}
+          {#if media?.status === 'FINISHED' || (episodeOrder ? (absIndex === 0 || ((prevEp?.airdate && (new Date(prevEp.airdate).getTime() <= new Date().getTime())) || (media?.status !== 'NOT_YET_RELEASED' && airdate && prevEp?.airdate && (prevEp?.airdate === airdate)) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime()))) : (absIndex === orderedEpisodes.length - 1 || (prevEp?.airdate && (new Date(prevEp.airdate).getTime() <= new Date().getTime())) || (prevEp?.airdate && prevEp?.airdate === airdate) || (nextDubAiring?.airdate && new Date(nextDubAiring.airdate).getTime() === new Date(dubAiring.airdate).getTime())))}
             {@const unreleased = media?.status !== 'FINISHED' && ((airdate && new Date(airdate).getTime() > new Date()) || (!airdate && (episode > 1 || media?.status === 'NOT_YET_RELEASED')))}
             {@const completed = !watched && userProgress >= (episode + (zeroEpisode ? 1 : 0))}
             {@const isSpoiler = hasSpoiler && !completed}
@@ -481,11 +500,11 @@
             {@const resolvedTitle = (isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) || isDuplicateEpisodeTitle(episodeList, episode, title) ? null : title}
             {@const largeCard = image}
             {@const resolvedHash = resolveEpisodeHash(media?.id, episode, torrentSetKey)}
-            <div class='w-full content-visibility-auto scale my-20' class:load-in={!loadScroll} class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
+            <div class='w-full content-visibility-auto scale my-20' class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
               <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid} class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} data-held-menu on:keydown={stayOnCard} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
                 <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
                 {#if image}
-                  <div class='d-flex'>
+                  <div class='d-flex ep-thumb-wrap'>
                     <div class='overflow-hidden w-full'>
                       <SmartImage class='img-cover {!SUPPORTS.isAndroid ? `h-150` : `h-165`} w-full w-sm-265 {isSpoiler && [`minimal`, `moderate`, `strict`, `hermit`].includes($settings.spoilers) ? `img-spoiler` : ``}' color='var(--dark-color-very-light)' images={[image, './no_image_episode.jpg']}/>
                     </div>
@@ -597,7 +616,31 @@
           {/if}
         {/await}
       {/each}
-      {#if titleCredits.length && currentEpisodes.length === episodeList.length}
+      {#if paginated}
+        <nav class='ep-pager bottom' aria-label='Episode pages'>
+          <div class='pager-bar'>
+            <div class='pager-pages'>
+              <button type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, true)}>
+                <ChevronLeft size='1.6rem' strokeWidth={2.4} />
+              </button>
+              {#each pagerSlots as slot (slot.key)}
+                {#if slot.page === null}
+                  <span class='pg gap' aria-hidden='true'>…</span>
+                {:else}
+                  <button type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, true)}>
+                    {slot.page + 1}
+                  </button>
+                {/if}
+              {/each}
+              <button type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, true)}>
+                <ChevronRight size='1.6rem' strokeWidth={2.4} />
+              </button>
+            </div>
+            <span class='pager-span'>Ep {visibleSpan} / {totalLastEp}</span>
+          </div>
+        </nav>
+      {/if}
+      {#if titleCredits.length && (!paginated || safePage === totalPages - 1)}
         <div class='px-20 pb-20 font-size-12 text-muted'>Episode titles: {titleCredits.join(' · ')}</div>
       {/if}
     {/if}
@@ -771,15 +814,97 @@
     .ep-summary, .ep-date { font-size: 1.4rem !important; }
   }
 
-  /* Android Phone: Compact 76px horizontal episode rows with always-visible release picker button. */
-  .phone-ep-picker-btn {
-    width: 34px;
-    height: 34px;
-    margin: -6px -8px -6px 4px;
+  /* Episode pagination bar (15+ episode series, ported from lycoris-cafe-v2). */
+  .ep-pager {
+    --pg-size: 3.2rem;
+    min-width: 0;
+    padding: 0 2rem;
+  }
+  .ep-pager.top {
+    padding-top: 1.6rem;
+  }
+  .ep-pager.bottom {
+    padding-bottom: 1.6rem;
+  }
+  .pager-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: .8rem 1rem;
+    padding: .5rem .6rem;
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+    border-radius: .6rem;
+    background: var(--dark-color-light);
+  }
+  .pager-pages {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .pg {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--pg-size);
+    min-width: 2.4rem;
+    height: var(--pg-size);
+    padding: 0;
     border: 0;
-    border-radius: 8px;
+    border-radius: .4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.3rem;
+    font-weight: 500;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  button.pg {
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
+  }
+  .pg.gap {
+    color: hsla(var(--white-color-hsl), 0.4);
+    cursor: default;
+    user-select: none;
+  }
+  .pg:disabled {
+    opacity: .35;
+    cursor: default;
+  }
+  button.pg:not(:disabled):not([aria-current='page']):hover,
+  button.pg:not([aria-current='page']):focus-visible {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+  .pg[aria-current='page'] {
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
+    font-weight: 700;
+    cursor: default;
+  }
+  .pager-span {
+    margin-left: auto;
+    padding-right: .6rem;
+    color: hsla(var(--white-color-hsl), 0.55);
+    font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Android Phone: sleek 16:9 horizontal episode rows with crisp PC rounding & compact release picker button. */
+  .phone-ep-picker-btn {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    margin: -4px -6px -4px 4px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.68);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -789,11 +914,34 @@
     background: hsla(0, 0%, 100%, 0.12);
     color: #fff;
   }
+  :global(:root.phone) .ep-pager {
+    --pg-size: 30px;
+    padding: 0;
+  }
+  :global(:root.phone) .ep-pager.top {
+    padding: 4px 0 8px;
+  }
+  :global(:root.phone) .ep-pager.bottom {
+    padding: 8px 0 4px;
+  }
+  :global(:root.phone) .pager-bar {
+    padding: 4px 6px;
+    border-radius: 6px;
+    gap: 4px 8px;
+  }
+  :global(:root.phone) .pg {
+    font-size: 12.5px;
+    min-width: 26px;
+  }
+  :global(:root.phone) .pager-span {
+    font-size: 11.5px;
+    padding-right: 4px;
+  }
   :global(:root.phone) .scale {
     padding-left: 0 !important;
     padding-right: 0 !important;
-    margin-top: 8px !important;
-    margin-bottom: 8px !important;
+    margin-top: 6px !important;
+    margin-bottom: 6px !important;
     height: auto !important;
   }
   :global(:root.phone) .episode-card,
@@ -801,47 +949,61 @@
   :global(:root.phone) .episode-card:not(.smallCard) {
     flex-direction: row !important;
     align-items: center;
-    min-height: 76px !important;
+    min-height: 70px !important;
     height: auto !important;
-    border-radius: 12px !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+    border-radius: 6px !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.06);
+    background: var(--dark-color-light) !important;
   }
-  :global(:root.phone) .episode-card > .d-flex:first-of-type {
+  :global(:root.phone) .episode-card.bg-dark-very-light {
+    background: var(--dark-color-very-light) !important;
+    border-color: hsla(0, 0%, 100%, 0.14);
+  }
+  :global(:root.phone) .episode-card > .ep-thumb-wrap {
     width: 112px;
     min-width: 112px;
-    height: 68px;
-    margin: 6px 0 6px 6px;
-    border-radius: 8px;
+    max-width: 112px;
+    height: 63px;
+    margin: 5px 0 5px 5px;
+    border-radius: 0.4rem;
     overflow: hidden;
     flex-shrink: 0;
   }
-  :global(:root.phone) .episode-card > .d-flex:first-of-type :global(img) {
+  :global(:root.phone) .episode-card > .ep-thumb-wrap > div {
     width: 112px !important;
-    height: 68px !important;
-    object-fit: cover;
+    height: 63px !important;
+  }
+  :global(:root.phone) .episode-card > .ep-thumb-wrap :global(img) {
+    width: 112px !important;
+    height: 63px !important;
+    object-fit: cover !important;
   }
   :global(:root.phone) .episode-card > .h-full.w-full {
-    padding: 8px 12px !important;
+    padding: 6px 10px !important;
     min-width: 0;
     justify-content: center;
   }
   :global(:root.phone) .episode-card .mb-15 {
-    margin-bottom: 4px !important;
+    margin-bottom: 3px !important;
     align-items: center;
   }
   :global(:root.phone) .episode-card .title {
-    font-size: 14px !important;
-    line-height: 18px !important;
+    font-size: 13.5px !important;
+    line-height: 17px !important;
     -webkit-line-clamp: 2 !important;
     word-break: normal !important;
+  }
+  :global(:root.phone) .episode-card .ml-auto.pl-5 {
+    font-size: 11.5px;
+    color: hsla(0, 0%, 100%, 0.52);
   }
   :global(:root.phone) .episode-card .ep-summary {
     display: none !important;
   }
   :global(:root.phone) .episode-card .ep-date {
-    font-size: 12px !important;
+    font-size: 11.5px !important;
     margin-bottom: 0 !important;
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(0, 0%, 100%, 0.54);
   }
   :global(:root.phone) .episode-card .torrent-button-container {
     opacity: 1 !important;

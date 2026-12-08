@@ -71,7 +71,7 @@
    *
    * @type {string[]}
    */
-  const PHONE_PRIMARY_TABS = [page.HOME, page.SEARCH, page.SCHEDULE, page.TORRENT_MANAGER]
+  const PHONE_PRIMARY_TABS = [page.HOME, page.TORRENT_MANAGER, page.SEARCH, page.SCHEDULE]
   const PHONE_DRAWER_ORDER = [modal.PROFILE, modal.NOTIFICATIONS, page.WATCH_TOGETHER, page.SETTINGS, page.UI_SHOWCASE, 'UPDATE_DOWNLOADING', 'UPDATE_READY', 'DONATE']
 
   $: barItems = (() => {

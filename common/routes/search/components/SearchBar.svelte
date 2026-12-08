@@ -324,39 +324,19 @@
         aria-label='Filters'
         on:click={() => { searchTextInput?.blur?.(); phoneFilterOpen = true }}
       >
-        <SlidersHorizontal size='19' />
+        <SlidersHorizontal size='17' />
         {#if phoneActiveFilterCount > 0}
           <span class='phone-filter-count'>{phoneActiveFilterCount}</span>
         {/if}
       </button>
-    </div>
-
-    <input type='file' class='d-none' id='search-image' accept='image/*' on:input|preventDefault|stopPropagation={handleFile} />
-    <div class='phone-chip-strip'>
-      <button type='button' class='phone-chip' class:active={phoneActiveFilterCount > 0} on:click={() => { searchTextInput?.blur?.(); phoneFilterOpen = true }}>
-        <SlidersHorizontal size='14' />
-        <span>Filters{phoneActiveFilterCount ? ` (${phoneActiveFilterCount})` : ''}</span>
-      </button>
-      <button type='button' class='phone-chip' class:active={!!search.hideSubs} on:click={toggleSubs} disabled={search.disableSearch}>
-        <AudioLines size='14' />
-        <span>Dubbed</span>
-      </button>
-      {#if Helper.isAuthorized()}
-        <button type='button' class='phone-chip' class:active={!!(search.hideMyAnime || search.showMyAnime)} on:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime} disabled={search.disableHide || search.disableSearch}>
-          <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='14' />
-          <span>{search.hideMyAnime ? 'Hidden mine' : search.showMyAnime ? 'My anime' : 'Hide mine'}</span>
-        </button>
-      {/if}
-      {#if !search.scheduleList}
-        <label for='search-image' class='phone-chip mb-0'>
-          <ImageUp size='14' />
-          <span>Image</span>
-        </label>
-      {/if}
       {#if phoneActiveFilterCount > 0 || search.search}
-        <button type='button' class='phone-chip phone-chip-reset' on:click={searchClear}>
-          <FilterX size='14' />
-          <span>Reset</span>
+        <button
+          type='button'
+          class='phone-filter-btn phone-reset-btn'
+          aria-label='Reset filters'
+          on:click={searchClear}
+        >
+          <FilterX size='17' />
         </button>
       {/if}
     </div>
@@ -364,6 +344,28 @@
 
   <BottomSheet open={phoneFilterOpen} title='Filters & Sort' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false }}>
     <div class='phone-fs-stack'>
+      <div class='phone-fs-section'>
+        <div class='phone-fs-label'>Quick filters</div>
+        <div class='phone-fs-pills'>
+          <button
+            type='button'
+            class='phone-fs-pill'
+            class:selected={!!search.hideSubs}
+            disabled={search.disableSearch}
+            on:click={toggleSubs}
+          >Dubbed only</button>
+          {#if Helper.isAuthorized()}
+            <button
+              type='button'
+              class='phone-fs-pill'
+              class:selected={!!(search.hideMyAnime || search.showMyAnime)}
+              disabled={search.disableHide || search.disableSearch}
+              on:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
+            >{search.hideMyAnime ? 'Hiding my anime' : search.showMyAnime ? 'Only my anime' : 'Hide my anime'}</button>
+          {/if}
+        </div>
+      </div>
+
       {#if !search.scheduleList}
         <div class='phone-fs-section'>
           <div class='phone-fs-label'>Sort by</div>
@@ -675,30 +677,29 @@
 
 <style>
   .phone-search-shell {
-    background: var(--phone-glass, hsla(220, 12%, 7%, 0.88));
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    padding: calc(max(12px, var(--safe-area-top, 0px)) + 4px) 16px 10px;
+    background: var(--dark-color, hsl(220, 12%, 7%));
+    padding: calc(max(10px, var(--safe-area-top, 0px)) + 2px) 12px 8px;
     border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
   }
   .phone-search-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
   .phone-search-box {
     flex: 1 1 auto;
     min-width: 0;
-    height: 42px;
+    height: 36px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 6px 0 12px;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    gap: 6px;
+    padding: 0 4px 0 10px;
+    border-radius: 6px;
+    background: var(--dark-color-light, hsl(220, 10%, 13%));
+    border: 1px solid hsla(0, 0%, 100%, 0.07);
   }
   :global(.phone-search-icon) {
-    color: hsla(0, 0%, 100%, 0.52);
+    color: hsla(0, 0%, 100%, 0.5);
     flex-shrink: 0;
   }
   .phone-search-input {
@@ -708,19 +709,19 @@
     border: 0;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.94);
-    font-size: 14px;
+    font-size: 13.5px;
     outline: none;
   }
   .phone-search-input::placeholder {
     color: hsla(0, 0%, 100%, 0.45);
   }
   .phone-search-inline-btn {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 5px;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.72);
+    color: hsla(0, 0%, 100%, 0.68);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -728,81 +729,50 @@
   }
   .phone-filter-btn {
     position: relative;
-    width: 42px;
-    height: 42px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.88);
+    width: 36px;
+    height: 36px;
+    border: 1px solid hsla(0, 0%, 100%, 0.07);
+    border-radius: 6px;
+    background: var(--dark-color-light, hsl(220, 10%, 13%));
+    color: hsla(0, 0%, 100%, 0.85);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
   .phone-filter-btn.has-active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+    background: var(--gray-color-light, hsl(220, 10%, 24%));
+    color: #ffffff;
+  }
+  .phone-reset-btn {
+    color: #ff8e8e;
   }
   .phone-filter-count {
     position: absolute;
     top: -4px;
     right: -4px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
     border-radius: 999px;
     background: var(--accent-color, #e5204c);
     color: #fff;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
-  .phone-chip-strip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  .phone-chip-strip::-webkit-scrollbar {
-    display: none;
-  }
-  .phone-chip {
-    height: 32px;
-    padding: 0 11px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    color: hsla(0, 0%, 100%, 0.82);
-    font-size: 12.5px;
-    font-weight: 600;
-    white-space: nowrap;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .phone-chip.active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
-  }
-  .phone-chip-reset {
-    color: #ff8e8e;
-  }
   .phone-fs-stack {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 14px;
   }
   .phone-fs-label {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     color: hsla(0, 0%, 100%, 0.68);
-    margin-bottom: 8px;
+    margin-bottom: 6px;
   }
   .phone-fs-hint {
     font-weight: 500;
@@ -811,21 +781,21 @@
   .phone-fs-pills {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
   .phone-fs-pill {
-    min-height: 34px;
-    padding: 0 12px;
+    min-height: 30px;
+    padding: 0 10px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.86);
-    font-size: 13px;
+    border-radius: 5px;
+    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
+    color: hsla(0, 0%, 100%, 0.85);
+    font-size: 12.5px;
     font-weight: 600;
   }
   .phone-fs-pill.selected {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+    background: var(--gray-color-light, hsla(0, 0%, 100%, 0.2));
+    color: #ffffff;
   }
   .phone-fs-pill.excluded {
     background: hsla(0, 72%, 34%, 0.45);
@@ -834,36 +804,36 @@
   }
   .phone-fs-select {
     width: 100%;
-    height: 40px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 6px;
+    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
     color: hsla(0, 0%, 100%, 0.92);
-    font-size: 14px;
+    font-size: 13px;
   }
   .phone-fs-footer {
     display: flex;
-    gap: 10px;
+    gap: 8px;
   }
   .phone-fs-btn-secondary {
     flex: 1 1 0;
-    height: 42px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    border-radius: 6px;
+    background: var(--dark-color-very-light, hsl(220, 10%, 16%));
     color: hsla(0, 0%, 100%, 0.88);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
   }
   .phone-fs-btn-primary {
     flex: 1.5 1 0;
-    height: 42px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 6px;
     background: #ffffff;
     color: hsl(220, 12%, 7%);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
   }
   .search-tags-row {

@@ -864,7 +864,7 @@
       {anilistClient.title(media)}
     </div>
     <div class="note-line" class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
-    <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
+    <div class="missed-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
         <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '-'}</span>
@@ -1374,5 +1374,31 @@
       gap: 0.3rem;
       font-size: 1.4rem;
     }
+  }
+  /* Android Phone: match SmallCard cover aspect ratio, crisp PC rounding, and centered PC metadata. */
+  :global(:root.phone) .item {
+    aspect-ratio: auto !important;
+  }
+  :global(:root.phone) .poster-hitbox :global(.cover-img) {
+    aspect-ratio: 161 / 230 !important;
+    border-radius: 0.4rem !important;
+  }
+  :global(:root.phone) .missed-meta-row {
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 8px;
+    font-size: 11px !important;
+    line-height: 14px !important;
+    margin-top: 4px !important;
+  }
+  :global(:root.phone) .missed-meta-row :global(svg) {
+    width: 12px !important;
+    height: 12px !important;
+    padding: 0 !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .missed-meta-row > div {
+    padding: 0 !important;
+    gap: 3px;
   }
 </style>

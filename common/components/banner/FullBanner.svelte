@@ -539,41 +539,24 @@
         </h1>
       {/if}
 
-      {#if scoreNumber || studioName || formatSub || currentStatic?.isAdult || $settings.cardAudio || statusLabel || heroGenres.length}
+      {#if scoreNumber || heroGenres.length || currentStatic?.isAdult || $settings.cardAudio}
         <div class='hero-meta'>
-          {#if scoreNumber || studioName || formatSub || currentStatic?.isAdult || $settings.cardAudio || statusLabel}
-            <div class='hero-facts'>
-              {#if scoreNumber}
-                <span class='fact fact-strong fact-score' title='Average score'>
-                  <Star size='1.3rem' fill='currentColor' strokeWidth='0' />{scoreNumber}
-                </span>
-              {/if}
-              {#if studioName}
-                <span class='fact fact-strong' title='Studio'>{studioName}</span>
-              {/if}
-              {#if currentStatic?.isAdult}
-                <span class='fact'><b class='fact-tag'>18+</b></span>
-              {/if}
-              {#if formatSub}<span class='fact'>{formatSub}</span>{/if}
-              {#if $settings.cardAudio}
-                <span class='fact'><AudioLabel bind:media={currentStatic} banner={true} /></span>
-              {/if}
-              {#if statusLabel}
-                <span class='fact' class:fact-strong={isReleasing}>
-                  <span class:fact-live={isReleasing}>{statusLabel}</span>
-                </span>
-              {/if}
-            </div>
-          {/if}
-
-          {#if heroGenres.length}
-            <div class='hero-kicker'>
-              <!-- Each genre is its own piece, so on a phone the line breaks between genres, never inside one (review of 4 Dec). -->
-              <span class='fact'>
-                {#each heroGenres as genre, gi}<span class='hero-genre'>{#if gi > 0}<s>/</s>{/if}{genre}</span>{/each}
+          <div class='hero-facts'>
+            {#if scoreNumber}
+              <span class='fact fact-strong fact-score' title='Average score'>
+                <Star size='1.3rem' fill='currentColor' strokeWidth='0' />{scoreNumber}
               </span>
-            </div>
-          {/if}
+            {/if}
+            {#if currentStatic?.isAdult}
+              <span class='fact'><b class='fact-tag'>18+</b></span>
+            {/if}
+            {#each heroGenres as genre (genre)}
+              <span class='fact'>{genre}</span>
+            {/each}
+            {#if $settings.cardAudio}
+              <span class='fact'><AudioLabel bind:media={currentStatic} banner={true} /></span>
+            {/if}
+          </div>
         </div>
       {/if}
 
@@ -1321,56 +1304,71 @@
     }
   }
 
-  /* Android Phone Hero Polish (:root.phone only) */
+  /* Android Phone Hero: lycoris.cafe v2 BannerCard layout — score+genres fact row, 2-line synopsis, crisp PC buttons, zero dead bottom space. */
   :global(:root.phone) .hero-mobile-scrim {
     background: linear-gradient(
       0deg,
       var(--phone-bg, hsl(220, 12%, 7%)) 0%,
-      hsla(220, 12%, 7%, 0.94) 36%,
-      hsla(220, 12%, 7%, 0.45) 64%,
-      hsla(220, 12%, 7%, 0.12) 100%
+      hsla(220, 12%, 7%, 0.92) 34%,
+      hsla(220, 12%, 7%, 0.56) 62%,
+      hsla(220, 12%, 7%, 0.2) 100%
     ) !important;
   }
   :global(:root.phone) .hero-stagecol {
-    top: max(18px, var(--safe-area-top, 0px)) !important;
-    left: 16px !important;
-    right: 16px !important;
-    bottom: 14px !important;
-  }
-  :global(:root.phone) .hero-desc {
-    display: none !important;
+    top: max(14px, var(--safe-area-top, 0px)) !important;
+    left: 14px !important;
+    right: 14px !important;
+    bottom: 10px !important;
   }
   :global(:root.phone) .hero-logo-slot {
-    margin-bottom: 10px !important;
+    margin-bottom: 8px !important;
   }
   :global(:root.phone) .hero-meta {
-    margin-bottom: 14px !important;
+    margin-bottom: 8px !important;
   }
   :global(:root.phone) .hero-facts {
+    --sep: 14px;
     font-size: 13px !important;
     line-height: 18px !important;
+    max-height: 20px;
+    overflow: hidden;
     color: hsla(0, 0%, 100%, 0.84);
   }
-  :global(:root.phone) .hero-kicker {
-    font-size: 11px !important;
-    letter-spacing: 0.06em;
-    color: hsla(0, 0%, 100%, 0.68);
+  :global(:root.phone) .hero-desc {
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2 !important;
+    line-clamp: 2 !important;
+    margin-bottom: 10px !important;
+    font-size: 12.5px !important;
+    line-height: 1.45 !important;
+    color: hsla(0, 0%, 100%, 0.72);
   }
   :global(:root.phone) .hero-actions {
-    gap: 10px !important;
+    width: 100%;
+    gap: 8px !important;
   }
   :global(:root.phone) .hero-btn {
-    height: 42px !important;
-    border-radius: 8px !important;
-    font-size: 14px !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    border-radius: 6px !important;
+    font-size: 13px !important;
     font-weight: 700 !important;
   }
-  :global(:root.phone) .hero-btn-primary {
-    flex: 1.65 1 0 !important;
-  }
   :global(:root.phone) .hero-btn-secondary {
-    flex: 1 1 0 !important;
-    background: hsla(0, 0%, 100%, 0.12) !important;
-    backdrop-filter: blur(12px);
+    background: var(--dark-color-very-light, #25282d) !important;
+  }
+  :global(:root.phone) .hero-mobile-dashes {
+    margin-top: 8px !important;
+    margin-bottom: 0 !important;
+  }
+  :global(:root.phone) .mobile-dash {
+    height: 16px !important;
+    margin: 0 !important;
+  }
+  :global(:root.phone) .mobile-dash::before,
+  :global(:root.phone) .mobile-dash.on i {
+    top: 6px !important;
   }
 </style>

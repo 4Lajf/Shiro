@@ -67,15 +67,131 @@
   let allTags = false
   let revealedSpoilers = new Set()
   let tagsFor = null
+  /** How many tags fit on the single collapsed row beside the genres; null until measured. */
+  let tagRowLimit = null
   $: if (media?.id !== tagsFor) {
     tagsFor = media?.id
     allTags = false
     revealedSpoilers = new Set()
+    tagRowLimit = null
   }
-  $: shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN)
+  $: effectiveTagLimit = tagRowLimit ?? TAGS_SHOWN
+  $: shownTags = allTags ? tags : tags.slice(0, effectiveTagLimit)
+  $: hiddenTagCount = Math.max(0, tags.length - effectiveTagLimit)
 
   function revealSpoiler (name) {
     revealedSpoilers = new Set([...revealedSpoilers, name])
+  }
+
+  /**
+   * Watches the genres & tags row and computes how many tags fit on the first row alongside the genres,
+   * reserving room for the "N more" button whenever tags remain hidden (ported from lycoris-cafe-v2).
+   */
+  function watchChips (list, params) {
+    let current = params
+    let stopped = false
+
+    const measure = () => {
+      if (stopped || !list?.isConnected) return
+      const allOfThem = current?.tags || []
+      const genreList = current?.genres || []
+      const style = getComputedStyle(list)
+      const rectWidth = list.getBoundingClientRect().width
+      const width = Math.min(list.clientWidth, rectWidth || list.clientWidth)
+      if (width <= 0) {
+        tagRowLimit = null
+        return
+      }
+      if (allOfThem.length === 0) {
+        tagRowLimit = 0
+        return
+      }
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+      const available = width - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      const gap = parseFloat(style.columnGap) || 0.6 * rem
+
+      let used = 0
+      let onRow = 0
+      if (genreList.length > 0) {
+        for (const item of list.querySelectorAll(':scope > .chip.genre')) {
+          const itemWidth = item.getBoundingClientRect().width
+          if (itemWidth <= 0) continue
+          used += (onRow > 0 ? gap : 0) + itemWidth
+          onRow += 1
+        }
+      }
+
+      const scope = [...list.classList].filter((name) => name !== 'chips' && name !== 'split')
+      const probe = document.createElement('div')
+      probe.setAttribute('aria-hidden', 'true')
+      probe.style.cssText = 'position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap'
+      const copies = []
+      const isDone = !!current?.completed
+      for (const tag of allOfThem) {
+        const isSpoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler) && !isDone
+        const chip = document.createElement(isSpoiler ? 'button' : 'span')
+        chip.className = ['chip', 'tag', ...(isSpoiler ? ['spoiler'] : []), ...scope].join(' ')
+        if (isSpoiler) {
+          chip.tabIndex = -1
+          const icon = document.createElement('span')
+          icon.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
+          chip.append(icon)
+        }
+        const inner = document.createElement('span')
+        inner.className = ['tag-inner', ...scope].join(' ')
+        inner.append(tag.name)
+        if (tag.rank != null) {
+          const rank = document.createElement('span')
+          rank.className = ['tag-rank', ...scope].join(' ')
+          rank.textContent = `${tag.rank}%`
+          inner.append(rank)
+        }
+        chip.append(inner)
+        probe.append(chip)
+        copies.push(chip)
+      }
+      const moreCopy = document.createElement('button')
+      moreCopy.tabIndex = -1
+      moreCopy.className = ['chip', 'more', ...scope].join(' ')
+      moreCopy.textContent = `${allOfThem.length} more`
+      probe.append(moreCopy)
+
+      let fit = 0
+      try {
+        list.append(probe)
+        const moreWidth = Math.ceil(moreCopy.getBoundingClientRect().width)
+        for (let i = 0; i < copies.length; i += 1) {
+          const chipWidth = Math.ceil(copies[i].getBoundingClientRect().width)
+          const next = used + (onRow > 0 ? gap : 0) + chipWidth
+          const withMore = i < copies.length - 1 ? next + gap + moreWidth : next
+          if (withMore > available) break
+          used = next
+          onRow += 1
+          fit += 1
+        }
+      } finally {
+        probe.remove()
+      }
+      if (fit !== tagRowLimit) tagRowLimit = fit
+    }
+
+    const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure())
+    resizes?.observe(list)
+    requestAnimationFrame(measure)
+    if (typeof document !== 'undefined' && document.fonts) {
+      document.fonts.ready.then(() => { if (!stopped) measure() })
+    }
+
+    return {
+      update (nextParams) {
+        current = nextParams
+        requestAnimationFrame(measure)
+      },
+      destroy () {
+        stopped = true
+        resizes?.disconnect()
+      }
+    }
   }
 
   // The rest of AniList's facts, behind "More details". What the page's copy of the show has is shown at once; the rest (mean
@@ -149,15 +265,14 @@
     { label: 'Status', value: media?.status && words(media.status), airing: media?.status === 'RELEASING' },
     { label: topStudios.length > 1 ? 'Studios' : 'Studio', value: topStudios.join(', ') },
     { label: 'Source', value: media?.source && words(media.source) },
-    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null },
-    { label: shortSynonyms.length > 1 ? 'Synonyms' : 'Synonym', value: shortSynonyms.join(' · ') },
-    { label: 'Rated', value: media?.isAdult === true ? '18+' : null }
+    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null }
   ].filter(fact => fact.value)
 
   $: moreFacts = [
     { label: 'Episode Duration', value: media?.episodes !== 1 && media?.duration ? `${media.duration} min` : null },
     { label: 'End Date', value: endDate && endDate !== startDate ? endDate : null },
     { label: 'Country', value: countryMap[media?.countryOfOrigin] },
+    { label: 'Rated', value: media?.isAdult === true ? '18+' : null },
     { label: 'Mean Score', value: !scoreHidden && extraData?.meanScore && extraData.meanScore !== media?.averageScore ? Helper.formatScore(extraData.meanScore) : null },
     { label: 'Favourites', value: extraData?.favourites != null ? Number(extraData.favourites).toLocaleString() : null },
     { label: 'Hashtag', value: extraData?.hashtag }
@@ -176,9 +291,10 @@
     // Two links to the same site are told apart by their language.
     return out.map(link => ({ ...link, label: link.language && out.filter(other => other.site === link.site).length > 1 ? `${link.site} (${link.language})` : link.site }))
   }
+  $: allSynonyms = [...shortSynonyms, ...otherSynonyms]
   $: wideFacts = [
     { label: producers.length > 1 ? 'Producers' : 'Producer', text: producers.join(', ') },
-    { label: shortSynonyms.length ? (otherSynonyms.length > 1 ? 'Other Synonyms' : 'Other Synonym') : (otherSynonyms.length > 1 ? 'Synonyms' : 'Synonym'), text: otherSynonyms.join(' · ') }
+    { label: allSynonyms.length > 1 ? 'Synonyms' : 'Synonym', text: allSynonyms.join(' · ') }
   ].filter(fact => fact.text)
   $: hasMore = !!(moreFacts.length || wideFacts.length || rankings.length || links.length)
   $: hasTop = !!(stats.length || facts.length || genres.length || tags.length)
@@ -209,7 +325,7 @@
       </div>
     {/if}
     {#if genres.length || tags.length}
-      <div class='chips' class:split={stats.length || facts.length}>
+      <div class='chips position-relative' class:split={stats.length || facts.length} use:watchChips={{ id: media?.id, genres, tags, completed }}>
         {#each genres as genre (genre)}
           <span class='chip genre select-all'>{genre}</span>
         {/each}
@@ -225,9 +341,9 @@
             <span class='chip tag select-all' title={spoiler ? 'Spoiler tag' : undefined}><span class='tag-inner'>{tag.name}{#if tag.rank != null}<span class='tag-rank'>{tag.rank}%</span>{/if}</span></span>
           {/if}
         {/each}
-        {#if tags.length > TAGS_SHOWN}
+        {#if hiddenTagCount > 0}
           <button type='button' class='chip more pointer' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
-            {allTags ? 'Fewer' : `${tags.length - TAGS_SHOWN} more`}
+            {allTags ? 'Fewer' : `${hiddenTagCount} more`}
           </button>
         {/if}
       </div>
@@ -556,5 +672,61 @@
     .fact dt, .more-fact dt, .row-label, .chip, .tag-rank, .rank, .link, .more-toggle { font-size: 1.35rem; }
     .more-fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+  }
+  /* Android phone: crisp PC proportions & compact spacing (no giant touch pills or 7-row tag wall). */
+  :global(:root.phone) .about {
+    border-radius: 6px;
+  }
+  :global(:root.phone) .stats {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  :global(:root.phone) .stat {
+    min-height: 24px;
+  }
+  :global(:root.phone) .fact {
+    flex: 1 1 92px;
+    padding: 10px 12px;
+  }
+  :global(:root.phone) .fact dt,
+  :global(:root.phone) .more-fact dt,
+  :global(:root.phone) .row-label {
+    font-size: 10px;
+  }
+  :global(:root.phone) .fact dd,
+  :global(:root.phone) .more-fact dd {
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  :global(:root.phone) .chips {
+    padding: 10px 12px;
+    gap: 5px;
+  }
+  :global(:root.phone) .chip,
+  :global(:root.phone) button.chip {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .chip.genre {
+    padding: 0 10px;
+  }
+  :global(:root.phone) .tag-rank {
+    font-size: 11px;
+  }
+  :global(:root.phone) .more-panel {
+    padding: 12px;
+    gap: 12px;
+  }
+  :global(:root.phone) .more-toggle {
+    height: 34px;
+    min-height: 34px;
+    font-size: 12.5px;
+  }
+  :global(:root.phone) .link {
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 12px;
   }
 </style>

@@ -271,32 +271,39 @@
     width: 1.1rem;
     border-radius: 50%;
   }
-  /* Android Phone: clean 3-column card proportions without icon crowding across the 10px gutter. */
+  /* Android Phone: PC cover proportions & crisp PC rounding, with centered PC metadata & icons. */
   :global(:root.phone) .item {
     overflow: hidden;
     aspect-ratio: auto !important;
   }
   :global(:root.phone) .item :global(.cover-img) {
-    aspect-ratio: 7 / 10;
-    border-radius: 10px !important;
+    aspect-ratio: 161 / 230;
+    border-radius: 0.4rem !important;
   }
   :global(:root.phone) .title {
     font-size: 13px !important;
     line-height: 17px !important;
-    margin-top: 6px !important;
+    margin-top: 5px !important;
   }
   :global(:root.phone) .card-meta-row {
+    justify-content: center !important;
+    align-items: center !important;
     font-size: 11px !important;
     line-height: 14px !important;
     margin-top: 4px !important;
-    gap: 4px;
+    gap: 8px;
     overflow: hidden;
   }
   :global(:root.phone) .card-meta-row :global(svg) {
-    display: none !important;
+    display: inline-block !important;
+    width: 12px !important;
+    height: 12px !important;
+    padding: 0 !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .card-meta-row > div {
     padding: 0 !important;
+    gap: 3px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -1425,45 +1425,55 @@
     margin-bottom: 8px;
   }
   .phone-lib-signin-btn {
-    min-width: 132px;
-    height: 40px;
-    padding: 0 20px;
+    min-width: 112px;
+    height: 34px;
+    padding: 0 16px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 6px;
     background: #ffffff;
-    color: hsl(220, 12%, 7%);
-    font-size: 14px;
+    color: #111417;
+    font-size: 13px;
     font-weight: 700;
   }
   :global(:root.phone) .toolbar {
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 10px !important;
-    gap: 10px !important;
+    padding-top: calc(max(10px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 8px !important;
+    gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 24px !important;
+    font-size: 21px !important;
     font-weight: 800 !important;
   }
   :global(:root.phone) .toolbar > .d-flex {
     flex: 1 1 100%;
     order: 2;
-    gap: 8px !important;
+    gap: 6px !important;
+  }
+  :global(:root.phone) .toolbar .btn {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 10px !important;
+    border-radius: 6px !important;
+    font-size: 12.5px !important;
   }
   :global(:root.phone) .toolbar .filter-input {
     flex: 1 1 auto !important;
-    height: 40px !important;
+    height: 34px !important;
   }
   :global(:root.phone) .toolbar .filter-input input {
-    height: 40px !important;
-    border-radius: 8px !important;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    border-radius: 6px !important;
+    background: var(--dark-color-light) !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.08) !important;
+    font-size: 13px !important;
   }
   :global(:root.phone) .content {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 12px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 10px !important;
   }
   :global(:root.phone) .list-pane {
     border: 0 !important;
@@ -1478,7 +1488,7 @@
   :global(:root.phone) .library-list {
     display: flex !important;
     flex-direction: column !important;
-    gap: 10px;
+    gap: 8px;
     width: 100% !important;
     min-width: 0 !important;
   }
@@ -1486,11 +1496,11 @@
     display: flex !important;
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 10px;
-    padding: 12px !important;
-    border-radius: 14px !important;
-    border: 0 !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
+    gap: 8px;
+    padding: 10px 12px !important;
+    border-radius: 6px !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
+    background: var(--dark-color-light) !important;
     width: 100% !important;
     height: auto !important;
   }

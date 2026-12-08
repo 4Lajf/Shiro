@@ -24,7 +24,9 @@
 
   $: extras = showVideoExtras(media)
   $: sources = videoSourcesFor(media, $extras)
-  $: videos = sources.filter((source) => source.youtubeId || source.videoUrl)
+  // Openings & endings have their own ThemeSongs section (paired beside this player on wide screens),
+  // so keep Trailers & Videos strictly for trailers, PVs, and music videos (matching lycoris-cafe-v2).
+  $: videos = sources.filter((source) => source.source !== 'animethemes' && (source.youtubeId || source.videoUrl))
   $: present = videos.length > 0
   $: completed = media?.mediaListEntry?.status === 'COMPLETED'
 
@@ -541,5 +543,13 @@
     .browser-tab { font-size: 1.4rem; }
     .now-sub { font-size: 1.35rem; }
     .now-badge, .now-meta { font-size: 1.3rem; }
+  }
+  :global(:root.phone) .player-shell {
+    border-radius: 6px;
+  }
+  :global(:root.phone) .browser-tab {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
   }
 </style>

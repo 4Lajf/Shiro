@@ -587,8 +587,8 @@
     background: hsla(0, 0%, 100%, 0.24);
   }
   :global(:root.phone) .note-dialog {
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
-    border-radius: 20px 20px 0 0 !important;
+    background: var(--dark-color-light, #191c20) !important;
+    border-radius: 10px 10px 0 0 !important;
     border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
     max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
   }
@@ -600,13 +600,13 @@
   }
   :global(:root.phone) .note-foot {
     display: flex;
-    gap: 10px;
+    gap: 8px;
   }
   :global(:root.phone) .note-btn.primary {
     flex: 1 1 auto;
-    height: 42px !important;
-    border-radius: 8px !important;
-    font-size: 14px !important;
+    height: 36px !important;
+    border-radius: 6px !important;
+    font-size: 13.5px !important;
     font-weight: 700 !important;
   }
 </style>

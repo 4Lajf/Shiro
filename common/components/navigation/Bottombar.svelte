@@ -124,14 +124,12 @@
     --navbar-fixed-bottom-height: var(--bottombar-height) !important;
   }
   .navbar.phone-bottombar {
-    background: var(--phone-glass, hsla(220, 12%, 7%, 0.86)) !important;
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    border-top: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.08)) !important;
+    background: var(--dark-color) !important;
+    border-top: 1px solid var(--border-color-sp, hsla(0, 0%, 100%, 0.08)) !important;
   }
   .navbar.phone-bottombar .navbar-menu {
     padding-bottom: 0 !important;
-    padding-inline: 4px;
+    padding-inline: 2px;
   }
 
   .drawer {

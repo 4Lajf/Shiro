@@ -584,27 +584,32 @@
     background: #e6e7ea;
   }
 
-  /* Android Phone Sign-In row polish (:root.phone only) */
+  /* Android Phone Sign-In row polish (:root.phone only) — compact PC aesthetic, no wasted top gap. */
+  :global(:root.phone) .seasonal-sections {
+    padding-top: 8px !important;
+  }
   :global(:root.phone) .phone-signin-wrap {
-    padding-inline: 16px !important;
+    padding-inline: 14px !important;
   }
   :global(:root.phone) .phone-signin-row {
-    min-height: 56px;
-    padding: 10px 14px;
-    border-radius: 14px;
+    min-height: 44px;
+    padding: 8px 12px;
+    margin-bottom: 12px !important;
+    border-radius: 6px;
     background: var(--phone-surface-1, hsl(220, 10%, 11%));
     justify-content: space-between;
-    gap: 12px;
-    border: 0 !important;
+    gap: 10px;
+    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
+    font-size: 13px;
   }
   :global(:root.phone) .phone-signin-cta {
-    height: 34px !important;
-    min-height: 34px !important;
-    padding: 0 14px !important;
-    border-radius: 8px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 12px !important;
+    border-radius: 6px !important;
     background: #ffffff !important;
     color: hsl(220, 12%, 7%) !important;
     font-weight: 700 !important;
-    font-size: 13px !important;
+    font-size: 12.5px !important;
   }
 </style>

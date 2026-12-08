@@ -73,11 +73,11 @@
 
   /* Android Phone: Native inset surface-1 cards with inline right-aligned switches (saving ~40px vertical space per toggle). */
   :global(:root.phone) .setting-card {
-    background: var(--phone-surface-1, hsl(220, 10%, 11%)) !important;
-    border: 0 !important;
-    border-radius: 14px !important;
-    padding: 14px 16px !important;
-    margin-bottom: 10px !important;
+    background: var(--dark-color-light) !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
+    border-radius: 6px !important;
+    padding: 12px 14px !important;
+    margin-bottom: 8px !important;
   }
   :global(:root.phone) .setting-card .setting-copy > .font-size-16 {
     font-size: 15px !important;

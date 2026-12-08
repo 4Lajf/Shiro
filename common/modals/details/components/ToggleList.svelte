@@ -92,4 +92,10 @@
   .gallery :global(.small-card-ct) {
     height: 100% !important;
   }
+  :global(:root.phone) .gallery {
+    gap: 10px;
+  }
+  :global(:root.phone) .gallery :global(.item.small-card) {
+    width: 136px !important;
+  }
 </style>

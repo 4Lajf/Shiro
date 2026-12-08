@@ -23,6 +23,8 @@
   export let media
   export let viewAnime = false
   export let previewAnime = false
+  /** When true, render as a compact labeled "Edit" / "Add" button beside Watch Now (lycoris-cafe-v2 hero style). */
+  export let labeled = false
   // Real disable, not just a CSS pointer-events wrapper: sets the native `disabled` attribute on
   // the trigger button so it can't be opened by click OR keyboard (Enter/Space) — a disabled
   // native <button> is inert to both, and unfocusable, so no separate keydown guard is needed.
@@ -462,14 +464,25 @@
 </script>
 
 <svelte:window on:keydown|capture={onKey} />
-<div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class}>
-  <button type='button' id='list-btn' data-placement={previewAnime ? 'top-right' : 'top'} title='Your list entry' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !open })} disabled={disabled || !Helper.keepsList()}>
-    {#if media?.mediaListEntry}
-      <PencilLine size='1.7rem' />
-    {:else}
-      <Bookmark size='1.7rem' />
-    {/if}
-  </button>
+<div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class} class:is-labeled={labeled}>
+  {#if labeled}
+    {@const st = media?.mediaListEntry?.status}
+    <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} class='btn scoring-btn scoring-labeled shadow-none d-inline-flex align-items-center justify-content-center' use:click={() => toggleModal({ toggle: !open })} disabled={disabled || !Helper.keepsList()}>
+      {#if st}
+        <span class='list-status-dot' class:dot-done={st === 'COMPLETED'} class:dot-watching={st === 'CURRENT' || st === 'REPEATING'} class:dot-plan={st === 'PLANNING'} aria-hidden='true'></span>
+      {/if}
+      <PencilLine size='1.5rem' />
+      <span>{st ? 'Edit' : 'Add'}</span>
+    </button>
+  {:else}
+    <button type='button' id='list-btn' data-placement={previewAnime ? 'top-right' : 'top'} title='Your list entry' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !open })} disabled={disabled || !Helper.keepsList()}>
+      {#if media?.mediaListEntry}
+        <PencilLine size='1.7rem' />
+      {:else}
+        <Bookmark size='1.7rem' />
+      {/if}
+    </button>
+  {/if}
   {#if Helper.keepsList() && open && target}
     <!-- 'modal show': keeps TV-remote / keyboard arrow focus inside the editor (click.js). -->
     <div class='editor-layer modal show' use:portal>
@@ -616,6 +629,43 @@
     background: none;
     transition: none;
     overflow: visible;
+  }
+  .scoring-labeled {
+    height: 4.4rem;
+    padding: 0 1.6rem;
+    gap: 0.7rem;
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.14);
+    border-radius: 0.6rem;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.45rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .scoring-labeled:not([disabled]):hover,
+  .scoring-labeled:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.18);
+    border-color: hsla(var(--white-color-hsl), 0.24);
+  }
+  .list-status-dot {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: hsla(var(--white-color-hsl), 0.5);
+    flex-shrink: 0;
+  }
+  .list-status-dot.dot-watching { background: #4e84eb; }
+  .list-status-dot.dot-done { background: var(--success-color, #4ade80); }
+  .list-status-dot.dot-plan { background: #f5b942; }
+  :global(:root.phone) .scoring-labeled {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 12px;
+    gap: 6px;
+    border-radius: 6px;
+    font-size: 13px;
   }
   .editor-layer {
     position: fixed;

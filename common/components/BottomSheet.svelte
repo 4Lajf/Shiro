@@ -158,11 +158,11 @@
     max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
     display: flex;
     flex-direction: column;
-    background: var(--phone-sheet, hsl(220, 10%, 13%));
+    background: var(--dark-color-light, #191c20);
     border-top: 1px solid hsla(0, 0%, 100%, 0.09);
-    border-radius: 20px 20px 0 0;
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55);
-    padding-bottom: max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
+    padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
     overflow: hidden;
   }

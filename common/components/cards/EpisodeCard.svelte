@@ -345,17 +345,17 @@
       font-size: 1.4rem !important;
     }
   }
-  /* Android Phone: 264x148 landscape episode rail cards (>=35% peek of next card) with readable bottom scrim. */
+  /* Android Phone: 264x148 landscape episode rail cards with crisp PC rounding and readable bottom scrim. */
   :global(:root.phone) .episode-card {
-    padding: 8px 6px 12px !important;
+    padding: 6px 5px 10px !important;
   }
   :global(:root.phone) .item {
-    width: 264px !important;
-    contain-intrinsic-height: 204px;
+    width: 256px !important;
+    contain-intrinsic-height: 196px;
   }
   :global(:root.phone) .item .image {
-    height: 148px !important;
-    border-radius: 12px !important;
+    height: 144px !important;
+    border-radius: 6px !important;
   }
   :global(:root.phone) .item .image:after {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;

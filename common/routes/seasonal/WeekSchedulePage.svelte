@@ -375,94 +375,113 @@
     pointer-events: none;
   }
 
-  /* Android Phone Schedule: 7-day pill strip + clean single-day vertical timeline + skeleton loader. */
+  /* Android Phone Schedule: Old PC dark styling + flat PC day tabs (no horizontal 7-col scroll, no redundant day header). */
   :global(:root.phone) .toolbar {
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 10px !important;
-    gap: 10px !important;
+    padding-top: calc(max(10px, var(--safe-area-top, 0px)) + 2px) !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 8px !important;
+    gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 24px !important;
-    font-weight: 800 !important;
+    font-size: 20px !important;
+    font-weight: 700 !important;
+  }
+  :global(:root.phone) .week-nav {
+    gap: 4px !important;
+  }
+  :global(:root.phone) .week-nav .btn {
+    height: 32px !important;
+    min-height: 32px !important;
+    border-radius: 5px !important;
+    font-size: 12.5px !important;
+  }
+  :global(:root.phone) .week-nav .icon-control {
+    width: 32px !important;
+  }
+  :global(:root.phone) .week-label {
+    min-width: auto !important;
+    font-size: 12.5px !important;
+    padding: 0 4px !important;
   }
   :global(:root.phone) .content {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 12px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 10px !important;
   }
   .phone-day-strip {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 6px;
-    padding: 0 16px 12px;
+    gap: 4px;
+    padding: 0 14px 8px;
     flex-shrink: 0;
   }
   .phone-day-pill {
-    min-height: 48px;
-    padding: 5px 2px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    color: hsla(0, 0%, 100%, 0.68);
+    min-height: 38px;
+    padding: 4px 2px;
+    border: 1px solid hsla(0, 0%, 100%, 0.06);
+    border-radius: 5px;
+    background: var(--dark-color-very-light, hsl(220, 10%, 14%));
+    color: hsla(0, 0%, 100%, 0.62);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
   }
   .phone-day-pill.is-today:not(.active) {
-    box-shadow: inset 0 0 0 1.5px hsla(0, 0%, 100%, 0.35);
-    color: hsla(0, 0%, 100%, 0.92);
+    border-color: hsla(0, 0%, 100%, 0.24);
+    color: hsla(0, 0%, 100%, 0.9);
   }
+  /* Plain lighter fill per R6 matching PC StatusTabs (not giant white pill blocks). */
   .phone-day-pill.active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+    background: var(--gray-color-light, hsla(0, 0%, 100%, 0.18));
+    border-color: hsla(0, 0%, 100%, 0.18);
+    color: #ffffff;
   }
   .phone-day-dow {
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 13px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 12px;
     text-transform: uppercase;
   }
   .phone-day-num {
-    font-size: 15px;
-    font-weight: 800;
-    line-height: 18px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 14px;
   }
   .phone-day-dot {
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: transparent;
-  }
-  .phone-day-dot.has-shows {
-    background: currentColor;
-    opacity: 0.6;
+    display: none;
   }
   .phone-day-timeline {
     position: relative;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    border-radius: 14px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 5px;
+    background: var(--dark-color, hsl(220, 12%, 7%));
   }
   .phone-day-timeline :global(.week-col) {
     border-right: 0 !important;
     min-width: 0 !important;
     width: 100% !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  /* Active day tab already shows the day — hide redundant grey column header bar. */
+  .phone-day-timeline :global(.col-head) {
+    display: none !important;
   }
   .phone-sched-skeletons {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 8px;
+    gap: 8px;
+    padding-top: 6px;
   }
   .phone-sched-sk-row {
-    height: 76px;
-    padding: 10px;
-    border-radius: 14px;
+    height: 68px;
+    padding: 8px;
+    border-radius: 6px;
     background: var(--phone-surface-1, hsl(220, 10%, 11%));
     display: flex;
     align-items: center;
