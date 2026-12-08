@@ -88,7 +88,7 @@
     // Extension first-time setup & embedded local index server bridge
     import('@/modules/extensions/localIndex.js').then(({ initLocalIndexBridge }) => initLocalIndexBridge())
     // Pre-add default anime-index extension repo link once (disabled by default)
-    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources())
+    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources?.())
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
