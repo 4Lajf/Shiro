@@ -199,13 +199,14 @@
     --navbar-fixed-bottom-height: var(--bottombar-height) !important;
   }
   .navbar.phone-bottombar {
+    height: var(--bottombar-height);
+    padding: 0 !important;
     background: var(--dark-color) !important;
     border-top: 0 !important;
     box-shadow: 0 -1px 0 hsla(var(--black-color-hsl, 0, 0%, 0%), 0.35);
   }
   .navbar.phone-bottombar .navbar-menu {
-    padding-bottom: 0 !important;
-    padding-inline: 2px;
+    padding: 0 2px !important;
   }
 
   .drawer {

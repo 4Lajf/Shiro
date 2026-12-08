@@ -276,6 +276,15 @@
     transform-origin: top left;
     animation: menu-in .14s cubic-bezier(.2, .8, .2, 1);
   }
+  :global(:root.phone) .menu-panel {
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    scrollbar-width: none;
+  }
+  :global(:root.phone) .menu-panel::-webkit-scrollbar {
+    display: none;
+  }
   .menu-panel:global([data-side='top']) {
     transform-origin: bottom left;
     animation-name: menu-in-up;

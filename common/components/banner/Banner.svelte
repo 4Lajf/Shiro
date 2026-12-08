@@ -45,6 +45,6 @@
     }
   }
   :global(:root.phone) .banner-shell {
-    height: 340px;
+    height: 380px;
   }
 </style>

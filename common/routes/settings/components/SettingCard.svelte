@@ -67,7 +67,9 @@
     width: 100% !important;
     max-width: 100% !important;
   }
-  .setting-control :global(.btn:not(.btn-square):not(.input-group .btn)) {
+  .setting-control > :global(.btn:not(.btn-square)),
+  .setting-control :global(.flex-column > .btn:not(.btn-square)),
+  .setting-control :global(div:not(.d-flex):not(.input-group) > .btn:not(.btn-square)) {
     width: 100%;
   }
 
@@ -104,7 +106,8 @@
     width: auto !important;
     flex-shrink: 0;
   }
-  :global(:root.phone) .setting-control :global(.custom-switch label) {
+  /* Only hide redundant "On"/"Off" text on direct-child toggle cards, never on nested labeled switches inside multi-control cards. */
+  :global(:root.phone) .setting-control > :global(.custom-switch > label) {
     font-size: 0 !important;
     padding-left: 36px !important;
     min-height: 20px !important;
@@ -124,7 +127,7 @@
       width: auto;
       flex-shrink: 0;
     }
-    .setting-control :global(.custom-switch label) {
+    .setting-control > :global(.custom-switch > label) {
       font-size: 0 !important;
       padding-left: 38px !important;
       min-height: 22px;

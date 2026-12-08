@@ -176,10 +176,12 @@
     .nav-link-text { font-size: 1.4rem !important; }
   }
 
-  /* A phone's bottom bar: five equal slots, every icon the same size and line weight, its name under it. */
+  /* A phone's bottom bar: five equal slots, every icon the same size and line weight, centered vertically with its name under it. */
   :global(:root.phone) .navbar-button:not(.w-full) {
     flex: 1 1 0;
     min-width: 0;
+    height: 100%;
+    justify-content: center;
     margin-left: 0 !important;
     margin-right: 0 !important;
   }
@@ -190,10 +192,10 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    height: 54px;
+    height: 100% !important;
     padding: 0 2px !important;
     min-width: 0 !important;
-    gap: 4px;
+    gap: 3px;
     background: transparent !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) {

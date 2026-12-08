@@ -161,24 +161,26 @@
   <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  <div class='release-switch d-inline-flex align-items-center ml-15' class:d-none={SUPPORTS.isPhone} class:d-md-inline-flex={SUPPORTS.isPhone} role='tablist' aria-label='Episode audio'>
-    <button
-      type='button'
-      role='tab'
-      class='switch-opt'
-      class:active={mode === 'sub'}
-      aria-selected={mode === 'sub'}
-      use:click={() => setMode('sub')}
-    >Sub</button>
-    <button
-      type='button'
-      role='tab'
-      class='switch-opt'
-      class:active={mode === 'dub'}
-      aria-selected={mode === 'dub'}
-      use:click={() => setMode('dub')}
-    >Dub</button>
-  </div>
+  {#if !SUPPORTS.isPhone}
+    <div class='release-switch d-inline-flex align-items-center ml-15' role='tablist' aria-label='Episode audio'>
+      <button
+        type='button'
+        role='tab'
+        class='switch-opt'
+        class:active={mode === 'sub'}
+        aria-selected={mode === 'sub'}
+        use:click={() => setMode('sub')}
+      >Sub</button>
+      <button
+        type='button'
+        role='tab'
+        class='switch-opt'
+        class:active={mode === 'dub'}
+        aria-selected={mode === 'dub'}
+        use:click={() => setMode('dub')}
+      >Dub</button>
+    </div>
+  {/if}
   <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
   <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
 </span>

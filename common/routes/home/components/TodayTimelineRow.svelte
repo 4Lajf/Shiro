@@ -595,21 +595,32 @@
     width: 132px;
     aspect-ratio: auto;
   }
+  :global(:root.phone) .airing-line-spacer {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    padding-bottom: 5px !important;
+  }
   :global(:root.phone) .empty-today-box {
     width: 132px;
     aspect-ratio: 161 / 230;
     border-radius: 0.4rem;
     padding: 12px;
+    margin-bottom: 0 !important;
+    background: var(--dark-color-light);
+    border: 0;
   }
   :global(:root.phone) .empty-today-title {
     font-size: 13px !important;
     line-height: 17px !important;
-    margin-top: 5px;
+    min-height: 34px;
+    margin-top: 5px !important;
   }
   :global(:root.phone) .empty-schedule-btn {
-    min-height: 24px !important;
-    padding: 2px 0 !important;
+    height: 14px !important;
+    min-height: 14px !important;
+    padding: 0 !important;
     font-size: 11px !important;
+    line-height: 14px !important;
     margin-top: 4px !important;
   }
   :global(:root.phone) .empty-schedule-btn :global(svg) {

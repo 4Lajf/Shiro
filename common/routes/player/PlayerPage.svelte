@@ -4292,10 +4292,10 @@
               <button type='button' class='btn btn-sm' class:btn-primary={clipFormat === 'webm'} class:btn-secondary={clipFormat !== 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
               <button type='button' class='btn btn-sm' class:btn-primary={clipFormat === 'gif'} class:btn-secondary={clipFormat !== 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
             </div>
-            <label class='d-flex align-items-center font-size-13 text-white mb-0 pointer' style='gap: 0.45rem;'>
-              <input type='checkbox' disabled={clipExporting} bind:checked={clipIncludeSubs} />
-              <span>Burn in subtitles</span>
-            </label>
+            <div class='custom-checkbox d-flex align-items-center mb-0'>
+              <input type='checkbox' id='clip-include-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
+              <label for='clip-include-subs' class='font-size-13 text-white mb-0 pointer'>Burn in subtitles</label>
+            </div>
           </div>
           {#if clipFormat === 'gif'}
             <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.75rem;'>

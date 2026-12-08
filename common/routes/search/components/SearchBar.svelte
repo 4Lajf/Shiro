@@ -122,8 +122,17 @@
     triggerSearchInput()
   }
 
-  const STATUS_CHOICES = [['RELEASING', 'Releasing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Not yet released'], ['CANCELLED', 'Cancelled']]
-  const YEAR_CHOICES = Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)
+  const PHONE_FORMAT_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    ...Object.entries(formatOptions).map(([value, label]) => ({ value, label }))
+  ]
+  const PHONE_STATUS_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    { value: 'RELEASING', label: 'Releasing' },
+    { value: 'FINISHED', label: 'Finished' },
+    { value: 'NOT_YET_RELEASED', label: 'Not yet released' },
+    { value: 'CANCELLED', label: 'Cancelled' }
+  ]
 
   /** One pick from a sheet's list for a filter the PC bar keeps as a list ('' clears it and any stale exclusions). */
   function setPhoneListFilter (key, val) {
@@ -132,13 +141,57 @@
     triggerSearchInput()
   }
 
+  let phoneYearDraft = search.year ? String(search.year) : ''
+  let lastSyncedPhoneYear = search.year || ''
+  $: if ((search.year || '') !== lastSyncedPhoneYear) {
+    lastSyncedPhoneYear = search.year || ''
+    phoneYearDraft = lastSyncedPhoneYear ? String(lastSyncedPhoneYear) : ''
+  }
+
+  function onPhoneYearInput (e) {
+    const raw = String(e.currentTarget.value || '').replace(/[^0-9]/g, '').slice(0, 4)
+    phoneYearDraft = raw
+    if (!raw) {
+      if (search.year) {
+        search.year = ''
+        lastSyncedPhoneYear = ''
+        triggerSearchInput()
+      }
+      return
+    }
+    if (raw.length === 4) {
+      const yr = Number(raw)
+      if (yr >= 1940 && yr <= currentYear + 1) {
+        search.year = yr
+        lastSyncedPhoneYear = yr
+        triggerSearchInput()
+      }
+    }
+  }
+
+  function onPhoneYearBlur () {
+    if (!phoneYearDraft) return
+    const yr = Number(phoneYearDraft)
+    if (Number.isFinite(yr) && yr >= 1940 && yr <= currentYear + 1) {
+      phoneYearDraft = String(yr)
+      if (search.year !== yr) {
+        search.year = yr
+        lastSyncedPhoneYear = yr
+        triggerSearchInput()
+      }
+    } else {
+      phoneYearDraft = search.year ? String(search.year) : ''
+    }
+  }
+
   let phoneGenresOpen = false
+  let phoneAllTagsOpen = false
   let phoneGenreQuery = ''
-  // Genres as they are; a typed word also finds tags, as the PC bar's one Genres list does.
+  // Genres as they are, with an expandable full Tags list below; typing searches every genre and tag.
   $: phoneGenreNeedle = phoneGenreQuery.trim().toLowerCase()
-  $: phoneGenreChoices = phoneGenreNeedle
-    ? [...genreList, ...tagList].filter(name => name.toLowerCase().includes(phoneGenreNeedle)).slice(0, 30)
-    : genreList
+  $: phoneSearchMatches = phoneGenreNeedle
+    ? [...genreList, ...tagList].filter(name => name.toLowerCase().includes(phoneGenreNeedle))
+    : []
   $: phoneGenresLocked = !!search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))
   $: phonePickedGenres = [
     ...searchTags.tags.map(name => ({ name, excluded: false })),
@@ -359,61 +412,94 @@
     </div>
   </form>
 
-  <BottomSheet open={phoneFilterOpen} title='Filters' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false; phoneGenreQuery = '' }}>
+  <BottomSheet open={phoneFilterOpen} title='Filters' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false; phoneGenreQuery = ''; phoneAllTagsOpen = false }}>
     <div class='phone-fs-stack'>
       <div class='phone-fs-grid'>
         {#if !search.scheduleList}
-          <label class='phone-fs-field'>
+          <div class='phone-fs-field'>
             <span class='phone-fs-label'>Sort</span>
-            <select class='phone-fs-select' disabled={search.disableSearch} value={sortMenuOptions.some(o => o.value === (search.sort || '')) ? (search.sort || '') : ''} on:change={(e) => { search.sort = e.currentTarget.value; clearTags(); triggerSearchInput() }}>
-              {#each sortMenuOptions as opt (opt.label)}
-                <option value={opt.value}>{opt.label}</option>
-              {/each}
-            </select>
-          </label>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Sort'
+              options={sortMenuOptions}
+              value={sortMenuOptions.some(o => o.value === (search.sort || '')) ? (search.sort || '') : ''}
+              disabled={search.disableSearch}
+              on:change={(e) => { search.sort = e.detail; clearTags(); triggerSearchInput() }}
+            />
+          </div>
         {/if}
-        <label class='phone-fs-field'>
+        <div class='phone-fs-field'>
           <span class='phone-fs-label'>Format</span>
-          <select class='phone-fs-select' disabled={search.disableSearch} value={(Array.isArray(search.format) && search.format[0]) || ''} on:change={(e) => setPhoneListFilter('format', e.currentTarget.value)}>
-            <option value=''>Any</option>
-            {#each Object.entries(formatOptions) as [key, label] (key)}
-              <option value={key}>{label}</option>
-            {/each}
-          </select>
-        </label>
+          <SelectMenu
+            variant='control'
+            class='phone-fs-menu'
+            label='Format'
+            placeholder='Any'
+            options={PHONE_FORMAT_OPTIONS}
+            value={(Array.isArray(search.format) && search.format[0]) || ''}
+            disabled={search.disableSearch}
+            on:change={(e) => setPhoneListFilter('format', e.detail)}
+          />
+        </div>
         {#if !search.scheduleList}
-          <label class='phone-fs-field'>
+          <div class='phone-fs-field'>
             <span class='phone-fs-label'>Status</span>
-            <select class='phone-fs-select' disabled={search.disableSearch} value={(Array.isArray(search.status) && search.status[0]) || ''} on:change={(e) => setPhoneListFilter('status', e.currentTarget.value)}>
-              <option value=''>Any</option>
-              {#each STATUS_CHOICES as [key, label] (key)}
-                <option value={key}>{label}</option>
-              {/each}
-            </select>
-          </label>
-          <label class='phone-fs-field'>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Status'
+              placeholder='Any'
+              options={PHONE_STATUS_OPTIONS}
+              value={(Array.isArray(search.status) && search.status[0]) || ''}
+              disabled={search.disableSearch}
+              on:change={(e) => setPhoneListFilter('status', e.detail)}
+            />
+          </div>
+          <div class='phone-fs-field'>
             <span class='phone-fs-label'>Season</span>
-            <select class='phone-fs-select' disabled={search.disableSearch} value={search.season || ''} on:change={(e) => { search.season = e.currentTarget.value; triggerSearchInput() }}>
-              {#each SEASON_OPTIONS as opt (opt.value)}
-                <option value={opt.value}>{opt.label}</option>
-              {/each}
-            </select>
-          </label>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Season'
+              placeholder='Any'
+              options={SEASON_OPTIONS}
+              value={search.season || ''}
+              disabled={search.disableSearch}
+              on:change={(e) => { search.season = e.detail; triggerSearchInput() }}
+            />
+          </div>
           <label class='phone-fs-field'>
             <span class='phone-fs-label'>Year</span>
-            <select class='phone-fs-select' disabled={search.disableSearch} value={search.year || ''} on:change={(e) => { search.year = e.currentTarget.value ? Number(e.currentTarget.value) : ''; triggerSearchInput() }}>
-              <option value=''>Any</option>
-              {#each YEAR_CHOICES as yr (yr)}
-                <option value={yr}>{yr}</option>
-              {/each}
-            </select>
+            <input
+              type='number'
+              inputmode='numeric'
+              min='1940'
+              max={currentYear + 1}
+              placeholder='Any'
+              class='phone-fs-input no-bubbles'
+              disabled={search.disableSearch}
+              value={phoneYearDraft}
+              on:input={onPhoneYearInput}
+              on:blur={onPhoneYearBlur}
+            />
           </label>
         {/if}
+        <div class='phone-fs-field'>
+          <span class='phone-fs-label'>Audio</span>
+          <div class='phone-fs-toggle-box'>
+            <label class='phone-fs-toggle-text' for='phone-fs-dubbed'>Dubbed only</label>
+            <div class='custom-switch phone-fs-switch'>
+              <input type='checkbox' id='phone-fs-dubbed' checked={!!search.hideSubs} disabled={search.disableSearch} on:change={toggleSubs} />
+              <label for='phone-fs-dubbed' aria-label='Dubbed only'></label>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class='phone-fs-block'>
         <button type='button' class='phone-fs-row phone-fs-row-btn' aria-expanded={phoneGenresOpen} disabled={phoneGenresLocked} on:click={() => { phoneGenresOpen = !phoneGenresOpen }}>
-          <span class='phone-fs-row-label'>Genres</span>
+          <span class='phone-fs-row-label'>Genres &amp; Tags</span>
           <span class='phone-fs-row-value'>{phonePickedGenres.length ? `${phonePickedGenres.length} chosen` : 'Any'}</span>
           <ChevronDown size='16' class={phoneGenresOpen ? 'phone-fs-chev open' : 'phone-fs-chev'} />
         </button>
@@ -429,32 +515,67 @@
         {#if phoneGenresOpen && !phoneGenresLocked}
           <div class='phone-fs-genres'>
             <input type='search' class='phone-fs-find no-bubbles' autocomplete='off' spellcheck='false' placeholder='Find a genre or tag' bind:value={phoneGenreQuery} />
-            <div class='phone-fs-genre-grid'>
-              {#each phoneGenreChoices as genre (genre)}
+            {#if phoneGenreNeedle}
+              <div class='phone-fs-tag-scroll'>
+                <div class='phone-fs-tag-grid'>
+                  {#each phoneSearchMatches as item (item)}
+                    <button
+                      type='button'
+                      class='phone-fs-chip phone-fs-cell'
+                      class:selected={searchTags.tags.includes(item)}
+                      class:excluded={searchTags.tags_not.includes(item)}
+                      on:click={() => cyclePhoneGenre(item)}
+                    ><span>{item}</span></button>
+                  {:else}
+                    <div class='phone-fs-none'>Nothing by that name.</div>
+                  {/each}
+                </div>
+              </div>
+            {:else}
+              <div class='phone-fs-genre-grid'>
+                {#each genreList as genre (genre)}
+                  <button
+                    type='button'
+                    class='phone-fs-chip phone-fs-cell'
+                    class:selected={searchTags.tags.includes(genre)}
+                    class:excluded={searchTags.tags_not.includes(genre)}
+                    on:click={() => cyclePhoneGenre(genre)}
+                  ><span>{genre}</span></button>
+                {/each}
+              </div>
+              {#if tagList.length}
                 <button
                   type='button'
-                  class='phone-fs-chip phone-fs-cell'
-                  class:selected={searchTags.tags.includes(genre)}
-                  class:excluded={searchTags.tags_not.includes(genre)}
-                  on:click={() => cyclePhoneGenre(genre)}
-                ><span>{genre}</span></button>
-              {:else}
-                <div class='phone-fs-none'>Nothing by that name.</div>
-              {/each}
-            </div>
+                  class='phone-fs-tags-toggle'
+                  aria-expanded={phoneAllTagsOpen}
+                  on:click={() => { phoneAllTagsOpen = !phoneAllTagsOpen }}
+                >
+                  <span>{phoneAllTagsOpen ? 'Hide tags' : `Show all tags (${tagList.length})`}</span>
+                  <ChevronDown size='15' class={phoneAllTagsOpen ? 'phone-fs-chev open' : 'phone-fs-chev'} />
+                </button>
+                {#if phoneAllTagsOpen}
+                  <div class='phone-fs-tag-scroll'>
+                    <div class='phone-fs-tag-grid'>
+                      {#each tagList as tag (tag)}
+                        <button
+                          type='button'
+                          class='phone-fs-chip phone-fs-cell'
+                          class:selected={searchTags.tags.includes(tag)}
+                          class:excluded={searchTags.tags_not.includes(tag)}
+                          on:click={() => cyclePhoneGenre(tag)}
+                        ><span>{tag}</span></button>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+              {/if}
+            {/if}
             <div class='phone-fs-hint'>Tap to include, again to exclude, once more to clear.</div>
           </div>
         {/if}
       </div>
 
       <div class='phone-fs-block'>
-        <div class='phone-fs-row'>
-          <label class='phone-fs-row-label' for='phone-fs-dubbed'>Dubbed only</label>
-          <div class='custom-switch phone-fs-switch'>
-            <input type='checkbox' id='phone-fs-dubbed' checked={!!search.hideSubs} disabled={search.disableSearch} on:change={toggleSubs} />
-            <label for='phone-fs-dubbed' aria-label='Dubbed only'></label>
-          </div>
-        </div>
         {#if Helper.isAuthorized()}
           {#if useMyAnimeCycle}
             <div class='phone-fs-row'>
@@ -487,7 +608,7 @@
 
     <svelte:fragment slot='footer' let:close>
       <div class='phone-fs-footer'>
-        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; searchClear() }}>Reset all</button>
+        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; phoneYearDraft = ''; searchClear() }}>Reset all</button>
         <button type='button' class='phone-fs-btn-primary' on:click={close}>Show results</button>
       </div>
     </svelte:fragment>
@@ -805,7 +926,21 @@
     font-weight: 600;
     color: hsla(0, 0%, 100%, 0.56);
   }
-  .phone-fs-select {
+  .phone-fs-field :global(.phone-fs-menu) {
+    width: 100%;
+    height: 36px !important;
+    padding: 0 10px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background-color: var(--dark-color-very-light) !important;
+    color: hsla(0, 0%, 100%, 0.92) !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+  }
+  .phone-fs-field :global(.phone-fs-menu.empty) {
+    color: hsla(0, 0%, 100%, 0.62) !important;
+  }
+  .phone-fs-input {
     width: 100%;
     height: 36px;
     padding: 0 10px;
@@ -816,9 +951,38 @@
     font-size: 13px;
     font-weight: 600;
     outline: none;
+    box-shadow: none !important;
   }
-  .phone-fs-select:disabled {
+  .phone-fs-input::placeholder {
+    color: hsla(0, 0%, 100%, 0.48);
+    font-weight: 500;
+  }
+  .phone-fs-input:disabled {
     opacity: 0.5;
+  }
+  .phone-fs-toggle-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 36px;
+    padding: 0 8px 0 10px;
+    margin: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    cursor: pointer;
+  }
+  .phone-fs-toggle-text {
+    flex: 1 1 auto;
+    margin: 0;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.9);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .phone-fs-block {
     border-radius: 0.4rem;
@@ -905,6 +1069,34 @@
   .phone-fs-genre-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .phone-fs-tags-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(0, 0%, 100%, 0.78);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .phone-fs-tag-scroll {
+    max-height: 220px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .phone-fs-tag-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .phone-fs-tag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
   .phone-fs-chip {

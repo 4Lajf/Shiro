@@ -1304,15 +1304,15 @@
     }
   }
 
-  /* A phone's hero: the artwork clear in its upper half, the logo small at the left above the facts, two plain buttons. */
+  /* A phone's hero: clear artwork up top, full-width centered logo treatment over a smooth bottom scrim, clean metadata & actions. */
   :global(:root.phone) .hero-mobile-scrim {
     background: linear-gradient(
       0deg,
       var(--dark-color) 0%,
-      hsla(var(--dark-color-hsl), 0.97) 24%,
-      hsla(var(--dark-color-hsl), 0.78) 40%,
-      hsla(var(--dark-color-hsl), 0.34) 54%,
-      hsla(var(--dark-color-hsl), 0) 68%
+      hsla(var(--dark-color-hsl), 0.96) 24%,
+      hsla(var(--dark-color-hsl), 0.72) 44%,
+      hsla(var(--dark-color-hsl), 0.24) 62%,
+      hsla(var(--dark-color-hsl), 0) 76%
     ) !important;
   }
   :global(:root.phone) .hero-art :global(.hero-backdrop) {
@@ -1323,43 +1323,60 @@
     left: 14px !important;
     right: 14px !important;
     bottom: 8px !important;
+    align-items: center !important;
   }
   :global(:root.phone) .hero-logo-slot {
-    align-items: flex-start !important;
-    margin-bottom: 8px !important;
+    align-items: center !important;
+    width: 100% !important;
+    margin-bottom: 10px !important;
   }
   :global(:root.phone) .hero-logo-hit {
-    align-items: flex-start !important;
+    width: 100% !important;
+    align-items: center !important;
   }
   :global(:root.phone) .hero-logo {
-    max-height: min(72px, 100%) !important;
-    max-width: 62% !important;
-    object-position: left bottom;
-    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.7));
+    max-height: min(94px, 100%) !important;
+    max-width: 80% !important;
+    width: auto;
+    object-position: center bottom;
+    filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.72));
   }
   :global(:root.phone) .hero-title-fallback {
-    font-size: 22px !important;
+    font-size: 23px !important;
     font-weight: 800 !important;
     line-height: 1.15 !important;
+    text-align: center;
     margin-bottom: 8px !important;
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
   }
   :global(:root.phone) .hero-meta {
     margin-bottom: 6px !important;
+    display: flex;
+    justify-content: center;
   }
   :global(:root.phone) .hero-facts {
     --sep: 14px;
+    justify-content: center;
+    margin-left: 0 !important;
+    clip-path: none !important;
     font-size: 12.5px !important;
     line-height: 18px !important;
     max-height: 20px;
     overflow: hidden;
     color: hsla(0, 0%, 100%, 0.84);
   }
+  :global(:root.phone) .hero-facts .fact:first-child {
+    padding-left: 0 !important;
+  }
+  :global(:root.phone) .hero-facts .fact:first-child::before {
+    display: none !important;
+  }
   :global(:root.phone) .hero-desc {
     display: -webkit-box !important;
     -webkit-line-clamp: 2 !important;
     line-clamp: 2 !important;
-    margin-bottom: 10px !important;
+    text-align: center;
+    margin-bottom: 12px !important;
     font-size: 12px !important;
     line-height: 1.45 !important;
     color: hsla(0, 0%, 100%, 0.72);

@@ -2035,16 +2035,19 @@
       </div>
       <div class='group-eps-list d-flex flex-column overflow-y-auto mb-15' style='gap: 0.4rem;'>
         {#each groupEpisodeItems as item (item.episode)}
-          <label class='group-ep-row d-flex align-items-center justify-content-between rounded-2 px-12 py-8 mb-0 pointer'>
-            <div class='d-flex align-items-center mw-0' style='gap: 0.75rem;'>
+          <div class='group-ep-row d-flex align-items-center justify-content-between rounded-2 px-12 py-8 mb-0 pointer'>
+            <div class='custom-checkbox d-flex align-items-center mw-0 flex-grow-1'>
               <input
                 type='checkbox'
+                id='group-ep-{item.episode}'
                 disabled={groupModalQueueing}
                 checked={groupSelectedEps.has(item.episode)}
                 on:change={() => toggleGroupEpisode(item.episode)}
               />
-              <span class='badge badge-primary font-size-11 flex-shrink-0'>Ep {item.episode}</span>
-              <span class='font-size-12 text-white text-truncate' title={item.result?.title || ''}>{item.result?.title || `Episode ${item.episode}`}</span>
+              <label for='group-ep-{item.episode}' class='d-flex align-items-center mw-0 mb-0 pointer flex-grow-1' style='gap: 0.65rem;'>
+                <span class='badge badge-primary font-size-11 flex-shrink-0'>Ep {item.episode}</span>
+                <span class='font-size-12 text-white text-truncate' title={item.result?.title || ''}>{item.result?.title || `Episode ${item.episode}`}</span>
+              </label>
             </div>
             <div class='d-flex align-items-center flex-shrink-0 font-size-11 text-white-50 pl-10' style='gap: 0.6rem;'>
               {#if item.result?.size}
@@ -2054,7 +2057,7 @@
                 <span>{item.result.seeders} S</span>
               {/if}
             </div>
-          </label>
+          </div>
         {/each}
       </div>
       <div class='d-flex align-items-center justify-content-end' style='gap: 0.6rem;'>

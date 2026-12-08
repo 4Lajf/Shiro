@@ -1,6 +1,7 @@
 <script>
   import { onDestroy } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
+  import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
   import { fadeIn, fadeOut } from '@/modules/util.js'
 
   /** @type {boolean} */
@@ -58,6 +59,7 @@
 
   function onKeydown (e) {
     if (open && e.key === 'Escape') {
+      if (escapePopover()) return
       e.stopPropagation()
       close()
     }
@@ -90,7 +92,7 @@
       aria-label='Close sheet'
       in:fadeIn={{ y: 0, startScale: 1, duration: 180 }}
       out:fadeOut={{ y: 0, endScale: 1, duration: 140 }}
-      on:click={close}
+      on:click={(e) => { if (!closedPopover(e)) close() }}
     ></button>
     <div
       class='bs-sheet'
@@ -109,7 +111,7 @@
         on:touchmove|passive={onHandleTouchMove}
         on:touchend={onHandleTouchEnd}
         on:touchcancel={onHandleTouchEnd}
-        on:click={close}
+        on:click={(e) => { if (!closedPopover(e)) close() }}
       >
         <div class='bs-handle'></div>
       </div>
