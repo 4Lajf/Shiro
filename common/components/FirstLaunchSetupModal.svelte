@@ -1426,20 +1426,20 @@
     flex-direction: column !important;
   }
   :global(:root.phone) .setup-rail {
-    padding: calc(max(12px, var(--safe-area-top, 0px)) + 6px) 16px 12px !important;
+    padding: max(10px, var(--safe-area-top, 0px)) 14px 10px !important;
     border-right: 0 !important;
     border-bottom: 1px solid var(--setup-divider) !important;
   }
   :global(:root.phone) .setup-steps {
     flex-direction: row !important;
-    margin-top: 10px !important;
+    margin-top: 8px !important;
     gap: 6px !important;
   }
   :global(:root.phone) .setup-step-btn {
     flex: 1 1 0 !important;
-    padding: 6px 8px !important;
+    padding: 5px 8px !important;
     gap: 6px !important;
-    border-radius: 6px !important;
+    border-radius: 5px !important;
   }
   :global(:root.phone) .setup-step-rail-sub,
   :global(:root.phone) .setup-rail-foot {
@@ -1450,26 +1450,28 @@
     min-height: 0 !important;
   }
   :global(:root.phone) .setup-step-head {
-    padding: 14px 16px 10px !important;
+    padding: 12px 14px 8px !important;
   }
   :global(:root.phone) .setup-step-body {
     flex: 1 1 0 !important;
-    padding: 4px 16px 16px !important;
+    padding: 4px 14px 14px !important;
   }
   :global(:root.phone) .setup-grid {
     grid-template-columns: 1fr !important;
+    gap: 8px !important;
   }
   :global(:root.phone) .seg-opt {
-    height: 32px !important;
-    font-size: 13px !important;
+    height: 30px !important;
+    font-size: 12.5px !important;
+    border-radius: 4px !important;
   }
   :global(:root.phone) .setup-btn {
-    height: 36px !important;
+    height: 34px !important;
     padding: 0 14px !important;
-    border-radius: 6px !important;
+    border-radius: 5px !important;
     font-size: 13px !important;
   }
   :global(:root.phone) .setup-foot {
-    padding: 10px 16px calc(max(12px, var(--safe-area-bottom, 0px)) + 4px) !important;
+    padding: 10px 14px max(10px, var(--safe-area-bottom, 0px)) !important;
   }
 </style>

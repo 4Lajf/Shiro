@@ -44,4 +44,7 @@
       height: clamp(46rem, 56vh, 72rem);
     }
   }
+  :global(:root.phone) .banner-shell {
+    height: 340px;
+  }
 </style>

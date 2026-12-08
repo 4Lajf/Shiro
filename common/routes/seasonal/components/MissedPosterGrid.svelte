@@ -113,4 +113,21 @@
   .seasonal-row.no-fade::after {
     display: none;
   }
+  :global(:root.phone) .seasonal-gallery {
+    margin: 0 -14px;
+    padding-left: 9px !important;
+    padding-right: 14px !important;
+  }
+  :global(:root.phone) .seasonal-gallery :global(.item.small-card) {
+    width: 132px !important;
+  }
+  :global(:root.phone) .seasonal-row::after {
+    right: -14px;
+    width: 36px;
+  }
+  :global(:root.phone) .seasonal-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 10px;
+    row-gap: 12px;
+  }
 </style>

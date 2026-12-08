@@ -1481,15 +1481,16 @@ input[type='range']:not(.custom-range) {
   cursor: pointer;
   margin: 0;
   padding: 0;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
 }
 input[type='range']:not(.custom-range)::-webkit-slider-runnable-track {
-  height: 0.5rem;
+  height: 4px;
   border-radius: 999px;
   background: linear-gradient(
     to right,
-    var(--tertiary-color) 0%,
-    var(--tertiary-color) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.78) 0%,
+    hsla(var(--white-color-hsl), 0.78) var(--range-pct, 0%),
     hsla(var(--white-color-hsl), 0.16) var(--range-pct, 0%),
     hsla(var(--white-color-hsl), 0.16) 100%
   );
@@ -1497,45 +1498,46 @@ input[type='range']:not(.custom-range)::-webkit-slider-runnable-track {
 input[type='range']:not(.custom-range)::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 1.65rem;
-  height: 1.65rem;
-  margin-top: -0.575rem;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
-  background: var(--tertiary-color);
-  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 input[type='range']:not(.custom-range):hover::-webkit-slider-thumb,
 input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
-  transform: scale(1.12);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 input[type='range']:not(.custom-range)::-moz-range-track {
-  height: 0.5rem;
+  height: 4px;
   border-radius: 999px;
   background: hsla(var(--white-color-hsl), 0.16);
 }
 input[type='range']:not(.custom-range)::-moz-range-progress {
-  height: 0.5rem;
+  height: 4px;
   border-radius: 999px;
-  background: var(--tertiary-color);
+  background: hsla(var(--white-color-hsl), 0.78);
 }
 input[type='range']:not(.custom-range)::-moz-range-thumb {
-  width: 1.65rem;
-  height: 1.65rem;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
-  background: var(--tertiary-color);
-  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 @media (pointer: coarse) {
   input[type='range']:not(.custom-range) {
-    height: 3.6rem;
+    height: 30px;
   }
   input[type='range']:not(.custom-range)::-webkit-slider-thumb {
-    width: 2rem;
-    height: 2rem;
-    margin-top: -0.75rem;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
   }
 }
 
@@ -1551,8 +1553,8 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   --phone-sheet: hsl(220, 10%, 13%);
   --phone-hairline: hsla(0, 0%, 100%, 0.07);
   --phone-glass: hsla(220, 12%, 7%, 0.84);
-  --phone-gutter: 16px;
-  --phone-touch-min: 48px;
+  --phone-gutter: 14px;
+  --phone-touch-min: 36px;
 
   --dark-color-hsl: 220deg, 12%, 7% !important;
   --dark-color-light-hsl: 220deg, 10%, 11%;
@@ -1560,8 +1562,8 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   --dark-color-dim-hsl: 220deg, 12%, 5%;
   --default-bottombar-height: 54px;
   --bottombar-height: 54px;
-  --button-height: 34px;
-  --input-height: 36px;
+  --button-height: 32px;
+  --input-height: 34px;
   --nav-button-size: 20px;
 }
 
@@ -1577,13 +1579,27 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
 
 /* Crisp PC-style rounded-rectangle controls on phones (compact proportions matching desktop) */
 :root.phone .btn:not(.btn-sm):not(.phone-compact-btn) {
-  min-height: 34px;
-  border-radius: 6px;
+  min-height: 32px;
+  border-radius: 5px;
 }
 :root.phone .form-control:not(textarea) {
-  min-height: 36px;
-  border-radius: 6px;
-  font-size: 13.5px !important;
+  min-height: 34px;
+  border-radius: 5px;
+  font-size: 13px !important;
+}
+/* Sleek custom toggle switch sizing on phone (compact pill, no bloated Quartermoon stretch) */
+:root.phone .custom-switch label::before {
+  width: 36px !important;
+  height: 20px !important;
+  border-radius: 999px !important;
+}
+:root.phone .custom-switch label::after {
+  width: 14px !important;
+  height: 14px !important;
+  left: 3px !important;
+}
+:root.phone .custom-switch input[type='checkbox']:checked + label::after {
+  left: 19px !important;
 }
 
 /* Full-bleed edge-to-edge safe-area helper for phone pages */

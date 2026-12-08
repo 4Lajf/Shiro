@@ -9,6 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { unreadCount } from '@/modules/notification/manager.js'
+  import { Bell } from 'lucide-svelte'
   import { onMount, onDestroy } from 'svelte'
 
   /** @type {boolean} */
@@ -164,8 +165,10 @@
     <NavLink {sidebar} click={() => drawerOpen = !drawerOpen} text='More' class={`more-button ${drawerActive ? 'active' : ''} ${sidebar ? 'my-sm-h-auto' : ''}`}>
       <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
         <span /><span /><span />
-        {#if !sidebar && SUPPORTS.isPhone && $unreadCount > 0 && !drawerOpen}
-          <i class='more-unread-dot' aria-label='Unread notifications'></i>
+        {#if !sidebar && $unreadCount > 0 && !drawerOpen && drawerItems.includes(modal.NOTIFICATIONS)}
+          <span class='more-notify-badge' aria-label={`${$unreadCount} unread notifications`}>
+            <Bell size='9' strokeWidth='2.6' fill='currentColor' />
+          </span>
         {/if}
       </div>
     </NavLink>
@@ -213,22 +216,19 @@
     --line-height: 2px;
     --line-gap: 3.5px;
   }
-  :global(:root.phone) .more-icon {
-    margin: 0 !important;
-    width: 22px;
-    height: 22px;
-    --line-width: 18px;
-    --line-height: 2px;
-    --line-gap: 4px;
-  }
-  .more-unread-dot {
+  .more-notify-badge {
     position: absolute;
-    top: 1px;
-    right: 1px;
-    width: 7px;
-    height: 7px;
+    top: -4px;
+    right: -6px;
+    width: 15px;
+    height: 15px;
     border-radius: 50%;
     background: var(--notify-color, #af68fa);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 2px var(--dark-color, #111417);
     pointer-events: none;
   }
   :global(.nav-current-slot) {

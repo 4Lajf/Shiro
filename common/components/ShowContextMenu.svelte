@@ -494,39 +494,39 @@
     top: auto !important;
     width: 100% !important;
     max-width: 100% !important;
-    max-height: min(78dvh, calc(100dvh - 48px)) !important;
+    max-height: min(76dvh, calc(100dvh - 48px)) !important;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    background: var(--dark-color-light, #191c20) !important;
     border: 0 !important;
     border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
-    border-radius: 20px 20px 0 0 !important;
-    padding: 0 12px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55) !important;
+    border-radius: 10px 10px 0 0 !important;
+    padding: 0 10px max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
   }
   .phone-sheet-handle-wrap {
-    padding: 10px 0 8px;
+    padding: 8px 0 6px;
     display: flex;
     justify-content: center;
   }
   .phone-sheet-handle {
-    width: 38px;
-    height: 4px;
+    width: 36px;
+    height: 3.5px;
     border-radius: 999px;
     background: hsla(0, 0%, 100%, 0.24);
   }
   .phone-sheet-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 4px 8px 12px;
-    margin-bottom: 6px;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07));
+    gap: 10px;
+    padding: 4px 6px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid hsla(0, 0%, 100%, 0.07);
   }
   .phone-sheet-poster {
-    width: 38px;
-    height: 54px;
-    border-radius: 8px;
+    width: 34px;
+    height: 48px;
+    border-radius: 0.4rem;
     object-fit: cover;
     flex-shrink: 0;
   }
@@ -535,8 +535,8 @@
     flex: 1 1 auto;
   }
   .phone-sheet-title {
-    font-size: 15px;
-    line-height: 20px;
+    font-size: 14px;
+    line-height: 18px;
     font-weight: 700;
     color: hsla(0, 0%, 100%, 0.94);
     display: -webkit-box;
@@ -545,18 +545,18 @@
     overflow: hidden;
   }
   .phone-sheet-sub {
-    font-size: 12.5px;
-    line-height: 16px;
-    color: hsla(0, 0%, 100%, 0.6);
+    font-size: 12px;
+    line-height: 15px;
+    color: hsla(0, 0%, 100%, 0.56);
     margin-top: 2px;
   }
   .phone-action-sheet :global(.card-menu-item) {
-    min-height: 48px !important;
-    padding: 10px 12px !important;
-    border-radius: 12px !important;
-    font-size: 15px !important;
-    font-weight: 600;
-    gap: 12px !important;
+    min-height: 40px !important;
+    padding: 7px 10px !important;
+    border-radius: 6px !important;
+    font-size: 13.5px !important;
+    font-weight: 500;
+    gap: 10px !important;
   }
   .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
     display: none !important;

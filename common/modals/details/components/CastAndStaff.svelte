@@ -129,21 +129,22 @@
     margin-bottom: 1.2rem;
     gap: 1.2rem;
   }
-  /* Characters or staff: one control of two halves. */
+  /* Characters or staff: compact segmented control across all screens. */
   .tabs {
-    padding: .3rem;
-    gap: .2rem;
-    border-radius: .6rem;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 5px;
     background: hsla(var(--white-color-hsl), 0.06);
   }
   .tab {
-    height: 2.8rem;
-    padding: 0 1.4rem;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 11px;
     border: 0;
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: 4px;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.65);
-    font-size: 1.3rem;
+    font-size: 12.5px;
     font-weight: 500;
     line-height: 1;
     transition: background-color .15s ease, color .15s ease;
@@ -157,13 +158,14 @@
     background: hsla(var(--white-color-hsl), 0.13);
   }
   .fold {
-    height: 2.8rem;
-    padding: 0 1rem;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 9px;
     border: 0;
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: 4px;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.6);
-    font-size: 1.25rem;
+    font-size: 12px;
     font-weight: 500;
     line-height: 1;
     font-variant-numeric: tabular-nums;
@@ -172,16 +174,6 @@
   .fold:hover, .fold:focus-visible {
     color: hsl(var(--white-color-hsl));
     background: hsla(var(--white-color-hsl), 0.07);
-  }
-  /* A touch screen: the Characters / Staff switch and the show-all button are big enough for a thumb and readable on a phone (review of 4 Dec). */
-  @media (pointer: coarse) {
-    .tab, .fold {
-      height: auto;
-      font-size: 1.3rem;
-      min-height: var(--button-height);
-      padding-top: .6rem;
-      padding-bottom: .6rem;
-    }
   }
   /* Up to three cards a row (at least 38rem wide); drops to two or one on narrower columns. The script reads this grid to count them. */
   .people {

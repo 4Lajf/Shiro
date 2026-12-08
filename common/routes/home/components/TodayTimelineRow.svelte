@@ -199,8 +199,8 @@
       <slot name='actions' />
       {#if hasAny}
         <div class='d-flex align-items-center row-arrows'>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
         </div>
       {/if}
     </div>
@@ -530,5 +530,85 @@
     .divider-sub {
       font-size: 1.4rem;
     }
+  }
+  :global(:root.phone) .today-timeline {
+    margin-bottom: 16px !important;
+  }
+  :global(:root.phone) .timeline-header {
+    min-height: 30px;
+    margin-bottom: 4px !important;
+  }
+  :global(:root.phone) .timeline-header h3 {
+    font-size: 16px !important;
+    line-height: 22px;
+  }
+  :global(:root.phone) .timeline-header .btn-square {
+    width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  :global(:root.phone) .timeline-header .btn-square :global(svg) {
+    width: 16px !important;
+    height: 16px !important;
+  }
+  :global(:root.phone) .row-arrows {
+    display: none !important;
+  }
+  :global(:root.phone) .seasonal-gallery {
+    margin: 0 -14px;
+    padding-left: 9px !important;
+    padding-right: 14px !important;
+  }
+  :global(:root.phone) .seasonal-gallery :global(.item.small-card) {
+    width: 132px !important;
+  }
+  :global(:root.phone) .empty-today-slot {
+    width: 142px;
+  }
+  :global(:root.phone) .empty-today-item {
+    width: 132px;
+    aspect-ratio: auto;
+  }
+  :global(:root.phone) .empty-today-box {
+    width: 132px;
+    aspect-ratio: 161 / 230;
+    border-radius: 0.4rem;
+    padding: 12px;
+  }
+  :global(:root.phone) .empty-today-title {
+    font-size: 13px !important;
+    line-height: 17px !important;
+    margin-top: 5px;
+  }
+  :global(:root.phone) .empty-schedule-btn {
+    min-height: 24px !important;
+    padding: 2px 0 !important;
+    font-size: 11px !important;
+    margin-top: 4px !important;
+  }
+  :global(:root.phone) .empty-schedule-btn :global(svg) {
+    width: 12px !important;
+    height: 12px !important;
+    padding: 0 !important;
+    margin-right: 4px;
+  }
+  :global(:root.phone) .timeline-divider {
+    padding: 22px 2px 8px;
+    height: 220px;
+  }
+  :global(:root.phone) .divider-arrow-body {
+    font-size: 11px !important;
+    padding: 5px 14px 5px 9px;
+  }
+  :global(:root.phone) .divider-sub {
+    font-size: 10px !important;
+  }
+  :global(:root.phone) .seasonal-row::after {
+    right: -14px;
+    width: 36px;
   }
 </style>

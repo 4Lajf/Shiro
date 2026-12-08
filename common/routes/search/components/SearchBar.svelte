@@ -10,7 +10,7 @@
 </script>
 
 <script>
-  import { traceAnime, genreIcons, genreList, tagList } from '@/modules/anime/anime.js'
+  import { genreIcons, genreList, tagList } from '@/modules/anime/anime.js'
   import { currentYear } from '@/modules/providers/anilist/anilist.js'
   import { page } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
@@ -22,7 +22,7 @@
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
-  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
 
   const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
   const SEASON_OPTIONS = [
@@ -223,20 +223,6 @@
     }
   }
 
-  function handleFile({ target }) {
-    const { files } = target
-    if (files?.[0]) {
-      toast.promise(traceAnime(files[0]), {
-        description: 'You can also paste an URL to an image.',
-        loading: 'Looking up anime for image...',
-        success: 'Found anime for image!',
-        error:
-          'Couldn\'t find anime for specified image! Try to remove black bars, or use a more detailed image.'
-      })
-      target.value = null
-    }
-  }
-
   let voiceSearching = false
   async function handleVoiceSearch () {
     if (voiceSearching || search.disableSearch) return
@@ -412,8 +398,8 @@
         </div>
 
         <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Season &amp; Year</div>
-          <div class='phone-fs-pills mb-10'>
+          <div class='phone-fs-label'>Season</div>
+          <div class='phone-fs-pills'>
             {#each SEASON_OPTIONS as opt (opt.value)}
               <button
                 type='button'
@@ -423,6 +409,10 @@
               >{opt.label}</button>
             {/each}
           </div>
+        </div>
+
+        <div class='phone-fs-section'>
+          <div class='phone-fs-label'>Year</div>
           <select
             class='phone-fs-select'
             aria-label='Year'
@@ -471,8 +461,8 @@
     </svelte:fragment>
   </BottomSheet>
 {:else}
-<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:pt-28px={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-20={SUPPORTS.isAndroid && !search.fileEdit} class:mt-20={!SUPPORTS.isAndroid && !search.fileEdit} class:mt-md-0={!SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
-  <div class='row'>
+<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:search-desktop-top={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-10={SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
+  <div class='row align-items-end'>
     <div class='col-lg col-sm-4 col-6 p-10 d-flex flex-column justify-content-end' class:d-advanced-title={advancedSearch}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center {advancedSearch} font-scale-24'>
         <Type class='mr-10 block-scale-30'/>
@@ -515,30 +505,34 @@
         <CustomDropdown id={`tags-input`} bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} placeholder='Any genre' disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
       </div>
     </div>
-    <div class='col-lg col-sm-4 col-12 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-lg col-sm-4 col-6 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <CalendarRange class='mr-10 block-scale-30'/>
         <div>Season</div>
       </div>
-      <div class='d-flex align-items-center'>
-        <div class='input-group'>
-          <SelectMenu
-            variant='control'
-            class='bg-dark-light border-right-dark radius-right-0'
-            label='Season'
-            placeholder='Season'
-            options={SEASON_OPTIONS}
-            value={search.season || ''}
-            disabled={search.disableSearch}
-            on:change={(event) => {
-              search.season = event.detail
-              form?.dispatchEvent(new Event('input', { bubbles: true }))
-            }}
-          />
-        </div>
-        <div class='input-group'>
-          <CustomDropdown id={`year-input`} class='radius-left-0' bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Year' bind:disabled={search.disableSearch}/>
-        </div>
+      <div class='input-group'>
+        <SelectMenu
+          variant='control'
+          class='bg-dark-light'
+          label='Season'
+          placeholder='Season'
+          options={SEASON_OPTIONS}
+          value={search.season || ''}
+          disabled={search.disableSearch}
+          on:change={(event) => {
+            search.season = event.detail
+            form?.dispatchEvent(new Event('input', { bubbles: true }))
+          }}
+        />
+      </div>
+    </div>
+    <div class='col-lg col-sm-4 col-6 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+      <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
+        <Leaf class='mr-10 block-scale-30'/>
+        <div>Year</div>
+      </div>
+      <div class='input-group'>
+        <CustomDropdown id={`year-input`} bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Any year' bind:disabled={search.disableSearch}/>
       </div>
     </div>
     <div class='col-sm col-6 p-10 z-3 d-flex {advancedSearch} flex-column justify-content-end'>
@@ -559,7 +553,7 @@
         <CustomDropdown id={`status-input`} bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} placeholder='Any status' bind:disabled={search.disableSearch}/>
       </div>
     </div>
-    <div class='col-sm col-12 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-sm col-6 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <ArrowDownWideNarrow class='mr-10 block-scale-30'/>
         <div>Sort</div>
@@ -580,65 +574,43 @@
         />
       </div>
     </div>
-    <div class='col-auto p-10 d-none d-advanced-search-toggle'>
-      <div class='align-self-end'>
-        <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:text-primary={!advancedSearch?.length}>
+    <div class='col-auto p-10 d-flex align-items-end search-action-group'>
+      <div class='d-none d-advanced-search-toggle'>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:text-primary={!advancedSearch?.length}>
           <label for='d-advanced-search-toggle' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <SlidersHorizontal size='1.625rem' />
           </label>
         </button>
       </div>
-    </div>
-    {#if !search.fileEdit}
-      <div class='col-auto p-10 d-flex'>
-        <div class='align-self-end'>
-          <button
-            class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1'
-            type='button'
-            title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
-            use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
-            on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
-            disabled={search.disableHide || search.disableSearch || !Helper.isAuthorized()}
-            class:text-primary={search.hideMyAnime}
-            class:text-octonary={search.showMyAnime}
-            class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
-          >
-            <label for='hide-my-anime' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-      <div class='col-auto p-10 d-flex'>
-        <div class='align-self-end'>
-          <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
-            <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <AudioLines size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-      <input type='file' class='d-none' id='search-image' accept='image/*' on:input|preventDefault|stopPropagation={handleFile} />
-      <div class='col-auto p-10 d-none' class:d-flex={!search.scheduleList}>
-        <div class='align-self-end'>
-          <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Image Search'>
-            <label for='search-image' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <ImageUp size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-    {/if}
-    <div class='col-auto p-10 d-flex'>
-      <div class='align-self-end'>
-        <button class='btn btn-square bg-dark-light d-flex align-items-center justify-content-center px-5 align-self-end border-0 z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
-          {#if !!sanitisedSearch?.length || search.disableSearch || search.clearNext}
-            <FilterX size='1.625rem' />
-          {:else}
-            <Filter size='1.625rem' />
-          {/if}
+      {#if !search.fileEdit}
+        <button
+          class='btn btn-square bg-dark-light px-5 border-0 z-1'
+          type='button'
+          title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
+          use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
+          on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
+          disabled={search.disableHide || search.disableSearch || !Helper.isAuthorized()}
+          class:text-primary={search.hideMyAnime}
+          class:text-octonary={search.showMyAnime}
+          class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
+        >
+          <label for='hide-my-anime' class='pointer mb-0 d-flex align-items-center justify-content-center'>
+            <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
+          </label>
         </button>
-      </div>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
+          <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
+            <AudioLines size='1.625rem' />
+          </label>
+        </button>
+      {/if}
+      <button class='btn btn-square bg-dark-light d-flex align-items-center justify-content-center px-5 border-0 z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
+        {#if !!sanitisedSearch?.length || search.disableSearch || search.clearNext}
+          <FilterX size='1.625rem' />
+        {:else}
+          <Filter size='1.625rem' />
+        {/if}
+      </button>
     </div>
   </div>
   <!-- One fixed-height row for the filter tags and the card-size toggles: no tall empty band above the grid, and no
@@ -676,9 +648,21 @@
 {/if}
 
 <style>
+  .search-desktop-top {
+    padding-top: 8px;
+  }
+  @media (min-width: 769px) {
+    .search-desktop-top {
+      padding-top: 28px;
+    }
+  }
+  .search-action-group {
+    gap: 0.6rem;
+    margin-left: auto;
+  }
   .phone-search-shell {
     background: var(--dark-color, hsl(220, 12%, 7%));
-    padding: calc(max(10px, var(--safe-area-top, 0px)) + 2px) 12px 8px;
+    padding: max(8px, var(--safe-area-top, 0px)) 14px 8px;
     border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
   }
   .phone-search-row {
@@ -689,12 +673,12 @@
   .phone-search-box {
     flex: 1 1 auto;
     min-width: 0;
-    height: 36px;
+    height: 34px;
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 0 4px 0 10px;
-    border-radius: 6px;
+    border-radius: 5px;
     background: var(--dark-color-light, hsl(220, 10%, 13%));
     border: 1px solid hsla(0, 0%, 100%, 0.07);
   }
@@ -709,17 +693,17 @@
     border: 0;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.94);
-    font-size: 13.5px;
+    font-size: 13px;
     outline: none;
   }
   .phone-search-input::placeholder {
     color: hsla(0, 0%, 100%, 0.45);
   }
   .phone-search-inline-btn {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.68);
     display: inline-flex;
@@ -729,10 +713,10 @@
   }
   .phone-filter-btn {
     position: relative;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border: 1px solid hsla(0, 0%, 100%, 0.07);
-    border-radius: 6px;
+    border-radius: 5px;
     background: var(--dark-color-light, hsl(220, 10%, 13%));
     color: hsla(0, 0%, 100%, 0.85);
     display: inline-flex;
@@ -766,17 +750,21 @@
   .phone-fs-stack {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
   .phone-fs-label {
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.68);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: hsla(0, 0%, 100%, 0.56);
     margin-bottom: 6px;
   }
   .phone-fs-hint {
     font-weight: 500;
-    color: hsla(0, 0%, 100%, 0.45);
+    text-transform: none;
+    letter-spacing: 0;
+    color: hsla(0, 0%, 100%, 0.42);
   }
   .phone-fs-pills {
     display: flex;
@@ -784,13 +772,13 @@
     gap: 6px;
   }
   .phone-fs-pill {
-    min-height: 30px;
+    min-height: 28px;
     padding: 0 10px;
     border: 0;
     border-radius: 5px;
     background: var(--dark-color-very-light, hsl(220, 10%, 16%));
     color: hsla(0, 0%, 100%, 0.85);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
   }
   .phone-fs-pill.selected {
@@ -804,13 +792,13 @@
   }
   .phone-fs-select {
     width: 100%;
-    height: 36px;
+    height: 34px;
     padding: 0 10px;
     border: 1px solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 6px;
+    border-radius: 5px;
     background: var(--dark-color-very-light, hsl(220, 10%, 16%));
     color: hsla(0, 0%, 100%, 0.92);
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .phone-fs-footer {
     display: flex;
@@ -818,22 +806,22 @@
   }
   .phone-fs-btn-secondary {
     flex: 1 1 0;
-    height: 36px;
+    height: 34px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 5px;
     background: var(--dark-color-very-light, hsl(220, 10%, 16%));
     color: hsla(0, 0%, 100%, 0.88);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
   }
   .phone-fs-btn-primary {
     flex: 1.5 1 0;
-    height: 36px;
+    height: 34px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 5px;
     background: #ffffff;
     color: hsl(220, 12%, 7%);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
   }
   .search-tags-row {

@@ -782,7 +782,7 @@
   />
 </SettingCard>
 <SettingCard title='Subtitle vertical position' description='Move subtitles up or down on screen (100% is default bottom, lower values lift subtitles higher).'>
-  <div class='d-flex align-items-center gap-10 mw-full w-300'>
+  <div class='d-flex align-items-center mw-full w-300' style='gap: 10px;'>
     <input
       type='range'
       min='0'
@@ -790,13 +790,19 @@
       step='1'
       aria-label='Subtitle vertical position'
       class='flex-grow-1'
+      style='--range-pct: {previewSubPos}%; min-width: 0;'
       value={previewSubPos}
       on:input={(e) => { settings.subtitlePos = Number(e.currentTarget.value) }}
     />
-    <span class='font-size-12 text-nowrap' style='min-width: 3.8rem; text-align: right'>{previewSubPos}%</span>
-    {#if previewSubPos !== 100}
-      <button type='button' class='btn btn-sm btn-secondary' on:click={() => { settings.subtitlePos = 100 }}>Reset</button>
-    {/if}
+    <span class='font-size-12 text-nowrap flex-shrink-0' style='width: 3.6rem; text-align: right; font-variant-numeric: tabular-nums;'>{previewSubPos}%</span>
+    <button
+      type='button'
+      class='btn btn-sm btn-secondary flex-shrink-0'
+      style='min-width: 4.8rem; {previewSubPos === 100 ? "visibility: hidden; pointer-events: none;" : ""}'
+      tabindex={previewSubPos === 100 ? -1 : 0}
+      aria-hidden={previewSubPos === 100 ? 'true' : undefined}
+      on:click={() => { settings.subtitlePos = 100 }}
+    >Reset</button>
   </div>
 </SettingCard>
 <SettingCard title='Subtitle preview' description='Live preview of how subtitles look with your current size, position, box, and styling settings.'>

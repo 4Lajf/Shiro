@@ -9,11 +9,11 @@
   const remembered = (() => { try { return localStorage.getItem(KEY) } catch { return null } })()
   /** @type {import('simple-store-svelte').Writable<'online' | 'syncplay'>} */
   // Syncplay runs on the desktop app only; default to the universal online lobby unless Syncplay was picked before.
-  export const lobbyKind = writable(SUPPORTS.isAndroid || remembered !== 'syncplay' ? 'online' : 'syncplay')
+  export const lobbyKind = writable(SUPPORTS.isAndroid || SUPPORTS.isPhone || remembered !== 'syncplay' ? 'online' : 'syncplay')
   lobbyKind.subscribe((kind) => { try { localStorage.setItem(KEY, kind) } catch {} })
 
   // An invite opens its own kind: a Syncplay link carries { syncplay }, a lobby code or link is a string.
-  COMMON.onLobbyInvite((payload) => { lobbyKind.value = !SUPPORTS.isAndroid && payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
+  COMMON.onLobbyInvite((payload) => { lobbyKind.value = !SUPPORTS.isAndroid && !SUPPORTS.isPhone && payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
 </script>
 
 <script>
@@ -48,11 +48,11 @@
 </script>
 
 <!-- The title-bar space of every page toolbar (.pt-28px, shiru.css), so the title never sits under the window buttons. -->
-<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)} bind:this={pageRoot}>
+<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)} bind:this={pageRoot}>
   <WatchTogetherLobby
     mode='app'
     client={$lobbyState}
-    showSyncplayTab={!SUPPORTS.isAndroid}
+    showSyncplayTab={!SUPPORTS.isAndroid && !SUPPORTS.isPhone}
     bind:activeKind={$lobbyKind}
     syncplayActive={activeSyncplay}
     onCreateLobby={() => joinLobby()}

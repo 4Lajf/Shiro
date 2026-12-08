@@ -1,6 +1,6 @@
 <script>
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { TvMinimalPlay, X, ExternalLink, ChevronDown, EyeOff } from 'lucide-svelte'
+  import { X, ExternalLink, ChevronDown, EyeOff } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -104,9 +104,6 @@
     toast('Opened in your browser', { duration: 3_000 })
   }
 </script>
-<button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10' class:d-flex={sources.length} title='Videos' use:click={() => modal.toggle(modal.TRAILER)}>
-  <TvMinimalPlay size='1.7rem' />
-</button>
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
     <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>

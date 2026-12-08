@@ -846,7 +846,7 @@
 <!-- no-size: a TV's list has one column fewer (owner rule R528, review of 4 Dec). -->
 <div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden' class:no-size={SUPPORTS.isTV}>
   <!-- One toolbar row, as on the seasonal page's header: title, status tabs, filter. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
     <div class='tabs-slot flex-1 mw-0'>
       {#if hasList() && !loadingLists && !listsError}
@@ -905,12 +905,11 @@
         {/if}
       </div>
     {/if}
-    {#if usesTemporaryFolder($appSettings)}
-      <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice; signed
-         in or not (a signed-out viewer downloads too). -->
-      <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
-        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
+    {#if hasList() && !SUPPORTS.isAndroid && !SUPPORTS.isPhone && usesTemporaryFolder($appSettings)}
+      <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
+      <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
+        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose folder</button>
       </div>
     {/if}
     {#if !hasList()}
@@ -1436,15 +1435,15 @@
     font-weight: 700;
   }
   :global(:root.phone) .toolbar {
-    padding-top: calc(max(10px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
     padding-left: 14px !important;
     padding-right: 14px !important;
     padding-bottom: 8px !important;
     gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 21px !important;
-    font-weight: 800 !important;
+    font-size: 19px !important;
+    font-weight: 700 !important;
   }
   :global(:root.phone) .toolbar > .d-flex {
     flex: 1 1 100%;
@@ -1452,23 +1451,23 @@
     gap: 6px !important;
   }
   :global(:root.phone) .toolbar .btn {
-    height: 34px !important;
-    min-height: 34px !important;
+    height: 32px !important;
+    min-height: 32px !important;
     padding: 0 10px !important;
-    border-radius: 6px !important;
-    font-size: 12.5px !important;
+    border-radius: 5px !important;
+    font-size: 12px !important;
   }
   :global(:root.phone) .toolbar .filter-input {
     flex: 1 1 auto !important;
-    height: 34px !important;
+    height: 32px !important;
   }
   :global(:root.phone) .toolbar .filter-input input {
-    height: 34px !important;
-    min-height: 34px !important;
-    border-radius: 6px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    border-radius: 5px !important;
     background: var(--dark-color-light) !important;
     border: 1px solid hsla(0, 0%, 100%, 0.08) !important;
-    font-size: 13px !important;
+    font-size: 12.5px !important;
   }
   :global(:root.phone) .content {
     padding-left: 14px !important;

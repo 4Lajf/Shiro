@@ -1,7 +1,6 @@
 <script>
   import { tick } from 'svelte'
   import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
-  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
   import { status as networkStatus } from '@/modules/networking.js'
@@ -28,6 +27,7 @@
   import CastAndStaff from '@/modals/details/components/CastAndStaff.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import BottomSheet from '@/components/BottomSheet.svelte'
   import { openNoteEditor, liveNoteOf, notesVersion } from '@/modules/animeNotes.js'
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
@@ -48,7 +48,7 @@
   import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, Copy } from 'lucide-svelte'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download, GitBranch, LayoutGrid, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -352,10 +352,16 @@
     if (link) COMMON.openURI(link)
   }
 
-  // The other names of the show, quietly under the title: every distinct English, Romaji or Native title that is not the one shown.
+  // Show only one clean Romaji/Japanese alternative title under the main title (never English + Japanese mashed together).
   $: shownTitle = staticMedia ? anilistClient.title(staticMedia) : null
-  $: altTitles = [...new Set([staticMedia?.title?.english, staticMedia?.title?.romaji, staticMedia?.title?.native]
-    .filter(title => title && title !== shownTitle))]
+  $: altTitle = (() => {
+    const romaji = staticMedia?.title?.romaji?.trim() || ''
+    const native = staticMedia?.title?.native?.trim() || ''
+    if (!shownTitle) return ''
+    if (romaji && romaji !== shownTitle) return romaji
+    if (native && native !== shownTitle) return native
+    return ''
+  })()
 
   let episodeList = []
   let episodeLoad
@@ -492,31 +498,15 @@
     }
   }
 
+  let phoneMoreOpen = false
+  $: if (!staticMedia) phoneMoreOpen = false
+
   $: moreMenuItems = buildMoreMenuItems(staticMedia, media, foldExtLinks, hasExistingNote, autoDownloadAsked, autoDownloadOffered, remainingUnwatched, downloadingRemaining, $remoteServerEnabled)
   function buildMoreMenuItems (show, liveMedia, folded, hasNote, asked, offered, remaining, downloading, remoteEnabled) {
     if (!show) return []
-    const items = []
-    if (!SUPPORTS.isTV && (folded || SUPPORTS.isPhone)) {
-      if (show.id) {
-        items.push({
-          label: 'Open on AniList',
-          icon: ExternalLink,
-          close: true,
-          onSelect: () => COMMON.openURI(`https://anilist.co/anime/${show.id}`)
-        })
-      }
-      if (show.idMal) {
-        items.push({
-          label: 'Open on MyAnimeList',
-          icon: ExternalLink,
-          close: true,
-          onSelect: () => COMMON.openURI(`https://myanimelist.net/anime/${show.idMal}`)
-        })
-      }
-    }
-    const secondary = []
+    const primary = []
     if (Helper.keepsList() && show.id && !show.unlinked) {
-      secondary.push({
+      primary.push({
         label: hasNote ? 'Edit note' : 'Add note',
         icon: StickyNote,
         close: true,
@@ -524,7 +514,7 @@
       })
     }
     if (KEEPS_DOWNLOAD_RECORDS && (asked || offered)) {
-      secondary.push({
+      primary.push({
         label: asked ? WHEN_AVAILABLE_WORDS.stop : WHEN_AVAILABLE_WORDS.ask,
         icon: Download,
         close: true,
@@ -532,23 +522,35 @@
       })
     }
     if (remaining > 1 && (!SUPPORTS.isTV || remoteEnabled)) {
-      secondary.push({
-        label: downloading ? 'Queueing remaining...' : `Download remaining (${remaining})`,
+      primary.push({
+        label: downloading ? 'Queueing remaining…' : `Download remaining (${remaining})`,
         icon: Download,
         close: true,
         onSelect: () => downloadRemainingEpisodes()
       })
     }
-    if (!SUPPORTS.isTV && show.id) {
-      secondary.push({
-        label: 'Copy AniList link',
-        icon: Copy,
-        close: true,
-        onSelect: () => copyToClipboard(`https://anilist.co/anime/${show.id}`, 'the link')
-      })
+    // External links are lower priority than app actions, placed after a separator at the bottom.
+    const external = []
+    if (!SUPPORTS.isTV && (folded || SUPPORTS.isPhone)) {
+      if (show.id) {
+        external.push({
+          label: 'Open on AniList',
+          icon: ExternalLink,
+          close: true,
+          onSelect: () => COMMON.openURI(`https://anilist.co/anime/${show.id}`)
+        })
+      }
+      if (show.idMal) {
+        external.push({
+          label: 'Open on MyAnimeList',
+          icon: ExternalLink,
+          close: true,
+          onSelect: () => COMMON.openURI(`https://myanimelist.net/anime/${show.idMal}`)
+        })
+      }
     }
-    if (items.length && secondary.length) items.push({ type: 'separator' })
-    return [...items, ...secondary]
+    if (primary.length && external.length) primary.push({ type: 'separator' })
+    return [...primary, ...external]
   }
 
   let synopsisExpanded = false
@@ -605,8 +607,8 @@
               <div class='hero-info pl-sm-20 ml-sm-20'>
                 <div class='identity'>
                   <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={anilistClient.title(staticMedia)?.length > 60} title={anilistClient.title(staticMedia)} data-tip-overflow>{anilistClient.title(staticMedia)}</h1>
-                  {#if altTitles.length}
-                    <div class='alt-titles select-all' title={altTitles.join('\n')} data-tip-overflow>{altTitles.join(' · ')}</div>
+                  {#if altTitle}
+                    <div class='alt-titles select-all' title={altTitle} data-tip-overflow>{altTitle}</div>
                   {/if}
                 </div>
                 <div class='hero-actions'>
@@ -629,24 +631,29 @@
                           </div>
                         </button>
                       {/if}
-                      <TrailerModal {staticMedia} {hasSpoiler} />
                       {#if moreMenuItems.length}
-                        <NestedDropdown direction='bottom' align='right' compact panelWidth={22} items={moreMenuItems}>
-                          <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options'>
+                        {#if SUPPORTS.isPhone}
+                          <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options' on:click={() => { phoneMoreOpen = true }}>
                             <MoreHorizontal size='1.7rem' />
                           </button>
-                        </NestedDropdown>
+                        {:else}
+                          <NestedDropdown direction='bottom' align='right' compact panelWidth={34} items={moreMenuItems}>
+                            <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options'>
+                              <MoreHorizontal size='1.7rem' />
+                            </button>
+                          </NestedDropdown>
+                        {/if}
                       {/if}
                     </div>
                     {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && !foldExtLinks && (staticMedia.id || staticMedia.idMal)}
                       <div class='icon-tray ext-links' role='group' aria-label='External links'>
                         {#if staticMedia.id}
-                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='AniList' title='Open on AniList (right-click copies link)' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)} on:contextmenu|preventDefault={() => copyToClipboard(`https://anilist.co/anime/${staticMedia.id}`, 'the link')}>
+                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='AniList' title='Open on AniList' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)}>
                             <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
                           </button>
                         {/if}
                         {#if staticMedia.idMal}
-                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='MyAnimeList' title='Open on MyAnimeList (right-click copies link)' use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)} on:contextmenu|preventDefault={() => copyToClipboard(`https://myanimelist.net/anime/${staticMedia.idMal}`, 'the link')}>
+                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='MyAnimeList' title='Open on MyAnimeList' use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
                             <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
                           </button>
                         {/if}
@@ -709,30 +716,32 @@
             <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
               {#if filteredRelations.length}
-                <div class='relations-view-bar d-flex align-items-center justify-content-end mt-15 mb-5' style='gap: 0.5rem;'>
-                  <span class='font-size-12 text-muted mr-5'>Relations view:</span>
-                  <button
-                    type='button'
-                    class='btn btn-sm d-inline-flex align-items-center'
-                    class:btn-primary={relationsViewMode === 'cards'}
-                    class:bg-dark-light={relationsViewMode !== 'cards'}
-                    style='gap: 0.4rem;'
-                    on:click={() => { relationsViewMode = 'cards' }}
-                  >
-                    <LayoutGrid size='1.35rem' />
-                    <span>Cards</span>
-                  </button>
-                  <button
-                    type='button'
-                    class='btn btn-sm d-inline-flex align-items-center'
-                    class:btn-primary={relationsViewMode === 'timeline'}
-                    class:bg-dark-light={relationsViewMode !== 'timeline'}
-                    style='gap: 0.4rem;'
-                    on:click={() => { relationsViewMode = 'timeline' }}
-                  >
-                    <GitBranch size='1.35rem' />
-                    <span>Watch Order Graph</span>
-                  </button>
+                <div class='relations-view-bar d-flex align-items-center justify-content-end mt-15 mb-5'>
+                  <span class='relations-view-label'>View</span>
+                  <div class='relations-seg' role='tablist' aria-label='Relations view'>
+                    <button
+                      type='button'
+                      role='tab'
+                      class='relations-seg-btn'
+                      class:active={relationsViewMode === 'cards'}
+                      aria-selected={relationsViewMode === 'cards'}
+                      on:click={() => { relationsViewMode = 'cards' }}
+                    >
+                      <LayoutGrid size='13' />
+                      <span>Cards</span>
+                    </button>
+                    <button
+                      type='button'
+                      role='tab'
+                      class='relations-seg-btn'
+                      class:active={relationsViewMode === 'timeline'}
+                      aria-selected={relationsViewMode === 'timeline'}
+                      on:click={() => { relationsViewMode = 'timeline' }}
+                    >
+                      <GitBranch size='13' />
+                      <span>Watch Order</span>
+                    </button>
+                  </div>
                 </div>
               {/if}
               {#if relationsViewMode === 'timeline' && filteredRelations.length}
@@ -853,7 +862,28 @@
           <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} />
         </div>
       </div>
+      <TrailerModal {staticMedia} {hasSpoiler} />
       {#if SUPPORTS.isPhone}
+        <BottomSheet bind:open={phoneMoreOpen} title={shownTitle || 'Options'} onClose={() => { phoneMoreOpen = false }}>
+          <div class='phone-more-actions'>
+            {#each moreMenuItems as item, idx (item.type === 'separator' ? `sep-${idx}` : item.label)}
+              {#if item.type === 'separator'}
+                <div class='phone-more-sep'></div>
+              {:else}
+                <button
+                  type='button'
+                  class='phone-more-row'
+                  on:click={() => { phoneMoreOpen = false; item.onSelect?.() }}
+                >
+                  {#if item.icon}
+                    <svelte:component this={item.icon} size='17' strokeWidth='2' class='phone-more-row-icon' />
+                  {/if}
+                  <span>{item.label}</span>
+                </button>
+              {/if}
+            {/each}
+          </div>
+        </BottomSheet>
         <div class='phone-details-sticky-bar'>
           <button
             type='button'
@@ -1443,14 +1473,56 @@
     background: var(--dark-color, #111417);
     border-top: 1px solid hsla(0, 0%, 100%, 0.08);
   }
+  .relations-view-bar {
+    gap: 8px;
+  }
+  .relations-view-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .relations-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 5px;
+    background: var(--dark-color-light, #1e2024);
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+  }
+  .relations-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.65);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .relations-seg-btn:hover {
+    color: #fff;
+  }
+  .relations-seg-btn.active {
+    background: var(--gray-color-light, rgba(255, 255, 255, 0.16));
+    color: #fff;
+  }
   .phone-sticky-play {
     flex: 1 1 auto;
-    height: 36px;
+    height: 34px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 5px;
     background: #ffffff;
     color: #111417;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 700;
     display: inline-flex;
     align-items: center;
@@ -1461,15 +1533,47 @@
     opacity: 0.45;
   }
   .phone-sticky-dl {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border: 1px solid hsla(0, 0%, 100%, 0.12);
-    border-radius: 6px;
+    border-radius: 5px;
     background: var(--dark-color-light, #191c20);
     color: #fff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  .phone-more-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .phone-more-row {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.9);
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-more-row:active {
+    background: hsla(0, 0%, 100%, 0.08);
+  }
+  .phone-more-row :global(.phone-more-row-icon) {
+    color: hsla(0, 0%, 100%, 0.65);
+    flex-shrink: 0;
+  }
+  .phone-more-sep {
+    height: 1px;
+    margin: 5px 4px;
+    background: hsla(0, 0%, 100%, 0.07);
   }
 </style>

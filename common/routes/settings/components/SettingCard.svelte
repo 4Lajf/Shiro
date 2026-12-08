@@ -71,30 +71,30 @@
     width: 100%;
   }
 
-  /* Android Phone: Native inset surface-1 cards with inline right-aligned switches (saving ~40px vertical space per toggle). */
+  /* Android Phone: compact PC-styled cards with inline right-aligned switches (no dangling On/Off text). */
   :global(:root.phone) .setting-card {
     background: var(--dark-color-light) !important;
     border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
     border-radius: 6px !important;
-    padding: 12px 14px !important;
+    padding: 11px 13px !important;
     margin-bottom: 8px !important;
   }
   :global(:root.phone) .setting-card .setting-copy > .font-size-16 {
-    font-size: 15px !important;
-    line-height: 20px !important;
+    font-size: 14px !important;
+    line-height: 19px !important;
     font-weight: 600 !important;
     color: hsla(0, 0%, 100%, 0.94);
   }
   :global(:root.phone) .setting-card .setting-copy > .text-muted {
-    font-size: 13px !important;
-    line-height: 18px !important;
-    margin-top: 3px;
-    color: hsla(0, 0%, 100%, 0.58) !important;
+    font-size: 12px !important;
+    line-height: 16.5px !important;
+    margin-top: 2px;
+    color: hsla(0, 0%, 100%, 0.56) !important;
   }
   :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) {
     flex-direction: row !important;
     align-items: center !important;
-    gap: 14px;
+    gap: 12px;
   }
   :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy {
     flex: 1 1 auto;
@@ -106,7 +106,28 @@
   }
   :global(:root.phone) .setting-control :global(.custom-switch label) {
     font-size: 0 !important;
-    padding-left: 44px !important;
-    min-height: 28px;
+    padding-left: 36px !important;
+    min-height: 20px !important;
+    line-height: 20px !important;
+  }
+  @media (max-width: 575px) {
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) {
+      flex-direction: row;
+      align-items: center;
+      gap: 12px;
+    }
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy {
+      flex: 1 1 auto;
+      margin-bottom: 0;
+    }
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control {
+      width: auto;
+      flex-shrink: 0;
+    }
+    .setting-control :global(.custom-switch label) {
+      font-size: 0 !important;
+      padding-left: 38px !important;
+      min-height: 22px;
+    }
   }
 </style>

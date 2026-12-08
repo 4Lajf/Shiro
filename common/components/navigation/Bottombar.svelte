@@ -143,12 +143,12 @@
     right: 0;
     width: 100%;
     z-index: 95 !important;
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    background: var(--dark-color-light, #191c20) !important;
     border-left: 0 !important;
     border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
-    border-radius: 20px 20px 0 0;
-    padding: 0 16px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55);
+    border-radius: 10px 10px 0 0;
+    padding: 0 14px max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
   }
   .drawer.dragging {
     transition: none !important;
@@ -186,27 +186,27 @@
   }
   .phone-account-card {
     width: 100%;
-    min-height: 60px;
+    min-height: 52px;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
-    border: 0;
-    border-radius: 14px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px solid hsla(0, 0%, 100%, 0.07);
+    border-radius: 6px;
+    background: var(--dark-color-very-light, #22252b);
     color: hsla(0, 0%, 100%, 0.94);
     text-align: left;
   }
   .phone-account-avatar {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     object-fit: cover;
     flex-shrink: 0;
   }
   .phone-account-icon {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     background: hsla(0, 0%, 100%, 0.08);
     display: flex;
@@ -219,18 +219,18 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
   }
   .phone-account-name {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
-    line-height: 20px;
+    line-height: 18px;
     color: hsla(0, 0%, 100%, 0.95);
   }
   .phone-account-sub {
-    font-size: 12.5px;
-    line-height: 16px;
-    color: hsla(0, 0%, 100%, 0.6);
+    font-size: 12px;
+    line-height: 15px;
+    color: hsla(0, 0%, 100%, 0.58);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -240,8 +240,9 @@
     flex-shrink: 0;
   }
   .phone-more-group {
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    border-radius: 14px;
+    background: var(--dark-color, #111417);
+    border: 1px solid hsla(0, 0%, 100%, 0.06);
+    border-radius: 6px;
     overflow: hidden;
   }
   .phone-more-footer {

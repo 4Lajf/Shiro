@@ -1375,13 +1375,23 @@
       font-size: 1.4rem;
     }
   }
-  /* Android Phone: match SmallCard cover aspect ratio, crisp PC rounding, and centered PC metadata. */
+  /* Android Phone: match SmallCard cover aspect ratio, crisp PC rounding, title sizing, and centered PC metadata. */
   :global(:root.phone) .item {
     aspect-ratio: auto !important;
+  }
+  :global(:root.phone) .airing-line {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    padding-bottom: 5px !important;
   }
   :global(:root.phone) .poster-hitbox :global(.cover-img) {
     aspect-ratio: 161 / 230 !important;
     border-radius: 0.4rem !important;
+  }
+  :global(:root.phone) .title {
+    font-size: 13px !important;
+    line-height: 17px !important;
+    margin-top: 5px !important;
   }
   :global(:root.phone) .missed-meta-row {
     justify-content: center !important;

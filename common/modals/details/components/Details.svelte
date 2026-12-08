@@ -5,7 +5,6 @@
   import { formatMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
   import { click } from '@/modules/lib/click.js'
-  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
   import { slide } from 'svelte/transition'
   import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
@@ -238,9 +237,12 @@
     if (show.format) list.push({ key: 'format', text: formatMap[show.format] })
     if (show.episodes !== 1) {
       const maxEp = getMediaMaxEp(show)
-      list.push({ key: 'episodes', text: maxEp ? `${maxEp} episode${maxEp === 1 ? '' : 's'}` : 'Episodes unknown' })
+      list.push({ key: 'episodes', text: maxEp ? `${maxEp} ep` : 'Ep. unknown' })
     } else if (show.duration) {
       list.push({ key: 'length', text: `${show.duration} min` })
+    }
+    if (show.status) {
+      list.push({ key: 'status', text: words(show.status), airing: show.status === 'RELEASING' })
     }
     if (show.popularity != null) {
       const scorers = show.averageScore && show.stats?.scoreDistribution && (!spoiler || !['moderate', 'strict', 'hermit'].includes(level))
@@ -260,9 +262,9 @@
   $: producers = [...new Set(studioEdges.filter(edge => !edge?.isMain && edge?.node?.name && !topStudios.includes(edge.node.name)).map(edge => edge.node.name))]
   $: ({ shortRomaji: shortSynonyms, other: otherSynonyms } = splitSynonyms(media))
 
+  // 4 core facts form a balanced single row on desktop and a clean symmetric 2x2 grid on mobile (zero orphan blank space).
   $: facts = [
     { label: 'Season', value: season },
-    { label: 'Status', value: media?.status && words(media.status), airing: media?.status === 'RELEASING' },
     { label: topStudios.length > 1 ? 'Studios' : 'Studio', value: topStudios.join(', ') },
     { label: 'Source', value: media?.source && words(media.source) },
     { label: 'Start Date', value: startDate && startDate !== season ? startDate : null }
@@ -306,8 +308,9 @@
       <ul class='stats d-flex flex-row flex-wrap align-items-center m-0'>
         {#each stats as stat (stat.key)}
           <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} title={stat.title}>
-            {#if stat.icon}<svelte:component this={stat.icon} size='1.5rem' class='mr-5 stat-icon' />{/if}
-            <span class:text-white={stat.strong} class:font-weight-bold={stat.strong}>{stat.text}</span>
+            {#if stat.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}
+            {#if stat.icon}<svelte:component this={stat.icon} size='1.4rem' class='mr-5 stat-icon' />{/if}
+            <span class:text-white={stat.strong || stat.airing} class:font-weight-bold={stat.strong} class:font-weight-semi-bold={stat.airing}>{stat.text}</span>
           </li>
         {/each}
       </ul>
@@ -382,7 +385,7 @@
               <div class='row-label'>Links</div>
               <div class='row-chips'>
                 {#each links as link (link.url)}
-                  <button type='button' class='link pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(link.url, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(link.url)}>{link.label}</button>
+                  <button type='button' class='link pointer' title={`Open ${link.label}`} use:click={() => COMMON.openURI(link.url)}>{link.label}</button>
                 {/each}
               </div>
             </div>
@@ -400,37 +403,38 @@
 <style>
   .about {
     overflow: hidden;
-    border-radius: .8rem;
+    border-radius: .6rem;
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Headline stats bar: score in its own plate, followed by format, episodes/length and popularity parted by dots. */
+  /* Compact headline stats bar: score badge + format, episodes, airing status, popularity on one tight line. */
   .stats {
     list-style: none;
-    row-gap: .6rem;
-    padding: 1.2rem 1.8rem;
-    font-size: 1.45rem;
+    row-gap: .4rem;
+    padding: .9rem 1.4rem;
+    font-size: 1.35rem;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.78);
   }
   .stat {
     margin: 0;
-    min-height: 2.8rem;
+    min-height: 2.4rem;
   }
   .stat + .stat::before {
     content: '';
-    width: .4rem;
-    height: .4rem;
-    margin: 0 1.2rem;
+    width: .35rem;
+    height: .35rem;
+    margin: 0 .9rem;
     border-radius: 50%;
-    background: hsla(var(--white-color-hsl), 0.3);
+    background: hsla(var(--white-color-hsl), 0.28);
   }
   .stat.score {
-    padding: 0 1rem;
+    padding: 0 .85rem;
     border-radius: var(--base-border-radius, .4rem);
     background: hsla(var(--white-color-hsl), 0.1);
   }
   .stat.score + .stat {
-    margin-left: 1.4rem;
+    margin-left: 1rem;
   }
   .stat.score + .stat::before {
     display: none;
@@ -438,48 +442,50 @@
   .stats :global(.stat-icon) {
     opacity: .72;
   }
-  /* The facts share the panel's whole width as equal cells parted by hairlines. When they no longer fit on one line the last
-     line's cells widen to fill it, so no line ends in an empty half. The cells draw their own left and bottom hairlines; the
-     outermost ones are pushed one pixel out of sight. */
+  /* Compact symmetric grid: 4 equal columns on desktop, symmetric 2x2 on narrow/phone (zero empty half-row bloat). */
   .facts-clip {
     overflow: hidden;
   }
   .facts {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     margin: 0 0 calc(var(--base-border-width, 1px) * -1) calc(var(--base-border-width, 1px) * -1);
   }
+  @media (max-width: 576px) {
+    .facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .fact {
-    flex: 1 1 11.5rem;
     min-width: 0;
-    padding: 1.4rem 1.6rem 1.5rem;
+    padding: .9rem 1.3rem 1rem;
     border-left: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
     border-bottom: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
   .fact dt, .more-fact dt, .row-label {
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     font-weight: 600;
-    letter-spacing: .08em;
-    line-height: 1.4;
+    letter-spacing: .07em;
+    line-height: 1.3;
     text-transform: uppercase;
     color: hsla(var(--white-color-hsl), 0.45);
   }
   .fact dd {
     display: flex;
     align-items: center;
-    margin: .3rem 0 0;
-    font-size: 1.5rem;
+    margin: .2rem 0 0;
+    font-size: 1.4rem;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.3;
     color: hsl(var(--white-color-hsl));
     overflow-wrap: anywhere;
   }
   /* A show that is airing now. */
   .airing-dot {
     flex: none;
-    width: .7rem;
-    height: .7rem;
-    margin-right: .7rem;
+    width: .65rem;
+    height: .65rem;
+    margin-right: .55rem;
     border-radius: 50%;
     background: var(--success-color);
   }
@@ -487,22 +493,22 @@
   .split {
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Genres and tags share one wrapping line: genres first, few and filled; tags after them, many and only outlined. */
+  /* Genres and tags share one tight row (collapsed to 1 line via watchChips). */
   .chips {
     display: flex;
     flex-wrap: wrap;
-    gap: .6rem;
-    padding: 1.6rem 1.8rem;
+    gap: .5rem;
+    padding: 1rem 1.4rem;
   }
   .chip {
     display: inline-flex;
     align-items: center;
-    gap: .5rem;
-    height: 3rem;
-    padding: 0 1.1rem;
+    gap: .45rem;
+    height: 2.6rem;
+    padding: 0 1rem;
     border: var(--base-border-width, 1px) solid transparent;
     border-radius: 99rem;
-    font-size: 1.3rem;
+    font-size: 1.25rem;
     line-height: 1;
     white-space: nowrap;
     background: transparent;
@@ -673,60 +679,66 @@
     .more-fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
   }
-  /* Android phone: crisp PC proportions & compact spacing (no giant touch pills or 7-row tag wall). */
+  /* Android phone: crisp compact PC proportions with zero empty half-row bloat. */
   :global(:root.phone) .about {
     border-radius: 6px;
   }
   :global(:root.phone) .stats {
-    padding: 10px 12px;
-    font-size: 13px;
+    padding: 8px 11px;
+    font-size: 12.5px;
+    row-gap: 4px;
   }
   :global(:root.phone) .stat {
-    min-height: 24px;
+    min-height: 22px;
+  }
+  :global(:root.phone) .stat + .stat::before {
+    margin: 0 7px;
+  }
+  :global(:root.phone) .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   :global(:root.phone) .fact {
-    flex: 1 1 92px;
-    padding: 10px 12px;
+    padding: 7px 11px;
   }
   :global(:root.phone) .fact dt,
   :global(:root.phone) .more-fact dt,
   :global(:root.phone) .row-label {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   :global(:root.phone) .fact dd,
   :global(:root.phone) .more-fact dd {
-    font-size: 13px;
-    margin-top: 2px;
+    font-size: 12.5px;
+    margin-top: 1px;
   }
   :global(:root.phone) .chips {
-    padding: 10px 12px;
+    padding: 8px 11px;
     gap: 5px;
   }
   :global(:root.phone) .chip,
   :global(:root.phone) button.chip {
-    height: 26px;
-    min-height: 26px;
+    height: 24px;
+    min-height: 24px;
     padding: 0 9px;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   :global(:root.phone) .chip.genre {
-    padding: 0 10px;
+    padding: 0 9px;
   }
   :global(:root.phone) .tag-rank {
-    font-size: 11px;
+    font-size: 10.5px;
   }
   :global(:root.phone) .more-panel {
-    padding: 12px;
-    gap: 12px;
+    padding: 10px 11px;
+    gap: 10px;
   }
   :global(:root.phone) .more-toggle {
-    height: 34px;
-    min-height: 34px;
-    font-size: 12.5px;
+    height: 30px;
+    min-height: 30px;
+    font-size: 12px;
   }
   :global(:root.phone) .link {
-    min-height: 28px;
-    padding: 4px 9px;
-    font-size: 12px;
+    min-height: 26px;
+    padding: 3px 8px;
+    font-size: 11.5px;
   }
 </style>

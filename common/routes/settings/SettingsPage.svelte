@@ -402,10 +402,14 @@
   /* Android Phone Settings: Show Settings title + clearly labeled scrollable pill tabs (zero unlabeled mystery icons!). */
   :global(:root.phone) .tab-container {
     position: relative !important;
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
     padding-bottom: 0 !important;
     border-right: 0 !important;
-    background: var(--phone-bg, hsl(220, 12%, 7%)) !important;
+    background: var(--dark-color) !important;
+  }
+  :global(:root.phone) .tab-container::before,
+  :global(:root.phone) .scroll-container::before {
+    display: none !important;
   }
   :global(:root.phone) .tab-column {
     border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;

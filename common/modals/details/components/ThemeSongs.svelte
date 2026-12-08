@@ -83,6 +83,20 @@
     }
   }
 
+  /** Parse AnimeThemes episode strings ("1-2, 4-", "2, 5, 8", "3") into clean display segments. */
+  function parseEpisodeRanges (raw) {
+    const text = String(raw || '').trim()
+    if (!text) return []
+    return text
+      .split(/\s*,\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        if (/^\d+\s*-\s*$/.test(part)) return `${part.replace(/\s*-\s*$/, '')}+`
+        return part.replace(/\s*-\s*/g, '–')
+      })
+  }
+
   /** @param {boolean} spoiler @param {boolean} nsfw */
   function guardWords (spoiler, nsfw) {
     if (spoiler && nsfw) return 'Contains spoilers & NSFW content'
@@ -146,6 +160,8 @@
           {@const isNsfw = Boolean(theme.nsfw)}
           {@const guarded = isSpoiler || isNsfw}
           {@const locked = guarded && !revealed.has(theme.key)}
+          {@const epRanges = parseEpisodeRanges(theme.episodes)}
+          {@const isSplitRun = epRanges.length > 1}
           <button
             type='button'
             class='theme-row not-reactive bg-dark-light pointer text-left'
@@ -168,28 +184,28 @@
               {#if theme.artistText}
                 <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
               {/if}
-            </span>
-            <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
-              {#if isSpoiler}
-                <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
-              {/if}
-              {#if isNsfw}
-                <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
-              {/if}
-              {#if theme.episodes}
-                <span class='ep'>ep {theme.episodes}</span>
-              {/if}
-              {#if theme.nc || theme.resolution}
-                <span class='tags d-inline-flex align-items-center'>
-                  {#if theme.nc}
-                    <span class='tag'>NC</span>
-                  {/if}
-                  {#if theme.resolution}
-                    <span class='tag'>{theme.resolution}p</span>
-                  {/if}
+              {#if isSplitRun}
+                <span class='split-eps' aria-label={`Episodes ${epRanges.join(', ')}`}>
+                  <span class='split-eps-label'>Ep</span>
+                  {#each epRanges as seg (seg)}
+                    <span class='ep-chip'>{seg}</span>
+                  {/each}
                 </span>
               {/if}
             </span>
+            {#if isSpoiler || isNsfw || epRanges.length === 1}
+              <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
+                {#if isSpoiler}
+                  <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
+                {/if}
+                {#if isNsfw}
+                  <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
+                {/if}
+                {#if epRanges.length === 1}
+                  <span class='ep-single'>Ep {epRanges[0]}</span>
+                {/if}
+              </span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -308,10 +324,44 @@
     gap: .55rem;
     font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: hsla(var(--white-color-hsl), 0.54);
   }
-  .tags {
-    gap: .45rem;
+  .ep-single {
+    padding: .22rem .6rem;
+    border-radius: .35rem;
+    background: hsla(var(--white-color-hsl), 0.05);
+    color: hsla(var(--white-color-hsl), 0.65);
+    font-size: 1.1rem;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  .split-eps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+    margin-top: .4rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .split-eps-label {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: hsla(var(--white-color-hsl), 0.42);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    margin-right: .1rem;
+  }
+  .ep-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: .14rem .5rem;
+    border-radius: .3rem;
+    background: hsla(var(--white-color-hsl), 0.06);
+    border: 1px solid hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.05rem;
+    font-weight: 500;
+    line-height: 1.25;
   }
   .tag {
     padding: .2rem .5rem;

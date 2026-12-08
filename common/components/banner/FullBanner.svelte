@@ -1304,31 +1304,39 @@
     }
   }
 
-  /* Android Phone Hero: lycoris.cafe v2 BannerCard layout — score+genres fact row, 2-line synopsis, crisp PC buttons, zero dead bottom space. */
+  /* Android Phone Hero: lycoris.cafe v2 BannerCard layout — clean artwork, score+genres fact row, 2-line synopsis, crisp compact PC buttons, zero dead space. */
   :global(:root.phone) .hero-mobile-scrim {
     background: linear-gradient(
       0deg,
       var(--phone-bg, hsl(220, 12%, 7%)) 0%,
-      hsla(220, 12%, 7%, 0.92) 34%,
-      hsla(220, 12%, 7%, 0.56) 62%,
-      hsla(220, 12%, 7%, 0.2) 100%
+      hsla(220, 12%, 7%, 0.94) 36%,
+      hsla(220, 12%, 7%, 0.52) 66%,
+      hsla(220, 12%, 7%, 0.14) 100%
     ) !important;
   }
   :global(:root.phone) .hero-stagecol {
-    top: max(14px, var(--safe-area-top, 0px)) !important;
+    top: max(12px, var(--safe-area-top, 0px)) !important;
     left: 14px !important;
     right: 14px !important;
-    bottom: 10px !important;
+    bottom: 8px !important;
   }
   :global(:root.phone) .hero-logo-slot {
     margin-bottom: 8px !important;
   }
-  :global(:root.phone) .hero-meta {
+  :global(:root.phone) .hero-logo {
+    max-height: min(92px, 100%) !important;
+  }
+  :global(:root.phone) .hero-title-fallback {
+    font-size: 24px !important;
+    line-height: 1.12 !important;
     margin-bottom: 8px !important;
+  }
+  :global(:root.phone) .hero-meta {
+    margin-bottom: 6px !important;
   }
   :global(:root.phone) .hero-facts {
     --sep: 14px;
-    font-size: 13px !important;
+    font-size: 12.5px !important;
     line-height: 18px !important;
     max-height: 20px;
     overflow: hidden;
@@ -1339,7 +1347,7 @@
     -webkit-line-clamp: 2 !important;
     line-clamp: 2 !important;
     margin-bottom: 10px !important;
-    font-size: 12.5px !important;
+    font-size: 12px !important;
     line-height: 1.45 !important;
     color: hsla(0, 0%, 100%, 0.72);
   }
@@ -1350,11 +1358,16 @@
   :global(:root.phone) .hero-btn {
     flex: 1 1 0 !important;
     min-width: 0 !important;
-    height: 36px !important;
+    height: 34px !important;
     padding: 0 12px !important;
-    border-radius: 6px !important;
+    gap: 6px !important;
+    border-radius: 5px !important;
     font-size: 13px !important;
     font-weight: 700 !important;
+  }
+  :global(:root.phone) .hero-btn :global(svg) {
+    width: 14px !important;
+    height: 14px !important;
   }
   :global(:root.phone) .hero-btn-secondary {
     background: var(--dark-color-very-light, #25282d) !important;
@@ -1362,13 +1375,15 @@
   :global(:root.phone) .hero-mobile-dashes {
     margin-top: 8px !important;
     margin-bottom: 0 !important;
+    gap: 5px !important;
   }
   :global(:root.phone) .mobile-dash {
-    height: 16px !important;
+    height: 14px !important;
     margin: 0 !important;
   }
   :global(:root.phone) .mobile-dash::before,
   :global(:root.phone) .mobile-dash.on i {
-    top: 6px !important;
+    top: 5px !important;
+    height: 2.5px !important;
   }
 </style>

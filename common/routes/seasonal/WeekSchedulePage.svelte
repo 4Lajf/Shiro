@@ -123,7 +123,7 @@
 
 <div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
   <!-- One toolbar row, as on the Library: title, list tabs, then the week and its arrows. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
     <div class='tabs-slot flex-1 mw-0'>
       {#if Helper.isAuthorized()}
@@ -377,31 +377,44 @@
 
   /* Android Phone Schedule: Old PC dark styling + flat PC day tabs (no horizontal 7-col scroll, no redundant day header). */
   :global(:root.phone) .toolbar {
-    padding-top: calc(max(10px, var(--safe-area-top, 0px)) + 2px) !important;
+    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
     padding-left: 14px !important;
     padding-right: 14px !important;
     padding-bottom: 8px !important;
     gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 20px !important;
+    font-size: 19px !important;
     font-weight: 700 !important;
+  }
+  :global(:root.phone) .mode-tab {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 10px !important;
+    border-radius: 5px !important;
+    font-size: 12px !important;
   }
   :global(:root.phone) .week-nav {
     gap: 4px !important;
   }
-  :global(:root.phone) .week-nav .btn {
-    height: 32px !important;
-    min-height: 32px !important;
+  :global(:root.phone) .week-nav .control {
+    height: 30px !important;
+    min-height: 30px !important;
     border-radius: 5px !important;
-    font-size: 12.5px !important;
+    font-size: 12px !important;
+    padding: 0 9px !important;
   }
   :global(:root.phone) .week-nav .icon-control {
-    width: 32px !important;
+    width: 30px !important;
+    padding: 0 !important;
+  }
+  :global(:root.phone) .week-nav .icon-control :global(svg) {
+    width: 15px !important;
+    height: 15px !important;
   }
   :global(:root.phone) .week-label {
     min-width: auto !important;
-    font-size: 12.5px !important;
+    font-size: 12px !important;
     padding: 0 4px !important;
   }
   :global(:root.phone) .content {
@@ -417,7 +430,7 @@
     flex-shrink: 0;
   }
   .phone-day-pill {
-    min-height: 38px;
+    min-height: 40px;
     padding: 4px 2px;
     border: 1px solid hsla(0, 0%, 100%, 0.06);
     border-radius: 5px;
@@ -427,7 +440,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1px;
+    gap: 2px;
   }
   .phone-day-pill.is-today:not(.active) {
     border-color: hsla(0, 0%, 100%, 0.24);
@@ -436,13 +449,13 @@
   /* Plain lighter fill per R6 matching PC StatusTabs (not giant white pill blocks). */
   .phone-day-pill.active {
     background: var(--gray-color-light, hsla(0, 0%, 100%, 0.18));
-    border-color: hsla(0, 0%, 100%, 0.18);
+    border-color: hsla(0, 0%, 100%, 0.2);
     color: #ffffff;
   }
   .phone-day-dow {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 600;
-    line-height: 12px;
+    line-height: 11px;
     text-transform: uppercase;
   }
   .phone-day-num {
@@ -451,7 +464,16 @@
     line-height: 14px;
   }
   .phone-day-dot {
-    display: none;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .phone-day-dot.has-shows {
+    background: hsla(0, 0%, 100%, 0.36);
+  }
+  .phone-day-pill.active .phone-day-dot.has-shows {
+    background: rgba(255, 255, 255, 0.9);
   }
   .phone-day-timeline {
     position: relative;

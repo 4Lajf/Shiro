@@ -355,8 +355,8 @@
                   >
                     <span>More</span>
                   </button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
                 </div>
               {/if}
             </div>
@@ -584,32 +584,49 @@
     background: #e6e7ea;
   }
 
-  /* Android Phone Sign-In row polish (:root.phone only) — compact PC aesthetic, no wasted top gap. */
+  /* Android Phone Sign-In row & section gutter polish (:root.phone only) — compact PC aesthetic, no wasted top gap. */
   :global(:root.phone) .seasonal-sections {
     padding-top: 8px !important;
+  }
+  :global(:root.phone) .seasonal-sections > .px-20 {
+    padding-inline: 14px !important;
+  }
+  :global(:root.phone) .catchup-title-btn h3 {
+    font-size: 16px !important;
+    line-height: 22px;
+  }
+  :global(:root.phone) .catchup-arrow {
+    display: none !important;
+  }
+  :global(:root.phone) .more-btn {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 10px !important;
+    border-radius: 5px !important;
+    font-size: 12px !important;
   }
   :global(:root.phone) .phone-signin-wrap {
     padding-inline: 14px !important;
   }
   :global(:root.phone) .phone-signin-row {
-    min-height: 44px;
-    padding: 8px 12px;
+    min-height: 40px;
+    padding: 7px 11px;
     margin-bottom: 12px !important;
     border-radius: 6px;
     background: var(--phone-surface-1, hsl(220, 10%, 11%));
     justify-content: space-between;
     gap: 10px;
     border: 1px solid hsla(0, 0%, 100%, 0.06) !important;
-    font-size: 13px;
+    font-size: 12.5px;
   }
   :global(:root.phone) .phone-signin-cta {
-    height: 30px !important;
-    min-height: 30px !important;
-    padding: 0 12px !important;
-    border-radius: 6px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 11px !important;
+    border-radius: 5px !important;
     background: #ffffff !important;
     color: hsl(220, 12%, 7%) !important;
     font-weight: 700 !important;
-    font-size: 12.5px !important;
+    font-size: 12px !important;
   }
 </style>
