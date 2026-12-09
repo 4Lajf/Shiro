@@ -115,10 +115,85 @@ export function getAnimeProgress ({ name, mediaId, episode }) {
 
 const saveListeners = new Set()
 const mergeListeners = new Set()
+const resetListeners = new Set()
+const MAX_RESET_ENTRIES = 2000
+
+function readResets () {
+  const raw = cache.getEntry(caches.HISTORY, 'animeEpisodeProgressResets')
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+}
+
+function writeResets (map) {
+  const entries = Object.entries(map || {})
+    .filter(([k, v]) => Number.isSafeInteger(Number(k)) && Number(k) > 0 && Number.isFinite(Number(v)) && Number(v) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, MAX_RESET_ENTRIES)
+  const clean = Object.fromEntries(entries.map(([k, v]) => [String(Number(k)), Math.floor(Number(v))]))
+  cache.setEntry(caches.HISTORY, 'animeEpisodeProgressResets', clean)
+  return clean
+}
+
+/** Return a shallow copy of per-show progress reset timestamps (`{ [mediaId]: resetAtMs }`). */
+export function getAnimeProgressResets () {
+  return { ...readResets() }
+}
+
+/**
+ * Register a listener called whenever local episode progress for a show is reset (e.g. starting a rewatch).
+ * @param {(info: { mediaId: number, resetAt: number }) => void} fn
+ */
+export function onAnimeProgressReset (fn) {
+  if (typeof fn !== 'function') return () => {}
+  resetListeners.add(fn)
+  return () => resetListeners.delete(fn)
+}
+
+/**
+ * Merge remote progress reset timestamps (`{ [mediaId]: resetAtMs }`) and prune local progress
+ * entries older than the reset timestamp without re-firing `onAnimeProgressReset`.
+ * @param {Record<string, number> | null | undefined} remoteResets
+ * @returns {number} count of shows updated/pruned
+ */
+export function mergeRemoteAnimeProgressResets (remoteResets = {}) {
+  if (!remoteResets || typeof remoteResets !== 'object' || Array.isArray(remoteResets)) return 0
+  const resets = { ...readResets() }
+  let resetsChanged = false
+  const applied = new Map()
+  for (const [k, v] of Object.entries(remoteResets)) {
+    const id = Number(k)
+    const ts = Math.floor(Number(v) || 0)
+    if (!Number.isSafeInteger(id) || id <= 0 || ts <= 0) continue
+    const key = String(id)
+    if (ts > (Number(resets[key]) || 0)) {
+      resets[key] = ts
+      resetsChanged = true
+      applied.set(id, ts)
+    }
+  }
+  if (!resetsChanged) return 0
+  writeResets(resets)
+  const data = read()
+  let removed = 0
+  const filtered = data.filter((item) => {
+    const resetAt = item?.mediaId != null ? applied.get(Number(item.mediaId)) : null
+    if (resetAt && (Number(item.updatedAt) || 0) <= resetAt) {
+      removed++
+      return false
+    }
+    return true
+  })
+  if (removed > 0) {
+    write(filtered, true)
+    for (const fn of mergeListeners) {
+      try { fn(removed) } catch {}
+    }
+  }
+  return applied.size
+}
 
 /**
  * Register a listener called whenever local episode playback progress is saved.
- * Used by cross-device resume timestamp sync (`common/modules/remoteServer/client.js` & `hostBridge.js`).
+ * Used by cross-device resume timestamp sync (`common/modules/remoteServer/client.js`, `hostBridge.js`, `lanSync/client.js`).
  * @param {(entry: { name: string, mediaId: any, episode: any, currentTime: number, safeduration: number, updatedAt: number }) => void} fn
  */
 export function onAnimeProgressSaved (fn) {
@@ -151,6 +226,7 @@ export function getAllAnimeProgress () {
 export function mergeRemoteAnimeProgress (entries = []) {
   if (!Array.isArray(entries) || !entries.length) return 0
   const data = read()
+  const resets = readResets()
   ensureIndex(data)
   let changed = 0
   for (const raw of entries) {
@@ -162,6 +238,9 @@ export function mergeRemoteAnimeProgress (entries = []) {
     const safeduration = Number(raw.safeduration ?? raw.duration)
     const updatedAt = Number(raw.updatedAt) || 0
     if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0 || updatedAt <= 0) {
+      continue
+    }
+    if (mediaId != null && (Number(resets[String(mediaId)]) || 0) >= updatedAt) {
       continue
     }
     const existing = (mediaId != null && episode != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined) || (name ? byNameIndex.get(name) : undefined)
@@ -250,7 +329,14 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
 
 // reset progress
 export function resetAnimeProgress (mediaId) {
-  if (!mediaId) return
+  const id = Number(mediaId)
+  if (!Number.isSafeInteger(id) || id <= 0) return
+  const now = Date.now()
+  const resets = { ...readResets(), [String(id)]: now }
+  writeResets(resets)
   const data = read()
-  write(data.filter(item => item.mediaId !== mediaId), true)
+  write(data.filter(item => Number(item.mediaId) !== id), true)
+  for (const fn of resetListeners) {
+    try { fn({ mediaId: id, resetAt: now }) } catch {}
+  }
 }

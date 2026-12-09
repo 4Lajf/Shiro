@@ -279,7 +279,8 @@
   :global(:root.phone) .menu-panel {
     border: 0;
     border-radius: 0.4rem;
-    background: var(--dark-color-light);
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.1)), 0 8px 24px rgba(0, 0, 0, 0.55);
     scrollbar-width: none;
   }
   :global(:root.phone) .menu-panel::-webkit-scrollbar {
@@ -355,6 +356,14 @@
       height: auto;
       min-height: var(--button-height);
     }
+  }
+  :global(:root.phone) .menu-item {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 0.4rem;
+    font-size: 14px;
+    line-height: 20px;
   }
   .menu-item.chosen {
     color: hsl(var(--white-color-hsl));

@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
   import { fadeIn, fadeOut } from '@/modules/util.js'
@@ -19,6 +19,10 @@
   let dragOffsetY = 0
   let dragging = false
   let unregBack = null
+  /** @type {HTMLElement | null} */
+  let sheetEl = null
+  /** @type {Element | null} */
+  let openerEl = null
 
   function portal (node) {
     if (typeof document !== 'undefined' && node.parentNode !== document.body) {
@@ -32,9 +36,24 @@
   }
 
   function close () {
-    dragOffsetY = 0
     dragging = false
     onClose?.()
+  }
+
+  function sheetSlideOut (node) {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return { duration: 0 }
+    }
+    const startY = dragOffsetY
+    const endY = Math.max(node.offsetHeight || 240, startY + 120)
+    return {
+      duration: 150,
+      css: (t) => {
+        const u = 1 - t
+        const y = startY + (endY - startY) * (u * u)
+        return `transform: translateY(${Math.round(y)}px); opacity: ${t};`
+      }
+    }
   }
 
   function onHandleTouchStart (e) {
@@ -67,14 +86,27 @@
 
   $: if (typeof window !== 'undefined') {
     if (open && !unregBack) {
+      openerEl = document.activeElement && document.activeElement !== document.body ? document.activeElement : null
       unregBack = registerBackOverlay(() => { close(); return true })
       window.addEventListener('keydown', onKeydown)
+      tick().then(() => {
+        if (open && sheetEl && !sheetEl.contains(document.activeElement)) {
+          sheetEl.focus({ preventScroll: true })
+        }
+      })
     } else if (!open && unregBack) {
       unregBack()
       unregBack = null
       window.removeEventListener('keydown', onKeydown)
-      dragOffsetY = 0
-      dragging = false
+      const prev = openerEl
+      openerEl = null
+      tick().then(() => {
+        dragOffsetY = 0
+        dragging = false
+        // Do not yank focus back behind a modal or drawer that this sheet just opened (e.g. Pick random anime).
+        const hasOverlay = typeof document !== 'undefined' && !!document.querySelector('.modal.show, .details-drawer-layer')
+        if (!hasOverlay && prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true })
+      })
     }
   }
 
@@ -95,35 +127,40 @@
       on:click={(e) => { if (!closedPopover(e)) close() }}
     ></button>
     <div
+      bind:this={sheetEl}
       class='bs-sheet'
       class:bs-dragging={dragging}
       role='dialog'
       aria-modal='true'
       aria-label={ariaLabel || title || 'Sheet'}
+      tabindex='-1'
+      out:sheetSlideOut
       style='--bs-max-height: {maxHeight}; transform: translateY({dragOffsetY}px);'
     >
       <div
-        class='bs-handle-hit'
-        role='button'
-        tabindex='-1'
-        aria-label='Drag down to close'
+        class='bs-drag-zone'
         on:touchstart|passive={onHandleTouchStart}
         on:touchmove|passive={onHandleTouchMove}
         on:touchend={onHandleTouchEnd}
         on:touchcancel={onHandleTouchEnd}
-        on:click={(e) => { if (!closedPopover(e)) close() }}
       >
-        <div class='bs-handle'></div>
-      </div>
-      {#if title || $$slots.header}
-        <div class='bs-header'>
-          {#if $$slots.header}
-            <slot name='header' {close} />
-          {:else}
-            <h3 class='bs-title'>{title}</h3>
-          {/if}
+        <div
+          class='bs-handle-hit'
+          aria-hidden='true'
+          on:click={(e) => { if (!closedPopover(e)) close() }}
+        >
+          <div class='bs-handle'></div>
         </div>
-      {/if}
+        {#if title || $$slots.header}
+          <div class='bs-header'>
+            {#if $$slots.header}
+              <slot name='header' {close} />
+            {:else}
+              <h3 class='bs-title'>{title}</h3>
+            {/if}
+          </div>
+        {/if}
+      </div>
       <div class='bs-body'>
         <slot {close} />
       </div>
@@ -139,7 +176,10 @@
 <style>
   .bs-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 120;
     display: flex;
     flex-direction: column;
@@ -147,7 +187,10 @@
   }
   .bs-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: 0;
     padding: 0;
     background: rgba(0, 0, 0, 0.62);
@@ -157,15 +200,40 @@
     position: relative;
     z-index: 1;
     width: 100%;
-    max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
+    max-width: 520px;
+    margin: 0 auto;
+    max-height: min(82vh, calc(100vh - max(var(--safe-area-top, 0px), 24px)));
     display: flex;
     flex-direction: column;
-    background: var(--dark-color-light);
+    background: var(--phone-sheet, var(--dark-color-light));
     border-radius: 1rem 1rem 0 0;
     box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
+    padding-left: var(--safe-area-left, 0px);
+    padding-right: max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px));
     padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+    animation: bs-slide-up 0.2s cubic-bezier(0.32, 0.72, 0, 1);
     overflow: hidden;
+    outline: none;
+  }
+  @supports (height: 100dvh) {
+    .bs-sheet {
+      max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
+    }
+  }
+  @keyframes bs-slide-up {
+    from { transform: translateY(28px); opacity: 0.75; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bs-sheet {
+      animation: none;
+      transition: none;
+    }
+  }
+  .bs-drag-zone {
+    flex-shrink: 0;
+    touch-action: none;
   }
   .bs-sheet.bs-dragging {
     transition: none;
@@ -184,7 +252,7 @@
     width: 38px;
     height: 4px;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .bs-header {
     padding: 2px 16px 8px;
@@ -195,7 +263,7 @@
     font-size: 17px;
     line-height: 24px;
     font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
   }
   .bs-body {
     flex: 1 1 auto;
@@ -212,6 +280,6 @@
   .bs-footer {
     flex-shrink: 0;
     padding: 10px 16px 4px;
-    background: var(--dark-color-light);
+    background: var(--phone-sheet, var(--dark-color-light));
   }
 </style>

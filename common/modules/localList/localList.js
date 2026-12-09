@@ -24,6 +24,47 @@ const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v
 /** A FuzzyDate `{ year, month, day }`, or null when it names no year. */
 const fuzzy = (d) => (d && int(d.year) ? { year: int(d.year), month: int(d.month), day: int(d.day) } : null)
 
+/** Compact, sanitized display metadata kept beside a local entry so synced devices can render shows even offline. */
+function sanitizeMeta (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const str = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+  const titleObj = raw.title && typeof raw.title === 'object' ? raw.title : null
+  const title = titleObj
+    ? {
+        ...(str(titleObj.userPreferred) ? { userPreferred: str(titleObj.userPreferred) } : {}),
+        ...(str(titleObj.romaji) ? { romaji: str(titleObj.romaji) } : {}),
+        ...(str(titleObj.english) ? { english: str(titleObj.english) } : {}),
+        ...(str(titleObj.native) ? { native: str(titleObj.native) } : {})
+      }
+    : null
+  const coverObj = raw.coverImage && typeof raw.coverImage === 'object' ? raw.coverImage : null
+  const safeUrl = (u) => {
+    const s = str(u, 400)
+    return s && /^https?:\/\//i.test(s) ? s : null
+  }
+  const coverImage = coverObj
+    ? {
+        ...(safeUrl(coverObj.extraLarge) ? { extraLarge: safeUrl(coverObj.extraLarge) } : {}),
+        ...(safeUrl(coverObj.medium) ? { medium: safeUrl(coverObj.medium) } : {}),
+        ...(str(coverObj.color, 24) ? { color: str(coverObj.color, 24) } : {})
+      }
+    : null
+  const out = {}
+  const idMal = int(raw.idMal)
+  if (idMal && idMal > 0) out.idMal = idMal
+  if (title && Object.keys(title).length) out.title = title
+  if (coverImage && Object.keys(coverImage).length) out.coverImage = coverImage
+  const eps = int(raw.episodes)
+  if (eps && eps > 0) out.episodes = eps
+  const dur = int(raw.duration)
+  if (dur && dur > 0) out.duration = dur
+  const format = str(raw.format, 32)
+  if (format) out.format = format
+  const status = str(raw.status, 32)
+  if (status) out.status = status
+  return Object.keys(out).length ? out : null
+}
+
 /**
  * @param {{ load: () => any, save: (state: { entries: Record<string, any>, events: any[] }) => void, now?: () => number }} o
  */
@@ -162,7 +203,9 @@ export function createLocalList ({ load, save, now = Date.now }) {
         let noteChanged = false
         let nextEntry = current ? { ...current } : null
 
+        const remoteMeta = sanitizeMeta(raw.meta)
         if (!current || remoteUpdatedAt > (int(current.updatedAt) || 0)) {
+          const nextMeta = remoteMeta || current?.meta || null
           nextEntry = {
             id: mediaId,
             mediaId,
@@ -176,8 +219,12 @@ export function createLocalList ({ load, save, now = Date.now }) {
             // Preserve local note independently so a newer remote progress tick never clobbers a newer local note.
             ...(current?.notes !== undefined ? { notes: current.notes } : {}),
             ...(localNotesAt > 0 ? { notesAt: localNotesAt } : {}),
+            ...(nextMeta ? { meta: nextMeta } : {}),
             updatedAt: remoteUpdatedAt
           }
+          entryChanged = true
+        } else if (nextEntry && !nextEntry.meta && remoteMeta) {
+          nextEntry.meta = remoteMeta
           entryChanged = true
         }
 
@@ -236,6 +283,7 @@ export function createLocalList ({ load, save, now = Date.now }) {
       const hasNoteUpdate = v.notes !== undefined
       const nextNotes = hasNoteUpdate ? String(v.notes ?? '').slice(0, 2000) : before.notes
       const nextNotesAt = hasNoteUpdate ? updatedAt : before.notesAt
+      const nextMeta = sanitizeMeta(v.meta) || before.meta || null
       const entry = {
         id: mediaId,
         mediaId,
@@ -249,6 +297,7 @@ export function createLocalList ({ load, save, now = Date.now }) {
         customLists: Array.isArray(v.lists) ? v.lists.map(String) : (before.customLists ?? []),
         ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
         ...(nextNotesAt !== undefined ? { notesAt: nextNotesAt } : {}),
+        ...(nextMeta ? { meta: nextMeta } : {}),
         updatedAt
       }
       entries[mediaId] = entry

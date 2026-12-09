@@ -12,7 +12,7 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   export let settings
-  const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING'], ['Not on List', 'NOTONLIST']]
+  const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING']]
 
   const THEME_OPTIONS = [
     { value: 'default-dark', label: 'Default (Dark)' },
@@ -208,7 +208,7 @@
   </SettingCard>
 {/if}
 
-{#if Helper.isAuthorized()}
+{#if Helper.hasList()}
   <SettingCard title='Hide my anime' description='Hide shows already on your list from the default home sections.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hide-my-anime' bind:checked={settings.hideMyAnime} />
@@ -228,7 +228,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
+    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
   </div>
 </SettingCard>
 
@@ -264,7 +264,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Section</span></button>
+    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Section</span></button>
   </div>
 </SettingCard>
 

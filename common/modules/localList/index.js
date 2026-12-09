@@ -24,6 +24,65 @@ export const localList = createLocalList({
 })
 
 const mediaOf = (id) => mediaCache?.value?.[id] || null
+
+/** Extract compact display metadata from a cached AniList media object so synced peers can render shows even offline. */
+export function extractMediaMeta (media) {
+  if (!media || typeof media !== 'object') return null
+  const out = {}
+  if (Number(media.idMal) > 0) out.idMal = Number(media.idMal)
+  if (media.title && typeof media.title === 'object') {
+    out.title = {
+      ...(media.title.userPreferred ? { userPreferred: media.title.userPreferred } : {}),
+      ...(media.title.romaji ? { romaji: media.title.romaji } : {}),
+      ...(media.title.english ? { english: media.title.english } : {}),
+      ...(media.title.native ? { native: media.title.native } : {})
+    }
+  }
+  if (media.coverImage && typeof media.coverImage === 'object') {
+    out.coverImage = {
+      ...(media.coverImage.extraLarge ? { extraLarge: media.coverImage.extraLarge } : {}),
+      ...(media.coverImage.medium ? { medium: media.coverImage.medium } : {}),
+      ...(media.coverImage.color ? { color: media.coverImage.color } : {})
+    }
+  }
+  if (Number(media.episodes) > 0) out.episodes = Number(media.episodes)
+  if (Number(media.duration) > 0) out.duration = Number(media.duration)
+  if (typeof media.format === 'string' && media.format) out.format = media.format
+  if (typeof media.status === 'string' && media.status) out.status = media.status
+  return Object.keys(out).length ? out : null
+}
+
+/** Build a fallback AniList-shaped media object from a localList entry when offline or before AniList hydration finishes. */
+export function buildFallbackMediaFromEntry (entry) {
+  const id = Number(entry?.mediaId ?? entry?.id)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const meta = entry?.meta || {}
+  const fallbackTitle = meta.title?.userPreferred || meta.title?.english || meta.title?.romaji || `Anime #${id}`
+  return {
+    id,
+    idMal: meta.idMal || null,
+    title: {
+      userPreferred: meta.title?.userPreferred || fallbackTitle,
+      romaji: meta.title?.romaji || fallbackTitle,
+      english: meta.title?.english || null,
+      native: meta.title?.native || null
+    },
+    coverImage: {
+      extraLarge: meta.coverImage?.extraLarge || meta.coverImage?.medium || null,
+      medium: meta.coverImage?.medium || meta.coverImage?.extraLarge || null,
+      color: meta.coverImage?.color || null
+    },
+    episodes: meta.episodes || null,
+    duration: meta.duration || null,
+    format: meta.format || null,
+    status: meta.status || null,
+    mediaListEntry: {
+      ...entry,
+      customLists: (entry.customLists || []).map((name) => ({ name, enabled: true }))
+    }
+  }
+}
+
 /**
  * The lists as MyAnimeList's client answers them (`{ data: { MediaList: [{ node }] } }`): signed out, the app reads lists the way it
  * does for a MyAnimeList account (`Helper.isAniAuth()` is false), and finds each show's AniList entry by its MyAnimeList id
@@ -32,7 +91,7 @@ const mediaOf = (id) => mediaCache?.value?.[id] || null
 const answer = () => Promise.resolve({
   data: {
     MediaList: localList.entries()
-      .map((e) => ({ e, media: mediaOf(e.mediaId) }))
+      .map((e) => ({ e, media: mediaOf(e.mediaId) || buildFallbackMediaFromEntry(e) }))
       .filter(({ media }) => Number(media?.idMal) > 0)
       .sort((a, b) => b.e.updatedAt - a.e.updatedAt)
       .map(({ e, media }) => ({
@@ -57,7 +116,7 @@ const anilistIdOf = (v) => {
   if (Number.isInteger(id) && id > 0) return id
   const mal = Number(v?.idMal)
   if (!Number.isInteger(mal) || mal <= 0) return null
-  const found = localList.entries().find((e) => Number(mediaOf(e.mediaId)?.idMal) === mal)
+  const found = localList.entries().find((e) => Number((mediaOf(e.mediaId) || e.meta)?.idMal) === mal)
   return found ? found.mediaId : null
 }
 
@@ -71,7 +130,12 @@ export const localClient = {
   },
   /** @param {{ id: number, score?: number } & Record<string, any>} variables the app's, score on 10 */
   async entry (variables) {
-    const res = localList.entry({ ...variables, score: variables?.score != null ? Number(variables.score) * 10 : undefined })
+    const meta = variables?.meta || extractMediaMeta(mediaOf(variables?.id))
+    const res = localList.entry({
+      ...variables,
+      score: variables?.score != null ? Number(variables.score) * 10 : undefined,
+      ...(meta ? { meta } : {})
+    })
     return res
   },
   /** @param {{ id?: number, idAni?: number, idMal?: number }} variables */
@@ -80,6 +144,46 @@ export const localClient = {
     return res
   }
 }
+
+// When a peer on LAN or Remote Host merges localList updates while signed out, keep `mediaCache`
+// in sync so Home, Details, Schedule, and Notes badges reflect the latest progress/status/notes immediately.
+localList.onChange?.(({ source }) => {
+  if (source !== 'remote' || isAuthorized()) return
+  const snap = localList.snapshot()
+  const entriesById = snap?.entries || {}
+  const deletedById = snap?.deleted || {}
+  mediaCache?.update?.((cur) => {
+    if (!cur || typeof cur !== 'object') return cur
+    let changed = false
+    let next = cur
+    for (const [idStr, entry] of Object.entries(entriesById)) {
+      const existing = cur[idStr]
+      if (!existing) continue
+      const formatted = { ...entry, customLists: (entry.customLists || []).map((name) => ({ name, enabled: true })) }
+      if (JSON.stringify(existing.mediaListEntry) !== JSON.stringify(formatted)) {
+        if (!changed) { next = { ...cur }; changed = true }
+        next[idStr] = { ...existing, mediaListEntry: formatted }
+      }
+    }
+    for (const idStr of Object.keys(deletedById)) {
+      if (entriesById[idStr]) continue
+      const existing = next[idStr]
+      if (existing?.mediaListEntry) {
+        if (!changed) { next = { ...cur }; changed = true }
+        next[idStr] = { ...existing, mediaListEntry: undefined }
+      }
+    }
+    if (snap?.clearedAt > 0 && Object.keys(entriesById).length === 0) {
+      for (const [idStr, existing] of Object.entries(next)) {
+        if (existing?.mediaListEntry) {
+          if (!changed) { next = { ...cur }; changed = true }
+          next[idStr] = { ...existing, mediaListEntry: undefined }
+        }
+      }
+    }
+    return next
+  })
+})
 
 /**
  * The viewer has a list: signed in, the account's; signed out, the one on this device once something is on it (an empty one leaves

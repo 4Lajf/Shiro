@@ -72,6 +72,19 @@
   .setting-control :global(div:not(.d-flex):not(.input-group) > .btn:not(.btn-square)) {
     width: 100%;
   }
+  /* Standalone action buttons in stacked cards share the exact same width as non-stacked card buttons
+     (full card width on narrow/phone, 28rem column on wide desktop). */
+  .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
+  .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+    width: 100%;
+    max-width: 100%;
+  }
+  @container (min-width: 560px) {
+    .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
+    .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+      width: 28rem;
+    }
+  }
 
   /* Android Phone: compact PC-styled cards with inline right-aligned switches (no dangling On/Off text). */
   :global(:root.phone) .setting-card {

@@ -255,21 +255,14 @@ export function createRemoteHostServer (opts = {}) {
   function getActiveStreamPaths () {
     return [...activeStreamPaths.keys()]
   }
-  /** Synced non-secret user preferences & signed-out local list snapshot. */
-  let profileSnapshot = { updatedAt: 0, settings: {}, localList: null }
+  /** Synced library snapshot (offline watchlist, notes, deletions, progress resets). App settings are NEVER synced. */
+  let profileSnapshot = { updatedAt: 0, settings: {}, localList: null, progressResets: {} }
   /** Active authenticated SSE connections (`GET /remote/v1/events`). */
   /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
   const sseClients = new Map()
   const MAX_SSE_CLIENTS = 24
   /** Last reported active playback for 1-tap cross-device handoff ("Continue from TV/PC"). */
   let lastHandoff = null
-  const SYNCED_SETTING_KEYS = new Set([
-    'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
-    'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
-    'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
-    'playerChapterSkip', 'showTrackPrefs',
-    'titleLang', 'presetTheme'
-  ])
   const ALLOWED_CAST_COMMANDS = new Set([
     'play', 'pause', 'toggle', 'seek', 'seekRelative', 'volume', 'mute',
     'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode'
@@ -278,6 +271,7 @@ export function createRemoteHostServer (opts = {}) {
   const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
   const MAX_LOCAL_LIST_BYTES = 2 * 1024 * 1024
   const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024
+  const MAX_PROGRESS_RESETS = 2000
 
   function trimLocalListToCap (list) {
     if (!list || typeof list !== 'object') return list
@@ -303,36 +297,32 @@ export function createRemoteHostServer (opts = {}) {
     }
   }
 
+  function sanitizeProgressResets (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const entries = []
+    for (const [k, v] of Object.entries(raw)) {
+      if (UNSAFE_KEYS.has(k)) continue
+      const id = Number(k)
+      const ts = Math.floor(Number(v) || 0)
+      if (Number.isSafeInteger(id) && id > 0 && ts > 0) entries.push([String(id), ts])
+    }
+    entries.sort((a, b) => b[1] - a[1])
+    return Object.fromEntries(entries.slice(0, MAX_PROGRESS_RESETS))
+  }
+
+  function mergeProgressResets (prevMap, nextMap) {
+    const combined = Object.create(null)
+    for (const [k, v] of Object.entries(sanitizeProgressResets(prevMap))) combined[k] = v
+    for (const [k, v] of Object.entries(sanitizeProgressResets(nextMap))) {
+      if (v > (combined[k] || 0)) combined[k] = v
+    }
+    const entries = Object.entries(combined).sort((a, b) => b[1] - a[1]).slice(0, MAX_PROGRESS_RESETS)
+    return Object.fromEntries(entries)
+  }
+
   function sanitizeProfile (raw, { allowOversizeLocalList = false } = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
     const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
-    const cleanSettings = {}
-    if (raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)) {
-      for (const [k, v] of Object.entries(raw.settings)) {
-        if (!SYNCED_SETTING_KEYS.has(k) || UNSAFE_KEYS.has(k)) continue
-        if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-          cleanSettings[k] = typeof v === 'string' ? v.slice(0, 200) : v
-        } else if (Array.isArray(v)) {
-          cleanSettings[k] = v.slice(0, 100).map((x) => (typeof x === 'string' ? x.slice(0, 120) : x))
-        } else if (k === 'showTrackPrefs' && v && typeof v === 'object' && !Array.isArray(v)) {
-          const map = Object.create(null)
-          const sorted = Object.entries(v)
-            .filter(([mk, mv]) => !UNSAFE_KEYS.has(mk) && mv && typeof mv === 'object')
-            .sort((a, b) => (Number(b[1].updatedAt) || 0) - (Number(a[1].updatedAt) || 0))
-            .slice(0, 500)
-          for (const [mk, mv] of sorted) {
-            const idKey = String(mk).slice(0, 32)
-            if (UNSAFE_KEYS.has(idKey)) continue
-            map[idKey] = {
-              audio: typeof mv.audio === 'string' ? mv.audio.slice(0, 120) : undefined,
-              sub: typeof mv.sub === 'string' ? mv.sub.slice(0, 120) : undefined,
-              updatedAt: Number(mv.updatedAt) || 0
-            }
-          }
-          cleanSettings[k] = { ...map }
-        }
-      }
-    }
     let localList = null
     if (raw.localList && typeof raw.localList === 'object' && !Array.isArray(raw.localList)) {
       try {
@@ -341,7 +331,9 @@ export function createRemoteHostServer (opts = {}) {
         else if (allowOversizeLocalList) localList = trimLocalListToCap(JSON.parse(serialized))
       } catch {}
     }
-    return { updatedAt, settings: cleanSettings, localList }
+    const progressResets = sanitizeProgressResets(raw.progressResets)
+    // App settings are intentionally never synced across devices.
+    return { updatedAt, settings: {}, localList, progressResets }
   }
 
   function listConnectedDevices () {
@@ -383,28 +375,6 @@ export function createRemoteHostServer (opts = {}) {
     return delivered
   }
 
-  function mergeShowTrackPrefsMaps (prevMap, nextMap) {
-    const combined = Object.create(null)
-    if (prevMap && typeof prevMap === 'object') {
-      for (const [k, v] of Object.entries(prevMap)) {
-        if (!UNSAFE_KEYS.has(k) && v && typeof v === 'object') combined[k] = v
-      }
-    }
-    if (nextMap && typeof nextMap === 'object') {
-      for (const [k, v] of Object.entries(nextMap)) {
-        if (UNSAFE_KEYS.has(k) || !v || typeof v !== 'object') continue
-        const existing = combined[k]
-        if (!existing || (Number(v.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
-          combined[k] = v
-        }
-      }
-    }
-    const entries = Object.entries(combined)
-      .sort((a, b) => (Number(b[1]?.updatedAt) || 0) - (Number(a[1]?.updatedAt) || 0))
-      .slice(0, 500)
-    return Object.fromEntries(entries)
-  }
-
   function mergeLocalListSnapshots (prev, incoming) {
     if (!incoming || typeof incoming !== 'object') return prev || null
     if (!prev || typeof prev !== 'object') return trimLocalListToCap(incoming)
@@ -431,7 +401,21 @@ export function createRemoteHostServer (opts = {}) {
         if (clearedAt > 0 && eAt <= clearedAt) continue
         if ((Number(deleted[id]) || 0) >= eAt && (Number(deleted[id]) || 0) > 0) continue
         const cur = entries[id]
-        if (!cur || eAt >= (Number(cur.updatedAt) || 0)) entries[id] = entry
+        if (!cur) {
+          entries[id] = { ...entry }
+          continue
+        }
+        const curAt = Number(cur.updatedAt) || 0
+        const base = eAt >= curAt ? { ...entry } : { ...cur }
+        const other = eAt >= curAt ? cur : entry
+        const baseNotesAt = Number(base.notesAt) || (typeof base.notes === 'string' ? (Number(base.updatedAt) || 0) : 0)
+        const otherNotesAt = Number(other.notesAt) || (typeof other.notes === 'string' ? (Number(other.updatedAt) || 0) : 0)
+        if (typeof other.notes === 'string' && otherNotesAt > baseNotesAt) {
+          base.notes = other.notes
+          base.notesAt = otherNotesAt
+        }
+        if (!base.meta && other.meta) base.meta = other.meta
+        entries[id] = base
       }
     }
     consider(prev.entries)
@@ -443,18 +427,16 @@ export function createRemoteHostServer (opts = {}) {
     const clean = sanitizeProfile(raw, { allowOversizeLocalList: preserveTimestamp })
     if (!clean) return false
     if (preserveTimestamp && clean.updatedAt < profileSnapshot.updatedAt) return false
-    const mergedSettings = { ...(profileSnapshot.settings || {}), ...(clean.settings || {}) }
-    if (profileSnapshot.settings?.showTrackPrefs || clean.settings?.showTrackPrefs) {
-      mergedSettings.showTrackPrefs = mergeShowTrackPrefsMaps(profileSnapshot.settings?.showTrackPrefs, clean.settings?.showTrackPrefs)
-    }
     const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
+    const mergedProgressResets = mergeProgressResets(profileSnapshot.progressResets, clean.progressResets)
     const nextUpdatedAt = preserveTimestamp
       ? clean.updatedAt
       : Math.max(nowFn(), profileSnapshot.updatedAt + 1)
     profileSnapshot = {
       updatedAt: nextUpdatedAt,
-      settings: mergedSettings,
-      localList: mergedLocalList
+      settings: {},
+      localList: mergedLocalList,
+      progressResets: mergedProgressResets
     }
     if (notifyHost) {
       try { opts.onProfileUpdate?.(profileSnapshot) } catch {}

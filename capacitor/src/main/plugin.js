@@ -93,7 +93,45 @@ export const RemoteDiscovery = {
   openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),
   startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' })),
   updateResumeShortcut: (opts = {}) => RemoteDiscoveryPlugin.updateResumeShortcut(opts).catch(() => ({ ok: false })),
-  checkPublicHost: (host) => RemoteDiscoveryPlugin.checkPublicHost({ host }).then((r) => Boolean(r?.ok)).catch(() => false)
+  checkPublicHost: (host) => RemoteDiscoveryPlugin.checkPublicHost({ host }).then((r) => Boolean(r?.ok)).catch(() => false),
+  startLanSync: (opts = {}) => RemoteDiscoveryPlugin.startLanSync(opts).catch(() => ({ running: false, peers: [] })),
+  stopLanSync: () => RemoteDiscoveryPlugin.stopLanSync().catch(() => ({ running: false, peers: [] })),
+  updateLanSyncSnapshot: (opts = {}) => RemoteDiscoveryPlugin.updateLanSyncSnapshot(opts).catch(() => ({ ok: false })),
+  broadcastLanSyncDelta: (opts = {}) => RemoteDiscoveryPlugin.broadcastLanSyncDelta(opts).catch(() => ({ ok: false })),
+  triggerLanSyncDiscovery: () => RemoteDiscoveryPlugin.triggerLanSyncDiscovery().catch(() => ({ ok: false })),
+  getLanSyncStatus: () => RemoteDiscoveryPlugin.getLanSyncStatus().catch(() => ({ running: false, peers: [] })),
+  onLanSyncRemoteUpdate: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('lanSyncRemoteUpdate', (ev) => {
+      if (removed) return
+      try {
+        const payload = ev?.payloadJson ? JSON.parse(ev.payloadJson) : null
+        if (payload) callback({ payload, peer: ev?.peer || null })
+      } catch {}
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  },
+  onLanSyncPeersChange: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('lanSyncPeersChanged', (ev) => {
+      if (!removed && Array.isArray(ev?.peers)) callback(ev.peers)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  }
 }
 
 const QrScannerPlugin = registerPlugin('QrScanner')

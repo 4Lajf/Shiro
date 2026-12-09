@@ -9,15 +9,15 @@
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { REMOTE_HOST, ELECTRON } from '@/modules/bridge.js'
-import { settings } from '@/modules/settings.js'
+import { settings, profiles, sync, buildLocalAccountsSnapshot } from '@/modules/settings.js'
 import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
 import { stagingTorrents, loadedTorrent, stage, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
-import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { localList } from '@/modules/localList/index.js'
 import { handleDeletedPathsForShelvedTorrents } from '@/modules/storageCleanup.js'
-import { buildLocalSyncedProfile, applyRemoteSyncedProfile, syncedSettingsFingerprint, isApplyingRemoteProfile } from './client.js'
+import { buildLocalSyncedProfile, applyRemoteSyncedProfile } from './client.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -230,6 +230,7 @@ export async function configureRemoteHost (next) {
   if (st?.running) {
     scheduleSync()
     scheduleProgressSync()
+    REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
     if (settings.value?.remoteServer?.syncProfile !== false) {
       REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
     }
@@ -347,7 +348,6 @@ export function initRemoteHostBridge () {
   }
   syncScreenshotFolder(settings.value?.screenshotFolder)
 
-  let lastProfileFingerprint = syncedSettingsFingerprint(settings.value)
   let profilePushTimer = null
   const scheduleHostProfilePush = () => {
     if (!remoteHostStatus.value?.running) return
@@ -357,26 +357,28 @@ export function initRemoteHostBridge () {
       if (!remoteHostStatus.value?.running) return
       if (settings.value?.remoteServer?.syncProfile === false) return
       REMOTE_HOST.syncProfile(buildLocalSyncedProfile()).catch(() => {})
-    }, 1500)
+    }, 1000)
     profilePushTimer.unref?.()
   }
   settings.subscribe((val) => {
     syncScreenshotFolder(val?.screenshotFolder)
-    if (!remoteHostStatus.value?.running) return
-    const fp = syncedSettingsFingerprint(val)
-    if (fp === lastProfileFingerprint) return
-    lastProfileFingerprint = fp
-    if (isApplyingRemoteProfile()) return
-    scheduleHostProfilePush()
   })
   localList.onChange?.(({ source }) => {
     if (source === 'local') scheduleHostProfilePush()
   })
+  onAnimeProgressReset(() => scheduleHostProfilePush())
+  const pushHostAccounts = () => {
+    if (!remoteHostStatus.value?.running) return
+    REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
+  }
+  profiles.subscribe(() => pushHostAccounts())
+  sync.subscribe(() => pushHostAccounts())
 
   refreshRemoteHostStatus().then(async (st) => {
     if (st?.running) {
       scheduleSync()
       scheduleProgressSync()
+      REMOTE_HOST.syncAccounts(buildLocalAccountsSnapshot()).catch(() => {})
       // Apply any persisted profile snapshot from the host disk BEFORE pushing local state so
       // updates made by paired devices while the PC was offline are never clobbered at startup.
       if (settings.value?.remoteServer?.syncProfile !== false) {

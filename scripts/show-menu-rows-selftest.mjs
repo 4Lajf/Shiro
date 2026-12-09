@@ -6,14 +6,18 @@
 import assert from 'node:assert/strict'
 import { showMenuRows, NOTHING_AIRED, SIGN_IN_FIRST, NOTHING_TO_DOWNLOAD } from '../common/modules/seasonal/showMenuRows.js'
 
-// Signed out, a show whose episode 3 is out: the cards are built with nobody behind on anything.
-let r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 0, signedIn: false })
+// Signed out, a show whose episode 3 is out with 3 missing episodes on disk: Download missing works offline without sign-in.
+let r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 3, signedIn: false })
 assert.equal(r.openEpisode, 3, 'the episode a plain click opens')
 assert.deepEqual(r.find, { off: false, why: '' })
 assert.deepEqual(r.play, { off: false, why: '' })
 assert.deepEqual(r.download, { off: false, why: '' }, 'signed out, the app picks a download for the newest aired episode')
 assert.equal(r.downloadEpisode, 3)
-assert.deepEqual(r.missing, { off: true, why: SIGN_IN_FIRST })
+assert.deepEqual(r.missing, { off: false, why: '' }, 'signed out, missing episodes can still be downloaded offline')
+
+// Signed out, all aired episodes already present (behind = 0): Nothing to download (never "Sign in first").
+r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 0, signedIn: false })
+assert.deepEqual(r.missing, { off: true, why: NOTHING_TO_DOWNLOAD })
 
 // Signed out, nothing aired yet: all four off, each with the true reason.
 r = showMenuRows({ behindEpisode: null, latestAired: 0, behind: 0, signedIn: false })
@@ -64,7 +68,7 @@ assert.equal(r.openEpisode, 7)
 assert.deepEqual(r.find, { off: false, why: '' })
 assert.deepEqual(r.download, { off: false, why: '' }, 'signed out, the card\'s own episode can be downloaded')
 assert.equal(r.downloadEpisode, 7)
-assert.deepEqual(r.missing, { off: true, why: SIGN_IN_FIRST })
+assert.deepEqual(r.missing, { off: true, why: NOTHING_TO_DOWNLOAD })
 r = showMenuRows({ behindEpisode: 7, latestAired: 7, behind: 0, signedIn: true })
 assert.deepEqual(r.download, { off: false, why: '' }, 'signed in, the card\'s own episode can be downloaded')
 

@@ -148,6 +148,26 @@
       font-size: 1.3rem;
     }
   }
+  :global(:root.phone) .anime-note.compact {
+    height: 20px;
+    padding: 0 6px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  :global(:root.phone) .anime-note.is-button:not(.compact) {
+    position: relative;
+    height: 36px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  :global(:root.phone) .anime-note.is-button:not(.compact)::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
   /* A TV: read from the sofa, at the size of the Schedule's own chips. */
   :global(:root.tv) .anime-note {
     font-size: 1.45rem;

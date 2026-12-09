@@ -58,11 +58,25 @@
   let _modal
   let container = null
   let staticMedia
+  let listEditorOpen = false
+  let listEditorFor = null
   $: media = view ? fromCache($mediaCache, view?.id === media?.id ? media : (mediaCache.value[view?.id] ?? view)) : null
   $: {
     if (media && (!staticMedia || staticMedia?.id !== media?.id)) staticMedia = media
     else if (!media && staticMedia) staticMedia = null
   }
+  // Reset via a helper (never directly inside `$:`) so Svelte 4's `bind:open`
+  // doesn't back-invalidate `staticMedia` and re-render the entire details page.
+  function syncEditorForShow (id) {
+    if (!id) {
+      if (listEditorOpen) listEditorOpen = false
+      listEditorFor = null
+    } else if (id !== listEditorFor) {
+      listEditorFor = id
+      if (listEditorOpen) listEditorOpen = false
+    }
+  }
+  $: syncEditorForShow(staticMedia?.id ?? null)
   $: episodeOrder = !!staticMedia
   // A show from the lean user-list query (e.g. Home seasonal rows) lacks tags, description, score, popularity, stats, source,
   // country and studios. Load the full media whenever any of those are absent, bypassing a stale lean query cache entry if needed.
@@ -166,7 +180,8 @@
       const res = await grabMissing({
         anilistId: staticMedia.id,
         progress: watchedForShow,
-        latestAired: airedMaxForShow
+        latestAired: airedMaxForShow,
+        media: staticMedia
       })
       if (res?.picker) {
         toast.message(`${showName} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
@@ -295,13 +310,13 @@
   // Back on top again, a TV remote returns to where it was on the page (review of 4 Dec).
   $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && returnFocus())
   function checkClose ({ keyCode }) {
-    if (keyCode === 27) close()
+    if (keyCode === 27 && !listEditorOpen) close()
   }
   // Escape closes the show page wherever keyboard focus is: opened by a click, focus stays on the page behind (viewer walk
   // 2026-11-10: document.activeElement was BODY and Escape did nothing). Keys inside the page reach checkClose; a text field keeps
   // its Escape; another modal on top takes it first.
   function windowEscape (event) {
-    if (event.key !== 'Escape' || document.fullscreenElement || !staticMedia || modal.focused !== modal.ANIME_DETAILS) return
+    if (event.key !== 'Escape' || listEditorOpen || document.fullscreenElement || !staticMedia || modal.focused !== modal.ANIME_DETAILS) return
     const target = event.target
     if (_modal?.contains(target) || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
     close()
@@ -501,7 +516,10 @@
   }
 
   let phoneMoreOpen = false
-  $: if (!staticMedia) phoneMoreOpen = false
+  function resetPhoneMore (hasMedia) {
+    if (!hasMedia && phoneMoreOpen) phoneMoreOpen = false
+  }
+  $: resetPhoneMore(Boolean(staticMedia))
 
   $: moreMenuItems = buildMoreMenuItems(staticMedia, media, foldExtLinks, hasExistingNote, autoDownloadAsked, autoDownloadOffered, remainingUnwatched, downloadingRemaining, $remoteServerEnabled)
   function buildMoreMenuItems (show, liveMedia, folded, hasNote, asked, offered, remaining, downloading, remoteEnabled) {
@@ -623,7 +641,7 @@
                       {playButtonText}
                     </button>
                     {#if Helper.keepsList()}
-                      <Scoring class='hero-list-btn' {media} viewAnime={true} labeled={true} />
+                      <Scoring class='hero-list-btn' {media} viewAnime={true} labeled={true} bind:open={listEditorOpen} />
                     {/if}
                     <div class='icon-tray'>
                       {#if Helper.isAniAuth()}
@@ -669,7 +687,11 @@
                 </div>
               </div>
             </div>
-            <Details media={staticMedia} alt={recommendations} extra={detailsExtra} {hasSpoiler} />
+            {#if listEditorOpen && Helper.keepsList()}
+              <Scoring inline {media} bind:open={listEditorOpen} />
+            {:else}
+              <Details media={staticMedia} alt={recommendations} extra={detailsExtra} {hasSpoiler} />
+            {/if}
             {#if staticMedia.description}
               <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
                 <hr class='w-full' />

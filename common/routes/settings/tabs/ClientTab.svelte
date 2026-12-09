@@ -145,15 +145,17 @@
       </div>
     </SettingCard>
     <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
+      <div class='d-flex flex-column gap-10'>
         <div class='custom-switch fit-content'>
           <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
           <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
         </div>
-        <button type='button' class='btn btn-secondary' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
-        <button type='button' class='btn btn-danger d-flex align-items-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
-          <Trash2 size='1.5rem' /><span>Clean up now</span>
-        </button>
+        <div class='cleanup-btn-row'>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
+          <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
+            <Trash2 size='1.5rem' /><span>Clean up now</span>
+          </button>
+        </div>
       </div>
     </SettingCard>
   {/if}
@@ -236,4 +238,13 @@
     </SettingCard>
   {/if}
 {/if}
+
+<style>
+  .cleanup-btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: 100%;
+  }
+</style>
 

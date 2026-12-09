@@ -178,8 +178,8 @@
     background: hsla(var(--white-color-hsl), 0.22);
   }
   .step[disabled] {
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.22);
+    background: hsla(var(--white-color-hsl), 0.03);
+    color: hsla(var(--white-color-hsl), 0.24);
     cursor: default;
   }
   /* The number and what follows it ("7 / 13") are centred together; a press anywhere between the buttons goes to the number. */

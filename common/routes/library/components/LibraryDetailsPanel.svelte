@@ -21,7 +21,7 @@
   import { heldEpisodes } from '@/modules/anime/joinedFile.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
+  import { availableEpisodes, resolveBarTotal, resolveCardProgressState, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { grabShow } from '@/modules/seasonal/grab/client.js'
@@ -37,6 +37,8 @@
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
   export let drawer = false
+  /** @type {Set<number> | null} */
+  export let offlineEpisodeSet = null
   export let onPlay = () => {}
   export let onDownload = () => {}
   export let onRemove = () => {}
@@ -102,6 +104,8 @@
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
   $: available = card ? availableEpisodes(card) : new Set()
+  $: phoneProgressState = SUPPORTS.isPhone && card ? resolveCardProgressState(card, { available, offlineEpisodes: offlineEpisodeSet }) : null
+  $: primaryPlayLabel = SUPPORTS.isPhone && phoneProgressState?.canPlayNext ? phoneProgressState.playLabel : 'Continue'
   $: deletableEpisodes = (() => {
     const set = new Set()
     for (const f of card?.files || []) {
@@ -539,9 +543,9 @@
         {:else}
         <!-- The torrent modal's controls: text actions as form controls, the rest as square icon buttons. -->
         <div class='actions d-flex align-items-center'>
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' data-dpad-entry={drawer ? '' : undefined} on:click={() => onPlay(card)}>
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' data-dpad-entry={drawer ? '' : undefined} on:click={() => onPlay(card, phoneProgressState?.canPlayNext ? phoneProgressState.nextEp : undefined)}>
             <Play size='1.6rem' />
-            <span>Continue</span>
+            <span>{primaryPlayLabel}</span>
           </button>
           <!-- A TV streams and keeps nothing locally (owner rule R528); when paired with a PC or custom server (item 2.51),
                this button sends the next missing episode there. -->
@@ -554,21 +558,23 @@
           {#if canSaveShowOffline}
           <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' disabled={savingOfflineShow} on:click={saveNextEpisodesOffline}>
             <Download size='1.5rem' />
-            <span>{savingOfflineShow ? 'Saving offline...' : 'Save next 3 offline'}</span>
+            <span>{savingOfflineShow ? 'Saving offline…' : 'Save next 3 offline'}</span>
           </button>
           {/if}
-          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
-            <Info size='1.8rem' />
-          </button>
-          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
-            <Wrench size='1.8rem' />
-          </button>
-          <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
-          {#if !SUPPORTS.isTV}
-          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
-            <Trash2 size='1.8rem' />
-          </button>
-          {/if}
+          <div class='action-icons d-flex align-items-center flex-shrink-0'>
+            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
+              <Info size='1.8rem' />
+            </button>
+            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
+              <Wrench size='1.8rem' />
+            </button>
+            <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
+            {#if !SUPPORTS.isTV}
+            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+              <Trash2 size='1.8rem' />
+            </button>
+            {/if}
+          </div>
         </div>
 
         {/if}
@@ -645,6 +651,7 @@
 <style>
   .unlinked-note {
     margin: 1rem 0 0;
+    font-variant-numeric: tabular-nums;
   }
   /* Framed like the list beside it (LibraryPage .list-pane). */
   .details {
@@ -683,7 +690,10 @@
   }
   .banner-fade {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: linear-gradient(to bottom, hsla(var(--dark-color-hsl), 0.2) 0%, hsla(var(--dark-color-hsl), 0.7) 55%, var(--dark-color) 100%);
     pointer-events: none;
   }
@@ -729,6 +739,7 @@
     flex-wrap: wrap;
     gap: 0.45rem;
     font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
     margin-top: 0.5rem;
   }
   .note-row {
@@ -743,24 +754,27 @@
     gap: 0.5rem;
     margin-bottom: 1rem;
   }
+  .action-icons {
+    gap: 0.5rem;
+  }
   /* One height for every action (owner 2026-11-02: "the buttons are not uniform size"); the icon buttons are square. */
-  .actions > button {
+  .actions button {
     height: 3.6rem;
     min-height: 3.6rem;
     margin: 0;
   }
-  .actions > button.btn-square {
+  .actions button.btn-square {
     width: 3.6rem;
     min-width: 3.6rem;
     padding: 0;
   }
   /* A finger: every action the app's touch height, still one size for all (31 pixels on a phone). */
   @media (pointer: coarse) {
-    .actions > button {
+    .actions button {
       height: 4.2rem;
       min-height: 4.2rem;
     }
-    .actions > button.btn-square {
+    .actions button.btn-square {
       width: 4.2rem;
       min-width: 4.2rem;
     }
@@ -972,6 +986,150 @@
     }
     .ep-count {
       white-space: nowrap;
+    }
+  }
+  :global(:root.phone) .details.drawer {
+    border-left: 0;
+    background: var(--phone-bg, var(--dark-color));
+    padding-left: var(--safe-area-left, 0px);
+    padding-right: max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px));
+    padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+  }
+  :global(:root.phone) .close-btn {
+    top: max(12px, var(--safe-area-top, 0px));
+    right: calc(12px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)));
+    width: 36px;
+    height: 36px;
+    border-radius: 0.4rem;
+    background: hsla(var(--dark-color-hsl), 0.76) !important;
+  }
+  :global(:root.phone) .close-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .banner {
+    height: calc(108px + var(--safe-area-top, 0px));
+  }
+  :global(:root.phone) .body {
+    padding: 0 14px 12px;
+    margin-top: -52px;
+  }
+  :global(:root.phone) .poster {
+    width: 72px;
+  }
+  :global(:root.phone) .title {
+    font-size: 17px !important;
+    line-height: 22px !important;
+    padding-right: 44px;
+  }
+  :global(:root.phone) .stats,
+  :global(:root.phone) .group-pref,
+  :global(:root.phone) .ep-count {
+    font-size: 12px !important;
+    line-height: 16px !important;
+  }
+  :global(:root.phone) .actions {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  :global(:root.phone) .action-icons {
+    gap: 8px;
+    margin-left: auto;
+  }
+  :global(:root.phone) .action-main {
+    flex: 1 1 110px;
+    min-width: 0;
+  }
+  :global(:root.phone) .actions button {
+    position: relative;
+    height: 40px;
+    min-height: 40px;
+    border-radius: 0.4rem;
+    font-size: 13px;
+  }
+  :global(:root.phone) .actions button::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    bottom: -2px;
+    left: -2px;
+  }
+  :global(:root.phone) .actions button.btn-square {
+    width: 40px;
+    min-width: 40px;
+  }
+  :global(:root.phone) .actions > .btn-primary {
+    background: var(--gray-color-light) !important;
+    border-color: transparent !important;
+    color: #ffffff !important;
+  }
+  :global(:root.phone) .episodes {
+    border-top-color: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
+    padding-top: 10px;
+  }
+  :global(:root.phone) .ep-list {
+    gap: 8px;
+  }
+  :global(:root.phone) .episodes-head {
+    margin-bottom: 8px;
+  }
+  :global(:root.phone) .episodes-head h4 {
+    font-size: 14px !important;
+    line-height: 20px !important;
+  }
+  :global(:root.phone) .episodes-head-row :global(.range-select) {
+    position: relative;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12px !important;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .episodes-head-row :global(.range-select::after) {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .group-pref-reset {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .group-pref-reset::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .details.drawer {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    :global(:root.phone) .body {
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+    :global(:root.phone) .static {
+      flex: 0 0 auto;
+      max-height: none;
+      overflow: visible;
+    }
+    :global(:root.phone) .episodes {
+      flex: 0 0 auto;
+      min-height: 0;
     }
   }
 </style>

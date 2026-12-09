@@ -93,6 +93,8 @@
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
+    // Automatic local-network library sync (offline library, notes, episode progress in episodes & minutes/seconds — never app settings)
+    import('@/modules/lanSync/client.js').then(({ initLanLibrarySync }) => initLanLibrarySync())
     import('@/modules/remoteServer/tvCast.js').then(({ initTvCastReceiver }) => initTvCastReceiver())
     import('@/modules/remoteServer/tvWatchNext.js').then(({ initTvWatchNext }) => initTvWatchNext())
     import('@/modules/storageCleanup.js').then(({ initSmartStorageCleanup }) => initSmartStorageCleanup())

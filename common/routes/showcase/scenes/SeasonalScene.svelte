@@ -1,7 +1,6 @@
 <script>
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
   import TodayTimelineRow from '@/routes/home/components/TodayTimelineRow.svelte'
-  import ContinueWatchingPage from '@/routes/seasonal/ContinueWatchingPage.svelte'
   import SceneShell from '../SceneShell.svelte'
   import {
     makeMedia,
@@ -27,7 +26,6 @@
     { id: 'today-0', label: 'Today: 0 shows' },
     { id: 'today-10', label: 'Today: 10 shows' },
     { id: 'today-20', label: 'Today: 20 shows' },
-    { id: 'continue-watching', label: 'Continue Watching page' },
     { id: 'empty', label: 'Empty' },
     { id: 'grabbing', label: 'Grab busy' },
     { id: 'live', label: 'Live delays' },
@@ -99,28 +97,6 @@
   const today10 = makeTodayBatch(10)
   const today20 = makeTodayBatch(20)
   const upcomingMany = makeUpcomingBatch(8)
-  const continueWatchingBatch = [
-    missedBehind,
-    missedGrabbing,
-    missedFailed,
-    missedPaused,
-    {
-      ...missedBehind,
-      media: makeMedia({ id: 902101, format: 'ONA', seasonYear: 2024, genres: ['Sci-Fi', 'Mystery'], title: { userPreferred: 'Cyber ONA Archive' } }),
-      progress: 4,
-      latestAired: 10,
-      nextEpisode: 5,
-      behind: 6
-    },
-    {
-      ...missedBehind,
-      media: makeMedia({ id: 902102, format: 'MOVIE', seasonYear: 2023, episodes: 1, genres: ['Drama', 'Romance'], title: { userPreferred: 'Feature Film Showcase' } }),
-      progress: 0,
-      latestAired: 1,
-      nextEpisode: 1,
-      behind: 1
-    }
-  ]
 
   let navNote = ''
   function previewScheduleJump (label) {
@@ -221,14 +197,11 @@
 
 <SceneShell
   title='Seasonal home'
-  hint='Real TodayTimelineRow, MissedPosterGrid, and ContinueWatchingPage sections, including 0, 1, 10 and 20 Today shows.'
+  hint='Real TodayTimelineRow and MissedPosterGrid sections, including 0, 1, 10 and 20 Today shows.'
   states={STATES}
   {state}
   onState={(id) => { state = id; navNote = '' }}
 >
-  {#if state === 'continue-watching'}
-    <ContinueWatchingPage cards={continueWatchingBatch} onBack={() => { state = 'populated' }} />
-  {:else}
   <div class='seasonal h-full w-full overflow-y-auto overflow-x-hidden px-15 pb-30'>
     {#if state === 'empty'}
       <div class='p-40 text-center text-muted font-size-16'>Nothing airing right now.</div>
@@ -277,7 +250,6 @@
       </section>
     {/if}
   </div>
-  {/if}
 </SceneShell>
 
 <style>

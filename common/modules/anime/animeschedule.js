@@ -189,7 +189,7 @@ class AnimeSchedule {
                 if (settings.value[key] !== 'none' && media?.id) {
                     const res = await Helper.getClient().userLists.value
                     const isFollowing = () => {
-                        if (!Helper.isAuthorized()) return false
+                        if (!Helper.hasList()) return false
                         const mediaList = Helper.isAniAuth()
                             ? Helper.requireUserListBuckets(res).filter(({ status }) => status === 'CURRENT' || status === 'REPEATING' || status === 'COMPLETED' || status === 'PAUSED' || status === 'PLANNING').flatMap((list) => list.entries || [])
                             : Helper.requireUserListBuckets(res).filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT') || node.my_list_status.is_rewatching || node.my_list_status.status === Helper.statusMap('COMPLETED') || node.my_list_status.status === Helper.statusMap('PAUSED') || node.my_list_status.status === Helper.statusMap('PLANNING'))

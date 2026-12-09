@@ -1,11 +1,14 @@
 package watch.shiru.plugin;
 
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.ConnectivityManager;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -40,7 +43,9 @@ import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
+import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -53,14 +58,19 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
@@ -100,7 +110,60 @@ public class RemoteDiscovery extends Plugin {
   private volatile String relayToken = "";
   private volatile String relayDefaultMac = "";
 
-  private static boolean isPublicIpv4Bytes(byte[] b, int offset) {
+  // Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`): zero-config UDP multicast/broadcast + private-LAN HTTP snapshot exchange.
+  private static final int LAN_SYNC_PORT = 41236;
+  private static final String LAN_SYNC_MULTICAST = "239.255.77.88";
+  private static final String LAN_SYNC_MAGIC = "SHIRU-LIBSYNC-V1";
+  private static final int LAN_SYNC_MAX_UDP_BYTES = 1200;
+  private static final int LAN_SYNC_MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+  private static final long LAN_SYNC_PEER_TTL_MS = 95_000L;
+  private static final int LAN_SYNC_SEEN_MAX = 256;
+
+  private static final class LanPeer {
+    final String deviceId;
+    volatile String deviceName;
+    volatile String deviceKind;
+    volatile String ip;
+    volatile int syncPort;
+    volatile long revision;
+    volatile long lastSeenAt;
+    volatile long lastSyncedRevision;
+
+    LanPeer(String deviceId, String deviceName, String deviceKind, String ip, int syncPort, long revision) {
+      this.deviceId = deviceId;
+      this.deviceName = deviceName;
+      this.deviceKind = deviceKind;
+      this.ip = ip;
+      this.syncPort = syncPort;
+      this.revision = revision;
+      this.lastSeenAt = System.currentTimeMillis();
+      this.lastSyncedRevision = -1L;
+    }
+  }
+
+  private volatile boolean lanSyncRunning = false;
+  private volatile String lanSyncDeviceId = "dev-android-" + UUID.randomUUID().toString().substring(0, 8);
+  private volatile String lanSyncDeviceName = "Shiru Android";
+  private volatile String lanSyncDeviceKind = "mobile";
+  private volatile String lanSyncSnapshotJson = "{\"localList\":null,\"progress\":[],\"progressResets\":{}}";
+  private volatile long lanSyncRevision = 0L;
+  private volatile ServerSocket lanSyncHttpSocket = null;
+  private volatile int lanSyncHttpPort = 0;
+  private volatile MulticastSocket lanSyncUdpSocket = null;
+  private volatile WifiManager.MulticastLock lanSyncMulticastLock = null;
+  private volatile Thread lanSyncUdpThread = null;
+  private volatile Thread lanSyncHttpThread = null;
+  private final ConcurrentHashMap<String, LanPeer> lanSyncPeers = new ConcurrentHashMap<>();
+  private final Set<String> lanSyncInFlightPulls = Collections.newSetFromMap(new ConcurrentHashMap<>());
+  private final LinkedHashSet<String> lanSyncSeenPackets = new LinkedHashSet<>();
+  private final ExecutorService lanSyncPool = new ThreadPoolExecutor(
+      2, 6, 30L, TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(32)
+  );
+  private final ScheduledExecutorService lanSyncScheduler = Executors.newSingleThreadScheduledExecutor();
+  private volatile ScheduledFuture<?> lanSyncHeartbeat = null;
+
+  static boolean isPublicIpv4Bytes(byte[] b, int offset) {
     int a = b[offset] & 0xFF;
     int c = b[offset + 1] & 0xFF;
     int d = b[offset + 2] & 0xFF;
@@ -116,7 +179,7 @@ public class RemoteDiscovery extends Plugin {
     return true;
   }
 
-  private static boolean isPublicAddress(InetAddress addr) {
+  static boolean isPublicAddress(InetAddress addr) {
     if (addr == null) return false;
     if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
         || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
@@ -896,11 +959,17 @@ public class RemoteDiscovery extends Plugin {
           return;
         }
       }
+      UiModeManager uiModeManager = (UiModeManager) ctx.getSystemService(Context.UI_MODE_SERVICE);
+      boolean isTv = uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
       Intent playIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.tailscale.ipn"));
       playIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       try {
         ctx.startActivity(playIntent);
       } catch (Exception ignored) {
+        if (isTv) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Install Tailscale from the Play Store on your TV."));
+          return;
+        }
         Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn"));
         webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ctx.startActivity(webIntent);
@@ -1005,9 +1074,584 @@ public class RemoteDiscovery extends Plugin {
     }
   }
 
+  private boolean lanSyncMarkPacketSeen(String packetId) {
+    if (packetId == null || packetId.isEmpty()) return false;
+    synchronized (lanSyncSeenPackets) {
+      if (lanSyncSeenPackets.contains(packetId)) return true;
+      lanSyncSeenPackets.add(packetId);
+      while (lanSyncSeenPackets.size() > LAN_SYNC_SEEN_MAX) {
+        Iterator<String> it = lanSyncSeenPackets.iterator();
+        if (it.hasNext()) {
+          it.next();
+          it.remove();
+        } else {
+          break;
+        }
+      }
+      return false;
+    }
+  }
+
+  private JSArray buildLanSyncPeersArray() {
+    long now = System.currentTimeMillis();
+    JSArray arr = new JSArray();
+    for (Iterator<Map.Entry<String, LanPeer>> it = lanSyncPeers.entrySet().iterator(); it.hasNext(); ) {
+      LanPeer p = it.next().getValue();
+      if (now - p.lastSeenAt > LAN_SYNC_PEER_TTL_MS) {
+        it.remove();
+        continue;
+      }
+      JSObject obj = new JSObject();
+      obj.put("deviceId", p.deviceId);
+      obj.put("deviceName", p.deviceName);
+      obj.put("deviceKind", p.deviceKind);
+      obj.put("ip", p.ip);
+      obj.put("syncPort", p.syncPort);
+      obj.put("lastSeenAt", p.lastSeenAt);
+      arr.put(obj);
+    }
+    return arr;
+  }
+
+  private void emitLanSyncPeers() {
+    try {
+      JSObject payload = new JSObject();
+      payload.put("peers", buildLanSyncPeersArray());
+      notifyListeners("lanSyncPeersChanged", payload);
+    } catch (Exception ignored) {}
+  }
+
+  private void emitLanSyncRemoteUpdate(String payloadJson, LanPeer peer) {
+    if (payloadJson == null || payloadJson.isEmpty()) return;
+    try {
+      JSObject ev = new JSObject();
+      ev.put("payloadJson", payloadJson);
+      if (peer != null) {
+        JSObject pObj = new JSObject();
+        pObj.put("deviceId", peer.deviceId);
+        pObj.put("deviceName", peer.deviceName);
+        pObj.put("deviceKind", peer.deviceKind);
+        pObj.put("ip", peer.ip);
+        ev.put("peer", pObj);
+      }
+      notifyListeners("lanSyncRemoteUpdate", ev);
+    } catch (Exception ignored) {}
+  }
+
+  private void sendLanSyncUdpBytes(byte[] data, String unicastIp) {
+    MulticastSocket sock = lanSyncUdpSocket;
+    if (!lanSyncRunning || sock == null || sock.isClosed() || data == null || data.length == 0) return;
+    if (unicastIp != null && !unicastIp.isEmpty()) {
+      try {
+        InetAddress addr = InetAddress.getByName(unicastIp);
+        sock.send(new DatagramPacket(data, data.length, addr, LAN_SYNC_PORT));
+      } catch (Exception ignored) {}
+      return;
+    }
+    try {
+      InetAddress mcast = InetAddress.getByName(LAN_SYNC_MULTICAST);
+      sock.send(new DatagramPacket(data, data.length, mcast, LAN_SYNC_PORT));
+    } catch (Exception ignored) {}
+    Set<InetAddress> targets = new HashSet<>();
+    try { targets.add(InetAddress.getByName("255.255.255.255")); } catch (Exception ignored) {}
+    try {
+      Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+      while (ifaces != null && ifaces.hasMoreElements()) {
+        NetworkInterface iface = ifaces.nextElement();
+        if (!iface.isUp() || iface.isLoopback()) continue;
+        for (InterfaceAddress addr : iface.getInterfaceAddresses()) {
+          InetAddress bcast = addr.getBroadcast();
+          if (bcast != null) targets.add(bcast);
+        }
+      }
+    } catch (Exception ignored) {}
+    for (InetAddress target : targets) {
+      try {
+        sock.send(new DatagramPacket(data, data.length, target, LAN_SYNC_PORT));
+      } catch (Exception ignored) {}
+    }
+  }
+
+  private void sendLanSyncControlPacket(String type, String unicastIp) {
+    if (!lanSyncRunning) return;
+    try {
+      String packetId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+      lanSyncMarkPacketSeen(packetId);
+      JSONObject pkt = new JSONObject();
+      pkt.put("magic", LAN_SYNC_MAGIC);
+      pkt.put("type", type);
+      pkt.put("packetId", packetId);
+      pkt.put("deviceId", lanSyncDeviceId);
+      pkt.put("deviceName", lanSyncDeviceName);
+      pkt.put("deviceKind", lanSyncDeviceKind);
+      pkt.put("syncPort", lanSyncHttpPort);
+      pkt.put("revision", lanSyncRevision);
+      byte[] bytes = pkt.toString().getBytes(StandardCharsets.UTF_8);
+      sendLanSyncUdpBytes(bytes, unicastIp);
+    } catch (Exception ignored) {}
+  }
+
+  private void syncWithLanPeerAsync(final LanPeer peer) {
+    if (!lanSyncRunning || peer == null || peer.ip == null || peer.ip.isEmpty() || peer.syncPort <= 0) return;
+    if (!lanSyncInFlightPulls.add(peer.deviceId)) return;
+    try {
+      lanSyncPool.execute(() -> {
+        HttpURLConnection conn = null;
+        try {
+          InetAddress addr = InetAddress.getByName(peer.ip);
+          if (isPublicAddress(addr)) return;
+          URL url = new URL("http://" + peer.ip + ":" + peer.syncPort + "/lansync/v1/merge");
+          conn = (HttpURLConnection) url.openConnection();
+          conn.setRequestMethod("POST");
+          conn.setConnectTimeout(4000);
+          conn.setReadTimeout(6000);
+          conn.setDoOutput(true);
+          conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+          conn.setRequestProperty("Accept", "application/json");
+          JSONObject reqBody = new JSONObject();
+          reqBody.put("magic", LAN_SYNC_MAGIC);
+          reqBody.put("deviceId", lanSyncDeviceId);
+          reqBody.put("deviceName", lanSyncDeviceName);
+          reqBody.put("deviceKind", lanSyncDeviceKind);
+          reqBody.put("revision", lanSyncRevision);
+          reqBody.put("snapshot", new JSONObject(lanSyncSnapshotJson));
+          byte[] outBytes = reqBody.toString().getBytes(StandardCharsets.UTF_8);
+          try (OutputStream os = conn.getOutputStream()) {
+            os.write(outBytes);
+          }
+          int status = conn.getResponseCode();
+          if (status < 200 || status >= 300) return;
+          InputStream in = conn.getInputStream();
+          ByteArrayOutputStream baos = new ByteArrayOutputStream();
+          byte[] buf = new byte[8192];
+          int total = 0;
+          int n;
+          while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > LAN_SYNC_MAX_SNAPSHOT_BYTES) return;
+            baos.write(buf, 0, n);
+          }
+          String respText = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+          JSONObject resp = new JSONObject(respText);
+          if (!resp.optBoolean("ok", false)) return;
+          long peerRev = Math.max(0L, resp.optLong("revision", 0L));
+          peer.lastSeenAt = System.currentTimeMillis();
+          peer.revision = Math.max(peer.revision, peerRev);
+          peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, peerRev);
+          JSONObject snapObj = resp.optJSONObject("snapshot");
+          if (snapObj != null) {
+            emitLanSyncRemoteUpdate(snapObj.toString(), peer);
+          }
+        } catch (Exception ignored) {
+        } finally {
+          if (conn != null) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+          }
+          lanSyncInFlightPulls.remove(peer.deviceId);
+        }
+      });
+    } catch (RejectedExecutionException ignored) {
+      lanSyncInFlightPulls.remove(peer.deviceId);
+    }
+  }
+
+  private void handleLanSyncHttpClient(Socket client) {
+    try (Socket s = client) {
+      s.setSoTimeout(5000);
+      InetAddress remote = s.getInetAddress();
+      if (remote == null || isPublicAddress(remote)) {
+        writeSimpleHttpJson(s.getOutputStream(), 403, "{\"ok\":false,\"error\":\"LAN access only\"}");
+        return;
+      }
+      BufferedInputStream in = new BufferedInputStream(s.getInputStream());
+      String reqLine = readAsciiLine(in, MAX_HEADER_LINE_BYTES);
+      if (reqLine == null || reqLine.isEmpty()) return;
+      String[] parts = reqLine.split(" ");
+      if (parts.length < 2) return;
+      String method = parts[0].trim().toUpperCase(Locale.ROOT);
+      String path = parts[1].trim();
+      int qIdx = path.indexOf('?');
+      if (qIdx >= 0) path = path.substring(0, qIdx);
+
+      int contentLength = 0;
+      int headerCount = 0;
+      String line;
+      while ((line = readAsciiLine(in, MAX_HEADER_LINE_BYTES)) != null && !line.isEmpty()) {
+        if (++headerCount > MAX_HEADER_COUNT) break;
+        int colon = line.indexOf(':');
+        if (colon > 0) {
+          String k = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+          String v = line.substring(colon + 1).trim();
+          if ("content-length".equals(k)) {
+            try { contentLength = Integer.parseInt(v); } catch (Exception ignored) { contentLength = -1; }
+          }
+        }
+      }
+
+      if ("GET".equals(method) && "/lansync/v1/snapshot".equals(path)) {
+        JSONObject resp = new JSONObject();
+        resp.put("ok", true);
+        resp.put("magic", LAN_SYNC_MAGIC);
+        resp.put("deviceId", lanSyncDeviceId);
+        resp.put("deviceName", lanSyncDeviceName);
+        resp.put("deviceKind", lanSyncDeviceKind);
+        resp.put("revision", lanSyncRevision);
+        resp.put("snapshot", new JSONObject(lanSyncSnapshotJson));
+        writeSimpleHttpJson(s.getOutputStream(), 200, resp.toString());
+        return;
+      }
+
+      if ("POST".equals(method) && "/lansync/v1/merge".equals(path)) {
+        if (contentLength < 0 || contentLength > LAN_SYNC_MAX_SNAPSHOT_BYTES) {
+          writeSimpleHttpJson(s.getOutputStream(), 413, "{\"ok\":false,\"error\":\"Payload too large\"}");
+          return;
+        }
+        byte[] bodyBytes = new byte[contentLength];
+        int read = 0;
+        while (read < contentLength) {
+          int n = in.read(bodyBytes, read, contentLength - read);
+          if (n == -1) break;
+          read += n;
+        }
+        String bodyStr = new String(bodyBytes, 0, read, StandardCharsets.UTF_8);
+        JSONObject bodyObj = new JSONObject(bodyStr);
+        String senderId = bodyObj.optString("deviceId", "").trim();
+        if (!senderId.equals(lanSyncDeviceId)) {
+          JSONObject incomingSnap = bodyObj.optJSONObject("snapshot");
+          if (incomingSnap != null) {
+            LanPeer peer = lanSyncPeers.get(senderId);
+            if (peer == null && !senderId.isEmpty()) {
+              peer = new LanPeer(
+                  senderId,
+                  bodyObj.optString("deviceName", "Shiru Device"),
+                  bodyObj.optString("deviceKind", "desktop"),
+                  remote.getHostAddress(),
+                  0,
+                  bodyObj.optLong("revision", 0L)
+              );
+            }
+            emitLanSyncRemoteUpdate(incomingSnap.toString(), peer);
+          }
+        }
+        JSONObject resp = new JSONObject();
+        resp.put("ok", true);
+        resp.put("magic", LAN_SYNC_MAGIC);
+        resp.put("deviceId", lanSyncDeviceId);
+        resp.put("deviceName", lanSyncDeviceName);
+        resp.put("deviceKind", lanSyncDeviceKind);
+        resp.put("revision", lanSyncRevision);
+        resp.put("snapshot", new JSONObject(lanSyncSnapshotJson));
+        writeSimpleHttpJson(s.getOutputStream(), 200, resp.toString());
+        return;
+      }
+
+      writeSimpleHttpJson(s.getOutputStream(), 404, "{\"ok\":false,\"error\":\"not found\"}");
+    } catch (Exception ignored) {}
+  }
+
+  private void writeSimpleHttpJson(OutputStream os, int statusCode, String json) throws IOException {
+    byte[] body = json.getBytes(StandardCharsets.UTF_8);
+    String reason = statusCode == 200 ? "OK" : (statusCode == 403 ? "Forbidden" : (statusCode == 413 ? "Payload Too Large" : "Not Found"));
+    String header = "HTTP/1.1 " + statusCode + " " + reason + "\r\n"
+        + "Content-Type: application/json; charset=utf-8\r\n"
+        + "Content-Length: " + body.length + "\r\n"
+        + "Cache-Control: no-store\r\n"
+        + "Connection: close\r\n\r\n";
+    os.write(header.getBytes(StandardCharsets.US_ASCII));
+    os.write(body);
+    os.flush();
+  }
+
+  private String readAsciiLine(InputStream in, int maxBytes) throws IOException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    int b;
+    while ((b = in.read()) != -1) {
+      if (b == '\n') break;
+      if (b != '\r') {
+        if (baos.size() < maxBytes) baos.write(b);
+      }
+    }
+    if (b == -1 && baos.size() == 0) return null;
+    return new String(baos.toByteArray(), StandardCharsets.US_ASCII);
+  }
+
+  private void stopLanSyncInternal() {
+    lanSyncRunning = false;
+    ScheduledFuture<?> hb = lanSyncHeartbeat;
+    lanSyncHeartbeat = null;
+    if (hb != null) {
+      try { hb.cancel(true); } catch (Exception ignored) {}
+    }
+    MulticastSocket udp = lanSyncUdpSocket;
+    lanSyncUdpSocket = null;
+    if (udp != null) {
+      try { udp.close(); } catch (Exception ignored) {}
+    }
+    ServerSocket srv = lanSyncHttpSocket;
+    lanSyncHttpSocket = null;
+    lanSyncHttpPort = 0;
+    if (srv != null) {
+      try { srv.close(); } catch (Exception ignored) {}
+    }
+    WifiManager.MulticastLock lock = lanSyncMulticastLock;
+    lanSyncMulticastLock = null;
+    if (lock != null) {
+      try {
+        if (lock.isHeld()) lock.release();
+      } catch (Exception ignored) {}
+    }
+    if (!lanSyncPeers.isEmpty()) {
+      lanSyncPeers.clear();
+      emitLanSyncPeers();
+    }
+  }
+
+  @PluginMethod
+  public void startLanSync(PluginCall call) {
+    final String devId = call.getString("deviceId", "").trim();
+    final String devName = call.getString("deviceName", "").trim();
+    final String devKind = call.getString("deviceKind", "mobile").trim().toLowerCase(Locale.ROOT);
+    if (!devId.isEmpty()) lanSyncDeviceId = devId.length() > 80 ? devId.substring(0, 80) : devId;
+    if (!devName.isEmpty()) lanSyncDeviceName = devName.length() > 80 ? devName.substring(0, 80) : devName;
+    if ("tv".equals(devKind) || "mobile".equals(devKind) || "desktop".equals(devKind)) {
+      lanSyncDeviceKind = devKind;
+    }
+
+    runOnExecutor(call, () -> {
+      if (lanSyncRunning) {
+        JSObject res = new JSObject();
+        res.put("running", true);
+        res.put("syncPort", lanSyncHttpPort);
+        res.put("peers", buildLanSyncPeersArray());
+        call.resolve(res);
+        return;
+      }
+      try {
+        // Acquire MulticastLock so Android Wi-Fi chip delivers UDP multicast/broadcast packets reliably while active.
+        try {
+          WifiManager wm = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+          if (wm != null) {
+            WifiManager.MulticastLock lock = wm.createMulticastLock("shiru-lan-sync");
+            lock.setReferenceCounted(false);
+            lock.acquire();
+            lanSyncMulticastLock = lock;
+          }
+        } catch (Exception ignored) {}
+
+        ServerSocket srv = new ServerSocket(0);
+        srv.setReuseAddress(true);
+        lanSyncHttpSocket = srv;
+        lanSyncHttpPort = srv.getLocalPort();
+
+        MulticastSocket udp = new MulticastSocket(null);
+        udp.setReuseAddress(true);
+        udp.bind(new InetSocketAddress(LAN_SYNC_PORT));
+        udp.setBroadcast(true);
+        try { udp.setTimeToLive(1); } catch (Exception ignored) {}
+        try { udp.joinGroup(InetAddress.getByName(LAN_SYNC_MULTICAST)); } catch (Exception ignored) {}
+        lanSyncUdpSocket = udp;
+        lanSyncRunning = true;
+
+        Thread httpThread = new Thread(() -> {
+          while (lanSyncRunning && lanSyncHttpSocket != null && !lanSyncHttpSocket.isClosed()) {
+            try {
+              final Socket client = lanSyncHttpSocket.accept();
+              lanSyncPool.execute(() -> handleLanSyncHttpClient(client));
+            } catch (Exception ignored) {
+              if (!lanSyncRunning) break;
+            }
+          }
+        }, "shiru-lansync-http");
+        httpThread.setDaemon(true);
+        lanSyncHttpThread = httpThread;
+        httpThread.start();
+
+        Thread udpThread = new Thread(() -> {
+          byte[] buf = new byte[8192];
+          while (lanSyncRunning && lanSyncUdpSocket != null && !lanSyncUdpSocket.isClosed()) {
+            try {
+              DatagramPacket rx = new DatagramPacket(buf, buf.length);
+              lanSyncUdpSocket.receive(rx);
+              InetAddress srcAddr = rx.getAddress();
+              if (srcAddr == null || isPublicAddress(srcAddr)) continue;
+              String ip = srcAddr.getHostAddress();
+              if (ip == null || ip.isEmpty()) continue;
+              String body = new String(rx.getData(), rx.getOffset(), rx.getLength(), StandardCharsets.UTF_8).trim();
+              if (body.isEmpty() || body.length() > 8192) continue;
+              JSONObject obj = new JSONObject(body);
+              if (!LAN_SYNC_MAGIC.equals(obj.optString("magic", ""))) continue;
+              String peerId = obj.optString("deviceId", "").trim();
+              if (peerId.isEmpty() || peerId.equals(lanSyncDeviceId)) continue;
+              String packetId = obj.optString("packetId", "").trim();
+              if (!packetId.isEmpty() && lanSyncMarkPacketSeen(packetId)) continue;
+
+              String type = obj.optString("type", "");
+              String pName = obj.optString("deviceName", "Shiru Device").trim();
+              if (pName.length() > 80) pName = pName.substring(0, 80);
+              String pKind = obj.optString("deviceKind", "desktop").trim().toLowerCase(Locale.ROOT);
+              if (!"tv".equals(pKind) && !"mobile".equals(pKind) && !"desktop".equals(pKind)) pKind = "desktop";
+              int pPort = obj.optInt("syncPort", 0);
+              long pRev = Math.max(0L, obj.optLong("revision", 0L));
+
+              LanPeer prev = lanSyncPeers.get(peerId);
+              boolean isNew = (prev == null);
+              LanPeer peer;
+              if (isNew) {
+                peer = new LanPeer(peerId, pName, pKind, ip, pPort, pRev);
+                lanSyncPeers.put(peerId, peer);
+              } else {
+                peer = prev;
+                boolean changed = !pName.equals(peer.deviceName) || !ip.equals(peer.ip);
+                peer.deviceName = pName;
+                peer.deviceKind = pKind;
+                peer.ip = ip;
+                if (pPort > 0) peer.syncPort = pPort;
+                peer.revision = Math.max(peer.revision, pRev);
+                peer.lastSeenAt = System.currentTimeMillis();
+                if (changed) emitLanSyncPeers();
+              }
+              if (isNew) emitLanSyncPeers();
+
+              if ("hello".equals(type)) {
+                sendLanSyncControlPacket("announce", ip);
+                if (peer.syncPort > 0 && (isNew || pRev > peer.lastSyncedRevision)) {
+                  syncWithLanPeerAsync(peer);
+                }
+              } else if ("announce".equals(type) || "changed".equals(type)) {
+                if (peer.syncPort > 0 && (isNew || "changed".equals(type) || pRev > peer.lastSyncedRevision)) {
+                  syncWithLanPeerAsync(peer);
+                }
+              } else if ("delta".equals(type)) {
+                JSONObject deltaObj = obj.optJSONObject("delta");
+                if (deltaObj != null) {
+                  peer.lastSyncedRevision = Math.max(peer.lastSyncedRevision, pRev);
+                  emitLanSyncRemoteUpdate(deltaObj.toString(), peer);
+                }
+              }
+            } catch (Exception ignored) {
+              if (!lanSyncRunning) break;
+            }
+          }
+        }, "shiru-lansync-udp");
+        udpThread.setDaemon(true);
+        lanSyncUdpThread = udpThread;
+        udpThread.start();
+
+        sendLanSyncControlPacket("hello", null);
+        lanSyncHeartbeat = lanSyncScheduler.scheduleAtFixedRate(() -> {
+          if (!lanSyncRunning) return;
+          buildLanSyncPeersArray();
+          sendLanSyncControlPacket("announce", null);
+        }, 30L, 30L, TimeUnit.SECONDS);
+
+        JSObject res = new JSObject();
+        res.put("running", true);
+        res.put("syncPort", lanSyncHttpPort);
+        res.put("peers", buildLanSyncPeersArray());
+        call.resolve(res);
+      } catch (Exception e) {
+        stopLanSyncInternal();
+        JSObject res = new JSObject();
+        res.put("running", false);
+        res.put("error", e.getMessage() != null ? e.getMessage() : "Could not start LAN sync");
+        res.put("peers", new JSArray());
+        call.resolve(res);
+      }
+    });
+  }
+
+  @PluginMethod
+  public void stopLanSync(PluginCall call) {
+    runOnExecutor(call, () -> {
+      stopLanSyncInternal();
+      call.resolve(new JSObject().put("running", false).put("peers", new JSArray()));
+    });
+  }
+
+  @PluginMethod
+  public void updateLanSyncSnapshot(PluginCall call) {
+    String raw = call.getString("snapshotJson", "");
+    long rev = call.getLong("revision", System.currentTimeMillis());
+    if (raw != null && !raw.isEmpty() && raw.length() <= LAN_SYNC_MAX_SNAPSHOT_BYTES) {
+      lanSyncSnapshotJson = raw;
+      if (rev > lanSyncRevision) lanSyncRevision = rev;
+    }
+    call.resolve(new JSObject().put("ok", true));
+  }
+
+  @PluginMethod
+  public void broadcastLanSyncDelta(PluginCall call) {
+    final String deltaJson = call.getString("deltaJson", "");
+    final String snapshotJson = call.getString("snapshotJson", "");
+    final long rev = Math.max(System.currentTimeMillis(), lanSyncRevision + 1L);
+    if (snapshotJson != null && !snapshotJson.isEmpty() && snapshotJson.length() <= LAN_SYNC_MAX_SNAPSHOT_BYTES) {
+      lanSyncSnapshotJson = snapshotJson;
+    }
+    lanSyncRevision = rev;
+    runOnExecutor(call, () -> {
+      if (!lanSyncRunning || deltaJson == null || deltaJson.isEmpty()) {
+        call.resolve(new JSObject().put("ok", false));
+        return;
+      }
+      try {
+        String packetId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        lanSyncMarkPacketSeen(packetId);
+        JSONObject pkt = new JSONObject();
+        pkt.put("magic", LAN_SYNC_MAGIC);
+        pkt.put("type", "delta");
+        pkt.put("packetId", packetId);
+        pkt.put("deviceId", lanSyncDeviceId);
+        pkt.put("deviceName", lanSyncDeviceName);
+        pkt.put("deviceKind", lanSyncDeviceKind);
+        pkt.put("syncPort", lanSyncHttpPort);
+        pkt.put("revision", rev);
+        pkt.put("delta", new JSONObject(deltaJson));
+        byte[] bytes = pkt.toString().getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= LAN_SYNC_MAX_UDP_BYTES) {
+          sendLanSyncUdpBytes(bytes, null);
+        } else {
+          sendLanSyncControlPacket("changed", null);
+          for (LanPeer peer : lanSyncPeers.values()) {
+            if (peer.syncPort > 0) syncWithLanPeerAsync(peer);
+          }
+        }
+        call.resolve(new JSObject().put("ok", true));
+      } catch (Exception e) {
+        call.resolve(new JSObject().put("ok", false));
+      }
+    });
+  }
+
+  @PluginMethod
+  public void triggerLanSyncDiscovery(PluginCall call) {
+    runOnExecutor(call, () -> {
+      if (!lanSyncRunning) {
+        call.resolve(new JSObject().put("ok", false));
+        return;
+      }
+      sendLanSyncControlPacket("hello", null);
+      for (LanPeer peer : lanSyncPeers.values()) {
+        if (peer.syncPort > 0) syncWithLanPeerAsync(peer);
+      }
+      call.resolve(new JSObject().put("ok", true));
+    });
+  }
+
+  @PluginMethod
+  public void getLanSyncStatus(PluginCall call) {
+    JSObject res = new JSObject();
+    res.put("running", lanSyncRunning);
+    res.put("syncPort", lanSyncHttpPort);
+    res.put("peers", buildLanSyncPeersArray());
+    call.resolve(res);
+  }
+
   @Override
   protected void handleOnDestroy() {
+    stopLanSyncInternal();
     stopRelayInternal();
+    lanSyncScheduler.shutdownNow();
+    lanSyncPool.shutdownNow();
     relayPool.shutdownNow();
     dnsFetchPool.shutdownNow();
     executor.shutdownNow();

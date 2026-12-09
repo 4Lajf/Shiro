@@ -32,6 +32,7 @@
     deriveWolRelayToken
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { lanSyncStatus, triggerLanLibrarySync } from '@/modules/lanSync/client.js'
   import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, normalizeWakeUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
@@ -163,10 +164,23 @@
     syncingProfileBusy = true
     try {
       const res = await syncRemoteProfile({ push: true })
-      if (res.ok) toast.success('Settings & local list synced')
-      else toast.error('Profile sync failed', { description: res.error || 'Could not reach server' })
+      if (res.ok) toast.success('Library & watch progress synced')
+      else toast.error('Library sync failed', { description: res.error || 'Could not reach server' })
     } finally {
       syncingProfileBusy = false
+    }
+  }
+
+  let lanSyncBusy = false
+  async function handleLanSyncNow () {
+    if (lanSyncBusy) return
+    lanSyncBusy = true
+    try {
+      const ok = await triggerLanLibrarySync()
+      if (ok) toast.success('Broadcasted library sync on your network')
+      else toast.message('Local network library sync is turned off')
+    } finally {
+      lanSyncBusy = false
     }
   }
 
@@ -701,6 +715,36 @@
   {/if}
 {/if}
 
+{#if $lanSyncStatus.supported}
+  <h4 class='mb-10 font-weight-bold'>Local network library sync</h4>
+  <SettingCard
+    title='Broadcast library updates on local network'
+    description={$lanSyncStatus.running
+      ? ($lanSyncStatus.peers.length
+          ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app settings.`
+          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiru devices, never app settings.')
+      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiru devices on the same network. App settings stay local to each device.'}
+  >
+    <div class='d-flex flex-wrap align-items-center gap-10'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='lan-library-sync'
+          checked={settings.lanLibrarySync !== false}
+          on:change={(e) => { settings.lanLibrarySync = Boolean(e.currentTarget.checked) }}
+        />
+        <label for='lan-library-sync'>{settings.lanLibrarySync !== false ? 'On' : 'Off'}</label>
+      </div>
+      {#if settings.lanLibrarySync !== false}
+        <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
+          <RefreshCw size='1.4rem' />
+          <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
+        </button>
+      {/if}
+    </div>
+  </SettingCard>
+{/if}
+
 <h4 class='mb-10 font-weight-bold'>Remote download server</h4>
 <SettingCard title='Send downloads to a remote server' description='Keep episodes on Shiru running on your PC or on a custom server built from anime-release-index, and stream them back from there.'>
   <div class='custom-switch fit-content'>
@@ -941,7 +985,7 @@
     />
   </SettingCard>
 
-  <SettingCard title='Sync settings & local watchlist' description={$remoteEventsConnected ? 'Live updates active. Keep playback preferences and signed-out lists synced across your devices.' : 'Keep playback preferences and signed-out lists synced across your devices.'}>
+  <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.'}>
     <div class='d-flex flex-wrap align-items-center gap-10'>
       <div class='custom-switch fit-content'>
         <input
@@ -954,7 +998,7 @@
       </div>
       <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
         <CloudUpload size='1.5rem' />
-        <span>{syncingProfileBusy ? 'Syncing…' : 'Push settings now'}</span>
+        <span>{syncingProfileBusy ? 'Syncing…' : 'Sync library now'}</span>
       </button>
       {#if !SUPPORTS.isTV && onlineDevices.some((d) => d.deviceKind === 'tv')}
         <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>

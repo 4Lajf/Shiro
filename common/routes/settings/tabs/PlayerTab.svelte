@@ -725,12 +725,10 @@
         MKV embedded fonts: <strong class='text-success'>Automatic</strong> (preserved even during server transcoding)
       </div>
       {#if !SUPPORTS.isTV}
-        <div class='d-flex flex-wrap align-items-center gap-10'>
-          <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
-          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
-            <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
-          </button>
-        </div>
+        <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
+          <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
+        </button>
       {/if}
       {#if androidFonts.length}
         <SelectMenu

@@ -85,7 +85,7 @@
       status_not: [],
       ...(search.fileEdit ? { fileEdit: search.fileEdit } : {}),
       ...(($page === page.SCHEDULE) ? { load: search.load } : { season: '', sort: ''}),
-      ...(($page === page.SCHEDULE) && Helper.isAuthorized()
+      ...(($page === page.SCHEDULE) && Helper.hasList()
         ? { showMyAnime: true, showStatus: MY_ANIME_STATUSES }
         : {})
     }
@@ -204,7 +204,7 @@
     triggerSearchInput()
   }
   function setMyAnimeMode (mode) {
-    if (search.disableHide || search.disableSearch || !Helper.isAuthorized() || mode === myAnimeMode) return
+    if (search.disableHide || search.disableSearch || !Helper.hasList() || mode === myAnimeMode) return
     search.hideMyAnime = mode === 'hide'
     search.hideStatus = mode === 'hide' ? MY_ANIME_STATUSES : ''
     search.showMyAnime = mode === 'show'
@@ -245,7 +245,7 @@
   }
 
   function toggleHideMyAnime() {
-    if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
+    if (search.disableHide || search.disableSearch || !Helper.hasList()) return
     search.hideMyAnime = !search.hideMyAnime
     search.hideStatus = search.hideMyAnime ? MY_ANIME_STATUSES : ''
     search.showMyAnime = false
@@ -254,7 +254,7 @@
   }
 
   function toggleShowMyAnime() {
-    if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
+    if (search.disableHide || search.disableSearch || !Helper.hasList()) return
     search.showMyAnime = !search.showMyAnime
     search.showStatus = search.showMyAnime ? MY_ANIME_STATUSES : ''
     search.hideMyAnime = false
@@ -266,7 +266,7 @@
    * Schedule list filter: cycle Show All → Hide My Anime → Show My Anime.
    */
   function cycleMyAnimeMode () {
-    if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
+    if (search.disableHide || search.disableSearch || !Helper.hasList()) return
     if (!search.hideMyAnime && !search.showMyAnime) {
       search.hideMyAnime = true
       search.hideStatus = MY_ANIME_STATUSES
@@ -576,7 +576,7 @@
       </div>
 
       <div class='phone-fs-block'>
-        {#if Helper.isAuthorized()}
+        {#if Helper.hasList()}
           {#if useMyAnimeCycle}
             <div class='phone-fs-row'>
               <span class='phone-fs-row-label'>My anime</span>
@@ -742,7 +742,7 @@
           title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
           use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
           on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
-          disabled={search.disableHide || search.disableSearch || !Helper.isAuthorized()}
+          disabled={search.disableHide || search.disableSearch || !Helper.hasList()}
           class:text-primary={search.hideMyAnime}
           class:text-octonary={search.showMyAnime}
           class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
@@ -1144,7 +1144,9 @@
     padding: 6px 0;
   }
   .phone-fs-seg {
-    display: inline-flex;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(56px, 1fr);
     align-items: center;
     gap: 2px;
     padding: 2px;
@@ -1154,7 +1156,6 @@
   }
   .phone-fs-seg-opt {
     height: 28px;
-    min-width: 56px;
     padding: 0 10px;
     border: 0;
     border-radius: 0.4rem;
@@ -1162,6 +1163,9 @@
     color: hsla(0, 0%, 100%, 0.62);
     font-size: 12.5px;
     font-weight: 600;
+    white-space: nowrap;
+    text-align: center;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .phone-fs-seg-opt.active {
     background: var(--gray-color-light);

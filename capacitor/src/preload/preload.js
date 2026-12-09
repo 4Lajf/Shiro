@@ -32,6 +32,44 @@ if (typeof indexedDB === 'undefined') {
 window.mpv = MpvPlayer
 // Native SharedPreferences-backed pin store out of reach of extension Web Workers.
 window.extensionApprovals = ExtensionApprovals
+// Native Android LAN Library Sync bridge (same shape as Electron preload's window.lanSync).
+let _androidLanSnapshotJson = '{"localList":null,"progress":[],"progressResets":{}}'
+window.lanSync = {
+  supported: true,
+  configure: async (opts = {}) => {
+    if (opts?.enabled === false) return RemoteDiscovery.stopLanSync()
+    return RemoteDiscovery.startLanSync({
+      deviceId: opts?.deviceId || '',
+      deviceName: opts?.deviceName || '',
+      deviceKind: opts?.deviceKind || (SUPPORTS.isTV ? 'tv' : 'mobile')
+    })
+  },
+  syncSnapshot: async (snapshot) => {
+    try {
+      _androidLanSnapshotJson = JSON.stringify(snapshot || { localList: null, progress: [], progressResets: {} })
+      const res = await RemoteDiscovery.updateLanSyncSnapshot({ snapshotJson: _androidLanSnapshotJson, revision: Date.now() })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  },
+  broadcastDelta: async (delta) => {
+    try {
+      const deltaJson = JSON.stringify(delta || {})
+      const res = await RemoteDiscovery.broadcastLanSyncDelta({ deltaJson, snapshotJson: _androidLanSnapshotJson })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  },
+  triggerDiscovery: async () => {
+    const res = await RemoteDiscovery.triggerLanSyncDiscovery()
+    return Boolean(res?.ok)
+  },
+  getStatus: () => RemoteDiscovery.getLanSyncStatus(),
+  onRemoteUpdate: (cb) => RemoteDiscovery.onLanSyncRemoteUpdate(cb),
+  onPeersChange: (cb) => RemoteDiscovery.onLanSyncPeersChange(cb)
+}
 
 const STREAMING_FG_ID = 1001
 ForegroundService.createNotificationChannel({

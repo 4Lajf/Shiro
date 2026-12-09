@@ -35,6 +35,11 @@
 
   function handleClick () {
     if (blank || !aired) return
+    // Phones have no double-click gesture: open immediately without a 280ms delay.
+    if (SUPPORTS.isPhone) {
+      onSelect()
+      return
+    }
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -245,7 +250,7 @@
   .ep-progress-fill {
     height: 100%;
     border-radius: inherit;
-    background: #fbbf24;
+    background: var(--disk-color, #f2c12e);
     transition: width 0.25s ease;
   }
   /* The progress bar's colours (EpisodeBar): amber on disk, the aired track's grey for an empty slot. */
@@ -254,7 +259,7 @@
     height: 0.9rem;
     margin: 0 0.5rem;
     border-radius: 50%;
-    background: #f2c12e;
+    background: var(--disk-color, #f2c12e);
   }
   .ep-dot-empty {
     background: transparent;
@@ -290,5 +295,55 @@
     .ep-note {
       font-size: 1.35rem;
     }
+  }
+  :global(:root.phone) .ep-card {
+    min-height: 44px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .ep-card:not(.blank):not(.dim):active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .ep-main {
+    gap: 10px;
+    padding: 8px 8px 8px 12px;
+  }
+  :global(:root.phone) .ep-num {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.6);
+  }
+  :global(:root.phone) .ep-card.watched .ep-num {
+    color: var(--current-color, #3db4f2);
+  }
+  :global(:root.phone) .ep-title {
+    font-size: 13px;
+    line-height: 18px;
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  :global(:root.phone) .ep-title-missing {
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
+  :global(:root.phone) .ep-note {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  :global(:root.phone) .ep-delete {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    margin-left: 4px;
+    border-radius: 0.4rem;
+    scale: 1 !important;
+  }
+  :global(:root.phone) .ep-delete::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
   }
 </style>

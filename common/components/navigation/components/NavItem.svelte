@@ -110,7 +110,7 @@
 </script>
 
 {#if item === page.HOME}
-  <NavLink click={getClick(item)} page={[page.HOME, page.CONTINUE_WATCHING]} text='Home' class={$$restProps.class} {drawer} {sidebar}>
+  <NavLink click={getClick(item)} page={page.HOME} text='Home' class={$$restProps.class} {drawer} {sidebar}>
     <Home class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.SEARCH}

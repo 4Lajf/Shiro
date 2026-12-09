@@ -24,7 +24,7 @@
  * @property {{ start: string, end: string } | null} quietHours
  * @property {boolean} autoGrab
  * @property {boolean} [autoGrabOffered] the Seasonal home's one-time offer of automatic downloads was answered
- * @property {'recent' | 'behind' | 'title' | 'watched'} [catchUpSort]
+ * @property {'recent' | 'ready' | 'behind' | 'title' | 'watched'} [catchUpSort]
  * @property {string} [downloadPath]
  * @property {boolean} [grabNotify]
  * @property {{

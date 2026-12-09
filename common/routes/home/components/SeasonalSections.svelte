@@ -43,7 +43,9 @@
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
+  import { libraryRequest, mapCatchUpSortToLibrary } from '@/modules/library/index.js'
   import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
+  import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
 
   /** True when the parent passes a `releases` slot (New episodes Sub/Dub) to participate in adaptive row ordering. */
   export let hasReleases = false
@@ -170,15 +172,38 @@
   $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
-  // Ordered when the cards or the sort change, never while a download finishes or a disk scan lands: posters do not move under the pointer.
-  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort)
+  $: offlineMediaIds = (() => {
+    const ids = new Set()
+    for (const item of Object.values($offlineEpisodes || {})) {
+      const id = Number(item?.anilistId)
+      if (Number.isFinite(id) && id > 0) ids.add(id)
+    }
+    return ids
+  })()
+  // Re-sort once when the initial disk scan populates on cold start, then keep posters steady under the pointer.
+  let initialDiskOrderToken = 0
+  $: if (initialDiskOrderToken === 0 && Object.keys($localDiskMap || {}).length > 0) {
+    initialDiskOrderToken = 1
+  }
+  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken, offlineMediaIds)
 
-  function orderCatchUp (cards, mode) {
-    return sortCatchUpCards(cards || [], { mode, grabQueue: grabQueue.value || [], diskMap: localDiskMap.value || {} })
+  function orderCatchUp (cards, mode, _diskToken, offlineIds) {
+    return sortCatchUpCards(cards || [], {
+      mode,
+      pinDownloaded: !SUPPORTS.isTV,
+      grabQueue: grabQueue.value || [],
+      diskMap: localDiskMap.value || {},
+      offlineMediaIds: offlineIds
+    })
   }
 
   function openContinueWatching () {
-    page.navigateTo(page.CONTINUE_WATCHING)
+    const mapped = mapCatchUpSortToLibrary(catchUpSort)
+    const hasBehind = ($catchUpCards || []).length > 0
+    libraryRequest.value = hasBehind
+      ? { status: 'CURRENT', sort: mapped.key, asc: mapped.asc, behindOnly: true, finishedOnly: true }
+      : { status: 'CURRENT', sort: mapped.key, asc: mapped.asc }
+    page.navigateTo(page.TORRENT_MANAGER)
   }
 
   function startOfDayMs (d) {
@@ -221,7 +246,7 @@
     {#if !signedIn && !signInDismissed}
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
-          <span class="signin-text">Sign in to see your own shows here.</span>
+          <span class="signin-text">Add shows to your list or sign in to track them here.</span>
           <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
           <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
           {#if !SUPPORTS.isTV}

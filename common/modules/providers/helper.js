@@ -257,7 +257,10 @@ export default class Helper {
   static async delete(media, variables) {
     let res
     if (!variables.token) {
-      res = await this.getClient().delete(variables)
+      const delVars = !this.isAuthorized() && media?.id && !variables?.idAni && !variables?.id
+        ? { ...variables, idAni: media.id }
+        : variables
+      res = await this.getClient().delete(delVars)
       if (res) mediaCache.update((currentCache) => ({ ...currentCache, [media.id]: { ...currentCache[media.id], mediaListEntry: undefined } }))
     } else {
       if (variables.anilist) {
@@ -271,7 +274,7 @@ export default class Helper {
 
   static async updateEntry(filemedia) {
     // check if values exist
-    if (filemedia.media && this.hasList()) {
+    if (filemedia.media && this.keepsList()) {
       const { media, failed } = filemedia
       const cachedMedia = await cache.requestMedia(media?.id)
       debug(`Checking entry for ${cachedMedia?.title?.userPreferred}`)

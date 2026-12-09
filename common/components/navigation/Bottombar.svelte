@@ -402,24 +402,26 @@
   }
   /* The Characters | Staff switch of a show's page: a borderless track, the picked side a plain lighter fill (R6). */
   .phone-seg {
-    display: inline-flex;
-    align-items: center;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 152px;
+    flex-shrink: 0;
     gap: 2px;
     padding: 2px;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    min-width: 0;
   }
   .phone-seg-opt {
+    width: 100%;
     height: 30px;
-    min-width: 48px;
-    padding: 0 9px;
+    padding: 0 6px;
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.62);
     font-size: 12.5px;
     font-weight: 600;
+    text-align: center;
     white-space: nowrap;
   }
   .phone-seg-opt.active {

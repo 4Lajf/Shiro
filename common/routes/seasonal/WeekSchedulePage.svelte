@@ -40,7 +40,7 @@
   onMount(() => {
     // AnimeSchedule.net's delays for the entries' Delayed chips (one list for every show).
     requestScheduleDelays()
-    weekListMode.value = Helper.isAuthorized() ? 'show' : 'all'
+    weekListMode.value = Helper.hasList() ? 'show' : 'all'
     refreshWeekSchedule({ force: true })
     nowTimer = setInterval(() => { nowMs = Date.now() }, 30_000)
     nowTimer.unref?.()
@@ -137,7 +137,7 @@
   <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
     <div class='tabs-slot flex-1 mw-0'>
-      {#if Helper.isAuthorized()}
+      {#if Helper.hasList()}
         <div class='mode-tabs d-flex flex-nowrap align-items-center' role='tablist'>
           {#each LIST_MODES as mode (mode.id)}
             <button
@@ -216,9 +216,9 @@
         <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
         <button type='button' class='btn btn-primary' use:click={refresh} disabled={loading}>Try again</button>
       </div>
-    {:else if $weekListMode === 'show' && !Helper.isAuthorized()}
+    {:else if $weekListMode === 'show' && !Helper.hasList()}
       <div class='text-muted py-40 text-center'>
-        <div class='mb-15'>Sign in to see your list's schedule.</div>
+        <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
         <button type='button' class='btn btn-primary' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if SUPPORTS.isPhone && phoneActiveColumn}
@@ -445,6 +445,7 @@
     color: hsla(0, 0%, 100%, 0.92);
   }
   :global(:root.phone) .content {
+    margin: 0 !important;
     padding-left: 14px !important;
     padding-right: 14px !important;
     padding-bottom: 0 !important;

@@ -107,7 +107,7 @@
     ? PHONE_DRAWER_ORDER.filter(item => items.includes(item) && !barItems.includes(item))
     : items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
   /** @type {boolean} */
-  $: drawerActive = drawerOpen || drawerItems?.some(item => item === page.HOME ? ($page === page.HOME || $page === page.CONTINUE_WATCHING) : (Object.values(page).includes(item) ? $page === item : $modal && item === modal.focused))
+  $: drawerActive = drawerOpen || drawerItems?.some(item => Object.values(page).includes(item) ? $page === item : ($modal && item === modal.focused))
   $: if (!drawerItems.length) closeDrawer()
 
   /**

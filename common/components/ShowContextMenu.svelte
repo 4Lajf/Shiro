@@ -9,7 +9,9 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
-  import { grabShow, grabMissing, grabEntireAnime } from '@/modules/seasonal/grab/client.js'
+  import { grabShow, grabMissing, grabEntireAnime, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
+  import { waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
@@ -47,15 +49,32 @@
   $: airedCount = Math.max(0, card?.latestAired || 0)
   $: watchedCount = Math.min(Math.max(0, card?.progress || 0), airedCount || card?.progress || 0)
   $: behindCount = Math.max(0, card?.behind || (airedCount - watchedCount))
+  /** True watched progress from the user's list (0 if not tracked on any list yet, even on public airing cards). */
+  $: actualWatched = media?.mediaListEntry
+    ? Math.min(Math.max(0, Number(media.mediaListEntry.progress) || 0), airedCount || Number(media.mediaListEntry.progress) || 0)
+    : (signedIn ? watchedCount : 0)
+  $: menuProgress = (() => {
+    if (!menuOpen || !airedCount || !media?.id) return null
+    const downloaded = SUPPORTS.isTV ? 0 : countOnDiskEpisodes(media.id, $localDiskMap)
+    const disk = SUPPORTS.isTV ? { behind: Math.max(0, airedCount - actualWatched), ready: 0, missing: 0 } : countBehindDisk({ media, progress: actualWatched, latestAired: airedCount }, $localDiskMap)
+    const events = SUPPORTS.isTV ? [] : ($grabQueue || []).filter((ev) => ev?.anilistId === media.id)
+    const waiting = SUPPORTS.isTV ? 0 : Math.min(disk.missing, waitingBehind(events, { progress: actualWatched, aired: airedCount, now: Date.now(), onDisk: (ep) => !!$localDiskMap?.[`${media.id}:${ep}`] }))
+    const missing = SUPPORTS.isTV ? 0 : Math.max(0, disk.missing - waiting)
+    const wRatio = Math.min(1, Math.max(0, actualWatched / airedCount))
+    const rRatio = SUPPORTS.isTV ? 0 : Math.min(1 - wRatio, Math.max(0, disk.ready / airedCount))
+    const mRatio = SUPPORTS.isTV ? 0 : Math.min(1 - wRatio - rRatio, Math.max(0, missing / airedCount))
+    return { watched: actualWatched, downloaded, missing, waiting, aired: airedCount, wRatio, rRatio, mRatio }
+  })()
+  $: effectiveBehind = media?.mediaListEntry
+    ? Math.max(0, airedCount - actualWatched)
+    : (signedIn ? behindCount : Math.max(0, airedCount - (menuProgress?.downloaded || 0)))
   /** The episode the menu acts on: the card's own episode, else the next unwatched aired one. */
   $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? (Number(card?.nextEpisode) || watchedCount + 1) : null)
   // Which of the four top rows are greyed, why, and the episode "Find downloads", "Play" and "Download" are about
-  // (showMenuRows.js): signed out, those three work for the newest aired episode, as a plain click on the card does (owner
-  // 2026-11-10: the default view must work with no AniList sign-in; 2026-11-13: "Download" too). Whether the viewer is signed
-  // in is read each time the menu opens.
+  // (showMenuRows.js): signed out, those work offline too with no sign-in required.
   let signedIn = true
   // Compute menu-only derived state lazily while the menu is open so 200+ closed cards do zero work on store updates.
-  $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn }) : null
+  $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: effectiveBehind, signedIn }) : null
   $: showCfg = menuOpen ? ($seasonalSettings.perShow?.[media?.id] || null) : null
   $: showEnabled = showCfg?.enabled !== false
   $: hasShowOverride = !!(showCfg && (showCfg.preferredGroup || showCfg.autoGrabGroup || showCfg.allowUntrusted || showCfg.titleOverrides?.length || showCfg.episodeNumbering || showCfg.episodeOffset != null))
@@ -264,10 +283,11 @@
   }
 
   function downloadMissing () {
-    if (!airedCount || behindCount < 1) return
-    const count = behindCount
+    if (!airedCount || effectiveBehind < 1) return
+    const progressForGrab = media?.mediaListEntry ? actualWatched : (signedIn ? watchedCount : 0)
+    const count = effectiveBehind
     return runGrab(
-      () => grabMissing({ anilistId: media.id, progress: card.progress, latestAired: card.latestAired }),
+      () => grabMissing({ anilistId: media.id, progress: progressForGrab, latestAired: card.latestAired, media }),
       `Downloading ${count || 1} missing episode${count === 1 ? '' : 's'}`
     )
   }
@@ -382,6 +402,47 @@
             {/if}
           </div>
         </div>
+        {#if menuProgress}
+          <div class='menu-progress phone-sheet-progress' aria-label='Episode progress breakdown'>
+            <div class='mp-bar' aria-hidden='true'>
+              {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
+              {#if menuProgress.rRatio > 0}<span class='mp-seg ready' style='width: {menuProgress.rRatio * 100}%'></span>{/if}
+              {#if menuProgress.mRatio > 0}<span class='mp-seg missing' style='width: {menuProgress.mRatio * 100}%'></span>{/if}
+            </div>
+            <div class='mp-stats'>
+              <span class='mp-stat' class:is-zero={menuProgress.watched === 0}><span class='mp-dot watched'></span><strong>{menuProgress.watched}</strong> watched</span>
+              <span class='mp-stat' class:is-zero={menuProgress.downloaded === 0}><span class='mp-dot ready'></span><strong>{menuProgress.downloaded}</strong> saved</span>
+              <span class='mp-stat' class:is-zero={menuProgress.missing === 0}><span class='mp-dot missing'></span><strong>{menuProgress.missing}</strong> missing</span>
+              {#if menuProgress.waiting > 0}
+                <span class='mp-stat'><span class='mp-dot waiting'></span><strong>{menuProgress.waiting}</strong> waiting</span>
+              {/if}
+              <span class='mp-aired'>{menuProgress.aired} aired</span>
+            </div>
+          </div>
+        {/if}
+      {:else if menuProgress}
+        <div class='menu-progress' class:tv-menu-progress={SUPPORTS.isTV} aria-label='Episode progress breakdown'>
+          {#if SUPPORTS.isTV}
+            <div class='mp-tv-title'>{showName()}</div>
+          {/if}
+          <div class='mp-bar' aria-hidden='true'>
+            {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
+            {#if !SUPPORTS.isTV && menuProgress.rRatio > 0}<span class='mp-seg ready' style='width: {menuProgress.rRatio * 100}%'></span>{/if}
+            {#if !SUPPORTS.isTV && menuProgress.mRatio > 0}<span class='mp-seg missing' style='width: {menuProgress.mRatio * 100}%'></span>{/if}
+          </div>
+          <div class='mp-stats'>
+            <span class='mp-stat' class:is-zero={menuProgress.watched === 0}><span class='mp-dot watched'></span><strong>{menuProgress.watched}</strong> watched</span>
+            {#if !SUPPORTS.isTV}
+              <span class='mp-stat' class:is-zero={menuProgress.downloaded === 0}><span class='mp-dot ready'></span><strong>{menuProgress.downloaded}</strong> saved</span>
+              <span class='mp-stat' class:is-zero={menuProgress.missing === 0}><span class='mp-dot missing'></span><strong>{menuProgress.missing}</strong> missing</span>
+              {#if menuProgress.waiting > 0}
+                <span class='mp-stat'><span class='mp-dot waiting'></span><strong>{menuProgress.waiting}</strong> waiting</span>
+              {/if}
+            {/if}
+            <span class='mp-aired'>{menuProgress.aired} aired</span>
+          </div>
+        </div>
+        <div class='menu-sep'></div>
       {/if}
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
       <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
@@ -493,26 +554,28 @@
     bottom: 0 !important;
     top: auto !important;
     width: 100% !important;
-    max-width: 100% !important;
+    max-width: 520px !important;
+    margin: 0 auto !important;
+    max-height: min(76vh, calc(100vh - 48px)) !important;
     max-height: min(76dvh, calc(100dvh - 48px)) !important;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    background: var(--dark-color-light, #191c20) !important;
+    background: var(--phone-sheet, var(--dark-color-light, #191c20)) !important;
     border: 0 !important;
     border-radius: 1rem 1rem 0 0 !important;
-    padding: 0 10px max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+    padding: 0 calc(10px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) calc(10px + var(--safe-area-left, 0px)) !important;
     box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
   }
   .phone-sheet-handle-wrap {
-    padding: 8px 0 6px;
+    padding: 10px 0 8px;
     display: flex;
     justify-content: center;
   }
   .phone-sheet-handle {
-    width: 36px;
-    height: 3.5px;
+    width: 38px;
+    height: 4px;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .phone-sheet-header {
     display: flex;
@@ -536,7 +599,7 @@
     font-size: 14px;
     line-height: 18px;
     font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -544,17 +607,17 @@
   }
   .phone-sheet-sub {
     font-size: 12px;
-    line-height: 15px;
-    color: hsla(0, 0%, 100%, 0.56);
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.56);
     margin-top: 2px;
   }
   .phone-action-sheet :global(.card-menu-item) {
-    min-height: 40px !important;
-    padding: 7px 10px !important;
+    min-height: 44px !important;
+    padding: 8px 12px !important;
     border-radius: 0.4rem !important;
-    font-size: 13.5px !important;
-    font-weight: 500;
-    gap: 10px !important;
+    font-size: 14px !important;
+    font-weight: 600;
+    gap: 12px !important;
   }
   .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
     display: none !important;
@@ -562,5 +625,91 @@
   .phone-action-sheet :global(.menu-sep) {
     margin: 6px 4px !important;
     background: var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+  }
+  .menu-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.55rem 0.9rem 0.6rem;
+    user-select: none;
+  }
+  .menu-progress.phone-sheet-progress {
+    padding: 0 6px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
+    gap: 6px;
+  }
+  .mp-tv-title {
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: #fff;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-bottom: 0.1rem;
+  }
+  .mp-bar {
+    display: flex;
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    background: hsla(var(--white-color-hsl), 0.1);
+    overflow: hidden;
+  }
+  .mp-seg {
+    height: 100%;
+    flex-shrink: 0;
+  }
+  .mp-seg.watched { background: var(--current-color, #3db4f2); opacity: 0.85; }
+  .mp-seg.ready { background: var(--disk-color, #f2c12e); }
+  .mp-seg.missing { background: var(--dropped-color, #e85d75); opacity: 0.85; }
+  .mp-stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.85rem;
+    font-size: 1.12rem;
+    line-height: 1.25;
+    color: hsla(var(--white-color-hsl), 0.66);
+    font-variant-numeric: tabular-nums;
+  }
+  .phone-sheet-progress .mp-stats {
+    gap: 4px 10px;
+    font-size: 12px;
+  }
+  .tv-menu-progress .mp-stats {
+    font-size: 1.35rem;
+  }
+  .mp-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .mp-stat strong {
+    font-weight: 700;
+    color: #fff;
+  }
+  .mp-stat.is-zero {
+    opacity: 0.45;
+  }
+  .mp-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .phone-sheet-progress .mp-dot {
+    width: 6px;
+    height: 6px;
+  }
+  .mp-dot.watched { background: var(--current-color, #3db4f2); }
+  .mp-dot.ready { background: var(--disk-color, #f2c12e); }
+  .mp-dot.missing { background: var(--dropped-color, #e85d75); }
+  .mp-dot.waiting { background: transparent; box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55); }
+  .mp-aired {
+    margin-left: auto;
+    color: hsla(var(--white-color-hsl), 0.44);
+    font-weight: 500;
   }
 </style>

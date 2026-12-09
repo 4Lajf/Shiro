@@ -255,6 +255,16 @@ const mpvDefaults = {
   onEvent: () => noopVoid,
   onFrameRendered: () => noopVoid
 }
+const lanSyncDefaults = {
+  supported: false,
+  configure: async () => ({ running: false, peers: [] }),
+  syncSnapshot: async () => false,
+  broadcastDelta: async () => false,
+  triggerDiscovery: async () => false,
+  getStatus: async () => ({ running: false, peers: [] }),
+  onRemoteUpdate: () => noopVoid,
+  onPeersChange: () => noopVoid
+}
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
  * nothing). The bridges were taken whole, so one member missing on one system was a call of `undefined`: on Android the
@@ -269,4 +279,5 @@ export const ANDROID = filled(window.android, androidDefaults)
 export const ELECTRON = filled(window.electron, electronDefaults)
 export const LOCAL_INDEX = filled(window.localIndex, localIndexDefaults)
 export const REMOTE_HOST = filled(window.remoteHost, remoteHostDefaults)
+export const LAN_SYNC = filled(window.lanSync, lanSyncDefaults)
 export const MPV = filled(window.mpv, mpvDefaults)

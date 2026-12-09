@@ -475,6 +475,16 @@
   function openEpisodeSheet (episode, zeroEpisode, name) {
     sheetFor = { episode, listEpisode: episode + (zeroEpisode ? 1 : 0), name: name || `Episode ${episode}` }
   }
+  /** Long-press on Phone opens the same episode action sheet as the three-dot button; PC/TV right-click keeps release search. */
+  function handleEpisodeContextMenu (episode, zeroEpisode, name, unreleased) {
+    if (SUPPORTS.isPhone) {
+      if (unreleased) return
+      try { navigator.vibrate?.(18) } catch {}
+      openEpisodeSheet(episode, zeroEpisode, name)
+      return
+    }
+    play(media, episode, true)
+  }
   /** Closes the sheet first, so the window an action opens is not opened under it. @param {(picked: { episode: number, listEpisode: number, name: string }) => void} action */
   async function fromSheet (action) {
     const picked = sheetFor
@@ -579,7 +589,7 @@
                 class:no-thumb={!thumb}
                 class:has-filler={hasFiller}
                 use:click={() => play(media, episode)}
-                on:contextmenu|preventDefault={() => play(media, episode, true)}
+                on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
                 data-held-menu
                 on:keydown={stayOnCard}
                 on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}

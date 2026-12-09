@@ -5,6 +5,7 @@
  */
 import { writable } from 'simple-store-svelte'
 import { mediaCache } from '@/modules/cache.js'
+import { localList } from '@/modules/localList/index.js'
 import Helper from '@/modules/providers/helper.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { toast } from 'svelte-sonner'
@@ -65,6 +66,10 @@ let localNotesMap = readLocalNotes()
 
 /** Monotonic version counter bumped whenever any note is saved, so all surfaces react immediately. */
 export const notesVersion = writable(0)
+
+localList.onChange?.(({ source }) => {
+  if (source === 'remote') notesVersion.update((n) => n + 1)
+})
 
 /** Singleton editor state for `<AnimeNoteModal />` mounted once in `App.svelte`. */
 export const noteEditorState = writable(null)

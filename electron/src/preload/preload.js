@@ -606,6 +606,25 @@ contextBridge.exposeInMainWorld('remoteHost', {
   }
 })
 
+contextBridge.exposeInMainWorld('lanSync', {
+  supported: true,
+  configure: (opts) => ipcRenderer.invoke('lanSync:configure', opts),
+  syncSnapshot: (snapshot) => ipcRenderer.invoke('lanSync:syncSnapshot', snapshot),
+  broadcastDelta: (delta) => ipcRenderer.invoke('lanSync:broadcastDelta', delta),
+  triggerDiscovery: () => ipcRenderer.invoke('lanSync:triggerDiscovery'),
+  getStatus: () => ipcRenderer.invoke('lanSync:getStatus'),
+  onRemoteUpdate: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('lanSync:remoteUpdate', handler)
+    return () => ipcRenderer.removeListener('lanSync:remoteUpdate', handler)
+  },
+  onPeersChange: (callback) => {
+    const handler = (_event, peers) => callback(peers)
+    ipcRenderer.on('lanSync:peers', handler)
+    return () => ipcRenderer.removeListener('lanSync:peers', handler)
+  }
+})
+
 // Zero-copy libmpv sharedTexture -> DOM <canvas> bridge (runs in preload's isolated world so VideoFrame never crosses contextBridge).
 let _mpvCanvasId = ''
 let _mpvCanvas = null
