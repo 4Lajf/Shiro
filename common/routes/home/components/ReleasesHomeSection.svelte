@@ -40,8 +40,11 @@
   export let dubSection
   export let index = 0
 
+  // A phone has no switch beside the heading: the row follows the Audio choice of More's quick settings (Prefer dubs), and changes
+  // with it at once. Elsewhere the switch beside the heading keeps its own saved pick.
   /** @type {'sub' | 'dub'} */
-  let mode = readSavedMode(!!$settings.preferDubs)
+  let mode = SUPPORTS.isPhone ? ($settings.preferDubs ? 'dub' : 'sub') : readSavedMode(!!$settings.preferDubs)
+  $: if (SUPPORTS.isPhone) setMode($settings.preferDubs ? 'dub' : 'sub', false)
 
   $: activeSection = mode === 'dub' ? dubSection : subSection
   $: preview = activeSection.preview
@@ -71,11 +74,14 @@
     return { destroy () { observer.unobserve(element) } }
   }
 
-  /** @param {'sub' | 'dub'} next */
-  function setMode (next) {
+  /**
+   * @param {'sub' | 'dub'} next
+   * @param {boolean} [remember] Keep it as this row's own pick.
+   */
+  function setMode (next, remember = true) {
     if (mode === next) return
     mode = next
-    saveMode(next)
+    if (remember) saveMode(next)
     visibleLength = 0
     if (scrollContainer) scrollContainer.scrollLeft = 0
     if (sectionVisible) ensureLoaded(next === 'dub' ? dubSection : subSection)
@@ -155,26 +161,28 @@
   <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  <div class='release-switch d-inline-flex align-items-center ml-15' role='tablist' aria-label='Episode audio'>
-    <button
-      type='button'
-      role='tab'
-      class='switch-opt'
-      class:active={mode === 'sub'}
-      aria-selected={mode === 'sub'}
-      use:click={() => setMode('sub')}
-    >Sub</button>
-    <button
-      type='button'
-      role='tab'
-      class='switch-opt'
-      class:active={mode === 'dub'}
-      aria-selected={mode === 'dub'}
-      use:click={() => setMode('dub')}
-    >Dub</button>
-  </div>
-  <div class='ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  {#if !SUPPORTS.isPhone}
+    <div class='release-switch d-inline-flex align-items-center ml-15' role='tablist' aria-label='Episode audio'>
+      <button
+        type='button'
+        role='tab'
+        class='switch-opt'
+        class:active={mode === 'sub'}
+        aria-selected={mode === 'sub'}
+        use:click={() => setMode('sub')}
+      >Sub</button>
+      <button
+        type='button'
+        role='tab'
+        class='switch-opt'
+        class:active={mode === 'dub'}
+        aria-selected={mode === 'dub'}
+        use:click={() => setMode('dub')}
+      >Dub</button>
+    </div>
+  {/if}
+  <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
+  <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
 </span>
 
 <div class='position-relative isRSS'>
@@ -295,6 +303,32 @@
   .switch-opt.active {
     background: var(--gray-color-light, rgba(255, 255, 255, 0.14));
     color: #fff;
+  }
+  :global(:root.phone) .release-head {
+    padding-inline: 14px !important;
+    margin-bottom: 4px;
+    gap: 8px;
+  }
+  :global(:root.phone) .title-btn {
+    font-size: 16px !important;
+    line-height: 22px;
+    color: rgba(255, 255, 255, 0.92) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  :global(:root.phone) .title-btn::after {
+    display: none;
+  }
+  :global(:root.phone) .release-carousel-arrow {
+    display: none !important;
+  }
+  :global(:root.phone) .gallery {
+    min-height: 0;
+    padding-left: 9px !important;
+    padding-right: 14px !important;
+  }
+  :global(:root.phone) .gallery::after {
+    width: 36px;
   }
   .btn {
     border-radius: 2rem;

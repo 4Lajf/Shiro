@@ -1,22 +1,27 @@
 <script context='module'>
   import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Search, ChevronUp, ChevronDown, Shuffle } from 'lucide-svelte'
+  import { Search, ChevronUp, ChevronDown, Shuffle, SlidersHorizontal, Download, MoreVertical, RefreshCw, X, ArrowUpDown, CheckSquare } from 'lucide-svelte'
   import Fuse from 'fuse.js'
   import { status } from '@/modules/networking.js'
   import { ensureAniListScoreFormat } from '@/modules/settings.js'
+  import { cache, caches } from '@/modules/cache.js'
   import { COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { formatMap } from '@/modules/anime/anime.js'
   import Helper from '@/modules/providers/helper.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { modal, sidePanelClose, page } from '@/modules/navigation.js'
+  import { modal, sidePanelClose, page, registerBackOverlay } from '@/modules/navigation.js'
   import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
+  import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/index.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { prefersReducedMotion, smoothSlide } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
+  import BottomSheet from '@/components/BottomSheet.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
@@ -40,11 +45,25 @@
     availableEpisodes,
     removalPlanFor,
     episodesGone,
-    scanLibraryOnOpen
+    scanLibraryOnOpen,
+    scanLibraryNow,
+    libraryRequest,
+    resolveCardActivityMs,
+    indexLocalProgressMs,
+    cardBehindCount,
+    resolveNextPlayEpisode,
+    collectLibraryFilterOptions,
+    filterByLibraryFacets,
+    applyLibraryRequest,
+    applyFrozenOrder,
+    defaultSortAsc,
+    defaultTabSort,
+    mapLibrarySortToCatchUp,
+    compareLibraryCards
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
-  import LibraryRowSk from '@/components/skeletons/LibraryRowSk.svelte'
+  import LibraryMobileCard from '@/routes/library/components/LibraryMobileCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
   import PlacedFiles from '@/routes/library/components/PlacedFiles.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
@@ -62,11 +81,13 @@
   /** Extra rows rendered above and below the visible viewport for smooth fast scrolling. */
   const VIRTUAL_OVERSCAN = 6
   const DEFAULT_ROW_HEIGHT = 64
+  /** Incremental chunk size for variable-height mobile cards so large tabs stay instant. */
+  const PHONE_PAGE_SIZE = 40
 
   /** How many of a tab's notes are offered as a filter, the most used first. */
   const NOTE_CHIPS_SHOWN = 6
 
-  /** @typedef {'title' | 'note' | 'progress' | 'episodes' | 'size' | 'score'} SortKey */
+  /** @typedef {'recent' | 'title' | 'behind' | 'note' | 'progress' | 'episodes' | 'watched' | 'size' | 'score'} SortKey */
 
   /** @type {Array<{ key: SortKey, label: string, align: 'start' | 'center' | 'end' }>} */
   const SORT_COLUMNS = [
@@ -79,6 +100,31 @@
   ]
   // A TV streams and keeps nothing (owner rule R528): no Size column there (review of 4 Dec).
   const VISIBLE_COLUMNS = SUPPORTS.isTV ? SORT_COLUMNS.filter((column) => column.key !== 'size') : SORT_COLUMNS
+
+  /** @type {Array<{ value: SortKey, label: string }>} */
+  const BASE_SORT_CHOICES = [
+    { value: 'recent', label: 'Latest update' },
+    { value: 'behind', label: 'Most behind' },
+    { value: 'title', label: 'Title' },
+    { value: 'watched', label: 'Episodes watched' },
+    { value: 'progress', label: 'Progress' },
+    { value: 'episodes', label: 'Episodes' },
+    ...(!SUPPORTS.isTV ? [{ value: 'size', label: 'Size' }] : []),
+    { value: 'score', label: 'Score' }
+  ]
+
+  const AVAILABILITY_CHOICES = [
+    { id: 'all', label: 'All' },
+    { id: 'downloaded', label: 'Downloaded' },
+    { id: 'not_downloaded', label: 'Not downloaded' }
+  ]
+
+  function sortDirectionLabel (key, asc) {
+    if (key === 'title' || key === 'note') return asc ? 'A to Z' : 'Z to A'
+    if (key === 'recent') return asc ? 'Oldest first' : 'Newest first'
+    if (key === 'behind') return asc ? 'Fewest left' : 'Most behind'
+    return asc ? 'Low to high' : 'High to low'
+  }
 </script>
 <script>
   /**
@@ -105,18 +151,88 @@
   let searchText = ''
   /** The note filter: 'all', 'has_note', 'no_note' or 'label:<note>' (animeNotes.js `matchesNoteFilter`). */
   let noteFilter = 'all'
+  /** @type {'all' | 'downloaded' | 'not_downloaded'} */
+  let availability = 'all'
+  let behindOnly = false
+  let finishedOnly = false
+  let formatFilter = ''
+  let genreFilter = ''
+  let yearFilter = ''
   let offlineOnly = false
+  let filtersBarOpen = false
+  let filterSheetOpen = false
+  let moreSheetOpen = false
+  let refreshing = false
+  const initialSort = defaultTabSort('CURRENT', listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
   /** @type {SortKey} */
-  let sortKey = 'title'
-  let sortAsc = true
+  let sortKey = initialSort.key
+  let sortAsc = initialSort.asc
+  /** True once the user explicitly chooses a sort in this session so desktop/TV Size sort survives tab switches. */
+  let sortCustomized = false
+  /** Freeze card order & membership briefly after inline +/- bumps so cards do not jump or vanish under the finger. @type {Array<number | string> | null} */
+  let frozenOrderIds = null
+  let freezeTimer = 0
+  const FREEZE_THAW_MS = 4000
+  function thawOrder () {
+    if (freezeTimer) { clearTimeout(freezeTimer); freezeTimer = 0 }
+    frozenOrderIds = null
+  }
+  function pinOrder (ids) {
+    if (!frozenOrderIds) frozenOrderIds = ids
+    if (freezeTimer) clearTimeout(freezeTimer)
+    freezeTimer = setTimeout(() => {
+      freezeTimer = 0
+      frozenOrderIds = null
+    }, FREEZE_THAW_MS)
+  }
+  /** Incremental chunk count for variable-height mobile cards. */
+  let phoneRenderLimit = PHONE_PAGE_SIZE
+  /** @type {HTMLElement | null} */
+  let filterBtnEl = null
   /** @type {number | null} */
   let selectedMediaId = null
   let scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
+  // Page identity captured at mount so a fading-out instance never steals a navigation handoff or overlay.
+  const ownPage = $page
+  let hasLeftPage = false
+  let destroyed = false
+  $: if ($page !== ownPage) hasLeftPage = true
+
+  function consumeLibraryRequest (req) {
+    const nextState = applyLibraryRequest(
+      req,
+      { activeStatus, savedCatchUpSort: listSource ? 'recent' : seasonalSettings.value?.catchUpSort },
+      { statuses: STATUSES, isTV: SUPPORTS.isTV }
+    )
+    activeStatus = nextState.activeStatus
+    activeInitialized = true
+    selectedMediaId = null
+    thawOrder()
+    phoneRenderLimit = PHONE_PAGE_SIZE
+    if (selectMode) endSelect()
+    sortKey = nextState.sortKey
+    sortAsc = nextState.sortAsc
+    sortCustomized = nextState.sortCustomized
+    availability = nextState.availability
+    behindOnly = nextState.behindOnly
+    finishedOnly = nextState.finishedOnly
+    formatFilter = nextState.formatFilter
+    genreFilter = nextState.genreFilter
+    yearFilter = nextState.yearFilter
+    noteFilter = nextState.noteFilter
+    offlineOnly = nextState.offlineOnly
+    searchText = nextState.searchText
+    libraryRequest.value = null
+  }
+
+  $: if ($libraryRequest && !hasLeftPage && $page === ownPage) {
+    consumeLibraryRequest($libraryRequest)
+  }
 
   // At 0.64vw (156rem wide), Android TVs (960px CSS width on 1080p @ 320dpi) have full desktop width
-  // and use the PC split Library + Details side-panel layout. Only narrow screens (< 960px) stack.
+  // and use the PC split Library + Details side-panel layout. Phones always use the drawer, even in wide landscape.
   function isNarrowNow () {
-    return typeof window !== 'undefined' && window.innerWidth < 960
+    return SUPPORTS.isPhone || (typeof window !== 'undefined' && window.innerWidth < 960)
   }
   let narrow = isNarrowNow()
   function updateNarrow () {
@@ -143,7 +259,9 @@
         lists = loaded
       }
     } catch (err) {
-      if (!hadLists || force) {
+      if (quiet && hadLists) {
+        toast.error('Could not refresh your library', { description: 'Check your connection and try again.', duration: 5000 })
+      } else if (!hadLists || force) {
         listsError = err
         lists = {}
       }
@@ -178,17 +296,104 @@
   $: buckets = libraryTabCounts(lists)
 
   // Default to CURRENT, falling back to the first non-empty status once the lists have loaded.
-  $: if (!activeInitialized && !loadingLists) {
+  function ensureInitialTab () {
     activeInitialized = true
     if (!buckets[activeStatus]) {
       const fallback = STATUSES.find(statusKey => buckets[statusKey])
-      if (fallback) activeStatus = fallback
+      if (fallback) {
+        activeStatus = fallback
+        if (!sortCustomized) {
+          const nextSort = defaultTabSort(fallback, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+          sortKey = nextSort.key
+          sortAsc = nextSort.asc
+        }
+      }
     }
+  }
+  $: if (!activeInitialized && !loadingLists) {
+    ensureInitialTab()
+  }
+
+  function syncWatchingSortPref (key) {
+    if (listSource || activeStatus !== 'CURRENT') return
+    const mapped = mapLibrarySortToCatchUp(key)
+    if (mapped) updateSeasonalSettings({ catchUpSort: mapped })
   }
 
   function selectStatus (statusKey) {
     activeStatus = statusKey
     selectedMediaId = null
+    thawOrder()
+    phoneRenderLimit = PHONE_PAGE_SIZE
+    // Reset tab-scoped facet filters so switching tabs never lands on a surprise empty view.
+    behindOnly = false
+    finishedOnly = false
+    formatFilter = ''
+    genreFilter = ''
+    yearFilter = ''
+    noteFilter = 'all'
+    if (SUPPORTS.isPhone) {
+      availability = 'all'
+      offlineOnly = false
+    }
+    // Preserve an explicit custom sort (e.g. Size on desktop space-management tools); otherwise adopt the tab default.
+    if (!sortCustomized) {
+      const nextSort = defaultTabSort(statusKey, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+      sortKey = nextSort.key
+      sortAsc = nextSort.asc
+    }
+  }
+
+  async function handleRefresh () {
+    if (refreshing || loadingLists) return
+    refreshing = true
+    thawOrder()
+    try {
+      await Promise.all([
+        refreshLists(true, { quiet: true }),
+        !listSource ? scanLibraryNow().catch(() => {}) : Promise.resolve()
+      ])
+      await refreshDrives()
+    } finally {
+      refreshing = false
+    }
+  }
+
+  function restoreFilterFocusIfTV () {
+    if (!SUPPORTS.isTV) return
+    tick().then(() => { filterBtnEl?.focus?.() })
+  }
+
+  function clearFacetFilters () {
+    availability = 'all'
+    behindOnly = false
+    finishedOnly = false
+    formatFilter = ''
+    genreFilter = ''
+    yearFilter = ''
+    noteFilter = 'all'
+    offlineOnly = false
+    thawOrder()
+  }
+
+  function clearAllFilters () {
+    searchText = ''
+    clearFacetFilters()
+    restoreFilterFocusIfTV()
+  }
+
+  function clearSheetFilters () {
+    clearFacetFilters()
+    resetSortToTabDefault()
+  }
+
+  function resetSortToTabDefault () {
+    const def = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+    sortKey = def.key
+    sortAsc = def.asc
+    sortCustomized = false
+    thawOrder()
+    restoreFilterFocusIfTV()
   }
 
   function buildCardIndex (mediaList) {
@@ -196,9 +401,13 @@
     // disk files and torrent history on every tab switch.
     const files = filesByMedia()
     const torrents = torrentInfoForAllMedia()
+    let localProgressMs = null
+    try {
+      localProgressMs = indexLocalProgressMs(cache.getEntry(caches.HISTORY, 'animeEpisodeProgress') || [])
+    } catch {}
     /** @type {Map<number | string, any>} */
     const byId = new Map()
-    /** @type {Map<number | string, { sortTitle: string, bytes: number, score: number, searchLower: string, titles: string[], note: string, noteLabel: string, noteDetails: string, noteKey: string, noteLower: string }>} */
+    /** @type {Map<number | string, { sortTitle: string, bytes: number, score: number, activityMs: number, behind: number, searchLower: string, titles: string[], note: string, noteLabel: string, noteDetails: string, noteKey: string, noteLower: string }>} */
     const metaById = new Map()
     for (const media of mediaList || []) {
       const info = torrents.get(media.id)
@@ -211,6 +420,8 @@
         sortTitle: mediaSortTitle(media),
         bytes: showBytes(card),
         score: Number(media?.mediaListEntry?.score) || 0,
+        activityMs: resolveCardActivityMs(media, localProgressMs),
+        behind: cardBehindCount(card),
         searchLower: titles.map((s) => s.toLowerCase()).join('\n'),
         titles,
         note: note.raw,
@@ -300,40 +511,39 @@
     return direct
   }
 
-  function compareCards (a, b, key, asc, metaMap) {
-    const am = metaMap.get(a.media.id)
-    const bm = metaMap.get(b.media.id)
-    // By note: shows with no note come last whichever way the order runs.
-    if (key === 'note') return compareByNote(am, bm, { asc, collator: TITLE_COLLATOR })
-    let cmp = 0
-    if (key === 'title') {
-      cmp = TITLE_COLLATOR.compare(am?.sortTitle || '', bm?.sortTitle || '')
-    } else if (key === 'progress') {
-      const ap = (a.total || 0) > 0 ? a.watched / a.total : a.watched
-      const bp = (b.total || 0) > 0 ? b.watched / b.total : b.watched
-      cmp = ap - bp || a.watched - b.watched
-    } else if (key === 'episodes') {
-      cmp = (a.total || 0) - (b.total || 0) || a.watched - b.watched
-    } else if (key === 'size') {
-      cmp = (am?.bytes || 0) - (bm?.bytes || 0)
-    } else if (key === 'score') {
-      cmp = (am?.score || 0) - (bm?.score || 0)
-    }
-    if (cmp === 0) cmp = TITLE_COLLATOR.compare(am?.sortTitle || '', bm?.sortTitle || '')
-    return asc ? cmp : -cmp
-  }
-
+  // Table column-header clicks sort the current view without silently rewriting Home's Continue Watching preference.
   function setSort (key) {
+    thawOrder()
+    sortCustomized = true
     if (sortKey === key) sortAsc = !sortAsc
     else {
       sortKey = key
-      sortAsc = key === 'title' || key === 'note'
+      sortAsc = defaultSortAsc(key)
     }
   }
-  // A TV has no Size column, so it is never sorted by it: back to the default order (review of 4 Dec).
+  // Choosing a sort from the Filters bar or phone Sort & Filter sheet persists Home's Continue Watching preference on Watching.
+  function selectSortKey (key) {
+    thawOrder()
+    if (sortKey === key) return
+    sortKey = key
+    sortAsc = defaultSortAsc(key)
+    sortCustomized = true
+    syncWatchingSortPref(key)
+  }
+  function toggleSortDir () {
+    thawOrder()
+    sortCustomized = true
+    sortAsc = !sortAsc
+  }
+  // A TV has no Size column, so it is never sorted by it: back to the tab's default order (review of 4 Dec).
+  function clearDisallowedTvSort () {
+    const def = defaultTabSort(activeStatus, 'recent')
+    sortKey = def.key
+    sortAsc = def.asc
+    sortCustomized = false
+  }
   $: if (SUPPORTS.isTV && sortKey === 'size') {
-    sortKey = 'title'
-    sortAsc = true
+    clearDisallowedTvSort()
   }
 
   // ---- Virtual scrolling + single shared ResizeObserver for viewport & EpisodeBar strip width ----
@@ -388,15 +598,29 @@
     }
   }
 
-  // Reset scroll to the top when changing tab, search query, or sort order.
+  // Reset scroll, frozen order, and mobile chunk count when changing tab, search query, facets, or sort order.
   let lastViewKey = ''
   $: {
-    const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${sortKey}|${sortAsc}`
+    const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${availability}|${behindOnly}|${finishedOnly}|${formatFilter}|${genreFilter}|${yearFilter}|${offlineOnly}|${sortKey}|${sortAsc}`
     if (nextViewKey !== lastViewKey) {
       lastViewKey = nextViewKey
+      thawOrder()
+      phoneRenderLimit = PHONE_PAGE_SIZE
       scrollTop = 0
       if (scrollEl) scrollEl.scrollTop = 0
     }
+  }
+
+  /** IntersectionObserver action to incrementally reveal more mobile cards as the user nears the bottom. */
+  function observePhoneSentinel (node) {
+    if (typeof IntersectionObserver === 'undefined') return {}
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        phoneRenderLimit = Math.min(filteredCards.length, phoneRenderLimit + PHONE_PAGE_SIZE)
+      }
+    }, { rootMargin: '280px 0px' })
+    io.observe(node)
+    return { destroy () { io.disconnect() } }
   }
 
   // ---- Space tools (owner 2026-11-10; .local/app-audit-2026-11-10/space-tools-spec.md, approved with the coordinator's changes) ----
@@ -444,7 +668,8 @@
     checked = next
   }
   function selectWatchedFinished () {
-    checked = new Set([...checked, ...watchedAndFinished(allCards)])
+    // On phone Select mode only lists the current tab's downloaded shows, so keep the quick-select scoped to visible shows.
+    checked = new Set([...checked, ...watchedAndFinished(SUPPORTS.isPhone ? tabCards : allCards)])
   }
   // The Select bar and the storage line replace each other, taking the pressed button with them: when toggled from the
   // keyboard or a remote, move focus to the matching button in the bar that appears instead of losing it (without
@@ -454,6 +679,7 @@
     await tick()
     ;(storageLine?.querySelector(selector) || storageLine?.querySelector('button:not([disabled])'))?.focus()
   }
+  let unregSelectBack = null
   function startSelect (e) {
     selectMode = true
     if (e?.detail === 0) focusBar()
@@ -464,6 +690,23 @@
     lastChecked = null
     if (e?.detail === 0) focusBar('.select-btn')
   }
+  $: if (typeof window !== 'undefined') {
+    if (selectMode && !unregSelectBack) {
+      unregSelectBack = registerBackOverlay(() => {
+        if (deleteAsk || modal.length || showDrawer || filterSheetOpen || moreSheetOpen || $overridesPanelOpen) return false
+        endSelect()
+        return true
+      })
+    } else if (!selectMode && unregSelectBack) {
+      unregSelectBack()
+      unregSelectBack = null
+    }
+  }
+  onDestroy(() => {
+    destroyed = true
+    thawOrder()
+    if (unregSelectBack) { unregSelectBack(); unregSelectBack = null }
+  })
 
   /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
   let deleteAsk = null
@@ -534,11 +777,28 @@
   }
 
   $: offlineList = Object.values($offlineEpisodes || {})
-  $: offlineMediaIds = new Set(offlineList.map((e) => Number(e?.anilistId)).filter((n) => Number.isFinite(n) && n > 0))
+  $: offlineEpisodesByMedia = (() => {
+    /** @type {Map<number, Set<number>>} */
+    const map = new Map()
+    for (const item of offlineList) {
+      const id = Number(item?.anilistId)
+      const ep = Number(item?.episode)
+      if (!Number.isFinite(id) || id <= 0) continue
+      let set = map.get(id)
+      if (!set) { set = new Set(); map.set(id, set) }
+      if (Number.isFinite(ep) && ep > 0) set.add(ep)
+    }
+    return map
+  })()
+  $: offlineMediaIds = new Set(offlineEpisodesByMedia.keys())
   $: if (offlineOnly && !offlineMediaIds.size) offlineOnly = false
 
-  // The shows the tab holds, before the search and the note filter narrow them.
-  $: tabCards = offlineOnly ? allCards.filter((c) => offlineMediaIds.has(Number(c.media.id))) : cards
+  // Always scoped to the active status tab so tab counts, header counts, and hidden-row recovery reconcile cleanly.
+  $: tabCards = cards
+  $: facetOptions = collectLibraryFilterOptions(tabCards)
+  $: if (formatFilter && !facetOptions.formats.includes(formatFilter)) formatFilter = ''
+  $: if (genreFilter && !facetOptions.genres.includes(genreFilter)) genreFilter = ''
+  $: if (yearFilter && !facetOptions.years.includes(Number(yearFilter))) yearFilter = ''
   // The tab's notes, the most used first, each with the number of shows that carry it.
   $: tabNotes = collectKnownNoteLabels(tabCards.map((c) => ({ id: c.media.id, mediaListEntry: { notes: cardMeta.get(c.media.id)?.note || '' } })), { limit: tabCards.length || 1 })
   $: tabHasNotes = tabNotes.length > 0
@@ -546,21 +806,80 @@
   $: if (noteFilter !== 'all' && !(noteFilter.startsWith('label:') ? tabNotes.some((n) => `label:${n.key}` === noteFilter) : tabHasNotes)) noteFilter = 'all'
   // The most used notes, and the chosen one when it is not among them, so the chosen filter is always on screen.
   $: noteChips = [...tabNotes.slice(0, NOTE_CHIPS_SHOWN), ...tabNotes.slice(NOTE_CHIPS_SHOWN).filter((n) => `label:${n.key}` === noteFilter)]
+  $: sortChoices = tabHasNotes || sortKey === 'note' ? [...BASE_SORT_CHOICES, { value: 'note', label: 'Note' }] : BASE_SORT_CHOICES
+  $: activeSortLabel = sortChoices.find((o) => o.value === sortKey)?.label || 'Latest update'
+  $: isColumnSort = VISIBLE_COLUMNS.some((c) => c.key === sortKey) || sortKey === 'note'
+  $: tabDefaultSort = defaultTabSort(activeStatus, listSource ? 'recent' : $seasonalSettings?.catchUpSort)
+  $: isDefaultSort = sortKey === tabDefaultSort.key && sortAsc === tabDefaultSort.asc
   $: notedCards = noteFilter === 'all' ? tabCards : tabCards.filter((c) => matchesNoteFilter(cardMeta.get(c.media.id), noteFilter))
+  $: facetedCards = filterByLibraryFacets(
+    notedCards,
+    { availability, offlineOnly, behindOnly, finishedOnly, format: formatFilter, genre: genreFilter, year: yearFilter },
+    { offlineMediaIds, isTV: SUPPORTS.isTV }
+  )
   /** A press on the chosen chip goes back to All. @param {string} value */
   function chooseNoteFilter (value) {
     noteFilter = noteFilter === value ? 'all' : value
   }
+  $: activeNoteLabel = noteFilter === 'has_note'
+    ? 'Has note'
+    : noteFilter === 'no_note'
+      ? 'No note'
+      : (noteFilter.startsWith('label:') ? (tabNotes.find((n) => `label:${n.key}` === noteFilter)?.label || 'Note') : '')
 
-  $: filteredCards = filterCards(notedCards, searchText, cardMeta)
-    .slice()
-    .sort((a, b) => {
-      // Shows with episodes on disk first in each tab (always, since the settings cut of 2026-11-10).
-      const aDisk = (a.onDisk || 0) > 0 ? 0 : 1
-      const bDisk = (b.onDisk || 0) > 0 ? 0 : 1
-      if (aDisk !== bDisk) return aDisk - bDisk
-      return compareCards(a, b, sortKey, sortAsc, cardMeta)
-    })
+  $: activeFacetCount = (!SUPPORTS.isTV && availability !== 'all' ? 1 : 0)
+    + (behindOnly ? 1 : 0)
+    + (finishedOnly ? 1 : 0)
+    + (formatFilter ? 1 : 0)
+    + (genreFilter ? 1 : 0)
+    + (yearFilter ? 1 : 0)
+    + (offlineOnly ? 1 : 0)
+    + (SUPPORTS.isPhone && noteFilter !== 'all' ? 1 : 0)
+  $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
+  function clearBehindOnly () { behindOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function clearFinishedOnly () { finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function clearAvailability () { availability = 'all'; thawOrder(); restoreFilterFocusIfTV() }
+  function clearOfflineOnly () { offlineOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function clearFormatFilter () { formatFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
+  function clearGenreFilter () { genreFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
+  function clearYearFilter () { yearFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
+  function clearNoteFilter () { noteFilter = 'all'; thawOrder() }
+
+  $: activeFilterChips = [
+    ...(!isDefaultSort ? [{ id: 'sort', label: `Sort: ${activeSortLabel}`, clear: resetSortToTabDefault }] : []),
+    ...(behindOnly ? [{ id: 'behind', label: 'Episodes left', clear: clearBehindOnly }] : []),
+    ...(finishedOnly ? [{ id: 'finished', label: 'Finished shows', clear: clearFinishedOnly }] : []),
+    ...(!SUPPORTS.isTV && availability !== 'all' ? [{ id: 'availability', label: availability === 'downloaded' ? 'Downloaded' : 'Not downloaded', clear: clearAvailability }] : []),
+    ...(offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
+    ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
+    ...(genreFilter ? [{ id: 'genre', label: genreFilter, clear: clearGenreFilter }] : []),
+    ...(yearFilter ? [{ id: 'year', label: yearFilter, clear: clearYearFilter }] : []),
+    ...(SUPPORTS.isPhone && noteFilter !== 'all' ? [{ id: 'note', label: `Note: ${activeNoteLabel}`, clear: clearNoteFilter }] : [])
+  ]
+
+  $: baseSearchedCards = filterCards(facetedCards, searchText, cardMeta)
+  $: sortedFilteredCards = (() => {
+    const phoneSelect = SUPPORTS.isPhone && selectMode
+    const narrowed = phoneSelect ? baseSearchedCards.filter((c) => (cardMeta.get(c.media.id)?.bytes || 0) > 0) : baseSearchedCards
+    const sorted = narrowed.slice().sort((a, b) => compareLibraryCards(a, b, {
+      key: sortKey,
+      asc: sortAsc,
+      metaMap: cardMeta,
+      pinDownloaded: !SUPPORTS.isTV,
+      offlineMediaIds,
+      compareNote: compareByNote,
+      collator: TITLE_COLLATOR
+    }))
+    if (!frozenOrderIds) return sorted
+    const freezePool = phoneSelect ? tabCards.filter((c) => (cardMeta.get(c.media.id)?.bytes || 0) > 0) : tabCards
+    return applyFrozenOrder(sorted, freezePool, frozenOrderIds)
+  })()
+  $: filteredCards = sortedFilteredCards
+  $: phoneVisibleCards = SUPPORTS.isPhone ? filteredCards.slice(0, phoneRenderLimit) : filteredCards
+  // Compute hidden-by-filters before phone Select-mode narrowing and without counting cards currently held on screen by frozenOrderIds.
+  $: hiddenByFiltersCount = hasAnyFilter && !(SUPPORTS.isPhone && selectMode)
+    ? Math.max(0, tabCards.length - Math.max(baseSearchedCards.length, filteredCards.length))
+    : 0
 
   $: startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - VIRTUAL_OVERSCAN)
   $: endIndex = Math.min(filteredCards.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN + 1)
@@ -582,61 +901,7 @@
   $: selectedCard = filteredCards.find(c => c.media.id === selectedMediaId) || null
   // The page this Library is on: the side panel, drawn over the whole app, goes the moment another page is chosen, not at the end of
   // the page's fade, where it stayed over the next page for 220 ms and kept the arrows (review of 4 Dec).
-  const ownPage = $page
   $: showDrawer = narrow && !!selectedCard && $page === ownPage
-
-  let drawerRendered = false
-  let drawerShown = false
-  let lastShowDrawer = false
-  let drawerCard = null
-  let drawerEl = null
-  let drawerOpenRaf = 0
-  let drawerCloseTimer = null
-
-  $: if (selectedCard) drawerCard = selectedCard
-
-  async function syncDrawerOpen () {
-    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
-    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
-    drawerRendered = true
-    if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
-      drawerShown = true
-      return
-    }
-    await tick()
-    if (!showDrawer) return
-    void drawerEl?.offsetHeight
-    drawerOpenRaf = requestAnimationFrame(() => {
-      drawerOpenRaf = 0
-      if (showDrawer) drawerShown = true
-    })
-  }
-
-  function syncDrawerClose () {
-    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
-    drawerShown = false
-    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
-    const instant = $page !== ownPage || prefersReducedMotion() || SUPPORTS.isTV
-    if (instant) {
-      drawerRendered = false
-    } else {
-      drawerCloseTimer = setTimeout(() => {
-        drawerCloseTimer = null
-        if (!showDrawer) drawerRendered = false
-      }, 230)
-    }
-  }
-
-  $: if (showDrawer !== lastShowDrawer) {
-    lastShowDrawer = showDrawer
-    if (showDrawer) syncDrawerOpen()
-    else syncDrawerClose()
-  }
-
-  onDestroy(() => {
-    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
-    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
-  })
 
   /** The list row that opened the side panel: closing the panel gives the focus back to it (remote and keyboard, look of 3 Dec). */
   let panelOpener = null
@@ -691,14 +956,19 @@
 
   // A MyAnimeList show with no single AniList entry (`media.unlinked`, lists.js unlinkedMalMedia) is shown with a note and has
   // no release or file actions: its id is not an AniList id.
-  function handlePlay (card) {
+  function handlePlay (card, explicitEpisode = null) {
     if (!card?.media || card.media.unlinked) return
-    const episode = nextPlayEpisode(card)
+    const avail = availableEpisodes(card)
+    const offlineSet = offlineEpisodesByMedia.get(Number(card.media.id)) || null
+    const parsedExplicit = explicitEpisode != null ? Number(explicitEpisode) : NaN
+    const episode = Number.isFinite(parsedExplicit) && parsedExplicit > 0
+      ? parsedExplicit
+      : resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet }).nextEp
     if (tryPlayRemoteEpisode(card.media, episode)) return
     // Resume (force=false) when the episode is already available: a real on-disk file, or a torrent Shiru already knows about
     // (staging/seeding/completed; see `card.torrentEpisodes`), which playAnime resolves through findInCurrent or getHash. Force
     // straight to search only for a genuinely missing "next needed" episode.
-    playAnime(card.media, episode, !availableEpisodes(card).has(episode))
+    playAnime(card.media, episode, !avail.has(episode))
   }
 
   function handleDownload (card) {
@@ -859,6 +1129,7 @@
       lists: media.mediaListEntry.customLists?.filter(list => list.enabled).map(list => list.name) || [],
       ...fuzzyDate
     }
+    const saveStatus = activeStatus
     try {
       const res = await Helper.entry(media, variables)
       const entry = res?.data?.SaveMediaListEntry
@@ -868,6 +1139,10 @@
           duration: 5000
         })
         return
+      }
+      // Keep the active list row in place briefly while bumping +/- so cards do not jump or vanish under the finger.
+      if (!destroyed && saveStatus === activeStatus) {
+        pinOrder(filteredCards.map((c) => c.media.id))
       }
       // Keep the active list row in sync without a full refetch.
       const mediaId = media.id
@@ -917,21 +1192,107 @@
 <svelte:window on:keydown={onPanelKey} />
 <!-- no-size: a TV's list has one column fewer (owner rule R528, review of 4 Dec). -->
 <div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden' class:no-size={SUPPORTS.isTV}>
-  <!-- One toolbar row, as on the seasonal page's header: title, status tabs, filter. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
-    <div class='tabs-slot flex-1 mw-0'>
-      {#if canAccessLibrary() && !loadingLists && !listsError}
-        <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
-      {:else if canAccessLibrary() && loadingLists}
-        <div class='sk-status-tabs d-flex flex-nowrap align-items-center' aria-hidden='true'>
-          {#each [9.6, 8.8, 10.6, 7.8, 8.4] as w, i (i)}
-            <div class='skeloader bg-ske rounded sk-tab-pill' style='width: {w}rem' />
-          {/each}
+  {#if SUPPORTS.isPhone}
+    <!-- Native mobile Library header: title (+ filtered count only), 3 predictable actions when loaded, persistent tabs & search. -->
+    <header class='m-header flex-shrink-0'>
+      <div class='m-top-row'>
+        <div class='m-title-wrap'>
+          <h2 class='m-heading'>Library</h2>
+          {#if canAccessLibrary() && !loadingLists && !listsError && hasAnyFilter}
+            <span class='m-count'>{filteredCards.length} / {tabCards.length}</span>
+          {/if}
+        </div>
+        {#if canAccessLibrary() && !loadingLists && !listsError}
+          <div class='m-header-actions'>
+            <button
+              type='button'
+              class='m-head-btn'
+              class:is-active={activeFacetCount > 0 || !isDefaultSort}
+              aria-label='Sort and filter'
+              on:click={() => { filterSheetOpen = true }}
+            >
+              <SlidersHorizontal size='17' strokeWidth='2.1' />
+              {#if activeFacetCount > 0}
+                <span class='m-head-badge'>{activeFacetCount}</span>
+              {/if}
+            </button>
+            <button
+              type='button'
+              class='m-head-btn'
+              aria-label='Downloads'
+              on:click={() => { drawerRequest.value = { sort: 'size' } }}
+            >
+              <Download size='17' strokeWidth='2.1' />
+            </button>
+            <button
+              type='button'
+              class='m-head-btn'
+              aria-label='More library actions'
+              on:click={() => { moreSheetOpen = true }}
+            >
+              <MoreVertical size='17' strokeWidth='2.1' />
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      {#if canAccessLibrary()}
+        <div class='m-search-row'>
+          <div class='m-search-box' class:is-disabled={loadingLists || !!listsError}>
+            <Search size='16' strokeWidth='2.2' class='m-search-icon' />
+            <input
+              type='search'
+              class='m-search-input'
+              autocomplete='off'
+              spellcheck='false'
+              data-option='search'
+              disabled={loadingLists || !!listsError}
+              placeholder='Filter by title or note'
+              bind:value={searchText}
+            />
+            {#if searchText && !loadingLists && !listsError}
+              <button type='button' class='m-search-clear' aria-label='Clear search' on:click={() => { searchText = '' }}>
+                <X size='15' strokeWidth='2.4' />
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <div class='m-tabs-row'>
+          <StatusTabs {buckets} active={activeStatus} disabled={loadingLists || !!listsError} onSelect={selectStatus} />
         </div>
       {/if}
-    </div>
-    <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.75rem;'>
+    </header>
+  {:else}
+    <!-- Desktop and TV toolbar: title, status tabs, filters toggle, random, search, refresh (Sort lives in Filters bar + table headers so tabs never clip at 1280px). -->
+    <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && $status.match(/offline/i)}>
+      <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
+      <div class='tabs-slot flex-1 mw-0'>
+        {#if canAccessLibrary() && !loadingLists && !listsError}
+          <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
+        {/if}
+      </div>
+      <div class='d-flex align-items-center flex-shrink-0 toolbar-actions' style='gap: 0.65rem;'>
+        {#if canAccessLibrary() && !loadingLists && !listsError}
+          <button
+            type='button'
+            bind:this={filterBtnEl}
+            class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-filter-btn'
+            class:is-open={filtersBarOpen || activeFacetCount > 0 || !isDefaultSort}
+            aria-expanded={filtersBarOpen}
+            title='Sort and filter'
+            on:click={() => { filtersBarOpen = !filtersBarOpen }}
+          >
+            <SlidersHorizontal size='1.55rem' />
+            <span>Filters</span>
+            {#if !filtersBarOpen && !isColumnSort}
+              <span class='lib-filter-sort'>· {activeSortLabel}</span>
+            {/if}
+            {#if activeFacetCount > 0}
+              <span class='lib-filter-count'>{activeFacetCount}</span>
+            {/if}
+          </button>
+        {/if}
         <button
           type='button'
           class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
@@ -943,123 +1304,217 @@
           <Shuffle size='1.6rem' />
           <span>Random</span>
         </button>
-        {#if SUPPORTS.isPhone && !SUPPORTS.isTV}
-          <button
-            type='button'
-            class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 phone-downloads-trigger'
-            title='Downloads'
-            on:click={() => { drawerRequest.value = { sort: 'size' } }}
-          >
-            <span>Downloads</span>
-          </button>
-        {/if}
-      <div class='input-group filter-input h-40 flex-shrink-0'>
-        <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-        <input
-          type='search'
-          class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
-          autocomplete='off'
-          spellcheck='false'
-          data-option='search'
-          placeholder='Filter by title or note'
-          bind:value={searchText} />
+        <div class='input-group filter-input h-40 flex-shrink-0'>
+          <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+          <input
+            type='search'
+            class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
+            autocomplete='off'
+            spellcheck='false'
+            data-option='search'
+            placeholder='Filter by title or note'
+            bind:value={searchText} />
+        </div>
+        <button
+          type='button'
+          class='btn btn-square bg-dark-very-light h-40 d-flex align-items-center justify-content-center shadow-none border-0 flex-shrink-0 lib-refresh-btn'
+          aria-label='Refresh library'
+          title='Refresh library'
+          disabled={refreshing || loadingLists}
+          on:click={handleRefresh}
+        >
+          {#if refreshing}
+            <Spinner size='1.6rem' />
+          {:else}
+            <RefreshCw size='1.6rem' />
+          {/if}
+        </button>
       </div>
     </div>
-  </div>
+
+    {#if filtersBarOpen && canAccessLibrary() && !loadingLists && !listsError}
+      <div class='desktop-facets px-20 pb-10 flex-shrink-0 d-flex align-items-center flex-wrap'>
+        <div class='d-flex align-items-center facet-sort-group' title={activeStatus === 'CURRENT' ? 'Also orders Home Continue Watching' : undefined}>
+          <SelectMenu
+            variant='control'
+            class='control bg-dark-very-light facet-select'
+            label='Sort'
+            options={sortChoices}
+            value={sortKey}
+            on:change={(e) => selectSortKey(/** @type {SortKey} */ (e.detail))}
+          />
+          <button
+            type='button'
+            class='form-control control pointer bg-dark-very-light text-nowrap avail-tab d-inline-flex align-items-center facet-dir-btn'
+            title='Reverse sort direction'
+            on:click={toggleSortDir}
+          >
+            <ArrowUpDown size='1.4rem' />
+            <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
+          </button>
+        </div>
+
+        <button
+          type='button'
+          class='form-control control pointer text-nowrap avail-tab'
+          class:bg-dark-very-light={!behindOnly}
+          class:active={behindOnly}
+          aria-pressed={behindOnly}
+          on:click={() => { behindOnly = !behindOnly }}
+        >Episodes left</button>
+
+        <button
+          type='button'
+          class='form-control control pointer text-nowrap avail-tab'
+          class:bg-dark-very-light={!finishedOnly}
+          class:active={finishedOnly}
+          aria-pressed={finishedOnly}
+          on:click={() => { finishedOnly = !finishedOnly }}
+        >Finished shows</button>
+
+        {#if !SUPPORTS.isTV}
+          <div class='avail-tabs d-flex flex-nowrap align-items-center' role='tablist' aria-label='Availability'>
+            {#each AVAILABILITY_CHOICES as tab (tab.id)}
+              <button
+                type='button'
+                role='tab'
+                class='form-control control pointer text-nowrap avail-tab'
+                class:bg-dark-very-light={availability !== tab.id}
+                class:active={availability === tab.id}
+                aria-selected={availability === tab.id}
+                on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
+              >{tab.label}</button>
+            {/each}
+          </div>
+        {/if}
+
+        <div class='select-filters d-flex align-items-center flex-wrap'>
+          {#if facetOptions.formats.length > 1}
+            <SelectMenu
+              variant='control'
+              class='control bg-dark-very-light facet-select'
+              label='Format'
+              placeholder='All formats'
+              options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
+              bind:value={formatFilter}
+            />
+          {/if}
+          {#if facetOptions.genres.length}
+            <SelectMenu
+              variant='control'
+              class='control bg-dark-very-light facet-select'
+              label='Genre'
+              placeholder='All genres'
+              options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
+              bind:value={genreFilter}
+            />
+          {/if}
+          {#if facetOptions.years.length > 1}
+            <SelectMenu
+              variant='control'
+              class='control bg-dark-very-light facet-select'
+              label='Year'
+              placeholder='All years'
+              options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
+              bind:value={yearFilter}
+            />
+          {/if}
+          {#if hasAnyFilter || !isDefaultSort}
+            <button type='button' class='btn btn-sm btn-link text-muted d-inline-flex align-items-center clear-facet-btn' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>
+              <X size='1.4rem' />
+              <span>Reset</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+  {/if}
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     <RemoteStatusBanner />
-    {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+    {#if !SUPPORTS.isPhone && isOfflineCacheSupported() && offlineMediaIds.size > 0}
       <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
         <button
           type='button'
           class='btn btn-sm {offlineOnly ? "btn-primary" : "bg-dark-light text-muted"} shadow-none border-0'
           on:click={() => { offlineOnly = !offlineOnly }}
         >
-          Offline on phone ({offlineList.length} ep{offlineList.length === 1 ? '' : 's'})
+          Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
         </button>
         {#if offlineOnly}
-          <span class='font-size-12 text-muted'>Showing shows saved on this phone for airplane mode.</span>
+          <span class='font-size-12 text-muted'>Showing shows saved on this device for offline playback.</span>
         {/if}
       </div>
     {/if}
-    {#if usesTemporaryFolder($appSettings)}
-      <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice; signed
-         in or not (a signed-out viewer downloads too). -->
-      <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
-        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
+    {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isPhone && usesTemporaryFolder($appSettings)}
+      <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
+      <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
+        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose folder</button>
       </div>
     {/if}
     {#if !canAccessLibrary()}
-      <div class='phone-lib-empty text-muted py-40 text-center'>
-        <div class='phone-lib-empty-title'>Your offline library</div>
-        <div class='phone-lib-empty-sub'>Add anime from Home or Search to track shows and progress locally, or sign in with AniList or MyAnimeList.</div>
-        <div class='phone-lib-empty-actions'>
-          <button type='button' class='phone-lib-signin-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-          <button type='button' class='phone-lib-secondary-btn' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+      <div class='lib-empty-onboarding text-muted py-40 text-center'>
+        <div class='lib-empty-onboarding-title'>Your on-device library</div>
+        <div class='lib-empty-onboarding-sub'>Add anime from Home or Search to track shows and progress locally, or sign in with AniList or MyAnimeList.</div>
+        <div class='lib-empty-onboarding-actions'>
+          <button type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else if loadingLists}
-      {#if !SUPPORTS.isTV}
-        <div class='storage-line d-flex align-items-center flex-wrap mb-10' aria-hidden='true'>
-          <div class='skeloader bg-ske rounded sk-storage-a' />
-          <div class='skeloader bg-ske rounded sk-storage-b' />
+      {#if SUPPORTS.isPhone}
+        <div class='m-card-list' aria-busy='true' aria-label='Loading your library'>
+          {#each [1, 2, 3, 4] as n (n)}
+            <div class='m-skeleton-card'>
+              <div class='m-skel-poster'></div>
+              <div class='m-skel-body'>
+                <div class='m-skel-line m-skel-w70'></div>
+                <div class='m-skel-line m-skel-w45'></div>
+                <div class='m-skel-bar'></div>
+                <div class='m-skel-btn'></div>
+              </div>
+            </div>
+          {/each}
         </div>
+      {:else}
+        <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
       {/if}
-      <div class='library-split flex-1 min-h-0 d-flex' aria-busy='true'>
-        <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
-          <div class='list-scroll overflow-y-hidden flex-1 min-h-0'>
-            <div class='library-list w-full'>
-              <div class='library-head' role='row'>
-                {#each VISIBLE_COLUMNS as column (column.key)}
-                  <div class='head-cell col-{column.key}'>
-                    <span class='sort-btn sort-{column.align} sk-head-label'>{column.label}</span>
-                  </div>
-                {/each}
-              </div>
-              {#each Array.from({ length: 10 }) as _, i (i)}
-                <LibraryRowSk index={i} />
-              {/each}
-            </div>
-          </div>
-        </div>
-        {#if !narrow}
-          <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden' aria-hidden='true'>
-            <div class='sk-details-panel d-flex flex-column flex-1 min-h-0'>
-              <div class='skeloader bg-ske sk-details-banner' />
-              <div class='sk-details-body d-flex flex-column'>
-                <div class='d-flex align-items-end sk-details-hero'>
-                  <div class='skeloader bg-ske rounded sk-details-poster flex-shrink-0' />
-                  <div class='flex-1 mw-0 d-flex flex-column sk-details-meta'>
-                    <div class='skeloader bg-ske rounded sk-details-title' />
-                    <div class='skeloader bg-ske rounded sk-details-sub' />
-                  </div>
-                </div>
-                <div class='d-flex sk-details-actions'>
-                  <div class='skeloader bg-ske rounded sk-details-btn' />
-                  <div class='skeloader bg-ske rounded sk-details-btn-sm' />
-                </div>
-                <div class='d-flex flex-column sk-details-eps'>
-                  {#each [0, 1, 2, 3, 4] as idx (idx)}
-                    <div class='skeloader bg-ske rounded sk-details-ep' />
-                  {/each}
-                </div>
-              </div>
-            </div>
-          </div>
-        {/if}
-      </div>
     {:else if listsError}
-      <div class='text-muted py-40 text-center'>
-        <div class='mb-15'>Could not load your lists. Check your connection and try again.</div>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={() => refreshLists(true)}>Try again</button>
+      <div class='lib-empty-filter text-muted py-40 text-center'>
+        <div class='mb-15'>Couldn’t load your anime list. Check your connection and try again.</div>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={() => refreshLists(true)}>Try again</button>
       </div>
     {:else}
-      <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
-           (opens the download bar, biggest first). In select mode the line is the selection's bar. Not on a TV, which streams and
-           keeps nothing (owner rule R528, review of 4 Dec). -->
-      {#if !SUPPORTS.isTV}
+      <!-- Active filter chips on desktop/TV when facet bar is collapsed (and on phone above empty/list states so chips remain removable even at zero results). -->
+      {#if ((!SUPPORTS.isPhone && !filtersBarOpen) || SUPPORTS.isPhone) && activeFilterChips.length > 0}
+        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!SUPPORTS.isPhone} class:m-top-chips={SUPPORTS.isPhone} role='region' aria-label='Active filters'>
+          {#each activeFilterChips as chip (chip.id)}
+            <button type='button' class='active-chip' on:click={chip.clear}>
+              <span>{chip.label}</span>
+              <X size='13' strokeWidth='2.4' />
+            </button>
+          {/each}
+          {#if activeFilterChips.length >= 2}
+            <button type='button' class='active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- Phone select-mode bar (replaces desktop storage line on phone; Downloads & Select live in header/More sheet outside select mode). -->
+      {#if SUPPORTS.isPhone && selectMode}
+        <div class='m-select-bar flex-shrink-0' bind:this={storageLine}>
+          <span class='m-select-summary'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
+          <div class='m-select-actions'>
+            <button type='button' class='m-select-btn' title='Select watched and finished shows' on:click={selectWatchedFinished}>Select watched</button>
+            <button type='button' class='m-select-btn is-danger' disabled={!checked.size} on:click={askDelete}>Delete…</button>
+            <button type='button' class='m-select-btn is-quiet' on:click={endSelect}>Cancel</button>
+          </div>
+        </div>
+      {/if}
+
+      <!-- Space on disk on desktop (non-TV, non-phone). -->
+      {#if !SUPPORTS.isTV && !SUPPORTS.isPhone}
       <div class='storage-line d-flex align-items-center flex-wrap text-muted mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
@@ -1089,8 +1544,8 @@
         {/if}
       </div>
       {/if}
-      {#if tabHasNotes}
-        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' transition:smoothSlide|global={{ duration: 160 }} role='group' aria-label='Filter by note'>
+      {#if !SUPPORTS.isPhone && tabHasNotes}
+        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' role='group' aria-label='Filter by note'>
           <button type='button' class='note-chip' class:on={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
           <button type='button' class='note-chip' class:on={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
           {#each noteChips as item (item.key)}
@@ -1102,21 +1557,85 @@
         </div>
       {/if}
       <div class='library-split flex-1 min-h-0 d-flex'>
-        <!-- The torrent modal's Raw list table: one framed block, a sticky shaded header, dense rows. -->
+        <!-- The torrent modal's Raw list table on desktop/TV; dedicated mobile card stream on phone. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
-            {#if !searchText.trim() && noteFilter === 'all' && !allCards.length && !listSource && !Helper.isAuthorized()}
-              <div class='phone-lib-empty text-muted py-40 text-center'>
-                <div class='phone-lib-empty-title'>Your offline library is empty</div>
-                <div class='phone-lib-empty-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
-                <div class='phone-lib-empty-actions'>
-                  <button type='button' class='phone-lib-signin-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-                  <button type='button' class='phone-lib-secondary-btn' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+            {#if !hasAnyFilter && !allCards.length && !listSource && !Helper.isAuthorized()}
+              <div class='lib-empty-onboarding text-muted py-40 text-center'>
+                <div class='lib-empty-onboarding-title'>Your on-device library is empty</div>
+                <div class='lib-empty-onboarding-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
+                <div class='lib-empty-onboarding-actions'>
+                  <button type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+                  <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
                 </div>
               </div>
+            {:else if SUPPORTS.isPhone && selectMode}
+              <div class='lib-empty-filter text-muted py-40 text-center'>
+                <div class='mb-10'>No downloaded shows in {Helper.statusName[activeStatus] || activeStatus}.</div>
+                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={endSelect}>Done</button>
+              </div>
+            {:else if hasAnyFilter}
+              {#if !SUPPORTS.isPhone}
+                <div class='library-list w-full flex-shrink-0'>
+                  <div class='library-head' role='row'>
+                    {#each VISIBLE_COLUMNS as column (column.key)}
+                      <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key} class:with-note={column.key === 'title' && (tabHasNotes || sortKey === 'note')}>
+                        <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
+                          <span>{column.label}</span>
+                          {#if sortKey === column.key}
+                            {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
+                          {/if}
+                        </button>
+                        {#if column.key === 'title' && (tabHasNotes || sortKey === 'note')}
+                          <button type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
+                            <span>Note</span>
+                            {#if sortKey === 'note'}
+                              {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
+                            {/if}
+                          </button>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+              <div class='lib-empty-filter text-muted py-40 text-center'>
+                <div class='mb-10'>No shows match your filters.</div>
+                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
+              </div>
             {:else}
-              <div class='text-muted py-40 text-center'>{searchText.trim() || noteFilter !== 'all' ? 'No shows match your filter.' : 'Nothing here yet.'}</div>
+              <div class='text-muted py-40 text-center'>Nothing in {Helper.statusName[activeStatus] || activeStatus} yet.</div>
             {/if}
+          {:else if SUPPORTS.isPhone}
+            <div class='m-card-scroll flex-1 min-h-0 overflow-y-auto' bind:this={scrollEl}>
+              <div class='m-card-list'>
+                {#each phoneVisibleCards as card (card.media.id)}
+                  <LibraryMobileCard
+                    {card}
+                    {scoreFormat}
+                    cardBytes={cardMeta.get(card.media.id)?.bytes}
+                    offlineEpisodeSet={offlineEpisodesByMedia.get(Number(card.media.id)) || null}
+                    selectable={selectMode}
+                    checked={checked.has(card.media.id)}
+                    {onCheck}
+                    selected={card.media.id === selectedMediaId}
+                    onSelect={selectCard}
+                    onPlay={handlePlay}
+                    onRemove={handleRemove}
+                    onEpisodeChange={handleEpisodeChange}
+                  />
+                {/each}
+                {#if phoneVisibleCards.length < filteredCards.length}
+                  <div class='m-load-sentinel' use:observePhoneSentinel aria-hidden='true'></div>
+                {/if}
+                {#if hiddenByFiltersCount > 0}
+                  <div class='hidden-recovery'>
+                    <span>{hiddenByFiltersCount} hidden by filters</span>
+                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Show all</button>
+                  </div>
+                {/if}
+              </div>
+            </div>
           {:else}
             <div class='list-scroll overflow-y-auto flex-1 min-h-0' use:observeList on:scroll={onListScroll}>
               <div class='library-list w-full'>
@@ -1164,6 +1683,12 @@
                 {#if bottomPad > 0}
                   <div class='virtual-spacer' style='height: {bottomPad}px' aria-hidden='true'></div>
                 {/if}
+                {#if hiddenByFiltersCount > 0}
+                  <div class='hidden-recovery'>
+                    <span>{hiddenByFiltersCount} hidden by filters</span>
+                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Show all</button>
+                  </div>
+                {/if}
               </div>
             </div>
           {/if}
@@ -1173,6 +1698,7 @@
           <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden'>
             <LibraryDetailsPanel
               card={selectedCard}
+              offlineEpisodeSet={selectedCard ? (offlineEpisodesByMedia.get(Number(selectedCard.media.id)) || null) : null}
               onPlay={handlePlay}
               onDownload={handleDownload}
               onRemove={handleRemove}
@@ -1185,19 +1711,208 @@
     {/if}
   </div>
 
-  {#if drawerRendered && drawerCard}
-    <div class='details-drawer-layer' class:drawer-open={drawerShown} class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
-      <button
-        type='button'
-        class='drawer-scrim'
-        tabindex='-1'
-        aria-label='Close details'
-        on:click={closeDetails}
-      ></button>
-      <div class='details-drawer' bind:this={drawerEl}>
+  {#if SUPPORTS.isPhone}
+    <BottomSheet open={filterSheetOpen} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
+      <div class='m-sheet-section'>
+        <div class='m-sheet-section-head'>
+          <span class='m-sheet-label'>{activeStatus === 'CURRENT' ? 'Sort by (also orders Home)' : 'Sort by'}</span>
+          <button type='button' class='m-dir-btn' on:click={toggleSortDir}>
+            <ArrowUpDown size='13' strokeWidth='2.2' />
+            <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
+          </button>
+        </div>
+        <div class='m-chip-grid-2'>
+          {#each sortChoices as opt (opt.value)}
+            <button
+              type='button'
+              class='m-sheet-chip'
+              class:active={sortKey === opt.value}
+              aria-pressed={sortKey === opt.value}
+              on:click={() => selectSortKey(opt.value)}
+            >
+              {opt.label}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class='m-sheet-section'>
+        <div class='m-sheet-section-head'>
+          <span class='m-sheet-label'>Progress</span>
+        </div>
+        <div class='m-chip-grid-2'>
+          <button
+            type='button'
+            class='m-sheet-chip'
+            class:active={behindOnly}
+            aria-pressed={behindOnly}
+            on:click={() => { behindOnly = !behindOnly }}
+          >
+            Episodes left
+          </button>
+          <button
+            type='button'
+            class='m-sheet-chip'
+            class:active={finishedOnly}
+            aria-pressed={finishedOnly}
+            on:click={() => { finishedOnly = !finishedOnly }}
+          >
+            Finished shows
+          </button>
+        </div>
+      </div>
+
+      {#if !SUPPORTS.isTV}
+        <div class='m-sheet-section'>
+          <div class='m-sheet-section-head'>
+            <span class='m-sheet-label'>Downloads</span>
+          </div>
+          <div class='m-chip-grid-2'>
+            {#each AVAILABILITY_CHOICES as tab (tab.id)}
+              <button
+                type='button'
+                class='m-sheet-chip'
+                class:m-sheet-span-2={tab.id === 'all'}
+                class:active={availability === tab.id}
+                aria-pressed={availability === tab.id}
+                on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
+              >
+                {tab.label}
+              </button>
+            {/each}
+          </div>
+          {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+            <button
+              type='button'
+              class='m-sheet-chip m-sheet-full mt-8'
+              class:active={offlineOnly}
+              aria-pressed={offlineOnly}
+              on:click={() => { offlineOnly = !offlineOnly }}
+            >
+              Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if tabHasNotes}
+        <div class='m-sheet-section'>
+          <div class='m-sheet-section-head'>
+            <span class='m-sheet-label'>Notes</span>
+          </div>
+          <div class='m-sheet-notes'>
+            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
+            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
+            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'no_note'} aria-pressed={noteFilter === 'no_note'} on:click={() => chooseNoteFilter('no_note')}>No note</button>
+            {#each noteChips as item (item.key)}
+              <button type='button' class='m-sheet-chip' class:active={noteFilter === `label:${item.key}`} aria-pressed={noteFilter === `label:${item.key}`} on:click={() => chooseNoteFilter(`label:${item.key}`)}>
+                <span class='m-sheet-chip-label'>{item.label}</span>
+                <span class='m-sheet-chip-count'>{item.count}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if facetOptions.formats.length > 1 || facetOptions.genres.length > 0 || facetOptions.years.length > 1}
+        <div class='m-sheet-section'>
+          <div class='m-sheet-section-head'>
+            <span class='m-sheet-label'>Refine</span>
+          </div>
+          <div class='m-sheet-selects'>
+            {#if facetOptions.formats.length > 1}
+              <SelectMenu
+                variant='control'
+                class='bg-dark w-full'
+                label='Format'
+                placeholder='All formats'
+                options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
+                bind:value={formatFilter}
+              />
+            {/if}
+            {#if facetOptions.genres.length > 0}
+              <SelectMenu
+                variant='control'
+                class='bg-dark w-full'
+                label='Genre'
+                placeholder='All genres'
+                options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
+                bind:value={genreFilter}
+              />
+            {/if}
+            {#if facetOptions.years.length > 1}
+              <SelectMenu
+                variant='control'
+                class='bg-dark w-full'
+                label='Year'
+                placeholder='All years'
+                options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
+                bind:value={yearFilter}
+              />
+            {/if}
+          </div>
+        </div>
+      {/if}
+
+      <svelte:fragment slot='footer' let:close>
+        <div class='m-sheet-footer-grid'>
+          <button
+            type='button'
+            class='m-sheet-btn'
+            disabled={activeFacetCount === 0 && isDefaultSort}
+            on:click={clearSheetFilters}
+          >
+            Reset
+          </button>
+          <button type='button' class='m-sheet-btn is-primary' on:click={close}>Done</button>
+        </div>
+      </svelte:fragment>
+    </BottomSheet>
+
+    <BottomSheet open={moreSheetOpen} title='Library actions' onClose={() => { moreSheetOpen = false }}>
+      <div class='m-action-sheet'>
+        <button
+          type='button'
+          class='m-action-row'
+          disabled={!filteredCards.length}
+          on:click={() => { moreSheetOpen = false; pickRandomAnime() }}
+        >
+          <Shuffle size='18' strokeWidth='2' />
+          <span class='m-action-row-label'>Pick random anime</span>
+          <span class='m-action-row-meta'>{filteredCards.length ? `${filteredCards.length} in view` : 'None in view'}</span>
+        </button>
+        <button
+          type='button'
+          class='m-action-row'
+          disabled={!usedBytes}
+          on:click={() => { moreSheetOpen = false; startSelect() }}
+        >
+          <CheckSquare size='18' strokeWidth='2' />
+          <span class='m-action-row-label'>Select files to delete</span>
+          <span class='m-action-row-meta'>{usedBytes ? formatBytes(usedBytes) : 'No local files'}</span>
+        </button>
+        <button
+          type='button'
+          class='m-action-row'
+          disabled={refreshing || loadingLists}
+          on:click={() => { moreSheetOpen = false; handleRefresh() }}
+        >
+          <RefreshCw size='18' strokeWidth='2' />
+          <span class='m-action-row-label'>Refresh library</span>
+          <span class='m-action-row-meta'>{refreshing ? 'Refreshing…' : ''}</span>
+        </button>
+      </div>
+    </BottomSheet>
+  {/if}
+
+  {#if showDrawer}
+    <div class='details-drawer-layer' class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
+      <button type='button' class='drawer-scrim' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
+      <div class='details-drawer'>
         <LibraryDetailsPanel
-          card={drawerCard}
+          card={selectedCard}
           drawer
+          offlineEpisodeSet={selectedCard ? (offlineEpisodesByMedia.get(Number(selectedCard.media.id)) || null) : null}
           onPlay={handlePlay}
           onDownload={handleDownload}
           onRemove={handleRemove}
@@ -1261,9 +1976,6 @@
     display: flex;
     justify-content: flex-end;
   }
-  .details-drawer-layer:not(.drawer-open) {
-    pointer-events: none;
-  }
   /* A computer with a mouse: the panel stays under the sidebar and the mini player, as before it was drawn over the whole app
      (review of 4 Dec). */
   @media (hover: hover) and (pointer: fine) {
@@ -1282,24 +1994,6 @@
     background: rgba(0, 0, 0, 0.45);
     padding: 0;
     scale: 1 !important;
-    opacity: 0;
-    transition: opacity 210ms ease;
-  }
-  .details-drawer-layer.drawer-open .drawer-scrim {
-    opacity: 1;
-  }
-  .details-drawer-layer:not(.drawer-open) .drawer-scrim {
-    transition: opacity 170ms ease;
-  }
-  :global(:root.tv) .details-drawer {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    transition: none !important;
-    transform: none !important;
-  }
-  :global(:root.tv) .drawer-scrim {
-    transition: none !important;
-    opacity: 1 !important;
   }
   .details-drawer {
     position: relative;
@@ -1307,18 +2001,15 @@
     width: min(42rem, 92vw);
     height: 100%;
     box-shadow: -1.2rem 0 3.2rem rgba(0, 0, 0, 0.45);
-    transform: translate3d(100%, 0, 0);
-    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+    animation: drawer-slide-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
   }
-  .details-drawer-layer.drawer-open .details-drawer {
-    transform: translate3d(0, 0, 0);
-  }
-  .details-drawer-layer:not(.drawer-open) .details-drawer {
-    transition: transform 210ms cubic-bezier(0.4, 0, 1, 1);
+  @keyframes drawer-slide-in {
+    from { transform: translateX(28px); opacity: 0.75; }
+    to { transform: translateX(0); opacity: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .details-drawer, .drawer-scrim {
-      transition: none !important;
+    .details-drawer {
+      animation: none;
     }
   }
   /* A phone: the panel takes the whole width, so its buttons keep their whole labels (360-pixel phone look of 3 Dec). */
@@ -1326,6 +2017,9 @@
     .details-drawer {
       width: 100%;
     }
+  }
+  :global(:root.phone) .details-drawer {
+    width: 100%;
   }
   .min-h-0 {
     min-height: 0;
@@ -1440,22 +2134,16 @@
   }
   /* A note's own chip, in the colour it has on the rows. */
   .note-chip.tinted {
-    background: rgba(148, 163, 184, 0.16);
     background: color-mix(in srgb, var(--note-hue) 14%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.3);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
-    color: #e2e8f0;
     color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
   }
   .note-chip.tinted:hover,
   .note-chip.tinted:focus-visible {
-    background: rgba(148, 163, 184, 0.28);
     background: color-mix(in srgb, var(--note-hue) 26%, transparent);
   }
   .note-chip.tinted.on {
-    background: rgba(148, 163, 184, 0.4);
     background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.8);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
     color: #fff;
   }
@@ -1488,51 +2176,12 @@
       font-size: 1.4rem;
     }
   }
-  /* A TV: column names big enough to read from the sofa (review of 4 Dec), plus Tier 2/4 focus pills. */
+  /* A TV: column names big enough to read from the sofa (review of 4 Dec). */
   :global(:root.tv) .head-cell {
     font-size: 1.4rem;
   }
-  :global(:root.tv) .note-filters {
-    padding-top: 0.35rem;
-    padding-bottom: 0.35rem;
-  }
-  :global(:root.tv) .note-chip {
-    transition: background-color 110ms ease, color 110ms ease;
-  }
   :global(:root.tv) .note-chip {
     font-size: 1.45rem;
-  }
-  :global(:root.tv) .note-chip:focus,
-  :global(:root.tv) .sort-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .sort-btn:focus {
-    border-radius: 0.5rem;
-  }
-  :global(:root.tv) .phone-lib-signin-btn {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
-    opacity: 1 !important;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
-  }
-  :global(:root.tv) .phone-lib-signin-btn:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    transform: scale(var(--tv-scale-cta, 1.065));
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .note-chip:focus .note-chip-count,
-  :global(:root.tv) .sort-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-    opacity: 0.8;
   }
   @media (hover: none) and (pointer: none) {
     .head-cell {
@@ -1634,130 +2283,905 @@
       content-visibility: visible;
     }
   }
-  /* Android Phone Library: clean header, warm empty state, vertical show cards (zero 2D horizontal table panning!). */
-  .phone-lib-empty {
-    max-width: 320px;
-    margin: 24px auto;
-    padding: 28px 20px;
+  /* Desktop / TV Library sort, filter, refresh, and active-chip controls. */
+  .lib-filter-btn {
+    gap: 0.55rem;
+    padding: 0 1.2rem;
+  }
+  .lib-filter-btn.is-open {
+    background: var(--gray-color-light) !important;
+    color: #fff !important;
+  }
+  .lib-filter-sort {
+    font-weight: 500;
+    opacity: 0.78;
+    white-space: nowrap;
+  }
+  .lib-filter-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.8rem;
+    height: 1.8rem;
+    padding: 0 0.45rem;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.16);
+    color: #fff;
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .lib-refresh-btn {
+    width: 4rem;
+    padding: 0;
+  }
+  .desktop-facets {
+    gap: 0.8rem 1.2rem;
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
+  }
+  .facet-sort-group {
+    gap: 0.4rem;
+  }
+  .facet-sort-group :global(.menu-main.facet-select) {
+    width: auto;
+    min-width: 13rem;
+  }
+  .facet-sort-group :global(.facet-select) {
+    padding: 0 1rem;
+  }
+  .facet-dir-btn {
+    gap: 0.45rem;
+  }
+  .avail-tabs {
+    gap: 0.4rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .avail-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .avail-tab {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    flex-shrink: 0;
+    padding: 0 1.2rem;
+  }
+  .avail-tab.active {
+    background: var(--gray-color-light);
+    color: #fff;
+  }
+  .select-filters {
+    gap: 0.5rem;
+  }
+  .select-filters :global(.menu-main.facet-select) {
+    width: auto;
+    min-width: 12rem;
+  }
+  .select-filters :global(.facet-select) {
+    padding: 0 1rem;
+  }
+  .clear-facet-btn {
+    gap: 0.3rem;
+    white-space: nowrap;
+  }
+  .active-chips {
+    gap: 0.6rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .active-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .active-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
+    height: 3rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--gray-color-light);
+    color: #fff;
+    font-size: 1.25rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .active-chip:hover {
+    background: var(--dark-color-very-light);
+  }
+  .active-chip-clear {
+    position: relative;
+    flex: none;
+    height: 3rem;
+    padding: 0 0.8rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.25rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .active-chip-clear:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+  .hidden-recovery {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 1.4rem 1.2rem;
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .hidden-recovery-btn {
+    position: relative;
+    border: 0;
+    padding: 0.5rem 1rem;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 1.25rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .hidden-recovery-btn:hover {
+    background: var(--gray-color-light);
+  }
+  :global(:root.tv) .active-chip,
+  :global(:root.tv) .active-chip-clear,
+  :global(:root.tv) .hidden-recovery,
+  :global(:root.tv) .hidden-recovery-btn {
+    font-size: 1.4rem;
+  }
+  :global(:root.phone) .lib-empty-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 13px;
+    font-weight: 600;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .lib-empty-btn::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    bottom: -2px;
+    left: -2px;
+  }
+  :global(:root.phone) .lib-empty-btn:active {
+    background: var(--gray-color-light);
+  }
+
+  /* Empty on-device library prompt: rem-scaled by default on desktop/TV, integer px on phone. */
+  .lib-empty-onboarding {
+    max-width: 36rem;
+    margin: 2.4rem auto;
+    padding: 2.8rem 2rem;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 1rem;
   }
-  .phone-lib-empty-title {
-    font-size: 18px;
-    font-weight: 800;
-    color: hsla(0, 0%, 100%, 0.92);
+  .lib-empty-onboarding-title {
+    font-size: 1.8rem;
+    font-weight: 700;
+    color: hsla(var(--white-color-hsl), 0.94);
   }
-  .phone-lib-empty-sub {
-    font-size: 14px;
-    line-height: 20px;
-    color: hsla(0, 0%, 100%, 0.58);
-    margin-bottom: 8px;
+  .lib-empty-onboarding-sub {
+    font-size: 1.4rem;
+    line-height: 1.45;
+    color: hsla(var(--white-color-hsl), 0.56);
+    margin-bottom: 0.8rem;
   }
-  .phone-lib-empty-actions {
+  .lib-empty-onboarding-actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
+    gap: 1rem;
+  }
+  .lib-empty-onboarding-primary {
+    position: relative;
+    min-width: 11.2rem;
+    height: 3.8rem;
+    padding: 0 1.6rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.35rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  .lib-empty-onboarding-primary:hover {
+    background: var(--dark-color-very-light);
+  }
+  .lib-empty-onboarding-secondary {
+    position: relative;
+    min-width: 9.6rem;
+    height: 3.8rem;
+    padding: 0 1.4rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 1.35rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  .lib-empty-onboarding-secondary:hover {
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .lib-empty-onboarding {
+    max-width: 320px;
+    margin: 24px auto;
+    padding: 28px 20px;
     gap: 10px;
   }
-  .phone-lib-signin-btn {
-    min-width: 132px;
-    height: 40px;
-    padding: 0 20px;
-    border: 0;
-    border-radius: 8px;
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
-    font-size: 14px;
-    font-weight: 700;
+  :global(:root.phone) .lib-empty-onboarding-title {
+    font-size: 18px;
   }
-  .phone-lib-secondary-btn {
-    min-width: 108px;
+  :global(:root.phone) .lib-empty-onboarding-sub {
+    font-size: 14px;
+    line-height: 20px;
+    margin-bottom: 8px;
+  }
+  :global(:root.phone) .lib-empty-onboarding-actions {
+    gap: 10px;
+  }
+  :global(:root.phone) .lib-empty-onboarding-primary,
+  :global(:root.phone) .lib-empty-onboarding-secondary {
     height: 40px;
-    padding: 0 18px;
-    border: 1px solid hsla(0, 0%, 100%, 0.16);
-    border-radius: 8px;
-    background: hsla(0, 0%, 100%, 0.06);
-    color: hsla(0, 0%, 100%, 0.88);
+    font-size: 13px;
+    scale: 1 !important;
+  }
+  :global(:root.phone) .lib-empty-onboarding-primary {
+    min-width: 112px;
+    padding: 0 16px;
+  }
+  :global(:root.phone) .lib-empty-onboarding-secondary {
+    min-width: 96px;
+    padding: 0 14px;
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
+  :global(:root.phone) .lib-empty-onboarding-primary::after,
+  :global(:root.phone) .lib-empty-onboarding-secondary::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    bottom: -2px;
+    left: -2px;
+  }
+  :global(:root.phone) .lib-empty-onboarding-secondary:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-header {
+    padding-top: max(10px, var(--safe-area-top, 0px));
+    padding-left: var(--phone-gutter, 14px);
+    padding-right: var(--phone-gutter, 14px);
+    padding-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--phone-bg, var(--dark-color));
+  }
+  .m-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 36px;
+  }
+  .m-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .m-heading {
+    margin: 0;
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 700;
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  .m-count {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .m-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .m-head-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .m-head-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  .m-head-btn:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-head-btn.is-active {
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .m-head-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: hsl(var(--white-color-hsl));
+    color: var(--phone-bg, var(--dark-color));
+    font-size: 10px;
+    line-height: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .m-tabs-row {
+    min-width: 0;
+  }
+  .m-search-row {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .m-search-box {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    height: 40px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    transition: background-color 0.12s ease;
+  }
+  .m-search-box:focus-within {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-search-box.is-disabled {
+    opacity: 0.5;
+  }
+  .m-search-box :global(.m-search-icon) {
+    position: absolute;
+    left: 12px;
+    color: hsla(var(--white-color-hsl), 0.42);
+    pointer-events: none;
+  }
+  .m-search-input {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 100%;
+    padding: 0 40px 0 36px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 16px;
+    line-height: 20px;
+    outline: none;
+  }
+  .m-search-input::-webkit-search-cancel-button,
+  .m-search-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+  .m-search-input::placeholder {
+    color: hsla(var(--white-color-hsl), 0.42);
+    font-size: 14px;
+  }
+  .m-search-clear {
+    position: absolute;
+    right: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.56);
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .m-search-clear::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  .m-search-clear:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  .m-select-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
+  .m-select-summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.94);
+    white-space: nowrap;
+  }
+  .m-select-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .m-select-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .m-select-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -2px;
+    bottom: -4px;
+    left: -2px;
+  }
+  .m-select-btn:active:not(:disabled) {
+    background: var(--gray-color-light);
+  }
+  .m-select-btn.is-danger {
+    color: var(--danger-color, hsl(0, 75%, 78%));
+  }
+  .m-select-btn.is-quiet {
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .m-select-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .m-top-chips {
+    padding: 6px 0;
+    margin: -4px 0 6px;
+    gap: 8px;
+  }
+  .m-card-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .m-card-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 16px;
+  }
+  .m-load-sentinel {
+    height: 1px;
+    width: 100%;
+  }
+  .m-skeleton-card {
+    display: flex;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
+  .m-skel-poster {
+    width: 60px;
+    height: 87px;
+    flex-shrink: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-skel-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .m-skel-line {
+    height: 16px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-skel-w70 { width: 70%; }
+  .m-skel-w45 { width: 45%; height: 14px; }
+  .m-skel-bar {
+    height: 6px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    margin-top: 2px;
+  }
+  .m-skel-btn {
+    width: 96px;
+    height: 36px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    margin-top: 2px;
+  }
+
+  /* Native mobile BottomSheet sections for Sort & Filter and More actions. */
+  .m-sheet-section {
+    margin-bottom: 16px;
+  }
+  .m-sheet-section:last-child {
+    margin-bottom: 4px;
+  }
+  .m-sheet-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .m-sheet-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .m-dir-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .m-dir-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  .m-dir-btn:active {
+    background: var(--gray-color-light);
+  }
+  .m-chip-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .m-sheet-span-2 {
+    grid-column: 1 / -1;
+  }
+  .m-sheet-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .m-sheet-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-bg, var(--dark-color));
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    max-width: 100%;
+    min-width: 0;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .m-sheet-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-sheet-chip::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    bottom: -2px;
+    left: -2px;
+  }
+  .m-sheet-chip:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  .m-sheet-chip.active {
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .m-sheet-chip-count {
+    flex: none;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.72;
+  }
+  .m-sheet-full {
+    width: 100%;
+  }
+  .mt-8 {
+    margin-top: 8px;
+  }
+  .m-sheet-selects {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .m-sheet-selects :global(.menu-main.menu-control) {
+    position: relative;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 0.4rem;
+    background: var(--phone-bg, var(--dark-color));
+    font-size: 13px;
+  }
+  .m-sheet-selects :global(.menu-main.menu-control::after) {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    bottom: -2px;
+    left: -2px;
+  }
+  .m-sheet-footer-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .m-sheet-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
     font-size: 14px;
     font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
   }
-  :global(:root.phone) .toolbar {
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 10px !important;
-    gap: 10px !important;
+  .m-sheet-btn:active:not(:disabled) {
+    background: var(--gray-color-light);
   }
-  :global(:root.phone) .toolbar h2 {
-    font-size: 24px !important;
-    font-weight: 800 !important;
+  .m-sheet-btn.is-primary {
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
-  :global(:root.phone) .toolbar > .d-flex {
-    flex: 1 1 100%;
-    order: 2;
-    gap: 8px !important;
+  .m-sheet-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
-  :global(:root.phone) .toolbar .filter-input {
-    flex: 1 1 auto !important;
-    height: 40px !important;
+  .m-action-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 4px;
   }
-  :global(:root.phone) .toolbar .filter-input input {
-    height: 40px !important;
-    border-radius: 8px !important;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
+  .m-action-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .m-action-row:active:not(:disabled) {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-action-row:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+  .m-action-row-label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .m-action-row-meta {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+
+  :global(:root.phone) .active-chip {
+    height: 32px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .active-chip::after,
+  :global(:root.phone) .active-chip-clear::after {
+    content: '';
+    position: absolute;
+    top: -6px;
+    right: -4px;
+    bottom: -6px;
+    left: -4px;
+  }
+  :global(:root.phone) .active-chip:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .active-chip-clear {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .hidden-recovery {
+    padding: 14px 12px;
+    gap: 10px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .hidden-recovery-btn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .hidden-recovery-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .hidden-recovery-btn:active {
+    background: var(--gray-color-light);
   }
   :global(:root.phone) .content {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 12px !important;
+    margin: 0 !important;
+    padding-top: 2px !important;
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
+    padding-bottom: 0 !important;
   }
   :global(:root.phone) .list-pane {
     border: 0 !important;
     background: transparent !important;
   }
-  :global(:root.phone) .list-scroll {
-    overflow-x: hidden !important;
-  }
-  :global(:root.phone) .library-head {
-    display: none !important;
-  }
-  :global(:root.phone) .library-list {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 10px;
-    width: 100% !important;
-    min-width: 0 !important;
-  }
-  :global(:root.phone) .list-scroll .library-list :global(.library-row) {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 10px;
-    padding: 12px !important;
-    border-radius: 14px !important;
-    border: 0 !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    width: 100% !important;
-    height: auto !important;
-  }
-  :global(:root.phone) .list-scroll .library-list :global(.library-row.selected),
-  :global(:root.phone) .list-scroll .library-list :global(.library-row:active) {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-  }
-  :global(:root.phone) .list-scroll .library-list :global(.library-row .col) {
-    padding: 0 !important;
-    width: 100% !important;
-    text-align: left !important;
-  }
-  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-episodes),
-  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-size),
-  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-score) {
-    display: inline-block;
-    width: auto !important;
-    font-size: 12.5px;
-    margin-right: 10px;
+  /* Short-height landscape phone: compact 2-row header (title + search + actions on row 1, tabs on row 2) so list keeps ample height. */
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .m-header {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      padding-top: max(6px, var(--safe-area-top, 0px));
+      padding-bottom: 6px;
+      gap: 6px 10px;
+    }
+    :global(:root.phone) .m-top-row {
+      display: contents;
+    }
+    :global(:root.phone) .m-title-wrap {
+      order: 1;
+    }
+    :global(:root.phone) .m-heading {
+      font-size: 18px;
+      line-height: 22px;
+    }
+    :global(:root.phone) .m-search-row {
+      order: 2;
+      flex: 1 1 180px;
+    }
+    :global(:root.phone) .m-search-box {
+      height: 36px;
+    }
+    :global(:root.phone) .m-header-actions {
+      order: 3;
+    }
+    :global(:root.phone) .m-tabs-row {
+      order: 4;
+      flex: 1 0 100%;
+    }
   }
   .storage-line {
     gap: 0.6rem 1.6rem;
@@ -1882,79 +3306,37 @@
       inset: -0.5rem 0;
     }
   }
-  .sk-status-tabs {
-    gap: 0.4rem;
-    overflow: hidden;
+  :global(:root.tv) .details-drawer {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    transform: none !important;
   }
-  .sk-tab-pill {
-    height: 3.4rem;
-    flex-shrink: 0;
+  :global(:root.tv) .drawer-scrim {
+    transition: none !important;
+    opacity: 1 !important;
   }
-  .sk-storage-a {
-    width: 11rem;
-    height: 1.4rem;
+  :global(:root.tv) .note-filters {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
   }
-  .sk-storage-b {
-    width: 22rem;
-    height: 1.4rem;
+  :global(:root.tv) .note-chip {
+    transition: background-color 110ms ease, color 110ms ease;
   }
-  .sk-head-label {
-    pointer-events: none;
+  :global(:root.tv) .note-chip:focus,
+  :global(:root.tv) .sort-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
-  .sk-details-panel {
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 0.4rem;
-    overflow: hidden;
-    background: var(--dark-color);
+  :global(:root.tv) .sort-btn:focus {
+    border-radius: 0.5rem;
   }
-  .sk-details-banner {
-    width: 100%;
-    height: 12rem;
-    flex-shrink: 0;
-  }
-  .sk-details-body {
-    padding: 1.4rem;
-    gap: 1.4rem;
-    margin-top: -4.2rem;
-    position: relative;
-    z-index: 1;
-  }
-  .sk-details-hero {
-    gap: 1.2rem;
-  }
-  .sk-details-poster {
-    width: 7.4rem;
-    aspect-ratio: 152 / 220;
-    border: 0.2rem solid var(--dark-color);
-  }
-  .sk-details-meta {
-    gap: 0.65rem;
-    padding-bottom: 0.4rem;
-  }
-  .sk-details-title {
-    width: 82%;
-    height: 1.8rem;
-  }
-  .sk-details-sub {
-    width: 56%;
-    height: 1.25rem;
-  }
-  .sk-details-actions {
-    gap: 0.8rem;
-  }
-  .sk-details-btn {
-    flex: 1 1 0;
-    height: 3.6rem;
-  }
-  .sk-details-btn-sm {
-    width: 8.5rem;
-    height: 3.6rem;
-  }
-  .sk-details-eps {
-    gap: 0.6rem;
-  }
-  .sk-details-ep {
-    width: 100%;
-    height: 4.4rem;
+  :global(:root.tv) .note-chip:focus .note-chip-count,
+  :global(:root.tv) .sort-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+    opacity: 0.8;
   }
 </style>

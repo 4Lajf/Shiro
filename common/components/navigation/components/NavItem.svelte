@@ -11,6 +11,7 @@
   import { toast } from 'svelte-sonner'
   import { donatePressed } from '@/modules/forkNotice.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { tick } from 'svelte'
   import { focusPageEntry } from '@/modules/lib/dpadNavigate.js'
 
   /** @type {string} */
@@ -78,13 +79,18 @@
       }
     } else if (Object.values(page).includes(item)) return () => {
       const clickedNav = document.activeElement
-      const alreadyOnSearch = SUPPORTS.isPhone && item === page.SEARCH && page.value === page.SEARCH && !modal.length
+      const wantsSearchFocus = !SUPPORTS.isTV && item === page.SEARCH
       closeDrawer()
       page.navigateTo(item)
-      if (alreadyOnSearch) {
-        requestAnimationFrame(() => {
-          const searchInput = /** @type {HTMLInputElement | null} */ (document.querySelector('input[type="search"], .phone-search-input, input[placeholder*="Search"]'))
+      if (wantsSearchFocus) {
+        const focusSearch = () => {
+          const searchInput = /** @type {HTMLInputElement | null} */ (document.querySelector('input[data-option="search"]:not(:disabled), .phone-search-input:not(:disabled)'))
           searchInput?.focus?.()
+        }
+        tick().then(focusSearch)
+        requestAnimationFrame(() => {
+          focusSearch()
+          setTimeout(focusSearch, 60)
         })
       }
       if (SUPPORTS.isTV) {
@@ -104,7 +110,7 @@
 </script>
 
 {#if item === page.HOME}
-  <NavLink click={getClick(item)} page={[page.HOME, page.CONTINUE_WATCHING]} text='Home' class={$$restProps.class} {drawer} {sidebar}>
+  <NavLink click={getClick(item)} page={page.HOME} text='Home' class={$$restProps.class} {drawer} {sidebar}>
     <Home class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.SEARCH}
@@ -193,10 +199,6 @@
   }
   :global(.notify) {
     animation: purple_glow 1s ease-in-out infinite alternate, bell_shake 10s infinite;
-  }
-  :global(:root.tv .donate),
-  :global(:root.tv .notify) {
-    animation: none !important;
   }
   :global(.fill-1) {
     color: var(--fill-button-color);

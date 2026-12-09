@@ -656,7 +656,7 @@
       <!-- A show's own switch means something only while automatic downloads are on as a whole: with them off it changed
            nothing and still said "Automatic downloads on for this show" (half-built audit HB10). "Download when available"
            above is the offer that works then. -->
-      {#if $seasonalSettings.autoGrab}
+      {#if KEEPS_DOWNLOAD_RECORDS && $seasonalSettings.autoGrab}
         <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
           {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
         </button>
@@ -718,17 +718,17 @@
     bottom: 0 !important;
     top: auto !important;
     width: 100% !important;
-    max-width: 100% !important;
-    max-height: min(78vh, calc(100vh - 48px)) !important;
-    max-height: min(78dvh, calc(100dvh - 48px)) !important;
+    max-width: 520px !important;
+    margin: 0 auto !important;
+    max-height: min(76vh, calc(100vh - 48px)) !important;
+    max-height: min(76dvh, calc(100dvh - 48px)) !important;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    background: var(--phone-sheet, var(--dark-color-light, #191c20)) !important;
     border: 0 !important;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
-    border-radius: 20px 20px 0 0 !important;
-    padding: 0 12px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55) !important;
+    border-radius: 1rem 1rem 0 0 !important;
+    padding: 0 calc(10px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) calc(10px + var(--safe-area-left, 0px)) !important;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
     transform: translate3d(0, 100%, 0);
     transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -762,21 +762,20 @@
   .phone-sheet-handle {
     width: 38px;
     height: 4px;
-    border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.24);
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .phone-sheet-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 4px 8px 12px;
-    margin-bottom: 6px;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07));
+    gap: 10px;
+    padding: 4px 6px 10px;
+    margin-bottom: 4px;
   }
   .phone-sheet-poster {
-    width: 38px;
-    height: 54px;
-    border-radius: 8px;
+    width: 34px;
+    height: 48px;
+    border-radius: 0.4rem;
     object-fit: cover;
     flex-shrink: 0;
   }
@@ -785,26 +784,26 @@
     flex: 1 1 auto;
   }
   .phone-sheet-title {
-    font-size: 15px;
-    line-height: 20px;
+    font-size: 14px;
+    line-height: 18px;
     font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
   .phone-sheet-sub {
-    font-size: 12.5px;
+    font-size: 12px;
     line-height: 16px;
-    color: hsla(0, 0%, 100%, 0.6);
+    color: hsla(var(--white-color-hsl), 0.56);
     margin-top: 2px;
   }
   .phone-action-sheet :global(.card-menu-item) {
-    min-height: 48px !important;
-    padding: 10px 12px !important;
-    border-radius: 12px !important;
-    font-size: 15px !important;
+    min-height: 44px !important;
+    padding: 8px 12px !important;
+    border-radius: 0.4rem !important;
+    font-size: 14px !important;
     font-weight: 600;
     gap: 12px !important;
     transition: background-color 0.12s ease !important;
@@ -851,7 +850,7 @@
   .menu-progress.phone-sheet-progress {
     padding: 0 6px 10px;
     margin-bottom: 4px;
-    border-bottom: 1px solid hsla(0, 0%, 100%, 0.07);
+    border-bottom: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
     gap: 6px;
   }
   .tv-mp-bar {
@@ -866,16 +865,16 @@
     width: 100%;
     height: 3px;
     border-radius: 2px;
-    background: hsla(0, 0%, 100%, 0.1);
+    background: hsla(var(--white-color-hsl), 0.1);
     overflow: hidden;
   }
   .mp-seg {
     height: 100%;
     flex-shrink: 0;
   }
-  .mp-seg.watched { background: var(--current-color, #3db4f2); background: color-mix(in srgb, var(--current-color, #3db4f2) 85%, transparent); }
-  .mp-seg.ready { background: #e6b422; }
-  .mp-seg.missing { background: var(--dropped-color, #e85d75); background: color-mix(in srgb, var(--dropped-color, #e85d75) 85%, transparent); }
+  .mp-seg.watched { background: var(--current-color, #3db4f2); opacity: 0.85; }
+  .mp-seg.ready { background: var(--disk-color, #f2c12e); }
+  .mp-seg.missing { background: var(--dropped-color, #e85d75); opacity: 0.85; }
   .mp-stats {
     display: flex;
     flex-wrap: wrap;
@@ -888,7 +887,7 @@
   }
   .phone-sheet-progress .mp-stats {
     gap: 4px 10px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
   .mp-stat {
     display: inline-flex;
@@ -912,9 +911,9 @@
     width: 6px;
     height: 6px;
   }
-  .mp-dot.watched { background: var(--current-color, #3db4f2); background: color-mix(in srgb, var(--current-color, #3db4f2) 92%, white); }
-  .mp-dot.ready { background: #e6b422; }
-  .mp-dot.missing { background: var(--dropped-color, #e85d75); background: color-mix(in srgb, var(--dropped-color, #e85d75) 92%, white); }
+  .mp-dot.watched { background: var(--current-color, #3db4f2); }
+  .mp-dot.ready { background: var(--disk-color, #f2c12e); }
+  .mp-dot.missing { background: var(--dropped-color, #e85d75); }
   .mp-dot.waiting { background: transparent; box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55); }
   .mp-aired {
     margin-left: auto;

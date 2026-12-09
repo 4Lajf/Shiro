@@ -166,7 +166,7 @@
   })
 </script>
 
-<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!$search.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
+<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
   <div
     bind:this={keyContainer}
@@ -230,10 +230,11 @@
       width: min(35rem, 175cqi) !important;
     }
   }
-  /* Android Phone: symmetric 16px gutters and clean 3-column poster grid (compact) or 2-column (large). */
+  /* Android Phone: symmetric 14px gutters and clean 3-column poster grid (compact) or 2-column (large). */
   :global(:root.phone) .d-grid {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-top: 10px !important;
     gap: 12px 10px !important;
   }
   :global(:root.phone) .d-grid:has(.item.small-card) {

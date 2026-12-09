@@ -10,7 +10,7 @@
 </script>
 
 <script>
-  import { traceAnime, genreIcons, genreList, tagList } from '@/modules/anime/anime.js'
+  import { genreIcons, genreList, tagList } from '@/modules/anime/anime.js'
   import { currentYear } from '@/modules/providers/anilist/anilist.js'
   import { page } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
@@ -22,8 +22,7 @@
   import CustomDropdown from '@/components/CustomDropdown.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
-  import { popoverPop } from '@/modules/motion.js'
-  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, AudioLines, Search, Grid3X3, Grid2X2, ChevronDown } from 'lucide-svelte'
 
   const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
   const SEASON_OPTIONS = [
@@ -123,9 +122,93 @@
     triggerSearchInput()
   }
 
-  function togglePhoneArrayFilter (key, val) {
-    const arr = Array.isArray(search[key]) ? search[key] : []
-    search[key] = arr.includes(val) ? arr.filter(v => v !== val) : [...arr, val]
+  const PHONE_FORMAT_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    ...Object.entries(formatOptions).map(([value, label]) => ({ value, label }))
+  ]
+  const PHONE_STATUS_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    { value: 'RELEASING', label: 'Releasing' },
+    { value: 'FINISHED', label: 'Finished' },
+    { value: 'NOT_YET_RELEASED', label: 'Not yet released' },
+    { value: 'CANCELLED', label: 'Cancelled' }
+  ]
+
+  /** One pick from a sheet's list for a filter the PC bar keeps as a list ('' clears it and any stale exclusions). */
+  function setPhoneListFilter (key, val) {
+    search[key] = val ? [val] : []
+    search[`${key}_not`] = []
+    triggerSearchInput()
+  }
+
+  let phoneYearDraft = search.year ? String(search.year) : ''
+  let lastSyncedPhoneYear = search.year || ''
+  $: if ((search.year || '') !== lastSyncedPhoneYear) {
+    lastSyncedPhoneYear = search.year || ''
+    phoneYearDraft = lastSyncedPhoneYear ? String(lastSyncedPhoneYear) : ''
+  }
+
+  function onPhoneYearInput (e) {
+    const raw = String(e.currentTarget.value || '').replace(/[^0-9]/g, '').slice(0, 4)
+    phoneYearDraft = raw
+    if (!raw) {
+      if (search.year) {
+        search.year = ''
+        lastSyncedPhoneYear = ''
+        triggerSearchInput()
+      }
+      return
+    }
+    if (raw.length === 4) {
+      const yr = Number(raw)
+      if (yr >= 1940 && yr <= currentYear + 1) {
+        search.year = yr
+        lastSyncedPhoneYear = yr
+        triggerSearchInput()
+      }
+    }
+  }
+
+  function onPhoneYearBlur () {
+    if (!phoneYearDraft) return
+    const yr = Number(phoneYearDraft)
+    if (Number.isFinite(yr) && yr >= 1940 && yr <= currentYear + 1) {
+      phoneYearDraft = String(yr)
+      if (search.year !== yr) {
+        search.year = yr
+        lastSyncedPhoneYear = yr
+        triggerSearchInput()
+      }
+    } else {
+      phoneYearDraft = search.year ? String(search.year) : ''
+    }
+  }
+
+  let phoneGenresOpen = false
+  let phoneAllTagsOpen = false
+  let phoneGenreQuery = ''
+  // Genres as they are, with an expandable full Tags list below; typing searches every genre and tag.
+  $: phoneGenreNeedle = phoneGenreQuery.trim().toLowerCase()
+  $: phoneSearchMatches = phoneGenreNeedle
+    ? [...genreList, ...tagList].filter(name => name.toLowerCase().includes(phoneGenreNeedle))
+    : []
+  $: phoneGenresLocked = !!search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))
+  $: phonePickedGenres = [
+    ...searchTags.tags.map(name => ({ name, excluded: false })),
+    ...searchTags.tags_not.map(name => ({ name, excluded: true }))
+  ]
+  function dropPhoneGenre (name) {
+    searchTags.tags = searchTags.tags.filter(g => g !== name)
+    searchTags.tags_not = searchTags.tags_not.filter(g => g !== name)
+    searchTags = searchTags
+    triggerSearchInput()
+  }
+  function setMyAnimeMode (mode) {
+    if (search.disableHide || search.disableSearch || !Helper.hasList() || mode === myAnimeMode) return
+    search.hideMyAnime = mode === 'hide'
+    search.hideStatus = mode === 'hide' ? MY_ANIME_STATUSES : ''
+    search.showMyAnime = mode === 'show'
+    search.showStatus = mode === 'show' ? MY_ANIME_STATUSES : ''
     triggerSearchInput()
   }
 
@@ -224,20 +307,6 @@
     }
   }
 
-  function handleFile({ target }) {
-    const { files } = target
-    if (files?.[0]) {
-      toast.promise(traceAnime(files[0]), {
-        description: 'You can also paste an URL to an image.',
-        loading: 'Looking up anime for image...',
-        success: 'Found anime for image!',
-        error:
-          'Couldn\'t find anime for specified image! Try to remove black bars, or use a more detailed image.'
-      })
-      target.value = null
-    }
-  }
-
   let voiceSearching = false
   async function handleVoiceSearch () {
     if (voiceSearching || search.disableSearch) return
@@ -308,14 +377,7 @@
           placeholder='Search anime…'
         />
         {#if search.search}
-          <button
-            type='button'
-            class='phone-search-inline-btn'
-            aria-label='Clear search'
-            in:popoverPop|global={{ duration: 130, y: 0, startScale: 0.78 }}
-            out:popoverPop|global={{ duration: 100, y: 0, startScale: 0.78, out: true }}
-            on:click={clearPhoneQuery}
-          >
+          <button type='button' class='phone-search-inline-btn' aria-label='Clear search' on:click={clearPhoneQuery}>
             <X size='17' strokeWidth='2.5' />
           </button>
         {/if}
@@ -332,163 +394,228 @@
         aria-label='Filters'
         on:click={() => { searchTextInput?.blur?.(); phoneFilterOpen = true }}
       >
-        <SlidersHorizontal size='19' />
+        <SlidersHorizontal size='17' />
         {#if phoneActiveFilterCount > 0}
-          <span
-            class='phone-filter-count'
-            in:popoverPop|global={{ duration: 150, y: 0, startScale: 0.65 }}
-            out:popoverPop|global={{ duration: 110, y: 0, startScale: 0.65, out: true }}
-          >{phoneActiveFilterCount}</span>
+          <span class='phone-filter-count'>{phoneActiveFilterCount}</span>
         {/if}
       </button>
-    </div>
-
-    <input type='file' class='d-none' id='search-image' accept='image/*' on:input|preventDefault|stopPropagation={handleFile} />
-    <div class='phone-chip-strip'>
-      <button type='button' class='phone-chip' class:active={phoneActiveFilterCount > 0} on:click={() => { searchTextInput?.blur?.(); phoneFilterOpen = true }}>
-        <SlidersHorizontal size='14' />
-        <span>Filters{phoneActiveFilterCount ? ` (${phoneActiveFilterCount})` : ''}</span>
-      </button>
-      <button type='button' class='phone-chip' class:active={!!search.hideSubs} on:click={toggleSubs} disabled={search.disableSearch}>
-        <AudioLines size='14' />
-        <span>Dubbed</span>
-      </button>
-      {#if Helper.hasList()}
-        <button type='button' class='phone-chip' class:active={!!(search.hideMyAnime || search.showMyAnime)} on:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime} disabled={search.disableHide || search.disableSearch}>
-          <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='14' />
-          <span>{search.hideMyAnime ? 'Hidden mine' : search.showMyAnime ? 'My anime' : 'Hide mine'}</span>
-        </button>
-      {/if}
-      {#if !search.scheduleList}
-        <label for='search-image' class='phone-chip mb-0'>
-          <ImageUp size='14' />
-          <span>Image</span>
-        </label>
-      {/if}
       {#if phoneActiveFilterCount > 0 || search.search}
         <button
           type='button'
-          class='phone-chip phone-chip-reset'
-          in:popoverPop|global={{ duration: 150, y: 0, startScale: 0.88 }}
-          out:popoverPop|global={{ duration: 110, y: 0, startScale: 0.88, out: true }}
+          class='phone-filter-btn phone-reset-btn'
+          aria-label='Reset filters'
           on:click={searchClear}
         >
-          <FilterX size='14' />
-          <span>Reset</span>
+          <FilterX size='17' />
         </button>
       {/if}
     </div>
   </form>
 
-  <BottomSheet open={phoneFilterOpen} title='Filters & Sort' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false }}>
+  <BottomSheet open={phoneFilterOpen} title='Filters' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false; phoneGenreQuery = ''; phoneAllTagsOpen = false }}>
     <div class='phone-fs-stack'>
-      {#if !search.scheduleList}
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Sort by</div>
-          <div class='phone-fs-pills'>
-            {#each sortMenuOptions.filter(o => o.value) as opt (opt.value)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={(search.sort || 'TRENDING_DESC') === opt.value}
-                on:click={() => { search.sort = opt.value; clearTags(); triggerSearchInput() }}
-              >{opt.label}</button>
-            {/each}
+      <div class='phone-fs-grid'>
+        {#if !search.scheduleList}
+          <div class='phone-fs-field'>
+            <span class='phone-fs-label'>Sort</span>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Sort'
+              options={sortMenuOptions}
+              value={sortMenuOptions.some(o => o.value === (search.sort || '')) ? (search.sort || '') : ''}
+              disabled={search.disableSearch}
+              on:change={(e) => { search.sort = e.detail; clearTags(); triggerSearchInput() }}
+            />
           </div>
+        {/if}
+        <div class='phone-fs-field'>
+          <span class='phone-fs-label'>Format</span>
+          <SelectMenu
+            variant='control'
+            class='phone-fs-menu'
+            label='Format'
+            placeholder='Any'
+            options={PHONE_FORMAT_OPTIONS}
+            value={(Array.isArray(search.format) && search.format[0]) || ''}
+            disabled={search.disableSearch}
+            on:change={(e) => setPhoneListFilter('format', e.detail)}
+          />
         </div>
-      {/if}
-
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Format</div>
-        <div class='phone-fs-pills'>
-          {#each Object.entries(formatOptions) as [key, label] (key)}
-            <button
-              type='button'
-              class='phone-fs-pill'
-              class:selected={Array.isArray(search.format) && search.format.includes(key)}
-              on:click={() => togglePhoneArrayFilter('format', key)}
-            >{label}</button>
-          {/each}
+        {#if !search.scheduleList}
+          <div class='phone-fs-field'>
+            <span class='phone-fs-label'>Status</span>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Status'
+              placeholder='Any'
+              options={PHONE_STATUS_OPTIONS}
+              value={(Array.isArray(search.status) && search.status[0]) || ''}
+              disabled={search.disableSearch}
+              on:change={(e) => setPhoneListFilter('status', e.detail)}
+            />
+          </div>
+          <div class='phone-fs-field'>
+            <span class='phone-fs-label'>Season</span>
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Season'
+              placeholder='Any'
+              options={SEASON_OPTIONS}
+              value={search.season || ''}
+              disabled={search.disableSearch}
+              on:change={(e) => { search.season = e.detail; triggerSearchInput() }}
+            />
+          </div>
+          <label class='phone-fs-field'>
+            <span class='phone-fs-label'>Year</span>
+            <input
+              type='number'
+              inputmode='numeric'
+              min='1940'
+              max={currentYear + 1}
+              placeholder='Any'
+              class='phone-fs-input no-bubbles'
+              disabled={search.disableSearch}
+              value={phoneYearDraft}
+              on:input={onPhoneYearInput}
+              on:blur={onPhoneYearBlur}
+            />
+          </label>
+        {/if}
+        <div class='phone-fs-field'>
+          <span class='phone-fs-label'>Audio</span>
+          <div class='phone-fs-toggle-box'>
+            <label class='phone-fs-toggle-text' for='phone-fs-dubbed'>Dubbed only</label>
+            <div class='custom-switch phone-fs-switch'>
+              <input type='checkbox' id='phone-fs-dubbed' checked={!!search.hideSubs} disabled={search.disableSearch} on:change={toggleSubs} />
+              <label for='phone-fs-dubbed' aria-label='Dubbed only'></label>
+            </div>
+          </div>
         </div>
       </div>
 
-      {#if !search.scheduleList}
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Status</div>
-          <div class='phone-fs-pills'>
-            {#each [['RELEASING', 'Releasing'], ['FINISHED', 'Finished'], ['NOT_YET_RELEASED', 'Not Yet Released']] as [key, label] (key)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={Array.isArray(search.status) && search.status.includes(key)}
-                on:click={() => togglePhoneArrayFilter('status', key)}
-              >{label}</button>
+      <div class='phone-fs-block'>
+        <button type='button' class='phone-fs-row phone-fs-row-btn' aria-expanded={phoneGenresOpen} disabled={phoneGenresLocked} on:click={() => { phoneGenresOpen = !phoneGenresOpen }}>
+          <span class='phone-fs-row-label'>Genres &amp; Tags</span>
+          <span class='phone-fs-row-value'>{phonePickedGenres.length ? `${phonePickedGenres.length} chosen` : 'Any'}</span>
+          <ChevronDown size='16' class={phoneGenresOpen ? 'phone-fs-chev open' : 'phone-fs-chev'} />
+        </button>
+        {#if phonePickedGenres.length && !phoneGenresOpen}
+          <div class='phone-fs-picked'>
+            {#each phonePickedGenres as picked (picked.name)}
+              <button type='button' class='phone-fs-chip' class:excluded={picked.excluded} aria-label={`Remove ${picked.name}`} on:click={() => dropPhoneGenre(picked.name)}>
+                <span>{picked.name}</span><X size='12' strokeWidth='2.6' />
+              </button>
             {/each}
           </div>
-        </div>
-
-        <div class='phone-fs-section'>
-          <div class='phone-fs-label'>Season &amp; Year</div>
-          <div class='phone-fs-pills mb-10'>
-            {#each SEASON_OPTIONS as opt (opt.value)}
-              <button
-                type='button'
-                class='phone-fs-pill'
-                class:selected={(search.season || '') === opt.value}
-                on:click={() => { search.season = opt.value; triggerSearchInput() }}
-              >{opt.label}</button>
-            {/each}
+        {/if}
+        {#if phoneGenresOpen && !phoneGenresLocked}
+          <div class='phone-fs-genres'>
+            <input type='search' class='phone-fs-find no-bubbles' autocomplete='off' spellcheck='false' placeholder='Find a genre or tag' bind:value={phoneGenreQuery} />
+            {#if phoneGenreNeedle}
+              <div class='phone-fs-tag-scroll'>
+                <div class='phone-fs-tag-grid'>
+                  {#each phoneSearchMatches as item (item)}
+                    <button
+                      type='button'
+                      class='phone-fs-chip phone-fs-cell'
+                      class:selected={searchTags.tags.includes(item)}
+                      class:excluded={searchTags.tags_not.includes(item)}
+                      on:click={() => cyclePhoneGenre(item)}
+                    ><span>{item}</span></button>
+                  {:else}
+                    <div class='phone-fs-none'>Nothing by that name.</div>
+                  {/each}
+                </div>
+              </div>
+            {:else}
+              <div class='phone-fs-genre-grid'>
+                {#each genreList as genre (genre)}
+                  <button
+                    type='button'
+                    class='phone-fs-chip phone-fs-cell'
+                    class:selected={searchTags.tags.includes(genre)}
+                    class:excluded={searchTags.tags_not.includes(genre)}
+                    on:click={() => cyclePhoneGenre(genre)}
+                  ><span>{genre}</span></button>
+                {/each}
+              </div>
+              {#if tagList.length}
+                <button
+                  type='button'
+                  class='phone-fs-tags-toggle'
+                  aria-expanded={phoneAllTagsOpen}
+                  on:click={() => { phoneAllTagsOpen = !phoneAllTagsOpen }}
+                >
+                  <span>{phoneAllTagsOpen ? 'Hide tags' : `Show all tags (${tagList.length})`}</span>
+                  <ChevronDown size='15' class={phoneAllTagsOpen ? 'phone-fs-chev open' : 'phone-fs-chev'} />
+                </button>
+                {#if phoneAllTagsOpen}
+                  <div class='phone-fs-tag-scroll'>
+                    <div class='phone-fs-tag-grid'>
+                      {#each tagList as tag (tag)}
+                        <button
+                          type='button'
+                          class='phone-fs-chip phone-fs-cell'
+                          class:selected={searchTags.tags.includes(tag)}
+                          class:excluded={searchTags.tags_not.includes(tag)}
+                          on:click={() => cyclePhoneGenre(tag)}
+                        ><span>{tag}</span></button>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+              {/if}
+            {/if}
+            <div class='phone-fs-hint'>Tap to include, again to exclude, once more to clear.</div>
           </div>
-          <select
-            class='phone-fs-select'
-            aria-label='Year'
-            value={search.year || ''}
-            on:change={(e) => { search.year = e.currentTarget.value ? Number(e.currentTarget.value) : ''; triggerSearchInput() }}
-          >
-            <option value=''>Any year</option>
-            {#each Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i) as yr (yr)}
-              <option value={yr}>{yr}</option>
-            {/each}
-          </select>
-        </div>
-      {/if}
-
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Genres <span class='phone-fs-hint'>(tap once to include, twice to exclude)</span></div>
-        <div class='phone-fs-pills'>
-          {#each genreList as genre (genre)}
-            {@const isInc = searchTags.tags.includes(genre)}
-            {@const isExc = searchTags.tags_not.includes(genre)}
-            <button
-              type='button'
-              class='phone-fs-pill'
-              class:selected={isInc}
-              class:excluded={isExc}
-              on:click={() => cyclePhoneGenre(genre)}
-            >{genre}</button>
-          {/each}
-        </div>
+        {/if}
       </div>
 
-      <div class='phone-fs-section'>
-        <div class='phone-fs-label'>Card size</div>
-        <div class='phone-fs-pills'>
-          <button type='button' class='phone-fs-pill' class:selected={$settings.cards === 'small'} on:click={() => changeCardMode('small')}>Compact grid</button>
-          <button type='button' class='phone-fs-pill' class:selected={$settings.cards === 'full'} on:click={() => changeCardMode('full')}>Large cards</button>
+      <div class='phone-fs-block'>
+        {#if Helper.hasList()}
+          {#if useMyAnimeCycle}
+            <div class='phone-fs-row'>
+              <span class='phone-fs-row-label'>My anime</span>
+              <div class='phone-fs-seg' role='radiogroup' aria-label='My anime'>
+                {#each [['all', 'All'], ['hide', 'Hide'], ['show', 'Only']] as [mode, label] (mode)}
+                  <button type='button' role='radio' class='phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class='phone-fs-row'>
+              <label class='phone-fs-row-label' for='phone-fs-hide-mine'>Hide my anime</label>
+              <div class='custom-switch phone-fs-switch'>
+                <input type='checkbox' id='phone-fs-hide-mine' checked={!!search.hideMyAnime} disabled={search.disableHide || search.disableSearch} on:change={toggleHideMyAnime} />
+                <label for='phone-fs-hide-mine' aria-label='Hide my anime'></label>
+              </div>
+            </div>
+          {/if}
+        {/if}
+        <div class='phone-fs-row'>
+          <span class='phone-fs-row-label'>Card size</span>
+          <div class='phone-fs-seg' role='radiogroup' aria-label='Card size'>
+            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'small'} aria-checked={$settings.cards === 'small'} on:click={() => { if ($settings.cards !== 'small') changeCardMode('small') }}>Compact</button>
+            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'full'} aria-checked={$settings.cards === 'full'} on:click={() => { if ($settings.cards !== 'full') changeCardMode('full') }}>Large</button>
+          </div>
         </div>
       </div>
     </div>
 
     <svelte:fragment slot='footer' let:close>
       <div class='phone-fs-footer'>
-        <button type='button' class='phone-fs-btn-secondary' on:click={() => { searchClear() }}>Reset all</button>
+        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; phoneYearDraft = ''; searchClear() }}>Reset all</button>
         <button type='button' class='phone-fs-btn-primary' on:click={close}>Show results</button>
       </div>
     </svelte:fragment>
   </BottomSheet>
 {:else}
-<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:adv-open={!advancedSearch?.length} class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:pt-28px={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-20={SUPPORTS.isAndroid && !search.fileEdit} class:mt-20={!SUPPORTS.isAndroid && !search.fileEdit} class:mt-md-0={!SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
-  <div class='row'>
+<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:search-desktop-top={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-10={SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
+  <div class='row align-items-end'>
     <div class='col-lg col-sm-4 col-6 p-10 d-flex flex-column justify-content-end' class:d-advanced-title={advancedSearch}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center {advancedSearch} font-scale-24'>
         <Type class='mr-10 block-scale-30'/>
@@ -531,30 +658,34 @@
         <CustomDropdown id={`tags-input`} bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} placeholder='Any genre' disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
       </div>
     </div>
-    <div class='col-lg col-sm-4 col-12 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-lg col-sm-4 col-6 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <CalendarRange class='mr-10 block-scale-30'/>
         <div>Season</div>
       </div>
-      <div class='d-flex align-items-center'>
-        <div class='input-group'>
-          <SelectMenu
-            variant='control'
-            class='bg-dark-light border-right-dark radius-right-0'
-            label='Season'
-            placeholder='Season'
-            options={SEASON_OPTIONS}
-            value={search.season || ''}
-            disabled={search.disableSearch}
-            on:change={(event) => {
-              search.season = event.detail
-              form?.dispatchEvent(new Event('input', { bubbles: true }))
-            }}
-          />
-        </div>
-        <div class='input-group'>
-          <CustomDropdown id={`year-input`} class='radius-left-0' bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Year' bind:disabled={search.disableSearch}/>
-        </div>
+      <div class='input-group'>
+        <SelectMenu
+          variant='control'
+          class='bg-dark-light'
+          label='Season'
+          placeholder='Season'
+          options={SEASON_OPTIONS}
+          value={search.season || ''}
+          disabled={search.disableSearch}
+          on:change={(event) => {
+            search.season = event.detail
+            form?.dispatchEvent(new Event('input', { bubbles: true }))
+          }}
+        />
+      </div>
+    </div>
+    <div class='col-lg col-sm-4 col-6 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+      <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
+        <Leaf class='mr-10 block-scale-30'/>
+        <div>Year</div>
+      </div>
+      <div class='input-group'>
+        <CustomDropdown id={`year-input`} bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Any year' bind:disabled={search.disableSearch}/>
       </div>
     </div>
     <div class='col-sm col-6 p-10 z-3 d-flex {advancedSearch} flex-column justify-content-end'>
@@ -575,7 +706,7 @@
         <CustomDropdown id={`status-input`} bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} placeholder='Any status' bind:disabled={search.disableSearch}/>
       </div>
     </div>
-    <div class='col-sm col-12 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-sm col-6 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <ArrowDownWideNarrow class='mr-10 block-scale-30'/>
         <div>Sort</div>
@@ -596,65 +727,43 @@
         />
       </div>
     </div>
-    <div class='col-auto p-10 d-none d-advanced-search-toggle'>
-      <div class='align-self-end'>
-        <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:text-primary={!advancedSearch?.length}>
+    <div class='col-auto p-10 d-flex align-items-end search-action-group'>
+      <div class='d-none d-advanced-search-toggle'>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:text-primary={!advancedSearch?.length}>
           <label for='d-advanced-search-toggle' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <SlidersHorizontal size='1.625rem' />
           </label>
         </button>
       </div>
-    </div>
-    {#if !search.fileEdit}
-      <div class='col-auto p-10 d-flex'>
-        <div class='align-self-end'>
-          <button
-            class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1'
-            type='button'
-            title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
-            use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
-            on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
-            disabled={search.disableHide || search.disableSearch || !Helper.hasList()}
-            class:text-primary={search.hideMyAnime}
-            class:text-octonary={search.showMyAnime}
-            class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
-          >
-            <label for='hide-my-anime' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-      <div class='col-auto p-10 d-flex'>
-        <div class='align-self-end'>
-          <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
-            <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <AudioLines size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-      <input type='file' class='d-none' id='search-image' accept='image/*' on:input|preventDefault|stopPropagation={handleFile} />
-      <div class='col-auto p-10 d-none' class:d-flex={!search.scheduleList}>
-        <div class='align-self-end'>
-          <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' title='Image Search'>
-            <label for='search-image' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <ImageUp size='1.625rem' />
-            </label>
-          </button>
-        </div>
-      </div>
-    {/if}
-    <div class='col-auto p-10 d-flex'>
-      <div class='align-self-end'>
-        <button class='btn btn-square bg-dark-light d-flex align-items-center justify-content-center px-5 align-self-end border-0 z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
-          {#if !!sanitisedSearch?.length || search.disableSearch || search.clearNext}
-            <FilterX size='1.625rem' />
-          {:else}
-            <Filter size='1.625rem' />
-          {/if}
+      {#if !search.fileEdit}
+        <button
+          class='btn btn-square bg-dark-light px-5 border-0 z-1'
+          type='button'
+          title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
+          use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
+          on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
+          disabled={search.disableHide || search.disableSearch || !Helper.hasList()}
+          class:text-primary={search.hideMyAnime}
+          class:text-octonary={search.showMyAnime}
+          class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
+        >
+          <label for='hide-my-anime' class='pointer mb-0 d-flex align-items-center justify-content-center'>
+            <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
+          </label>
         </button>
-      </div>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
+          <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
+            <AudioLines size='1.625rem' />
+          </label>
+        </button>
+      {/if}
+      <button class='btn btn-square bg-dark-light d-flex align-items-center justify-content-center px-5 border-0 z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
+        {#if !!sanitisedSearch?.length || search.disableSearch || search.clearNext}
+          <FilterX size='1.625rem' />
+        {:else}
+          <Filter size='1.625rem' />
+        {/if}
+      </button>
     </div>
   </div>
   <!-- One fixed-height row for the filter tags and the card-size toggles: no tall empty band above the grid, and no
@@ -673,16 +782,7 @@
             {@const matchingBadges = filteredBadges.filter(badge => badge.key === key)}
             {#each matchingBadges as badge}
               {#if badge.key === key && (badge.key !== 'hideStatus' && badge.key !== 'showStatus' && (search.userList || badge.key !== 'title')) && !(badge.key === 'sort' && badge.value === 'TRENDING_DESC')}
-                <div
-                  use:click={() => removeBadge(badge)}
-                  title='Remove Filter'
-                  class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center my-2'
-                  style:max-width='60vw'
-                  class:bg-dark-light={!badge.key.includes('_not')}
-                  class:bg-danger-very-dim={badge.key.includes('_not')}
-                  in:popoverPop|global={{ duration: 150, y: 0, startScale: 0.9 }}
-                  out:popoverPop|global={{ duration: 110, y: 0, startScale: 0.9, out: true }}
-                >
+                <div use:click={() => removeBadge(badge)} title='Remove Filter' class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center my-2' style='max-width: 60vw' class:bg-dark-light={!badge.key.includes('_not')} class:bg-danger-very-dim={badge.key.includes('_not')}>
                   <svelte:component this={badge.key === 'genre' ? genreIcons[badge.value] || badgeDisplayNames[badge.key] : badgeDisplayNames[badge.key]} class='mr-5 square-scale-18'/>
                   <span class='text-truncate'>{badge.key === 'sort' ? getSortDisplayName(badge.value) : (badge.key === 'format' || badge.key === 'format_not') ? getFormatDisplayName(badge.value) : (badge.key === 'hideMyAnime' ? 'Hide My Anime' : badge.key === 'showMyAnime' ? 'Show My Anime' : badge.key === 'hideSubs' ? 'Dubbed' : ('' + badge.value).replace(/_/g, ' ').toLowerCase())}</span>
                   <button on:click={() => removeBadge(badge)} class='pointer bg-transparent border-0 icon text-white position-relative pl-0 pr-0 pt-0 x-filter d-flex align-items-center z-1' type='button' tabindex='-1'><X size='1.3rem' strokeWidth='3'/></button>
@@ -701,31 +801,41 @@
 {/if}
 
 <style>
+  .search-desktop-top {
+    padding-top: 8px;
+  }
+  @media (min-width: 769px) {
+    .search-desktop-top {
+      padding-top: 28px;
+    }
+  }
+  .search-action-group {
+    gap: 0.6rem;
+    margin-left: auto;
+  }
   .phone-search-shell {
-    background: var(--phone-glass, hsla(220, 12%, 7%, 0.88));
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    padding: calc(max(12px, var(--safe-area-top, 0px)) + 4px) 16px 10px;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
+    background: var(--dark-color);
+    padding: max(8px, var(--safe-area-top, 0px)) 14px 8px;
   }
   .phone-search-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
   .phone-search-box {
     flex: 1 1 auto;
     min-width: 0;
-    height: 42px;
+    height: 36px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 6px 0 12px;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    gap: 6px;
+    padding: 0 4px 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
   }
   :global(.phone-search-icon) {
-    color: hsla(0, 0%, 100%, 0.52);
+    color: hsla(0, 0%, 100%, 0.5);
     flex-shrink: 0;
   }
   .phone-search-input {
@@ -735,173 +845,355 @@
     border: 0;
     background: transparent;
     color: hsla(0, 0%, 100%, 0.94);
-    font-size: 14px;
+    font-size: 13px;
     outline: none;
+    box-shadow: none !important;
   }
   .phone-search-input::placeholder {
     color: hsla(0, 0%, 100%, 0.45);
   }
+  .phone-search-input::-webkit-search-cancel-button {
+    display: none;
+  }
   .phone-search-inline-btn {
-    width: 34px;
-    height: 34px;
+    width: 28px;
+    height: 28px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 0.4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.72);
+    color: hsla(0, 0%, 100%, 0.68);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    transition: background-color 0.12s ease, color 0.12s ease;
-  }
-  .phone-search-inline-btn:active {
-    background: hsla(0, 0%, 100%, 0.1);
   }
   .phone-filter-btn {
     position: relative;
-    width: 42px;
-    height: 42px;
+    width: 36px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.88);
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    color: hsla(0, 0%, 100%, 0.85);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    transition: background-color 0.16s ease, color 0.16s ease, transform var(--phone-tap, 95ms) ease;
   }
   .phone-filter-btn.has-active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .phone-reset-btn {
+    color: #ff8e8e;
   }
   .phone-filter-count {
     position: absolute;
     top: -4px;
     right: -4px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: var(--accent-color, #e5204c);
-    color: #fff;
-    font-size: 11px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 0.4rem;
+    background: #ffffff;
+    color: var(--dark-color);
+    font-size: 10px;
     font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
-  .phone-chip-strip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-  }
-  .phone-chip-strip::-webkit-scrollbar {
-    display: none;
-  }
-  .phone-chip {
-    height: 32px;
-    padding: 0 11px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    color: hsla(0, 0%, 100%, 0.82);
-    font-size: 12.5px;
-    font-weight: 600;
-    white-space: nowrap;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-    transition: background-color 0.15s ease, color 0.15s ease, transform var(--phone-tap, 95ms) ease;
-  }
-  .phone-chip.active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
-  }
-  .phone-chip-reset {
-    color: #ff8e8e;
-  }
+  /* The filter sheet: the app's own borderless controls on the sheet's surface, a lighter fill for what is picked (R6). */
   .phone-fs-stack {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 10px;
   }
-  .phone-fs-label {
-    font-size: 13px;
-    font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.68);
-    margin-bottom: 8px;
-  }
-  .phone-fs-hint {
-    font-weight: 500;
-    color: hsla(0, 0%, 100%, 0.45);
-  }
-  .phone-fs-pills {
-    display: flex;
-    flex-wrap: wrap;
+  .phone-fs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
-  .phone-fs-pill {
-    min-height: 34px;
-    padding: 0 12px;
+  .phone-fs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+  }
+  .phone-fs-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.56);
+  }
+  .phone-fs-field :global(.phone-fs-menu) {
+    width: 100%;
+    height: 36px !important;
+    padding: 0 10px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background-color: var(--dark-color-very-light) !important;
+    color: hsla(0, 0%, 100%, 0.92) !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+  }
+  .phone-fs-field :global(.phone-fs-menu.empty) {
+    color: hsla(0, 0%, 100%, 0.62) !important;
+  }
+  .phone-fs-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.86);
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    color: hsla(0, 0%, 100%, 0.92);
     font-size: 13px;
     font-weight: 600;
-    transition: background-color 0.15s ease, color 0.15s ease, transform var(--phone-tap, 95ms) ease;
+    outline: none;
+    box-shadow: none !important;
   }
-  .phone-fs-pill.selected {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+  .phone-fs-input::placeholder {
+    color: hsla(0, 0%, 100%, 0.48);
+    font-weight: 500;
   }
-  .phone-fs-pill.excluded {
-    background: hsla(0, 72%, 34%, 0.45);
-    color: #ffb4b4;
+  .phone-fs-input:disabled {
+    opacity: 0.5;
+  }
+  .phone-fs-toggle-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 36px;
+    padding: 0 8px 0 10px;
+    margin: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    cursor: pointer;
+  }
+  .phone-fs-toggle-text {
+    flex: 1 1 auto;
+    margin: 0;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.9);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .phone-fs-block {
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    overflow: hidden;
+  }
+  .phone-fs-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 42px;
+    padding: 4px 8px 4px 12px;
+  }
+  .phone-fs-row-btn {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    padding-right: 12px;
+  }
+  .phone-fs-row-btn:disabled {
+    opacity: 0.5;
+  }
+  .phone-fs-row-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.92);
+  }
+  .phone-fs-row-value {
+    font-size: 12.5px;
+    color: hsla(0, 0%, 100%, 0.56);
+    white-space: nowrap;
+  }
+  .phone-fs-block :global(.phone-fs-chev) {
+    color: hsla(0, 0%, 100%, 0.5);
+    flex-shrink: 0;
+    transition: rotate 0.15s ease;
+  }
+  .phone-fs-block :global(.phone-fs-chev.open) {
+    rotate: 180deg;
+  }
+  .phone-fs-switch {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+  .phone-fs-switch label {
+    font-size: 0;
+    padding-left: 36px !important;
+    min-height: 20px !important;
+    margin: 0;
+  }
+  .phone-fs-picked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 12px 10px;
+  }
+  .phone-fs-genres {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 10px;
+  }
+  .phone-fs-find {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(0, 0%, 100%, 0.92);
+    font-size: 13px;
+    outline: none;
+    box-shadow: none !important;
+  }
+  .phone-fs-find::placeholder {
+    color: hsla(0, 0%, 100%, 0.42);
+  }
+  .phone-fs-genre-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .phone-fs-tags-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(0, 0%, 100%, 0.78);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .phone-fs-tag-scroll {
+    max-height: 220px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .phone-fs-tag-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .phone-fs-tag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .phone-fs-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    color: hsla(0, 0%, 100%, 0.82);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .phone-fs-chip > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone-fs-cell {
+    width: 100%;
+  }
+  .phone-fs-picked .phone-fs-chip,
+  .phone-fs-chip.selected {
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .phone-fs-chip.excluded {
+    background: var(--error-color-light);
+    color: #ffffff;
     text-decoration: line-through;
   }
-  .phone-fs-select {
-    width: 100%;
-    height: 40px;
-    padding: 0 12px;
+  .phone-fs-hint,
+  .phone-fs-none {
+    font-size: 11.5px;
+    line-height: 15px;
+    color: hsla(0, 0%, 100%, 0.46);
+  }
+  .phone-fs-none {
+    grid-column: 1 / -1;
+    padding: 6px 0;
+  }
+  .phone-fs-seg {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(56px, 1fr);
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 0.4rem;
+    background: var(--dark-color);
+    flex-shrink: 0;
+  }
+  .phone-fs-seg-opt {
+    height: 28px;
+    padding: 0 10px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-    color: hsla(0, 0%, 100%, 0.92);
-    font-size: 14px;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.62);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-align: center;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .phone-fs-seg-opt.active {
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
   .phone-fs-footer {
     display: flex;
-    gap: 10px;
+    gap: 8px;
   }
   .phone-fs-btn-secondary {
     flex: 1 1 0;
-    height: 42px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
     color: hsla(0, 0%, 100%, 0.88);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
-    transition: background-color 0.14s ease, opacity 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .phone-fs-btn-primary {
     flex: 1.5 1 0;
-    height: 42px;
+    height: 36px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 0.4rem;
     background: #ffffff;
-    color: hsl(220, 12%, 7%);
-    font-size: 14px;
+    color: var(--dark-color);
+    font-size: 13px;
     font-weight: 700;
-    transition: background-color 0.14s ease, opacity 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .search-tags-row {
     min-height: 4rem;
@@ -1000,26 +1292,6 @@
     .d-advanced-search-toggle {
       display: flex !important;
     }
-    .search-container.adv-open > .row > .col-lg:not(:first-child),
-    .search-container.adv-open > .row > .col-sm {
-      animation: adv-filter-reveal 190ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-  }
-  @keyframes adv-filter-reveal {
-    from {
-      opacity: 0;
-      transform: translate3d(0, -6px, 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .search-container.adv-open > .row > .col-lg:not(:first-child),
-    .search-container.adv-open > .row > .col-sm {
-      animation: none !important;
-    }
   }
   /* At 0.64vw (156rem wide), Android TVs show the full PC desktop search bar (Title, Genres, Season, Format, Status, Sort)
      on one clean row, even at 960x540 CSS viewport (< 992px lg breakpoint and <= 540px height). */
@@ -1070,7 +1342,6 @@
       min-width: 14rem !important;
     }
   }
-  /* Native Android TV Tier 2/3 focus for Search filter badges & card-size toggles. */
   :global(:root.tv) .badge:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;

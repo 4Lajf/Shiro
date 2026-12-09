@@ -111,7 +111,6 @@ export const page = (() => {
     HOME: 'home',
     SEARCH: 'search',
     SCHEDULE: 'schedule',
-    CONTINUE_WATCHING: 'continue_watching',
     SETTINGS: 'settings',
     PLAYER: 'player',
     TORRENT_MANAGER: 'torrent_manager',

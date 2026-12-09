@@ -109,6 +109,12 @@
     return day ? `${day} · ${countText}` : countText
   })()
 
+  $: mobileNextLabel = (() => {
+    const ms = upcomingCards[0]?.airsAtMs
+    const day = relativeDayLabel(ms, nowMs)
+    return day || 'Next'
+  })()
+
   $: nextDayTitle = (() => {
     const ms = upcomingCards[0]?.airsAtMs
     const exact = Number.isFinite(ms) ? humanDay(new Date(ms), { relative: false, capital: true }) : ''
@@ -200,8 +206,8 @@
       <slot name='actions' />
       {#if hasAny}
         <div class='d-flex align-items-center row-arrows'>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
         </div>
       {/if}
     </div>
@@ -290,11 +296,13 @@
               class='divider-arrow-btn'
               use:click={scrollToUpcoming}
               title={nextDayTitle}
+              aria-label={`Airing next: ${nextDayCaption}`}
             >
               <span class='divider-arrow-body'>
                 <span class='divider-arrow-text'>Airing next</span>
               </span>
               <span class='divider-sub'>{nextDayCaption}</span>
+              <span class='divider-mobile-pill' aria-hidden='true'>{mobileNextLabel}</span>
             </button>
           </div>
 
@@ -597,77 +605,135 @@
       font-size: 1.4rem;
     }
   }
-  .mobile-empty-today-bar {
+  .divider-mobile-pill {
     display: none;
   }
-  /* Mobile phone: replace the desktop poster-sized empty card + wide divider with a compact status bar above real upcoming posters. */
-  @media (max-width: 575px) {
-    .mobile-empty-today-bar {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      margin: 0 0 0.8rem;
-      padding: 0.75rem 1.1rem;
-      border-radius: 0.8rem;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .mobile-sleep-thumb {
-      width: 3.4rem;
-      height: 3.4rem;
-      object-fit: contain;
-      flex-shrink: 0;
-    }
-    .mobile-empty-copy {
-      min-width: 0;
-      flex: 1 1 0;
-    }
-    .mobile-empty-title {
-      font-size: 1.35rem;
-      font-weight: 700;
-      color: #ffffff;
-      line-height: 1.2;
-    }
-    .mobile-empty-sub {
-      font-size: 1.2rem;
-      color: hsla(var(--white-color-hsl), 0.62);
-      margin-top: 0.15rem;
-      line-height: 1.2;
-    }
-    .mobile-schedule-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.25rem;
-      padding: 0.5rem 0.9rem;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.06);
-      color: hsla(var(--white-color-hsl), 0.88);
-      font-size: 1.2rem;
-      font-weight: 600;
-      flex-shrink: 0;
-      cursor: pointer;
-    }
-    .timeline-track.mobile-today-empty > .empty-today-card,
-    .timeline-track.mobile-today-empty > .timeline-divider {
-      display: none !important;
-    }
-    .seasonal-gallery :global(.item.small-card) {
-      width: 15.6rem !important;
-    }
-    .timeline-divider {
-      height: 26rem;
-      padding: 2.6rem 0.2rem 1rem;
-    }
-    .divider-arrow-body {
-      padding: 0.5rem 1.35rem 0.5rem 0.85rem;
-      font-size: 1.15rem;
-    }
-    .divider-sub {
-      font-size: 1.05rem;
-    }
-    .seasonal-row::after {
-      width: 3.6rem;
-    }
+  :global(:root.phone) .today-timeline {
+    margin-bottom: 16px !important;
+  }
+  :global(:root.phone) .timeline-header {
+    min-height: 28px;
+    margin-bottom: 4px !important;
+  }
+  :global(:root.phone) .timeline-header-left {
+    gap: 2px;
+    margin-left: -4px;
+  }
+  :global(:root.phone) .timeline-header-left .mx-5 {
+    margin-left: 2px !important;
+    margin-right: 2px !important;
+  }
+  :global(:root.phone) .timeline-header-right {
+    margin-right: -4px;
+  }
+  :global(:root.phone) .timeline-header h3 {
+    font-size: 16px !important;
+    line-height: 22px;
+  }
+  :global(:root.phone) .timeline-header .btn-square {
+    width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  :global(:root.phone) .timeline-header .btn-square :global(svg) {
+    width: 16px !important;
+    height: 16px !important;
+  }
+  :global(:root.phone) .row-arrows {
+    display: none !important;
+  }
+  :global(:root.phone) .seasonal-gallery {
+    margin: 0 -14px;
+    padding-left: 9px !important;
+    padding-right: 14px !important;
+  }
+  :global(:root.phone) .seasonal-gallery :global(.item.small-card) {
+    width: 132px !important;
+  }
+  :global(:root.phone) .empty-today-slot {
+    width: 142px;
+  }
+  :global(:root.phone) .empty-today-item {
+    width: 132px;
+    aspect-ratio: auto;
+  }
+  :global(:root.phone) .airing-line-spacer {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    padding-bottom: 5px !important;
+  }
+  :global(:root.phone) .empty-today-box {
+    width: 132px;
+    aspect-ratio: 161 / 230;
+    border-radius: 0.4rem;
+    padding: 12px;
+    background: var(--dark-color-light);
+    border: 0;
+  }
+  :global(:root.phone) .empty-today-title {
+    font-size: 13px !important;
+    line-height: 17px !important;
+    min-height: 34px;
+    margin-top: 5px !important;
+  }
+  :global(:root.phone) .empty-schedule-btn {
+    height: 14px !important;
+    min-height: 14px !important;
+    padding: 0 !important;
+    font-size: 11px !important;
+    line-height: 14px !important;
+    margin-top: 4px !important;
+  }
+  :global(:root.phone) .empty-schedule-btn :global(svg) {
+    width: 12px !important;
+    height: 12px !important;
+    padding: 0 !important;
+    margin-right: 4px;
+  }
+  /* Mobile separation: slim vertical rail locked to the exact poster band (10px card pad + 19px airing line = 29px top, 189px tall). */
+  :global(:root.phone) .timeline-divider {
+    width: 28px;
+    margin: 29px 2px 0;
+    padding: 0;
+    height: 189px;
+  }
+  :global(:root.phone) .divider-rail {
+    top: 4px;
+    bottom: 4px;
+  }
+  :global(:root.phone) .divider-arrow-body,
+  :global(:root.phone) .divider-sub {
+    display: none !important;
+  }
+  :global(:root.phone) .divider-arrow-btn {
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    justify-content: center;
+  }
+  :global(:root.phone) .divider-mobile-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    padding: 8px 4px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    color: hsla(0, 0%, 100%, 0.72);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  :global(:root.phone) .seasonal-row::after {
+    right: -14px;
+    width: 36px;
   }
 </style>

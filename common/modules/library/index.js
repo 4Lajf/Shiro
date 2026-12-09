@@ -235,3 +235,24 @@ export {
   nextEpisodeRange
 } from './episodeMath.js'
 export { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, episodesGone } from './actions.js'
+export { libraryRequest } from './libraryRequest.js'
+export {
+  VALID_SORT_KEYS,
+  resolveCardActivityMs,
+  indexLocalProgressMs,
+  cardBehindCount,
+  cardHasDownloaded,
+  isMediaCurrentlyAiring,
+  resolveNextPlayEpisode,
+  resolveCardProgressState,
+  collectLibraryFilterOptions,
+  filterByLibraryFacets,
+  applyLibraryRequest,
+  applyFrozenOrder,
+  defaultSortAsc,
+  defaultTabSort,
+  mapCatchUpSortToLibrary,
+  mapLibrarySortToCatchUp,
+  compareLibraryCards
+} from './filterSort.js'
+export { createProgressSaveQueue } from './progressQueue.js'

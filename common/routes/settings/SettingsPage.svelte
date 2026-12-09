@@ -116,6 +116,8 @@
     }
   }
 
+  let activeGroupName = 'Player'
+
   $: debounceRPC($settings.enableRPC)
   $: if ($requestedSettingsTab) setTimeout(() => requestedSettingsTab.set(''), 0)
   /** A mouse wheel scrolls the tab row sideways when it does not fit (a narrow window hides its scrollbar). @param {WheelEvent} event */
@@ -132,18 +134,23 @@
   <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column'>
     <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
       <div class='d-flex flex-column flex-lg-shrink-0 h-lg-full w-full w-lg-300 bb-10 tab-column'>
-        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>Settings</div>
+        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>{SUPPORTS.isPhone ? activeGroupName : 'Settings'}</div>
         <!-- An arrow move into the tab row from the settings lands on the open tab, not the one nearest by place (review of 4 Dec). -->
         <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start tab-row' data-dpad-tabs on:wheel|nonpassive={scrollTabRow}>
           {#each Object.values(groups) as group}
-            <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={$requestedSettingsTab === group.name} let:active>
+            <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={$requestedSettingsTab === group.name} on:active={(e) => { activeGroupName = e.detail }} let:active>
               {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
               <!-- A tab that is not open is dimmed by a class instead of a fixed colour, so on a TV the one the remote is on can turn bright
                    (review of 3 Dec). -->
-              <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
+              <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
+                <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
+                {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                  <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
+                {/if}
+              </span>
               <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
                 {group.name}
-                {#if group.name === 'Extensions' && $waitingQuestions.length}
+                {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
                   <span class='ext-update-dot ml-5' title='Extension update available' />
                 {/if}
               </div>
@@ -456,23 +463,27 @@
     }
   }
 
-  /* Android Phone Settings: Show Settings title + clearly labeled scrollable pill tabs (zero unlabeled mystery icons!). */
+  /* Android Phone Settings: Active section title + scrollable icon-only tab buttons (clean R6 fill for active tab). */
   :global(:root.phone) .tab-container {
     position: relative !important;
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
     padding-bottom: 0 !important;
     border-right: 0 !important;
-    background: var(--phone-bg, hsl(220, 12%, 7%)) !important;
+    background: var(--dark-color) !important;
+  }
+  :global(:root.phone) .tab-container::before,
+  :global(:root.phone) .scroll-container::before {
+    display: none !important;
   }
   :global(:root.phone) .tab-column {
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+    border-bottom: 0 !important;
   }
   :global(:root.phone) .settings-heading {
     display: block !important;
     position: relative !important;
-    padding: 0 16px 10px !important;
-    font-size: 26px !important;
-    line-height: 30px !important;
+    padding: 0 14px 8px !important;
+    font-size: 21px !important;
+    line-height: 25px !important;
     font-weight: 800 !important;
     color: hsla(0, 0%, 100%, 0.94);
   }
@@ -480,8 +491,8 @@
     justify-content: flex-start !important;
     overflow-x: auto !important;
     flex-wrap: nowrap !important;
-    padding: 0 16px 12px !important;
-    gap: 8px !important;
+    padding: 0 14px 10px !important;
+    gap: 6px !important;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
@@ -495,23 +506,23 @@
     padding: 0 !important;
   }
   :global(:root.phone) .tab-row > :global(.tab-label > span) {
+    width: 40px;
     height: 36px;
-    padding: 0 12px !important;
-    border-radius: 8px !important;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    padding: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light);
     display: inline-flex !important;
     align-items: center;
-    gap: 7px;
+    justify-content: center;
     transition: background-color 0.16s ease, color 0.16s ease, transform var(--phone-tap, 95ms) ease;
   }
   :global(:root.phone) .tab-row > :global(.tab-label[data-dpad-active] > span),
   :global(:root.phone) .tab-row > :global(.tab-label[aria-selected='true'] > span),
   :global(:root.phone) .tab-row > :global(.tab-label.active > span) {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+    background: var(--gray-color-light);
     color: #ffffff;
   }
   :global(:root.phone) .tab-row > :global(.tab-label:active > span) {
-    background: hsla(0, 0%, 100%, 0.14);
     transform: scale(0.96);
   }
   :global(:root.phone) .tab-row > :global(.tab-label svg) {
@@ -521,10 +532,14 @@
     padding: 0 !important;
   }
   :global(:root.phone) .tab-row > :global(.tab-label .d-none.d-sm-block) {
-    display: inline-flex !important;
-    font-size: 13.5px !important;
-    font-weight: 700 !important;
-    margin-right: 0 !important;
+    display: none !important;
+  }
+  .ext-update-dot-phone {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    width: 6px;
+    height: 6px;
   }
   :global(:root.phone) .settings-pages {
     margin-top: 0 !important;

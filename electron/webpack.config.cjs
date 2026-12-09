@@ -6,6 +6,7 @@ const mode = process.env.NODE_ENV?.trim() || 'development'
 const commonConfig = require('common/webpack.config.cjs')
 
 const isServe = process.env.WEBPACK_SERVE === 'true'
+const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
 
 const backgroundConfig = {
   name: 'background',
@@ -53,10 +54,10 @@ const backgroundConfig = {
         warnings: false,
         runtimeErrors: false
       },
-      webSocketURL: 'ws://localhost:5000/ws'
+      webSocketURL: `ws://localhost:${devPort}/ws`
     },
     host: 'localhost',
-    port: 5000
+    port: devPort
   }
 }
 

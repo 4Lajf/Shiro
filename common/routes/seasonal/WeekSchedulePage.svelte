@@ -8,7 +8,6 @@
   import { humanDayRange } from '@/modules/humanDate.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
-  import WeekEntrySk from '@/components/skeletons/WeekEntrySk.svelte'
   import {
     weekColumns,
     weekStart,
@@ -23,7 +22,6 @@
   import { requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { scrimFade } from '@/modules/motion.js'
   import { SUPPORTS } from '@/modules/support.js'
 
   /** The list filter as tabs, all three in view. */
@@ -76,28 +74,33 @@
     return startOfLocalDay(column.date).getTime() === selectedMs
   }
 
+  let phonePlaceNonce = 0
+
   function selectDay (column) {
     if (!column?.date) return
     const ms = startOfLocalDay(column.date).getTime()
     if (SUPPORTS.isPhone) {
       selectedScheduleDay.value = ms
+      if (column.isToday) phonePlaceNonce += 1
       return
     }
     selectedScheduleDay.value = $selectedScheduleDay === ms ? null : ms
   }
 
-  let phoneTimelineEl = null
-  let lastPhoneDayKey = null
+  function handleTodayClick () {
+    goToThisWeek()
+    if (SUPPORTS.isPhone) {
+      selectedScheduleDay.value = startOfLocalDay(Date.now()).getTime()
+      phonePlaceNonce += 1
+    }
+  }
+
   $: phoneActiveColumn = (() => {
     if (!SUPPORTS.isPhone || !$weekColumns.length) return null
     return $weekColumns.find(c => isColumnSelected(c, $selectedScheduleDay))
       || $weekColumns.find(c => c.isToday)
       || $weekColumns[0]
   })()
-  $: if (SUPPORTS.isPhone && phoneActiveColumn?.dayKey !== lastPhoneDayKey) {
-    lastPhoneDayKey = phoneActiveColumn?.dayKey ?? null
-    if (phoneTimelineEl) phoneTimelineEl.scrollTop = 0
-  }
 
   const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   function dayShortName (col) {
@@ -131,7 +134,7 @@
 
 <div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
   <!-- One toolbar row, as on the Library: title, list tabs, then the week and its arrows. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
     <div class='tabs-slot flex-1 mw-0'>
       {#if Helper.hasList()}
@@ -158,7 +161,7 @@
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
-      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={goToThisWeek}>Today</button>
+      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
         {#if loading}
           <Spinner size='1.6rem' />
@@ -169,65 +172,43 @@
     </div>
   </div>
 
-  {#if SUPPORTS.isPhone && ($weekColumns.length || $weekStatus === 'loading')}
+  {#if SUPPORTS.isPhone && $weekColumns.length}
     <div class='phone-day-strip' role='tablist' aria-label='Day of week'>
-      {#if $weekColumns.length}
-        {#each $weekColumns as column (column.dayKey)}
-          {@const isActive = phoneActiveColumn?.dayKey === column.dayKey}
-          <button
-            type='button'
-            role='tab'
-            class='phone-day-pill'
-            class:active={isActive}
-            class:is-today={column.isToday}
-            aria-selected={isActive}
-            on:click={() => selectDay(column)}
-          >
-            <span class='phone-day-dow'>{dayShortName(column)}</span>
-            <span class='phone-day-num'>{dayNum(column)}</span>
-            <span class='phone-day-dot' class:has-shows={column.entries?.length > 0}></span>
-          </button>
-        {/each}
-      {:else}
-        {#each [0, 1, 2, 3, 4, 5, 6] as idx (idx)}
-          <div class='phone-day-pill phone-day-pill-sk skeloader' aria-hidden='true' />
-        {/each}
-      {/if}
+      {#each $weekColumns as column (column.dayKey)}
+        {@const isActive = phoneActiveColumn?.dayKey === column.dayKey}
+        <button
+          type='button'
+          role='tab'
+          class='phone-day-pill'
+          class:active={isActive}
+          class:is-today={column.isToday}
+          aria-selected={isActive}
+          on:click={() => selectDay(column)}
+        >
+          <span class='phone-day-dow'>{dayShortName(column)}</span>
+          <span class='phone-day-num'>{dayNum(column)}</span>
+          <span class='phone-day-dot' class:has-shows={column.entries?.length > 0}></span>
+        </button>
+      {/each}
     </div>
   {/if}
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     {#if $weekStatus === 'loading' && !$weekColumns.length}
       {#if SUPPORTS.isPhone}
-        <div class='phone-day-timeline flex-1 min-h-0' aria-busy='true'>
-          <div class='sk-col-head'>
-            <span class='skeloader bg-ske rounded sk-day-name' />
-            <span class='skeloader bg-ske rounded sk-day-date' />
-          </div>
-          <div class='sk-col-body'>
-            {#each Array.from({ length: 6 }) as _, i (i)}
-              <WeekEntrySk index={i} />
-            {/each}
-          </div>
+        <div class='phone-sched-skeletons'>
+          {#each Array(5) as _}
+            <div class='phone-sched-sk-row'>
+              <div class='phone-sched-sk-thumb'></div>
+              <div class='phone-sched-sk-lines'>
+                <div class='phone-sched-sk-line lg'></div>
+                <div class='phone-sched-sk-line sm'></div>
+              </div>
+            </div>
+          {/each}
         </div>
       {:else}
-        <div class='week-frame flex-1 min-h-0' aria-busy='true'>
-          <div class='week-grid'>
-            {#each [3, 4, 2, 5, 4, 5, 3] as count, dayIdx (dayIdx)}
-              <div class='sk-week-col d-flex flex-column'>
-                <div class='sk-col-head'>
-                  <span class='skeloader bg-ske rounded sk-day-name' />
-                  <span class='skeloader bg-ske rounded sk-day-date' />
-                </div>
-                <div class='sk-col-body flex-grow-1'>
-                  {#each Array.from({ length: count }) as _, rowIdx (rowIdx)}
-                    <WeekEntrySk index={dayIdx + rowIdx} />
-                  {/each}
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
+        <div class='text-muted py-40 text-center'>Loading the week&hellip;</div>
       {/if}
     {:else if $weekStatus === 'error'}
       <div class='py-40 text-center px-10'>
@@ -241,19 +222,15 @@
         <button type='button' class='btn btn-primary' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if SUPPORTS.isPhone && phoneActiveColumn}
-      <div class='phone-day-timeline flex-1 min-h-0' class:loading bind:this={phoneTimelineEl}>
-        {#key phoneActiveColumn.dayKey}
-          <div class='phone-day-pane' in:scrimFade|global={{ duration: 150 }}>
-            <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} />
-            {#if !phoneActiveColumn.entries?.length}
-              <div class='week-empty text-muted'>Nothing airing on this day.</div>
-            {/if}
-          </div>
-        {/key}
+      <div class='phone-day-timeline flex-1 min-h-0' class:loading>
+        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} placeNonce={phonePlaceNonce} />
+        {#if !phoneActiveColumn.entries?.length}
+          <div class='week-empty text-muted'>Nothing airing on this day.</div>
+        {/if}
       </div>
       {#if Object.keys($scheduleCredited).length}
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
+          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {:else}
@@ -271,7 +248,7 @@
       {#if Object.keys($scheduleCredited).length}
         <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some Delayed chips above). -->
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
+          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {/if}
@@ -325,33 +302,6 @@
   /* Already on this week: the button stays, quieter. */
   .today-btn.current {
     opacity: 0.55;
-  }
-  /* Native Android TV Tier 2/3 toolbar controls on Schedule. */
-  :global(:root.tv) .mode-tabs {
-    padding-top: 0.35rem;
-    padding-bottom: 0.35rem;
-  }
-  :global(:root.tv) .mode-tab:focus,
-  :global(:root.tv) .today-btn:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .icon-control {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .icon-control:focus {
-    outline: none !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12));
-  }
-  :global(:root.tv) .icon-control:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .week-label {
     min-width: 12rem;
@@ -436,130 +386,215 @@
     pointer-events: none;
   }
 
-  /* Android Phone Schedule: 7-day pill strip + clean single-day vertical timeline + skeleton loader. */
+  /* A phone's Schedule: the title, then the week on one row, then the seven days as one borderless strip; the picked day a plain
+     lighter fill (R6). One day's entries fill the rest and scroll with no scrollbar. */
   :global(:root.phone) .toolbar {
-    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 10px !important;
-    gap: 10px !important;
+    flex-wrap: wrap;
+    padding-top: max(10px, var(--safe-area-top, 0px)) !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 8px !important;
+    gap: 8px !important;
   }
   :global(:root.phone) .toolbar h2 {
-    font-size: 24px !important;
-    font-weight: 800 !important;
+    font-size: 19px !important;
+    font-weight: 700 !important;
+    line-height: 26px;
+  }
+  :global(:root.phone) .mode-tab {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 10px !important;
+    border-radius: 0.4rem !important;
+    font-size: 12px !important;
+  }
+  :global(:root.phone) .mode-tab:not(.active) {
+    background: var(--dark-color-light) !important;
+  }
+  :global(:root.phone) .week-nav {
+    flex: 1 1 100%;
+    margin-left: 0 !important;
+    gap: 6px !important;
+  }
+  :global(:root.phone) .week-nav .control {
+    height: 32px !important;
+    min-height: 32px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light) !important;
+    box-shadow: none !important;
+    font-size: 12.5px !important;
+    font-weight: 600;
+    padding: 0 12px !important;
+  }
+  :global(:root.phone) .week-nav .icon-control {
+    width: 32px !important;
+    padding: 0 !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .week-nav .icon-control :global(svg) {
+    width: 16px !important;
+    height: 16px !important;
+  }
+  :global(:root.phone) .week-label {
+    flex: 1 1 auto;
+    min-width: 0 !important;
+    font-size: 13px !important;
+    font-weight: 600;
+    padding: 0 2px !important;
+    color: hsla(0, 0%, 100%, 0.92);
   }
   :global(:root.phone) .content {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: 12px !important;
+    margin: 0 !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: 0 !important;
   }
   .phone-day-strip {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 6px;
-    padding: 0 16px 12px;
+    gap: 2px;
+    margin: 0 14px 10px;
+    padding: 3px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
     flex-shrink: 0;
   }
   .phone-day-pill {
-    min-height: 48px;
-    padding: 5px 2px;
+    min-height: 44px;
+    padding: 4px 0 3px;
     border: 0;
-    border-radius: 8px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    color: hsla(0, 0%, 100%, 0.68);
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.56);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    transition: background-color 0.16s ease, color 0.16s ease, transform var(--phone-tap, 95ms) ease;
+    gap: 1px;
   }
-  .phone-day-pill:active:not(.active) {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-  }
-  .phone-day-pill.is-today:not(.active) {
-    box-shadow: inset 0 0 0 1.5px hsla(0, 0%, 100%, 0.35);
-    color: hsla(0, 0%, 100%, 0.92);
+  .phone-day-pill.is-today {
+    color: #ffffff;
   }
   .phone-day-pill.active {
-    background: #ffffff;
-    color: hsl(220, 12%, 7%);
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
   .phone-day-dow {
-    font-size: 11px;
-    font-weight: 700;
+    font-size: 10.5px;
+    font-weight: 600;
     line-height: 13px;
-    text-transform: uppercase;
   }
   .phone-day-num {
-    font-size: 15px;
-    font-weight: 800;
-    line-height: 18px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
   }
   .phone-day-dot {
     width: 4px;
     height: 4px;
+    margin-top: 1px;
     border-radius: 50%;
     background: transparent;
   }
   .phone-day-dot.has-shows {
-    background: currentColor;
-    opacity: 0.6;
+    background: hsla(0, 0%, 100%, 0.3);
+  }
+  .phone-day-pill.is-today .phone-day-dot.has-shows,
+  .phone-day-pill.active .phone-day-dot.has-shows {
+    background: rgba(255, 255, 255, 0.9);
   }
   .phone-day-timeline {
     position: relative;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    border-radius: 14px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    transition: opacity 0.16s ease;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    border: 0;
+    background: transparent;
+    padding-bottom: 12px;
+    transition: opacity 0.15s ease;
+  }
+  .phone-day-timeline::-webkit-scrollbar {
+    display: none;
   }
   .phone-day-timeline.loading {
-    opacity: 0.55;
+    opacity: 0.5;
   }
   .phone-day-timeline :global(.week-col) {
     border-right: 0 !important;
     min-width: 0 !important;
     width: 100% !important;
+    background: transparent !important;
+    box-shadow: none !important;
   }
-  .phone-day-pill-sk {
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+  /* The picked day in the strip already says which day this is. */
+  .phone-day-timeline :global(.col-head) {
+    display: none !important;
   }
-  .sk-week-col {
-    min-width: 0;
-    border-right: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+  .phone-day-timeline :global(.col-body) {
+    padding: 0 !important;
+    gap: 6px !important;
   }
-  .sk-week-col:last-child {
-    border-right: none;
-  }
-  .sk-col-head {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    padding: 1.15rem 1.2rem;
-    background: var(--dark-color-light);
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
-  }
-  .sk-day-name {
-    width: 6.4rem;
-    height: 1.5rem;
-    background: var(--dark-color-very-light) !important;
-  }
-  .sk-day-date {
-    width: 4.2rem;
-    height: 1.25rem;
-    background: var(--dark-color-very-light) !important;
-  }
-  .sk-col-body {
+  .phone-sched-skeletons {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.6rem;
-    min-width: 0;
-    container-type: inline-size;
-    container-name: daycol;
+    gap: 6px;
+  }
+  .phone-sched-sk-row {
+    height: 76px;
+    padding: 8px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .phone-sched-sk-thumb {
+    width: 42px;
+    height: 60px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+    flex-shrink: 0;
+  }
+  .phone-sched-sk-lines {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .phone-sched-sk-line {
+    height: 12px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+  }
+  .phone-sched-sk-line.lg { width: 72%; }
+  .phone-sched-sk-line.sm { width: 42%; }
+  :global(:root.tv) .mode-tabs {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+  :global(:root.tv) .mode-tab:focus,
+  :global(:root.tv) .today-btn:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .icon-control {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .icon-control:focus {
+    outline: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12));
+  }
+  :global(:root.tv) .icon-control:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
 </style>

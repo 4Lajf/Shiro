@@ -230,7 +230,7 @@ export async function buildSeasonalHomeCards () {
   /** @type {import('./types.js').MissedCard[]} */
   const catchUp = []
 
-  for (const { media, progress } of entries) {
+  for (const { media, progress, status } of entries) {
     if (media.format === 'MUSIC') continue
 
     const aired = resolveLatestAired(media)
@@ -241,7 +241,8 @@ export async function buildSeasonalHomeCards () {
       continue
     }
 
-    if (aired && progress < aired) {
+    // Continue Watching mirrors Library's Watching tab (CURRENT + REPEATING) so Home and Library always agree on membership.
+    if (aired && progress < aired && (status === 'CURRENT' || status === 'REPEATING')) {
       catchUp.push(toCard(media, progress, aired))
     }
   }

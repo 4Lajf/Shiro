@@ -14,6 +14,7 @@
   import FirstLaunchSetupModal from '@/components/FirstLaunchSetupModal.svelte'
   import ExtensionSetupModal from '@/components/ExtensionSetupModal.svelte'
   import ConfirmDialog from '@/components/ConfirmDialog.svelte'
+  import ForkNoticeModal from '@/components/ForkNoticeModal.svelte'
   import BulkGrabConfirmDialog from '@/components/BulkGrabConfirmDialog.svelte'
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
@@ -88,7 +89,7 @@
     // Extension first-time setup & embedded local index server bridge
     import('@/modules/extensions/localIndex.js').then(({ initLocalIndexBridge }) => initLocalIndexBridge())
     // Pre-add default anime-index extension repo link once (disabled by default)
-    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources())
+    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources?.())
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
@@ -140,6 +141,7 @@
   <FirstLaunchSetupModal />
   <ExtensionSetupModal />
   <ConfirmDialog />
+  <ForkNoticeModal />
   <AnimeNoteModal />
   <BulkGrabConfirmDialog />
   <TvRemoteModal />

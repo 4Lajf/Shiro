@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte'
   import { humanDay } from '@/modules/humanDate.js'
-  import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download } from 'lucide-svelte'
+  import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
@@ -45,7 +45,9 @@
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
+  import { libraryRequest, mapCatchUpSortToLibrary } from '@/modules/library/index.js'
   import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
+  import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
 
   /** True when the parent passes a `releases` slot (New episodes Sub/Dub) to participate in adaptive row ordering. */
   export let hasReleases = false
@@ -75,6 +77,16 @@
   let catchUpRow
   // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
   const signedIn = Helper.hasList()
+
+  // The sign-in line can be put away for good; signing in stays in More, the Library and Settings.
+  const DISMISS_SIGN_IN_KEY = 'shiru:dismissHomeSignIn'
+  let signInDismissed = (() => {
+    try { return localStorage.getItem(DISMISS_SIGN_IN_KEY) === '1' } catch { return false }
+  })()
+  function dismissSignIn () {
+    signInDismissed = true
+    try { localStorage.setItem(DISMISS_SIGN_IN_KEY, '1') } catch {}
+  }
 
   onMount(() => {
     refreshMissedCards()
@@ -110,7 +122,7 @@
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
-    if (grabBusy || SUPPORTS.isTV) return
+    if (grabBusy || SUPPORTS.isTV || !KEEPS_DOWNLOAD_RECORDS) return
     checking = true
     try {
       const said = missingCheckWords(await checkMissingNow(), { limit: DOWNLOADS_PER_CHECK })
@@ -164,15 +176,38 @@
   $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
-  // Ordered when the cards or the sort change, never while a download finishes or a disk scan lands: posters do not move under the pointer.
-  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort)
+  $: offlineMediaIds = (() => {
+    const ids = new Set()
+    for (const item of Object.values($offlineEpisodes || {})) {
+      const id = Number(item?.anilistId)
+      if (Number.isFinite(id) && id > 0) ids.add(id)
+    }
+    return ids
+  })()
+  // Re-sort once when the initial disk scan populates on cold start, then keep posters steady under the pointer.
+  let initialDiskOrderToken = 0
+  $: if (initialDiskOrderToken === 0 && Object.keys($localDiskMap || {}).length > 0) {
+    initialDiskOrderToken = 1
+  }
+  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken, offlineMediaIds)
 
-  function orderCatchUp (cards, mode) {
-    return sortCatchUpCards(cards || [], { mode, grabQueue: grabQueue.value || [], diskMap: localDiskMap.value || {} })
+  function orderCatchUp (cards, mode, _diskToken, offlineIds) {
+    return sortCatchUpCards(cards || [], {
+      mode,
+      pinDownloaded: !SUPPORTS.isTV,
+      grabQueue: grabQueue.value || [],
+      diskMap: localDiskMap.value || {},
+      offlineMediaIds: offlineIds
+    })
   }
 
   function openContinueWatching () {
-    page.navigateTo(page.CONTINUE_WATCHING)
+    const mapped = mapCatchUpSortToLibrary(catchUpSort)
+    const hasBehind = ($catchUpCards || []).length > 0
+    libraryRequest.value = hasBehind
+      ? { status: 'CURRENT', sort: mapped.key, asc: mapped.asc, behindOnly: true, finishedOnly: true }
+      : { status: 'CURRENT', sort: mapped.key, asc: mapped.asc }
+    page.navigateTo(page.TORRENT_MANAGER)
   }
 
   function startOfDayMs (d) {
@@ -212,11 +247,15 @@
       </div>
     {/if}
   {:else}
-    {#if !signedIn}
+    {#if !signedIn && !signInDismissed}
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
-          <span>Sign in to see your own shows here.</span>
+          <span class="signin-text">Add shows to your list or sign in to track them here.</span>
           <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
+          {#if !SUPPORTS.isTV}
+            <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
+          {/if}
         </div>
       </div>
     {/if}
@@ -238,24 +277,17 @@
             onNextDay={() => openDayInSchedule(1)}
           >
             <svelte:fragment slot="actions">
-              {#if signedIn}
+              {#if signedIn && KEEPS_DOWNLOAD_RECORDS}
                 {#if !autoOn}
-                  {#if KEEPS_DOWNLOAD_RECORDS}
-                    <button
-                      type="button"
-                      class="toolbar-state toolbar-state-btn"
-                      use:click={turnAutoGrabOn}
-                      title="Turn on automatic downloads"
-                    >
-                      <span class="state-dot state-dot-off" aria-hidden="true" />
-                      <span>Auto-download off</span>
-                    </button>
-                  {:else}
-                    <span class="toolbar-state">
-                      <span class="state-dot state-dot-off" aria-hidden="true" />
-                      <span>Auto-download off</span>
-                    </span>
-                  {/if}
+                  <button
+                    type="button"
+                    class="toolbar-state toolbar-state-btn"
+                    use:click={turnAutoGrabOn}
+                    title="Turn on automatic downloads"
+                  >
+                    <span class="state-dot state-dot-off" aria-hidden="true" />
+                    <span>Auto-download off</span>
+                  </button>
                 {:else if backlogWords}
                   <div class="backlog-slot" bind:this={backlogSlotEl}>
                     <button
@@ -359,8 +391,8 @@
                   >
                     <span>More</span>
                   </button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
                 </div>
               {/if}
             </div>
@@ -430,6 +462,25 @@
     border-radius: 0.6rem;
     background: rgba(255, 255, 255, 0.05);
     font-size: 1.4rem;
+  }
+  .signin-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.8rem;
+    height: 2.8rem;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .signin-dismiss:hover {
+    background: var(--gray-color-light);
+    color: #fff;
   }
   /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
   @media (pointer: coarse) {
@@ -627,27 +678,64 @@
     box-shadow: var(--tv-shadow-pill) !important;
   }
 
-  /* Android Phone Sign-In row polish (:root.phone only) */
+  /* Android Phone Sign-In row & section gutter polish (:root.phone only) — compact PC aesthetic, no wasted top gap. */
+  :global(:root.phone) .seasonal-sections {
+    padding-top: 8px !important;
+  }
+  :global(:root.phone) .seasonal-sections > .px-20 {
+    padding-inline: 14px !important;
+  }
+  :global(:root.phone) .catchup-title-btn h3 {
+    font-size: 16px !important;
+    line-height: 22px;
+  }
+  :global(:root.phone) .catchup-arrow {
+    display: none !important;
+  }
+  :global(:root.phone) .more-btn {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 10px !important;
+    border-radius: 0.4rem !important;
+    font-size: 12px !important;
+  }
   :global(:root.phone) .phone-signin-wrap {
-    padding-inline: 16px !important;
+    padding-inline: 14px !important;
   }
   :global(:root.phone) .phone-signin-row {
-    min-height: 56px;
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: var(--phone-surface-1, hsl(220, 10%, 11%));
-    justify-content: space-between;
-    gap: 12px;
+    flex-wrap: nowrap !important;
+    min-height: 40px;
+    padding: 6px 6px 6px 12px;
+    margin-bottom: 12px !important;
     border: 0 !important;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  :global(:root.phone) .signin-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: hsla(0, 0%, 100%, 0.8);
   }
   :global(:root.phone) .phone-signin-cta {
-    height: 34px !important;
-    min-height: 34px !important;
-    padding: 0 14px !important;
-    border-radius: 8px !important;
-    background: #ffffff !important;
-    color: hsl(220, 12%, 7%) !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 11px !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-very-light) !important;
+    color: #fff !important;
     font-weight: 700 !important;
-    font-size: 13px !important;
+    font-size: 12px !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .signin-dismiss {
+    width: 28px;
+    height: 28px;
+    margin-left: 0;
+  }
+  :global(:root.phone) .signin-dismiss :global(svg) {
+    width: 15px;
+    height: 15px;
   }
 </style>

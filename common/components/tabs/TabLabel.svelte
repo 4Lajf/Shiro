@@ -1,9 +1,10 @@
 <script>
-  import { getContext } from 'svelte'
+  import { createEventDispatcher, getContext } from 'svelte'
   import { TABS } from '@/components/tabs/Tabs.svelte'
   import { click } from '@/modules/lib/click.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
 
+  const dispatch = createEventDispatcher()
   const tab = {}
   export let name = ''
   export let action = null
@@ -16,6 +17,7 @@
   let el = null
   registerTab(tab)
   $: if (select) selectTab(tab)
+  $: if ($selectedTab === tab && name) dispatch('active', name)
   function activate () {
     ;(action ?? (() => selectTab(tab)))()
     el?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
@@ -23,7 +25,7 @@
 </script>
 
 <!-- The open tab is marked, so an arrow move into the tab row or entering Settings with no focus lands on it (dpadChoice.js openTabFor, 2.52). -->
-<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' bind:this={el} aria-selected={$selectedTab === tab} data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={activate}>
+<div data-dpad-active={$selectedTab === tab ? '' : undefined} aria-selected={$selectedTab === tab ? 'true' : 'false'} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' bind:this={el} data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={activate}>
   <span class='d-flex align-items-center rounded'>
     <slot active={$selectedTab === tab}/>
   </span>

@@ -116,29 +116,17 @@
   .nav-link.drawer:focus-visible > span {
     color: var(--highlight-color) !important;
   }
-  /* Native Android TV Tier 4 rail & More-drawer focus: single cohesive solid-white pill (no double white+blue ring). */
-  :global(:root.tv) .nav-link:focus:not(.drawer) > span:not(.nav-link-text) {
-    box-shadow: none !important;
+  /* On a TV the More menu's focused item also gets the focus ring every other control has: the lighter fill alone was hard to
+     see from a sofa. */
+  :global(:root.tv) .nav-link.drawer:focus-visible {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
   }
-  :global(:root.tv) .nav-link[data-dpad-active]:not(:focus) {
-    background: var(--tv-fill-row-active, rgba(255, 255, 255, 0.09));
-    border-radius: var(--base-border-radius, 0.4rem);
-  }
-  :global(:root.tv) .nav-link.drawer:focus {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-  }
-  :global(:root.tv) .nav-link.drawer:focus > span,
-  :global(:root.tv) .nav-link.drawer:focus .nav-link-text,
-  :global(:root.tv) .nav-link.drawer:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  :global(:root.tv) .nav-link.drawer,
-  :global(:root.tv) .nav-link > span,
-  :global(:root.tv) .nav-link-text {
-    transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease, opacity var(--tv-color-dur, 110ms) ease !important;
+  /* The class twice outweighs the rule under it that clears the ring on focus, so a TV without the tv class keeps it too (review of
+     3 Dec). */
+  @media (hover: none) and (pointer: none) {
+    .nav-link.drawer.drawer:focus-visible {
+      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+    }
   }
   .nav-link:focus-visible:not(.nav-link-text) {
     outline: none !important;
@@ -188,76 +176,74 @@
     .nav-link-text { font-size: 1.4rem !important; }
   }
 
-  /* Android phone bottom nav & More bottom sheet styling (R6 plain elevated highlights, left-aligned 52px drawer rows). */
+  /* A phone's bottom bar: five equal slots, every icon the same size and line weight, centered vertically with its name under it. */
   :global(:root.phone) .navbar-button:not(.w-full) {
     flex: 1 1 0;
     min-width: 0;
+    height: 100%;
+    justify-content: center;
     margin-left: 0 !important;
     margin-right: 0 !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) {
-    width: 100%;
-    height: 52px;
-    padding: 4px 2px 2px !important;
-    min-width: 0 !important;
+    --nav-inactive-color: hsla(var(--white-color-hsl), .52);
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    width: 100%;
+    height: 100% !important;
+    padding: 0 2px !important;
+    min-width: 0 !important;
     gap: 3px;
     background: transparent !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) {
-    padding: 5px 12px;
-    border-radius: 8px !important;
-    transition: background-color 0.16s ease, color 0.16s ease, transform var(--phone-tap, 95ms) ease !important;
+    align-items: center;
+    justify-content: center;
+    width: var(--nav-button-size);
+    height: var(--nav-button-size);
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0.4rem !important;
+    background: transparent !important;
+    transition: color 0.16s ease !important;
   }
-  :global(:root.phone) .nav-link:not(.drawer):active > span:not(.nav-link-text) {
-    transform: scale(0.94);
-    background: hsla(0, 0%, 100%, 0.12);
-  }
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text):not(.inactive) {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%));
-  }
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) :global(svg) {
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(div) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(.phone-more-icon) > :global(svg),
+  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(img) {
+    display: block;
+    width: var(--nav-button-size) !important;
+    height: var(--nav-button-size) !important;
     margin: 0 !important;
     padding: 0 !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
     font-size: 11px !important;
     line-height: 13px;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.01em;
-    color: hsla(0, 0%, 100%, 0.58);
-    transition: color 0.16s ease !important;
   }
   :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.active {
-    color: hsla(0, 0%, 100%, 0.96);
+    font-weight: 600;
   }
   :global(:root.phone) .nav-link.drawer {
     flex-direction: row !important;
     justify-content: flex-start;
     align-items: center;
-    min-height: 52px;
+    min-height: 44px;
     height: auto;
     margin: 0 !important;
-    padding: 12px 16px !important;
-    gap: 14px;
+    padding: 10px 14px !important;
+    gap: 12px;
     border-radius: 0 !important;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
-    transition: background-color 0.12s ease, color 0.12s ease !important;
-  }
-  :global(:root.phone) .nav-link.drawer:active {
-    background: hsla(0, 0%, 100%, 0.09) !important;
-    transform: none !important;
-    opacity: 1 !important;
-  }
-  :global(:root.phone .phone-more-group) > .navbar-button:last-child .nav-link.drawer,
-  :global(:root.phone .phone-more-footer) .nav-link.drawer {
-    border-bottom: 0;
   }
   :global(:root.phone) .nav-link.drawer .nav-link-text {
     text-align: left !important;
-    font-size: 15px !important;
+    font-size: 14px !important;
     font-weight: 600;
     color: hsla(0, 0%, 100%, 0.9);
-    transition: color 0.12s ease !important;
   }
 </style>

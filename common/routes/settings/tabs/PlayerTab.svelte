@@ -335,11 +335,18 @@
     await refreshShaderInventory()
   }
 
-  function gpuBadgeClass (load) {
-    if (load === 'Heavy') return 'gpu-heavy'
-    if (load === 'Medium') return 'gpu-medium'
-    if (load === 'Light') return 'gpu-light'
-    return 'gpu-none'
+  function gpuToneClass (load) {
+    if (load === 'Heavy') return 'gpu-tag-heavy'
+    if (load === 'Medium') return 'gpu-tag-medium'
+    if (load === 'Light') return 'gpu-tag-light'
+    return 'gpu-tag-none'
+  }
+
+  function gpuToneLabel (load) {
+    if (load === 'Heavy') return 'Heavy GPU use'
+    if (load === 'Medium') return 'Moderate GPU use'
+    if (load === 'Light') return 'Light GPU use'
+    return 'No GPU impact'
   }
 
   export let settings
@@ -731,22 +738,27 @@
   />
 </SettingCard>
 <SettingCard title='Subtitle vertical position' description='Move subtitles up or down on screen (100% is default bottom, lower values lift subtitles higher).'>
-  <div class='d-flex align-items-center gap-10 mw-full w-300'>
+  <div class='sub-pos-row d-flex align-items-center mw-full w-300'>
     <input
       type='range'
       min='0'
       max='100'
       step='1'
       aria-label='Subtitle vertical position'
-      class='flex-grow-1'
-      style='--range-pct: {previewSubPos}%'
+      class='sub-pos-slider'
+      style='--range-pct: {previewSubPos}%;'
       value={previewSubPos}
       on:input={(e) => { settings.subtitlePos = Number(e.currentTarget.value) }}
     />
-    <span class='font-size-12 text-nowrap' style='min-width: 3.8rem; text-align: right'>{previewSubPos}%</span>
-    {#if previewSubPos !== 100}
-      <button type='button' class='btn btn-sm btn-secondary' on:click={() => { settings.subtitlePos = 100 }}>Reset</button>
-    {/if}
+    <span class='sub-pos-val font-size-12 text-nowrap flex-shrink-0'>{previewSubPos}%</span>
+    <button
+      type='button'
+      class='btn btn-sm btn-secondary sub-pos-reset flex-shrink-0'
+      style={previewSubPos === 100 ? 'visibility: hidden; pointer-events: none;' : ''}
+      tabindex={previewSubPos === 100 ? -1 : 0}
+      aria-hidden={previewSubPos === 100 ? 'true' : undefined}
+      on:click={() => { settings.subtitlePos = 100 }}
+    >Reset</button>
   </div>
 </SettingCard>
 <SettingCard title='Subtitle preview' description='Live preview of how subtitles look with your current size, position, box, and styling settings.'>
@@ -955,7 +967,7 @@
     <div class='shader-guide'>
       <div class='d-flex align-items-center justify-content-between gap-10 mb-5'>
         <strong class='font-size-14'>{activeShaderPreset.label}</strong>
-        <span class='gpu-pill {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU: {activeShaderPreset.costDots} {activeShaderPreset.gpuLoad}</span>
+        <span class='shader-gpu-tag {gpuToneClass(activeShaderPreset.gpuLoad)} text-nowrap'>{gpuToneLabel(activeShaderPreset.gpuLoad)}</span>
       </div>
       <div class='font-size-12 text-muted'>{activeShaderPreset.summary}</div>
       <div class='font-size-12 mt-5'><span class='font-weight-semi-bold'>Best for:</span> <span class='text-muted'>{activeShaderPreset.bestFor}</span></div>
@@ -963,9 +975,9 @@
         <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiru will fall back to Light Sharpen if frames drop.</div>
       {/if}
     </div>
-    <div class='custom-switch fit-content'>
+    <div class='custom-switch fit-content shader-adv-switch'>
       <input type='checkbox' id='player-shader-advanced' bind:checked={settings.playerShaderAdvanced} />
-      <label for='player-shader-advanced' class='font-size-12 text-muted'>Show individual Anime4K modes & custom shaders</label>
+      <label for='player-shader-advanced' class='font-size-12 text-muted'>Show individual Anime4K modes &amp; custom shaders</label>
     </div>
   </div>
 </SettingCard>
@@ -994,18 +1006,18 @@
           {#each shaderInventory.customShaders as sh (sh.name)}
             {@const enabled = activeCustomList.includes(sh.name)}
             {@const orderIdx = activeCustomList.indexOf(sh.name)}
-            <div class='settings-subrow d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light'>
-              <label class='d-flex align-items-center gap-10 mb-0 mw-0 flex-grow-1 pointer'>
-                <input type='checkbox' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
-                <div class='mw-0 text-truncate'>
-                  <div class='font-size-12 font-weight-semi-bold text-truncate'>
+            <div class='custom-shader-row d-flex align-items-center justify-content-between gap-10 p-5 px-10'>
+              <div class='custom-checkbox mw-0 flex-grow-1 d-flex align-items-center'>
+                <input type='checkbox' id='custom-shader-{sh.name}' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
+                <label for='custom-shader-{sh.name}' class='mb-0 mw-0 flex-grow-1 pointer'>
+                  <span class='font-size-12 font-weight-semi-bold text-truncate d-block'>
                     {#if enabled}<span class='text-primary mr-5'>#{orderIdx + 1}</span>{/if}{sh.name}
-                  </div>
+                  </span>
                   {#if sh.desc}
-                    <div class='font-size-11 text-muted text-truncate'>{sh.desc}</div>
+                    <span class='font-size-11 text-muted text-truncate d-block'>{sh.desc}</span>
                   {/if}
-                </div>
-              </label>
+                </label>
+              </div>
               <div class='d-flex align-items-center gap-5 flex-shrink-0'>
                 {#if enabled}
                   <button type='button' class='btn btn-square btn-sm btn-secondary' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
@@ -1362,6 +1374,74 @@
   .kb-key-btn.kb-custom {
     border-color: rgba(120, 175, 255, 0.65);
     color: #a9cbff;
+  }
+  .sub-pos-row {
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  .sub-pos-slider {
+    flex: 1 1 auto;
+    min-width: 110px;
+    width: auto !important;
+  }
+  .sub-pos-val {
+    width: 3.6rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .sub-pos-reset {
+    width: auto !important;
+    min-width: 5.2rem;
+    padding-inline: 1rem;
+  }
+  .shader-guide {
+    background: var(--dark-color);
+    border: 0;
+    border-radius: 0.4rem;
+    padding: 12px;
+  }
+  .shader-pack-foot {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
+  }
+  .shader-dl-btn {
+    width: 100%;
+  }
+  .shader-gpu-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 0.4rem;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .gpu-tag-none {
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .gpu-tag-light {
+    background: rgba(93, 198, 72, 0.14);
+    color: #9ce68b;
+  }
+  .gpu-tag-medium {
+    background: rgba(245, 185, 66, 0.14);
+    color: #f7cf78;
+  }
+  .gpu-tag-heavy {
+    background: rgba(232, 92, 92, 0.16);
+    color: #f59b9b;
+  }
+  .shader-adv-switch :global(label) {
+    font-size: 12px !important;
+    line-height: 18px !important;
+    padding-left: 44px !important;
+  }
+  .custom-shader-row {
+    border-radius: 0.4rem;
+    background: var(--dark-color);
   }
   .kb-key-btn.kb-listening {
     border-color: #f5b942;

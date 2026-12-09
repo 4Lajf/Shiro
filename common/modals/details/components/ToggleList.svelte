@@ -99,4 +99,10 @@
     margin-top: -1rem;
     margin-bottom: -1.6rem;
   }
+  :global(:root.phone) .gallery {
+    gap: 10px;
+  }
+  :global(:root.phone) .gallery :global(.item.small-card) {
+    width: 136px !important;
+  }
 </style>

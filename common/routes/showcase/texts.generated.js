@@ -3,6 +3,24 @@ export const POPUPS = [
  {
   "kind": "message",
   "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Downloading Clip Maker add-on...",
+  "description": "Shiru will keep it updated automatically. You can turn it off anytime in Settings > Player."
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Clip Maker ready",
+  "description": "Press R while watching to record MP4 clips or GIFs."
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Could not download Clip Maker add-on",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Automatic downloads on",
   "description": null
  },
@@ -22,6 +40,18 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/components/MediaHandler.svelte",
   "title": "Could not open the file",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/RemoteStatusBanner.svelte",
+  "title": "Wake signal sent to ${serverLabel}",
+  "description": "Waiting for your PC to come online..."
+ },
+ {
+  "kind": "error",
+  "file": "common/components/RemoteStatusBanner.svelte",
+  "title": "Could not wake PC",
   "description": null
  },
  {
@@ -73,6 +103,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "success",
+  "file": "common/components/ShowContextMenu.svelte",
+  "title": null,
+  "description": null
+ },
+ {
   "kind": "message",
   "file": "common/components/ShowContextMenu.svelte",
   "title": null,
@@ -94,6 +130,42 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/components/ShowContextMenu.svelte",
   "title": null,
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/ShowContextMenu.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Exported MAL XML",
+  "description": "${entries.length} list entries saved."
+ },
+ {
+  "kind": "success",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Exported Local List JSON",
+  "description": "${entries.length} list entries saved."
+ },
+ {
+  "kind": "warning",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "No valid anime entries found in file",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Imported ${imported} anime into Local List",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/localList/LocalListCard.svelte",
+  "title": "Could not import list file",
   "description": null
  },
  {
@@ -131,6 +203,48 @@ export const POPUPS = [
   "file": "common/modals/UpdateModal.svelte",
   "title": null,
   "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modals/details/DetailsModal.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modals/details/DetailsModal.svelte",
+  "title": "${showName} · Episode ${res.picker.episode}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modals/details/DetailsModal.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/modals/details/DetailsModal.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modals/details/DetailsModal.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modals/details/components/EpisodeList.svelte",
+  "title": "Watched up to episode ${picked.episode}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modals/details/components/EpisodeList.svelte",
+  "title": "Your progress was not saved",
+  "description": "Your list did not take the change. Try again in a moment."
  },
  {
   "kind": "success",
@@ -247,10 +361,34 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "success",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Queued ${queued} episode${queued === 1 ? '' : 's'} from ${cleanGroup}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
+  "title": "Could not queue selected episodes from this group.",
+  "description": null
+ },
+ {
   "kind": "error",
   "file": "common/modules/anime/animeschedule.js",
   "title": "Schedule not loaded",
   "description": "The schedule could not be loaded. Try again in a minute."
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/animeNotes.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/animeNotes.js",
+  "title": null,
+  "description": null
  },
  {
   "kind": "success",
@@ -321,8 +459,44 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/modules/player/util.js",
+  "title": "Screenshot saved to PC",
+  "description": "${up.filename || filename}${includeSubs ? '' : ' (no subtitles)'}"
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/player/util.js",
+  "title": "Could not send screenshot to PC",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot saved",
+  "description": "${savedDisk.filename} (saved to folder and clipboard)"
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot saved",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/player/util.js",
   "title": "Screenshot",
-  "description": "Saved screenshot to clipboard."
+  "description": "Saved screenshot to clipboard${includeSubs ? '' : ' (no subtitles)'}."
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot downloaded",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/player/util.js",
+  "title": "Screenshot failed",
+  "description": null
  },
  {
   "kind": "error",
@@ -346,6 +520,120 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/modules/providers/helper.js",
   "title": "Your list was not updated",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Deleted from remote server",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Could not delete remote episode",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Paired with ${res.serverName || 'PC'}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Pairing failed",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/client.js",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Could not reach remote server",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "No remote server set up",
+  "description": "Configure one in Settings → Client."
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Sent to ${label}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/client.js",
+  "title": "Could not send to ${label}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/hostBridge.js",
+  "title": "Queued from remote device",
+  "description": "${showName}${epText}"
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/hostBridge.js",
+  "title": "Queued from remote device",
+  "description": "${showName}${epText}"
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/offlineCache.js",
+  "title": "Saved for offline viewing",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/offlineCache.js",
+  "title": "Offline save failed",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Search from ${from}",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Opened from ${from}",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Continuing from ${from}",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Starting from ${from}",
+  "description": "${media.title?.userPreferred || ''} · Ep ${episode}"
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Handed off to TV",
+  "description": "${title}${snap.episode != null ? ` · Ep ${snap.episode}` : ''}"
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/tvCast.js",
+  "title": "Could not reach TV",
   "description": null
  },
  {
@@ -383,6 +671,12 @@ export const POPUPS = [
   "file": "common/modules/settings.js",
   "title": "Sign-in ${isExpired ? 'expired' : 'expires soon'}",
   "description": "Your AniList sign-in for ${profile.viewer.data.Viewer.name} ${isExpired ? 'has expired' : 'expires soon'}. Open Profiles and sign in again to keep your list up to date."
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/settings.js",
+  "title": "Failed to sign in with MyAnimeList. Please try again.",
+  "description": null
  },
  {
   "kind": "error",
@@ -489,6 +783,12 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/library/LibraryPage.svelte",
+  "title": "Could not refresh your library",
+  "description": "Check your connection and try again."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/library/LibraryPage.svelte",
   "title": "Some files were not deleted",
   "description": "Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program."
  },
@@ -553,6 +853,18 @@ export const POPUPS = [
   "description": "Try again in a moment."
  },
  {
+  "kind": "message",
+  "file": "common/routes/library/LibraryPage.svelte",
+  "title": "No anime in this tab to pick from.",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/library/LibraryPage.svelte",
+  "title": "Random pick: ${anilistClient.title(picked.media)}",
+  "description": null
+ },
+ {
   "kind": "warning",
   "file": "common/routes/library/components/DownloadDrawer.svelte",
   "title": "Files checked",
@@ -569,6 +881,24 @@ export const POPUPS = [
   "file": "common/routes/library/components/DownloadDrawer.svelte",
   "title": "Your downloads could not be checked",
   "description": "A folder could not be read. Check that it is still there."
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
+  "title": "All available episodes are already saved offline",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
+  "title": "Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/library/components/LibraryDetailsPanel.svelte",
+  "title": "Could not save episodes offline",
+  "description": null
  },
  {
   "kind": "success",
@@ -633,12 +963,6 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
-  "title": "This one cannot be played",
-  "description": "Its sound is in a format Shiru cannot play. Try another one, or turn off \"Play the best one without asking\" in Settings → Extensions."
- },
- {
-  "kind": "error",
-  "file": "common/routes/player/PlayerPage.svelte",
   "title": "Drop a video file (.mkv, .mp4, .webm, etc.).",
   "description": null
  },
@@ -646,6 +970,114 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "No online subtitles found for this episode",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not download subtitle",
+  "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Load an external or online subtitle first",
+  "description": "Add a subtitle file or download one from Online Subtitles, then run Auto-Sync."
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Auto-sync requires a local video file on disk",
+  "description": "You can still fine-tune timing with Subtitle Delay (Shift + , / .)."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Subtitles auto-synced",
+  "description": "Aligned timing with ${res.tool || 'auto-sync tool'}."
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not auto-sync subtitles",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Auto-sync failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Copied subtitle line",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not copy subtitle line",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Clip Maker ready",
+  "description": "Choose your clip range and press Export."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "End time must be after start time",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Saved ${formatLabel} clip",
+  "description": "${res.filename}${subNote}"
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Clip export failed",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Clip export failed",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Clip export cancelled",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Marked Completed${scoreLabel}",
+  "description": "${anilistClient.title(targetMedia)} · Completed on ${seriesCompletedTodayLabel}"
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not save rating to list",
+  "description": "Please check your connection or list login and try again."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Could not save rating to list",
   "description": null
  },
  {
@@ -664,7 +1096,13 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "This video cannot be played",
-  "description": "It could not be loaded, or its format is not supported. Try another one, or turn off \"Play the best one without asking\" in Settings → Extensions."
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Not a subtitle file",
+  "description": null
  },
  {
   "kind": "error",
@@ -682,6 +1120,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
   "title": "Not a subtitle file",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/player/PlayerPage.svelte",
+  "title": "Subtitles added",
   "description": null
  },
  {
@@ -763,6 +1207,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/routes/search/components/SearchBar.svelte",
+  "title": "Voice search unavailable",
+  "description": "Install Google Speech Services on this device to use voice search."
+ },
+ {
   "kind": "message",
   "file": "common/routes/seasonal/components/MissedPosterCard.svelte",
   "title": "${anilistClient.title(media)} · Episode ${picker.episode}",
@@ -818,9 +1268,195 @@ export const POPUPS = [
  },
  {
   "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Not a Shiru pairing QR code",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "QR scan failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Library & watch progress synced",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Library sync failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Broadcasted library sync on your network",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Local network library sync is turned off",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Could not update server",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Wake-on-LAN configured",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Manual Wake-on-LAN step needed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "TV Wake-on-LAN relay started",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Could not start TV WoL relay",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Could not send Wake-on-LAN signal",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Wake signal sent",
+  "description": "Sent via ${via}. Checking connection in 6 seconds…"
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "${check.data?.serverName || 'PC'} is awake and connected",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Found ${list[0].serverName}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Found ${list[0].serverName}",
+  "description": "Tap the chip below to switch to ${list[0].url} and re-pair."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Found ${list.length} Shiru servers on your network",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "No Shiru PC found on Wi-Fi",
+  "description": "Make sure \"Share with TV & devices\" is enabled in Home network (LAN) mode on your PC."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Remote host failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Ready for TV connections",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Could not update server",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Remote host updated",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Access token regenerated",
+  "description": "Paired TVs will need the new token or a fresh pairing code."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Paired with ${res.serverName || 'PC'}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Pairing failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Connected",
+  "description": "${res.data?.serverName || 'Remote server'} · ${res.data?.counts?.episodes ?? 0} saved episode${(res.data?.counts?.episodes ?? 0) === 1 ? '' : 's'}"
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Connection failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "Remote library updated",
+  "description": "${res.episodes.length} saved episode${res.episodes.length === 1 ? '' : 's'}"
+ },
+ {
+  "kind": "error",
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "title": "Import failed",
   "description": "The clipboard does not hold copied settings."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "title": "Settings exported to file",
+  "description": "Passwords and keys were omitted for safety."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "title": "Export failed",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "title": "Import failed",
+  "description": "Choose a valid Shiru settings .json backup file."
  },
  {
   "kind": "error",
@@ -853,6 +1489,12 @@ export const POPUPS = [
   "description": "The log could not be cleared."
  },
  {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "title": "Could not update startup setting",
+  "description": null
+ },
+ {
   "kind": "success",
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "title": "Notifications reset",
@@ -871,10 +1513,88 @@ export const POPUPS = [
   "description": "Every extension you added is gone."
  },
  {
+  "kind": "info",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Nothing to clean up",
+  "description": "Your library is within the configured limits."
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Cleanup preview: ${count} episode${count === 1 ? '' : 's'} (${freed})",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "title": "Freed ${fastPrettyBytes(res?.freedBytes || 0)}",
+  "description": "Removed ${res?.deleted?.length || 0} episode${(res?.deleted?.length || 0) === 1 ? '' : 's'}."
+ },
+ {
   "kind": "warning",
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "title": "Nothing chosen",
   "description": "The download folder was not changed."
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/settings/tabs/ExtensionTab.svelte",
+  "title": "Source conflict",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Imported ${imported.length} subtitle font${imported.length === 1 ? '' : 's'}",
+  "description": "Available for plain subtitles alongside embedded MKV fonts."
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Some font files were skipped",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Anime4K v${res.anime4kVersion || ANIME4K_RELEASE.version} installed",
+  "description": "${res.anime4kCount || 37} official shaders ready. Anime4K: Auto is ready to use."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Could not install Anime4K",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Anime4K shaders removed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Imported ${imported.length} GLSL shader${imported.length === 1 ? '' : 's'}",
+  "description": "Switched Video enhancement to Custom GLSL Shader Chain."
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Imported ${imported.length} GLSL shader${imported.length === 1 ? '' : 's'}",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Some files were skipped",
+  "description": null
  },
  {
   "kind": "error",
@@ -887,6 +1607,48 @@ export const POPUPS = [
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
   "title": "Nothing chosen",
   "description": "The player app was not changed."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Clip Maker ready",
+  "description": "Press R while watching to record MP4 clips or GIFs."
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Could not download Clip Maker add-on",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Clip & GIF Recorder turned off",
+  "description": "Clip Maker add-on files were removed to free disk space."
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Choose a regular key (modifier-only keys cannot be bound alone).",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}",
+  "description": "Swapped previous key with ${res.swappedWith.desc}."
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "Bound ${formatKeyCode(event.code)} to ${targetMeta?.desc || 'action'}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "title": "All keyboard shortcuts reset to defaults",
+  "description": null
  },
  {
   "kind": "message",
@@ -1065,6 +1827,42 @@ export const POPUPS = [
 ]
 export const HOVER_TEXTS = [
  {
+  "file": "common/components/AnimeNoteBadge.svelte",
+  "kind": "hoverTip",
+  "text": null,
+  "madeBy": "tip"
+ },
+ {
+  "file": "common/components/AnimeNoteBadge.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "tip"
+ },
+ {
+  "file": "common/components/AnimeNoteBadge.svelte",
+  "kind": "hoverTip",
+  "text": null,
+  "madeBy": "tip"
+ },
+ {
+  "file": "common/components/AnimeNoteBadge.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "tip"
+ },
+ {
+  "file": "common/components/AnimeNoteModal.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "title"
+ },
+ {
+  "file": "common/components/AnimeNoteModal.svelte",
+  "kind": "title",
+  "text": "Close",
+  "madeBy": null
+ },
+ {
   "file": "common/components/CalendarPicker.svelte",
   "kind": "title",
   "text": "Clear",
@@ -1087,6 +1885,18 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "fingerprint.shown"
+ },
+ {
+  "file": "common/components/Miniplayer.svelte",
+  "kind": "title",
+  "text": "Minimize",
+  "madeBy": null
+ },
+ {
+  "file": "common/components/Miniplayer.svelte",
+  "kind": "title",
+  "text": "Exit",
+  "madeBy": null
  },
  {
   "file": "common/components/OtherFiles.svelte",
@@ -1113,6 +1923,24 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
+  "file": "common/components/RemoteStatusBanner.svelte",
+  "kind": "title",
+  "text": "Retry connection",
+  "madeBy": null
+ },
+ {
+  "file": "common/components/RemoteStatusBanner.svelte",
+  "kind": "title",
+  "text": "Dismiss",
+  "madeBy": null
+ },
+ {
+  "file": "common/components/Scoring.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "st"
+ },
+ {
   "file": "common/components/Scoring.svelte",
   "kind": "title",
   "text": "Your list entry",
@@ -1121,32 +1949,14 @@ export const HOVER_TEXTS = [
  {
   "file": "common/components/Scoring.svelte",
   "kind": "title",
-  "text": "Close",
+  "text": "Close (Esc)",
   "madeBy": null
- },
- {
-  "file": "common/components/Scoring.svelte",
-  "kind": "title",
-  "text": null,
-  "madeBy": "anilistClient.title"
- },
- {
-  "file": "common/components/Scoring.svelte",
-  "kind": "title",
-  "text": null,
-  "madeBy": "favourite"
  },
  {
   "file": "common/components/Scoring.svelte",
   "kind": "title",
   "text": null,
   "madeBy": "item.name"
- },
- {
-  "file": "common/components/Scoring.svelte",
-  "kind": "title",
-  "text": "Mark all {allEpisodes} episodes as watched",
-  "madeBy": null
  },
  {
   "file": "common/components/Scoring.svelte",
@@ -1224,12 +2034,6 @@ export const HOVER_TEXTS = [
   "file": "common/components/banner/FullBanner.svelte",
   "kind": "title",
   "text": "Average score",
-  "madeBy": null
- },
- {
-  "file": "common/components/banner/FullBanner.svelte",
-  "kind": "title",
-  "text": "Studio",
   "madeBy": null
  },
  {
@@ -1326,13 +2130,19 @@ export const HOVER_TEXTS = [
   "file": "common/components/localList/LocalListCard.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "CARD_TITLE"
+  "madeBy": "cardTitle"
  },
  {
   "file": "common/components/navigation/components/NavLink.svelte",
   "kind": "title",
   "text": null,
   "madeBy": "labelShown"
+ },
+ {
+  "file": "common/components/overlays/NestedDropdown.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "triggerTitle"
  },
  {
   "file": "common/components/overlays/NestedDropdown.svelte",
@@ -1451,12 +2261,6 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/ShowVideos.svelte",
   "kind": "title",
-  "text": "Videos",
-  "madeBy": null
- },
- {
-  "file": "common/modals/ShowVideos.svelte",
-  "kind": "title",
   "text": null,
   "madeBy": "current.fullLabel"
  },
@@ -1477,6 +2281,60 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "staticMedia.title.userPreferred"
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Previous Episode",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Rewind {seekSec}s",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Play / Pause",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Forward {seekSec}s",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Next Episode",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Volume Down",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Mute / Unmute",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Volume Up",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/TvRemoteModal.svelte",
+  "kind": "title",
+  "text": "Stop Playback",
+  "madeBy": null
  },
  {
   "file": "common/modals/UpdateModal.svelte",
@@ -1500,7 +2358,7 @@ export const HOVER_TEXTS = [
   "file": "common/modals/details/DetailsModal.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "altTitles.join"
+  "madeBy": "altTitle"
  },
  {
   "file": "common/modals/details/DetailsModal.svelte",
@@ -1511,14 +2369,38 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/details/DetailsModal.svelte",
   "kind": "title",
-  "text": "Copy link (right-click opens the site)",
+  "text": "More options",
   "madeBy": null
  },
  {
   "file": "common/modals/details/DetailsModal.svelte",
   "kind": "title",
-  "text": "Copy link (right-click opens the site)",
+  "text": "More options",
   "madeBy": null
+ },
+ {
+  "file": "common/modals/details/DetailsModal.svelte",
+  "kind": "title",
+  "text": "Open on AniList",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/details/DetailsModal.svelte",
+  "kind": "title",
+  "text": "Open on MyAnimeList",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/details/DetailsModal.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "node.title"
+ },
+ {
+  "file": "common/modals/details/DetailsModal.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "node.title"
  },
  {
   "file": "common/modals/details/DetailsModal.svelte",
@@ -1537,6 +2419,12 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": "Reverse Episodes",
   "madeBy": null
+ },
+ {
+  "file": "common/modals/details/DetailsModal.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "shownTitle"
  },
  {
   "file": "common/modals/details/components/CastAndStaff.svelte",
@@ -1577,8 +2465,26 @@ export const HOVER_TEXTS = [
  {
   "file": "common/modals/details/components/Details.svelte",
   "kind": "title",
-  "text": "Copy link (right-click opens the site)",
+  "text": "Open ${link.label}",
   "madeBy": null
+ },
+ {
+  "file": "common/modals/details/components/EpisodeList.svelte",
+  "kind": "title",
+  "text": "Ep ${pageSpan(slot.page)}",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/details/components/EpisodeList.svelte",
+  "kind": "title",
+  "text": "Ep ${pageSpan(slot.page)}",
+  "madeBy": null
+ },
+ {
+  "file": "common/modals/details/components/EpisodeList.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "sheetFor"
  },
  {
   "file": "common/modals/details/components/Following.svelte",
@@ -1731,10 +2637,10 @@ export const HOVER_TEXTS = [
   "madeBy": "mirrorFor.title"
  },
  {
-  "file": "common/modals/torrent/components/TorrentCard.svelte",
+  "file": "common/modals/torrent/components/ReleaseSearch.svelte",
   "kind": "title",
   "text": null,
-  "madeBy": "usenetReady"
+  "madeBy": "item.result?.title"
  },
  {
   "file": "common/modals/torrent/components/TorrentCard.svelte",
@@ -1851,6 +2757,18 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
+  "file": "common/routes/history/HistoryStatsPage.svelte",
+  "kind": "title",
+  "text": "Remove entry",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/home/components/SeasonalSections.svelte",
+  "kind": "title",
+  "text": "Dismiss",
+  "madeBy": null
+ },
+ {
   "file": "common/routes/home/components/SeasonalSections.svelte",
   "kind": "title",
   "text": "Turn on automatic downloads",
@@ -1919,6 +2837,42 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/library/LibraryPage.svelte",
   "kind": "title",
+  "text": "Sort and filter",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Pick a random anime from this tab",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Refresh library",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "activeStatus"
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Reverse sort direction",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Select watched and finished shows",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
   "text": "Library ${formatBytes(drive.library)} · other files ${formatBytes(Math.max(0, drive.total - drive.free - drive.library))} · free ${formatBytes(drive.free)}",
   "madeBy": null
  },
@@ -1926,6 +2880,18 @@ export const HOVER_TEXTS = [
   "file": "common/routes/library/LibraryPage.svelte",
   "kind": "title",
   "text": "Downloads in the Downloads bar not tied to a show in your Library (unfinished, paused, or not on your list). Click to open Downloads.",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Sort and filter",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/LibraryPage.svelte",
+  "kind": "title",
+  "text": "Library actions",
   "madeBy": null
  },
  {
@@ -2039,13 +3005,19 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/library/components/LibraryEpisodeCard.svelte",
   "kind": "title",
-  "text": "On disk",
+  "text": "Downloaded",
   "madeBy": null
  },
  {
   "file": "common/routes/library/components/LibraryEpisodeCard.svelte",
   "kind": "title",
-  "text": "Not on disk",
+  "text": "Saved on {remoteLabel}",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/components/LibraryEpisodeCard.svelte",
+  "kind": "title",
+  "text": "Not downloaded",
   "madeBy": null
  },
  {
@@ -2065,6 +3037,36 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "file.path"
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
+  "text": "Cancel transfer",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "isPaused"
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
+  "text": "Cancel download on PC",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "isSavedOffline"
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
+  "text": "Delete from {label}",
+  "madeBy": null
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
@@ -2087,6 +3089,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
+  "text": "Rewind",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
   "text": "Minimize",
   "madeBy": null
  },
@@ -2105,7 +3113,19 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
+  "text": null,
+  "madeBy": "SUPPORTS.isTV"
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
   "text": "{hasNext ? `Next` : `No Next Episode`}",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Fast Forward",
   "madeBy": null
  },
  {
@@ -2141,6 +3161,60 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
+  "text": "Night Mode active (click to cycle)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Sleep Timer active (click to cancel)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Click to compare with original",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Software decoding active",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Click to clear A-B Loop",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Lock Screen Touches",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Chapters [PgUp / PgDn]",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Episodes [E]",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Quick Actions [Q]",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
   "text": "More",
   "madeBy": null
  },
@@ -2148,6 +3222,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/player/PlayerPage.svelte",
   "kind": "title",
   "text": "Keybinds [`]",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": "Send to TV / TV Remote",
   "madeBy": null
  },
  {
@@ -2351,8 +3431,20 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/search/components/SearchBar.svelte",
   "kind": "title",
+  "text": "Filters",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/search/components/SearchBar.svelte",
+  "kind": "title",
   "text": null,
   "madeBy": "advancedSearch"
+ },
+ {
+  "file": "common/routes/search/components/SearchBar.svelte",
+  "kind": "title",
+  "text": "Voice search",
+  "madeBy": null
  },
  {
   "file": "common/routes/search/components/SearchBar.svelte",
@@ -2370,12 +3462,6 @@ export const HOVER_TEXTS = [
   "file": "common/routes/search/components/SearchBar.svelte",
   "kind": "title",
   "text": "Dubbed Audio",
-  "madeBy": null
- },
- {
-  "file": "common/routes/search/components/SearchBar.svelte",
-  "kind": "title",
-  "text": "Image Search",
   "madeBy": null
  },
  {
@@ -2403,18 +3489,6 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
-  "file": "common/routes/seasonal/ContinueWatchingPage.svelte",
-  "kind": "title",
-  "text": "Back",
-  "madeBy": null
- },
- {
-  "file": "common/routes/seasonal/ContinueWatchingPage.svelte",
-  "kind": "title",
-  "text": "Refresh",
-  "madeBy": null
- },
- {
   "file": "common/routes/seasonal/components/MissedPosterCard.svelte",
   "kind": "title",
   "text": null,
@@ -2430,7 +3504,7 @@ export const HOVER_TEXTS = [
   "file": "common/routes/seasonal/components/MissedPosterCard.svelte",
   "kind": "hoverTip",
   "text": null,
-  "madeBy": "groupTip"
+  "madeBy": "cardFocusTip"
  },
  {
   "file": "common/routes/seasonal/components/MissedPosterCard.svelte",
@@ -2571,6 +3645,12 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
+  "file": "common/routes/settings/SettingsPage.svelte",
+  "kind": "title",
+  "text": "Extension update available",
+  "madeBy": null
+ },
+ {
   "file": "common/routes/settings/components/ForkCard.svelte",
   "kind": "title",
   "text": null,
@@ -2589,6 +3669,180 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Accept TV downloads & stream library",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Network access",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Server name and port",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Address for your TV",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Pair a TV",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Regenerate token",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Allow TV to delete saved episodes",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Wake-on-LAN (wake this PC from TV/phone)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Connected devices",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Broadcast library updates on local network",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Send downloads to a remote server",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Server type",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Server address",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Away / Tailscale backup URL (optional)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Wake-on-LAN MAC address",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Remote Wake URL (away from home, optional)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Auto-wake PC when opening Shiru",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "SUPPORTS.isTV"
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Act as Wake-on-LAN relay for PC",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Pair with 6-digit code",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Access token",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Connection",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Stream saved episodes from server",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Remote stream quality",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Sync library & watch progress",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Notify when new episodes finish on PC",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Phone offline storage cap",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Smart download next episodes on Wi-Fi",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
+  "text": "Auto-delete watched offline episodes",
+  "madeBy": null
+ },
+ {
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "kind": "title",
   "text": "About this app",
@@ -2598,6 +3852,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/tabs/AppTab.svelte",
   "kind": "title",
   "text": "Update channel",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "kind": "title",
+  "text": "Launch on system startup",
   "madeBy": null
  },
  {
@@ -2706,6 +3966,36 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/tabs/ClientTab.svelte",
   "kind": "title",
   "text": "Resume the last download at start",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Automatic library cleanup",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Maximum library size",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Delete watched episodes after",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Protect favourite shows",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ClientTab.svelte",
+  "kind": "title",
+  "text": "Warn on mobile data",
   "madeBy": null
  },
  {
@@ -2831,6 +4121,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ExtensionTab.svelte",
   "kind": "title",
+  "text": "Run setup",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ExtensionTab.svelte",
+  "kind": "title",
   "text": "Settings",
   "madeBy": null
  },
@@ -2850,6 +4146,18 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/tabs/ExtensionTab.svelte",
   "kind": "title",
   "text": "Its results include adult content",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ExtensionTab.svelte",
+  "kind": "title",
+  "text": "Copy Tailscale URL",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/ExtensionTab.svelte",
+  "kind": "title",
+  "text": "Choose a local extension folder",
   "madeBy": null
  },
  {
@@ -3029,6 +4337,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/InterfaceTab.svelte",
   "kind": "title",
+  "text": "Ask who's watching on startup",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/InterfaceTab.svelte",
+  "kind": "title",
   "text": "Hide my anime",
   "madeBy": null
  },
@@ -3101,13 +4415,127 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
   "kind": "title",
+  "text": "Subtitle fonts (Android)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Delete font",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
   "text": "Fast subtitle rendering",
   "madeBy": null
  },
  {
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
   "kind": "title",
-  "text": "Subtitle resolution limit",
+  "text": "Subtitle size",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Subtitle background box",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "ASS subtitle styling",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Subtitle vertical position",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Subtitle preview",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Jimaku API key (optional)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Dual subtitle position",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Dual subtitle styling",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Night Mode (volume leveling)",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Dialogue boost",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Audio channel mix",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Audio equalizer preset",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Include subtitles in screenshots",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Save screenshots to folder",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Zoom & aspect ratio",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Hardware decoding",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "HDR tone-mapping",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Smooth motion (PC)",
   "madeBy": null
  },
  {
@@ -3149,6 +4577,42 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
   "kind": "title",
+  "text": "Picture enhancement",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Custom .glsl shaders",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Move up",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Move down",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Delete shader",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Match TV refresh rate",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
   "text": "Seek duration",
   "madeBy": null
  },
@@ -3180,6 +4644,30 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/tabs/PlayerTab.svelte",
   "kind": "title",
   "text": "External video player",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Record anime clips & GIFs",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Default clip format",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Burn in subtitles by default",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/PlayerTab.svelte",
+  "kind": "title",
+  "text": "Reset to default ({item.defaultLabel})",
   "madeBy": null
  },
  {

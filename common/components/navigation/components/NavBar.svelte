@@ -9,6 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { unreadCount } from '@/modules/notification/manager.js'
+  import { Bell, Menu, X } from 'lucide-svelte'
   import { onMount, onDestroy } from 'svelte'
 
   /** @type {boolean} */
@@ -71,7 +72,7 @@
    *
    * @type {string[]}
    */
-  const PHONE_PRIMARY_TABS = [page.HOME, page.SEARCH, page.SCHEDULE, page.TORRENT_MANAGER]
+  const PHONE_PRIMARY_TABS = [page.HOME, page.TORRENT_MANAGER, page.SEARCH, page.SCHEDULE]
   const PHONE_DRAWER_ORDER = [modal.PROFILE, modal.NOTIFICATIONS, page.WATCH_TOGETHER, page.SETTINGS, page.UI_SHOWCASE, 'UPDATE_DOWNLOADING', 'UPDATE_READY', 'DONATE']
 
   $: barItems = (() => {
@@ -106,7 +107,7 @@
     ? PHONE_DRAWER_ORDER.filter(item => items.includes(item) && !barItems.includes(item))
     : items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
   /** @type {boolean} */
-  $: drawerActive = drawerOpen || drawerItems?.some(item => item === page.HOME ? ($page === page.HOME || $page === page.CONTINUE_WATCHING) : (Object.values(page).includes(item) ? $page === item : $modal && item === modal.focused))
+  $: drawerActive = drawerOpen || drawerItems?.some(item => Object.values(page).includes(item) ? $page === item : ($modal && item === modal.focused))
   $: if (!drawerItems.length) closeDrawer()
 
   /**
@@ -162,12 +163,21 @@
       <div class='mt-md-h-auto' />
     {/if}
     <NavLink {sidebar} click={() => drawerOpen = !drawerOpen} text='More' class={`more-button ${drawerActive ? 'active' : ''} ${sidebar ? 'my-sm-h-auto' : ''}`}>
-      <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
-        <span /><span /><span />
-        {#if !sidebar && SUPPORTS.isPhone && $unreadCount > 0}
-          <i class='more-unread-dot' class:dot-hidden={drawerOpen} aria-label='Unread notifications'></i>
-        {/if}
-      </div>
+      {#if !sidebar && SUPPORTS.isPhone}
+        <!-- A phone: the same drawn icon as its four neighbours (size and line weight), not three bars of another thickness. -->
+        <span class='phone-more-icon position-relative d-flex'>
+          <svelte:component this={drawerOpen ? X : Menu} style='height: var(--nav-button-size); width: var(--nav-button-size);' strokeWidth='2.5' />
+          {#if $unreadCount > 0 && !drawerOpen && drawerItems.includes(modal.NOTIFICATIONS)}
+            <span class='more-notify-badge' aria-label={`${$unreadCount} unread notifications`}>
+              <Bell size='9' strokeWidth='2.6' fill='currentColor' />
+            </span>
+          {/if}
+        </span>
+      {:else}
+        <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
+          <span /><span /><span />
+        </div>
+      {/if}
     </NavLink>
   {/if}
 </div>
@@ -205,32 +215,23 @@
   .more-icon.active span {
     background: var(--highlight-color);
   }
-  :global(:root.phone) .more-icon {
-    margin: 0 !important;
-    width: 22px;
-    height: 22px;
-    --line-width: 18px;
-    --line-height: 2px;
-    --line-gap: 4px;
-  }
-  .more-unread-dot {
+  .more-notify-badge {
     position: absolute;
-    top: 1px;
-    right: 1px;
-    width: 7px;
-    height: 7px;
+    top: -5px;
+    right: -7px;
+    width: 15px !important;
+    height: 15px !important;
     border-radius: 50%;
     background: var(--notify-color, #af68fa);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 2px var(--dark-color);
     pointer-events: none;
-    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
-  }
-  .more-unread-dot.dot-hidden {
-    transform: scale(0);
-    opacity: 0;
   }
   @media (prefers-reduced-motion: reduce) {
     .more-icon span,
-    .more-unread-dot,
     :global(.nav-current-slot) {
       transition: none;
     }

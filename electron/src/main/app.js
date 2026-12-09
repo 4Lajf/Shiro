@@ -783,7 +783,8 @@ export default class App {
   workerExit = createWorkerExitRecord()
 
   pageUrl (file) {
-    return development ? `http://localhost:5000/${file}` : `file://${join(__dirname, `/${file}`)}`
+    const devPort = Number(process.env.SHIRU_DEV_PORT) || 5000
+    return development ? `http://localhost:${devPort}/${file}` : `file://${join(__dirname, `/${file}`)}`
   }
 
   /** Load a BrowserWindow; in dev, wait for WDS once then load (no failed-load spam). */

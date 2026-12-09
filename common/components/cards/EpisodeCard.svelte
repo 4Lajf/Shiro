@@ -25,7 +25,6 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
-  import { scrimFade } from '@/modules/motion.js'
   export let data
 
   let zeroEpisode = null
@@ -186,11 +185,7 @@
         </div>
       {/if}
       {#if $prompt}
-        <div
-          class='prompt-overlay position-absolute top-0 left-0 w-full h-full z-40 d-flex flex-column justify-content-center align-items-center px-15'
-          in:scrimFade|global={{ duration: 160 }}
-          out:scrimFade|global={{ duration: 120 }}
-        >
+        <div class='prompt-overlay position-absolute top-0 left-0 w-full h-full z-40 d-flex flex-column justify-content-center align-items-center px-15'>
           <p class='m-0 font-size-20 text-white text-center'>
             {#if !media?.mediaListEntry?.progress}
               You haven't watched any episodes yet
@@ -279,76 +274,12 @@
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  @media (hover: hover) and (pointer: fine) {
-    .zoom-hover:hover .item {
-      transform: scale(1.045);
-    }
-    .episode-card:hover {
-      z-index: 30 !important;
-      /* fixes transform scaling on click causing z-index issues */
-    }
+  .zoom-hover:hover .item {
+    transform: scale(1.045);
   }
-  :global(:root.phone) .episode-card:active .item {
-    transition: transform var(--phone-tap, 95ms) ease;
-    transform: scale(0.97);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .zoom-hover .item,
-    :global(:root.phone) .episode-card:active .item {
-      transition: none;
-      transform: none;
-    }
-  }
-  /* Native Android TV Tier 1B landscape episode card focus: pure 1.08x elevation + deep shadow + title brighten (zero boxy border). */
-  :global(:root.tv) .episode-card.zoom-hover {
-    padding-left: 1.5rem !important;
-    padding-right: 1.5rem !important;
-  }
-  :global(:root.tv) .episode-card.zoom-hover .item {
-    position: relative;
-    isolation: isolate;
-    content-visibility: visible;
-    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
-  }
-  :global(:root.tv) .episode-card.zoom-hover:focus .item,
-  :global(:root.tv) .episode-card.zoom-hover:focus-within .item {
-    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--tv-in, 180ms) var(--tv-ease, ease);
-    transform: scale(var(--tv-scale-wide, 1.08));
-  }
-  :global(:root.tv) .episode-card.zoom-hover:focus .item.opacity-half,
-  :global(:root.tv) .episode-card.zoom-hover:focus-within .item.opacity-half {
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .episode-card.zoom-hover .title.font-weight-very-bold {
-    color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
-    transition: color var(--tv-in, 180ms) var(--tv-ease, ease);
-  }
-  :global(:root.tv) .episode-card.zoom-hover:focus .title.font-weight-very-bold,
-  :global(:root.tv) .episode-card.zoom-hover:focus-within .title.font-weight-very-bold {
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .episode-card.zoom-hover .image,
-  :global(:root.tv) .episode-card.zoom-hover .image :global(img) {
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
-  }
-  :global(:root.tv) .episode-card.zoom-hover .item::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    height: 20rem;
-    z-index: -1;
-    border-radius: var(--tv-radius-card, 0.4rem);
-    pointer-events: none;
-    box-shadow: var(--tv-shadow-card);
-    opacity: 0;
-    transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
-  }
-  :global(:root.tv) .episode-card.zoom-hover:focus .item::before,
-  :global(:root.tv) .episode-card.zoom-hover:focus-within .item::before {
-    transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
-    opacity: 1;
+  .episode-card:hover {
+    z-index: 30 !important;
+    /* fixes transform scaling on click causing z-index issues */
   }
   .mt-3 {
     margin-top: 0.3rem;
@@ -414,17 +345,17 @@
       font-size: 1.4rem !important;
     }
   }
-  /* Android Phone: 264x148 landscape episode rail cards (>=35% peek of next card) with readable bottom scrim. */
+  /* Android Phone: 264x148 landscape episode rail cards with crisp PC rounding and readable bottom scrim. */
   :global(:root.phone) .episode-card {
-    padding: 8px 6px 12px !important;
+    padding: 6px 5px 10px !important;
   }
   :global(:root.phone) .item {
-    width: 264px !important;
-    contain-intrinsic-height: 204px;
+    width: 256px !important;
+    contain-intrinsic-height: 196px;
   }
   :global(:root.phone) .item .image {
-    height: 148px !important;
-    border-radius: 12px !important;
+    height: 144px !important;
+    border-radius: 0.4rem !important;
   }
   :global(:root.phone) .item .image:after {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;

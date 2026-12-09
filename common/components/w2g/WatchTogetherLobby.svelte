@@ -110,6 +110,13 @@
     joinText = ''
     onJoinLobby(match)
   }
+  function submitJoin () {
+    const raw = String(joinText || '').trim()
+    if (!raw) return
+    const match = typedLobbyCode(raw) || raw
+    joinText = ''
+    onJoinLobby(match)
+  }
   $: checkInvite(joinText)
 
   // --- Active lobby subscriptions ---
@@ -449,6 +456,7 @@
       <div class='wt-stage'>
       <header class='wt-stage-head'>
         <h2 class='wt-title wt-stage-title'>Watch anime together, in sync</h2>
+        <p class='wt-stage-sub wt-muted'>Join a friend's lobby with their code, or start your own.</p>
       </header>
 
       {#if !showSyncplayTab && mode === 'web'}
@@ -494,10 +502,12 @@
       {#if !showSyncplayTab || activeKind === 'online'}
         <div class='wt-actions'>
           <section class='wt-frame wt-action' aria-labelledby='wt-join-head'>
-            <div class='wt-action-icon' aria-hidden='true'>
-              <UserPlus size='2.6em' strokeWidth='1.9' />
+            <div class='wt-action-head'>
+              <div class='wt-action-icon' aria-hidden='true'>
+                <UserPlus size='2.6em' strokeWidth='1.9' />
+              </div>
+              <h3 class='wt-action-title' id='wt-join-head'>Join Lobby</h3>
             </div>
-            <h3 class='wt-action-title' id='wt-join-head'>Join Lobby</h3>
             <div class='wt-action-controls'>
               {#if mode === 'web' && !nicknameLocked}
                 <div class='wt-field'>
@@ -513,25 +523,36 @@
                   />
                 </div>
               {/if}
-              <input
-                id='wt-join'
-                type='text'
-                class='form-control bg-dark-very-light h-40 wt-input wt-input-centered'
-                autocomplete='off'
-                spellcheck='false'
-                aria-label='Lobby code or invite link'
-                bind:value={joinText}
-                data-option='search'
-                placeholder='Lobby Code or Link'
-              />
+              <div class='wt-join-row'>
+                <input
+                  id='wt-join'
+                  type='text'
+                  class='form-control bg-dark-very-light h-40 wt-input wt-input-centered'
+                  autocomplete='off'
+                  spellcheck='false'
+                  aria-label='Lobby code or invite link'
+                  bind:value={joinText}
+                  data-option='search'
+                  placeholder='Lobby Code or Link'
+                  on:keydown={(e) => { if (e.key === 'Enter') submitJoin() }}
+                />
+                <button
+                  type='button'
+                  class='wt-join-submit'
+                  disabled={!joinText.trim()}
+                  on:click={submitJoin}
+                >Join</button>
+              </div>
             </div>
           </section>
 
           <section class='wt-frame wt-action' aria-labelledby='wt-create-head'>
-            <div class='wt-action-icon' aria-hidden='true'>
-              <Plus size='2.6em' strokeWidth='1.9' />
+            <div class='wt-action-head'>
+              <div class='wt-action-icon' aria-hidden='true'>
+                <Plus size='2.6em' strokeWidth='1.9' />
+              </div>
+              <h3 class='wt-action-title' id='wt-create-head'>Create Lobby</h3>
             </div>
-            <h3 class='wt-action-title' id='wt-create-head'>Create Lobby</h3>
             <p class='wt-action-text wt-muted'>
               {#if mode === 'web'}
                 Start a peer-to-peer room and share an invite link with friends.
@@ -822,6 +843,11 @@
     gap: calc(var(--u) * 8);
     margin-bottom: calc(var(--u) * 10);
     text-align: center;
+  }
+  /* A phone's line under the heading; a wide page says the same in its cards. */
+  .wt-stage-sub {
+    display: none;
+    margin: 0;
   }
   .wt-stage-title {
     font-size: calc(var(--u) * 44);
@@ -1275,6 +1301,40 @@
   }
   .wt-web :global(.btn-primary:disabled) { opacity: 0.5; cursor: default; }
 
+  .wt-action-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--u) * 10);
+  }
+  .wt-join-row {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 8);
+    width: 100%;
+  }
+  .wt-join-row .wt-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .wt-join-submit {
+    display: none;
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--gray-color-light, #3a3d44);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .wt-join-submit:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   /* The Join card's field is set into its card as the fields on Settings' cards are (the page's own dark, bg-dark), with a thin
      light edge round it: a step lighter than the card it read as a disabled box. A keyboard or TV remote on it still draws the
      app's ring over the edge (review of 4 Dec). */
@@ -1285,5 +1345,150 @@
   :global(:root.tv) .wt-root:not(.wt-web) .wt-action-controls .wt-input:focus {
     background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
+  }
+
+  /* A phone's Watch Together: the stage in the middle of the screen, the heading and one line under it, then Join and Create as
+     the app's borderless cards (Settings' cards: the lighter surface, controls set into it in the page's own dark). */
+  :global(:root.phone) .wt-landing {
+    padding: max(12px, var(--safe-area-top, 0px)) 14px 16px !important;
+  }
+  :global(:root.phone) .wt-stage {
+    margin: auto 0 !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .wt-stage-head {
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  :global(:root.phone) .wt-stage-title {
+    font-size: 21px !important;
+    font-weight: 700 !important;
+    line-height: 1.25 !important;
+    letter-spacing: 0;
+  }
+  :global(:root.phone) .wt-stage-sub {
+    display: block;
+    max-width: 100%;
+    font-size: clamp(11px, 3.35vw, 13px);
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  :global(:root.phone) .wt-frame {
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .wt-actions {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .wt-action {
+    align-items: stretch !important;
+    text-align: left !important;
+    padding: 14px !important;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .wt-action-head {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .wt-action-icon {
+    width: 32px !important;
+    height: 32px !important;
+    margin-bottom: 0 !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-very-light) !important;
+  }
+  :global(:root.phone) .wt-action-icon :global(svg) {
+    width: 17px !important;
+    height: 17px !important;
+  }
+  :global(:root.phone) .wt-action-title {
+    font-size: 15px !important;
+    font-weight: 700 !important;
+  }
+  :global(:root.phone) .wt-action-text {
+    font-size: 12.5px !important;
+    line-height: 1.4 !important;
+  }
+  :global(:root.phone) .wt-action-controls {
+    padding-top: 4px !important;
+    max-width: none !important;
+  }
+  :global(:root.phone) .wt-root:not(.wt-web) .wt-action-controls .wt-input {
+    height: 36px !important;
+    min-height: 36px !important;
+    font-size: 13px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background-color: var(--dark-color) !important;
+    box-shadow: none;
+    text-align: left !important;
+    padding: 0 10px !important;
+  }
+  :global(:root.phone) .wt-join-submit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 36px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .wt-join-submit:not(:disabled) {
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone) .wt-action-controls .wt-primary-btn,
+  :global(:root.phone) .wt-active-actions .wt-primary-btn {
+    height: 36px !important;
+    min-height: 36px !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    border-radius: 0.4rem !important;
+    background: #ffffff !important;
+    color: var(--dark-color) !important;
+    border: 0 !important;
+  }
+  :global(:root.phone) .wt-hint {
+    justify-content: center;
+    text-align: center;
+    font-size: 11.5px !important;
+    gap: 6px !important;
+    margin-top: 6px !important;
+  }
+  :global(:root.phone) .wt-toolbar {
+    padding: max(8px, var(--safe-area-top, 0px)) 14px 8px !important;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .wt-title {
+    font-size: 19px !important;
+  }
+  :global(:root.phone) .wt-tool-btn,
+  :global(:root.phone) .wt-tool-btn.wt-tool-lg {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 10px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    font-size: 12.5px !important;
+  }
+  :global(:root.phone) .wt-active-hero {
+    padding: 16px 14px !important;
+    gap: 8px !important;
+    border-bottom: 0;
+  }
+  :global(:root.phone) .wt-active-badge {
+    border: 0;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .wt-pane-head {
+    border-bottom: 0;
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .wt-active-title {
+    font-size: 17px !important;
   }
 </style>

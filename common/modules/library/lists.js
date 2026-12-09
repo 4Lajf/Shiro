@@ -89,12 +89,14 @@ const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([m
  */
 function normalizeMalNode (node, status) {
   const myListStatus = node?.my_list_status
+  const parsedUpdated = Date.parse(myListStatus?.updated_at || '')
   return {
     ...node,
     mediaListEntry: {
       progress: myListStatus?.num_episodes_watched ?? 0,
       status,
       score: myListStatus?.score ?? 0,
+      ...(Number.isFinite(parsedUpdated) ? { updatedAt: Math.floor(parsedUpdated / 1000) } : {}),
       ...(myListStatus?.comments !== undefined ? { notes: myListStatus.comments } : {})
     }
   }

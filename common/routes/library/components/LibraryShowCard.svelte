@@ -10,7 +10,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
-  import { formatMediaSeason, availableEpisodes } from '@/modules/library/index.js'
+  import { formatMediaSeason, availableEpisodes, createProgressSaveQueue } from '@/modules/library/index.js'
   import { formatBytes, showBytes } from '@/modules/library/storage.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
@@ -111,11 +111,14 @@
 
   // Each click on + or - counts on the row at once, and one save goes out when the clicks stop: saving per click, each
   // from the count the last save had not yet returned, turned three quick clicks into +1.
-  const SAVE_DELAY_MS = 600
   /** @type {number | null} the count clicked to and not yet saved */
   let pendingWatched = null
-  let saveTimer = 0
-  let saving = false
+  const progressQueue = createProgressSaveQueue({
+    delayMs: 600,
+    getSaved: () => card?.watched || 0,
+    save: (target) => onEpisodeChange(card, target),
+    onPendingChange: (next) => { pendingWatched = next }
+  })
   $: watched = pendingWatched ?? (card?.watched || 0)
 
   function bumpEpisode (delta) {
@@ -123,36 +126,12 @@
     const max = Math.max(card?.total || 0, card?.aired || 0, card?.watched || 0)
     const next = Math.max(0, Math.min(max, watched + delta))
     if (next === watched) return
-    pendingWatched = next
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => {
-      saveTimer = 0
-      saveProgress()
-    }, SAVE_DELAY_MS)
-  }
-
-  // One save at a time: a click made while a save is on its way is saved after it, so an older count never lands last.
-  // A save that fails puts the row back on the saved count (the page says why).
-  async function saveProgress () {
-    if (saving) return
-    saving = true
-    try {
-      while (!saveTimer && pendingWatched != null) {
-        const target = pendingWatched
-        if (target !== (card?.watched || 0)) await onEpisodeChange(card, target)
-        if (pendingWatched === target) pendingWatched = null
-      }
-    } finally {
-      saving = false
-    }
+    progressQueue.schedule(next)
   }
 
   // A row that goes away (another tab, a filter) with clicks not yet saved saves them now.
   onDestroy(() => {
-    if (!saveTimer) return
-    clearTimeout(saveTimer)
-    saveTimer = 0
-    saveProgress()
+    progressQueue.flush()
   })
 
   function onKeydown (e) {

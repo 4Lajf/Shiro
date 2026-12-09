@@ -3,6 +3,7 @@
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
+  import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
 
   /** @type {boolean} */
   export let open = false
@@ -18,7 +19,10 @@
   let rendered = false
   let shown = false
   let lastOpen = false
+  /** @type {HTMLElement | null} */
   let sheetEl = null
+  /** @type {Element | null} */
+  let openerEl = null
   let openRaf = 0
   let closeTimer = null
 
@@ -53,15 +57,23 @@
     didDrag = false
     rendered = true
     if (typeof window !== 'undefined' && !unregBack) {
+      openerEl = document.activeElement && document.activeElement !== document.body ? document.activeElement : null
       unregBack = registerBackOverlay(() => { close(); return true })
       window.addEventListener('keydown', onKeydown)
     }
     if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
       shown = true
+      await tick()
+      if (open && sheetEl && !sheetEl.contains(document.activeElement)) {
+        sheetEl.focus({ preventScroll: true })
+      }
       return
     }
     await tick()
     if (!open) return
+    if (sheetEl && !sheetEl.contains(document.activeElement)) {
+      sheetEl.focus({ preventScroll: true })
+    }
     void sheetEl?.offsetHeight
     openRaf = requestAnimationFrame(() => {
       openRaf = 0
@@ -76,6 +88,8 @@
       unregBack = null
     }
     if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown)
+    const prev = openerEl
+    openerEl = null
     dragging = false
     if (dragOffsetY > 0) {
       await tick()
@@ -84,6 +98,11 @@
       dragOffsetY = 0
     }
     shown = false
+    // Do not yank focus back behind a modal or drawer that this sheet just opened (e.g. Pick random anime).
+    tick().then(() => {
+      const hasOverlay = typeof document !== 'undefined' && !!document.querySelector('.modal.show, .details-drawer-layer')
+      if (!hasOverlay && prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true })
+    })
     if (closeTimer) clearTimeout(closeTimer)
     const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : 250
     if (delay === 0) {
@@ -124,16 +143,18 @@
     }
   }
 
-  function onHandleClick () {
+  function onHandleClick (e) {
     if (didDrag) {
       didDrag = false
       return
     }
+    if (closedPopover(e)) return
     close()
   }
 
   function onKeydown (e) {
     if (open && e.key === 'Escape') {
+      if (escapePopover()) return
       e.stopPropagation()
       close()
     }
@@ -164,7 +185,7 @@
       class:bs-dragging={dragging}
       aria-label='Close sheet'
       style:opacity={dragOffsetY > 0 ? scrimOpacity : null}
-      on:click={close}
+      on:click={(e) => { if (!closedPopover(e)) close() }}
     ></button>
     <div
       bind:this={sheetEl}
@@ -173,38 +194,37 @@
       role='dialog'
       aria-modal='true'
       aria-label={ariaLabel || title || 'Sheet'}
+      tabindex='-1'
       style:--bs-max-height-vh={maxHeightVh}
       style:--bs-max-height={maxHeight}
       style:transform={dragOffsetY > 0 ? `translate3d(0, ${dragOffsetY}px, 0)` : null}
     >
       <div
-        class='bs-handle-hit'
-        role='button'
-        tabindex='-1'
-        aria-label='Drag down to close'
+        class='bs-drag-zone'
         on:touchstart|passive={onHandleTouchStart}
         on:touchmove|passive={onHandleTouchMove}
         on:touchend={onHandleTouchEnd}
         on:touchcancel={onHandleTouchEnd}
-        on:click={onHandleClick}
       >
-        <div class='bs-handle'></div>
-      </div>
-      {#if title || $$slots.header}
         <div
-          class='bs-header'
-          on:touchstart|passive={onHandleTouchStart}
-          on:touchmove|passive={onHandleTouchMove}
-          on:touchend={onHandleTouchEnd}
-          on:touchcancel={onHandleTouchEnd}
+          class='bs-handle-hit'
+          role='button'
+          tabindex='-1'
+          aria-label='Drag down to close'
+          on:click={onHandleClick}
         >
-          {#if $$slots.header}
-            <slot name='header' {close} />
-          {:else}
-            <h3 class='bs-title'>{title}</h3>
-          {/if}
+          <div class='bs-handle'></div>
         </div>
-      {/if}
+        {#if title || $$slots.header}
+          <div class='bs-header'>
+            {#if $$slots.header}
+              <slot name='header' {close} />
+            {:else}
+              <h3 class='bs-title'>{title}</h3>
+            {/if}
+          </div>
+        {/if}
+      </div>
       <div class='bs-body'>
         <slot {close} />
       </div>
@@ -220,7 +240,10 @@
 <style>
   .bs-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 120;
     display: flex;
     flex-direction: column;
@@ -231,7 +254,10 @@
   }
   .bs-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: 0;
     padding: 0;
     background: rgba(0, 0, 0, 0.62);
@@ -252,24 +278,32 @@
     position: relative;
     z-index: 1;
     width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
     max-height: min(var(--bs-max-height-vh, 82vh), calc(100vh - max(var(--safe-area-top, 0px), 24px)));
     max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
     display: flex;
     flex-direction: column;
-    background: var(--phone-sheet, hsl(220, 10%, 13%));
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09);
-    border-radius: 20px 20px 0 0;
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55);
-    padding-bottom: max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    background: var(--phone-sheet, var(--dark-color-light));
+    border-radius: 1rem 1rem 0 0;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
+    padding-left: var(--safe-area-left, 0px);
+    padding-right: max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px));
+    padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     transform: translate3d(0, 100%, 0);
     transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
     overflow: hidden;
+    outline: none;
   }
   .bs-layer.bs-open .bs-sheet {
     transform: translate3d(0, 0, 0);
   }
   .bs-layer:not(.bs-open) .bs-sheet {
     transition: transform 220ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  .bs-drag-zone {
+    flex-shrink: 0;
+    touch-action: none;
   }
   .bs-sheet.bs-dragging {
     transition: none;
@@ -296,20 +330,19 @@
   .bs-handle {
     width: 38px;
     height: 4px;
-    border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.24);
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .bs-header {
-    padding: 2px 16px 12px;
+    padding: 2px 16px 8px;
     flex-shrink: 0;
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
   }
   .bs-title {
     margin: 0;
-    font-size: 18px;
+    font-size: 17px;
     line-height: 24px;
-    font-weight: 800;
-    color: hsla(0, 0%, 100%, 0.94);
+    font-weight: 700;
+    color: hsla(var(--white-color-hsl), 0.94);
   }
   .bs-body {
     flex: 1 1 auto;
@@ -317,12 +350,15 @@
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
-    padding: 12px 16px;
+    scrollbar-width: none;
+    padding: 4px 16px 12px;
+  }
+  .bs-body::-webkit-scrollbar {
+    display: none;
   }
   .bs-footer {
     flex-shrink: 0;
     padding: 10px 16px 4px;
-    border-top: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.06));
-    background: var(--phone-sheet, hsl(220, 10%, 13%));
+    background: var(--phone-sheet, var(--dark-color-light));
   }
 </style>

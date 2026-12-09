@@ -19,7 +19,7 @@
     parseAnimeNote,
     composeAnimeNote,
     normalizeNoteKey,
-    noteOf
+    liveNoteOf
   } from '@/modules/animeNotes.js'
 
   const SUGGESTIONS_SHOWN = 8
@@ -50,7 +50,7 @@
   function start (state) {
     openedAt = state.openedAt
     media = state.media
-    const parsed = parseAnimeNote(noteOf(media))
+    const parsed = parseAnimeNote(liveNoteOf(media))
     original = composeAnimeNote(parsed.label, parsed.details)
     label = parsed.label
     details = parsed.details
@@ -88,10 +88,6 @@
     try {
       const res = await saveAnimeNote(show, text)
       if (!res?.ok) return
-      // A show on no list is put on Planning with its note: said, since the list changed.
-      if (res.addedToPlanning && (settings.value.toasts.includes('All') || settings.value.toasts.includes('Successes'))) {
-        toast.success(anilistClient.title(show) || 'Note saved', { description: 'Added to Planning with your note.', duration: 6000 })
-      }
       closeNoteEditor()
     } finally {
       saving = false
@@ -257,7 +253,7 @@
           {#if hadNote}
             <button type='button' class='note-btn quiet pointer' disabled={saving} on:click={() => save('')}>Clear</button>
           {/if}
-          <button type='button' class='note-btn primary pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>{onList ? 'Save' : 'Save & add to Planning'}</button>
+          <button type='button' class='note-btn primary pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>Save</button>
         </footer>
       </div>
     {/key}
@@ -672,13 +668,12 @@
   .phone-note-handle {
     width: 38px;
     height: 4px;
-    border-radius: 999px;
+    border-radius: 0.4rem;
     background: hsla(0, 0%, 100%, 0.24);
   }
   :global(:root.phone) .note-dialog {
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
-    border-radius: 20px 20px 0 0 !important;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    background: var(--dark-color-light, #191c20) !important;
+    border-radius: 1rem 1rem 0 0 !important;
     max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
     max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
   }
@@ -690,13 +685,13 @@
   }
   :global(:root.phone) .note-foot {
     display: flex;
-    gap: 10px;
+    gap: 8px;
   }
   :global(:root.phone) .note-btn.primary {
     flex: 1 1 auto;
-    height: 42px !important;
-    border-radius: 8px !important;
-    font-size: 14px !important;
+    height: 36px !important;
+    border-radius: 0.4rem !important;
+    font-size: 13.5px !important;
     font-weight: 700 !important;
   }
 </style>

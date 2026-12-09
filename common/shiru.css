@@ -27,7 +27,7 @@
   --titlebar-clearance: calc(var(--titlebar-height) + 1rem);
 }
 
-/* Clear the native window-controls overlay with breathing room on every page toolbar (Library, Schedule, Continue Watching, Settings, Search, W2G). */
+/* Clear the native window-controls overlay with breathing room on every page toolbar (Library, Schedule, Settings, Search, W2G). */
 .pt-28px {
   padding-top: var(--titlebar-clearance) !important;
 }

@@ -1498,6 +1498,15 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
  * @returns {boolean} true if playback started from the remote server
  */
 export function tryPlayRemoteEpisode (media, episode, opts = {}) {
+  const epNum = Number(episode)
+  // Always honor a locally saved offline copy first, even when offline or after a cold start before remoteLibraryEpisodes loads.
+  const offlineHit = media?.id && Number.isFinite(epNum) ? getOfflineEpisode(media.id, epNum) : null
+  if (offlineHit?.localPath) {
+    playRemoteEpisode(null, { media, episode: epNum, navigate: opts.navigate !== false }).catch((err) => {
+      debug('playRemoteEpisode (offline) failed:', err)
+    })
+    return true
+  }
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !cfg.preferRemoteStream) return false
   const hit = findRemoteEpisode(remoteLibraryEpisodes.value, media?.id, episode)

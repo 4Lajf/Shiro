@@ -4,7 +4,6 @@
   import SettingsPage from '@/routes/settings/SettingsPage.svelte'
   import WatchTogether from '@/routes/w2g/WatchTogether.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
-  import ContinueWatchingPage from '@/routes/seasonal/ContinueWatchingPage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
@@ -54,8 +53,6 @@
           <SearchPage search={search} key={key}/>
         {:else if $page === page.SCHEDULE}
           <WeekSchedulePage />
-        {:else if $page === page.CONTINUE_WATCHING}
-          <ContinueWatchingPage />
         {:else if $page === page.WATCH_TOGETHER}
           <WatchTogether />
         {:else if $page === page.TORRENT_MANAGER}
