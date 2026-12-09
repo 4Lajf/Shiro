@@ -360,7 +360,7 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
 
   const menu = read('common/components/ShowContextMenu.svelte')
   assert.doesNotMatch(menu, /<svelte:window on:keydown/, 'ShowContextMenu does not register a global window keydown listener while closed')
-  assert.match(menu, /window\.addEventListener\('keydown', onWindowKey\)/, 'ShowContextMenu attaches keydown only while open')
+  assert.match(menu, /window\.addEventListener\('keydown', onWindowKey(?:,\s*true)?\)/, 'ShowContextMenu attaches keydown only while open')
 
   const smartImg = read('common/components/visual/SmartImage.svelte')
   assert.doesNotMatch(smartImg, /<svelte:window on:online/, 'SmartImage uses shared online retry listener instead of per-image window listeners')
