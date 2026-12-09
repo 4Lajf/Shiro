@@ -1,6 +1,120 @@
 // Written by common/routes/showcase/collectTexts.mjs from the app's own code, as it stood when run; run it again to refresh.
 export const POPUPS = [
  {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Remote host failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Home media server running",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Could not update server",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Home media server updated",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Wake-on-LAN configured",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Manual Wake-on-LAN step needed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Found ${list[0].serverName}",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Found ${list.length} Shiru servers on your network",
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "No Shiru server found on Wi-Fi",
+  "description": "Enable \"Share with TV & devices\" in Home network (LAN) mode on your PC first."
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Not a Shiru pairing QR code",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "QR scan failed",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Enter a valid server URL first",
+  "description": "Example: http://192.168.1.50:8789"
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Paired with ${res.serverName || 'media server'}",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Pairing failed",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Pair with a server first",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Connected",
+  "description": "${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}"
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Connection failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "TV Wake-on-LAN relay started",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Could not start TV WoL relay",
+  "description": null
+ },
+ {
   "kind": "message",
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Downloading Clip Maker add-on...",
@@ -16,6 +130,12 @@ export const POPUPS = [
   "kind": "error",
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Could not download Clip Maker add-on",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/components/FirstLaunchSetupModal.svelte",
+  "title": "Setup preferences saved",
   "description": null
  },
  {
@@ -2855,19 +2975,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/library/LibraryPage.svelte",
   "kind": "title",
-  "text": null,
-  "madeBy": "activeStatus"
- },
- {
-  "file": "common/routes/library/LibraryPage.svelte",
-  "kind": "title",
   "text": "Reverse sort direction",
-  "madeBy": null
- },
- {
-  "file": "common/routes/library/LibraryPage.svelte",
-  "kind": "title",
-  "text": "Select watched and finished shows",
   "madeBy": null
  },
  {
@@ -2892,6 +3000,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/library/LibraryPage.svelte",
   "kind": "title",
   "text": "Library actions",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/library/components/DeleteFilesDialog.svelte",
+  "kind": "title",
+  "text": "Delete ${formatBytes(freed)} from ${shows.length} ${shows.length === 1 ? 'show' : 'shows'}?",
   "madeBy": null
  },
  {
@@ -2959,6 +3073,12 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "barTip"
+ },
+ {
+  "file": "common/routes/library/components/EpisodeContextMenu.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "episode"
  },
  {
   "file": "common/routes/library/components/EpisodeContextMenu.svelte",
@@ -3713,6 +3833,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
+  "text": "Sync settings across paired devices",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
   "text": "Wake-on-LAN (wake this PC from TV/phone)",
   "madeBy": null
  },
@@ -3821,6 +3947,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
+  "text": "Sync settings across paired devices",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "kind": "title",
   "text": "Notify when new episodes finish on PC",
   "madeBy": null
  },
@@ -3840,6 +3972,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
   "text": "Auto-delete watched offline episodes",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/AppTab.svelte",
+  "kind": "title",
+  "text": "Setup wizard",
   "madeBy": null
  },
  {

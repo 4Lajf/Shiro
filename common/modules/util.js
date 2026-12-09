@@ -950,6 +950,7 @@ export const defaults = {
     deviceName: '',
     preferRemoteStream: true,
     syncProfile: true,
+    syncSettings: false,
     tvWolRelay: false
   },
   donate: true,

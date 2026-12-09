@@ -8,6 +8,7 @@
 const VALID_TITLE_LANGS = new Set(['romaji', 'english'])
 const VALID_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_RESOLUTIONS = new Set(['2160', '1080', '720', ''])
+const VALID_STREAM_QUALITIES = new Set(['auto', 'original', '720p', '480p'])
 const VALID_LANG_CODE = /^[a-z]{3}$/
 
 /**
@@ -64,17 +65,25 @@ export function buildFirstLaunchPatch ({
   resolution,
   presetTheme,
   clipRecorderEnabled,
+  lanLibrarySync,
+  remoteStreamQuality,
+  remoteNotifyNewEpisodes,
+  smartPrefetchOffline,
+  smartPrefetchCount,
+  offlineMaxGb,
+  remoteServerPatch,
   keepsDownloadRecords = true,
-  isAndroid = false
+  isAndroid = false,
+  relaunch = false
 }) {
   const folder = String(downloadFolder || '').trim()
   /** @type {Record<string, any>} */
-  const settingsPatch = { firstLaunchDone: true }
+  const settingsPatch = relaunch ? {} : { firstLaunchDone: true }
   /** @type {Record<string, any>} */
   const seasonalPatch = {}
 
   if (keepsDownloadRecords) {
-    seasonalPatch.autoGrabOffered = true
+    if (!relaunch) seasonalPatch.autoGrabOffered = true
     if (action === 'save') {
       seasonalPatch.autoGrab = !!autoGrab
     }
@@ -100,13 +109,38 @@ export function buildFirstLaunchPatch ({
     if (!isAndroid && typeof clipRecorderEnabled === 'boolean') {
       settingsPatch.clipRecorderEnabled = clipRecorderEnabled
     }
+    if (typeof lanLibrarySync === 'boolean') {
+      settingsPatch.lanLibrarySync = lanLibrarySync
+    }
+    if (typeof remoteStreamQuality === 'string' && VALID_STREAM_QUALITIES.has(remoteStreamQuality)) {
+      settingsPatch.remoteStreamQuality = remoteStreamQuality
+    }
+    if (typeof remoteNotifyNewEpisodes === 'boolean') {
+      settingsPatch.remoteNotifyNewEpisodes = remoteNotifyNewEpisodes
+    }
+    if (isAndroid && typeof smartPrefetchOffline === 'boolean') {
+      settingsPatch.smartPrefetchOffline = smartPrefetchOffline
+    }
+    if (isAndroid && Number.isInteger(Number(smartPrefetchCount))) {
+      const n = Number(smartPrefetchCount)
+      if (n >= 1 && n <= 3) settingsPatch.smartPrefetchCount = n
+    }
+    if (isAndroid && Number.isFinite(Number(offlineMaxGb))) {
+      const gb = Math.round(Number(offlineMaxGb))
+      if (gb >= 1 && gb <= 100) settingsPatch.offlineMaxGb = gb
+    }
+    if (remoteServerPatch && typeof remoteServerPatch === 'object') {
+      settingsPatch.remoteServerPatch = remoteServerPatch
+    }
   }
 
   if (!isAndroid) {
     if (folder) {
-      settingsPatch.torrentPathNew = folder
-      settingsPatch.downloadFolderAsked = true
-    } else if (action === 'save') {
+      if (action === 'save' || !relaunch) {
+        settingsPatch.torrentPathNew = folder
+        settingsPatch.downloadFolderAsked = true
+      }
+    } else if (action === 'save' && !relaunch) {
       // User explicitly continued with the temporary folder rather than skipping.
       settingsPatch.downloadFolderAsked = true
     }

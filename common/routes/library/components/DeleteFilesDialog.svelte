@@ -3,6 +3,8 @@
   // frees, and what stays. Replaces the system's own confirm window for this delete.
   import { formatBytes } from '@/modules/library/storage.js'
   import { scrimFade, modalPop } from '@/modules/motion.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import BottomSheet from '@/components/BottomSheet.svelte'
 
   /** @type {Array<{ title: string, bytes: number }>} the shows, with what deleting frees for each */
   export let shows = []
@@ -43,11 +45,41 @@
     })
   }
   function onKey (/** @type {KeyboardEvent} */ e) {
-    if (e.key === 'Escape' && !busy) { e.stopPropagation(); onCancel() }
+    // On phone, BottomSheet already handles Escape for this dialog.
+    if (!SUPPORTS.isPhone && e.key === 'Escape' && !busy) { e.stopPropagation(); onCancel() }
   }
 </script>
 
 <svelte:window on:keydown={onKey} />
+{#if SUPPORTS.isPhone}
+  <BottomSheet
+    open={true}
+    title={`Delete ${formatBytes(freed)} from ${shows.length} ${shows.length === 1 ? 'show' : 'shows'}?`}
+    onClose={() => { if (!busy) onCancel() }}
+  >
+    <div class='m-delete-list'>
+      {#each shows.slice(0, SHOWN) as show}
+        <div class='m-delete-row'>
+          <span class='m-delete-title'>{show.title}</span>
+          <span class='m-delete-size'>{formatBytes(show.bytes)}</span>
+        </div>
+      {/each}
+      {#if shows.length > SHOWN}
+        <div class='m-delete-more'>and {shows.length - SHOWN} more</div>
+      {/if}
+    </div>
+    {#if keptBytes > 0}
+      <div class='m-delete-note'>Episodes downloaded together with another show stay: {formatBytes(keptBytes)}.</div>
+    {/if}
+    <div class='m-delete-note'>Your list does not change.</div>
+    <svelte:fragment slot='footer'>
+      <div class='m-delete-footer'>
+        <button type='button' class='m-delete-btn' disabled={busy} on:click={onCancel}>Cancel</button>
+        <button type='button' class='m-delete-btn is-danger' disabled={busy || !freed} on:click={onConfirm}>{busy ? 'Deleting…' : `Delete ${formatBytes(freed)}`}</button>
+      </div>
+    </svelte:fragment>
+  </BottomSheet>
+{:else}
 <!-- 'modal show': the remote's arrows stay inside an open '.modal.show' (click.js), so OK and arrows no longer act on the Library
      behind (TV audit 2026-11-10). Their look stays this dialog's own (the rule below). -->
 <div class='dialog-layer modal show' use:portal>
@@ -87,6 +119,7 @@
     </div>
   </div>
 </div>
+{/if}
 
 <style>
   .dialog-layer.modal.show {
@@ -229,5 +262,85 @@
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  .m-delete-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .m-delete-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    font-size: 14px;
+    line-height: 20px;
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  .m-delete-row + .m-delete-row {
+    border-top: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
+  }
+  .m-delete-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-delete-size {
+    flex-shrink: 0;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+    white-space: nowrap;
+  }
+  .m-delete-more {
+    padding-top: 6px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .m-delete-note {
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 18px;
+    color: hsla(var(--white-color-hsl), 0.56);
+    font-variant-numeric: tabular-nums;
+  }
+  .m-delete-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .m-delete-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .m-delete-btn:active:not(:disabled) {
+    background: var(--gray-color-light);
+  }
+  .m-delete-btn.is-danger {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-delete-btn.is-danger:active:not(:disabled) {
+    background: var(--phone-danger-bg-press, hsl(352, 74%, 50%));
+  }
+  .m-delete-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
 </style>

@@ -250,9 +250,11 @@
       height: 3.8rem;
     }
   }
-  .ep-delete:hover {
-    background: hsla(352, 68%, 40%, 0.36) !important;
-    color: #fff;
+  @media (hover: hover) {
+    .ep-delete:hover {
+      background: hsla(352, 68%, 40%, 0.36) !important;
+      color: #fff;
+    }
   }
   .ep-progress {
     margin-top: 0.35rem;
@@ -282,6 +284,7 @@
   .ep-note {
     font-size: 1.1rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     color: rgba(255, 255, 255, 0.45);
   }
@@ -309,5 +312,76 @@
     .ep-note {
       font-size: 1.35rem;
     }
+  }
+  :global(:root.phone) .ep-card {
+    min-height: 44px;
+    border-radius: 0.4rem;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .ep-card:not(.blank) {
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
+  :global(:root.phone) .ep-main {
+    border-radius: 0.4rem;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .ep-main:not(:disabled):active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .ep-dot {
+    width: 8px;
+    height: 8px;
+    margin: 0 4px;
+  }
+  :global(:root.phone) .ep-main {
+    gap: 10px;
+    padding: 8px 8px 8px 12px;
+  }
+  :global(:root.phone) .ep-num {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.6);
+  }
+  :global(:root.phone) .ep-card.watched .ep-num {
+    color: var(--current-color, #3db4f2);
+  }
+  :global(:root.phone) .ep-title {
+    font-size: 13px;
+    line-height: 18px;
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  :global(:root.phone) .ep-title-missing {
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
+  :global(:root.phone) .ep-note {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  :global(:root.phone) .ep-progress-fill {
+    background: var(--disk-color, #f2c12e);
+  }
+  :global(:root.phone) .ep-note-warn {
+    color: var(--disk-color, #f2c12e);
+  }
+  :global(:root.phone) .ep-delete {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    margin-left: 4px;
+    border-radius: 0.4rem;
+    scale: 1 !important;
+  }
+  :global(:root.phone) .ep-delete:active {
+    background: var(--gray-color-light) !important;
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  :global(:root.phone) .ep-delete::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
   }
 </style>

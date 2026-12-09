@@ -17,7 +17,7 @@ import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { localList } from '@/modules/localList/index.js'
 import { handleDeletedPathsForShelvedTorrents } from '@/modules/storageCleanup.js'
-import { buildLocalSyncedProfile, applyRemoteSyncedProfile } from './client.js'
+import { buildLocalSyncedProfile, applyRemoteSyncedProfile, isApplyingRemoteProfile, syncedSettingsFingerprint } from './client.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -360,8 +360,27 @@ export function initRemoteHostBridge () {
     }, 1000)
     profilePushTimer.unref?.()
   }
+  let lastHostSettingsFp = syncedSettingsFingerprint(settings.value)
+  let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
   settings.subscribe((val) => {
     syncScreenshotFolder(val?.screenshotFolder)
+    const optIn = val?.remoteServer?.syncSettings === true
+    const fp = syncedSettingsFingerprint(val)
+    if (optIn && !lastHostSyncSettingsOptIn) {
+      lastHostSyncSettingsOptIn = true
+      lastHostSettingsFp = fp
+      if (!isApplyingRemoteProfile()) scheduleHostProfilePush()
+      return
+    }
+    lastHostSyncSettingsOptIn = optIn
+    if (!optIn) {
+      lastHostSettingsFp = ''
+      return
+    }
+    if (fp !== lastHostSettingsFp) {
+      lastHostSettingsFp = fp
+      if (!isApplyingRemoteProfile()) scheduleHostProfilePush()
+    }
   })
   localList.onChange?.(({ source }) => {
     if (source === 'local') scheduleHostProfilePush()

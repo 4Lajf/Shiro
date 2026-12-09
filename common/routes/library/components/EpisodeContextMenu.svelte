@@ -10,6 +10,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
+  import BottomSheet from '@/components/BottomSheet.svelte'
 
   /** @type {number | null} */
   export let episode = null
@@ -181,16 +182,17 @@
     onAction(action)
   }
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
-    if (menuOpen && e.key === 'Escape') {
+    // On phone, BottomSheet already handles Escape for this sheet.
+    if (!SUPPORTS.isPhone && menuOpen && e.key === 'Escape') {
       e.stopPropagation()
       close()
     }
   }
 
   let unregisterBack = null
-  $: if (menuOpen && !unregisterBack) {
+  $: if (!SUPPORTS.isPhone && menuOpen && !unregisterBack) {
     unregisterBack = registerBackOverlay(() => { close(); return true })
-  } else if (!menuOpen && unregisterBack) {
+  } else if ((!menuOpen || SUPPORTS.isPhone) && unregisterBack) {
     unregisterBack()
     unregisterBack = null
   }
@@ -205,89 +207,86 @@
 </script>
 
 <svelte:window on:keydown={onWindowKey} />
-{#if menuRendered}
-  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={SUPPORTS.isPhone} bind:this={menuLayerEl} use:portal>
-    <button
-      type='button'
-      class='menu-backdrop'
-      class:sheet-dragging={sheetDragging}
-      aria-label='Close menu'
-      style:opacity={SUPPORTS.isPhone && sheetDragY > 0 ? sheetScrimOpacity : null}
-      on:click={close}
-      on:contextmenu|preventDefault={close}
-    ></button>
-    <div
-      bind:this={menuEl}
-      class='card-menu'
-      class:phone-action-sheet={SUPPORTS.isPhone}
-      class:sheet-dragging={sheetDragging}
-      style:left={!SUPPORTS.isPhone ? `${menuX}px` : null}
-      style:top={!SUPPORTS.isPhone ? `${menuY}px` : null}
-      style:transform={SUPPORTS.isPhone && sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : null}
-      role='menu'
-    >
-      {#if SUPPORTS.isPhone}
-        <div
-          class='phone-sheet-handle-wrap'
-          role='button'
-          tabindex='-1'
-          aria-label='Drag down to close'
-          on:touchstart|passive={onSheetTouchStart}
-          on:touchmove|passive={onSheetTouchMove}
-          on:touchend={onSheetTouchEnd}
-          on:touchcancel={onSheetTouchEnd}
-          on:click={onSheetHandleClick}
-        >
-          <div class='phone-sheet-handle'></div>
-        </div>
-        {#if episode != null}
-          <div
-            class='phone-ep-sheet-head'
-            on:touchstart|passive={onSheetTouchStart}
-            on:touchmove|passive={onSheetTouchMove}
-            on:touchend={onSheetTouchEnd}
-            on:touchcancel={onSheetTouchEnd}
-          >Episode {episode}</div>
-        {/if}
+{#if SUPPORTS.isPhone}
+  <BottomSheet open={menuOpen} title={episode != null ? `Episode ${episode}` : 'Episode actions'} onClose={close}>
+    <div class='ep-phone-sheet-actions' role='menu'>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('torrentSearch')}>
+        <Search size='18' strokeWidth='2' /><span class='ep-sheet-text'>Find downloads for episode {episode}</span>
+      </button>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('download')}>
+        <Download size='18' strokeWidth='2' /><span class='ep-sheet-text'>Download episode {episode}</span>
+      </button>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('playOnline')}>
+        <Play size='18' strokeWidth='2' /><span class='ep-sheet-text'>Play episode {episode}</span>
+      </button>
+      {#if canDelete}
+        <button type='button' role='menuitem' class='ep-sheet-item is-danger' on:click={() => run('delete')}>
+          <Trash2 size='18' strokeWidth='2' /><span class='ep-sheet-text'>Delete this episode's file</span>
+        </button>
       {/if}
-      <button type='button' class='card-menu-item' on:click={() => run('torrentSearch')}>
+      {#if canReport}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongEpisode')}>
+          <RefreshCw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_EPISODE}</span>
+        </button>
+      {/if}
+      {#if canCorrect}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongShow')}>
+          <FileQuestion size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_SHOW}</span>
+        </button>
+      {/if}
+      {#if byViewer}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('matchAgain')}>
+          <RotateCcw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{MATCH_AGAIN}</span>
+        </button>
+      {/if}
+      <div class='ep-sheet-sep'></div>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('animeInfo')}>
+        <Info size='18' strokeWidth='2' /><span class='ep-sheet-text'>Open show page</span>
+      </button>
+    </div>
+  </BottomSheet>
+{:else if menuRendered}
+  <div class='menu-layer' class:menu-open={menuShown} bind:this={menuLayerEl} use:portal>
+    <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
+    <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('torrentSearch')}>
         <Search size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Find downloads for episode {episode}</span>
         {#if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is configured (item 2.51),
            it offers downloading this episode to the PC or custom server. -->
       {#if !SUPPORTS.isTV || $remoteServerEnabled}
-        <button type='button' class='card-menu-item' on:click={() => run('download')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('download')}>
           <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
           {#if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
         </button>
       {/if}
-      <button type='button' class='card-menu-item' on:click={() => run('playOnline')}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('playOnline')}>
         <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play episode {episode}</span>
         {#if label('playOnline')}<span class='menu-gesture'>{label('playOnline')}</span>{/if}
       </button>
       {#if canDelete}
-        <button type='button' class='card-menu-item danger' on:click={() => run('delete')}>
+        <button type='button' role='menuitem' class='card-menu-item danger' on:click={() => run('delete')}>
           <Trash2 size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Delete this episode's file</span>
         </button>
       {/if}
       {#if canReport}
-        <button type='button' class='card-menu-item' on:click={() => run('wrongEpisode')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('wrongEpisode')}>
           <RefreshCw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_EPISODE}</span>
         </button>
       {/if}
       {#if canCorrect}
-        <button type='button' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
+        <button type='button' role='menuitem' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
           <FileQuestion size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_SHOW}</span>
         </button>
       {/if}
       {#if byViewer}
-        <button type='button' class='card-menu-item' on:click={() => run('matchAgain')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('matchAgain')}>
           <RotateCcw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{MATCH_AGAIN}</span>
         </button>
       {/if}
       <div class='menu-sep'></div>
-      <button type='button' class='card-menu-item' on:click={() => run('animeInfo')}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('animeInfo')}>
         <Info size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Open show page</span>
         {#if label('animeInfo')}<span class='menu-gesture'>{label('animeInfo')}</span>{/if}
       </button>
@@ -299,62 +298,18 @@
   .menu-layer:not(.menu-open) {
     pointer-events: none;
   }
-  .menu-layer:not(.phone-action-layer) .card-menu {
+  .menu-layer .card-menu {
     transform-origin: top left;
     opacity: 0;
     transform: translate3d(0, -4px, 0) scale(0.97);
     transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .menu-layer.menu-open:not(.phone-action-layer) .card-menu {
+  .menu-layer.menu-open .card-menu {
     opacity: 1;
     transform: none;
   }
-  .menu-layer:not(.menu-open):not(.phone-action-layer) .card-menu {
+  .menu-layer:not(.menu-open) .card-menu {
     transition: opacity 105ms cubic-bezier(0.4, 0, 1, 1), transform 105ms cubic-bezier(0.4, 0, 1, 1);
-  }
-  .phone-action-layer .menu-backdrop {
-    background: rgba(0, 0, 0, 0.62) !important;
-    opacity: 0;
-    transition: opacity 210ms ease;
-  }
-  .phone-action-layer.menu-open .menu-backdrop {
-    opacity: 1;
-  }
-  .phone-action-layer:not(.menu-open) .menu-backdrop {
-    transition: opacity 170ms ease;
-  }
-  .phone-action-layer .menu-backdrop.sheet-dragging {
-    transition: none;
-  }
-  .card-menu.phone-action-sheet {
-    position: fixed !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: 0 !important;
-    top: auto !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: min(74vh, calc(100vh - 48px)) !important;
-    max-height: min(74dvh, calc(100dvh - 48px)) !important;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
-    border: 0 !important;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
-    border-radius: 20px 20px 0 0 !important;
-    padding: 0 12px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
-    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55) !important;
-    transform: translate3d(0, 100%, 0);
-    transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  .phone-action-layer.menu-open .card-menu.phone-action-sheet {
-    transform: translate3d(0, 0, 0);
-  }
-  .phone-action-layer:not(.menu-open) .card-menu.phone-action-sheet {
-    transition: transform 210ms cubic-bezier(0.4, 0, 1, 1);
-  }
-  .card-menu.phone-action-sheet.sheet-dragging {
-    transition: none;
   }
   :global(:root.tv) .menu-layer .card-menu,
   :global(:root.tv) .menu-layer .menu-backdrop {
@@ -368,42 +323,48 @@
       transition: none !important;
     }
   }
-  .phone-sheet-handle-wrap {
-    padding: 10px 0 6px;
+  .ep-phone-sheet-actions {
     display: flex;
-    justify-content: center;
-    touch-action: none;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 4px;
   }
-  .phone-sheet-handle {
-    width: 38px;
-    height: 4px;
-    border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.24);
-  }
-  .phone-ep-sheet-head {
-    padding: 4px 10px 10px;
-    margin-bottom: 4px;
-    font-size: 16px;
-    font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.94);
-    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07));
-  }
-  .phone-action-sheet :global(.card-menu-item) {
-    min-height: 48px !important;
-    padding: 10px 12px !important;
-    border-radius: 12px !important;
-    font-size: 15px !important;
+  .ep-sheet-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 14px;
     font-weight: 600;
-    gap: 12px !important;
-    transition: background-color 0.12s ease !important;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
   }
-  .phone-action-sheet :global(.card-menu-item:active:not(:disabled)) {
-    background: hsla(0, 0%, 100%, 0.1) !important;
-    transform: none !important;
-    opacity: 1 !important;
+  .ep-sheet-item:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
   }
-  .phone-action-sheet :global(.menu-sep) {
-    margin: 6px 4px !important;
-    background: var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+  .ep-sheet-item.is-danger {
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  .ep-sheet-item :global(svg) {
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+  .ep-sheet-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ep-sheet-sep {
+    height: 1px;
+    margin: 6px 4px;
+    background: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
   }
 </style>

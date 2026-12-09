@@ -34,19 +34,18 @@
   import {
     grabStatus,
     grabMeta,
-    grabQueue,
     backlogPause,
     resumeBacklogDownloads,
     checkMissingNow,
     DOWNLOADS_PER_CHECK,
     refreshGrabQueue
   } from '@/modules/seasonal/grab/client.js'
+  import { stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
   import { backlogNoticeWords } from '@/modules/seasonal/grab/behindBacklog.js'
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
-  import { libraryRequest, mapCatchUpSortToLibrary } from '@/modules/library/index.js'
-  import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
+  import { libraryRequest, mapCatchUpSortToLibrary, filesByMedia, torrentInfoForAllMedia, libraryDiskMap } from '@/modules/library/index.js'
   import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
 
   /** True when the parent passes a `releases` slot (New episodes Sub/Dub) to participate in adaptive row ordering. */
@@ -184,20 +183,34 @@
     }
     return ids
   })()
-  // Re-sort once when the initial disk scan populates on cold start, then keep posters steady under the pointer.
+  // Re-sort once when the initial Library disk scan or torrent list populates on cold start, then keep posters steady under the pointer.
   let initialDiskOrderToken = 0
-  $: if (initialDiskOrderToken === 0 && Object.keys($localDiskMap || {}).length > 0) {
+  let initialTorrentOrderToken = 0
+  $: if (initialDiskOrderToken === 0 && Object.keys($libraryDiskMap || {}).length > 0) {
     initialDiskOrderToken = 1
   }
-  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken, offlineMediaIds)
+  $: if (initialTorrentOrderToken === 0 && (($stagingTorrents?.length || 0) + ($seedingTorrents?.length || 0) + ($completedTorrents?.length || 0)) > 0) {
+    initialTorrentOrderToken = 1
+  }
+  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken + initialTorrentOrderToken, offlineMediaIds)
+
+  function buildDownloadedMediaIds (offlineIds) {
+    /** @type {Set<number>} */
+    const ids = new Set(offlineIds || [])
+    for (const [id, list] of filesByMedia()) {
+      if (list?.length) ids.add(Number(id))
+    }
+    for (const [id, info] of torrentInfoForAllMedia()) {
+      if (info?.episodes?.length) ids.add(Number(id))
+    }
+    return ids
+  }
 
   function orderCatchUp (cards, mode, _diskToken, offlineIds) {
     return sortCatchUpCards(cards || [], {
       mode,
       pinDownloaded: !SUPPORTS.isTV,
-      grabQueue: grabQueue.value || [],
-      diskMap: localDiskMap.value || {},
-      offlineMediaIds: offlineIds
+      downloadedMediaIds: buildDownloadedMediaIds(offlineIds)
     })
   }
 

@@ -1,6 +1,7 @@
 <script>
   import { tick, onMount, onDestroy } from 'svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { STATUSES } from '@/modules/library/index.js'
 
   /** @type {Record<string, number>} */
@@ -45,6 +46,20 @@
   onDestroy(() => {
     ro?.disconnect()
   })
+  function onTabKeydown (e, index) {
+    if (disabled || SUPPORTS.isTV) return
+    let next = -1
+    if (e.key === 'ArrowRight') next = (index + 1) % STATUSES.length
+    else if (e.key === 'ArrowLeft') next = (index - 1 + STATUSES.length) % STATUSES.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = STATUSES.length - 1
+    if (next < 0) return
+    e.preventDefault()
+    const targetStatus = STATUSES[next]
+    onSelect(targetStatus)
+    const btn = listEl?.querySelector(`[data-status="${targetStatus}"]`)
+    if (btn instanceof HTMLElement) btn.focus()
+  }
 </script>
 
 <!-- The torrent modal's section tabs (ReleaseSearch .section-tab), so both toolbars read as one control family. -->
@@ -57,8 +72,9 @@
     bind:this={listEl}
     on:scroll={updateFade}
   >
-    {#each STATUSES as statusKey (statusKey)}
+    {#each STATUSES as statusKey, i (statusKey)}
       {@const count = buckets?.[statusKey] || 0}
+      {@const name = Helper.statusName[statusKey] || statusKey}
       <button
         type='button'
         role='tab'
@@ -69,10 +85,12 @@
         class:empty={!disabled && !count}
         {disabled}
         aria-selected={active === statusKey}
+        aria-label={disabled ? name : `${name}, ${count}`}
         data-dpad-active={active === statusKey ? '' : undefined}
+        on:keydown={(e) => onTabKeydown(e, i)}
         on:click={(e) => { onSelect(statusKey); e.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' }) }}
       >
-        {Helper.statusName[statusKey] || statusKey}<span class='tab-count' class:is-loading={disabled} aria-hidden={disabled ? 'true' : undefined}>{disabled ? '0' : count}</span>
+        {name}<span class='tab-count' class:is-loading={disabled} aria-hidden={disabled ? 'true' : undefined}>{disabled ? '0' : count}</span>
       </button>
     {/each}
   </div>
@@ -178,6 +196,12 @@
   }
   :global(:root.phone) .status-tab.empty:not(.active) {
     opacity: 0.74;
+  }
+  :global(:root.phone) .status-tab.active {
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .status-tab.active:not(:disabled):active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%)) !important;
   }
   :global(:root.phone) .status-tab:not(.active):not(:disabled):active {
     background: var(--phone-surface-2, var(--dark-color-very-light)) !important;

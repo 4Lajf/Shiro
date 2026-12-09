@@ -74,7 +74,7 @@
 
   let stopGamepadNav = null
   onMount(() => {
-    if (SUPPORTS.isPhone && !SUPPORTS.isTV) {
+    if (SUPPORTS.isPhone && !SUPPORTS.isTV && !document.documentElement.classList.contains('tv')) {
       document.documentElement.classList.add('phone')
     }
     enableHistory()

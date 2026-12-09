@@ -16,7 +16,7 @@
   import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/index.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { remoteServerEnabled, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
@@ -40,7 +40,6 @@
     torrentInfoForAllMedia,
     libraryDiskMap,
     removeDiskPaths,
-    nextPlayEpisode,
     nextDownloadEpisode,
     availableEpisodes,
     removalPlanFor,
@@ -52,6 +51,7 @@
     indexLocalProgressMs,
     cardBehindCount,
     resolveNextPlayEpisode,
+    rebalanceLibraryListsByStatus,
     collectLibraryFilterOptions,
     filterByLibraryFacets,
     applyLibraryRequest,
@@ -108,7 +108,7 @@
     { value: 'title', label: 'Title' },
     { value: 'watched', label: 'Episodes watched' },
     { value: 'progress', label: 'Progress' },
-    { value: 'episodes', label: 'Episodes' },
+    { value: 'episodes', label: 'Total episodes' },
     ...(!SUPPORTS.isTV ? [{ value: 'size', label: 'Size' }] : []),
     { value: 'score', label: 'Score' }
   ]
@@ -122,9 +122,30 @@
   function sortDirectionLabel (key, asc) {
     if (key === 'title' || key === 'note') return asc ? 'A to Z' : 'Z to A'
     if (key === 'recent') return asc ? 'Oldest first' : 'Newest first'
-    if (key === 'behind') return asc ? 'Fewest left' : 'Most behind'
+    if (key === 'behind') return asc ? 'Fewest left first' : 'Most left first'
     return asc ? 'Low to high' : 'High to low'
   }
+
+  /** Preserves active tab, Continue Watching scope, filters, sort, selection, and scroll across direct Player round-trips. @type {Record<string, any> | null} */
+  let savedReturnView = null
+  /** @type {(() => void) | null} */
+  let unsubReturnViewGuard = null
+  function armReturnView (snapshot) {
+    savedReturnView = snapshot
+    unsubReturnViewGuard?.()
+    unsubReturnViewGuard = null
+    if (!snapshot) return
+    // Discard the return snapshot if the user navigates from Player to any page other than Library.
+    unsubReturnViewGuard = page.subscribe((p) => {
+      if (p !== page.PLAYER && p !== page.TORRENT_MANAGER) {
+        savedReturnView = null
+        unsubReturnViewGuard?.()
+        unsubReturnViewGuard = null
+      }
+    })
+  }
+  /** Remembers the status before an inline `+` auto-completed a show so an immediate `-` restores it cleanly. @type {Map<number | string, string>} */
+  const preCompletedStatusByMedia = new Map()
 </script>
 <script>
   /**
@@ -146,57 +167,97 @@
   let lists = initialCached || {}
   let loadingLists = !initialCached
   let listsError = null
-  let activeStatus = 'CURRENT'
-  let activeInitialized = false
-  let searchText = ''
+  // Restore view state (including Continue Watching scope, open show, and scroll) when returning from the Player if no fresh handoff arrived.
+  const restoredView = !listSource && !libraryRequest.value ? savedReturnView : null
+  if (!listSource) armReturnView(null)
+
+  let activeStatus = restoredView?.activeStatus || 'CURRENT'
+  let activeInitialized = !!restoredView
+  let searchText = restoredView?.searchText || ''
   /** The note filter: 'all', 'has_note', 'no_note' or 'label:<note>' (animeNotes.js `matchesNoteFilter`). */
-  let noteFilter = 'all'
+  let noteFilter = restoredView?.noteFilter || 'all'
   /** @type {'all' | 'downloaded' | 'not_downloaded'} */
-  let availability = 'all'
-  let behindOnly = false
-  let finishedOnly = false
-  let formatFilter = ''
-  let genreFilter = ''
-  let yearFilter = ''
-  let offlineOnly = false
+  let availability = restoredView?.availability || 'all'
+  let behindOnly = !!restoredView?.behindOnly
+  let finishedOnly = !!restoredView?.finishedOnly
+  let formatFilter = restoredView?.formatFilter || ''
+  let genreFilter = restoredView?.genreFilter || ''
+  let yearFilter = restoredView?.yearFilter || ''
+  let offlineOnly = !!restoredView?.offlineOnly
   let filtersBarOpen = false
   let filterSheetOpen = false
   let moreSheetOpen = false
   let refreshing = false
-  const initialSort = defaultTabSort('CURRENT', listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+  const initialSort = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
   /** @type {SortKey} */
-  let sortKey = initialSort.key
-  let sortAsc = initialSort.asc
+  let sortKey = restoredView?.sortKey || initialSort.key
+  let sortAsc = typeof restoredView?.sortAsc === 'boolean' ? restoredView.sortAsc : initialSort.asc
   /** True once the user explicitly chooses a sort in this session so desktop/TV Size sort survives tab switches. */
-  let sortCustomized = false
-  /** Freeze card order & membership briefly after inline +/- bumps so cards do not jump or vanish under the finger. @type {Array<number | string> | null} */
+  let sortCustomized = !!restoredView?.sortCustomized
+  /** @type {HTMLInputElement | null} */
+  let searchInputEl = null
+  /** Optimistic watched override passed when opening the drawer immediately after tapping +/-. @type {number | null} */
+  let selectedOptimisticWatched = null
+  /** True when an inline +/- auto-completed or un-completed a show while order is frozen; re-buckets on thaw. */
+  let pendingRebucket = false
+  /** True when a local-list change fired while order is frozen; refreshes once order thaws so `-` undo stays reachable. */
+  let pendingLocalRefresh = false
+  /** Freeze card order & membership after inline +/- bumps until the user changes tab/search/filter/sort, refreshes, or leaves the page. @type {Array<number | string> | null} */
   let frozenOrderIds = null
-  let freezeTimer = 0
-  const FREEZE_THAW_MS = 4000
   function thawOrder () {
-    if (freezeTimer) { clearTimeout(freezeTimer); freezeTimer = 0 }
     frozenOrderIds = null
+    if (pendingRebucket) {
+      pendingRebucket = false
+      const rebalanced = rebalanceLibraryListsByStatus(lists)
+      lists = rebalanced
+      if (!listSource) setCachedLibraryLists(rebalanced)
+    }
+    if (pendingLocalRefresh && !destroyed) {
+      pendingLocalRefresh = false
+      refreshLists(true, { quiet: true })
+    }
   }
   function pinOrder (ids) {
     if (!frozenOrderIds) frozenOrderIds = ids
-    if (freezeTimer) clearTimeout(freezeTimer)
-    freezeTimer = setTimeout(() => {
-      freezeTimer = 0
-      frozenOrderIds = null
-    }, FREEZE_THAW_MS)
   }
   /** Incremental chunk count for variable-height mobile cards. */
-  let phoneRenderLimit = PHONE_PAGE_SIZE
+  let phoneRenderLimit = Math.max(PHONE_PAGE_SIZE, Number(restoredView?.phoneRenderLimit) || PHONE_PAGE_SIZE)
   /** @type {HTMLElement | null} */
   let filterBtnEl = null
   /** @type {number | null} */
-  let selectedMediaId = null
+  let selectedMediaId = restoredView?.selectedMediaId ?? null
+  let pendingRestoreScrollTop = Number(restoredView?.scrollTop) || 0
   let scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
   // Page identity captured at mount so a fading-out instance never steals a navigation handoff or overlay.
   const ownPage = $page
   let hasLeftPage = false
   let destroyed = false
-  $: if ($page !== ownPage) hasLeftPage = true
+  function handlePageLeave (nextPage) {
+    if (hasLeftPage) return
+    hasLeftPage = true
+    // Snapshot the current view (including Continue Watching scope, scroll, and open show) only when leaving directly to the Player.
+    armReturnView(!listSource && nextPage === page.PLAYER
+      ? {
+          activeStatus,
+          behindOnly,
+          finishedOnly,
+          sortKey,
+          sortAsc,
+          sortCustomized,
+          availability,
+          offlineOnly,
+          formatFilter,
+          genreFilter,
+          yearFilter,
+          noteFilter,
+          searchText,
+          selectedMediaId,
+          phoneRenderLimit,
+          scrollTop: scrollEl?.scrollTop || scrollTop || 0
+        }
+      : null)
+  }
+  $: if ($page !== ownPage) handlePageLeave($page)
 
   function consumeLibraryRequest (req) {
     const nextState = applyLibraryRequest(
@@ -282,6 +343,10 @@
           if (localRefreshTimer) clearTimeout(localRefreshTimer)
           localRefreshTimer = setTimeout(() => {
             localRefreshTimer = null
+            if (frozenOrderIds) {
+              pendingLocalRefresh = true
+              return
+            }
             refreshLists(true, { quiet: true })
           }, 80)
         })
@@ -335,6 +400,10 @@
     if (SUPPORTS.isPhone) {
       availability = 'all'
       offlineOnly = false
+      if (selectMode) {
+        checked = new Set()
+        lastChecked = null
+      }
     }
     // Preserve an explicit custom sort (e.g. Size on desktop space-management tools); otherwise adopt the tab default.
     if (!sortCustomized) {
@@ -514,30 +583,38 @@
   // Table column-header clicks sort the current view without silently rewriting Home's Continue Watching preference.
   function setSort (key) {
     thawOrder()
-    sortCustomized = true
     if (sortKey === key) sortAsc = !sortAsc
     else {
       sortKey = key
       sortAsc = defaultSortAsc(key)
     }
+    const tabDef = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+    sortCustomized = sortKey !== tabDef.key || sortAsc !== tabDef.asc
   }
   // Choosing a sort from the Filters bar or phone Sort & Filter sheet persists Home's Continue Watching preference on Watching.
   function selectSortKey (key) {
     thawOrder()
-    if (sortKey === key) return
+    const savedAsWatchingDefault = activeStatus === 'CURRENT' && !listSource && !!mapLibrarySortToCatchUp(key)
+    if (savedAsWatchingDefault) syncWatchingSortPref(key)
+    if (sortKey === key) {
+      if (savedAsWatchingDefault && sortAsc === defaultSortAsc(key)) sortCustomized = false
+      return
+    }
     sortKey = key
     sortAsc = defaultSortAsc(key)
-    sortCustomized = true
-    syncWatchingSortPref(key)
+    // A Watching sort saved as the Home/Watching default or returning to the tab's own default should not stay marked custom.
+    const tabDef = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+    sortCustomized = !savedAsWatchingDefault && (key !== tabDef.key || sortAsc !== tabDef.asc)
   }
   function toggleSortDir () {
     thawOrder()
-    sortCustomized = true
     sortAsc = !sortAsc
+    const tabDef = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
+    sortCustomized = sortKey !== tabDef.key || sortAsc !== tabDef.asc
   }
   // A TV has no Size column, so it is never sorted by it: back to the tab's default order (review of 4 Dec).
   function clearDisallowedTvSort () {
-    const def = defaultTabSort(activeStatus, 'recent')
+    const def = defaultTabSort(activeStatus, listSource ? 'recent' : seasonalSettings.value?.catchUpSort)
     sortKey = def.key
     sortAsc = def.asc
     sortCustomized = false
@@ -603,22 +680,37 @@
   $: {
     const nextViewKey = `${activeStatus}|${searchText}|${noteFilter}|${availability}|${behindOnly}|${finishedOnly}|${formatFilter}|${genreFilter}|${yearFilter}|${offlineOnly}|${sortKey}|${sortAsc}`
     if (nextViewKey !== lastViewKey) {
+      const wasInitial = lastViewKey === ''
       lastViewKey = nextViewKey
-      thawOrder()
-      phoneRenderLimit = PHONE_PAGE_SIZE
-      scrollTop = 0
-      if (scrollEl) scrollEl.scrollTop = 0
+      if (!wasInitial) {
+        thawOrder()
+        phoneRenderLimit = PHONE_PAGE_SIZE
+        scrollTop = 0
+        if (scrollEl) scrollEl.scrollTop = 0
+      }
     }
+  }
+  // Restore scroll offset once after returning from the Player.
+  $: if (pendingRestoreScrollTop > 0 && scrollEl && !loadingLists && filteredCards.length > 0) {
+    const targetTop = pendingRestoreScrollTop
+    pendingRestoreScrollTop = 0
+    tick().then(() => {
+      if (scrollEl) {
+        scrollEl.scrollTop = targetTop
+        scrollTop = targetTop
+      }
+    })
   }
 
   /** IntersectionObserver action to incrementally reveal more mobile cards as the user nears the bottom. */
   function observePhoneSentinel (node) {
     if (typeof IntersectionObserver === 'undefined') return {}
+    const root = node.closest?.('.m-card-scroll') || scrollEl || null
     const io = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {
         phoneRenderLimit = Math.min(filteredCards.length, phoneRenderLimit + PHONE_PAGE_SIZE)
       }
-    }, { rootMargin: '280px 0px' })
+    }, { root, rootMargin: '280px 0px' })
     io.observe(node)
     return { destroy () { io.disconnect() } }
   }
@@ -668,8 +760,8 @@
     checked = next
   }
   function selectWatchedFinished () {
-    // On phone Select mode only lists the current tab's downloaded shows, so keep the quick-select scoped to visible shows.
-    checked = new Set([...checked, ...watchedAndFinished(SUPPORTS.isPhone ? tabCards : allCards)])
+    // On phone Select mode lists only visible downloaded shows, so never tick hidden shows outside the current view.
+    checked = new Set([...checked, ...watchedAndFinished(SUPPORTS.isPhone ? filteredCards : allCards)])
   }
   // The Select bar and the storage line replace each other, taking the pressed button with them: when toggled from the
   // keyboard or a remote, move focus to the matching button in the bar that appears instead of losing it (without
@@ -691,13 +783,13 @@
     if (e?.detail === 0) focusBar('.select-btn')
   }
   $: if (typeof window !== 'undefined') {
-    if (selectMode && !unregSelectBack) {
+    if (selectMode && !hasLeftPage && $page === ownPage && !unregSelectBack) {
       unregSelectBack = registerBackOverlay(() => {
-        if (deleteAsk || modal.length || showDrawer || filterSheetOpen || moreSheetOpen || $overridesPanelOpen) return false
+        if (hasLeftPage || $page !== ownPage || deleteAsk || modal.length || showDrawer || filterSheetOpen || moreSheetOpen || $overridesPanelOpen) return false
         endSelect()
         return true
       })
-    } else if (!selectMode && unregSelectBack) {
+    } else if ((!selectMode || hasLeftPage || $page !== ownPage) && unregSelectBack) {
       unregSelectBack()
       unregSelectBack = null
     }
@@ -828,16 +920,17 @@
       : (noteFilter.startsWith('label:') ? (tabNotes.find((n) => `label:${n.key}` === noteFilter)?.label || 'Note') : '')
 
   $: activeFacetCount = (!SUPPORTS.isTV && availability !== 'all' ? 1 : 0)
-    + (behindOnly ? 1 : 0)
-    + (finishedOnly ? 1 : 0)
+    + (behindOnly && finishedOnly ? 1 : ((behindOnly ? 1 : 0) + (finishedOnly ? 1 : 0)))
     + (formatFilter ? 1 : 0)
     + (genreFilter ? 1 : 0)
     + (yearFilter ? 1 : 0)
     + (offlineOnly ? 1 : 0)
     + (SUPPORTS.isPhone && noteFilter !== 'all' ? 1 : 0)
   $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
+  $: isContinueWatchingOnlyFilter = behindOnly && finishedOnly && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && !offlineOnly
   function clearBehindOnly () { behindOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearFinishedOnly () { finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function clearContinueWatchingScope () { behindOnly = false; finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearAvailability () { availability = 'all'; thawOrder(); restoreFilterFocusIfTV() }
   function clearOfflineOnly () { offlineOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearFormatFilter () { formatFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
@@ -845,10 +938,24 @@
   function clearYearFilter () { yearFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
   function clearNoteFilter () { noteFilter = 'all'; thawOrder() }
 
+  $: sortChipLabel = (() => {
+    if (sortAsc === defaultSortAsc(sortKey)) return `Sort: ${activeSortLabel}`
+    if (sortKey === 'recent' || sortKey === 'behind') return `Sort: ${sortDirectionLabel(sortKey, sortAsc)}`
+    if (sortKey === 'title' || sortKey === 'note') return `Sort: ${activeSortLabel} ${sortDirectionLabel(sortKey, sortAsc)}`
+    return `Sort: ${activeSortLabel} (${sortDirectionLabel(sortKey, sortAsc)})`
+  })()
+  // On desktop/TV skip the Sort chip for column sorts so clicking a column header never spawns a chip row that shifts the table.
+  $: showSortChip = !isDefaultSort && (SUPPORTS.isPhone || !isColumnSort)
+  $: sortAppliesToHome = activeStatus === 'CURRENT' && !listSource
+
   $: activeFilterChips = [
-    ...(!isDefaultSort ? [{ id: 'sort', label: `Sort: ${activeSortLabel}`, clear: resetSortToTabDefault }] : []),
-    ...(behindOnly ? [{ id: 'behind', label: 'Episodes left', clear: clearBehindOnly }] : []),
-    ...(finishedOnly ? [{ id: 'finished', label: 'Finished shows', clear: clearFinishedOnly }] : []),
+    ...(showSortChip ? [{ id: 'sort', label: sortChipLabel, clear: resetSortToTabDefault }] : []),
+    ...(behindOnly && finishedOnly
+      ? [{ id: 'continue_watching', label: 'Continue Watching', clear: clearContinueWatchingScope }]
+      : [
+          ...(behindOnly ? [{ id: 'behind', label: 'Episodes left', clear: clearBehindOnly }] : []),
+          ...(finishedOnly ? [{ id: 'finished', label: 'Not airing', clear: clearFinishedOnly }] : [])
+        ]),
     ...(!SUPPORTS.isTV && availability !== 'all' ? [{ id: 'availability', label: availability === 'downloaded' ? 'Downloaded' : 'Not downloaded', clear: clearAvailability }] : []),
     ...(offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
     ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
@@ -898,24 +1005,30 @@
     selectedMediaId = null
   }
 
-  $: selectedCard = filteredCards.find(c => c.media.id === selectedMediaId) || null
+  $: selectedBaseCard = filteredCards.find(c => c.media.id === selectedMediaId) || null
+  $: selectedCard = selectedBaseCard
+    ? (selectedOptimisticWatched != null ? { ...selectedBaseCard, watched: selectedOptimisticWatched } : selectedBaseCard)
+    : null
+  $: isEmptyOnboarding = !loadingLists && !hasAnyFilter && !allCards.length && !listSource && !Helper.isAuthorized()
   // The page this Library is on: the side panel, drawn over the whole app, goes the moment another page is chosen, not at the end of
   // the page's fade, where it stayed over the next page for 220 ms and kept the arrows (review of 4 Dec).
-  $: showDrawer = narrow && !!selectedCard && $page === ownPage
+  $: showDrawer = narrow && !!selectedCard && !hasLeftPage && $page === ownPage
 
   /** The list row that opened the side panel: closing the panel gives the focus back to it (remote and keyboard, look of 3 Dec). */
   let panelOpener = null
   /** @type {HTMLElement | null} */
   let drawerLayerEl = null
 
-  function selectCard (card) {
+  function selectCard (card, optimisticWatched = null) {
     if (narrow) panelOpener = document.activeElement !== document.body ? document.activeElement : null
     selectedMediaId = card?.media?.id ?? null
+    selectedOptimisticWatched = optimisticWatched
   }
 
   async function closeDetails () {
     const focusWasInside = !!drawerLayerEl?.contains(document.activeElement)
     selectedMediaId = null
+    selectedOptimisticWatched = null
     // Back to the row the panel was opened from, when the focus was in the panel (it would fall to nothing when the panel goes).
     if (!focusWasInside) return
     await tick()
@@ -931,10 +1044,10 @@
     return { destroy () { node.parentNode?.removeChild(node) } }
   }
 
-  // Escape closes the side panel, unless a window or menu is open over it (Delete files?, an episode's menu): that one closes first.
+  // Escape closes the side panel, unless a window, menu, or sheet is open over it: that one closes first.
   function onPanelKey (/** @type {KeyboardEvent} */ e) {
     if (e.key !== 'Escape' || !showDrawer || deleteAsk || modal.length || e.defaultPrevented) return
-    if (document.querySelector('.menu-layer')) return
+    if (document.querySelector('.menu-layer, .bs-layer')) return
     const top = openWindow()
     if (top && top !== drawerLayerEl) return
     closeDetails()
@@ -961,14 +1074,23 @@
     const avail = availableEpisodes(card)
     const offlineSet = offlineEpisodesByMedia.get(Number(card.media.id)) || null
     const parsedExplicit = explicitEpisode != null ? Number(explicitEpisode) : NaN
-    const episode = Number.isFinite(parsedExplicit) && parsedExplicit > 0
-      ? parsedExplicit
-      : resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet }).nextEp
+    let episode
+    if (Number.isFinite(parsedExplicit) && parsedExplicit > 0) {
+      episode = parsedExplicit
+    } else {
+      const offline = !!status.value?.match(/offline/i)
+      const resolved = resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet, offline })
+      if (!resolved.playable) return
+      episode = resolved.nextEp
+    }
     if (tryPlayRemoteEpisode(card.media, episode)) return
-    // Resume (force=false) when the episode is already available: a real on-disk file, or a torrent Shiru already knows about
-    // (staging/seeding/completed; see `card.torrentEpisodes`), which playAnime resolves through findInCurrent or getHash. Force
-    // straight to search only for a genuinely missing "next needed" episode.
-    playAnime(card.media, episode, !avail.has(episode))
+    // Resume (force=false) when the episode is already available on disk or tracked as a torrent;
+    // for a genuinely missing episode, match Home Continue Watching & ShowContextMenu (R427) by autoplaying the best release.
+    if (avail.has(episode)) {
+      playAnime(card.media, episode, false)
+      return
+    }
+    modal.open(modal.TORRENT_MENU, { media: card.media, episode, autoplayBest: true })
   }
 
   function handleDownload (card) {
@@ -1022,6 +1144,7 @@
    * @returns {Promise<{ deleted: string[], failed: any[] }>}
    */
   async function carryOutRemoval (card, plan, { episode = null, label = '', quiet = false } = {}) {
+    if (SUPPORTS.isTV) return { deleted: [], failed: [], marked: 0 }
     let deleted = []
     let failed = []
     if (plan.paths.length) {
@@ -1053,7 +1176,7 @@
   // A download that also holds another show is never removed from here (`planRemoval`): its files stay, and the viewer is told
   // before anything is deleted.
   async function handleRemove (card) {
-    if (!card?.media || card.media.unlinked) return
+    if (SUPPORTS.isTV || !card?.media || card.media.unlinked) return
     const plan = removalPlanFor(card)
     const title = anilistClient.title(card.media)
     const shared = plan.keptHashes.length > 0
@@ -1078,7 +1201,7 @@
   }
 
   async function handleRemoveEpisode (card, episode) {
-    if (!card?.media || card.media.unlinked) return
+    if (SUPPORTS.isTV || !card?.media || card.media.unlinked) return
     const plan = removalPlanFor(card, episode)
     if (!plan.paths.length && !plan.removeHashes.length) {
       if (plan.keptHashes.length) {
@@ -1112,25 +1235,32 @@
 
   async function handleEpisodeChange (card, nextEpisode) {
     const media = card?.media
-    if (!media?.mediaListEntry || media.unlinked || !Number.isFinite(nextEpisode)) return
+    if (!media?.mediaListEntry || media.unlinked || !Number.isFinite(nextEpisode)) return false
     const total = card.total || media.episodes || 0
-    let status = media.mediaListEntry.status || 'CURRENT'
-    if (total > 0 && nextEpisode >= total && status !== 'REPEATING') status = 'COMPLETED'
-    const fuzzyDate = Helper.getFuzzyDate(media, status)
-    const rawScore = media.mediaListEntry.score || 0
-    const variables = {
-      id: media.id,
-      idMal: media.idMal,
-      status,
-      episode: nextEpisode,
-      // Same as Scoring.svelte: AniList mutation expects scoreRaw (0–100).
-      score: Helper.isAniAuth() ? (rawScore * 10) : rawScore,
-      repeat: media.mediaListEntry.repeat || 0,
-      lists: media.mediaListEntry.customLists?.filter(list => list.enabled).map(list => list.name) || [],
-      ...fuzzyDate
+    const prevStatus = media.mediaListEntry.status || 'CURRENT'
+    let status = prevStatus
+    if (total > 0 && nextEpisode >= total && status !== 'REPEATING') {
+      if (status !== 'COMPLETED') preCompletedStatusByMedia.set(media.id, status)
+      status = 'COMPLETED'
+    } else if (total > 0 && nextEpisode < total && status === 'COMPLETED' && preCompletedStatusByMedia.has(media.id)) {
+      status = preCompletedStatusByMedia.get(media.id)
+      preCompletedStatusByMedia.delete(media.id)
     }
     const saveStatus = activeStatus
     try {
+      const fuzzyDate = Helper.getFuzzyDate(media, status)
+      const rawScore = media.mediaListEntry.score || 0
+      const variables = {
+        id: media.id,
+        idMal: media.idMal,
+        status,
+        episode: nextEpisode,
+        // Same as Scoring.svelte: AniList mutation expects scoreRaw (0–100).
+        score: Helper.isAniAuth() ? (rawScore * 10) : rawScore,
+        repeat: media.mediaListEntry.repeat || 0,
+        lists: media.mediaListEntry.customLists?.filter(list => list.enabled).map(list => list.name) || [],
+        ...fuzzyDate
+      }
       const res = await Helper.entry(media, variables)
       const entry = res?.data?.SaveMediaListEntry
       if (!entry) {
@@ -1138,16 +1268,15 @@
           description: anilistClient.title(media),
           duration: 5000
         })
-        return
+        if (selectedMediaId === media.id) selectedOptimisticWatched = null
+        return false
       }
-      // Keep the active list row in place briefly while bumping +/- so cards do not jump or vanish under the finger.
-      if (!destroyed && saveStatus === activeStatus) {
-        pinOrder(filteredCards.map((c) => c.media.id))
-      }
-      // Keep the active list row in sync without a full refetch.
+      // Patch the latest shared cache if this page already left or unmounted so a stale instance never overwrites newer entries.
       const mediaId = media.id
-      lists = Object.fromEntries(
-        Object.entries(lists).map(([key, mediaList]) => [
+      const statusChanged = (entry.status || status) !== prevStatus
+      const baseLists = (destroyed || hasLeftPage) && !listSource ? (getCachedLibraryLists(currentAccountKey()) || lists) : lists
+      const patchedLists = Object.fromEntries(
+        Object.entries(baseLists).map(([key, mediaList]) => [
           key,
           (mediaList || []).map(item =>
             item.id === mediaId
@@ -1156,7 +1285,20 @@
           )
         ])
       )
-      if (!listSource) setCachedLibraryLists(lists)
+      const cacheLists = statusChanged ? rebalanceLibraryListsByStatus(patchedLists) : patchedLists
+      if (!listSource) setCachedLibraryLists(cacheLists)
+      if (destroyed) return true
+      // Keep the active list row in place while bumping +/- so cards do not jump or vanish under the finger.
+      const canPin = saveStatus === activeStatus && filteredCards.some((c) => c.media.id === mediaId)
+      if (canPin) {
+        pinOrder(filteredCards.map((c) => c.media.id))
+        lists = patchedLists
+        if (statusChanged) pendingRebucket = true
+      } else {
+        lists = cacheLists
+      }
+      if (selectedMediaId === mediaId) selectedOptimisticWatched = null
+      return true
     } catch (err) {
       console.error('progress update failed', err)
       toast.error('Your progress was not saved', {
@@ -1164,6 +1306,8 @@
         description: 'Try again in a moment.',
         duration: 5000
       })
+      if (selectedMediaId === media.id) selectedOptimisticWatched = null
+      return false
     }
   }
   // A window the panel opens (Details, the release picker, Fix the search) goes over it: the panel steps back under the windows' layer
@@ -1202,7 +1346,7 @@
             <span class='m-count'>{filteredCards.length} / {tabCards.length}</span>
           {/if}
         </div>
-        {#if canAccessLibrary() && !loadingLists && !listsError}
+        {#if canAccessLibrary() && !loadingLists && !listsError && !isEmptyOnboarding}
           <div class='m-header-actions'>
             <button
               type='button'
@@ -1236,13 +1380,15 @@
         {/if}
       </div>
 
-      {#if canAccessLibrary()}
+      {#if canAccessLibrary() && !isEmptyOnboarding}
         <div class='m-search-row'>
-          <div class='m-search-box' class:is-disabled={loadingLists || !!listsError}>
+          <div class='m-search-box' class:is-disabled={loadingLists || !!listsError} on:pointerdown={(e) => { if (e.target === e.currentTarget && !loadingLists && !listsError) searchInputEl?.focus?.() }}>
             <Search size='16' strokeWidth='2.2' class='m-search-icon' />
             <input
+              bind:this={searchInputEl}
               type='search'
               class='m-search-input'
+              aria-label='Filter by title or note'
               autocomplete='off'
               spellcheck='false'
               data-option='search'
@@ -1251,7 +1397,7 @@
               bind:value={searchText}
             />
             {#if searchText && !loadingLists && !listsError}
-              <button type='button' class='m-search-clear' aria-label='Clear search' on:click={() => { searchText = '' }}>
+              <button type='button' class='m-search-clear' aria-label='Clear search' on:click|stopPropagation={() => { searchText = '' }}>
                 <X size='15' strokeWidth='2.4' />
               </button>
             {/if}
@@ -1312,6 +1458,7 @@
             autocomplete='off'
             spellcheck='false'
             data-option='search'
+            disabled={loadingLists || !!listsError}
             placeholder='Filter by title or note'
             bind:value={searchText} />
         </div>
@@ -1334,7 +1481,7 @@
 
     {#if filtersBarOpen && canAccessLibrary() && !loadingLists && !listsError}
       <div class='desktop-facets px-20 pb-10 flex-shrink-0 d-flex align-items-center flex-wrap'>
-        <div class='d-flex align-items-center facet-sort-group' title={activeStatus === 'CURRENT' ? 'Also orders Home Continue Watching' : undefined}>
+        <div class='d-flex align-items-center facet-sort-group'>
           <SelectMenu
             variant='control'
             class='control bg-dark-very-light facet-select'
@@ -1352,7 +1499,19 @@
             <ArrowUpDown size='1.4rem' />
             <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
           </button>
+          {#if sortAppliesToHome}
+            <span class='facet-home-hint'>Also sets Continue Watching order on Home</span>
+          {/if}
         </div>
+
+        <button
+          type='button'
+          class='form-control control pointer text-nowrap avail-tab'
+          class:bg-dark-very-light={!(behindOnly && finishedOnly)}
+          class:active={behindOnly && finishedOnly}
+          aria-pressed={behindOnly && finishedOnly}
+          on:click={() => { const next = !(behindOnly && finishedOnly); behindOnly = next; finishedOnly = next }}
+        >Continue Watching</button>
 
         <button
           type='button'
@@ -1370,18 +1529,17 @@
           class:active={finishedOnly}
           aria-pressed={finishedOnly}
           on:click={() => { finishedOnly = !finishedOnly }}
-        >Finished shows</button>
+        >Not airing</button>
 
         {#if !SUPPORTS.isTV}
-          <div class='avail-tabs d-flex flex-nowrap align-items-center' role='tablist' aria-label='Availability'>
+          <div class='avail-tabs d-flex flex-nowrap align-items-center' role='group' aria-label='Availability'>
             {#each AVAILABILITY_CHOICES as tab (tab.id)}
               <button
                 type='button'
-                role='tab'
                 class='form-control control pointer text-nowrap avail-tab'
                 class:bg-dark-very-light={availability !== tab.id}
                 class:active={availability === tab.id}
-                aria-selected={availability === tab.id}
+                aria-pressed={availability === tab.id}
                 on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
               >{tab.label}</button>
             {/each}
@@ -1506,7 +1664,7 @@
         <div class='m-select-bar flex-shrink-0' bind:this={storageLine}>
           <span class='m-select-summary'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <div class='m-select-actions'>
-            <button type='button' class='m-select-btn' title='Select watched and finished shows' on:click={selectWatchedFinished}>Select watched</button>
+            <button type='button' class='m-select-btn' on:click={selectWatchedFinished}>Watched &amp; finished</button>
             <button type='button' class='m-select-btn is-danger' disabled={!checked.size} on:click={askDelete}>Delete…</button>
             <button type='button' class='m-select-btn is-quiet' on:click={endSelect}>Cancel</button>
           </div>
@@ -1571,8 +1729,13 @@
               </div>
             {:else if SUPPORTS.isPhone && selectMode}
               <div class='lib-empty-filter text-muted py-40 text-center'>
-                <div class='mb-10'>No downloaded shows in {Helper.statusName[activeStatus] || activeStatus}.</div>
-                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={endSelect}>Done</button>
+                {#if hasAnyFilter}
+                  <div class='mb-10'>No downloaded shows match your filters.</div>
+                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
+                {:else}
+                  <div class='mb-10'>No downloaded shows in {Helper.statusName[activeStatus] || activeStatus}.</div>
+                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={endSelect}>Done</button>
+                {/if}
               </div>
             {:else if hasAnyFilter}
               {#if !SUPPORTS.isPhone}
@@ -1600,11 +1763,16 @@
                 </div>
               {/if}
               <div class='lib-empty-filter text-muted py-40 text-center'>
-                <div class='mb-10'>No shows match your filters.</div>
+                <div class='mb-10'>{isContinueWatchingOnlyFilter ? 'You’re caught up on finished shows.' : 'No shows match your filters.'}</div>
                 <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
               </div>
             {:else}
-              <div class='text-muted py-40 text-center'>Nothing in {Helper.statusName[activeStatus] || activeStatus} yet.</div>
+              <div class='lib-empty-status text-muted py-40 text-center'>
+                <div class='mb-10'>Nothing in {Helper.statusName[activeStatus] || activeStatus} yet.</div>
+                {#if !listSource}
+                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+                {/if}
+              </div>
             {/if}
           {:else if SUPPORTS.isPhone}
             <div class='m-card-scroll flex-1 min-h-0 overflow-y-auto' bind:this={scrollEl}>
@@ -1631,7 +1799,7 @@
                 {#if hiddenByFiltersCount > 0}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Show all</button>
+                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -1670,12 +1838,12 @@
                     {barWidth}
                     {scoreFormat}
                     cardBytes={cardMeta.get(card.media.id)?.bytes}
+                    offlineEpisodeSet={offlineEpisodesByMedia.get(Number(card.media.id)) || null}
                     selectable={selectMode}
                     checked={checked.has(card.media.id)}
                     {onCheck}
                     selected={card.media.id === selectedMediaId}
                     onSelect={selectCard}
-                    onPlay={handlePlay}
                     onRemove={handleRemove}
                     onEpisodeChange={handleEpisodeChange}
                   />
@@ -1686,7 +1854,7 @@
                 {#if hiddenByFiltersCount > 0}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Show all</button>
+                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -1712,10 +1880,10 @@
   </div>
 
   {#if SUPPORTS.isPhone}
-    <BottomSheet open={filterSheetOpen} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
+    <BottomSheet open={filterSheetOpen && !hasLeftPage && $page === ownPage} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
       <div class='m-sheet-section'>
         <div class='m-sheet-section-head'>
-          <span class='m-sheet-label'>{activeStatus === 'CURRENT' ? 'Sort by (also orders Home)' : 'Sort by'}</span>
+          <span class='m-sheet-label'>{sortAppliesToHome ? 'Sort by · sets Home' : 'Sort by'}</span>
           <button type='button' class='m-dir-btn' on:click={toggleSortDir}>
             <ArrowUpDown size='13' strokeWidth='2.2' />
             <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
@@ -1743,6 +1911,15 @@
         <div class='m-chip-grid-2'>
           <button
             type='button'
+            class='m-sheet-chip m-sheet-span-2'
+            class:active={behindOnly && finishedOnly}
+            aria-pressed={behindOnly && finishedOnly}
+            on:click={() => { const next = !(behindOnly && finishedOnly); behindOnly = next; finishedOnly = next }}
+          >
+            Continue Watching
+          </button>
+          <button
+            type='button'
             class='m-sheet-chip'
             class:active={behindOnly}
             aria-pressed={behindOnly}
@@ -1757,43 +1934,41 @@
             aria-pressed={finishedOnly}
             on:click={() => { finishedOnly = !finishedOnly }}
           >
-            Finished shows
+            Not airing
           </button>
         </div>
       </div>
 
-      {#if !SUPPORTS.isTV}
-        <div class='m-sheet-section'>
-          <div class='m-sheet-section-head'>
-            <span class='m-sheet-label'>Downloads</span>
-          </div>
-          <div class='m-chip-grid-2'>
-            {#each AVAILABILITY_CHOICES as tab (tab.id)}
-              <button
-                type='button'
-                class='m-sheet-chip'
-                class:m-sheet-span-2={tab.id === 'all'}
-                class:active={availability === tab.id}
-                aria-pressed={availability === tab.id}
-                on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
-              >
-                {tab.label}
-              </button>
-            {/each}
-          </div>
-          {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+      <div class='m-sheet-section'>
+        <div class='m-sheet-section-head'>
+          <span class='m-sheet-label'>Downloads</span>
+        </div>
+        <div class='m-chip-grid-2'>
+          {#each AVAILABILITY_CHOICES as tab (tab.id)}
             <button
               type='button'
-              class='m-sheet-chip m-sheet-full mt-8'
-              class:active={offlineOnly}
-              aria-pressed={offlineOnly}
-              on:click={() => { offlineOnly = !offlineOnly }}
+              class='m-sheet-chip'
+              class:m-sheet-span-2={tab.id === 'all'}
+              class:active={availability === tab.id}
+              aria-pressed={availability === tab.id}
+              on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
             >
-              Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
+              {tab.label}
             </button>
-          {/if}
+          {/each}
         </div>
-      {/if}
+        {#if isOfflineCacheSupported() && offlineMediaIds.size > 0}
+          <button
+            type='button'
+            class='m-sheet-chip m-sheet-full mt-8'
+            class:active={offlineOnly}
+            aria-pressed={offlineOnly}
+            on:click={() => { offlineOnly = !offlineOnly }}
+          >
+            Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
+          </button>
+        {/if}
+      </div>
 
       {#if tabHasNotes}
         <div class='m-sheet-section'>
@@ -1869,7 +2044,7 @@
       </svelte:fragment>
     </BottomSheet>
 
-    <BottomSheet open={moreSheetOpen} title='Library actions' onClose={() => { moreSheetOpen = false }}>
+    <BottomSheet open={moreSheetOpen && !hasLeftPage && $page === ownPage} title='Library actions' onClose={() => { moreSheetOpen = false }}>
       <div class='m-action-sheet'>
         <button
           type='button'
@@ -1907,8 +2082,8 @@
 
   {#if showDrawer}
     <div class='details-drawer-layer' class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
-      <button type='button' class='drawer-scrim' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
-      <div class='details-drawer'>
+      <button type='button' class='drawer-scrim not-reactive' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
+      <div class='details-drawer' role='dialog' aria-modal='true' aria-label={selectedCard ? `${anilistClient.title(selectedCard.media)} episodes` : 'Show episodes'}>
         <LibraryDetailsPanel
           card={selectedCard}
           drawer
@@ -2132,20 +2307,36 @@
     box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.3);
     color: #fff;
   }
-  /* A note's own chip, in the colour it has on the rows. */
+  /* A note's own chip, in the colour it has on the rows (plain fallbacks for WebView < 111 before color-mix). */
   .note-chip.tinted {
-    background: color-mix(in srgb, var(--note-hue) 14%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
-    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.08);
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.16);
+    color: hsla(var(--white-color-hsl), 0.9);
   }
   .note-chip.tinted:hover,
   .note-chip.tinted:focus-visible {
-    background: color-mix(in srgb, var(--note-hue) 26%, transparent);
+    background: hsla(var(--white-color-hsl), 0.14);
   }
   .note-chip.tinted.on {
-    background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
+    background: hsla(var(--white-color-hsl), 0.22);
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.4);
     color: #fff;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .note-chip.tinted {
+      background: color-mix(in srgb, var(--note-hue) 14%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    }
+    .note-chip.tinted:hover,
+    .note-chip.tinted:focus-visible {
+      background: color-mix(in srgb, var(--note-hue) 26%, transparent);
+    }
+    .note-chip.tinted.on {
+      background: color-mix(in srgb, var(--note-hue) 38%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
+      color: #fff;
+    }
   }
   .note-chip-label {
     min-width: 0;
@@ -2332,6 +2523,15 @@
   .facet-dir-btn {
     gap: 0.45rem;
   }
+  .facet-home-hint {
+    font-size: 1.2rem;
+    color: hsla(var(--white-color-hsl), 0.56);
+    white-space: nowrap;
+    margin-left: 0.4rem;
+  }
+  :global(:root.tv) .facet-home-hint {
+    font-size: 1.35rem;
+  }
   .avail-tabs {
     gap: 0.4rem;
     overflow-x: auto;
@@ -2392,8 +2592,10 @@
     scale: 1 !important;
     transition: background-color 0.12s ease;
   }
-  .active-chip:hover {
-    background: var(--dark-color-very-light);
+  @media (hover: hover) {
+    .active-chip:hover {
+      background: var(--dark-color-very-light);
+    }
   }
   .active-chip-clear {
     position: relative;
@@ -2410,9 +2612,11 @@
     scale: 1 !important;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
-  .active-chip-clear:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .active-chip-clear:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .hidden-recovery {
     grid-column: 1 / -1;
@@ -2438,14 +2642,21 @@
     scale: 1 !important;
     transition: background-color 0.12s ease;
   }
-  .hidden-recovery-btn:hover {
-    background: var(--gray-color-light);
+  @media (hover: hover) {
+    .hidden-recovery-btn:hover {
+      background: var(--gray-color-light);
+    }
   }
   :global(:root.tv) .active-chip,
   :global(:root.tv) .active-chip-clear,
   :global(:root.tv) .hidden-recovery,
   :global(:root.tv) .hidden-recovery-btn {
     font-size: 1.4rem;
+  }
+  :global(:root.phone) .lib-empty-filter,
+  :global(:root.phone) .lib-empty-status {
+    font-size: 14px;
+    line-height: 20px;
   }
   :global(:root.phone) .lib-empty-btn {
     position: relative;
@@ -2456,7 +2667,7 @@
     padding: 0 16px;
     border: 0;
     border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 13px;
     font-weight: 600;
@@ -2472,7 +2683,7 @@
     left: -2px;
   }
   :global(:root.phone) .lib-empty-btn:active {
-    background: var(--gray-color-light);
+    background: var(--gray-color-light) !important;
   }
 
   /* Empty on-device library prompt: rem-scaled by default on desktop/TV, integer px on phone. */
@@ -2516,8 +2727,10 @@
     cursor: pointer;
     transition: background-color 0.12s ease;
   }
-  .lib-empty-onboarding-primary:hover {
-    background: var(--dark-color-very-light);
+  @media (hover: hover) {
+    .lib-empty-onboarding-primary:hover {
+      background: var(--dark-color-very-light);
+    }
   }
   .lib-empty-onboarding-secondary {
     position: relative;
@@ -2533,8 +2746,10 @@
     cursor: pointer;
     transition: background-color 0.12s ease;
   }
-  .lib-empty-onboarding-secondary:hover {
-    background: var(--dark-color-very-light);
+  @media (hover: hover) {
+    .lib-empty-onboarding-secondary:hover {
+      background: var(--dark-color-very-light);
+    }
   }
   :global(:root.phone) .lib-empty-onboarding {
     max-width: 320px;
@@ -2576,6 +2791,9 @@
     right: -2px;
     bottom: -2px;
     left: -2px;
+  }
+  :global(:root.phone) .lib-empty-onboarding-primary:active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   :global(:root.phone) .lib-empty-onboarding-secondary:active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
@@ -2652,7 +2870,10 @@
   }
   .m-head-btn.is-active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-head-btn.is-active:active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   .m-head-badge {
     position: absolute;
@@ -2682,9 +2903,10 @@
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    margin: 0;
     display: flex;
     align-items: center;
-    height: 40px;
+    height: 44px;
     border-radius: 0.4rem;
     background: var(--phone-surface-1, var(--dark-color-light));
     transition: background-color 0.12s ease;
@@ -2702,6 +2924,8 @@
     pointer-events: none;
   }
   .m-search-input {
+    position: relative;
+    z-index: 1;
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
@@ -2727,7 +2951,8 @@
   }
   .m-search-clear {
     position: absolute;
-    right: 2px;
+    z-index: 2;
+    right: 4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2750,7 +2975,7 @@
     left: -4px;
   }
   .m-search-clear:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
+    background: var(--gray-color-light);
     color: hsla(var(--white-color-hsl), 0.94);
   }
   .m-select-bar {
@@ -2810,7 +3035,7 @@
     background: var(--gray-color-light);
   }
   .m-select-btn.is-danger {
-    color: var(--danger-color, hsl(0, 75%, 78%));
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
   }
   .m-select-btn.is-quiet {
     background: transparent;
@@ -2822,7 +3047,7 @@
   }
   .m-top-chips {
     padding: 6px 0;
-    margin: -4px 0 6px;
+    margin: -2px 0 6px;
     gap: 8px;
   }
   .m-card-scroll {
@@ -2906,6 +3131,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
     height: 36px;
     padding: 0 12px;
     border: 0;
@@ -2914,6 +3140,7 @@
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 12px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     scale: 1 !important;
     transition: background-color 0.12s ease;
@@ -2983,7 +3210,10 @@
   }
   .m-sheet-chip.active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-sheet-chip.active:active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   .m-sheet-chip-count {
     flex: none;
@@ -3044,7 +3274,10 @@
   }
   .m-sheet-btn.is-primary {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-sheet-btn.is-primary:active:not(:disabled) {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   .m-sheet-btn:disabled {
     opacity: 0.35;
@@ -3116,6 +3349,10 @@
     padding: 0 8px;
     font-size: 12px;
   }
+  :global(:root.phone) .active-chip-clear:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
   :global(:root.phone) .hidden-recovery {
     padding: 14px 12px;
     gap: 10px;
@@ -3148,7 +3385,7 @@
     border: 0 !important;
     background: transparent !important;
   }
-  /* Short-height landscape phone: compact 2-row header (title + search + actions on row 1, tabs on row 2) so list keeps ample height. */
+  /* Short-height landscape phone: compact 2-row header (title + search + actions on row 1, tabs on row 2) and 2-column card grid so list keeps ample density. */
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone) .m-header {
       flex-direction: row;
@@ -3156,7 +3393,7 @@
       align-items: center;
       padding-top: max(6px, var(--safe-area-top, 0px));
       padding-bottom: 6px;
-      gap: 6px 10px;
+      gap: 8px 10px;
     }
     :global(:root.phone) .m-top-row {
       display: contents;
@@ -3175,12 +3412,28 @@
     :global(:root.phone) .m-search-box {
       height: 36px;
     }
+    :global(:root.phone) .m-search-box::after {
+      content: '';
+      position: absolute;
+      top: -4px;
+      right: 0;
+      bottom: -4px;
+      left: 0;
+    }
     :global(:root.phone) .m-header-actions {
       order: 3;
     }
     :global(:root.phone) .m-tabs-row {
       order: 4;
       flex: 1 0 100%;
+    }
+    :global(:root.phone) .m-card-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 8px;
+    }
+    :global(:root.phone) .details-drawer {
+      max-width: 560px;
     }
   }
   .storage-line {
@@ -3262,7 +3515,10 @@
     .other-link::after {
       content: '';
       position: absolute;
-      inset: -0.5rem 0;
+      top: -0.5rem;
+      right: 0;
+      bottom: -0.5rem;
+      left: 0;
     }
   }
   /* A phone held sideways: tighter toolbar and storage line, and no room kept for a window title bar a phone does not have, so
@@ -3303,7 +3559,10 @@
     .storage-line .btn.select-btn::after {
       content: '';
       position: absolute;
-      inset: -0.5rem 0;
+      top: -0.5rem;
+      right: 0;
+      bottom: -0.5rem;
+      left: 0;
     }
   }
   :global(:root.tv) .details-drawer {

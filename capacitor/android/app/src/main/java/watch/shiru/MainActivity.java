@@ -479,7 +479,9 @@ public class MainActivity extends BridgeActivity {
               "  document.documentElement.style.setProperty('--navigation-inset-bottom', '" + bottom + "px');" +
               "  document.documentElement.style.setProperty('--gesture-inset-bottom', '" + gestureBottom + "px');" +
               "  document.documentElement.classList.toggle('ime-open', " + keyboardVisible + ");" +
-              (isTv ? "  document.documentElement.classList.add('tv');" : "  document.documentElement.classList.add('phone');") +
+              (isTv
+                ? "  document.documentElement.classList.add('tv'); document.documentElement.classList.remove('phone');"
+                : "  if (!document.documentElement.classList.contains('tv')) document.documentElement.classList.add('phone');") +
           "}", null
       );
 

@@ -1877,13 +1877,18 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
    Strictly scoped to :root.phone — PC (Electron) and Android TV (:root.tv)
    are never affected.
    ========================================================================== */
-:root.phone {
+:root.phone:not(.tv) {
   /* The phone's names for the app's own surfaces, so they follow the theme (Dark or AMOLED). */
   --phone-bg: var(--dark-color);
   --phone-surface-1: var(--dark-color-light);
   --phone-surface-2: var(--dark-color-very-light);
   --phone-sheet: var(--dark-color-light);
-  --phone-hairline: hsla(0, 0%, 100%, 0.07);
+  --phone-press-filled: hsl(212, 8%, 36%);
+  --phone-danger-text: hsl(352, 90%, 76%);
+  --phone-danger-bg: hsl(352, 68%, 42%);
+  --phone-danger-bg-press: hsl(352, 74%, 50%);
+  --disk-color: #f2c12e;
+  --phone-hairline: hsla(var(--white-color-hsl), 0.07);
   --phone-glass: hsla(var(--dark-color-hsl), 0.84);
   --phone-gutter: 14px;
   --phone-touch-min: 36px;

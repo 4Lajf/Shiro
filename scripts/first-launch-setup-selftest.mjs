@@ -82,4 +82,61 @@ assert.deepEqual(
   }
 )
 
+// 9. Relaunch skip changes nothing, preserving already-configured state.
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'skip', relaunch: true, autoGrab: true, downloadFolder: 'D:/Anime' }),
+  {
+    settingsPatch: {},
+    seasonalPatch: {}
+  }
+)
+
+// 10. Save with advanced home media server & paired settings sync options writes all fields cleanly (desktop relaunch).
+assert.deepEqual(
+  buildFirstLaunchPatch({
+    action: 'save',
+    relaunch: true,
+    autoGrab: true,
+    downloadFolder: 'D:/Anime',
+    lanLibrarySync: true,
+    remoteStreamQuality: '720p',
+    remoteNotifyNewEpisodes: true,
+    remoteServerPatch: { syncSettings: true, syncProfile: true }
+  }),
+  {
+    settingsPatch: {
+      torrentPathNew: 'D:/Anime',
+      downloadFolderAsked: true,
+      lanLibrarySync: true,
+      remoteStreamQuality: '720p',
+      remoteNotifyNewEpisodes: true,
+      remoteServerPatch: { syncSettings: true, syncProfile: true }
+    },
+    seasonalPatch: { autoGrab: true }
+  }
+)
+
+// 11. Android save includes offline prefetch & storage limit fields cleanly.
+assert.deepEqual(
+  buildFirstLaunchPatch({
+    action: 'save',
+    relaunch: true,
+    isAndroid: true,
+    keepsDownloadRecords: false,
+    smartPrefetchOffline: true,
+    smartPrefetchCount: 3,
+    offlineMaxGb: 12,
+    remoteServerPatch: { syncSettings: true }
+  }),
+  {
+    settingsPatch: {
+      smartPrefetchOffline: true,
+      smartPrefetchCount: 3,
+      offlineMaxGb: 12,
+      remoteServerPatch: { syncSettings: true }
+    },
+    seasonalPatch: {}
+  }
+)
+
 console.log('first-launch-setup selftest: PASS')

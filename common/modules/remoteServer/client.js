@@ -131,16 +131,57 @@ let sseActiveKey = ''
 let sseBackoffMs = 1500
 const castListeners = new Set()
 
-// App settings are intentionally NEVER synced between devices — only library data
-// (offline library list entries, notes, deletions, and episode watch progress/resets).
+// Safe allow-list of cross-device preferences synced ONLY when the user opts in to
+// `settings.remoteServer.syncSettings === true`. Device-specific settings (shaders, UI scale,
+// subtitle scale, folders, secrets/tokens) never sync.
+export const SYNCED_SETTING_KEYS = [
+  'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+  'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
+  'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
+  'playerChapterSkip', 'showTrackPrefs',
+  'titleLang', 'presetTheme'
+]
+const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 let applyingRemoteProfile = false
 
 export function isApplyingRemoteProfile () {
   return applyingRemoteProfile
 }
 
-export function syncedSettingsFingerprint () {
-  return ''
+function mergeShowTrackPrefs (localPrefs, remotePrefs) {
+  const out = { ...(localPrefs && typeof localPrefs === 'object' ? localPrefs : {}) }
+  if (!remotePrefs || typeof remotePrefs !== 'object') return out
+  for (const [id, rv] of Object.entries(remotePrefs)) {
+    if (UNSAFE_SETTING_KEYS.has(id) || !rv || typeof rv !== 'object') continue
+    const lv = out[id]
+    if (!lv || (Number(rv.updatedAt) || 0) >= (Number(lv.updatedAt) || 0)) {
+      out[id] = rv
+    }
+  }
+  const entries = Object.entries(out).sort((a, b) => (Number(b[1]?.updatedAt) || 0) - (Number(a[1]?.updatedAt) || 0))
+  return Object.fromEntries(entries.slice(0, 500))
+}
+
+function pickSyncedSettings (src) {
+  if (!src || typeof src !== 'object') return {}
+  const picked = {}
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (src[key] === undefined) continue
+    if (key === 'presetTheme' && !VALID_SYNCED_THEMES.has(src[key])) continue
+    picked[key] = src[key]
+  }
+  return picked
+}
+
+export function syncedSettingsFingerprint (src = settings.value) {
+  if (src?.remoteServer?.syncSettings !== true) return ''
+  try {
+    return JSON.stringify(pickSyncedSettings(src))
+  } catch {
+    return ''
+  }
 }
 
 function getClientDeviceIdentity () {
@@ -182,9 +223,11 @@ export function buildLocalSyncedProfile () {
     const resets = getAnimeProgressResets()
     if (resets && Object.keys(resets).length > 0) progressResets = resets
   } catch {}
+  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
+  const syncedSettings = syncSettingsEnabled ? pickSyncedSettings(settings.value) : {}
   return {
     updatedAt: Date.now(),
-    settings: {},
+    settings: syncedSettings,
     localList: localListSnap,
     ...(progressResets ? { progressResets } : {})
   }
@@ -206,8 +249,32 @@ export function applyRemoteSyncedProfile (profile) {
   const lastApplied = Number(cache.getEntry(caches.GENERAL, 'remoteProfileSyncedAt')) || 0
   if (remoteUpdatedAt <= 0 || remoteUpdatedAt <= lastApplied) return false
   let changed = false
+  let themeChanged = false
   applyingRemoteProfile = true
   try {
+    if (settings.value?.remoteServer?.syncSettings === true && profile.settings && typeof profile.settings === 'object') {
+      const incoming = pickSyncedSettings(profile.settings)
+      const incomingKeys = Object.keys(incoming)
+      if (incomingKeys.length) {
+        const cur = settings.value || {}
+        const patch = {}
+        for (const key of incomingKeys) {
+          if (key === 'showTrackPrefs') {
+            const merged = mergeShowTrackPrefs(cur.showTrackPrefs, incoming.showTrackPrefs)
+            if (JSON.stringify(merged) !== JSON.stringify(cur.showTrackPrefs || {})) {
+              patch.showTrackPrefs = merged
+            }
+          } else if (cur[key] !== incoming[key]) {
+            patch[key] = incoming[key]
+            if (key === 'presetTheme') themeChanged = true
+          }
+        }
+        if (Object.keys(patch).length) {
+          settings.update((s) => ({ ...s, ...patch }))
+          changed = true
+        }
+      }
+    }
     if (profile.localList && typeof profile.localList === 'object') {
       try {
         if (localList.merge(profile.localList)) changed = true
@@ -220,6 +287,9 @@ export function applyRemoteSyncedProfile (profile) {
     }
   } finally {
     applyingRemoteProfile = false
+  }
+  if (themeChanged && typeof document !== 'undefined') {
+    import('@/modules/themes.js').then(({ setStyle }) => setStyle()).catch(() => {})
   }
   try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', remoteUpdatedAt) } catch {}
   return changed
@@ -1627,6 +1697,33 @@ export function initRemoteServerClient () {
     if (source === 'local') scheduleClientProfilePush()
   })
   onAnimeProgressReset(() => scheduleClientProfilePush())
+  let lastSyncedSettingsFp = syncedSettingsFingerprint(settings.value)
+  let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
+  settings.subscribe((val) => {
+    const optIn = val?.remoteServer?.syncSettings === true
+    const fp = syncedSettingsFingerprint(val)
+    if (optIn && !lastSyncSettingsOptIn) {
+      lastSyncSettingsOptIn = true
+      lastSyncedSettingsFp = fp
+      if (!isApplyingRemoteProfile()) {
+        // Pull first so turning on paired settings sync adopts any newer server settings before pushing.
+        try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', 0) } catch {}
+        syncRemoteProfile({ push: false }).then(() => {
+          scheduleClientProfilePush()
+        }).catch(() => {})
+      }
+      return
+    }
+    lastSyncSettingsOptIn = optIn
+    if (!optIn) {
+      lastSyncedSettingsFp = ''
+      return
+    }
+    if (fp !== lastSyncedSettingsFp) {
+      lastSyncedSettingsFp = fp
+      if (!isApplyingRemoteProfile()) scheduleClientProfilePush()
+    }
+  })
 
   // Replay offline watch progress whenever network returns.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

@@ -84,12 +84,10 @@
     padding: 0 1rem;
     border: 0;
     border-radius: 0.5rem;
-    background: rgba(148, 163, 184, 0.22);
-    background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.4);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
-    color: #e2e8f0;
-    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    /* Plain fallbacks for Chromium/WebView < 111 before color-mix() support. */
+    background: hsla(var(--white-color-hsl), 0.1);
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.16);
+    color: hsla(var(--white-color-hsl), 0.88);
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 600;
@@ -97,6 +95,13 @@
     white-space: nowrap;
     text-align: left;
     vertical-align: middle;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .anime-note {
+      background: color-mix(in srgb, var(--note-hue) 20%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    }
   }
   .anime-note.compact {
     gap: 0.4rem;
@@ -132,14 +137,31 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
-  .anime-note.is-button:hover,
   .anime-note.is-button:focus-visible {
-    background: rgba(148, 163, 184, 0.34);
-    background: color-mix(in srgb, var(--note-hue) 32%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.65);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
-    color: #f8fafc;
-    color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.18);
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.32);
+    color: hsl(var(--white-color-hsl));
+  }
+  @media (hover: hover) {
+    .anime-note.is-button:hover {
+      background: hsla(var(--white-color-hsl), 0.18);
+      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.32);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .anime-note.is-button:focus-visible {
+      background: color-mix(in srgb, var(--note-hue) 32%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
+    }
+    @media (hover: hover) {
+      .anime-note.is-button:hover {
+        background: color-mix(in srgb, var(--note-hue) 32%, transparent);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
+        color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
+      }
+    }
   }
   /* No note yet: the same shape, with no colour of its own. */
   .anime-note.empty {
@@ -148,11 +170,17 @@
     color: hsla(var(--white-color-hsl), 0.62);
     font-weight: 500;
   }
-  .anime-note.empty:hover,
   .anime-note.empty:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
     box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.26);
     color: hsl(var(--white-color-hsl));
+  }
+  @media (hover: hover) {
+    .anime-note.empty:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.26);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   /* A finger: the button as tall as the app's other controls on a phone, and the card's chip at the phone's reading size. */
   @media (pointer: coarse) {
@@ -163,6 +191,10 @@
     .anime-note.compact {
       font-size: 1.3rem;
     }
+  }
+  :global(:root.phone) .anime-note:not(.compact) {
+    font-size: 12px;
+    line-height: 16px;
   }
   :global(:root.phone) .anime-note.compact {
     height: 20px;
@@ -183,6 +215,10 @@
     right: -4px;
     bottom: -4px;
     left: -4px;
+  }
+  :global(:root.phone) .anime-note.is-button:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsl(var(--white-color-hsl));
   }
   /* A TV: read from the sofa, at the size of the Schedule's own chips. */
   :global(:root.tv) .anime-note {

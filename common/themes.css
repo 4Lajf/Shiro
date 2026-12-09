@@ -24,3 +24,10 @@
   --danger-color-dim: hsl(var(--danger-color-dim-hsl));
   --skeleton-swipe-background: var(--dark-color-very-light);
 }
+:root[data-theme='default-amoled'].phone:not(.tv) {
+  --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0% !important;
+  --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
+  --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 11%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
+  --phone-press-filled: hsl(216, 8%, 36%);
+}

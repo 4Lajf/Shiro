@@ -26,6 +26,10 @@ export function createProgressSaveQueue ({
   /** @type {any} */
   let timer = 0
   let saving = false
+  /** @type {number | null} */
+  let lastSaved = null
+  /** @type {Promise<void> | null} */
+  let drainPromise = null
 
   function setPending (next) {
     if (pending === next) return
@@ -33,24 +37,34 @@ export function createProgressSaveQueue ({
     onPendingChange(pending)
   }
 
-  async function drain () {
-    if (saving) return
+  function drain () {
+    if (saving && drainPromise) return drainPromise
     saving = true
-    try {
-      while (!timer && pending != null) {
-        const target = pending
-        const saved = Math.max(0, Number(getSaved()) || 0)
-        if (target !== saved) {
-          await save(target)
+    drainPromise = (async () => {
+      try {
+        while (!timer && pending != null) {
+          const target = pending
+          const baseline = lastSaved !== null ? lastSaved : Math.max(0, Number(getSaved()) || 0)
+          if (target !== baseline) {
+            const res = await save(target)
+            if (res === false) {
+              if (!timer) setPending(null)
+              break
+            }
+            lastSaved = target
+          }
+          if (pending === target) setPending(null)
         }
-        if (pending === target) setPending(null)
+      } catch {
+        // Caller handles error reporting (toast); revert optimistic count to saved value.
+        if (!timer) setPending(null)
+      } finally {
+        saving = false
+        lastSaved = null
+        drainPromise = null
       }
-    } catch {
-      // Caller handles error reporting (toast); revert optimistic count to saved value.
-      if (!timer) setPending(null)
-    } finally {
-      saving = false
-    }
+    })()
+    return drainPromise
   }
 
   /**
@@ -71,10 +85,12 @@ export function createProgressSaveQueue ({
    * @returns {Promise<void>}
    */
   function flush () {
-    if (!timer) return Promise.resolve()
-    clearTimer(timer)
-    timer = 0
-    return drain()
+    if (timer) {
+      clearTimer(timer)
+      timer = 0
+      return drain()
+    }
+    return drainPromise || Promise.resolve()
   }
 
   return {

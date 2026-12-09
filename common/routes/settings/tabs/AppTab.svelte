@@ -185,6 +185,7 @@
   import LocalListCard from '@/components/localList/LocalListCard.svelte' // R344: the list kept on this PC
   import { extensionManager } from '@/modules/extensions/manager.js'
   import { modal } from '@/modules/navigation.js'
+  import { launchSetupWizard } from '@/modules/firstLaunchSetupTrigger.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import semver from 'semver'
   import Debug from 'debug'
@@ -261,6 +262,17 @@
   }
 </script>
 <h4 class='mb-10 font-weight-bold'>App</h4>
+
+<SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
+  <div class='backup-btn-row'>
+    <button type='button' use:click={() => launchSetupWizard()} class='btn btn-primary d-flex align-items-center justify-content-center'>
+      <span class='text-truncate'>Launch Setup</span>
+    </button>
+    <button type='button' use:click={() => launchSetupWizard({ advanced: true, step: 'advanced_gate' })} class='btn btn-secondary d-flex align-items-center justify-content-center'>
+      <span class='text-truncate'>Media Server Setup</span>
+    </button>
+  </div>
+</SettingCard>
 
 {#if !SUPPORTS.isTV}
 <SettingCard title='About this app' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>

@@ -14,6 +14,7 @@ import {
   isMediaCurrentlyAiring,
   resolveNextPlayEpisode,
   resolveCardProgressState,
+  rebalanceLibraryListsByStatus,
   collectLibraryFilterOptions,
   filterByLibraryFacets,
   applyLibraryRequest,
@@ -129,7 +130,19 @@ const invalidReq = applyLibraryRequest(
 )
 assert.equal(invalidReq.activeStatus, 'CURRENT')
 assert.equal(invalidReq.sortKey, 'behind')
+assert.equal(invalidReq.sortCustomized, false)
 assert.equal(invalidReq.availability, 'all')
+
+// Explicit non-default sort marks sortCustomized true
+const customSortReq = applyLibraryRequest(
+  { status: 'COMPLETED', sort: 'size', asc: false },
+  { activeStatus: 'CURRENT', savedCatchUpSort: 'recent' },
+  { statuses: STATUSES }
+)
+assert.equal(customSortReq.activeStatus, 'COMPLETED')
+assert.equal(customSortReq.sortKey, 'size')
+assert.equal(customSortReq.sortAsc, false)
+assert.equal(customSortReq.sortCustomized, true)
 
 // `finishedOnly` excludes MUSIC and unlinked MAL entries to match Home Continue Watching
 const musicAndUnlinked = [
@@ -210,6 +223,17 @@ assert.deepEqual(
   sortCatchUpCards(homeCards, { mode: 'recent', pinDownloaded: true, offlineMediaIds: new Set([1]) }).map((c) => c.media.id),
   [1, 3, 2]
 )
+// Shared Library downloadedMediaIds predicate takes precedence over AutoGrab's grabQueue / diskMap
+assert.deepEqual(
+  sortCatchUpCards(homeCards, {
+    mode: 'recent',
+    pinDownloaded: true,
+    downloadedMediaIds: new Set([1]),
+    diskMap: { '2:1': true },
+    grabQueue: [{ anilistId: 2, episode: 1, status: 'ready' }]
+  }).map((c) => c.media.id),
+  [1, 3, 2]
+)
 
 // All sort keys, directions, pinning (disk + offline), note comparator, and title tie-breaks
 const metaMap = new Map([
@@ -241,16 +265,32 @@ const mockCompareNote = (a, b, { asc = true } = {}) => {
 assert.deepEqual(sortBy({ key: 'note', asc: true, pinDownloaded: false, compareNote: mockCompareNote }), [3, 1, 2])
 assert.deepEqual(sortBy({ key: 'note', asc: false, pinDownloaded: false, compareNote: mockCompareNote }), [1, 3, 2])
 
-// Progress-state helper: Watching, Downloaded beats Caught up, Completed, Caught up, Unreleased, Unlinked, Unknown total, Offline
-const watching = resolveCardProgressState(
+// Progress-state helper: Online parity with Home (always watched+1), Offline jump to saved episode, Downloaded beats Caught up, Completed, Caught up, Unreleased, Unlinked, Unknown total, Offline lock
+const watchingOnline = resolveCardProgressState(
   { media: { id: 10, status: 'RELEASING' }, watched: 0, aired: 5, total: 12 },
   { available: new Set([3]), offlineEpisodes: new Set([2]) }
 )
-assert.equal(watching.nextEp, 2)
-assert.equal(watching.playLabel, 'Episode 2')
-assert.equal(watching.nextEpReady, true)
-assert.equal(watching.canDec, false)
-assert.equal(watching.canInc, true)
+assert.equal(watchingOnline.nextEp, 1)
+assert.equal(watchingOnline.playLabel, 'Episode 1')
+assert.equal(watchingOnline.nextEpReady, false)
+assert.equal(watchingOnline.canDec, false)
+assert.equal(watchingOnline.canInc, true)
+
+const watchingOnlineReady = resolveCardProgressState(
+  { media: { id: 10, status: 'RELEASING' }, watched: 0, aired: 5, total: 12 },
+  { available: new Set([1, 3]) }
+)
+assert.equal(watchingOnlineReady.nextEp, 1)
+assert.equal(watchingOnlineReady.playLabel, 'Episode 1')
+assert.equal(watchingOnlineReady.nextEpReady, true)
+
+const watchingOfflineJump = resolveCardProgressState(
+  { media: { id: 10, status: 'RELEASING' }, watched: 0, aired: 5, total: 12 },
+  { available: new Set([3]), offlineEpisodes: new Set([2]), offline: true }
+)
+assert.equal(watchingOfflineJump.nextEp, 2)
+assert.equal(watchingOfflineJump.playLabel, 'Episode 2')
+assert.equal(watchingOfflineJump.nextEpReady, true)
 
 const offlineNotNext = resolveCardProgressState(
   { media: { id: 11, status: 'RELEASING' }, watched: 2, aired: 5, total: 12 },
@@ -260,7 +300,7 @@ assert.equal(offlineNotNext.nextEp, 3)
 assert.equal(offlineNotNext.playLabel, 'Episode 3')
 assert.equal(offlineNotNext.nextEpReady, false)
 
-// Downloaded later episode enables play even when watched === aired on a RELEASING show
+// Downloaded next episode enables play even when watched === aired on a RELEASING show
 const downloadedAheadOfAired = resolveCardProgressState(
   { media: { id: 19, status: 'RELEASING' }, watched: 5, aired: 5, total: 12 },
   { available: new Set([6]) }
@@ -278,6 +318,9 @@ assert.equal(completed.isCompleted, true)
 assert.equal(completed.canPlayNext, false)
 assert.equal(completed.playLabel, 'Episodes')
 assert.equal(completed.canInc, false)
+const completedNext = resolveNextPlayEpisode({ media: { id: 12, status: 'FINISHED' }, watched: 12, aired: 12, total: 12 })
+assert.equal(completedNext.playable, false)
+assert.equal(completedNext.nextEp, 12)
 
 const caughtUp = resolveCardProgressState(
   { media: { id: 13, status: 'RELEASING' }, watched: 5, aired: 5, total: 12 }
@@ -286,12 +329,42 @@ assert.equal(caughtUp.isCaughtUpAiring, true)
 assert.equal(caughtUp.statusText, 'Caught up')
 assert.equal(caughtUp.playLabel, 'Episodes')
 
+// Hiatus show with watched === aired (below total) is also caught up rather than targeting an unaired episode
+const caughtUpHiatus = resolveCardProgressState(
+  { media: { id: 21, status: 'HIATUS' }, watched: 10, aired: 10, total: 24 }
+)
+assert.equal(caughtUpHiatus.isCaughtUpAiring, true)
+assert.equal(caughtUpHiatus.canPlayNext, false)
+assert.equal(caughtUpHiatus.statusText, 'Caught up')
+
+// Re-bucketing moves auto-completed shows cleanly from CURRENT to COMPLETED without losing entries
+const rebalanced = rebalanceLibraryListsByStatus({
+  CURRENT: [
+    { id: 1, mediaListEntry: { status: 'COMPLETED', progress: 12 } },
+    { id: 2, mediaListEntry: { status: 'CURRENT', progress: 4 } }
+  ],
+  COMPLETED: [{ id: 3, mediaListEntry: { status: 'COMPLETED', progress: 24 } }]
+})
+assert.deepEqual(rebalanced.CURRENT.map((m) => m.id), [2])
+assert.deepEqual(rebalanced.COMPLETED.map((m) => m.id), [1, 3])
+
 const unreleased = resolveCardProgressState(
   { media: { id: 14, status: 'NOT_YET_RELEASED' }, watched: 0, aired: 0, total: 12 }
 )
 assert.equal(unreleased.isNotReleased, true)
 assert.equal(unreleased.statusText, 'Not aired')
 assert.equal(unreleased.playLabel, 'Episodes')
+
+// Premiere-day stale NOT_YET_RELEASED status still allows Play when Episode 1 is already on disk
+const unreleasedOnDisk = resolveCardProgressState(
+  { media: { id: 14, status: 'NOT_YET_RELEASED' }, watched: 0, aired: 0, total: 12 },
+  { available: new Set([1]) }
+)
+assert.equal(unreleasedOnDisk.isNotReleased, false)
+assert.equal(unreleasedOnDisk.canPlayNext, true)
+assert.equal(unreleasedOnDisk.nextEp, 1)
+assert.equal(unreleasedOnDisk.nextEpReady, true)
+assert.equal(unreleasedOnDisk.playLabel, 'Episode 1')
 
 const unknownTotals = resolveCardProgressState(
   { media: { id: 15, status: 'RELEASING' }, watched: 0, aired: 0, total: 0 }
@@ -320,13 +393,27 @@ const offlineCloud = resolveCardProgressState(
 assert.equal(offlineCloud.locked, true)
 assert.equal(offlineCloud.canInc, false)
 
-// Play label episode always matches resolveNextPlayEpisode (including offline-saved episode beyond watched+1)
-const offlineJumpCard = { media: { id: 20, status: 'RELEASING' }, watched: 2, aired: 10, total: 12 }
-const offlineJumpOpts = { available: new Set(), offlineEpisodes: new Set([5]) }
-const offlineJumpState = resolveCardProgressState(offlineJumpCard, offlineJumpOpts)
-assert.equal(offlineJumpState.playLabel, 'Episode 5')
-assert.equal(offlineJumpState.nextEpReady, true)
-assert.equal(resolveNextPlayEpisode(offlineJumpCard, offlineJumpOpts).nextEp, offlineJumpState.nextEp)
+// Online: downloaded episode 10 does not skip unwatched episode 9 (parity with Home Continue Watching)
+const gapCard = { media: { id: 20, status: 'RELEASING' }, watched: 8, aired: 10, total: 12 }
+const gapOnline = resolveCardProgressState(gapCard, { available: new Set([10]) })
+assert.equal(gapOnline.nextEp, 9)
+assert.equal(gapOnline.playLabel, 'Episode 9')
+assert.equal(gapOnline.nextEpReady, false)
+assert.equal(resolveNextPlayEpisode(gapCard, { available: new Set([10]) }).nextEp, 9)
+
+// Offline: jumps to earliest saved episode beyond watched so offline commuters can still play
+const gapOfflineOpts = { available: new Set(), offlineEpisodes: new Set([10]), offline: true }
+const gapOffline = resolveCardProgressState(gapCard, gapOfflineOpts)
+assert.equal(gapOffline.playLabel, 'Episode 10')
+assert.equal(gapOffline.nextEpReady, true)
+assert.equal(resolveNextPlayEpisode(gapCard, gapOfflineOpts).nextEp, 10)
+
+// Offline with no saved episodes disables Play instead of opening an unusable download search
+const offlineEmpty = resolveCardProgressState(gapCard, { available: new Set(), offlineEpisodes: new Set(), offline: true })
+assert.equal(offlineEmpty.canPlayNext, false)
+assert.equal(offlineEmpty.statusText, 'Offline')
+assert.equal(offlineEmpty.playLabel, 'Episodes')
+assert.equal(resolveNextPlayEpisode(gapCard, { available: new Set(), offline: true }).playable, false)
 
 // Debounced single-flight progress save queue (`createProgressSaveQueue`): rapid taps, in-flight tap, failure revert, unmount flush
 {
@@ -389,7 +476,36 @@ assert.equal(resolveNextPlayEpisode(offlineJumpCard, offlineJumpOpts).nextEp, of
   assert.deepEqual(calls2, [2, 3])
   assert.equal(q2.getPending(), null)
 
-  // 3. Failure reverts optimistic count back to saved
+  // 3. Flush during an in-flight save with a newer pending tap dispatches the newer value after the first settles
+  let resolveSlow
+  const callsSlow = []
+  let savedSlow = 1
+  const qSlow = createProgressSaveQueue({
+    getSaved: () => savedSlow,
+    save: (target) => new Promise((resolve) => {
+      callsSlow.push(target)
+      if (callsSlow.length === 1) {
+        resolveSlow = () => { savedSlow = target; resolve() }
+      } else {
+        savedSlow = target
+        resolve()
+      }
+    }),
+    setTimer: fakeSet,
+    clearTimer: fakeClear
+  })
+  qSlow.schedule(2)
+  const firstFlush = qSlow.flush()
+  qSlow.schedule(6)
+  // Flushing while save #1 is still in flight cancels the debounce timer so drain() picks up 6 immediately after #1 resolves
+  const secondFlush = qSlow.flush()
+  assert.equal(timers.size, 0)
+  resolveSlow()
+  await Promise.all([firstFlush, secondFlush])
+  assert.deepEqual(callsSlow, [2, 6])
+  assert.equal(qSlow.getPending(), null)
+
+  // 4. Failure (thrown error OR returning false) reverts optimistic count back to saved
   const q3 = createProgressSaveQueue({
     getSaved: () => 4,
     save: async () => { throw new Error('network down') },
@@ -399,6 +515,41 @@ assert.equal(resolveNextPlayEpisode(offlineJumpCard, offlineJumpOpts).nextEp, of
   q3.schedule(5)
   await q3.flush()
   assert.equal(q3.getPending(), null)
+
+  const q3False = createProgressSaveQueue({
+    getSaved: () => 4,
+    save: async () => false,
+    setTimer: fakeSet,
+    clearTimer: fakeClear
+  })
+  q3False.schedule(5)
+  await q3False.flush()
+  assert.equal(q3False.getPending(), null)
+
+  // 5. Tap + then - back to original value during an in-flight save + unmount (stale getSaved) still saves the reverted value
+  let resolveRevertFirst
+  const callsRevert = []
+  const qRevert = createProgressSaveQueue({
+    // Simulates a destroyed component whose `card.watched` prop stays stuck at 1
+    getSaved: () => 1,
+    save: (target) => new Promise((resolve) => {
+      callsRevert.push(target)
+      if (callsRevert.length === 1) resolveRevertFirst = resolve
+      else resolve()
+    }),
+    setTimer: fakeSet,
+    clearTimer: fakeClear
+  })
+  qRevert.schedule(2)
+  const pFirst = qRevert.flush()
+  assert.deepEqual(callsRevert, [2])
+  // User immediately taps - back to 1 and navigates away (unmount calls flush)
+  qRevert.schedule(1)
+  const pUnmount = qRevert.flush()
+  resolveRevertFirst()
+  await Promise.all([pFirst, pUnmount])
+  assert.deepEqual(callsRevert, [2, 1])
+  assert.equal(qRevert.getPending(), null)
 }
 
 // Page-level wiring guard: LibraryPage imports compareByNote whenever it passes it to compareLibraryCards

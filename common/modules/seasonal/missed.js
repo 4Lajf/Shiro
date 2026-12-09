@@ -4,6 +4,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { getSeasonalListEntries } from './listTargets.js'
 import { collectScheduleEntries, startOfLocalDay } from './weekSchedule.js'
 import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
+import { resolveCardActivityMs, indexLocalProgressMs } from '@/modules/library/filterSort.js'
 import Helper from '@/modules/providers/helper.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -17,33 +18,17 @@ export const SIGNED_OUT_PAST_KEEP_MS = 60 * 60 * 1000
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @returns {number}
  */
-function resolveLastActivityMs (media) {
+function resolveLastActivityMs (media, localProgressMap = null) {
   const id = media?.id
-  let local = 0
+  let base = resolveCardActivityMs(media, localProgressMap)
   if (id != null) {
     try {
-      const rows = cache.getEntry(caches.HISTORY, 'animeEpisodeProgress') || []
-      for (const row of rows) {
-        if (row?.mediaId === id && Number(row.updatedAt) > local) local = Number(row.updatedAt)
-      }
       // Also check current episode progress record if present
       const cur = getAnimeProgress({ mediaId: id, episode: media?.mediaListEntry?.progress })
-      if (cur?.updatedAt && Number(cur.updatedAt) > local) local = Number(cur.updatedAt)
+      if (cur?.updatedAt && Number(cur.updatedAt) > base) base = Number(cur.updatedAt)
     } catch (_) {}
   }
-
-  let listAt = Number(media?.mediaListEntry?.updatedAt) || 0
-  // AniList uses unix seconds; local history uses ms
-  if (listAt > 0 && listAt < 1e12) listAt *= 1000
-
-  // MAL sometimes exposes updated_at as ISO string on my_list_status
-  const malUpdated = media?.my_list_status?.updated_at
-  if (malUpdated) {
-    const t = Date.parse(malUpdated)
-    if (Number.isFinite(t) && t > listAt) listAt = t
-  }
-
-  return Math.max(local, listAt, 0)
+  return base
 }
 
 /**
@@ -224,26 +209,41 @@ export async function buildSeasonalHomeCards () {
   // Signed out (owner 2026-11-10: the first screen works with no account): what is popular among the shows airing now, from
   // AniList's public search; nothing to catch up on.
   if (!Helper.hasList()) return { airing: await publicAiringCards(), catchUp: [] }
-  const entries = await getSeasonalListEntries()
+  // Airing follows the user's seasonal listTargets setting; Continue Watching always reads CURRENT + REPEATING
+  // so Home and Library's Watching tab always agree on membership even if the user unticks Rewatching in AutoGrab.
+  const [airingEntries, watchingEntries] = await Promise.all([
+    getSeasonalListEntries(),
+    getSeasonalListEntries({ statuses: ['CURRENT', 'REPEATING'] })
+  ])
+  let localProgressMap = null
+  try {
+    localProgressMap = indexLocalProgressMs(cache.getEntry(caches.HISTORY, 'animeEpisodeProgress') || [])
+  } catch (_) {}
   /** @type {import('./types.js').MissedCard[]} */
   const airing = []
   /** @type {import('./types.js').MissedCard[]} */
   const catchUp = []
+  const seenCatchUp = new Set()
 
-  for (const { media, progress, status } of entries) {
+  for (const { media, progress } of airingEntries) {
     if (media.format === 'MUSIC') continue
-
     const aired = resolveLatestAired(media)
-    const currentlyAiring = isCurrentlyAiring(media)
-
-    if (currentlyAiring) {
-      airing.push(toCard(media, progress, aired || progress))
-      continue
+    if (isCurrentlyAiring(media)) {
+      const card = toCard(media, progress, aired || progress)
+      card.lastActivityMs = resolveLastActivityMs(media, localProgressMap)
+      airing.push(card)
     }
+  }
 
-    // Continue Watching mirrors Library's Watching tab (CURRENT + REPEATING) so Home and Library always agree on membership.
-    if (aired && progress < aired && (status === 'CURRENT' || status === 'REPEATING')) {
-      catchUp.push(toCard(media, progress, aired))
+  for (const { media, progress } of watchingEntries) {
+    if (media.format === 'MUSIC' || seenCatchUp.has(media.id)) continue
+    seenCatchUp.add(media.id)
+    if (isCurrentlyAiring(media)) continue
+    const aired = resolveLatestAired(media)
+    if (aired && progress < aired) {
+      const card = toCard(media, progress, aired)
+      card.lastActivityMs = resolveLastActivityMs(media, localProgressMap)
+      catchUp.push(card)
     }
   }
 
