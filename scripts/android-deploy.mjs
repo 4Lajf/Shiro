@@ -65,9 +65,10 @@ const adbBin = process.platform === 'win32' ? 'adb.exe' : 'adb'
 const keytoolBin = process.platform === 'win32' ? 'keytool.exe' : 'keytool'
 const gradleBin = process.platform === 'win32' ? 'gradlew.bat' : './gradlew'
 
-function run (cmd, args, cwd = root) {
+function run (cmd, args, cwd = root, extraEnv = {}) {
   console.log(`> ${cmd} ${args.join(' ')}`)
-  const res = spawnSync(cmd, args, { cwd, env, stdio: 'inherit', shell: process.platform === 'win32' && cmd.endsWith('.bat') })
+  const needsShell = process.platform === 'win32' && (cmd.endsWith('.bat') || cmd.endsWith('.cmd'))
+  const res = spawnSync(cmd, args, { cwd, env: { ...env, ...extraEnv }, stdio: 'inherit', shell: needsShell })
   if (res.status !== 0) process.exit(res.status || 1)
 }
 
@@ -118,11 +119,12 @@ if (has('--connect')) {
 
 const isRelease = has('--release')
 if (has('--debug') || isRelease) {
+  const capEnv = isRelease ? { NODE_ENV: 'production' } : { CAP_BUNDLED: '1' }
   if (!has('--skip-web')) {
-    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'build:web'])
-    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'exec', 'cap', 'sync', 'android'])
+    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'build:web'], root, capEnv)
+    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['-C', 'capacitor', 'exec', 'cap', 'sync', 'android'], root, capEnv)
   }
-  run(gradleBin, [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon'], androidDir)
+  run(gradleBin, [isRelease ? 'assembleRelease' : 'assembleDebug', '--no-daemon'], androidDir, capEnv)
 }
 
 if (has('--install')) {

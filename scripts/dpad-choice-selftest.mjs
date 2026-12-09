@@ -189,7 +189,7 @@ assert.equal(pick(relToolbar['5'].box, { 'Autoplay: off': relToolbar['Autoplay: 
 
 // click.js's arrow handler calls dpadNavigate.js (the seam), and dpadNavigate.js takes its choice from here, with the layers.
 const clickSrc = readFileSync(new URL('../common/modules/lib/click.js', import.meta.url), 'utf8')
-assert.match(clickSrc, /^import \{ navigateDPad as moveFocus \} from '\.\/dpadNavigate\.js'\r?$/m)
+assert.match(clickSrc, /^import \{ navigateDPad as moveFocus(?:, [^}]+)? \} from '\.\/dpadNavigate\.js'\r?$/m)
 assert.match(clickSrc, /keepsArrowKey\(activeEl, e\.key\)/)
 assert.match(clickSrc, /lastInteractionMethod = 'dpad'\r?\n\s*moveFocus\(DirectionKeyMap\[e\.key\]\)/)
 const navSrc = readFileSync(new URL('../common/modules/lib/dpadNavigate.js', import.meta.url), 'utf8')
@@ -456,7 +456,7 @@ assert.match(navSrc, /focusControl\(target\)/)
 const settingsPageSrc = readFileSync(new URL('../common/routes/settings/SettingsPage.svelte', import.meta.url), 'utf8')
 assert.match(settingsPageSrc, /<div class='[^']*\btab-row' data-dpad-tabs /)
 const tabLabelSrc = readFileSync(new URL('../common/components/tabs/TabLabel.svelte', import.meta.url), 'utf8')
-assert.match(tabLabelSrc, /<div data-dpad-active=\{\$selectedTab === tab \? '' : undefined\} class='tab-label /)
+assert.match(tabLabelSrc, /<div data-dpad-active=\{\$selectedTab === tab \? '' : undefined\}[^>]*class='tab-label /)
 
 // TV Settings at 960 x 540, Interface > Sections and order (review of 4 Dec): Right from the Delete at the end of a row went up and
 // left out of the settings (a layer of their own) to the tabs on top (no layer). Now Right takes another layer's control only when it

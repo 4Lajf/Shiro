@@ -9,6 +9,42 @@
 const AXIS_DEADZONE = 0.55
 const REPEAT_INITIAL_MS = 320
 const REPEAT_RATE_MS = 115
+const STALE_GAMEPAD_MS = 650
+
+const REMOTE_ID_RE = /\b(remote|rc|ir\b|consumer\s*control|tv\s*keypad|hdmi[\s_-]*cec|virtual[\s_-]*search)\b/i
+
+function isAndroidRuntime () {
+  if (typeof document !== 'undefined' && (document.documentElement?.classList?.contains('tv') || document.documentElement?.classList?.contains('phone'))) {
+    return true
+  }
+  return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '')
+}
+
+/**
+ * Filter out Android TV remotes that advertise SOURCE_JOYSTICK (e.g. Xiaomi RC Consumer Control)
+ * so WebView's gamepad subsystem never hijacks or loops D-pad presses after IME focus transitions.
+ * @param {Gamepad | null | undefined} gp
+ */
+export function isNavigableGamepad (gp) {
+  if (!gp || !gp.connected) return false
+  const id = String(gp.id || '')
+  if (REMOTE_ID_RE.test(id)) return false
+  if (isAndroidRuntime() && gp.mapping !== 'standard') return false
+  return true
+}
+
+function isEditableTarget (el) {
+  if (!el || typeof el !== 'object') return false
+  if (el.isContentEditable) return true
+  const tag = String(el.tagName || '').toUpperCase()
+  if (tag === 'TEXTAREA') return !el.readOnly && !el.disabled
+  if (tag === 'INPUT') {
+    const type = String(el.type || 'text').toLowerCase()
+    if (['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color'].includes(type)) return false
+    return !el.readOnly && !el.disabled
+  }
+  return false
+}
 
 /**
  * Pure button/axis state interpreter exported for deterministic unit testing.
@@ -46,7 +82,7 @@ export function readGamepadPressedKeys (gp, { inPlayer = false } = {}) {
   return [...new Set(pressed)]
 }
 
-function dispatchSyntheticKey (keyCode) {
+function dispatchSyntheticKey (keyCode, type = 'keydown') {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
   const keyMap = {
     ArrowUp: { key: 'ArrowUp', code: 'ArrowUp' },
@@ -67,16 +103,16 @@ function dispatchSyntheticKey (keyCode) {
     ? document.activeElement
     : document.body || window
 
-  const downEv = new KeyboardEvent('keydown', {
+  const ev = new KeyboardEvent(type, {
     key: spec.key,
     code: spec.code,
     bubbles: true,
     cancelable: true
   })
-  target.dispatchEvent(downEv)
+  target.dispatchEvent(ev)
 
   // If Enter wasn't consumed by a keydown handler on a focused button/link, trigger click cleanly.
-  if (keyCode === 'Enter' && !downEv.defaultPrevented && document.activeElement instanceof HTMLElement) {
+  if (type === 'keydown' && keyCode === 'Enter' && !ev.defaultPrevented && document.activeElement instanceof HTMLElement) {
     const tag = document.activeElement.tagName
     if (tag === 'BUTTON' || tag === 'A' || document.activeElement.getAttribute('role') === 'button') {
       document.activeElement.click()
@@ -97,13 +133,23 @@ export function initGamepadNavigation ({ isInPlayer = () => false } = {}) {
   let running = false
   /** @type {Map<string, number>} next fire timestamp for held keys */
   const heldUntil = new Map()
+  /** @type {Map<number, { ts: number, seenAt: number }>} */
+  const padClock = new Map()
   const repeatable = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
+  function clearHeld () {
+    for (const k of [...heldUntil.keys()]) {
+      heldUntil.delete(k)
+      dispatchSyntheticKey(k, 'keyup')
+    }
+    padClock.clear()
+  }
 
   function hasConnectedGamepad () {
     try {
       const pads = navigator.getGamepads()
       for (let i = 0; i < pads.length; i += 1) {
-        if (pads[i]?.connected) return true
+        if (isNavigableGamepad(pads[i])) return true
       }
     } catch {}
     return false
@@ -111,33 +157,62 @@ export function initGamepadNavigation ({ isInPlayer = () => false } = {}) {
 
   function tick () {
     if (!running) return
+    if (document.hidden || document.documentElement?.classList?.contains('ime-open')) {
+      if (heldUntil.size) clearHeld()
+      rafId = requestAnimationFrame(tick)
+      return
+    }
     if (!hasConnectedGamepad()) {
       running = false
-      heldUntil.clear()
+      clearHeld()
       rafId = 0
       return
     }
     const now = performance.now()
     const inPlayer = Boolean(isInPlayer())
     const activeNow = new Set()
+    const onAndroid = isAndroidRuntime()
     try {
       const pads = navigator.getGamepads()
       for (let i = 0; i < pads.length; i += 1) {
         const gp = pads[i]
-        if (!gp || !gp.connected) continue
-        for (const k of readGamepadPressedKeys(gp, { inPlayer })) activeNow.add(k)
+        if (!isNavigableGamepad(gp)) continue
+        const keys = readGamepadPressedKeys(gp, { inPlayer })
+        if (!keys.length) {
+          padClock.delete(i)
+          continue
+        }
+        // On Android, a dropped button-up leaves the gamepad timestamp frozen forever; stop repeating if stale.
+        const ts = Number(gp.timestamp) || 0
+        const prev = padClock.get(i)
+        if (!prev || prev.ts !== ts) {
+          padClock.set(i, { ts, seenAt: now })
+        } else if (onAndroid && now - prev.seenAt > STALE_GAMEPAD_MS) {
+          continue
+        }
+        for (const k of keys) activeNow.add(k)
       }
     } catch {}
 
+    // Never auto-repeat synthetic navigation keys into an actively editing text field.
+    if (isEditableTarget(document.activeElement)) {
+      if (heldUntil.size) clearHeld()
+      rafId = requestAnimationFrame(tick)
+      return
+    }
+
     for (const k of [...heldUntil.keys()]) {
-      if (!activeNow.has(k)) heldUntil.delete(k)
+      if (!activeNow.has(k)) {
+        heldUntil.delete(k)
+        dispatchSyntheticKey(k, 'keyup')
+      }
     }
     for (const k of activeNow) {
       if (!heldUntil.has(k)) {
-        dispatchSyntheticKey(k)
+        dispatchSyntheticKey(k, 'keydown')
         heldUntil.set(k, repeatable.has(k) ? now + REPEAT_INITIAL_MS : Infinity)
       } else if (repeatable.has(k) && now >= (heldUntil.get(k) || Infinity)) {
-        dispatchSyntheticKey(k)
+        dispatchSyntheticKey(k, 'keydown')
         heldUntil.set(k, now + REPEAT_RATE_MS)
       }
     }
@@ -157,19 +232,33 @@ export function initGamepadNavigation ({ isInPlayer = () => false } = {}) {
       running = false
       cancelAnimationFrame(rafId)
       rafId = 0
-      heldUntil.clear()
+      clearHeld()
     }
+  }
+  const onBlurOrHide = () => {
+    if (heldUntil.size) clearHeld()
+  }
+  const onFocusIn = (e) => {
+    if (heldUntil.size && isEditableTarget(e?.target)) clearHeld()
   }
 
   window.addEventListener('gamepadconnected', onConnect)
   window.addEventListener('gamepaddisconnected', onDisconnect)
-  if (hasConnectedGamepad()) startLoop()
+  window.addEventListener('blur', onBlurOrHide)
+  document.addEventListener('visibilitychange', onBlurOrHide)
+  document.addEventListener('focusin', onFocusIn, true)
+  // On Android TV, calling navigator.getGamepads() eagerly enables Chromium's joystick capture for
+  // remotes advertising SOURCE_JOYSTICK; wait for an actual gamepadconnected event on Android.
+  if (!isAndroidRuntime() && hasConnectedGamepad()) startLoop()
 
   return () => {
     running = false
     if (rafId) cancelAnimationFrame(rafId)
-    heldUntil.clear()
+    clearHeld()
     window.removeEventListener('gamepadconnected', onConnect)
     window.removeEventListener('gamepaddisconnected', onDisconnect)
+    window.removeEventListener('blur', onBlurOrHide)
+    document.removeEventListener('visibilitychange', onBlurOrHide)
+    document.removeEventListener('focusin', onFocusIn, true)
   }
 }

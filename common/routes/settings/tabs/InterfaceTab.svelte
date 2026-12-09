@@ -100,12 +100,14 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Donate button' description='Show the Donate button in the sidebar.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='donate' bind:checked={settings.donate} />
-    <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
+{#if !SUPPORTS.isTV}
+  <SettingCard title='Donate button' description='Show the Donate button in the sidebar.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='donate' bind:checked={settings.donate} />
+      <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>Content</h4>
 
@@ -146,12 +148,14 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
-    <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
+{#if !SUPPORTS.isPhone}
+  <SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
+      <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 {#if SUPPORTS.isAndroid}
   <SettingCard title='Expandable lists' description='Lists on a show page, like recommendations, open as dropdowns instead of scrolling sideways. Scrolling suits small screens better.'>
     <div class='custom-switch fit-content'>
@@ -254,10 +258,10 @@
           />
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
-          <CustomDropdown id={`genre-is-${i}`} options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
+          <CustomDropdown id={`genre-is-${i}`} label='Genres' options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
-          <CustomDropdown id={`tag-is-${i}`} options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
+          <CustomDropdown id={`tag-is-${i}`} label='Tags' searchable options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
         </div>
         <div class='input-group-append'>
           <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
@@ -284,7 +288,7 @@
 <h4 class='mb-10 font-weight-bold'>Advanced</h4>
 
 {#if SUPPORTS.angle}
-  <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
+  <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. Takes effect after restarting the app. A wrong choice can stop the app from starting.'>
     <SelectMenu variant='control' class='bg-dark w-300 mw-full' label='Graphics backend' options={ANGLE_OPTIONS} bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)} />
   </SettingCard>
 {/if}

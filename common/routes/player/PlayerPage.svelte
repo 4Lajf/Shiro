@@ -980,6 +980,7 @@
       skipNextProgress = false
       currentSkippable = null
       completed = false
+      offlineThresholdHandled = false
       subDelay = 0
       subDelayText = ''
       audioDelay = 0
@@ -1168,6 +1169,7 @@
     const pos = error ? 0 : getEffectiveTime()
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
     else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: pos, safeduration })
+    if (paused || error) cache.flush?.().catch?.(() => {})
   }
   const progressSaveInterval = setInterval(() => {
     if (!paused) saveAnimeProgress()
@@ -3187,6 +3189,7 @@
   }
 
   let completed = false
+  let offlineThresholdHandled = false
 
   function completionThreshold () {
     const threshold = (Number($settings.playerAutocompleteThreshold) || 85) / 100
@@ -3194,18 +3197,16 @@
   }
 
   function checkCompletion () {
-    if (!completed && $settings.playerAutocomplete) {
+    if (!completed || !offlineThresholdHandled) {
       checkCompletionByTime(currentTime, safeduration)
     }
   }
 
   function checkCompletionByTime (currentTime, safeduration) {
     const threshold = completionThreshold()
-    if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
-      debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
-      completed = true
-      externalPlayerReady = false
-      if (media?.media?.id && media?.episode != null) {
+    if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold)) {
+      if (!offlineThresholdHandled && media?.media?.id && media?.episode != null) {
+        offlineThresholdHandled = true
         cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
         smartPrefetchNextEpisodes({
           anilistId: media.media.id,
@@ -3215,10 +3216,15 @@
           maxCount: Number($settings.smartPrefetchCount) || 2
         }).catch(() => {})
       }
-      const _media = media.episodeRange ? structuredClone(media) : media
-      if (media.episodeRange) _media.episode = media.episodeRange.last
-      Helper.updateEntry(_media)
-      if (externalPlayback) tryPlayNext()
+      if (!completed && $settings.playerAutocomplete && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
+        debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
+        completed = true
+        externalPlayerReady = false
+        const _media = media.episodeRange ? structuredClone(media) : media
+        if (media.episodeRange) _media.episode = media.episodeRange.last
+        Helper.updateEntry(_media)
+        if (externalPlayback) tryPlayNext()
+      }
     }
   }
   function checkError (detail) {

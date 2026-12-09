@@ -32,6 +32,13 @@
     { value: 'SUMMER', label: 'Summer' },
     { value: 'FALL', label: 'Fall' }
   ]
+  const YEAR_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    ...Array.from({ length: currentYear - 1940 + 2 }, (_, i) => {
+      const y = currentYear + 1 - i
+      return { value: String(y), label: String(y) }
+    })
+  ]
 
   export let clearNow
   export let search
@@ -469,21 +476,19 @@
               on:change={(e) => { search.season = e.detail; triggerSearchInput() }}
             />
           </div>
-          <label class='phone-fs-field'>
+          <div class='phone-fs-field'>
             <span class='phone-fs-label'>Year</span>
-            <input
-              type='number'
-              inputmode='numeric'
-              min='1940'
-              max={currentYear + 1}
+            <SelectMenu
+              variant='control'
+              class='phone-fs-menu'
+              label='Year'
               placeholder='Any'
-              class='phone-fs-input no-bubbles'
+              options={YEAR_OPTIONS}
+              value={search.year ? String(search.year) : ''}
               disabled={search.disableSearch}
-              value={phoneYearDraft}
-              on:input={onPhoneYearInput}
-              on:blur={onPhoneYearBlur}
+              on:change={(e) => { search.year = e.detail ? Number(e.detail) : ''; triggerSearchInput() }}
             />
-          </label>
+          </div>
         {/if}
         <div class='phone-fs-field'>
           <span class='phone-fs-label'>Audio</span>
@@ -655,7 +660,7 @@
         <div>Genres</div>
       </div>
       <div class='input-group' title={(!Helper.isAniAuth() && Helper.isUserSort(search)) ? 'Cannot use with sort: ' + sortOptions[search.sort] : ''}>
-        <CustomDropdown id={`tags-input`} bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} placeholder='Any genre' disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
+        <CustomDropdown id={`tags-input`} label='Genres' searchable bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} placeholder='Any genre' disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
       </div>
     </div>
     <div class='col-lg col-sm-4 col-6 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
@@ -685,7 +690,20 @@
         <div>Year</div>
       </div>
       <div class='input-group'>
-        <CustomDropdown id={`year-input`} bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Any year' bind:disabled={search.disableSearch}/>
+        <SelectMenu
+          id='search-year-input'
+          variant='control'
+          class='bg-dark-light'
+          label='Year'
+          placeholder='Any year'
+          options={YEAR_OPTIONS}
+          value={search.year ? String(search.year) : ''}
+          disabled={search.disableSearch}
+          on:change={(event) => {
+            search.year = event.detail ? Number(event.detail) : ''
+            form?.dispatchEvent(new Event('input', { bubbles: true }))
+          }}
+        />
       </div>
     </div>
     <div class='col-sm col-6 p-10 z-3 d-flex {advancedSearch} flex-column justify-content-end'>
@@ -694,7 +712,7 @@
         <div>Format</div>
       </div>
       <div class='input-group'>
-        <CustomDropdown id={`format-input`} bind:form options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} bind:value={search.format} bind:altValue={search.format_not} placeholder='Any format' bind:disabled={search.disableSearch}/>
+        <CustomDropdown id={`format-input`} label='Format' bind:form options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} bind:value={search.format} bind:altValue={search.format_not} placeholder='Any format' bind:disabled={search.disableSearch}/>
       </div>
     </div>
     <div class='col-sm col-6 p-10 z-2 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
@@ -703,7 +721,7 @@
         <div>Status</div>
       </div>
       <div class='input-group'>
-        <CustomDropdown id={`status-input`} bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} placeholder='Any status' bind:disabled={search.disableSearch}/>
+        <CustomDropdown id={`status-input`} label='Status' bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} placeholder='Any status' bind:disabled={search.disableSearch}/>
       </div>
     </div>
     <div class='col-sm col-6 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>

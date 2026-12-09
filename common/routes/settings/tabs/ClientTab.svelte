@@ -180,8 +180,8 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Max connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
-  <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+<SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability)." : "How many other people's computers to connect to per download. More is faster but can overload your router."}>
+  <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
 {#if !SUPPORTS.isTV}

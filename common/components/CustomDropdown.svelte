@@ -14,15 +14,21 @@
   export let options
   export let arrayValue = true
   export let displaySize = 20
+  export let searchable = false
   export let disabled = false
   export let placeholder = 'Any'
+  export let label = ''
   let className = ''
   export { className as class }
 
   /** @type {HTMLElement} */
   let field
-  /** @type {HTMLInputElement} */
-  let inputEl
+  /** @type {HTMLButtonElement} */
+  let triggerEl
+  /** @type {HTMLInputElement | null} */
+  let searchEl = null
+  /** @type {HTMLElement | null} */
+  let listEl = null
   let open = false
   let searchTextInput = ''
   /** @type {HTMLElement} */
@@ -51,10 +57,18 @@
     return String(text || '').toLowerCase().includes(query.toLowerCase())
   }
 
-  function openMenu () {
+  async function openMenu () {
     if (disabled || open) return
-    activeIndex = -1
     open = true
+    searchTextInput = ''
+    await tick()
+    activeIndex = flatOptions.length ? 0 : -1
+    if (searchable && !hasNoHover()) {
+      searchEl?.focus({ preventScroll: true })
+    } else {
+      listEl?.focus({ preventScroll: true })
+    }
+    scrollActiveIntoView()
   }
 
   function close ({ outside = false } = {}) {
@@ -62,7 +76,7 @@
     open = false
     searchTextInput = ''
     activeIndex = -1
-    if (!outside) inputEl?.focus({ preventScroll: true })
+    if (!outside) triggerEl?.focus({ preventScroll: true })
   }
 
   /** The list closes when the keyboard or a TV remote moves on to another control, so no list is left open behind it (look of 3 Dec). @param {FocusEvent} event */
@@ -77,21 +91,23 @@
     panel?.querySelector('.menu-item.active')?.scrollIntoView({ block: 'nearest' })
   }
 
-  /** Enter takes the row the arrow keys are on, as a click on it does (as an exclusion while the text starts with "!"). */
-  async function pickActive () {
+  /** Pick the active row (as exclusion when Shift is held or search starts with "!"). */
+  async function pickActive ({ exclude = false } = {}) {
     const option = flatOptions[activeIndex]
-    if (searchTextInput.startsWith('!') && altValue != null) toggleAltOption(option)
+    if (option === undefined) return
+    if ((exclude || searchTextInput.startsWith('!')) && altValue != null) toggleAltOption(option)
     else selectOption(option)
     if (!open) return
     // The chosen rows move to the top of the list: the arrow keys stay on the row just taken.
     await tick()
-    activeIndex = flatOptions.indexOf(option)
+    const idx = flatOptions.indexOf(option)
+    activeIndex = idx !== -1 ? idx : (flatOptions.length ? 0 : -1)
     scrollActiveIntoView()
   }
 
   function toggleOnClick () {
     if (disabled) return
-    if (open && !searchTextInput) close()
+    if (open) close()
     else openMenu()
   }
 
@@ -99,19 +115,82 @@
     setTimeout(() => form?.dispatchEvent(new Event('input', { bubbles: true })))
   }
 
-  function filterTags (event, trigger) {
-    if (disabled) return
-    if (trigger === 'keydown' && event.key === 'Escape') {
-      if (open) {
-        event.preventDefault()
-        event.stopPropagation()
-        close()
-      }
+  /** Keyboard navigation inside the non-searchable listbox (matches SelectMenu.svelte). @param {KeyboardEvent} event */
+  function onListKeyDown (event) {
+    if (disabled || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
       return
     }
-    // Up and Down walk the open list and Enter takes the row they are on, so the filters work from a keyboard or a TV remote;
-    // only the keys the list uses are kept from the page's own arrow moves (look of 3 Dec).
-    if (trigger === 'keydown' && open && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatOptions.length) {
+    if (!flatOptions.length) return
+    const last = flatOptions.length - 1
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      event.stopPropagation()
+      activeIndex = activeIndex < 0 ? 0 : Math.min(last, activeIndex + 1)
+      scrollActiveIntoView()
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'ArrowUp' && activeIndex <= 0 && searchable && searchEl) {
+        searchEl.focus({ preventScroll: true })
+        return
+      }
+      activeIndex = activeIndex < 0 ? last : Math.max(0, activeIndex - 1)
+      scrollActiveIntoView()
+      return
+    }
+    if (event.key === 'Home' || event.key === 'PageUp') {
+      event.preventDefault()
+      event.stopPropagation()
+      activeIndex = 0
+      scrollActiveIntoView()
+      return
+    }
+    if (event.key === 'End' || event.key === 'PageDown') {
+      event.preventDefault()
+      event.stopPropagation()
+      activeIndex = last
+      scrollActiveIntoView()
+      return
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (activeIndex < 0) activeIndex = 0
+      pickActive({ exclude: event.shiftKey })
+      return
+    }
+    if (event.key.length === 1 && !searchable) {
+      const letter = event.key.toLowerCase()
+      const start = Math.max(0, activeIndex)
+      for (let i = 1; i <= flatOptions.length; i++) {
+        const idx = (start + i) % flatOptions.length
+        if (String(getOptionDisplay(flatOptions[idx]) || '').toLowerCase().startsWith(letter)) {
+          event.preventDefault()
+          event.stopPropagation()
+          activeIndex = idx
+          scrollActiveIntoView()
+          break
+        }
+      }
+    }
+  }
+
+  /** Keyboard handling inside the optional popover filter box (only rendered when `searchable` is true). @param {KeyboardEvent} event */
+  function onSearchKeyDown (event) {
+    if (disabled) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+      return
+    }
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatOptions.length) {
       event.preventDefault()
       event.stopPropagation()
       const last = flatOptions.length - 1
@@ -120,73 +199,29 @@
       scrollActiveIntoView()
       return
     }
-    if (trigger === 'keydown' && open && event.key === 'Enter' && activeIndex >= 0 && activeIndex < flatOptions.length) {
+    if (event.key === 'Enter' && flatOptions.length) {
       event.preventDefault()
       event.stopPropagation()
-      pickActive()
-      return
-    }
-    // A TV remote's OK (or Enter on a touch screen) on the closed, empty field opens the list instead of taking its first row unseen
-    // (look of 3 Dec); a PC keeps its Enter as it was.
-    if (trigger === 'keydown' && !open && event.key === 'Enter' && !event.target.value && hasNoHover()) {
-      event.preventDefault()
-      openMenu()
-      return
-    }
-    // Typing starts the arrow keys over at the top of what is now shown.
-    if (trigger === 'input') activeIndex = -1
-    const textValue = event.target.value
-    const isAlt = textValue.startsWith('!')
-    const inputValue = isAlt ? textValue.slice(1) : textValue
-    const allOptions = getOptions()
-    let bestMatch = allOptions.find(item => getOptionDisplay(item)?.toLowerCase() === inputValue.toLowerCase())
-    let found = false
-    if ((trigger === 'keydown' && (event.key === 'Enter' || event.code === 'Enter')) || (trigger === 'input' && bestMatch)) {
-      if (!bestMatch || inputValue.endsWith('*')) {
-        bestMatch = (inputValue.endsWith('*') && inputValue.slice(0, -1)) ||
-          allOptions.find(item => getOptionDisplay(item)?.toLowerCase().startsWith(inputValue.toLowerCase())) ||
-          allOptions.find(item => getOptionDisplay(item)?.toLowerCase().endsWith(inputValue.toLowerCase()))
+      if (activeIndex >= 0 && activeIndex < flatOptions.length) {
+        pickActive({ exclude: event.shiftKey })
+        return
       }
-      const targetValue = isAlt ? altValue : value
-      const oppositeValue = isAlt ? value : altValue
-      if (bestMatch != null && bestMatch !== '' && !hasValue(targetValue, bestMatch)) {
-        if (isAlt && altValue != null) altValue = arrayValue ? [...(Array.isArray(targetValue) ? targetValue : []), bestMatch] : bestMatch
-        else if (!isAlt) value = arrayValue ? [...(Array.isArray(targetValue) ? targetValue : []), bestMatch] : bestMatch
-        if (oppositeValue && constrainAlt) {
-          if (isAlt) value = arrayValue ? [] : null
-          else altValue = arrayValue ? [] : null
-        } else if (hasValue(oppositeValue, bestMatch)) {
-          if (isAlt) value = arrayValue ? oppositeValue.filter(item => item !== bestMatch) : null
-          else altValue = arrayValue ? oppositeValue.filter(item => item !== bestMatch) : null
-        }
-        searchTextInput = ''
-        found = true
-        notifyForm()
-        if (!arrayValue) close()
-      } else if (bestMatch != null && bestMatch !== '') {
-        if (arrayValue && Array.isArray(targetValue)) {
-          const tagIndex = targetValue.indexOf(bestMatch)
-          if (tagIndex > -1) {
-            if (isAlt) altValue = [...targetValue.slice(0, tagIndex), ...targetValue.slice(tagIndex + 1)]
-            else value = [...targetValue.slice(0, tagIndex), ...targetValue.slice(tagIndex + 1)]
-            searchTextInput = ''
-            found = true
-            notifyForm()
-          }
-        } else {
-          if (isAlt) altValue = bestMatch
-          else value = bestMatch
-          searchTextInput = ''
-          found = true
-          notifyForm()
-          close()
-        }
+      const isAlt = searchTextInput.startsWith('!')
+      const inputValue = (isAlt ? searchTextInput.slice(1) : searchTextInput).trim().toLowerCase()
+      if (!inputValue) return
+      const match =
+        flatOptions.find(item => String(getOptionDisplay(item) || '').toLowerCase() === inputValue) ||
+        flatOptions.find(item => String(getOptionDisplay(item) || '').toLowerCase().startsWith(inputValue)) ||
+        flatOptions[0]
+      if (match !== undefined) {
+        if ((isAlt || event.shiftKey) && altValue != null) toggleAltOption(match)
+        else selectOption(match)
       }
     }
-    // The arrows on the closed field move on to the next control (a TV remote's only way on) rather than opening the list (look of 3 Dec).
-    if (!found && !(event.key === 'Tab' || event.code === 'Tab') && !(trigger === 'keydown' && event.key.startsWith('Arrow')) && !open) {
-      openMenu()
-    }
+  }
+
+  function onSearchInput () {
+    activeIndex = flatOptions.length ? 0 : -1
   }
 
   $: headerSections = (() => {
@@ -202,14 +237,15 @@
     return out
   })()
 
-  function getDisplayedSections (searchInput, currentValue, currentAltValue, sourceOptions, currentHeaderSections) {
+  function getDisplayedSections (searchInput, currentValue, currentAltValue, sourceOptions, currentHeaderSections, isSearchable) {
     const list = getOptions(sourceOptions)
     const sections = currentHeaderSections.length ? currentHeaderSections : [{ header: null, start: 0, end: list?.length || 1 }]
+    const maxItems = (!isSearchable || currentHeaderSections.length) ? Infinity : Math.max(displaySize, 40)
     let displayedOptions = 0
     return sections.map(({ header, start, end }) => {
       const query = searchInput ? (searchInput.startsWith('!') ? searchInput.slice(1) : searchInput) : ''
       const seen = new Set()
-      const sectionOptions = list
+      let sectionOptions = list
         .slice(start, end)
         .filter((val) => {
           const dedupeKey = String(val)
@@ -218,7 +254,9 @@
           return !query || matchesSearch(getOptionDisplay(val, sourceOptions), query)
         })
         .sort((a, b) => ((hasValue(currentValue, a) ? -1 : 1) - (hasValue(currentValue, b) ? -1 : 1)) || ((hasValue(currentAltValue, a) ? 0 : 1) - (hasValue(currentAltValue, b) ? 0 : 1)))
-        .slice(0, Math.max(0, (currentHeaderSections.length ? end : displaySize) - displayedOptions))
+      if (Number.isFinite(maxItems)) {
+        sectionOptions = sectionOptions.slice(0, Math.max(0, maxItems - displayedOptions))
+      }
       displayedOptions += sectionOptions.length
       return { header, start, options: sectionOptions }
     })
@@ -267,7 +305,8 @@
       : ''
   )
   $: hasSelection = Boolean(selectedDisplay)
-  $: sections = open ? getDisplayedSections(searchTextInput ? searchTextInput.toLowerCase() : null, value, altValue, options, headerSections) : []
+  $: ariaLabelText = `${label || placeholder}: ${selectedDisplay || placeholder}`
+  $: sections = open ? getDisplayedSections(searchTextInput ? searchTextInput.toLowerCase() : null, value, altValue, options, headerSections, searchable) : []
   $: hasResults = sections.some((s) => s.options.length > 0)
   // Every row shown, in order, for the arrow keys; and where each group's rows start in it.
   $: flatOptions = sections.flatMap((s) => s.options)
@@ -275,34 +314,48 @@
 </script>
 
 <div class='custom-dropdown position-relative w-full' class:open bind:this={field}>
-  <input
-    bind:this={inputEl}
+  <button
+    bind:this={triggerEl}
     id='search-{id}'
-    type='text'
-    class='form-control custom-dropdown-input custom-menu-{id} no-bubbles text-truncate {className}'
+    type='button'
+    class='form-control custom-dropdown-trigger custom-menu-{id} d-flex align-items-center text-left no-bubbles {className}'
     class:fix-border={!form}
     class:bg-dark={!form}
     class:bg-dark-light={form}
     class:has-value={hasSelection}
+    class:empty={!hasSelection}
     class:not-reactive={disabled}
     {disabled}
-    autocomplete='off'
-    spellcheck='false'
-    bind:value={searchTextInput}
-    on:keydown={(event) => filterTags(event, 'keydown')}
-    on:input={(event) => filterTags(event, 'input')}
+    aria-haspopup='listbox'
+    aria-expanded={open}
+    aria-label={ariaLabelText}
     on:click={toggleOnClick}
     on:focusout={focusLeft}
     data-option='search'
-    placeholder={selectedDisplay || placeholder}
-  />
-  <span class='dropdown-chevron d-flex align-items-center pointer-events-none' class:open class:disabled aria-hidden='true'>
-    <ChevronDown size='1.5rem' />
-  </span>
+  >
+    <span class='dropdown-value text-truncate'>{selectedDisplay || placeholder}</span>
+    <span class='dropdown-chevron d-flex align-items-center flex-shrink-0 pointer-events-none' class:open class:disabled aria-hidden='true'>
+      <ChevronDown size='1.5rem' />
+    </span>
+  </button>
   {#if open}
-    <!-- The list never lies over the field: the text typed in it to filter the list stays in sight. -->
     <div bind:this={panel} class='menu-panel custom-menu-{id}' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: field, close, matchWidth: true, overlap: false }} on:focusout={focusLeft}>
-      <div class='menu-list not-reactive' role='listbox' tabindex='-1' on:mousedown|preventDefault>
+      {#if searchable}
+        <div class='menu-search-wrap'>
+          <input
+            bind:this={searchEl}
+            type='search'
+            class='menu-search no-bubbles'
+            autocomplete='off'
+            spellcheck='false'
+            placeholder={altValue != null ? 'Filter… (! to exclude)' : 'Filter…'}
+            bind:value={searchTextInput}
+            on:keydown={onSearchKeyDown}
+            on:input={onSearchInput}
+          />
+        </div>
+      {/if}
+      <div bind:this={listEl} class='menu-list not-reactive' role='listbox' aria-multiselectable={arrayValue} tabindex='0' on:keydown={onListKeyDown} on:mousedown|preventDefault>
         {#if hasResults}
           {#each sections as { header, start, options: sectionOptions }, sectionIndex (`${start}:${sectionIndex}`)}
             {#if sectionOptions.length > 0}
@@ -344,36 +397,36 @@
 </div>
 
 <style>
-  .custom-dropdown-input {
-    padding-right: 2.8rem;
+  .custom-dropdown-trigger {
+    width: 100%;
+    gap: .8rem;
+    padding-right: .8rem;
     cursor: pointer;
+    user-select: none;
+    color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
     transition: box-shadow .15s ease;
   }
-  .custom-dropdown-input:focus {
-    cursor: text;
+  .custom-dropdown-trigger.empty {
+    color: hsla(var(--white-color-hsl), 0.48);
   }
-  .custom-dropdown-input:disabled {
+  .custom-dropdown-trigger:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
-  .custom-dropdown-input:not(:disabled):hover {
+  .custom-dropdown-trigger:not(:disabled):hover {
     box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
   }
-  .custom-dropdown.open .custom-dropdown-input {
+  .custom-dropdown.open .custom-dropdown-trigger {
     box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.28);
   }
-  .custom-dropdown-input.has-value::placeholder {
-    color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
-    opacity: 1;
+  .dropdown-value {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .fix-border {
     border-radius: 0 !important;
   }
   .dropdown-chevron {
-    position: absolute;
-    top: 0;
-    right: .8rem;
-    bottom: 0;
     color: hsla(var(--white-color-hsl), 0.48);
     transition: color .15s ease, rotate .15s ease;
   }
@@ -396,8 +449,10 @@
     z-index: 100002;
     max-width: min(40rem, calc(100vw - 1.6rem));
     max-height: min(32rem, calc(100vh - 3.2rem));
+    display: flex;
+    flex-direction: column;
     padding: .5rem;
-    overflow-y: auto;
+    overflow: hidden;
     overscroll-behavior: contain;
     border: var(--tip-border);
     border-color: hsla(var(--white-color-hsl), 0.1);
@@ -424,7 +479,33 @@
     from { opacity: 0; transform: translateY(.4rem) scale(.98); }
     to { opacity: 1; transform: none; }
   }
+  .menu-search-wrap {
+    flex: 0 0 auto;
+    padding: .15rem .15rem .45rem;
+  }
+  .menu-search {
+    width: 100%;
+    height: 3.1rem;
+    padding: 0 .9rem;
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: .45rem;
+    background: hsla(var(--white-color-hsl), 0.05);
+    color: hsl(var(--white-color-hsl));
+    font-family: inherit;
+    font-size: 1.35rem;
+    outline: none;
+  }
+  .menu-search::placeholder {
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .menu-search:focus {
+    border-color: hsla(var(--white-color-hsl), 0.25);
+    background: hsla(var(--white-color-hsl), 0.08);
+  }
   .menu-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     outline: none;
   }
   .menu-group {
@@ -488,7 +569,7 @@
     color: hsl(352, 90%, 78%);
   }
   /* Native Android TV Tier 5 dropdown row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
-  :global(:root.tv) .custom-dropdown-input {
+  :global(:root.tv) .custom-dropdown-trigger {
     transition: background-color 120ms ease, border-color 120ms ease;
   }
   :global(:root.tv) .menu-item.active {

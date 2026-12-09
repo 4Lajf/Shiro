@@ -2,6 +2,7 @@
   import { click } from '@/modules/lib/click.js'
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { defaults as defaultSettings } from '@/modules/util.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
   import { hideSecrets, withoutSecrets, keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
@@ -10,6 +11,7 @@
   const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
   const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
   const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
+  const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
   const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
 
   async function applyImportedSettingsObj (imported) {
@@ -18,7 +20,17 @@
     const sanitized = { ...imported }
     if ('rssFeedsNew' in sanitized && !isTupleList(sanitized.rssFeedsNew)) delete sanitized.rssFeedsNew
     if ('customSections' in sanitized && !isTupleList(sanitized.customSections)) delete sanitized.customSections
+    if ('homeSections' in sanitized && !isTupleList(sanitized.homeSections)) delete sanitized.homeSections
+    if ('trackers' in sanitized && !isStringList(sanitized.trackers)) delete sanitized.trackers
+    if ('spoilerStatus' in sanitized && !isStringList(sanitized.spoilerStatus)) delete sanitized.spoilerStatus
     if ('presetTheme' in sanitized && !VALID_PRESET_THEMES.has(sanitized.presetTheme)) delete sanitized.presetTheme
+    for (const [key, defVal] of Object.entries(defaultSettings)) {
+      if (!(key in sanitized) || sanitized[key] === undefined) continue
+      if (typeof defVal === 'boolean' && typeof sanitized[key] !== 'boolean') delete sanitized[key]
+      else if (typeof defVal === 'number' && (typeof sanitized[key] !== 'number' || !Number.isFinite(sanitized[key]))) delete sanitized[key]
+      else if (typeof defVal === 'string' && typeof sanitized[key] !== 'string') delete sanitized[key]
+      else if (Array.isArray(defVal) && !Array.isArray(sanitized[key])) delete sanitized[key]
+    }
     if (sanitized.font && typeof sanitized.font === 'object' && typeof sanitized.font.name === 'string') {
       sanitized.font = { ...sanitized.font, name: sanitized.font.name.replace(/['"\\{};\r\n<>]/g, '').slice(0, 128) }
     }
@@ -45,14 +57,29 @@
     }
   }
 
-  function exportSettingsFile (extSecrets) {
+  async function exportSettingsFile (extSecrets) {
     try {
       const data = JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), extSecrets), null, 2) + '\n'
+      const filename = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
+      if (SUPPORTS.isAndroid) {
+        const fsMod = await import('@capacitor/filesystem')
+        const { Filesystem, Directory, Encoding } = fsMod
+        let savedLocation = ''
+        try {
+          await Filesystem.writeFile({ path: filename, data, directory: Directory.Documents, encoding: Encoding.UTF8, recursive: true })
+          savedLocation = `Documents/${filename}`
+        } catch {
+          await Filesystem.writeFile({ path: filename, data, directory: Directory.Data, encoding: Encoding.UTF8, recursive: true })
+          savedLocation = filename
+        }
+        toast.success('Settings exported to file', { description: `Saved as ${savedLocation}. Passwords and keys were omitted for safety.` })
+        return
+      }
       const blob = new Blob([data], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `shiru-settings-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = filename
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 4_000)
       toast.success('Settings exported to file', { description: 'Passwords and keys were omitted for safety.' })

@@ -42,11 +42,14 @@ export default class HoldSpeed {
     this.update(engine, src, externalPlayback, miniplayer)
     const handleKeyUp = this.#handleKeyUp.bind(this)
     const cancelHold = this.cancelHold.bind(this)
+    const onVisibility = () => { if (document.hidden) cancelHold() }
     window.addEventListener('keyup', handleKeyUp, true)
     window.addEventListener('blur', cancelHold)
+    document.addEventListener('visibilitychange', onVisibility)
     this.#removeListeners = () => {
       window.removeEventListener('keyup', handleKeyUp, true)
       window.removeEventListener('blur', cancelHold)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
     return {
       update: ({ engine: nextEngine, src: nextSrc, externalPlayback: nextExt, miniplayer: nextMini }) =>

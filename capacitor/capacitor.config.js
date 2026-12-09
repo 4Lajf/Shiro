@@ -37,6 +37,6 @@ const config = {
   }
 }
 
-if (isDev) config.server.url = 'http://localhost:5001/index.html'
+if (isDev && process.env.CAP_BUNDLED !== '1') config.server.url = 'http://localhost:5001/index.html'
 
 module.exports = config

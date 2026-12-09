@@ -23,12 +23,16 @@
   }
   export let version = '1.0.0'
   const debounceRPC = debounce((state) => ELECTRON.setDiscordRPC(state), 100)
+  const debounceDoH = debounce((enabled, url) => {
+    if (!SUPPORTS.doh) return
+    ELECTRON.setDoH(enabled ? url : '')
+  }, 300)
   COMMON.getAppVersion().then(_version => {
     version = _version
     debug(`v${version} ${platformMap[COMMON.getPlatformInfo().platform] || 'dev'} ${COMMON.getPlatformInfo().arch || 'dev'} ${capitalize(COMMON.getPlatformInfo().session) || ''}`, JSON.stringify(hideSecrets(settings.value, collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources')))))
   })
   debounceRPC(settings.value.enableRPC)
-  if (settings.value.enableDoH) ELECTRON.setDoH(settings.value.doHURL)
+  if (SUPPORTS.doh && settings.value.enableDoH) ELECTRON.setDoH(settings.value.doHURL)
   if (SUPPORTS.angle) settings.value.angle = await ELECTRON.getAngle()
   if (SUPPORTS.isAndroid) setTimeout(() => requestFileAccess(settings.value.torrentPathNew), 2_500).unref?.()
   function requestFileAccess(path, cb) {
@@ -119,6 +123,7 @@
   let activeGroupName = 'Player'
 
   $: debounceRPC($settings.enableRPC)
+  $: if (SUPPORTS.doh) debounceDoH($settings.enableDoH, $settings.doHURL)
   $: if ($requestedSettingsTab) setTimeout(() => requestedSettingsTab.set(''), 0)
   /** A mouse wheel scrolls the tab row sideways when it does not fit (a narrow window hides its scrollbar). @param {WheelEvent} event */
   function scrollTabRow (event) {

@@ -208,7 +208,7 @@ await ok('existing manual install keeps enabled state and custom settings untouc
 
 await ok('wiring: App.svelte seeds defaults, util.js preserves marker on cache clear, ExtensionTab checks check.ok', () => {
   const appSrc = readFileSync(new URL('../common/App.svelte', import.meta.url), 'utf8')
-  assert.match(appSrc, /extensionManager\.seedDefaultSources\(\)/)
+  assert.match(appSrc, /extensionManager\.seedDefaultSources(?:\?\.)?\(\)/)
   const utilSrc = readFileSync(new URL('../common/modules/util.js', import.meta.url), 'utf8')
   assert.match(utilSrc, /seededDefaultSources:\s*undefined/)
   const tabSrc = readFileSync(new URL('../common/routes/settings/tabs/ExtensionTab.svelte', import.meta.url), 'utf8')

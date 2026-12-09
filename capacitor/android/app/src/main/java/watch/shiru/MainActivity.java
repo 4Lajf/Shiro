@@ -200,6 +200,8 @@ public class MainActivity extends BridgeActivity {
   private int dpadGen = 0;
   private boolean replayingDpadKey = false;
   private KeyEvent pendingDpadDown = null;
+  private final android.util.SparseArray<KeyEvent> activeDpadArrows = new android.util.SparseArray<>();
+  private boolean lastKeyboardVisible = false;
   private final android.os.Handler dpadHandler = new android.os.Handler(android.os.Looper.getMainLooper());
   private final Runnable dpadLongPressRunnable = () -> {
     if (pendingDpadDown != null) {
@@ -250,6 +252,40 @@ public class MainActivity extends BridgeActivity {
     );
   }
 
+  private static boolean isDpadArrowKey(int code) {
+    return code == KeyEvent.KEYCODE_DPAD_UP
+        || code == KeyEvent.KEYCODE_DPAD_DOWN
+        || code == KeyEvent.KEYCODE_DPAD_LEFT
+        || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+  }
+
+  private void releaseStuckDpadArrows() {
+    if (activeDpadArrows.size() == 0) return;
+    int count = activeDpadArrows.size();
+    KeyEvent[] held = new KeyEvent[count];
+    for (int i = 0; i < count; i++) {
+      held[i] = activeDpadArrows.valueAt(i);
+    }
+    activeDpadArrows.clear();
+    long now = android.os.SystemClock.uptimeMillis();
+    for (KeyEvent down : held) {
+      if (down == null) continue;
+      KeyEvent cancelUp = new KeyEvent(
+          down.getDownTime(),
+          now,
+          KeyEvent.ACTION_UP,
+          down.getKeyCode(),
+          0,
+          down.getMetaState(),
+          down.getDeviceId(),
+          down.getScanCode(),
+          down.getFlags() | KeyEvent.FLAG_CANCELED,
+          down.getSource()
+      );
+      replayKeyEvent(cancelUp);
+    }
+  }
+
   private void replayKeyEvent(KeyEvent ev) {
     if (ev == null) return;
     replayingDpadKey = true;
@@ -264,6 +300,13 @@ public class MainActivity extends BridgeActivity {
   public boolean dispatchKeyEvent(KeyEvent event) {
     if (event != null && !replayingDpadKey) {
       int code = event.getKeyCode();
+      if (isDpadArrowKey(code)) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+          activeDpadArrows.put(code, new KeyEvent(event));
+        } else if (event.getAction() == KeyEvent.ACTION_UP) {
+          activeDpadArrows.remove(code);
+        }
+      }
       // Cancel any pending OK hold immediately if another key (arrow, Back, etc.) is pressed.
       if (pendingDpadDown != null && event.getAction() == KeyEvent.ACTION_DOWN && code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER) {
         dpadHandler.removeCallbacks(dpadLongPressRunnable);
@@ -347,7 +390,16 @@ public class MainActivity extends BridgeActivity {
   }
 
   @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (!hasFocus) {
+      releaseStuckDpadArrows();
+    }
+  }
+
+  @Override
   public void onPause() {
+    releaseStuckDpadArrows();
     dpadHandler.removeCallbacks(dpadLongPressRunnable);
     dpadGen++;
     dpadUpSeen = false;
@@ -389,6 +441,10 @@ public class MainActivity extends BridgeActivity {
     ViewCompat.setOnApplyWindowInsetsListener((View) getBridge().getWebView().getParent(), (view, insets) -> {
       Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
       boolean keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+      if (keyboardVisible && !lastKeyboardVisible) {
+        releaseStuckDpadArrows();
+      }
+      lastKeyboardVisible = keyboardVisible;
       view.setPadding(0, 0, 0, keyboardVisible ? imeInsets.bottom : 0);
 
       Insets systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());

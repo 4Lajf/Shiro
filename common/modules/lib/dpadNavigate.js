@@ -20,6 +20,56 @@ export function openWindow () {
   return topWindow(shown, (el) => stackZ(el, (p) => getComputedStyle(p).zIndex))
 }
 
+const TEXT_INPUT_SELECTOR = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]), textarea'
+
+/**
+ * Unlock a TV D-pad focused text input only when the user explicitly presses OK/Enter or clicks it,
+ * so walking through Settings or Search with a remote never pops up the Android TV keyboard or traps Down.
+ * @param {HTMLInputElement | HTMLTextAreaElement} field
+ */
+function armTvDeferredEdit (field) {
+  if (field.dataset.tvNavArmed === '1') return
+  const hadOriginalReadOnly = field.readOnly && field.dataset.tvNavTempRo !== '1'
+  if (hadOriginalReadOnly) return
+  field.dataset.tvNavArmed = '1'
+  field.dataset.tvNavTempRo = '1'
+  field.readOnly = true
+
+  const cleanup = () => {
+    field.removeEventListener('keydown', onActivate, true)
+    field.removeEventListener('click', onClick, true)
+    field.removeEventListener('blur', onBlur)
+    delete field.dataset.tvNavArmed
+    if (field.dataset.tvNavTempRo === '1') {
+      field.readOnly = false
+      delete field.dataset.tvNavTempRo
+    }
+  }
+  const unlockForEdit = () => {
+    if (field.dataset.tvNavTempRo === '1') {
+      field.readOnly = false
+      delete field.dataset.tvNavTempRo
+    }
+    field.removeEventListener('keydown', onActivate, true)
+    field.removeEventListener('click', onClick, true)
+    // Re-focus cleanly now that the user explicitly asked to edit.
+    try { field.focus({ preventScroll: true }) } catch { field.focus() }
+  }
+  const onActivate = (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ' || ev.code === 'Enter') {
+      ev.preventDefault()
+      ev.stopPropagation()
+      unlockForEdit()
+    }
+  }
+  const onClick = () => unlockForEdit()
+  const onBlur = () => cleanup()
+
+  field.addEventListener('keydown', onActivate, true)
+  field.addEventListener('click', onClick, true)
+  field.addEventListener('blur', onBlur)
+}
+
 /**
  * Focus a control. As click.js: a text field is made read-only while it takes the focus, so a TV keyboard does not open. One named
  * field, not two lines that each begin with "(element)": without semicolons those were read as one call, `element.readOnly(element)`,
@@ -28,16 +78,27 @@ export function openWindow () {
  */
 function focusControl (element) {
   const field = /** @type {HTMLInputElement} */ (element)
-  const isInput = element.matches('input[type=text], input[type=search], input[type=url], input[type=number], textarea')
-  const wasReadOnly = isInput && field.readOnly
-  if (isInput) field.readOnly = true
-  // On TV, suppress native instant jump-to-scroll so easeScroll glides cleanly in sync with card zoom.
+  const isInput = typeof element.matches === 'function' && element.matches(TEXT_INPUT_SELECTOR)
   if (isTvMode()) {
+    if (isInput) armTvDeferredEdit(field)
+    // On TV, suppress native instant jump-to-scroll so easeScroll glides cleanly in sync with card zoom.
     try { element.focus({ preventScroll: true }) } catch { element.focus() }
-  } else {
-    element.focus()
+    return
   }
-  if (isInput && !wasReadOnly) setTimeout(() => { field.readOnly = false })
+  const wasReadOnly = isInput && field.readOnly && field.dataset?.dpadTempRo !== '1'
+  if (isInput && !wasReadOnly) {
+    if (field.dataset) field.dataset.dpadTempRo = '1'
+    field.readOnly = true
+  }
+  element.focus()
+  if (isInput && !wasReadOnly) {
+    setTimeout(() => {
+      if (field.dataset?.dpadTempRo === '1') {
+        field.readOnly = false
+        delete field.dataset.dpadTempRo
+      }
+    })
+  }
 }
 
 /** Shown, its own or a parent's display and visibility both counted (with fallback for WebView < 105).

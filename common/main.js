@@ -44,6 +44,17 @@ ELECTRON.onFlushCache(async () => {
     ELECTRON.cacheFlushed()
   }
 })
+// Ensure batched history/resume writes are flushed promptly when the app is backgrounded or closed on any platform (PC, Phone, TV).
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cache.flush().catch(() => {})
+  })
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    cache.flush().catch(() => {})
+  })
+}
 unsubscribe()
 if (migration) {
   migration.$set({ done: true })

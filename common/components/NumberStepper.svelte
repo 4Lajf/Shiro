@@ -88,6 +88,7 @@
   }
 
   function focused () {
+    if (input.readOnly) return
     editing = true
     // The whole number is marked, so typing replaces it.
     input.select()

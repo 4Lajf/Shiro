@@ -77,6 +77,8 @@ export function initOfflineCache () {
     if (!fsApi?.Filesystem) return
     const { Filesystem, Directory } = fsApi
     try {
+      // Ensure the offline directory exists first so fresh installs do not log a noisy native readdir error.
+      await Filesystem.mkdir({ path: OFFLINE_DIR, directory: Directory.Data, recursive: true }).catch(() => {})
       const listing = await Filesystem.readdir({ path: OFFLINE_DIR, directory: Directory.Data })
       for (const entry of listing?.files || []) {
         const name = typeof entry === 'string' ? entry : entry?.name

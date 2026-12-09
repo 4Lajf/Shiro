@@ -45,7 +45,7 @@
   ]
   const MODE_OPTIONS = [
     { value: 'pc', label: 'Shiru on PC' },
-    { value: 'custom', label: 'External server / NAS (anime-release-index)' }
+    { value: 'custom', label: 'External server / NAS' }
   ]
   const STREAM_QUALITY_OPTIONS = [
     { value: 'auto', label: 'Auto (Original on Wi-Fi, 720p away)' },
@@ -749,7 +749,7 @@
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Remote download server</h4>
-<SettingCard title='Send downloads to a remote server' description='Keep episodes on Shiru running on your PC or on a custom server built from anime-release-index, and stream them back from there.'>
+<SettingCard title='Send downloads to a remote server' description='Keep episodes on Shiru running on your PC or on a custom remote server, and stream them back from there.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='remote-server-enabled' bind:checked={settings.remoteServer.enabled} />
     <label for='remote-server-enabled'>{settings.remoteServer.enabled ? 'On' : 'Off'}</label>
@@ -757,7 +757,7 @@
 </SettingCard>
 
 {#if settings.remoteServer.enabled}
-  <SettingCard title='Server type' description='Choose Shiru on your PC (supports 6-digit pairing) or a custom server built from anime-release-index.'>
+  <SettingCard title='Server type' description='Choose Shiru on your PC (supports 6-digit pairing) or a custom remote server.'>
     <SelectMenu
       variant='control'
       class='bg-dark mw-260 w-260'
@@ -767,7 +767,7 @@
     />
   </SettingCard>
 
-  <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your anime-release-index server (for example https://index.example.com).' : 'Find your PC automatically on Wi-Fi, or enter the address shown in Settings → Client on your PC.'}>
+  <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your custom remote server (for example https://index.example.com).' : 'Find your PC automatically on Wi-Fi, or enter the address shown in Settings → Client on your PC.'}>
     <div class='d-flex flex-column gap-10 mw-full w-400'>
       <div class='d-flex flex-wrap align-items-center gap-10'>
         <input
@@ -925,7 +925,7 @@
     </SettingCard>
   {/if}
 
-  <SettingCard title='Access token' description={settings.remoteServer.mode === 'custom' ? 'Bearer token matching RI_COMPANION_TOKEN on your custom anime-release-index server.' : 'Filled in automatically when you pair, or paste the access token from your PC.'}>
+  <SettingCard title='Access token' description={settings.remoteServer.mode === 'custom' ? 'Bearer token configured on your custom remote server.' : 'Filled in automatically when you pair, or paste the access token from your PC.'}>
     <div class='d-flex align-items-center gap-10 mw-full w-350'>
       {#if showClientToken}
         <input

@@ -1168,7 +1168,7 @@
   {/if}
 {/if}
 
-{#if SUPPORTS.keybinds}
+{#if SUPPORTS.keybinds && !SUPPORTS.isTV}
   <h4 class='mb-10 mt-20 font-weight-bold d-flex align-items-center' style='gap: 0.6rem;'>
     <Keyboard size='1.9rem' />
     <span>Keyboard Shortcuts</span>
