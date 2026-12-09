@@ -27,6 +27,17 @@ export const W2G_PROTOCOL_VERSION = 3
 /** Most connections one lobby client meets (each costs a key exchange): four trackers for each of the most members, twice over. */
 const MOST_CONNECTIONS = 512
 
+/** Sub-frame tolerance (25 ms < 1 frame at 24 fps) to avoid spamming peers on tiny decoder jitter. */
+const PLAYER_TIME_EPSILON_SEC = 0.025
+/** Upper bound on one-way transit latency compensation for playing timestamps. */
+const MAX_TRANSIT_COMPENSATION_SEC = 2.0
+
+const roundMs = (sec) => Math.round(sec * 1000) / 1000
+const normalizeRate = (raw) => {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0.25 && n <= 4 ? roundMs(n) : 1
+}
+
 const TRUSTED_PEER_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
 // eslint-disable-next-line no-control-regex
 const UNSAFE_NAME_CHARS_RX = /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g
@@ -121,7 +132,9 @@ export class W2GCoreClient extends EventTarget {
 
   player = {
     paused: true,
-    time: 0
+    time: 0,
+    rate: 1,
+    updatedAt: 0
   }
 
   index = 0
@@ -196,12 +209,10 @@ export class W2GCoreClient extends EventTarget {
     this.mediaIndexChanged(index)
   }
 
-  /** @param {{ payload: { paused: boolean, time: number } }} state */
+  /** @param {{ payload: { paused: boolean, time: number, rate?: number } }} state */
   localPlayerStateChanged ({ payload }) {
     this.#debug(`localPlayerStateChanged: ${JSON.stringify(payload)}`)
-    this.player.paused = payload.paused
-    this.player.time = payload.time
-    this.playerStateChanged(this.player)
+    this.playerStateChanged({ paused: !!payload.paused, time: Number(payload.time) || 0, rate: normalizeRate(payload.rate) })
   }
 
   /**
@@ -430,18 +441,66 @@ export class W2GCoreClient extends EventTarget {
     }
   }
 
+  #nowMs () {
+    return typeof this.#transport?.nowMs === 'function' ? this.#transport.nowMs() : Date.now()
+  }
+
+  #clockSynced () {
+    return this.#transport?.clockSynced === true
+  }
+
+  #extrapolatedPlayerTime (state = this.player) {
+    const base = Number(state?.time) || 0
+    if (!state || state.paused || !state.updatedAt) return roundMs(Math.max(0, base))
+    const elapsedSec = Math.max(0, (Date.now() - state.updatedAt) / 1000)
+    return roundMs(Math.max(0, base + elapsedSec * normalizeRate(state.rate)))
+  }
+
+  #buildWirePlayerPayload (state, { heartbeat = false } = {}) {
+    const payload = {
+      paused: !!state.paused,
+      time: roundMs(Math.max(0, Number(state.time) || 0)),
+      rate: normalizeRate(state.rate),
+      sentAt: this.#nowMs(),
+      ...(this.#clockSynced() ? { syncedClock: true } : {}),
+      ...(heartbeat ? { heartbeat: true } : {})
+    }
+    return payload
+  }
+
   _playerStateChanged (state) {
     this.#debug(`_playerStateChanged: ${this.player?.paused} ${state?.paused} ${this.player?.time} ${state?.time}`)
     if (!state) return false
-    if (this.player.paused !== state.paused || this.player.time !== state.time) {
-      this.player = state
+    const nextPaused = !!state.paused
+    const nextTime = roundMs(Math.max(0, Number(state.time) || 0))
+    const nextRate = normalizeRate(state.rate)
+    const prevExpected = this.#extrapolatedPlayerTime(this.player)
+    const prevRate = normalizeRate(this.player?.rate)
+    if (this.player.paused !== nextPaused || Math.abs(prevExpected - nextTime) >= PLAYER_TIME_EPSILON_SEC || prevRate !== nextRate) {
+      this.player = { paused: nextPaused, time: nextTime, rate: nextRate, updatedAt: Date.now() }
       return true
     }
+    return false
   }
 
   playerStateChanged (state) {
     this.#debug(`playerStateChanged: ${JSON.stringify(state)}`)
-    if (this._playerStateChanged(state)) this.#sendToPeers(new Event('player', state))
+    if (!state || typeof state !== 'object') return
+    if (state.heartbeat === true) {
+      if (!this.isHost) return
+      const next = {
+        paused: !!state.paused,
+        time: roundMs(Math.max(0, Number(state.time) || 0)),
+        rate: normalizeRate(state.rate),
+        updatedAt: Date.now()
+      }
+      this.player = next
+      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(next, { heartbeat: true })))
+      return
+    }
+    if (this._playerStateChanged(state)) {
+      this.#sendToPeers(new Event('player', this.#buildWirePlayerPayload(this.player)))
+    }
   }
 
   message (message) {
@@ -477,8 +536,17 @@ export class W2GCoreClient extends EventTarget {
   }
 
   #sendInitialSessionState (peer) {
+    const liveState = {
+      paused: !!this.player.paused,
+      time: this.#extrapolatedPlayerTime(this.player),
+      rate: normalizeRate(this.player.rate)
+    }
+    const wirePlayer = this.#buildWirePlayerPayload(liveState)
     this.#sendEvent(peer, new Event('index', this.index))
-    this.#sendEvent(peer, new Event('player', this.player))
+    this.#sendEvent(peer, new Event('player', wirePlayer))
+    // Signed snapshot so a late joiner still gets the initial playhead even if the raw
+    // unsigned frames arrived a millisecond before the peer finished verifying our init key.
+    this.#host?.say(peer, 'state', { index: this.index, player: wirePlayer })
   }
 
   #met = new Map()
@@ -568,6 +636,41 @@ export class W2GCoreClient extends EventTarget {
     this.#meet(peer)
   }
 
+  #applyPeerMediaIndex (payload) {
+    if (!Number.isInteger(payload) || payload < 0 || payload >= 10_000) return
+    if (this.index !== payload) {
+      this.index = payload
+      this.dispatchEvent(new CustomEvent('index', { detail: payload }))
+    }
+  }
+
+  #applyPeerPlayerState (p) {
+    if (!p || typeof p !== 'object') return
+    const rawTime = Number(p.time)
+    if (!Number.isFinite(rawTime) || rawTime < 0) return
+    const paused = !!p.paused
+    const rate = normalizeRate(p.rate)
+    let transitSec = 0
+    if (!paused) {
+      const sentAt = Number(p.sentAt)
+      if (p.syncedClock === true && this.#clockSynced() && Number.isFinite(sentAt) && sentAt > 0) {
+        transitSec = Math.max(0, Math.min(MAX_TRANSIT_COMPENSATION_SEC, (this.#nowMs() - sentAt) / 1000))
+      } else if (Number.isFinite(this.#transport?.rttMs) && this.#transport.rttMs > 0) {
+        transitSec = Math.max(0, Math.min(MAX_TRANSIT_COMPENSATION_SEC, (this.#transport.rttMs / 2) / 1000))
+      }
+    }
+    const compensatedTime = roundMs(rawTime + (paused ? 0 : transitSec * rate))
+    const normalized = { paused, time: compensatedTime }
+    if (p.heartbeat === true) {
+      this.player = { paused, time: compensatedTime, rate, updatedAt: Date.now() }
+      this.dispatchEvent(new CustomEvent('sync-heartbeat', { detail: { paused, time: compensatedTime, rate } }))
+      return
+    }
+    if (this._playerStateChanged({ paused, time: compensatedTime, rate })) {
+      this.dispatchEvent(new CustomEvent('player', { detail: normalized }))
+    }
+  }
+
   #onMsg (peer, data) {
     this.#debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
     if (typeof data === 'string') {
@@ -594,22 +697,13 @@ export class W2GCoreClient extends EventTarget {
       case EventTypes.MediaIndexEvent: {
         const senderId = this.#host?.idOf(peer)
         if (!senderId || !this.peers.value[senderId]) break
-        if (!Number.isInteger(data.payload) || data.payload < 0 || data.payload >= 10_000) break
-        if (this.index !== data.payload) {
-          this.index = data.payload
-          this.dispatchEvent(new CustomEvent('index', { detail: data.payload }))
-        }
+        this.#applyPeerMediaIndex(data.payload)
         break
       }
       case EventTypes.PlayerStateEvent: {
         const senderId = this.#host?.idOf(peer)
         if (!senderId || !this.peers.value[senderId]) break
-        const p = data.payload
-        if (!p || typeof p !== 'object') break
-        const rawTime = Number(p.time)
-        if (!Number.isFinite(rawTime) || rawTime < 0) break
-        const normalized = { paused: !!p.paused, time: Math.floor(rawTime) }
-        if (this._playerStateChanged(normalized)) this.dispatchEvent(new CustomEvent('player', { detail: normalized }))
+        this.#applyPeerPlayerState(data.payload)
         break
       }
       default:
@@ -626,6 +720,12 @@ export class W2GCoreClient extends EventTarget {
       met.said = this.peers.value[id]?.said || sanitizePeerUser(rawUser, id)
       met.version = peerVersion
       this.#admit(peer)
+    } else if (what === 'state') {
+      const host = this.#host
+      if (!host || id !== await host.hostId() || this.#destroyed) return
+      if (!words || typeof words !== 'object') return
+      if (words.index != null) this.#applyPeerMediaIndex(words.index)
+      if (words.player != null) this.#applyPeerPlayerState(words.player)
     } else if (what === 'message') {
       const row = this.peers.value[id]
       if (!row || typeof words !== 'string') return

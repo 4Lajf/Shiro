@@ -33,6 +33,12 @@ export class WatchRelayTransport {
   connected = false
   destroyed = false
   peerId = null
+  /** Most recent measured round-trip time to the watch relay in ms. */
+  rttMs = 0
+  /** Estimated `serverTimeMs - localDateNowMs` from NTP-style ping/pong samples. */
+  clockOffsetMs = 0
+  /** True once at least one pong sample has calibrated `clockOffsetMs`. */
+  clockSynced = false
 
   #url
   #WebSocketImpl
@@ -49,6 +55,8 @@ export class WatchRelayTransport {
   #everConnected = false
   #reconnectAttempts = 0
   #fellBack = false
+  #lastPingSentAt = 0
+  #bestRttMs = Infinity
 
   /**
    * @param {string} relayUrl
@@ -199,10 +207,32 @@ export class WatchRelayTransport {
         this.#reconnectAttempts = 0
         if (this.#pingTimer) clearInterval(this.#pingTimer)
         this.#pingTimer = setInterval(() => this.requestMorePeers(), this.#pingIntervalMs)
+        // Calibrate RTT + server clock offset immediately upon connecting.
+        this.requestMorePeers()
         this.#emit('connected', { peerId: msg.peerId, url: this.#url })
         if (Array.isArray(msg.peers)) {
           for (const id of msg.peers) {
             if (typeof id === 'string' && id && id !== msg.peerId) this.#ensurePeer(id)
+          }
+        }
+        return
+      }
+
+      if (msg.type === 'pong') {
+        const sentAt = this.#lastPingSentAt
+        this.#lastPingSentAt = 0
+        const serverTs = Number(msg.ts)
+        if (sentAt > 0 && Number.isFinite(serverTs) && serverTs > 0) {
+          const now = Date.now()
+          const rtt = Math.max(0, now - sentAt)
+          this.rttMs = rtt
+          const sampleOffset = serverTs - (now - rtt / 2)
+          if (!this.clockSynced || rtt <= this.#bestRttMs) {
+            this.clockOffsetMs = Math.round(sampleOffset)
+            this.#bestRttMs = Math.min(this.#bestRttMs, rtt)
+            this.clockSynced = true
+          } else if (rtt <= this.#bestRttMs * 1.5 + 25) {
+            this.clockOffsetMs = Math.round(this.clockOffsetMs * 0.8 + sampleOffset * 0.2)
           }
         }
         return
@@ -257,6 +287,9 @@ export class WatchRelayTransport {
     this.#clearTimers()
     this.#ws = null
     this.connected = false
+    this.#lastPingSentAt = 0
+    this.#bestRttMs = Infinity
+    this.clockSynced = false
 
     if (!this.#everConnected) {
       this.#triggerFallback(reason)
@@ -289,9 +322,15 @@ export class WatchRelayTransport {
     return Promise.resolve()
   }
 
+  /** Current wall-clock time aligned to the watch relay's clock when calibrated. */
+  nowMs () {
+    return this.clockSynced ? Math.round(Date.now() + this.clockOffsetMs) : Date.now()
+  }
+
   requestMorePeers () {
     if (this.destroyed || !this.connected || !this.#ws || this.#ws.readyState !== 1) return
     try {
+      this.#lastPingSentAt = Date.now()
       this.#ws.send(JSON.stringify({ type: 'ping' }))
     } catch {}
   }

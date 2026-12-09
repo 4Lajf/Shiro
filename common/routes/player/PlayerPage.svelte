@@ -350,12 +350,88 @@
     }
   }
 
-  const onLobbyPlayerUpdate = ({ detail }) => {
-    if (Number.isFinite(detail.time)) {
-      seekTo(detail.time, 'exact')
+  let lobbyGuardUntil = 0
+  let lobbyGuardTarget = null
+  let lobbyGuardPaused = null
+  let lobbyDriftRateTimer = null
+  let lobbyDriftActive = false
+  let lobbyHeartbeatTimer = null
+  let boundLobbyClient = null
+
+  function clearLobbyDriftNudge () {
+    if (lobbyDriftRateTimer) {
+      clearTimeout(lobbyDriftRateTimer)
+      lobbyDriftRateTimer = null
     }
-    setPaused(detail.paused)
+    if (lobbyDriftActive) {
+      lobbyDriftActive = false
+      if (engine.ready) engine.setRate(Number(playbackRate) || 1).catch(() => {})
+    }
   }
+
+  const onLobbyPlayerUpdate = ({ detail }) => {
+    clearLobbyDriftNudge()
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const targetTime = Number(detail.time)
+    const targetPaused = !!detail.paused
+    lobbyGuardUntil = Date.now() + 450
+    lobbyGuardTarget = Number.isFinite(targetTime) ? targetTime : null
+    lobbyGuardPaused = targetPaused
+    if (Number.isFinite(targetTime) && Math.abs(liveTime - targetTime) >= 0.035) {
+      seekTo(targetTime, 'exact')
+    }
+    if (paused !== targetPaused) setPaused(targetPaused)
+  }
+
+  const onLobbySyncHeartbeat = ({ detail }) => {
+    if (!detail || detail.paused || paused || buffering || !engine.ready || !current || !src) return
+    const targetTime = Number(detail.time)
+    if (!Number.isFinite(targetTime) || targetTime < 0) return
+    const liveTime = Number(engine.currentTime ?? currentTime) || 0
+    const drift = targetTime - liveTime
+    if (Math.abs(drift) >= 1.2) {
+      onLobbyPlayerUpdate({ detail })
+      return
+    }
+    if (Math.abs(drift) >= 0.12) {
+      const baseRate = Number(playbackRate) || 1
+      const factor = Math.max(-0.06, Math.min(0.06, drift * 0.22))
+      const nudgedRate = Math.round(baseRate * (1 + factor) * 1000) / 1000
+      lobbyDriftActive = true
+      engine.setRate(nudgedRate).catch(() => {})
+      if (lobbyDriftRateTimer) clearTimeout(lobbyDriftRateTimer)
+      const holdMs = Math.min(3200, Math.max(800, Math.round((Math.abs(drift) / Math.max(0.01, Math.abs(factor))) * 1000)))
+      lobbyDriftRateTimer = setTimeout(() => {
+        lobbyDriftRateTimer = null
+        clearLobbyDriftNudge()
+      }, holdMs)
+    } else if (lobbyDriftActive && Math.abs(drift) < 0.08) {
+      clearLobbyDriftNudge()
+    }
+  }
+
+  function bindLobbyClient (client) {
+    if (boundLobbyClient === client) return
+    if (boundLobbyClient) {
+      boundLobbyClient.removeEventListener('sync-heartbeat', onLobbySyncHeartbeat)
+    }
+    if (lobbyHeartbeatTimer) {
+      clearInterval(lobbyHeartbeatTimer)
+      lobbyHeartbeatTimer = null
+    }
+    clearLobbyDriftNudge()
+    boundLobbyClient = client || null
+    if (boundLobbyClient) {
+      boundLobbyClient.addEventListener('sync-heartbeat', onLobbySyncHeartbeat)
+      lobbyHeartbeatTimer = setInterval(() => {
+        if (!boundLobbyClient?.isHost || !current || !src || !engine.ready || paused || buffering) return
+        const liveTime = Math.round((Number(engine.currentTime ?? currentTime) || 0) * 1000) / 1000
+        boundLobbyClient.playerStateChanged({ time: liveTime, paused: false, rate: Number(playbackRate) || 1, heartbeat: true })
+      }, 3500)
+    }
+  }
+  $: bindLobbyClient($lobbyState)
+
   const onLobbySetIndex = ({ detail }) => {
     if (Number.isInteger(detail) && detail >= 0 && detail < (videos?.length || 0)) {
       playFile(detail)
@@ -369,6 +445,7 @@
   let playerDestroyed = false
   onDestroy(() => {
     playerDestroyed = true
+    bindLobbyClient(null)
     unsubMinimize?.()
     unsubMinimize = null
     clearSleepTimer()
@@ -471,7 +548,14 @@
         if (unreadyPeer) pushSyncplayOsd('Not everyone is ready yet', 'unready')
       }
     }
-    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(liveTime), paused } }))
+    const exactTime = Math.round(liveTime * 1000) / 1000
+    const isLobbyEcho = Date.now() < lobbyGuardUntil &&
+      evtPaused === lobbyGuardPaused &&
+      (lobbyGuardTarget == null || Math.abs(exactTime - lobbyGuardTarget) < 0.25)
+    if (!isLobbyEcho) {
+      clearLobbyDriftNudge()
+      lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: exactTime, paused: evtPaused, rate: Number(playbackRate) || 1 } }))
+    }
     syncplayAnnounceFile()
   }
 

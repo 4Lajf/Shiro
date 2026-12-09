@@ -62,10 +62,11 @@ const until = async (label, pred, ms = 4000) => {
 /**
  * In-memory WebSocket class backed by the real `watch-worker` room router, keyed by room path.
  */
-function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false } = {}) {
+function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false, msgDelayMs = 0 } = {}) {
   const rooms = new Map()
   const sockets = []
   let failNext = false
+  let currentDelayMs = msgDelayMs
 
   class MockRelayWebSocket {
     readyState = 0
@@ -98,10 +99,12 @@ function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false } = {
       this.#serverSide = {
         readyState: 1,
         send: (raw) => {
-          queueMicrotask(() => {
+          const deliver = () => {
             if (this.readyState !== 1) return
             this.#emit('message', { data: raw })
-          })
+          }
+          if (currentDelayMs > 0) setTimeout(deliver, currentDelayMs)
+          else queueMicrotask(deliver)
         }
       }
 
@@ -147,7 +150,8 @@ function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false } = {
   return {
     WebSocket: MockRelayWebSocket,
     sockets,
-    setFailNext: (v) => { failNext = v }
+    setFailNext: (v) => { failNext = v },
+    setMsgDelayMs: (ms) => { currentDelayMs = ms }
   }
 }
 
@@ -289,6 +293,67 @@ function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false } = {
   assert.equal(globalThis.__w2gRelayTest.p2ptInstances.length, 1)
   client.destroy()
   console.log('  ok mid-session outage falls back to P2P after reconnect retries exhaust')
+}
+
+// 6. Sub-second millisecond precision, transit latency compensation, host heartbeat, and late-join extrapolation.
+{
+  const mock = makeMockRelayWebSocketFactory()
+  const host = new W2GCoreClient(undefined, {
+    getUser: () => ({ id: 'u-prec-h', name: 'Host' }),
+    relayUrl: 'wss://watch.anithing.moe',
+    relayOptions: { WebSocket: mock.WebSocket }
+  })
+  await host.ready
+  const guest = new W2GCoreClient(host.code, {
+    getUser: () => ({ id: 'u-prec-g', name: 'Guest' }),
+    relayUrl: 'wss://watch.anithing.moe',
+    relayOptions: { WebSocket: mock.WebSocket }
+  })
+  await guest.ready
+  await until('precision pair connected', () => Object.keys(host.peers.value).length === 2 && Object.keys(guest.peers.value).length === 2)
+
+  const playerEvents = []
+  const heartbeats = []
+  guest.addEventListener('player', (e) => playerEvents.push(e.detail))
+  guest.addEventListener('sync-heartbeat', (e) => heartbeats.push(e.detail))
+
+  // 6a. Paused timestamp preserves exact milliseconds (10.208s -> 10.208s, NOT 10s).
+  host.playerStateChanged({ paused: true, time: 10.208 })
+  await until('exact paused timestamp delivered', () => playerEvents.some((e) => e.paused === true && e.time === 10.208))
+
+  // 6b. Playing timestamp with 150ms transit delay compensates forward (~10.358s).
+  mock.setMsgDelayMs(150)
+  host.playerStateChanged({ paused: false, time: 10.208, rate: 1 })
+  await until('playing transit-compensated event delivered', () => playerEvents.some((e) => e.paused === false))
+  const playEvt = playerEvents.find((e) => e.paused === false)
+  assert.ok(playEvt.time >= 10.30 && playEvt.time <= 10.55, `expected transit-compensated time ~10.36s, got ${playEvt.time}`)
+
+  // 6c. Host heartbeat emits 'sync-heartbeat' without firing another 'player' hard-seek event.
+  const countBeforeHb = playerEvents.length
+  mock.setMsgDelayMs(0)
+  host.playerStateChanged({ paused: false, time: 15.5, rate: 1, heartbeat: true })
+  await until('sync-heartbeat delivered', () => heartbeats.length >= 1)
+  assert.equal(playerEvents.length, countBeforeHb, 'heartbeat must not emit hard-seek player event')
+  assert.ok(heartbeats[0].time >= 15.5 && heartbeats[0].time < 15.8)
+
+  // 6d. Late joiner receives live extrapolated time while host is playing.
+  await new Promise((r) => setTimeout(r, 220))
+  const late = new W2GCoreClient(host.code, {
+    getUser: () => ({ id: 'u-prec-l', name: 'LateJoiner' }),
+    relayUrl: 'wss://watch.anithing.moe',
+    relayOptions: { WebSocket: mock.WebSocket }
+  })
+  const lateEvents = []
+  late.addEventListener('player', (e) => lateEvents.push(e.detail))
+  await late.ready
+  await until('late joiner received initial extrapolated state', () => lateEvents.length >= 1)
+  assert.equal(lateEvents[0].paused, false)
+  assert.ok(lateEvents[0].time >= 15.68, `expected extrapolated late-join time >= 15.68s, got ${lateEvents[0].time}`)
+
+  host.destroy()
+  guest.destroy()
+  late.destroy()
+  console.log('  ok sub-second precision (10.208s), transit latency compensation, host heartbeat & late-join extrapolation')
 }
 
 console.log('w2g relay-client selftest: ok')
