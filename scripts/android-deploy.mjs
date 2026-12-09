@@ -63,7 +63,7 @@ function resolveAndroidEnv () {
 const env = resolveAndroidEnv()
 const adbBin = process.platform === 'win32' ? 'adb.exe' : 'adb'
 const keytoolBin = process.platform === 'win32' ? 'keytool.exe' : 'keytool'
-const gradleBin = process.platform === 'win32' ? 'gradlew.bat' : './gradlew'
+const gradleBin = process.platform === 'win32' ? path.join(androidDir, 'gradlew.bat') : './gradlew'
 
 function run (cmd, args, cwd = root, extraEnv = {}) {
   console.log(`> ${cmd} ${args.join(' ')}`)
