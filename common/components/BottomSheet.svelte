@@ -72,15 +72,40 @@
   function onHandleTouchEnd () {
     if (!dragging) return
     dragging = false
-    if (dragOffsetY > 72) close()
-    else dragOffsetY = 0
+    if (dragOffsetY > 72) {
+      close()
+      // If the parent refused close (e.g. a busy delete sheet), snap back cleanly instead of sticking mid-air.
+      tick().then(() => { if (open) dragOffsetY = 0 })
+    } else {
+      dragOffsetY = 0
+    }
   }
 
   function onKeydown (e) {
-    if (open && e.key === 'Escape') {
+    if (!open) return
+    if (e.key === 'Escape') {
       if (escapePopover()) return
       e.stopPropagation()
       close()
+      return
+    }
+    if (e.key === 'Tab' && sheetEl) {
+      const focusables = [...sheetEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el instanceof HTMLElement && el.offsetParent !== null)
+      if (!focusables.length) {
+        e.preventDefault()
+        sheetEl.focus()
+        return
+      }
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheetEl)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
   }
 
@@ -113,6 +138,12 @@
   onDestroy(() => {
     if (unregBack) { unregBack(); unregBack = null }
     if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown)
+    const prev = openerEl
+    openerEl = null
+    if (prev instanceof HTMLElement && prev.isConnected) {
+      const hasOverlay = typeof document !== 'undefined' && !!document.querySelector('.modal.show, .details-drawer-layer')
+      if (!hasOverlay) prev.focus({ preventScroll: true })
+    }
   })
 </script>
 
@@ -120,7 +151,7 @@
   <div class='bs-layer' use:portal>
     <button
       type='button'
-      class='bs-scrim'
+      class='bs-scrim not-reactive'
       aria-label='Close sheet'
       in:fadeIn={{ y: 0, startScale: 1, duration: 180 }}
       out:fadeOut={{ y: 0, endScale: 1, duration: 140 }}
@@ -207,9 +238,9 @@
     flex-direction: column;
     background: var(--phone-sheet, var(--dark-color-light));
     border-radius: 1rem 1rem 0 0;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
-    padding-left: var(--safe-area-left, 0px);
-    padding-right: max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px));
+    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px rgba(0, 0, 0, 0.55);
+    padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2));
+    padding-right: max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2));
     padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
     animation: bs-slide-up 0.2s cubic-bezier(0.32, 0.72, 0, 1);
@@ -219,6 +250,16 @@
   @supports (height: 100dvh) {
     .bs-sheet {
       max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    .bs-sheet {
+      max-height: calc(100vh - max(var(--safe-area-top, 0px), 12px));
+    }
+    @supports (height: 100dvh) {
+      .bs-sheet {
+        max-height: calc(100dvh - max(var(--safe-area-top, 0px), 12px));
+      }
     }
   }
   @keyframes bs-slide-up {

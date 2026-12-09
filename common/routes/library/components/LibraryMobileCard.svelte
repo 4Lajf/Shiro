@@ -1,6 +1,6 @@
 <script>
   import { tick, onDestroy } from 'svelte'
-  import { Play, Plus, Minus, MoreVertical, Trash2, PanelRight, ListVideo, Star, Check } from 'lucide-svelte'
+  import { Play, Plus, Minus, MoreVertical, Trash2, PanelRight, ListVideo, Star } from 'lucide-svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -42,7 +42,6 @@
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
   $: seasonLabel = formatMediaSeason(media)
   $: available = availableEpisodes(card)
-  $: hasDownloads = (card?.onDisk || 0) > 0 || !!(offlineEpisodeSet && offlineEpisodeSet.size > 0)
 
   /** @type {number | null} */
   let pendingWatched = null
@@ -76,10 +75,21 @@
   /** @type {ShowContextMenu} */
   let showMenu
   let menuMounted = false
-  $: menuCard = media && !media.unlinked ? showCardFromMedia(media, { progress: progressState.watched, aired: progressState.aired || null }) : null
+  $: menuCard = media && !media.unlinked
+    ? {
+        ...showCardFromMedia(media, { progress: progressState.watched, aired: progressState.aired || null }),
+        targetEpisode: progressState.canPlayNext ? progressState.nextEp : null,
+        playDisabledWhy: progressState.isOfflineUnavailable ? 'Offline' : ''
+      }
+    : null
   $: hasFiles = (card?.files || []).some((f) => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
 
   async function openMenu (e) {
+    if (selectable) {
+      e?.preventDefault?.()
+      e?.stopPropagation?.()
+      return
+    }
     if (!menuCard) return
     e?.preventDefault?.()
     e?.stopPropagation?.()
@@ -112,13 +122,16 @@
       if (bytes > 0) onCheck(card, !checked)
       return
     }
-    onSelect(card)
+    // Flush any pending optimistic +/- bump and pass the optimistic count so the drawer matches immediately.
+    progressQueue.flush()
+    onSelect(card, pendingWatched)
   }
 
   function handlePrimaryAction (e) {
     e?.stopPropagation?.()
+    progressQueue.flush()
     if (!progressState.canPlayNext) {
-      onSelect(card)
+      onSelect(card, pendingWatched)
       return
     }
     onPlay({ ...card, watched: progressState.watched }, progressState.nextEp)
@@ -135,14 +148,9 @@
   {#if menuCard && menuMounted}
     <ShowContextMenu bind:this={showMenu} card={menuCard}>
       <svelte:fragment slot='extra'>
-        <button type='button' class='card-menu-item' on:click={() => { closeMenu(); onSelect(card) }}>
+        <button type='button' class='card-menu-item' on:click={() => { closeMenu(); progressQueue.flush(); onSelect(card, pendingWatched) }}>
           <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>
         </button>
-        {#if hasDownloads}
-          <button type='button' class='card-menu-item' on:click={() => { closeMenu(); onPlay({ ...card, watched: progressState.watched }, progressState.nextEp) }}>
-            <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play downloaded episode</span>
-          </button>
-        {/if}
         {#if hasFiles}
           <button type='button' class='card-menu-item danger' on:click={() => { closeMenu(); onRemove(card) }}>
             <Trash2 size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Delete all files</span>
@@ -156,7 +164,7 @@
     <!-- Flat sibling hit-surface button so inner action buttons are never nested inside role="button" and pressing +/- never flashes the card. -->
     <button
       type='button'
-      class='m-card-hit'
+      class='m-card-hit not-reactive'
       role={selectable ? 'checkbox' : undefined}
       aria-checked={selectable ? checked : undefined}
       aria-label={selectable ? `Select ${title}` : `Open ${title} episodes`}
@@ -199,8 +207,8 @@
           {#if formatLabel}<span class='m-meta-item'>{formatLabel}</span>{/if}
           {#if seasonLabel}<span class='m-meta-item'>{seasonLabel}</span>{/if}
           {#if userScoreLabel != null}
-            <span class='m-meta-item m-score' aria-label='Score {userScoreLabel}'>
-              <Star size='11' strokeWidth='2.2' fill='currentColor' />
+            <span class='m-meta-item m-score' role='img' aria-label='Score {userScoreLabel}'>
+              <Star size='11' strokeWidth='2.2' fill='currentColor' aria-hidden='true' />
               <span>{userScoreLabel}</span>
             </span>
           {/if}
@@ -240,18 +248,16 @@
             class='m-play-btn'
             class:is-ready={progressState.nextEpReady}
             class:is-quiet={!progressState.canPlayNext}
+            aria-label={progressState.canPlayNext ? (progressState.nextEpReady ? `${progressState.playLabel}, downloaded` : progressState.playLabel) : `Open ${title} episodes`}
             on:click={handlePrimaryAction}
           >
             {#if progressState.canPlayNext}
-              <Play size='13' strokeWidth='2.4' fill='currentColor' />
+              <span class='m-play-icon' aria-hidden='true'>
+                <Play size='13' strokeWidth='2.4' fill='currentColor' />
+              </span>
               <span class='m-play-label'>{progressState.playLabel}</span>
-              {#if progressState.nextEpReady}
-                <span class='m-ready-mark' aria-label='Downloaded'>
-                  <Check size='12' strokeWidth='2.8' />
-                </span>
-              {/if}
             {:else}
-              <ListVideo size='14' strokeWidth='2.2' />
+              <ListVideo size='14' strokeWidth='2.2' aria-hidden='true' />
               <span class='m-play-label'>{progressState.playLabel}</span>
             {/if}
           </button>
@@ -550,11 +556,20 @@
   .m-play-btn :global(svg) {
     flex-shrink: 0;
   }
+  .m-play-icon {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .m-play-btn.is-ready .m-play-icon {
+    color: var(--disk-color, #f2c12e);
+  }
   .m-play-label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
+    font-variant-numeric: tabular-nums;
   }
   .m-play-btn::after,
   .m-icon-btn::after {
@@ -565,21 +580,21 @@
     bottom: -4px;
     left: -4px;
   }
+  .m-card.selected .m-play-btn:not(.is-ready) {
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
   .m-play-btn:active {
     background: var(--gray-color-light);
   }
   .m-play-btn.is-ready {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-play-btn.is-ready:active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   .m-play-btn.is-quiet {
     color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .m-ready-mark {
-    display: inline-flex;
-    align-items: center;
-    color: var(--disk-color, #f2c12e);
-    flex-shrink: 0;
   }
   .m-stepper {
     display: inline-flex;
@@ -626,6 +641,7 @@
     .m-play-btn {
       padding: 0 8px;
       gap: 5px;
+      font-size: 12px;
     }
   }
 </style>

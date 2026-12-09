@@ -9,6 +9,7 @@
   import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
+  import BottomSheet from '@/components/BottomSheet.svelte'
 
   /** @type {number | null} */
   export let episode = null
@@ -84,16 +85,17 @@
     onAction(action)
   }
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
-    if (menuOpen && e.key === 'Escape') {
+    // On phone, BottomSheet already handles Escape for this sheet.
+    if (!SUPPORTS.isPhone && menuOpen && e.key === 'Escape') {
       e.stopPropagation()
       close()
     }
   }
 
   let unregisterBack = null
-  $: if (menuOpen && !unregisterBack) {
+  $: if (!SUPPORTS.isPhone && menuOpen && !unregisterBack) {
     unregisterBack = registerBackOverlay(() => { close(); return true })
-  } else if (!menuOpen && unregisterBack) {
+  } else if ((!menuOpen || SUPPORTS.isPhone) && unregisterBack) {
     unregisterBack()
     unregisterBack = null
   }
@@ -102,55 +104,140 @@
     unregisterBack = null
   })
 
-  $: label = (action) => (SUPPORTS.isTV ? '' : (gestures[action] || []).join(', '))
+  $: label = (action) => (SUPPORTS.isTV || SUPPORTS.isPhone ? '' : (gestures[action] || []).join(', '))
 </script>
 
 <svelte:window on:keydown={onWindowKey} />
-{#if menuOpen}
+{#if SUPPORTS.isPhone}
+  <BottomSheet open={menuOpen} title={episode != null ? `Episode ${episode}` : 'Episode actions'} onClose={close}>
+    <div class='ep-phone-sheet-actions' role='menu'>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('torrentSearch')}>
+        <Search size='18' strokeWidth='2' /><span class='ep-sheet-text'>Find downloads for episode {episode}</span>
+      </button>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('download')}>
+        <Download size='18' strokeWidth='2' /><span class='ep-sheet-text'>Download episode {episode}</span>
+      </button>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('playOnline')}>
+        <Play size='18' strokeWidth='2' /><span class='ep-sheet-text'>Play episode {episode}</span>
+      </button>
+      {#if canDelete}
+        <button type='button' role='menuitem' class='ep-sheet-item is-danger' on:click={() => run('delete')}>
+          <Trash2 size='18' strokeWidth='2' /><span class='ep-sheet-text'>Delete this episode's file</span>
+        </button>
+      {/if}
+      {#if canReport}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongEpisode')}>
+          <RefreshCw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_EPISODE}</span>
+        </button>
+      {/if}
+      {#if canCorrect}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongShow')}>
+          <FileQuestion size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_SHOW}</span>
+        </button>
+      {/if}
+      {#if byViewer}
+        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('matchAgain')}>
+          <RotateCcw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{MATCH_AGAIN}</span>
+        </button>
+      {/if}
+      <div class='ep-sheet-sep'></div>
+      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('animeInfo')}>
+        <Info size='18' strokeWidth='2' /><span class='ep-sheet-text'>Open show page</span>
+      </button>
+    </div>
+  </BottomSheet>
+{:else if menuOpen}
   <div class='menu-layer' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
-      <button type='button' class='card-menu-item' on:click={() => run('torrentSearch')}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('torrentSearch')}>
         <Search size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Find downloads for episode {episode}</span>
         {#if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is configured (item 2.51),
            it offers downloading this episode to the PC or custom server. -->
       {#if !SUPPORTS.isTV || $remoteServerEnabled}
-        <button type='button' class='card-menu-item' on:click={() => run('download')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('download')}>
           <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
           {#if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
         </button>
       {/if}
-      <button type='button' class='card-menu-item' on:click={() => run('playOnline')}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('playOnline')}>
         <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play episode {episode}</span>
         {#if label('playOnline')}<span class='menu-gesture'>{label('playOnline')}</span>{/if}
       </button>
       {#if canDelete}
-        <button type='button' class='card-menu-item danger' on:click={() => run('delete')}>
+        <button type='button' role='menuitem' class='card-menu-item danger' on:click={() => run('delete')}>
           <Trash2 size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Delete this episode's file</span>
         </button>
       {/if}
       {#if canReport}
-        <button type='button' class='card-menu-item' on:click={() => run('wrongEpisode')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('wrongEpisode')}>
           <RefreshCw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_EPISODE}</span>
         </button>
       {/if}
       {#if canCorrect}
-        <button type='button' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
+        <button type='button' role='menuitem' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
           <FileQuestion size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_SHOW}</span>
         </button>
       {/if}
       {#if byViewer}
-        <button type='button' class='card-menu-item' on:click={() => run('matchAgain')}>
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('matchAgain')}>
           <RotateCcw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{MATCH_AGAIN}</span>
         </button>
       {/if}
       <div class='menu-sep'></div>
-      <button type='button' class='card-menu-item' on:click={() => run('animeInfo')}>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('animeInfo')}>
         <Info size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Open show page</span>
         {#if label('animeInfo')}<span class='menu-gesture'>{label('animeInfo')}</span>{/if}
       </button>
     </div>
   </div>
 {/if}
+
+<style>
+  .ep-phone-sheet-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 4px;
+  }
+  .ep-sheet-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.94);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease;
+  }
+  .ep-sheet-item:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .ep-sheet-item.is-danger {
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  .ep-sheet-item :global(svg) {
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+  .ep-sheet-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ep-sheet-sep {
+    height: 1px;
+    margin: 6px 4px;
+    background: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
+  }
+</style>

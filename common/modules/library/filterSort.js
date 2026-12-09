@@ -1,7 +1,6 @@
 /**
  * Pure filtering, facet-collection, activity-timestamp, progress-state, and sorting helpers for
- * the unified Library + Continue Watching page. Kept free of browser/Electron imports so it runs
- * cleanly in plain Node.
+ * the Library page. Kept free of browser/Electron imports so it runs cleanly in plain Node.
  *
  * @typedef {'recent' | 'title' | 'behind' | 'progress' | 'episodes' | 'watched' | 'size' | 'score' | 'note'} LibrarySortKey
  * @typedef {'all' | 'downloaded' | 'not_downloaded'} LibraryAvailability
@@ -101,31 +100,67 @@ export function cardHasDownloaded (card, offlineMediaIds = null) {
 /**
  * Resolve the single next episode to play for a Library card from watched count, local
  * disk/torrent episodes, and mobile offline-cached episodes. Shared by card labels, drawer
- * labels, and `LibraryPage.handlePlay` so the label and played episode can never diverge.
+ * labels, desktop context menu, and `LibraryPage.handlePlay` so Home, Library labels, and
+ * playback never diverge.
  *
- * @param {{ watched?: number }} card
- * @param {{ available?: Set<number> | null, offlineEpisodes?: Set<number> | null }} [opts]
- * @returns {{ nextEp: number, hasLocalNext: boolean }}
+ * Online: always targets `watched + 1` (matching Home Continue Watching), flagging
+ * `hasLocalNext` when that exact episode is available locally or cached offline.
+ * Offline: if `watched + 1` is not available locally, jumps to the earliest locally/offline
+ * available episode beyond `watched` so commuters can still play a saved episode.
+ *
+ * @param {{ watched?: number, aired?: number, total?: number, media?: any }} card
+ * @param {{ available?: Set<number> | null, offlineEpisodes?: Set<number> | null, offline?: boolean }} [opts]
+ * @returns {{ nextEp: number, hasLocalNext: boolean, playable: boolean, isCompleted: boolean, isNotReleased: boolean, isCaughtUpAiring: boolean }}
  */
 export function resolveNextPlayEpisode (card, opts = {}) {
+  const media = card?.media
+  const unlinked = !!media?.unlinked
   const watched = Math.max(0, Number(card?.watched) || 0)
+  const total = Math.max(0, Number(card?.total) || 0)
+  const aired = Math.max(0, Number(card?.aired) || 0)
   const available = opts.available || null
-  const sortedAvail = available ? [...available].sort((a, b) => a - b) : []
-  const nextAvail = sortedAvail.find((ep) => ep > watched)
-  const offlineLater = opts.offlineEpisodes
-    ? [...opts.offlineEpisodes].filter((ep) => ep > watched).sort((a, b) => a - b)[0]
-    : undefined
-  const nextLocalEp = nextAvail != null && offlineLater != null
-    ? Math.min(nextAvail, offlineLater)
-    : (nextAvail ?? offlineLater)
+  const offlineEpisodes = opts.offlineEpisodes || null
+  const isCompleted = total > 0 && watched >= total
+
+  const candidate = watched + 1
+  const candidateLocal = !!(available?.has(candidate) || offlineEpisodes?.has(candidate))
+
+  let nextEp = isCompleted ? total : candidate
+  let hasLocalNext = !isCompleted && candidateLocal
+
+  if (!isCompleted && opts.offline && !candidateLocal) {
+    const withinTotal = (ep) => ep > watched && (total <= 0 || ep <= total)
+    const nextAvail = available ? [...available].filter(withinTotal).sort((a, b) => a - b)[0] : undefined
+    const nextOffline = offlineEpisodes ? [...offlineEpisodes].filter(withinTotal).sort((a, b) => a - b)[0] : undefined
+    const jumped = nextAvail != null && nextOffline != null
+      ? Math.min(nextAvail, nextOffline)
+      : (nextAvail ?? nextOffline)
+    if (jumped != null) {
+      nextEp = jumped
+      hasLocalNext = true
+    }
+  }
+
+  // If the resolved next episode is already downloaded or cached offline, keep playback enabled
+  // even when AniList's release status or aired counter has not caught up yet (e.g. premiere day).
+  const isNotReleased = !hasLocalNext && media?.status === 'NOT_YET_RELEASED'
+  const isCaughtUpAiring = !isCompleted && !hasLocalNext && aired > 0 && watched >= aired
+  const isOfflineUnavailable = !isCompleted && !isNotReleased && !isCaughtUpAiring && !!opts.offline && !hasLocalNext
+  const playable = !unlinked && !isCompleted && !isNotReleased && !isCaughtUpAiring && !isOfflineUnavailable
+
   return {
-    nextEp: nextLocalEp || watched + 1,
-    hasLocalNext: nextLocalEp != null
+    nextEp,
+    hasLocalNext: playable && hasLocalNext,
+    playable,
+    isCompleted,
+    isNotReleased,
+    isCaughtUpAiring,
+    isOfflineUnavailable
   }
 }
 
 /**
- * Resolve all progress, stepper-bound, and primary-action states for a mobile Library card
+ * Resolve all progress, stepper-bound, and primary-action states for a Library card
  * from a single source of truth so `+`/`-` bounds and Play labels can never diverge.
  *
  * @param {{ watched?: number, aired?: number, total?: number, media?: any, files?: any[], torrentEpisodes?: number[] }} card
@@ -151,20 +186,22 @@ export function resolveCardProgressState (card, opts = {}) {
   const canInc = !locked && watched < maxEpisode
   const behind = cardBehindCount({ ...card, watched })
 
-  const isCompleted = total > 0 && watched >= total
-  const isNotReleased = media?.status === 'NOT_YET_RELEASED'
-
   const available = opts.available || new Set()
-  const { nextEp, hasLocalNext } = resolveNextPlayEpisode({ watched }, { available, offlineEpisodes: opts.offlineEpisodes })
+  const {
+    nextEp,
+    hasLocalNext,
+    playable: canPlayNext,
+    isCompleted,
+    isNotReleased,
+    isCaughtUpAiring,
+    isOfflineUnavailable
+  } = resolveNextPlayEpisode(
+    { ...card, watched },
+    { available, offlineEpisodes: opts.offlineEpisodes, offline: !!opts.offline }
+  )
 
-  // If a later episode is already downloaded or cached offline, keep playback enabled even when
-  // AniList's aired counter has not caught up yet.
-  const isCaughtUpAiring = !isCompleted && !hasLocalNext && media?.status === 'RELEASING' && aired > 0 && watched >= aired
-
-  const canPlayNext = !unlinked && !isCompleted && !isNotReleased && !isCaughtUpAiring
-  const nextEpReady = canPlayNext && (available.has(nextEp) || !!opts.offlineEpisodes?.has(nextEp))
-
-  const statusText = isNotReleased ? 'Not aired' : (isCaughtUpAiring ? 'Caught up' : '')
+  const nextEpReady = canPlayNext && hasLocalNext
+  const statusText = isNotReleased ? 'Not aired' : (isCaughtUpAiring ? 'Caught up' : (isOfflineUnavailable ? 'Offline' : ''))
   const playLabel = canPlayNext ? `Episode ${nextEp}` : 'Episodes'
 
   return {
@@ -179,12 +216,45 @@ export function resolveCardProgressState (card, opts = {}) {
     isCompleted,
     isNotReleased,
     isCaughtUpAiring,
+    isOfflineUnavailable,
     canPlayNext,
     nextEp,
     nextEpReady,
     statusText,
     playLabel
   }
+}
+
+/**
+ * Re-bucket a Library `lists` map so any show whose `mediaListEntry.status` changed inline
+ * (e.g. auto-completed on the last episode, or stepped back down from Completed) moves into
+ * its matching status bucket cleanly once the user thaws the view.
+ *
+ * @param {Record<string, any[]>} lists
+ * @returns {Record<string, any[]>}
+ */
+export function rebalanceLibraryListsByStatus (lists) {
+  if (!lists || typeof lists !== 'object') return lists
+  /** @type {Record<string, any[]>} */
+  const out = {}
+  for (const key of Object.keys(lists)) out[key] = []
+  /** @type {Map<string, Set<number | string>>} */
+  const seenPerBucket = new Map()
+  const pushTo = (bucket, item) => {
+    if (!out[bucket]) out[bucket] = []
+    let seen = seenPerBucket.get(bucket)
+    if (!seen) { seen = new Set(); seenPerBucket.set(bucket, seen) }
+    if (item?.id != null && seen.has(item.id)) return
+    if (item?.id != null) seen.add(item.id)
+    out[bucket].push(item)
+  }
+  for (const [bucket, items] of Object.entries(lists)) {
+    for (const item of items || []) {
+      const target = item?.mediaListEntry?.status || bucket
+      pushTo(target, item)
+    }
+  }
+  return out
 }
 
 /**

@@ -320,6 +320,71 @@ export function createRemoteHostServer (opts = {}) {
     return Object.fromEntries(entries)
   }
 
+  const ALLOWED_SYNC_SETTING_KEYS = new Set([
+    'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
+    'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
+    'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
+    'playerChapterSkip', 'showTrackPrefs',
+    'titleLang', 'presetTheme'
+  ])
+  const MAX_SYNC_SETTINGS_BYTES = 64 * 1024
+  const MAX_SHOW_TRACK_PREFS = 500
+
+  function sanitizeShowTrackPrefs (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const entries = []
+    for (const [id, v] of Object.entries(raw)) {
+      if (UNSAFE_KEYS.has(id) || !v || typeof v !== 'object' || Array.isArray(v)) continue
+      const clean = {
+        ...(typeof v.audio === 'string' ? { audio: v.audio.slice(0, 120) } : {}),
+        ...(typeof v.sub === 'string' ? { sub: v.sub.slice(0, 120) } : {}),
+        updatedAt: Math.max(0, Math.floor(Number(v.updatedAt) || 0))
+      }
+      entries.push([String(id).slice(0, 32), clean])
+    }
+    entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+    return Object.fromEntries(entries.slice(0, MAX_SHOW_TRACK_PREFS))
+  }
+
+  function sanitizeSyncedSettings (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out = Object.create(null)
+    for (const [k, v] of Object.entries(raw)) {
+      if (UNSAFE_KEYS.has(k) || !ALLOWED_SYNC_SETTING_KEYS.has(k)) continue
+      if (v === undefined) continue
+      if (k === 'showTrackPrefs') {
+        out[k] = sanitizeShowTrackPrefs(v)
+        continue
+      }
+      out[k] = v
+    }
+    try {
+      const serialized = JSON.stringify(out)
+      if (serialized.length <= MAX_SYNC_SETTINGS_BYTES) return JSON.parse(serialized)
+    } catch {}
+    return {}
+  }
+
+  function mergeSyncedSettings (prev, incoming) {
+    const base = sanitizeSyncedSettings(prev)
+    const next = sanitizeSyncedSettings(incoming)
+    const nextKeys = Object.keys(next)
+    if (!nextKeys.length) return base
+    const merged = { ...base, ...next }
+    if (base.showTrackPrefs && next.showTrackPrefs && typeof base.showTrackPrefs === 'object' && typeof next.showTrackPrefs === 'object') {
+      const combined = { ...base.showTrackPrefs }
+      for (const [id, rv] of Object.entries(next.showTrackPrefs)) {
+        if (UNSAFE_KEYS.has(id) || !rv || typeof rv !== 'object') continue
+        const lv = combined[id]
+        if (!lv || (Number(rv.updatedAt) || 0) >= (Number(lv.updatedAt) || 0)) {
+          combined[id] = rv
+        }
+      }
+      merged.showTrackPrefs = sanitizeShowTrackPrefs(combined)
+    }
+    return merged
+  }
+
   function sanitizeProfile (raw, { allowOversizeLocalList = false } = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
     const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
@@ -332,8 +397,8 @@ export function createRemoteHostServer (opts = {}) {
       } catch {}
     }
     const progressResets = sanitizeProgressResets(raw.progressResets)
-    // App settings are intentionally never synced across devices.
-    return { updatedAt, settings: {}, localList, progressResets }
+    const settings = sanitizeSyncedSettings(raw.settings)
+    return { updatedAt, settings, localList, progressResets }
   }
 
   function listConnectedDevices () {
@@ -429,12 +494,13 @@ export function createRemoteHostServer (opts = {}) {
     if (preserveTimestamp && clean.updatedAt < profileSnapshot.updatedAt) return false
     const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
     const mergedProgressResets = mergeProgressResets(profileSnapshot.progressResets, clean.progressResets)
+    const mergedSettings = mergeSyncedSettings(profileSnapshot.settings, clean.settings)
     const nextUpdatedAt = preserveTimestamp
       ? clean.updatedAt
       : Math.max(nowFn(), profileSnapshot.updatedAt + 1)
     profileSnapshot = {
       updatedAt: nextUpdatedAt,
-      settings: {},
+      settings: mergedSettings,
       localList: mergedLocalList,
       progressResets: mergedProgressResets
     }

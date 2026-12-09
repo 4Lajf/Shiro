@@ -32,6 +32,7 @@
     deriveWolRelayToken
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { launchSetupWizard } from '@/modules/firstLaunchSetupTrigger.js'
   import { lanSyncStatus, triggerLanLibrarySync } from '@/modules/lanSync/client.js'
   import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, normalizeWakeUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
@@ -516,7 +517,12 @@
 </script>
 
 {#if REMOTE_HOST.supported}
-  <h4 class='mb-10 font-weight-bold'>Share with TV & devices</h4>
+  <div class='d-flex align-items-center justify-content-between flex-wrap gap-10 mb-10'>
+    <h4 class='m-0 font-weight-bold'>Share with TV & devices</h4>
+    <button type='button' class='btn btn-secondary btn-sm' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
+      Guided media server setup
+    </button>
+  </div>
   <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiru send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
     <div class='custom-switch fit-content'>
       <input
@@ -644,6 +650,18 @@
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='remote-host-allow-delete' checked={Boolean(host?.config?.allowRemoteDelete)} disabled={hostBusy} on:change={toggleAllowRemoteDelete} />
         <label for='remote-host-allow-delete'>{host?.config?.allowRemoteDelete ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Sync settings across paired devices' description='When enabled on this PC and paired devices, keeps viewing, player, and theme settings in sync. Folders, passwords, and server addresses always stay local.'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='remote-host-sync-settings'
+          checked={Boolean(settings.remoteServer.syncSettings)}
+          on:change={(e) => { settings.remoteServer.syncSettings = Boolean(e.currentTarget.checked) }}
+        />
+        <label for='remote-host-sync-settings'>{settings.remoteServer.syncSettings ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
 
@@ -985,7 +1003,7 @@
     />
   </SettingCard>
 
-  <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.'}>
+  <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
     <div class='d-flex flex-wrap align-items-center gap-10'>
       <div class='custom-switch fit-content'>
         <input
@@ -1006,6 +1024,18 @@
           <span>TV Remote</span>
         </button>
       {/if}
+    </div>
+  </SettingCard>
+
+  <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices (off by default). Machine folders and passwords stay local.'>
+    <div class='custom-switch fit-content'>
+      <input
+        type='checkbox'
+        id='remote-sync-settings'
+        checked={Boolean(settings.remoteServer.syncSettings)}
+        on:change={(e) => { settings.remoteServer.syncSettings = Boolean(e.currentTarget.checked) }}
+      />
+      <label for='remote-sync-settings'>{settings.remoteServer.syncSettings ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
 

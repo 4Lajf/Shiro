@@ -190,13 +190,19 @@
    Portaled to document.body so transformed/filtered ancestors cannot break position:fixed. */
 .menu-layer {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 100000;
   pointer-events: none;
 }
 .menu-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 0;
   background: transparent;
   border: 0;

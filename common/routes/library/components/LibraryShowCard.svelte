@@ -1,6 +1,6 @@
 <script>
   import { tick, onDestroy } from 'svelte'
-  import { Play, Trash2, FolderOpen, PanelRight } from 'lucide-svelte'
+  import { Trash2, FolderOpen, PanelRight } from 'lucide-svelte'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
@@ -10,7 +10,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
-  import { formatMediaSeason, availableEpisodes, createProgressSaveQueue } from '@/modules/library/index.js'
+  import { formatMediaSeason, availableEpisodes, resolveCardProgressState, createProgressSaveQueue } from '@/modules/library/index.js'
   import { formatBytes, showBytes } from '@/modules/library/storage.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
@@ -26,7 +26,6 @@
   export let card
   export let selected = false
 
-  export let onPlay = () => {}
   export let onRemove = () => {}
   /** @type {(card: any) => void} */
   export let onSelect = () => {}
@@ -41,9 +40,11 @@
   export let onCheck = () => {}
   /** Pre-measured progress strip width (CSS px) from LibraryPage's single ResizeObserver. */
   export let barWidth = 0
-  /** Optional parent-supplied score format & bytes to avoid redundant per-row lookups. */
+  /** Optional parent-supplied score format, bytes, and offline-saved episodes to avoid redundant per-row lookups. */
   export let scoreFormat = undefined
   export let cardBytes = undefined
+  /** @type {Set<number> | null} */
+  export let offlineEpisodeSet = null
 
   $: bytes = cardBytes !== undefined ? cardBytes : showBytes(card)
 
@@ -57,14 +58,27 @@
   $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
   $: seasonLabel = formatMediaSeason(media)
-  $: hasDownloads = (card?.onDisk || 0) > 0
-  $: episodeAvailability = [...availableEpisodes(card)]
+  $: availSet = availableEpisodes(card)
+  $: episodeAvailability = [...availSet]
+  $: progressState = resolveCardProgressState(card, {
+    watched,
+    offline,
+    isAuthorized: Helper.isAuthorized(),
+    available: availSet,
+    offlineEpisodes: offlineEpisodeSet
+  })
 
   // Right-click: the show's menu, the same as everywhere a show is shown (owner 2026-11-02), with the row's own file
   // actions below it.
   /** @type {ShowContextMenu} */
   let showMenu
-  $: menuCard = media && !media.unlinked ? showCardFromMedia(media, { progress: card?.watched, aired: card?.aired || null }) : null
+  $: menuCard = media && !media.unlinked
+    ? {
+        ...showCardFromMedia(media, { progress: progressState.watched, aired: progressState.aired || null }),
+        targetEpisode: progressState.canPlayNext ? progressState.nextEp : null,
+        playDisabledWhy: progressState.isOfflineUnavailable ? 'Offline' : ''
+      }
+    : null
   $: hasFiles = (card?.files || []).some(f => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
 
   // The menu is built on the first right-click, not with the row: a Completed tab of 568 rows carried 568 menus, each listening to
@@ -93,14 +107,14 @@
     if (path) COMMON.revealInFolder(path)
   }
 
-  function runSelect () {
-    closeMenu()
-    onSelect(card)
+  function openDetails () {
+    progressQueue.flush()
+    onSelect(card, pendingWatched)
   }
 
-  function runPlay () {
+  function runSelect () {
     closeMenu()
-    onPlay(card)
+    openDetails()
   }
 
   function runRemove () {
@@ -122,10 +136,9 @@
   $: watched = pendingWatched ?? (card?.watched || 0)
 
   function bumpEpisode (delta) {
-    if (offline || !media || media.unlinked) return
-    const max = Math.max(card?.total || 0, card?.aired || 0, card?.watched || 0)
-    const next = Math.max(0, Math.min(max, watched + delta))
-    if (next === watched) return
+    if (progressState.locked || !media) return
+    const next = Math.max(0, Math.min(progressState.maxEpisode, progressState.watched + delta))
+    if (next === progressState.watched) return
     progressQueue.schedule(next)
   }
 
@@ -139,7 +152,7 @@
     // press (review of 4 Dec).
     if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
       e.preventDefault()
-      onSelect(card)
+      openDetails()
     }
     // A TV remote: Right from the row's last control ("Increase progress") stays in the row; it went up to the Score column's
     // heading (review of 4 Dec).
@@ -208,10 +221,10 @@
 <div
   class='library-row'
   class:selected
-  class:has-downloads={(card?.onDisk || 0) > 0}
+  class:has-downloads={!SUPPORTS.isTV && (card?.onDisk || 0) > 0}
   role='button'
   tabindex='0'
-  on:click={() => onSelect(card)}
+  on:click={openDetails}
   on:contextmenu={openMenu} data-held-menu
   on:keydown={onKeydown}
   use:hoverTip={groupTip}
@@ -223,11 +236,6 @@
         <button type='button' class='card-menu-item' on:click={runSelect}>
           <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>{#if !SUPPORTS.isTV}<span class='menu-gesture'>Click</span>{/if}
         </button>
-        {#if hasDownloads}
-          <button type='button' class='card-menu-item' on:click={runPlay}>
-            <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play the downloaded file</span>
-          </button>
-        {/if}
         {#if card?.files?.length && !SUPPORTS.isAndroid}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>
             <FolderOpen size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show in folder</span>
@@ -286,10 +294,10 @@
     <EpisodeBar
       {watched}
       {barWidth}
-      availableEpisodes={episodeAvailability}
+      availableEpisodes={SUPPORTS.isTV ? [] : episodeAvailability}
       aired={card?.aired || 0}
       total={card?.total || 0}
-      disabled={offline || !!unlinkedNote}
+      disabled={progressState.locked}
       onEpisodeDelta={bumpEpisode}
     />
   </div>

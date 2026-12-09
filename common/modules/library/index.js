@@ -245,6 +245,7 @@ export {
   isMediaCurrentlyAiring,
   resolveNextPlayEpisode,
   resolveCardProgressState,
+  rebalanceLibraryListsByStatus,
   collectLibraryFilterOptions,
   filterByLibraryFacets,
   applyLibraryRequest,

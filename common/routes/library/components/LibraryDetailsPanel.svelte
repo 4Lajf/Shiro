@@ -7,6 +7,7 @@
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { status } from '@/modules/networking.js'
   import { remoteServerEnabled, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { isOfflineCacheSupported, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
   import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
@@ -103,9 +104,15 @@
   $: synopsis = media?.description
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
+  $: offline = !!$status.match(/offline/i)
   $: available = card ? availableEpisodes(card) : new Set()
-  $: phoneProgressState = SUPPORTS.isPhone && card ? resolveCardProgressState(card, { available, offlineEpisodes: offlineEpisodeSet }) : null
-  $: primaryPlayLabel = SUPPORTS.isPhone && phoneProgressState?.canPlayNext ? phoneProgressState.playLabel : 'Continue'
+  $: progressState = card
+    ? resolveCardProgressState(card, { offline, isAuthorized: Helper.isAuthorized(), available, offlineEpisodes: offlineEpisodeSet })
+    : null
+  $: primaryPlayDisabled = !!(progressState && !progressState.canPlayNext)
+  $: primaryPlayLabel = progressState && !progressState.canPlayNext
+    ? (progressState.statusText || 'Completed')
+    : (progressState ? progressState.playLabel : 'Continue')
   $: deletableEpisodes = (() => {
     const set = new Set()
     for (const f of card?.files || []) {
@@ -247,6 +254,7 @@
   $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
 
   function isAired (ep) {
+    if (available.has(ep) || offlineEpisodeSet?.has(ep)) return true
     if (airedCount > 0) return ep <= airedCount
     return finished
   }
@@ -332,11 +340,10 @@
     playAnime(media, ep, true)
   }
 
-  /** Play episode in player (on-disk / remote server) or open search to stream */
+  /** Play episode via Library's unified play handler (offline -> paired server -> on-disk/torrent -> autoplay best). */
   function playEpisodeOnline (ep) {
     if (!media || isBlank(ep)) return
-    if (tryPlayRemoteEpisode(media, ep)) return
-    playAnime(media, ep, !available.has(ep))
+    onPlay(card, ep)
   }
 
   function latestAiredEpisode () {
@@ -440,7 +447,7 @@
     .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
 
   function onEpClick (ep) {
-    if (SUPPORTS.isPhone && available?.has?.(ep)) {
+    if (SUPPORTS.isPhone && (available?.has?.(ep) || offlineEpisodeSet?.has?.(ep) || isRemoteAvailable(ep))) {
       onPlay(card, ep)
       return
     }
@@ -543,7 +550,13 @@
         {:else}
         <!-- The torrent modal's controls: text actions as form controls, the rest as square icon buttons. -->
         <div class='actions d-flex align-items-center'>
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' data-dpad-entry={drawer ? '' : undefined} on:click={() => onPlay(card, phoneProgressState?.canPlayNext ? phoneProgressState.nextEp : undefined)}>
+          <button
+            type='button'
+            class='btn btn-primary d-flex align-items-center justify-content-center action-main'
+            disabled={primaryPlayDisabled}
+            data-dpad-entry={drawer ? '' : undefined}
+            on:click={() => { if (!primaryPlayDisabled) onPlay(card, progressState?.canPlayNext ? progressState.nextEp : undefined) }}
+          >
             <Play size='1.6rem' />
             <span>{primaryPlayLabel}</span>
           </button>
@@ -622,7 +635,7 @@
               episode={ep}
               title={episodeTitleOf(ep)}
               watched={ep <= (card.watched || 0)}
-              onDisk={available.has(ep)}
+              onDisk={available.has(ep) || !!offlineEpisodeSet?.has(ep)}
               remoteReady={isRemoteAvailable(ep)}
               remoteLabel={$remoteServerLabel}
               aired={isAired(ep)}
@@ -630,7 +643,7 @@
               downloading={!!dl}
               progress={dl?.progress || 0}
               statusText={dl?.statusText || ''}
-              canDelete={deletableEpisodes.has(ep)}
+              canDelete={!SUPPORTS.isTV && deletableEpisodes.has(ep)}
               onSelect={() => onEpClick(ep)}
               onAutoGrab={() => onEpDblClick(ep)}
               onMiddleClick={() => onEpMiddleClick(ep)}
@@ -639,7 +652,7 @@
             />
           {/each}
         </div>
-        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
+        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={!SUPPORTS.isTV && menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
           canCorrect={menuCanCorrect} byViewer={menuByViewer} canReport={menuCanReport}
           onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode, isListed }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : action === 'wrongEpisode' ? reportWrongEpisode({ mediaId: media?.id, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
       </div>
@@ -805,9 +818,11 @@
     background: hsla(352, 68%, 34%, 0.28) !important;
     color: hsl(352, 92%, 76%);
   }
-  .action-danger:not(:disabled):hover {
-    background: hsl(352, 68%, 42%) !important;
-    color: #fff;
+  @media (hover: hover) {
+    .action-danger:not(:disabled):hover {
+      background: hsl(352, 68%, 42%) !important;
+      color: #fff;
+    }
   }
   .action-danger:disabled {
     opacity: 0.4;
@@ -1001,7 +1016,15 @@
     width: 36px;
     height: 36px;
     border-radius: 0.4rem;
-    background: hsla(var(--dark-color-hsl), 0.76) !important;
+    background: var(--phone-glass, hsla(var(--dark-color-hsl), 0.84)) !important;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .close-btn:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  :global(:root.phone) .unlinked-note {
+    font-size: 13px;
+    line-height: 18px;
   }
   :global(:root.phone) .close-btn::after {
     content: '';
@@ -1015,16 +1038,20 @@
     height: calc(108px + var(--safe-area-top, 0px));
   }
   :global(:root.phone) .body {
-    padding: 0 14px 12px;
+    padding: 0 var(--phone-gutter, 14px) 12px;
     margin-top: -52px;
+  }
+  :global(:root.phone) .hero {
+    gap: 12px;
+    margin-bottom: 12px;
   }
   :global(:root.phone) .poster {
     width: 72px;
+    height: 104px;
   }
   :global(:root.phone) .title {
     font-size: 17px !important;
     line-height: 22px !important;
-    padding-right: 44px;
   }
   :global(:root.phone) .stats,
   :global(:root.phone) .group-pref,
@@ -1042,7 +1069,7 @@
   }
   :global(:root.phone) .action-main {
     flex: 1 1 110px;
-    min-width: 0;
+    min-width: max-content;
   }
   :global(:root.phone) .actions button {
     position: relative;
@@ -1050,6 +1077,14 @@
     min-height: 40px;
     border-radius: 0.4rem;
     font-size: 13px;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .actions button:not(.btn-primary):not(:disabled):active {
+    background: var(--gray-color-light) !important;
+  }
+  :global(:root.phone) .actions button.action-danger:not(:disabled):active {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%)) !important;
+    color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .actions button::after {
     content: '';
@@ -1066,7 +1101,13 @@
   :global(:root.phone) .actions > .btn-primary {
     background: var(--gray-color-light) !important;
     border-color: transparent !important;
-    color: #ffffff !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
+  :global(:root.phone) .actions > .btn-primary:not(:disabled):active {
+    background: var(--phone-press-filled, hsl(212, 8%, 36%)) !important;
+  }
+  :global(:root.phone) .actions > .btn-primary:disabled {
+    opacity: 0.45;
   }
   :global(:root.phone) .episodes {
     border-top-color: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
@@ -1077,6 +1118,9 @@
   }
   :global(:root.phone) .episodes-head {
     margin-bottom: 8px;
+  }
+  :global(:root.phone) .episodes-head-row {
+    row-gap: 8px;
   }
   :global(:root.phone) .episodes-head h4 {
     font-size: 14px !important;
@@ -1104,6 +1148,10 @@
     height: 36px;
     min-height: 36px;
     border-radius: 0.4rem;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .group-pref-reset:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   :global(:root.phone) .group-pref-reset::after {
     content: '';
@@ -1117,6 +1165,10 @@
     :global(:root.phone) .details.drawer {
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
+      padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 560px)));
+    }
+    :global(:root.phone) .close-btn {
+      position: fixed;
     }
     :global(:root.phone) .body {
       flex: 0 0 auto;

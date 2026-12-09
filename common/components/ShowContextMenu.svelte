@@ -25,8 +25,12 @@
   import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { remoteServerEnabled, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { remoteServerEnabled, remoteServerLabel, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
+  import { getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
+  import { status as networkStatus } from '@/modules/networking.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
+  import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
+  import { availableEpisodes, filesByMedia, torrentInfoForAllMedia } from '@/modules/library/index.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
 
   /** How many notes used before the menu offers as one press each. */
@@ -74,7 +78,19 @@
   // (showMenuRows.js): signed out, those work offline too with no sign-in required.
   let signedIn = true
   // Compute menu-only derived state lazily while the menu is open so 200+ closed cards do zero work on store updates.
+  $: isOffline = !!$networkStatus.match(/offline/i)
   $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: effectiveBehind, signedIn }) : null
+  $: playOfflineWhy = (() => {
+    if (!menuOpen) return ''
+    if (card?.playDisabledWhy) return card.playDisabledWhy
+    if (!isOffline || !media?.id || rows?.openEpisode == null) return ''
+    const ep = Number(rows.openEpisode)
+    if (getOfflineEpisode(media.id, ep)?.localPath) return ''
+    const files = filesByMedia().get(media.id) || []
+    const torrents = torrentInfoForAllMedia().get(media.id)
+    const avail = availableEpisodes({ files, torrentEpisodes: torrents?.episodes || [] })
+    return avail.has(ep) ? '' : 'Offline'
+  })()
   $: showCfg = menuOpen ? ($seasonalSettings.perShow?.[media?.id] || null) : null
   $: showEnabled = showCfg?.enabled !== false
   $: hasShowOverride = !!(showCfg && (showCfg.preferredGroup || showCfg.autoGrabGroup || showCfg.allowUntrusted || showCfg.titleOverrides?.length || showCfg.episodeNumbering || showCfg.episodeOffset != null))
@@ -229,7 +245,23 @@
   }
 
   export function streamBest () {
-    search({ autoplayBest: true })
+    close()
+    if (!media?.id) return
+    const ep = targetEpisode()
+    if (ep == null) {
+      openAnimeDetails(media)
+      return
+    }
+    // Match Library playback: honor locally saved offline copy / paired remote server / on-disk or tracked torrent first.
+    if (tryPlayRemoteEpisode(media, ep)) return
+    const files = filesByMedia().get(media.id) || []
+    const torrents = torrentInfoForAllMedia().get(media.id)
+    const avail = availableEpisodes({ files, torrentEpisodes: torrents?.episodes || [] })
+    if (avail.has(ep)) {
+      playAnime(media, ep, false)
+      return
+    }
+    modal.open(modal.TORRENT_MENU, { media, episode: ep, autoplayBest: true })
   }
 
   /**
@@ -379,27 +411,66 @@
     const res = await saveAnimeNote(media, label)
     if (res?.ok) toast.success(showName(), { description: res.addedToPlanning ? `Note: ${shortNote(label)}. Added to Planning.` : `Note: ${shortNote(label)}` })
   }
+  let sheetDragStartY = 0
+  let sheetDragY = 0
+  let sheetDragging = false
+  function onSheetTouchStart (e) {
+    if (!SUPPORTS.isPhone || !e.touches?.length) return
+    sheetDragStartY = e.touches[0].clientY
+    sheetDragY = 0
+    sheetDragging = true
+  }
+  function onSheetTouchMove (e) {
+    if (!sheetDragging || !e.touches?.length) return
+    const dy = e.touches[0].clientY - sheetDragStartY
+    sheetDragY = dy > 0 ? dy : 0
+  }
+  function onSheetTouchEnd () {
+    if (!sheetDragging) return
+    sheetDragging = false
+    if (sheetDragY > 72) {
+      sheetDragY = 0
+      close()
+    } else {
+      sheetDragY = 0
+    }
+  }
 </script>
 
 {#if menuOpen}
   <div class='menu-layer' class:phone-action-layer={SUPPORTS.isPhone} bind:this={menuLayerEl} use:portal>
-    <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
-    <div bind:this={menuEl} class='card-menu' class:phone-action-sheet={SUPPORTS.isPhone} style={SUPPORTS.isPhone ? '' : `left: ${menuX}px; top: ${menuY}px;`} role='menu'>
+    <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
+    <div
+      bind:this={menuEl}
+      class='card-menu'
+      class:phone-action-sheet={SUPPORTS.isPhone}
+      class:phone-sheet-dragging={sheetDragging}
+      style={SUPPORTS.isPhone ? (sheetDragY ? `transform: translateY(${sheetDragY}px);` : '') : `left: ${menuX}px; top: ${menuY}px;`}
+      role='menu'
+    >
       {#if SUPPORTS.isPhone}
-        <div class='phone-sheet-handle-wrap' role='button' tabindex='-1' aria-label='Close menu' on:click={close}>
-          <div class='phone-sheet-handle'></div>
-        </div>
-        <div class='phone-sheet-header'>
-          {#if media?.coverImage?.medium || media?.coverImage?.large}
-            <img src={media.coverImage.medium || media.coverImage.large} alt='' class='phone-sheet-poster' />
-          {/if}
-          <div class='phone-sheet-meta'>
-            <div class='phone-sheet-title'>{showName()}</div>
-            {#if rows?.openEpisode != null}
-              <div class='phone-sheet-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
-            {:else if airedCount}
-              <div class='phone-sheet-sub'>{airedCount} aired episode{airedCount === 1 ? '' : 's'}</div>
+        <div
+          class='phone-sheet-top'
+          on:touchstart|passive={onSheetTouchStart}
+          on:touchmove|passive={onSheetTouchMove}
+          on:touchend={onSheetTouchEnd}
+          on:touchcancel={onSheetTouchEnd}
+        >
+          <div class='phone-sheet-handle-wrap' aria-hidden='true' on:click={close}>
+            <div class='phone-sheet-handle'></div>
+          </div>
+          <div class='phone-sheet-header'>
+            {#if media?.coverImage?.medium || media?.coverImage?.large}
+              <img src={media.coverImage.medium || media.coverImage.large} alt='' class='phone-sheet-poster' />
             {/if}
+            <div class='phone-sheet-meta'>
+              <div class='phone-sheet-title'>{showName()}</div>
+              {#if rows?.openEpisode != null}
+                <div class='phone-sheet-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
+              {:else if airedCount}
+                <div class='phone-sheet-sub'>{airedCount} aired episode{airedCount === 1 ? '' : 's'}</div>
+              {/if}
+            </div>
           </div>
         </div>
         {#if menuProgress}
@@ -447,10 +518,10 @@
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
       <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
            "Find downloads", not in his list, stays below them (R445, answered for him). -->
-      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
+      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off || !!playOfflineWhy}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        {#if playOfflineWhy || rows.play.why}<span class='menu-gesture'>{playOfflineWhy || rows.play.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
            it offers sending the download there. -->
@@ -521,7 +592,7 @@
            above is the offer that works then. -->
       {#if KEEPS_DOWNLOAD_RECORDS && $seasonalSettings.autoGrab}
         <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
-          {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
+          <span class='menu-item-text'>{showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}</span>
         </button>
       {/if}
       <!-- Sits next to Fix the search because it answers the same question ("why did it
@@ -529,11 +600,11 @@
            open a panel to find out what they are about to clear. -->
       {#if hasLearnedGroup}
         <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
-          Stop preferring {groupPref.group}
+          <span class='menu-item-text'>Stop preferring {groupPref.group}</span>
         </button>
       {/if}
       {#if hasShowOverride}
-        <button type='button' class='card-menu-item' on:click={openFixTheSearch}>Fix the search…</button>
+        <button type='button' class='card-menu-item' on:click={openFixTheSearch}><span class='menu-item-text'>Fix the search…</span></button>
       {/if}
       {#if $$slots.extra}
         <div class='menu-sep'></div>
@@ -556,20 +627,58 @@
     width: 100% !important;
     max-width: 520px !important;
     margin: 0 auto !important;
-    max-height: min(76vh, calc(100vh - 48px)) !important;
-    max-height: min(76dvh, calc(100dvh - 48px)) !important;
+    max-height: min(76vh, calc(100vh - max(var(--safe-area-top, 0px), 24px))) !important;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     background: var(--phone-sheet, var(--dark-color-light, #191c20)) !important;
     border: 0 !important;
     border-radius: 1rem 1rem 0 0 !important;
-    padding: 0 calc(10px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) calc(10px + var(--safe-area-left, 0px)) !important;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
+    padding: 0 calc(16px + max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2))) max(12px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) calc(16px + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2))) !important;
+    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
+    gap: 4px !important;
+    transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+    animation: phone-sheet-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  @supports (height: 100dvh) {
+    .card-menu.phone-action-sheet {
+      max-height: min(76dvh, calc(100dvh - max(var(--safe-area-top, 0px), 24px))) !important;
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    .card-menu.phone-action-sheet {
+      max-height: calc(100vh - max(var(--safe-area-top, 0px), 12px)) !important;
+    }
+    @supports (height: 100dvh) {
+      .card-menu.phone-action-sheet {
+        max-height: calc(100dvh - max(var(--safe-area-top, 0px), 12px)) !important;
+      }
+    }
+  }
+  .card-menu.phone-action-sheet.phone-sheet-dragging {
+    transition: none;
+  }
+  @keyframes phone-sheet-in {
+    from { transform: translateY(28px); opacity: 0.75; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-menu.phone-action-sheet {
+      animation: none;
+      transition: none;
+    }
+  }
+  .phone-sheet-top {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--phone-sheet, var(--dark-color-light, #191c20));
+    touch-action: none;
   }
   .phone-sheet-handle-wrap {
     padding: 10px 0 8px;
     display: flex;
     justify-content: center;
+    cursor: grab;
   }
   .phone-sheet-handle {
     width: 38px;
@@ -581,7 +690,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 4px 6px 10px;
+    padding: 4px 0 10px;
     margin-bottom: 4px;
   }
   .phone-sheet-poster {
@@ -617,7 +726,23 @@
     border-radius: 0.4rem !important;
     font-size: 14px !important;
     font-weight: 600;
-    gap: 12px !important;
+    flex-wrap: wrap;
+    row-gap: 2px !important;
+    column-gap: 12px !important;
+    transition: background-color 0.12s ease;
+  }
+  .phone-action-sheet :global(.card-menu-item:not(:disabled):active) {
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  .phone-action-sheet :global(.menu-icon) {
+    width: 18px !important;
+    height: 18px !important;
+  }
+  .phone-action-sheet :global(.menu-gesture) {
+    flex-basis: 100%;
+    font-size: 12px !important;
+    line-height: 16px !important;
+    margin-left: 30px !important;
   }
   .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
     display: none !important;
@@ -677,6 +802,9 @@
   .phone-sheet-progress .mp-stats {
     gap: 4px 10px;
     font-size: 12px;
+  }
+  .phone-sheet-progress .mp-stat strong {
+    color: hsl(var(--white-color-hsl));
   }
   .tv-menu-progress .mp-stats {
     font-size: 1.35rem;

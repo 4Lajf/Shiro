@@ -276,11 +276,17 @@
     transform-origin: top left;
     animation: menu-in .14s cubic-bezier(.2, .8, .2, 1);
   }
+  :global(:root.phone) .menu-main:not(:disabled):active {
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  :global(:root.phone) .menu-main.bg-dark-very-light:not(:disabled):active {
+    background: var(--gray-color-light) !important;
+  }
   :global(:root.phone) .menu-panel {
     border: 0;
     border-radius: 0.4rem;
     background: var(--phone-surface-2, var(--dark-color-very-light));
-    box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.1)), 0 8px 24px rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px rgba(0, 0, 0, 0.55);
     scrollbar-width: none;
   }
   :global(:root.phone) .menu-panel::-webkit-scrollbar {
@@ -357,6 +363,10 @@
       min-height: var(--button-height);
     }
   }
+  :global(:root.phone) .menu-group {
+    font-size: 12px;
+    line-height: 16px;
+  }
   :global(:root.phone) .menu-item {
     height: auto;
     min-height: 44px;
@@ -364,6 +374,10 @@
     border-radius: 0.4rem;
     font-size: 14px;
     line-height: 20px;
+  }
+  :global(:root.phone) .menu-item:not(:disabled):active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .menu-item.chosen {
     color: hsl(var(--white-color-hsl));

@@ -5,7 +5,10 @@ export function resolveAiredCount (media) {
   if (!media) return 0
   // Prefer nextAiringEpisode — schedule nodes can over-report for unknown totals.
   if (media.nextAiringEpisode?.episode != null) {
-    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+    // Match Home (`missed.js`): if the cached "next" episode's air time has already passed, count it as aired.
+    const next = Number(media.nextAiringEpisode.episode)
+    const at = Number(media.nextAiringEpisode.airingAt)
+    return Math.max(0, at && at * 1000 <= Date.now() ? next : next - 1)
   }
   const nodes = media.airingSchedule?.nodes || []
   const past = nodes.filter(n => n?.airingAt && n.airingAt * 1000 <= Date.now())
