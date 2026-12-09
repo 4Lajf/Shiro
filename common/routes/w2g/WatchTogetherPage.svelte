@@ -164,7 +164,7 @@
     </div>
     <div class='online-note text-muted'>
       <TriangleAlert size='1.5rem' class='flex-shrink-0 text-warning' />
-      <span>Online lobbies are peer-to-peer and still experimental.</span>
+      <span>Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta.</span>
     </div>
   </div>
 {:else}
@@ -172,7 +172,7 @@
     {#if !$state}
       <div class='online-note text-muted mb-5 mt-10'>
         <TriangleAlert size='1.6rem' class='flex-shrink-0 text-warning' />
-        <span>Watch Together is currently in an experimental state and may behave unexpectedly.</span>
+        <span>Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta — only playback state and chat pass through the server.</span>
       </div>
       <div class='d-flex flex-row flex-wrap justify-content-center align-items-center h-auto mb-20 pb-20 root position-relative w-full' class:h-full={!SUPPORTS.isAndroid}>
         <div class='card d-flex flex-column align-items-center w-300 h-300 justify-content-end'>

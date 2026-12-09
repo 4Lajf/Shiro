@@ -1,0 +1,170 @@
+/**
+ * Unit test for the first-party Watch Together WebSocket room relay (`watch-worker/src/index.js`):
+ * verifies room id validation, welcome/join/leave lifecycle, targeted send, broadcast, ping/pong,
+ * security caps (room size, oversized frames, IP limit), and Durable Object hibernation restore.
+ *
+ * Run: node --experimental-default-type=module watch-worker/watch.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import worker, { createWatchRoomRouter, normalizeRoomId, WatchRoom } from './src/index.js'
+
+const makeSocket = () => {
+  const sent = []
+  return { readyState: 1, sent, send: (raw) => sent.push(JSON.parse(raw)) }
+}
+
+// 1. Room ID validation.
+const VALID_ROOM = '0123456789abcdef'.repeat(3)
+assert.equal(normalizeRoomId(VALID_ROOM.toUpperCase()), VALID_ROOM)
+assert.equal(normalizeRoomId('short'), '')
+assert.equal(normalizeRoomId('../etc/passwd12345678'), '')
+assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
+
+// 2. Room lifecycle: welcome, peer_joined, targeted send, broadcast, ping/pong, peer_left.
+{
+  let seq = 0
+  const room = createWatchRoomRouter({ makePeerId: () => `peer-${++seq}` })
+  const alice = makeSocket()
+  const bob = makeSocket()
+  const carol = makeSocket()
+
+  const aRes = room.addSocket(alice)
+  assert.equal(aRes.ok, true)
+  assert.equal(aRes.peerId, 'peer-1')
+  assert.deepEqual(alice.sent, [{ type: 'welcome', peerId: 'peer-1', peers: [] }])
+
+  const bRes = room.addSocket(bob)
+  assert.equal(bRes.ok, true)
+  assert.equal(bRes.peerId, 'peer-2')
+  assert.deepEqual(bob.sent, [{ type: 'welcome', peerId: 'peer-2', peers: ['peer-1'] }])
+  assert.deepEqual(alice.sent[1], { type: 'peer_joined', peerId: 'peer-2' })
+
+  const cRes = room.addSocket(carol)
+  assert.equal(cRes.peerId, 'peer-3')
+  assert.deepEqual(carol.sent[0], { type: 'welcome', peerId: 'peer-3', peers: ['peer-1', 'peer-2'] })
+  assert.deepEqual(alice.sent[2], { type: 'peer_joined', peerId: 'peer-3' })
+  assert.deepEqual(bob.sent[1], { type: 'peer_joined', peerId: 'peer-3' })
+
+  // Targeted send only reaches target, tagged with server-verified `from`.
+  const sendRes = room.handleMessage(alice, JSON.stringify({ type: 'send', to: 'peer-2', data: '{"type":"player","payload":{"paused":false,"time":42}}' }))
+  assert.equal(sendRes.ok, true)
+  assert.deepEqual(bob.sent.at(-1), { type: 'msg', from: 'peer-1', data: '{"type":"player","payload":{"paused":false,"time":42}}' })
+  assert.equal(carol.sent.length, 1, 'targeted send must not leak to carol')
+
+  // Self-send and unknown target rejected.
+  assert.equal(room.handleMessage(alice, { type: 'send', to: 'peer-1', data: 'hi' }).ok, false)
+  assert.equal(room.handleMessage(alice, { type: 'send', to: 'missing', data: 'hi' }).ok, false)
+
+  // Broadcast reaches all other peers, not sender.
+  const bcastRes = room.handleMessage(bob, JSON.stringify({ type: 'broadcast', data: 'hello all' }))
+  assert.equal(bcastRes.ok, true)
+  assert.equal(bcastRes.delivered, 2)
+  assert.deepEqual(alice.sent.at(-1), { type: 'msg', from: 'peer-2', data: 'hello all' })
+  assert.deepEqual(carol.sent.at(-1), { type: 'msg', from: 'peer-2', data: 'hello all' })
+
+  // Ping / pong keepalive.
+  const pingRes = room.handleMessage(carol, JSON.stringify({ type: 'ping' }))
+  assert.equal(pingRes.ok, true)
+  assert.equal(carol.sent.at(-1).type, 'pong')
+
+  // Oversized frame rejected.
+  assert.equal(room.handleMessage(alice, 'x'.repeat(40 * 1024)).ok, false)
+  assert.equal(room.handleMessage(alice, { type: 'send', to: 'peer-2', data: 'x'.repeat(30 * 1024) }).ok, false)
+
+  // Drop socket broadcasts peer_left to remaining peers.
+  room.dropSocket(bob)
+  assert.equal(room.size(), 2)
+  assert.deepEqual(alice.sent.at(-1), { type: 'peer_left', peerId: 'peer-2' })
+  assert.deepEqual(carol.sent.at(-1), { type: 'peer_left', peerId: 'peer-2' })
+}
+
+// 3. Room capacity cap (64 peers).
+{
+  let seq = 0
+  const room = createWatchRoomRouter({ makePeerId: () => `p-${++seq}` })
+  const sockets = []
+  for (let i = 0; i < 64; i++) {
+    const s = makeSocket()
+    sockets.push(s)
+    assert.equal(room.addSocket(s).ok, true)
+  }
+  assert.equal(room.size(), 64)
+  assert.equal(room.addSocket(makeSocket()).ok, false, '65th peer must be rejected')
+  // Dropping one frees capacity.
+  room.dropSocket(sockets[0])
+  assert.equal(room.addSocket(makeSocket()).ok, true)
+}
+
+// 4. Default Worker fetch() routing (/health, CORS OPTIONS, invalid room 400, WS upgrade to per-room DO).
+{
+  const healthRes = await worker.fetch(new Request('https://watch.anithing.moe/health'), {})
+  assert.equal(healthRes.status, 200)
+  assert.deepEqual(await healthRes.json(), { ok: true, service: 'anithing-w2g-watch', protocol: 1 })
+  assert.equal(healthRes.headers.get('access-control-allow-origin'), '*')
+
+  const optRes = await worker.fetch(new Request('https://watch.anithing.moe/health', { method: 'OPTIONS' }), {})
+  assert.equal(optRes.status, 204)
+
+  const badRoomRes = await worker.fetch(new Request('https://watch.anithing.moe/room/not-hex!'), {})
+  assert.equal(badRoomRes.status, 400)
+
+  const plainRes = await worker.fetch(new Request('https://watch.anithing.moe/'), {})
+  assert.equal(plainRes.status, 200)
+  assert.match(await plainRes.text(), /watch\.anithing\.moe/)
+
+  let dispatchedRoom = ''
+  const mockEnv = {
+    WATCH_ROOM: {
+      idFromName: (name) => { dispatchedRoom = name; return { name } },
+      get: () => ({ fetch: async () => new Response('upgraded', { status: 200 }) })
+    }
+  }
+  const wsReq = new Request(`https://watch.anithing.moe/room/${VALID_ROOM.toUpperCase()}`, {
+    headers: { Upgrade: 'websocket' }
+  })
+  const wsRes = await worker.fetch(wsReq, mockEnv)
+  assert.equal(wsRes.status, 200)
+  assert.equal(dispatchedRoom, VALID_ROOM)
+}
+
+// 5. WatchRoom Durable Object: hibernation rebuild, message forwarding, cleanup, and per-IP 429 cap.
+{
+  const makeHibernatedSocket = (attachment) => {
+    const sent = []
+    let att = attachment
+    return {
+      readyState: 1,
+      sent,
+      send: (raw) => sent.push(JSON.parse(raw)),
+      deserializeAttachment: () => att,
+      serializeAttachment: (next) => { att = next }
+    }
+  }
+  const hibAlice = makeHibernatedSocket({ peerId: 'hib-alice', ip: '203.0.113.10' })
+  const hibBob = makeHibernatedSocket({ peerId: 'hib-bob', ip: '203.0.113.11' })
+  const doRoom = new WatchRoom({
+    getWebSockets: () => [hibAlice, hibBob],
+    acceptWebSocket: () => {}
+  }, {})
+
+  assert.equal(doRoom.router.size(), 2)
+  doRoom.webSocketMessage(hibAlice, JSON.stringify({ type: 'send', to: 'hib-bob', data: 'after-hibernate' }))
+  assert.deepEqual(hibBob.sent, [{ type: 'msg', from: 'hib-alice', data: 'after-hibernate' }])
+
+  doRoom.webSocketClose(hibAlice)
+  assert.equal(doRoom.router.size(), 1)
+  assert.deepEqual(hibBob.sent.at(-1), { type: 'peer_left', peerId: 'hib-alice' })
+  doRoom.webSocketClose(hibBob)
+  assert.equal(doRoom.router.size(), 0)
+  assert.equal(doRoom.ipSockets.size, 0)
+
+  // Per-IP cap (16 concurrent sockets) returns HTTP 429.
+  const crowded = Array.from({ length: 16 }, (_, i) => makeHibernatedSocket({ peerId: `c-${i}`, ip: '198.51.100.7' }))
+  const crowdedRoom = new WatchRoom({ getWebSockets: () => crowded, acceptWebSocket: () => {} }, {})
+  const cappedRes = await crowdedRoom.fetch(new Request(`https://watch.anithing.moe/room/${VALID_ROOM}`, {
+    headers: { Upgrade: 'websocket', 'cf-connecting-ip': '198.51.100.7' }
+  }))
+  assert.equal(cappedRes.status, 429)
+}
+
+console.log('w2g watch-worker selftest: ok')

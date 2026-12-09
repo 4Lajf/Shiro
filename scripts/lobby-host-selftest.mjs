@@ -44,10 +44,13 @@ const bySpecifier = {
   '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return globalThis.__lobby.user || { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
 }
+const relayStub = stub('export const createWatchRelay = () => null')
 register(stub(`
 const bySpecifier = ${JSON.stringify(bySpecifier)}
+const relayStub = ${JSON.stringify(relayStub)}
 export async function resolve (specifier, context, next) {
   if (bySpecifier[specifier]) return { shortCircuit: true, url: bySpecifier[specifier] }
+  if (specifier === './relayTransport.js' || specifier.endsWith('/relayTransport.js')) return { shortCircuit: true, url: relayStub }
   return next(specifier, context)
 }`))
 

@@ -1,10 +1,12 @@
 /**
- * Default WebSocket signaling trackers for Watch Together (`p2pt`).
+ * Default endpoints for Watch Together lobbies.
  *
- * Primary: first-party `wss://signal.anithing.moe` (signal-worker) for instant, reliable
- * peer discovery across Shiru desktop and Android.
- * Fallbacks: public WebTorrent WSS trackers (retired `tracker.btorrent.xyz` and `tracker.files.fm` removed).
+ * Primary: first-party WebSocket room relay `wss://watch.anithing.moe` (watch-worker) so desktop,
+ * Android, TV, and web clients sync reliably even across strict NAT and 5G CGNAT.
+ * Fallback (peer-to-peer only when `watch.anithing.moe` is unreachable): `p2pt` WebRTC DataChannels
+ * discovered via first-party `wss://signal.anithing.moe` (signal-worker) and public WebTorrent WSS trackers.
  */
+export const PRIMARY_W2G_RELAY_URL = 'wss://watch.anithing.moe'
 export const PRIMARY_W2G_SIGNAL_URL = 'wss://signal.anithing.moe'
 
 export const FALLBACK_W2G_TRACKERS = [

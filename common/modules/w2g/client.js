@@ -1,10 +1,12 @@
 /**
  * Runtime-agnostic Watch Together lobby client (protocol v3).
  *
- * Wraps `p2pt` (serverless WebRTC DataChannels over WebSocket signaling trackers) and
- * `lobbyHost.js` (cryptographically signed host authority, hand-overs, take-overs, and signed
- * member messages) with zero Electron, torrent-engine, or toast-library imports — so Shiru
- * desktop, Android, and `anithing.moe` web clients all join the exact same lobby room.
+ * Connects primarily through the first-party WebSocket room relay (`wss://watch.anithing.moe`)
+ * and automatically falls back to `p2pt` (serverless WebRTC DataChannels over WebSocket signaling
+ * trackers) only if the relay is unreachable. Uses `lobbyHost.js` (cryptographically signed host
+ * authority, hand-overs, take-overs, and signed member messages) with zero Electron, torrent-engine,
+ * or toast-library imports — so Shiru desktop, Android, TV, and `anithing.moe` web clients all join
+ * the exact same lobby room.
  */
 import P2PT from 'p2pt'
 import { writable } from 'simple-store-svelte'
@@ -14,7 +16,8 @@ import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules
 import { linkedMagnet } from '@/modules/linkDownload.js'
 import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
 import { shownNames } from '@/modules/lobbyNames.js'
-import { DEFAULT_W2G_TRACKERS } from './trackers.js'
+import { DEFAULT_W2G_TRACKERS, PRIMARY_W2G_RELAY_URL } from './trackers.js'
+import { createWatchRelay } from './relayTransport.js'
 
 // 2: the host is known by its key (lobbyHost.js). 3: a member's name, chat lines and "you are turned away" are lines signed by
 // that member (lobbyHost.js `say`); the unsigned forms of version 2 count for nothing. A member of an earlier version cannot
@@ -86,6 +89,8 @@ makeSpareKey()
  * @typedef {{
  *   getUser?: () => ({ id: string, name?: string, avatar?: { medium?: string }, picture?: string } | null),
  *   generateHex?: (len: number) => string,
+ *   relayUrl?: string | null,
+ *   relayOptions?: Record<string, any>,
  *   announce?: string[],
  *   inviteBaseUrl?: string,
  *   onAddMagnet?: ((magnet: string) => void) | null,
@@ -135,7 +140,10 @@ export class W2GCoreClient extends EventTarget {
   memberOrder = []
   /** Resolves once the lobby has its code and is looking for its members. */
   ready = Promise.resolve()
-  #p2pt
+  /** Active transport mode: `'server'` (`watch.anithing.moe`), `'p2p'` (fallback), or `'connecting'`. */
+  transport = writable('connecting')
+  transportMode = 'connecting'
+  #transport = null
   #announceInterval
   #tickInterval
   /** @type {ReturnType<typeof makeLobbyHost> | null} */
@@ -307,18 +315,66 @@ export class W2GCoreClient extends EventTarget {
     })
     this.#host.start()
 
-    this.#p2pt = new P2PT(this.#announce, this.code)
+    const relayUrl = this.#adapters.relayUrl === undefined ? PRIMARY_W2G_RELAY_URL : this.#adapters.relayUrl
+    const relay = relayUrl
+      ? createWatchRelay(relayUrl, this.code, { ...(this.#adapters.relayOptions || {}), debug: (...args) => this.#debug(...args) })
+      : null
+    if (relay) {
+      this.#useRelay(relay)
+    } else {
+      this.#startP2PFallback('disabled')
+    }
 
-    this.#wireEvents()
-    this.#p2pt.start().catch(err => this.#debug('p2pt start failed: %o', err))
-
-    // Re-announce to trackers periodically to discover peers that joined later
-    this.#announceInterval = setInterval(() => {
-      this.#p2pt?.requestMorePeers()
-    }, 15_000)
     // A host that vanished without a word is followed by the next member in line after a wait (lobbyHost.js).
     this.#tickInterval = setInterval(() => { this.#look() }, 1_000)
     if (this.#queuedPick) this.magnetLink(this.#queuedPick)
+  }
+
+  #setTransport (mode, reason) {
+    if (this.transportMode === mode) return
+    this.transportMode = mode
+    this.transport.set(mode)
+    this.dispatchEvent(new CustomEvent('transport', { detail: { mode, reason } }))
+  }
+
+  #useRelay (relay) {
+    this.#transport = relay
+    this.#setTransport('connecting', 'relay')
+    this.#wireTransportEvents(relay)
+    relay.on('connected', () => {
+      if (this.#destroyed || this.#transport !== relay) return
+      this.#setTransport('server', 'connected')
+    })
+    relay.on('fallback', ({ reason } = {}) => {
+      if (this.#destroyed || this.#transport !== relay) return
+      this.#debug('watch relay unavailable (%s); falling back to p2p', reason)
+      this.#startP2PFallback(reason || 'relay_unavailable')
+    })
+    relay.start().catch(err => this.#debug('watch relay start failed: %o', err))
+  }
+
+  #startP2PFallback (reason) {
+    if (this.#destroyed) return
+    if (this.#announceInterval) {
+      clearInterval(this.#announceInterval)
+      this.#announceInterval = null
+    }
+    const p2pt = new P2PT(this.#announce, this.code)
+    this.#transport = p2pt
+    this.#setTransport('p2p', reason)
+    this.#wireTransportEvents(p2pt)
+    p2pt.on('trackerwarning', (err) => {
+      this.#debug('tracker warning: %o', err)
+    })
+    p2pt.on('trackerconnect', (tracker, stats) => {
+      this.#debug('tracker connected: %s (%d/%d)', tracker.announceUrl, stats.connected, stats.total)
+    })
+    p2pt.start().catch(err => this.#debug('p2pt start failed: %o', err))
+
+    // Re-announce to trackers periodically to discover peers that joined later (P2P fallback only).
+    this.#announceInterval = setInterval(() => {
+      if (this.#transport === p2pt) p2pt.requestMorePeers()
+    }, 15_000)
   }
 
   #destroyed = false
@@ -400,22 +456,24 @@ export class W2GCoreClient extends EventTarget {
     this.#sayToMembers('message', message)
   }
 
-  #wireEvents () {
-    this.#p2pt.on('peerconnect', this.#onPeerconnect.bind(this))
-    this.#p2pt.on('msg', this.#onMsg.bind(this))
-    this.#p2pt.on('peerclose', this.#onPeerclose.bind(this))
-    this.#p2pt.on('trackerwarning', (err) => {
-      this.#debug('tracker warning: %o', err)
+  #wireTransportEvents (transport) {
+    transport.on('peerconnect', (peer) => {
+      if (this.#transport !== transport) return
+      this.#onPeerconnect(peer)
     })
-    this.#p2pt.on('trackerconnect', (tracker, stats) => {
-      this.#debug('tracker connected: %s (%d/%d)', tracker.announceUrl, stats.connected, stats.total)
+    transport.on('msg', (peer, data) => {
+      if (this.#transport !== transport) return
+      this.#onMsg(peer, data)
+    })
+    transport.on('peerclose', (peer) => {
+      this.#onPeerclose(peer)
     })
   }
 
   #sendEvent (peer, event) {
     this.#debug(`#sendEvent: ${peer.id} ${JSON.stringify(event)}`)
     if (peer.connected === false) return
-    this.#p2pt?.send(peer, JSON.stringify(event))?.catch?.(() => {})
+    this.#transport?.send(peer, JSON.stringify(event))?.catch?.(() => {})
   }
 
   #sendInitialSessionState (peer) {
@@ -491,7 +549,7 @@ export class W2GCoreClient extends EventTarget {
   }
 
   #look () {
-    const listed = this.#p2pt?.peers
+    const listed = this.#transport?.peers
     if (listed && typeof listed === 'object') {
       const here = new Set()
       for (const channels of Object.values(listed)) for (const peer of Object.values(channels || {})) if (peer && typeof peer === 'object') { here.add(peer); this.#meet(peer) }
@@ -589,7 +647,7 @@ export class W2GCoreClient extends EventTarget {
   }
 
   #sendToPeers (event) {
-    if (!this.#p2pt) return
+    if (!this.#transport) return
     for (const open of this.#openConnections()) this.#sendEvent(open, event)
   }
 
@@ -604,7 +662,7 @@ export class W2GCoreClient extends EventTarget {
   }
 
   #sayToMembers (what, words) {
-    if (!this.#p2pt) return
+    if (!this.#transport) return
     for (const open of this.#openConnections()) this.#host?.say(open, what, words)
   }
 
@@ -621,19 +679,19 @@ export class W2GCoreClient extends EventTarget {
     this.#destroyed = true
     clearInterval(this.#announceInterval)
     clearInterval(this.#tickInterval)
-    const p2pt = this.#p2pt
+    const transport = this.#transport
     const host = this.#host
     this.#host = null
-    if (p2pt && host) {
+    if (transport && host) {
       this.#left = host.leaving().catch(() => {}).finally(() => {
         setTimeout(() => {
-          p2pt.destroy()
-          if (this.#p2pt === p2pt) this.#p2pt = null
+          transport.destroy()
+          if (this.#transport === transport) this.#transport = null
         }, 250)
       })
     } else {
-      p2pt?.destroy()
-      this.#p2pt = null
+      transport?.destroy()
+      this.#transport = null
     }
     this.#downloads?.close()
     this.removeAllListeners()

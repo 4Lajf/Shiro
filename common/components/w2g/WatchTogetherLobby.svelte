@@ -123,9 +123,11 @@
   $: peersStore = client?.peers
   $: messagesStore = client?.messages
   $: declinedStore = client?.declinedPick
+  $: transportStore = client?.transport
   $: peers = peersStore ? $peersStore : {}
   $: messages = messagesStore ? $messagesStore : []
   $: declined = declinedStore ? $declinedStore : null
+  $: transportMode = transportStore ? $transportStore : 'connecting'
 
   let hostChanges = 0
   /** @type {any} */
@@ -286,7 +288,7 @@
             <div class='wt-active-hero'>
               <div class='wt-active-badge'>
                 <span class='wt-live-dot' aria-hidden='true'></span>
-                <span>Online lobby active</span>
+                <span>{transportMode === 'p2p' ? 'Online lobby active · Peer-to-peer fallback' : 'Online lobby active'}</span>
               </div>
               <h3 class='wt-active-title'>
                 {client?.isHost ? 'You are hosting this lobby' : 'Connected to Watch Together'}
@@ -555,9 +557,9 @@
             </div>
             <p class='wt-action-text wt-muted'>
               {#if mode === 'web'}
-                Start a peer-to-peer room and share an invite link with friends.
+                Start a synced room and share an invite link with friends.
               {:else}
-                Start a peer-to-peer room and copy the invite link automatically.
+                Start a synced room and copy the invite link automatically.
               {/if}
             </p>
             <div class='wt-action-controls'>
@@ -571,9 +573,9 @@
           <TriangleAlert size='1.25em' strokeWidth='2' class='wt-warn-icon' aria-hidden='true' />
           <span>
             {#if mode === 'web'}
-              Online lobbies are peer-to-peer and still experimental. No account needed.
+              Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta. Only playback state and chat pass through the server — no account needed.
             {:else}
-              Online lobbies are peer-to-peer and still experimental.
+              Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta. Only playback state and chat pass through the server.
             {/if}
           </span>
         </div>
