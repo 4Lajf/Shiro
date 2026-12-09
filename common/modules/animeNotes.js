@@ -15,6 +15,7 @@ import {
   NOTE_HUES,
   normalizeNoteKey,
   noteOf,
+  resolveLiveNote,
   parseAnimeNote,
   composeAnimeNote,
   noteHueFor,
@@ -30,6 +31,7 @@ export {
   NOTE_HUES,
   normalizeNoteKey,
   noteOf,
+  resolveLiveNote,
   parseAnimeNote,
   composeAnimeNote,
   noteHueFor,
@@ -84,13 +86,9 @@ export function liveNoteOf (media) {
   const own = noteOf(media)
   if (media?.id == null) return own
   const cached = mediaCache.value?.[media.id]
-  if (cached && cached !== media) {
-    const notes = cached.mediaListEntry?.notes
-    if (notes !== undefined) return typeof notes === 'string' ? notes : ''
-  }
-  if (own) return own
-  const local = localNotesMap[String(media.id)]
-  return typeof local?.text === 'string' ? local.text : ''
+  const cachedNotes = cached && cached !== media ? cached.mediaListEntry?.notes : undefined
+  const localText = localNotesMap[String(media.id)]?.text
+  return resolveLiveNote({ own, cachedNotes, localText })
 }
 
 /**

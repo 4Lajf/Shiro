@@ -44,6 +44,23 @@ export function noteOf (media) {
 }
 
 /**
+ * Resolve the effective live note for a show across its own prop, mediaCache entry, and local unlisted-note fallback.
+ * Preserves an unlisted local note if the show is later added to a list with an empty `notes: ''` while still ensuring
+ * an explicit clear (where localText is absent and cachedNotes is `''`) never falls back to a stale prop `own`.
+ * @param {{ own?: string, cachedNotes?: unknown, localText?: unknown }} input
+ * @returns {string}
+ */
+export function resolveLiveNote ({ own = '', cachedNotes, localText } = {}) {
+  const localStr = typeof localText === 'string' ? localText : ''
+  if (cachedNotes !== undefined) {
+    const cachedStr = typeof cachedNotes === 'string' ? cachedNotes : ''
+    return cachedStr || localStr
+  }
+  if (own) return own
+  return localStr
+}
+
+/**
  * Parse a plain-text anime note into its short display label (first non-empty line),
  * optional multi-line details, normalized lookup key, and extracted people names (if any).
  * @param {string} raw

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   noteOf,
+  resolveLiveNote,
   parseAnimeNote,
   composeAnimeNote,
   normalizeNoteKey,
@@ -141,5 +142,12 @@ assert.equal(list.get(10).notesAt, 360)
 // malCall emits comments only when event includes notes
 assert.equal(malCall({ call: 'SaveMediaListEntry', variables: { status: 'CURRENT', progress: 3, scoreRaw: 80 } }, 99).body.comments, undefined)
 assert.equal(malCall({ call: 'SaveMediaListEntry', variables: { status: 'CURRENT', progress: 3, scoreRaw: 80, notes: 'With Sarah' } }, 99).body.comments, 'With Sarah')
+
+// 8. resolveLiveNote preserves unlisted local notes when a show is later added to a list with empty notes,
+// while still letting an explicit clear override a stale prop without leaking it back.
+assert.equal(resolveLiveNote({ own: '', cachedNotes: '', localText: 'Peak E2E Note' }), 'Peak E2E Note', 'unlisted local note survives adding show to Planning with empty notes')
+assert.equal(resolveLiveNote({ own: 'Stale Old Note', cachedNotes: '', localText: undefined }), '', 'explicit clear does not leak stale prop note')
+assert.equal(resolveLiveNote({ own: '', cachedNotes: 'List Note', localText: 'Peak E2E Note' }), 'List Note', 'non-empty cached list note wins over local fallback')
+assert.equal(resolveLiveNote({ own: '', cachedNotes: undefined, localText: 'Peak E2E Note' }), 'Peak E2E Note', 'unlisted show reads local fallback')
 
 console.log('animeNotes selftest: ok')
