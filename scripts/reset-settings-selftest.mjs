@@ -82,4 +82,15 @@ const setupModalSrc = readFileSync(new URL('../common/components/FirstLaunchSetu
 assert.ok(setupModalSrc.includes('firstLaunchSetupRequest.subscribe('), 'FirstLaunchSetupModal subscribes to relaunch requests cleanly')
 assert.ok(!setupModalSrc.includes('$: if (!kit && $firstLaunchSetupRequest'), 'no Svelte 4 reactive-order cycle on relaunch')
 
+// 5. Reset Notifications clears the NOTIFICATIONS IndexedDB store (matching resetHistory), not only in-memory state.
+const rnStart = cacheSrc.indexOf('async resetNotifications()')
+assert.ok(rnStart > 0, 'cache.js has async resetNotifications()')
+const rnBody = cacheSrc.slice(rnStart, cacheSrc.indexOf('read(cache, key)', rnStart))
+assert.ok(
+  rnBody.includes('await reset(this.#getDatabase(caches.NOTIFICATIONS), caches.NOTIFICATIONS)'),
+  'resetNotifications clears the NOTIFICATIONS IndexedDB object store'
+)
+const notifMgrSrc = readFileSync(new URL('../common/modules/notification/manager.js', import.meta.url), 'utf8')
+assert.ok(notifMgrSrc.includes('return cache.resetNotifications()'), 'notification manager delegates resetNotifications to cache.resetNotifications()')
+
 console.log('reset-settings selftest: ok')

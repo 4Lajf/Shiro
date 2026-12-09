@@ -91,9 +91,9 @@ export function notifyAtOnce(notification) {
 
 /** Clears all local and incoming notifications */
 export function resetNotifications() {
-  cache.resetNotifications()
   localNotifications.set([])
   incomingNotifications.length = 0
+  return cache.resetNotifications()
 }
 
 ELECTRON.setUnreadCount(unreadCount.value)

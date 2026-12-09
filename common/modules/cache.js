@@ -1330,7 +1330,8 @@ class Cache {
    * Resets all notifications completely clearing the notifications cache.
    * See {@link notifyDefaults} for all values that will be reset.
    */
-  resetNotifications() {
+  async resetNotifications() {
+    await reset(this.#getDatabase(caches.NOTIFICATIONS), caches.NOTIFICATIONS)
     this.notifications.value = { ...notifyDefaults }
   }
 
