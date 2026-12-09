@@ -34,7 +34,8 @@ await t('Chiikawa counts 382 aired once its newest dates are filled in, oldest f
 })
 
 await t('a show with a next date, or whose dates fit on one page, or a finished show with known episodes, is not asked about', async () => {
-  const withNext = { ...chiikawa(), id: 21, nextAiringEpisode: { episode: 1181, airingAt: LAST_AT + WEEK } }
+  const withNext = { ...chiikawa(), id: 21, nextAiringEpisode: { episode: 1181, airingAt: Math.floor(Date.now() / 1000) + WEEK } }
+  const withJustAired = { ...chiikawa(), id: 22, nextAiringEpisode: { episode: 1181, airingAt: LAST_AT + WEEK } }
   const short = { ...chiikawa(), id: 5, airingSchedule: { pageInfo: { hasNextPage: false }, nodes: [{ episode: 1, airingAt: at(1) }] } }
   const old = { ...chiikawa(), id: 6, airingSchedule: { nodes: [{ episode: 1, airingAt: at(1) }] } }
   const finished = { ...chiikawa(), id: 64, status: 'FINISHED', episodes: 64, airingSchedule: { pageInfo: { hasNextPage: true }, nodes: range(1, 25).map(ep => ({ episode: ep, airingAt: at(ep) })) } }
@@ -42,6 +43,7 @@ await t('a show with a next date, or whose dates fit on one page, or a finished 
   await fillLatestAirTimes({ data: { Page: { media: [withNext, short, old, finished] } } }, async () => { asked++; return {} })
   assert.equal(asked, 0)
   assert.equal(resolveAiredCount(withNext), 1180)
+  assert.equal(resolveAiredCount(withJustAired), 1181)
   assert.equal(resolveAiredCount(finished), 64)
 })
 

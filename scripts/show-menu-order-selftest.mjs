@@ -11,11 +11,11 @@ import { readFileSync } from 'node:fs'
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const menu = read('common/components/ShowContextMenu.svelte')
 const rows = [
-  "on:click={streamBest} disabled={grabbing || rows.play.off}>",
-  "on:click={downloadBest} disabled={grabbing || rows.download.off}>",
-  "on:click={downloadMissing} disabled={grabbing || rows.missing.off}>",
+  "on:click={streamBest} disabled={grabbing || rows.play.off",
+  "on:click={downloadBest} disabled={grabbing || rows.download.off",
+  "on:click={downloadMissing} disabled={grabbing || rows.missing.off",
   "<span class='menu-item-text'>Watch online</span>",
-  "on:click={() => search()} disabled={grabbing || rows.find.off}>",
+  "on:click={() => search()} disabled={grabbing || rows.find.off",
   "<span class='menu-item-text'>Open details</span>"
 ]
 const at = rows.map((row) => menu.indexOf(row))
