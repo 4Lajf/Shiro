@@ -52,6 +52,7 @@
   } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { SUPPORTS } from '@/modules/support.js'
+  import { drawerSlide, popoverPop } from '@/modules/motion.js'
   import { keepsArrowKey } from '@/modules/lib/dpadChoice.js'
 
   /** `'osd'` renders compact video-stage notifications; `'panel'` renders the docked right-hand room panel. */
@@ -474,7 +475,7 @@
     {#if osdQueue.length}
       <div class='sp-osd' class:sp-osd-fullscreen={isFullscreen} aria-live='polite' aria-atomic='false'>
         {#each osdQueue as item (item.key)}
-          <div class='sp-osd-pill sp-osd-{item.kind}'>
+          <div class='sp-osd-pill sp-osd-{item.kind}' out:popoverPop={{ duration: 130, y: -4, out: true }}>
             {#if item.kind === 'ready'}
               <CheckCircle2 size='1.45rem' class='sp-osd-ico' />
             {:else if item.kind === 'unready'}
@@ -500,6 +501,8 @@
       class='sp-panel wt-side-panel'
       class:is-fullscreen={isFullscreen}
       aria-label='Syncplay room'
+      in:drawerSlide={{ side: SUPPORTS.isPhone ? 'bottom' : 'right', duration: 240 }}
+      out:drawerSlide={{ side: SUPPORTS.isPhone ? 'bottom' : 'right', duration: 180, out: true }}
       on:click|stopPropagation
       on:dblclick|stopPropagation
       on:wheel|stopPropagation
@@ -908,6 +911,12 @@
     color: rgba(255, 255, 255, 0.94);
     animation: spOsdIn 0.16s ease-out;
   }
+  :global(:root.tv) .sp-osd-pill {
+    background: rgba(14, 16, 22, 0.94);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    animation: none !important;
+  }
   @keyframes spOsdIn {
     from { opacity: 0; transform: translateY(-0.35rem); }
     to { opacity: 1; transform: translateY(0); }
@@ -1123,6 +1132,7 @@
     gap: 0.8rem;
     padding: 0.8rem 1.3rem;
     border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    background: rgba(37, 99, 235, 0.16);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 14%, transparent);
     flex-shrink: 0;
   }
@@ -1313,6 +1323,7 @@
     flex-shrink: 0;
   }
   .sp-playlist.drop-active {
+    background: rgba(37, 99, 235, 0.12);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 10%, transparent);
   }
   .sp-playlist-toggle {
@@ -1677,5 +1688,45 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  /* Native Android TV focus treatments for Syncplay panel controls & list rows. */
+  :global(:root.tv) .sp-icon-btn:not(.sp-icon-danger):focus,
+  :global(:root.tv) .sp-ready-toggle:focus,
+  :global(:root.tv) .sp-action-btn:focus,
+  :global(:root.tv) .sp-filter-btn:focus,
+  :global(:root.tv) .sp-playlist-toggle:focus,
+  :global(:root.tv) .sp-peer-open:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .sp-icon-btn:not(.sp-icon-danger):focus :global(svg),
+  :global(:root.tv) .sp-action-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .sp-icon-btn.sp-icon-danger:focus,
+  :global(:root.tv) .sp-playlist-del:focus {
+    outline: none !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+  }
+  :global(:root.tv) .sp-icon-btn.sp-icon-danger:focus :global(svg),
+  :global(:root.tv) .sp-playlist-del:focus :global(svg) {
+    color: #ffffff !important;
+  }
+  :global(:root.tv) .sp-playlist-item:focus,
+  :global(:root.tv) .sp-lib-row:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .sp-playlist-item:focus *,
+  :global(:root.tv) .sp-lib-row:focus * {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
 </style>

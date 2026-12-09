@@ -137,7 +137,7 @@
       {anilistClient.title(media)}
     </div>
     <div class='note-line' class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
-    <div class='d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
+    <div class='card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
       <div class='d-flex align-items-center pr-5'>
         <CalendarDays class='pr-5' size='2.6rem' />
         <span class='line-height-1'>{airingWeekday || media.seasonYear || media.startDate?.year || (media.status === 'NOT_YET_RELEASED' && 'TBA') || (media.status === 'RELEASING' && currentYear) || '-'}</span>
@@ -160,11 +160,18 @@
   .airing::before {
     content: '';
     position: absolute;
-    inset: -1.3rem;
+    top: -1.3rem;
+    right: -1.3rem;
+    bottom: -1.3rem;
+    left: -1.3rem;
     border-radius: .4rem;
     pointer-events: none;
     box-shadow: 0 0 0 .5rem var(--success-color);
     animation: airing-pulse 3.5s infinite;
+  }
+  :global(:root.tv) .airing::before {
+    animation: none !important;
+    opacity: 0.7;
   }
   @keyframes airing-pulse {
     0%   { transform: scale(0.96); opacity: 0.85; }
@@ -185,6 +192,7 @@
     line-height: 1.25;
     text-align: center;
     color: rgba(255, 255, 255, 0.96);
+    background: rgba(164, 130, 32, 0.9);
     background: color-mix(in srgb, #c9a227 72%, rgba(0, 0, 0, 0.55));
     border-radius: 0.4rem 0.4rem 0 0;
     pointer-events: none;
@@ -203,12 +211,79 @@
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  .zoom-hover:hover .item {
-    transform: scale(1.045);
+  @media (hover: hover) and (pointer: fine) {
+    .zoom-hover:hover .item {
+      transform: scale(1.045);
+    }
+    .small-card-ct:hover {
+      z-index: 30;
+      /* fixes transform scaling on click causing z-index issues */
+    }
   }
-  .small-card-ct:hover {
-    z-index: 30;
-    /* fixes transform scaling on click causing z-index issues */
+  :global(:root.phone) .small-card-ct:active .item {
+    transition: transform var(--phone-tap, 95ms) ease;
+    transform: scale(0.965);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .zoom-hover .item,
+    :global(:root.phone) .small-card-ct:active .item {
+      transition: none;
+      transform: none;
+    }
+  }
+  /* Native Android TV Tier 1A artwork focus: pure Apple TV / Google TV 1.10x elevation + deep floating shadow (zero boxy border). */
+  :global(:root.tv) .small-card-ct {
+    padding-left: 1.2rem !important;
+    padding-right: 1.2rem !important;
+  }
+  :global(:root.tv) .zoom-hover .item {
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1));
+  }
+  :global(:root.tv) .small-card-ct:focus .item,
+  :global(:root.tv) .small-card-ct:focus-within .item {
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
+    transform: scale(var(--tv-scale-poster, 1.1));
+  }
+  :global(:root.tv) .small-card-ct:focus .airing::before,
+  :global(:root.tv) .small-card-ct:focus-within .airing::before {
+    animation: none;
+    opacity: 0 !important;
+  }
+  :global(:root.tv) .poster-box {
+    isolation: isolate;
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .poster-box :global(img) {
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .poster-box::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--tv-shadow-card);
+    opacity: 0;
+    transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
+  }
+  :global(:root.tv) .small-card-ct:focus .poster-box::before,
+  :global(:root.tv) .small-card-ct:focus-within .poster-box::before {
+    transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
+    opacity: 1;
+  }
+  :global(:root.tv) .title {
+    position: relative;
+    z-index: 2;
+    color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
+    transition: color 130ms ease;
+  }
+  :global(:root.tv) .small-card-ct:focus .title,
+  :global(:root.tv) .small-card-ct:focus-within .title {
+    color: var(--tv-lit-text, #ffffff) !important;
   }
   /* Matches the Home page poster episode-count badge (.behind-badge in MissedPosterCard.svelte). */
   .context-pill {
@@ -270,5 +345,36 @@
     height: 1.1rem;
     width: 1.1rem;
     border-radius: 50%;
+  }
+  /* Android Phone: clean 3-column card proportions without icon crowding across the 10px gutter. */
+  :global(:root.phone) .item {
+    overflow: hidden;
+    aspect-ratio: auto !important;
+  }
+  :global(:root.phone) .item :global(.cover-img) {
+    aspect-ratio: 7 / 10;
+    border-radius: 10px !important;
+  }
+  :global(:root.phone) .title {
+    font-size: 13px !important;
+    line-height: 17px !important;
+    margin-top: 6px !important;
+  }
+  :global(:root.phone) .card-meta-row {
+    font-size: 11px !important;
+    line-height: 14px !important;
+    margin-top: 4px !important;
+    gap: 4px;
+    overflow: hidden;
+  }
+  :global(:root.phone) .card-meta-row :global(svg) {
+    display: none !important;
+  }
+  :global(:root.phone) .card-meta-row > div {
+    padding: 0 !important;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

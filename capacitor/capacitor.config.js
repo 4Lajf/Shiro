@@ -21,7 +21,8 @@ const config = {
       enabled: true
     },
     CapacitorNodeJS: {
-      nodeDir: 'nodejs'
+      nodeDir: 'nodejs',
+      startMode: 'manual'
     },
     LocalNotifications: {
       sound: 'ic_notification.wav'

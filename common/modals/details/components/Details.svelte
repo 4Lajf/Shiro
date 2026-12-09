@@ -7,21 +7,22 @@
   import { click } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { slide } from 'svelte/transition'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { smoothSlide as slide } from '@/modules/motion.js'
   import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
 
-  /** The show's facts, genres and tags in one panel under the hero: the facts as equal cells across its whole width (a small
-   * label over the value: season, status, studio, source, start date, short romaji synonym), then the genres and the tags in
-   * one wrapping line (genres first and filled, tags after them and only outlined). No scrollbars; a long tag list folds behind
-   * "N more". Under them, "More details" opens the remaining non-duplicate AniList facts: episode duration, end date, country,
-   * distinct mean score, favourites, hashtag, producers, other synonyms, rankings and official links. */
+  /** Unified metadata panel across PC, TV, and Phone (ported from the mobile app's clean solution):
+   *  headline stats bar (score plate, format, episodes/duration, airing status with live dot, popularity),
+   *  4 balanced core facts (Season, Studio, Source, Start Date), rectangular genre chips, and a collapsible
+   *  Tags bar opening a clean multi-column tag grid with subtle rank share bars. "More details" reveals
+   *  episode duration, end date, country, rating, mean score, favourites, hashtag, producers, synonyms,
+   *  rankings, and non-streaming links. */
   export let media = null
   export let alt = null
   export let hasSpoiler = false
   /** The show's extra details (anilistClient.detailsExtra), still loading or loaded. */
   export let extra = null
 
-  const TAGS_SHOWN = 12
   const countryMap = {
     JP: 'Japan',
     KR: 'South Korea',
@@ -72,14 +73,12 @@
     allTags = false
     revealedSpoilers = new Set()
   }
-  $: shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN)
 
   function revealSpoiler (name) {
     revealedSpoilers = new Set([...revealedSpoilers, name])
   }
 
-  // The rest of AniList's facts, behind "More details". What the page's copy of the show has is shown at once; the rest (mean
-  // score, favourites, producers, rankings, hashtag, links) joins it when the extra details arrive.
+  // The rest of AniList's facts, behind "More details".
   let more = false
   let extraData = null
   let extraFor = null
@@ -110,8 +109,7 @@
     return [`#${ranking.rank}`, titleWords(ranking.context), ...when].join(' ')
   }
 
-  // Score, format, episodes or length, and popularity on one headline bar at the top of the metadata panel; spoiler settings
-  // hide the score (strict, hermit) and, on popularity hover, how many people scored the show (moderate, strict, hermit).
+  // Score, format, episodes/length, airing status, and popularity on one compact headline bar.
   $: stats = statsFor(media, hasSpoiler, spoilers)
   function statsFor (show, spoiler, level) {
     if (!show) return []
@@ -122,9 +120,12 @@
     if (show.format) list.push({ key: 'format', text: formatMap[show.format] })
     if (show.episodes !== 1) {
       const maxEp = getMediaMaxEp(show)
-      list.push({ key: 'episodes', text: maxEp ? `${maxEp} episode${maxEp === 1 ? '' : 's'}` : 'Episodes unknown' })
+      list.push({ key: 'episodes', text: maxEp ? `${maxEp} ep` : 'Ep. unknown' })
     } else if (show.duration) {
       list.push({ key: 'length', text: `${show.duration} min` })
+    }
+    if (show.status) {
+      list.push({ key: 'status', text: words(show.status), airing: show.status === 'RELEASING' })
     }
     if (show.popularity != null) {
       const scorers = show.averageScore && show.stats?.scoreDistribution && (!spoiler || !['moderate', 'strict', 'hermit'].includes(level))
@@ -144,41 +145,45 @@
   $: producers = [...new Set(studioEdges.filter(edge => !edge?.isMain && edge?.node?.name && !topStudios.includes(edge.node.name)).map(edge => edge.node.name))]
   $: ({ shortRomaji: shortSynonyms, other: otherSynonyms } = splitSynonyms(media))
 
+  // 4 core facts form a balanced single row on desktop/TV and a clean symmetric 2x2 grid on mobile.
   $: facts = [
     { label: 'Season', value: season },
-    { label: 'Status', value: media?.status && words(media.status), airing: media?.status === 'RELEASING' },
     { label: topStudios.length > 1 ? 'Studios' : 'Studio', value: topStudios.join(', ') },
     { label: 'Source', value: media?.source && words(media.source) },
-    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null },
-    { label: shortSynonyms.length > 1 ? 'Synonyms' : 'Synonym', value: shortSynonyms.join(' · ') },
-    { label: 'Rated', value: media?.isAdult === true ? '18+' : null }
+    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null }
   ].filter(fact => fact.value)
 
   $: moreFacts = [
     { label: 'Episode Duration', value: media?.episodes !== 1 && media?.duration ? `${media.duration} min` : null },
     { label: 'End Date', value: endDate && endDate !== startDate ? endDate : null },
     { label: 'Country', value: countryMap[media?.countryOfOrigin] },
+    { label: 'Rated', value: media?.isAdult === true ? '18+' : null },
     { label: 'Mean Score', value: !scoreHidden && extraData?.meanScore && extraData.meanScore !== media?.averageScore ? Helper.formatScore(extraData.meanScore) : null },
     { label: 'Favourites', value: extraData?.favourites != null ? Number(extraData.favourites).toLocaleString() : null },
     { label: 'Hashtag', value: extraData?.hashtag }
   ].filter(fact => fact.value)
   $: rankings = (extraData?.rankings || []).filter(ranking => ranking?.rank && ranking.context && !(scoreHidden && ranking.type === 'RATED'))
-  $: links = infoLinks(extraData?.externalLinks || media?.externalLinks)
-  /** The show's external links (official, social, info, and official streams), one per URL. @param {any[] | undefined} list */
+  const STREAMING_SITE_RE = /^(?:crunchyroll|netflix|hulu|hidive|amazon|prime video|disney\+?|funimation|bilibili|hbo max|max|apple tv\+?|tubi|peacock|adn|wakanim|viki|iqiyi|wetv|bahamut|muse|ani-one|abema|nicovideo|niconico|d anime|danime|unext|u-next|lemino|fod|tver|bandai channel|rakuten|vrv|retrocrush|asian crush|midnight pulp|plex|pluto|roku|youtube|vimeo|dailymotion|b-ch|telasa|hulu japan|wowow|dmm tv)$/i
+
+  $: links = SUPPORTS.isTV ? [] : infoLinks(extraData?.externalLinks || media?.externalLinks)
+  /** The show's non-streaming external links (official site, social, info), one per URL. @param {any[] | undefined} list */
   function infoLinks (list) {
     const out = []
     for (const link of Array.isArray(list) ? list : []) {
       const url = String(link?.url || '')
       const site = String(link?.site || '').trim()
+      if (String(link?.type || '').toUpperCase() === 'STREAMING') continue
+      if (STREAMING_SITE_RE.test(site)) continue
       if (!/^https?:\/\//i.test(url) || !site || out.some(kept => kept.url === url)) continue
       out.push({ url, site, language: link.language || null })
     }
     // Two links to the same site are told apart by their language.
     return out.map(link => ({ ...link, label: link.language && out.filter(other => other.site === link.site).length > 1 ? `${link.site} (${link.language})` : link.site }))
   }
+  $: allSynonyms = [...shortSynonyms, ...otherSynonyms]
   $: wideFacts = [
     { label: producers.length > 1 ? 'Producers' : 'Producer', text: producers.join(', ') },
-    { label: shortSynonyms.length ? (otherSynonyms.length > 1 ? 'Other Synonyms' : 'Other Synonym') : (otherSynonyms.length > 1 ? 'Synonyms' : 'Synonym'), text: otherSynonyms.join(' · ') }
+    { label: allSynonyms.length > 1 ? 'Synonyms' : 'Synonym', text: allSynonyms.join(' · ') }
   ].filter(fact => fact.text)
   $: hasMore = !!(moreFacts.length || wideFacts.length || rankings.length || links.length)
   $: hasTop = !!(stats.length || facts.length || genres.length || tags.length)
@@ -190,8 +195,9 @@
       <ul class='stats d-flex flex-row flex-wrap align-items-center m-0'>
         {#each stats as stat (stat.key)}
           <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} title={stat.title}>
-            {#if stat.icon}<svelte:component this={stat.icon} size='1.5rem' class='mr-5 stat-icon' />{/if}
-            <span class:text-white={stat.strong} class:font-weight-bold={stat.strong}>{stat.text}</span>
+            {#if stat.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}
+            {#if stat.icon}<svelte:component this={stat.icon} size='1.4rem' class='mr-5 stat-icon' />{/if}
+            <span class:text-white={stat.strong || stat.airing} class:font-weight-bold={stat.strong} class:font-weight-semi-bold={stat.airing}>{stat.text}</span>
           </li>
         {/each}
       </ul>
@@ -202,33 +208,46 @@
           {#each facts as fact (fact.label)}
             <div class='fact'>
               <dt>{fact.label}</dt>
-              <dd class='select-all'>{#if fact.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}{fact.value}</dd>
+              <dd class='select-all'>{fact.value}</dd>
             </div>
           {/each}
         </dl>
       </div>
     {/if}
     {#if genres.length || tags.length}
-      <div class='chips' class:split={stats.length || facts.length}>
-        {#each genres as genre (genre)}
-          <span class='chip genre select-all'>{genre}</span>
-        {/each}
-        {#each shownTags as tag (tag.name)}
-          {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
-          {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
-          {#if blurred}
-            <button type='button' class='chip tag spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
-              <EyeOff size='1.3rem' class='spoiler-icon' />
-              <span class='text-spoiler'>{tag.name}{#if tag.rank != null} {tag.rank}%{/if}</span>
-            </button>
-          {:else}
-            <span class='chip tag select-all' title={spoiler ? 'Spoiler tag' : undefined}><span class='tag-inner'>{tag.name}{#if tag.rank != null}<span class='tag-rank'>{tag.rank}%</span>{/if}</span></span>
-          {/if}
-        {/each}
-        {#if tags.length > TAGS_SHOWN}
-          <button type='button' class='chip more pointer' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
-            {allTags ? 'Fewer' : `${tags.length - TAGS_SHOWN} more`}
+      <div class='meta-tags' class:split={stats.length || facts.length}>
+        {#if genres.length}
+          <div class='genre-strip'>
+            {#each genres as genre (genre)}
+              <span class='genre-chip select-all'>{genre}</span>
+            {/each}
+          </div>
+        {/if}
+        {#if tags.length}
+          <button type='button' class='tags-toggle not-reactive pointer' aria-expanded={allTags} use:click={() => { allTags = !allTags }}>
+            <span>Tags</span>
+            <span class='tags-count'>({tags.length})</span>
+            <span class='chevron d-inline-flex ml-auto' class:up={allTags} aria-hidden='true'><ChevronDown size='1.5rem' /></span>
           </button>
+          {#if allTags}
+            <div class='tag-grid' transition:slide={{ duration: 160 }}>
+              {#each tags as tag (tag.name)}
+                {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
+                {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
+                {#if blurred}
+                  <button type='button' class='tag-row spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' use:click={() => revealSpoiler(tag.name)}>
+                    <EyeOff size='1.25rem' class='spoiler-icon' />
+                    <span class='tag-name text-spoiler'>{tag.name}</span>
+                  </button>
+                {:else}
+                  <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%' title={spoiler ? 'Spoiler tag' : undefined}>
+                    <span class='tag-name'>{tag.name}</span>
+                    {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
+                  </div>
+                {/if}
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
     {/if}
@@ -266,7 +285,7 @@
               <div class='row-label'>Links</div>
               <div class='row-chips'>
                 {#each links as link (link.url)}
-                  <button type='button' class='link pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(link.url, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(link.url)}>{link.label}</button>
+                  <button type='button' class='link pointer' title={SUPPORTS.isPhone ? `Open ${link.label}` : 'Copy link (right-click opens the site)'} use:click={() => SUPPORTS.isPhone ? COMMON.openURI(link.url) : copyToClipboard(link.url, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(link.url)}>{link.label}</button>
                 {/each}
               </div>
             </div>
@@ -284,37 +303,38 @@
 <style>
   .about {
     overflow: hidden;
-    border-radius: .8rem;
+    border-radius: var(--base-border-radius, .4rem);
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Headline stats bar: score in its own plate, followed by format, episodes/length and popularity parted by dots. */
+  /* Compact headline stats bar: score badge + format, episodes, airing status, popularity on one tight line. */
   .stats {
     list-style: none;
-    row-gap: .6rem;
-    padding: 1.2rem 1.8rem;
-    font-size: 1.45rem;
+    row-gap: .4rem;
+    padding: .95rem 1.4rem;
+    font-size: 1.35rem;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.78);
   }
   .stat {
     margin: 0;
-    min-height: 2.8rem;
+    min-height: 2.5rem;
   }
   .stat + .stat::before {
     content: '';
-    width: .4rem;
-    height: .4rem;
-    margin: 0 1.2rem;
+    width: .35rem;
+    height: .35rem;
+    margin: 0 .9rem;
     border-radius: 50%;
-    background: hsla(var(--white-color-hsl), 0.3);
+    background: hsla(var(--white-color-hsl), 0.28);
   }
   .stat.score {
-    padding: 0 1rem;
+    padding: 0 .85rem;
     border-radius: var(--base-border-radius, .4rem);
     background: hsla(var(--white-color-hsl), 0.1);
   }
   .stat.score + .stat {
-    margin-left: 1.4rem;
+    margin-left: 1rem;
   }
   .stat.score + .stat::before {
     display: none;
@@ -322,48 +342,50 @@
   .stats :global(.stat-icon) {
     opacity: .72;
   }
-  /* The facts share the panel's whole width as equal cells parted by hairlines. When they no longer fit on one line the last
-     line's cells widen to fill it, so no line ends in an empty half. The cells draw their own left and bottom hairlines; the
-     outermost ones are pushed one pixel out of sight. */
+  /* Compact symmetric grid: 4 equal columns on desktop/TV, symmetric 2x2 on narrow/phone. */
   .facts-clip {
     overflow: hidden;
   }
   .facts {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     margin: 0 0 calc(var(--base-border-width, 1px) * -1) calc(var(--base-border-width, 1px) * -1);
   }
+  @media (max-width: 576px) {
+    .facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .fact {
-    flex: 1 1 11.5rem;
     min-width: 0;
-    padding: 1.4rem 1.6rem 1.5rem;
+    padding: .95rem 1.35rem 1.05rem;
     border-left: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
     border-bottom: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
   .fact dt, .more-fact dt, .row-label {
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     font-weight: 600;
-    letter-spacing: .08em;
-    line-height: 1.4;
+    letter-spacing: .07em;
+    line-height: 1.3;
     text-transform: uppercase;
     color: hsla(var(--white-color-hsl), 0.45);
   }
   .fact dd {
     display: flex;
     align-items: center;
-    margin: .3rem 0 0;
-    font-size: 1.5rem;
+    margin: .2rem 0 0;
+    font-size: 1.4rem;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.3;
     color: hsl(var(--white-color-hsl));
     overflow-wrap: anywhere;
   }
   /* A show that is airing now. */
   .airing-dot {
     flex: none;
-    width: .7rem;
-    height: .7rem;
-    margin-right: .7rem;
+    width: .65rem;
+    height: .65rem;
+    margin-right: .55rem;
     border-radius: 50%;
     background: var(--success-color);
   }
@@ -371,79 +393,126 @@
   .split {
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Genres and tags share one wrapping line: genres first, few and filled; tags after them, many and only outlined. */
-  .chips {
+
+  /* Unified mobile-style genres + collapsible tags grid across PC, TV, and Phone (rectangular design tokens). */
+  .meta-tags {
+    padding: 1.15rem 1.4rem;
+  }
+  .genre-strip {
     display: flex;
     flex-wrap: wrap;
     gap: .6rem;
-    padding: 1.6rem 1.8rem;
   }
-  .chip {
+  .genre-chip {
     display: inline-flex;
     align-items: center;
-    gap: .5rem;
-    height: 3rem;
+    height: 2.8rem;
     padding: 0 1.1rem;
-    border: var(--base-border-width, 1px) solid transparent;
-    border-radius: 99rem;
-    font-size: 1.3rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.25rem;
+    font-weight: 600;
     line-height: 1;
     white-space: nowrap;
-    background: transparent;
   }
-  .chip.genre {
-    padding: 0 1.3rem;
-    color: hsl(var(--white-color-hsl));
+  .tags-toggle {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    width: 100%;
+    height: 3.4rem;
+    margin-top: .9rem;
+    padding: 0 1rem 0 1.2rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-size: 1.3rem;
     font-weight: 600;
-    background: hsla(var(--white-color-hsl), 0.1);
+    text-align: left;
+    transition: background-color .15s ease, color .15s ease;
   }
-  .chip.tag {
-    color: hsla(var(--white-color-hsl), 0.7);
-    border-color: hsla(var(--white-color-hsl), 0.1);
+  .tags-toggle:hover, .tags-toggle:focus-visible {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
-  .tag-inner {
-    display: inline-flex;
-    align-items: baseline;
-    gap: .5rem;
+  .genre-strip:empty + .tags-toggle,
+  .meta-tags > .tags-toggle:first-child {
+    margin-top: 0;
   }
-  .tag-rank {
-    font-size: 1.15rem;
+  .tags-count {
+    color: hsla(var(--white-color-hsl), 0.5);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.42);
   }
-  /* A spoiler tag keeps its place and its length, unreadable until it is clicked. */
-  .chip.spoiler {
-    border-style: dashed;
-    border-color: hsla(var(--white-color-hsl), 0.16);
+  .tag-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: .6rem;
+    margin-top: .75rem;
   }
-  .chip.spoiler :global(.spoiler-icon) {
+  .tag-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    min-width: 0;
+    height: 3.1rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-size: 1.25rem;
+    text-align: left;
+    overflow: hidden;
+    transition: background-color .15s ease, color .15s ease;
+  }
+  /* How much of the show the tag is, as a thin bar along the row's foot. */
+  .tag-row::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: var(--share, 0%);
+    height: .2rem;
+    background: hsla(var(--white-color-hsl), 0.22);
+  }
+  .tag-row.spoiler {
+    border: var(--base-border-width, 1px) dashed hsla(var(--white-color-hsl), 0.16);
+  }
+  .tag-row.spoiler:hover, .tag-row.spoiler:focus-visible {
+    background: var(--gray-color-light);
+  }
+  .tag-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-share {
+    flex-shrink: 0;
+    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .tag-row.spoiler :global(.spoiler-icon) {
     flex: none;
     opacity: .55;
   }
-  .chip.spoiler:hover, .chip.spoiler:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.07);
-  }
-  .chip.more {
-    padding: 0 .9rem;
-    font-weight: 500;
-    color: hsla(var(--white-color-hsl), 0.6);
-  }
-  .chip.more:hover, .chip.more:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.07);
-  }
-  /* The rest of the show's facts: the same small label over its value as the top line, in as many columns as fit; the longer
-     ones (studios, producers, other names, rankings, links) each on a line of their own. */
+
+  /* The rest of the show's facts behind "More details". */
   .more-panel {
     display: grid;
-    gap: 1.8rem;
-    padding: 1.8rem;
+    gap: 1.6rem;
+    padding: 1.5rem 1.4rem;
   }
   .more-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-    gap: 1.6rem 1.8rem;
+    gap: 1.4rem 1.6rem;
     margin: 0;
   }
   .more-fact, .more-row {
@@ -478,8 +547,8 @@
     padding: .4rem 1rem;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: hsla(var(--white-color-hsl), 0.8);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.82);
     font-size: 1.25rem;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
@@ -490,7 +559,7 @@
   }
   .link:hover, .link:focus-visible {
     color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.12);
+    background: var(--gray-color-light);
   }
   /* The fold's own line at the foot of the panel. */
   .more-toggle {
@@ -518,43 +587,134 @@
   .chevron.up {
     rotate: 180deg;
   }
-  /* A TV: the small capitals over each fact read from a sofa (10.6 pixels at 960). */
-  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label { font-size: 1.3rem; }
-  /*
-   * A touch screen and a TV: the small capitals over each fact and a tag's share read at arm's length, each label still on one
-   * line (a cell is at least as wide as its label), and the spoiler and "more" chips are big enough for a thumb (review of 4 Dec).
-   */
+
+  /* Native Android TV: readable sofa sizing + crisp rectangular solid-white focus surfaces. */
+  :global(:root.tv) .fact { min-width: auto; }
+  :global(:root.tv) .fact dt,
+  :global(:root.tv) .more-fact dt { white-space: nowrap; }
+  :global(:root.tv) .fact dt,
+  :global(:root.tv) .more-fact dt,
+  :global(:root.tv) .row-label,
+  :global(:root.tv) .genre-chip,
+  :global(:root.tv) .tags-toggle,
+  :global(:root.tv) .tag-row,
+  :global(:root.tv) .tag-share,
+  :global(:root.tv) .rank,
+  :global(:root.tv) .link,
+  :global(:root.tv) .more-toggle { font-size: 1.35rem; }
+  :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+  :global(:root.tv) .tags-toggle,
+  :global(:root.tv) .tag-row.spoiler,
+  :global(:root.tv) .link,
+  :global(:root.tv) .more-toggle {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .tags-toggle:focus,
+  :global(:root.tv) .tag-row.spoiler:focus,
+  :global(:root.tv) .link:focus,
+  :global(:root.tv) .more-toggle:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .tags-toggle:focus .tags-count {
+    color: rgba(14, 16, 21, 0.65) !important;
+  }
+  :global(:root.tv) .tags-toggle:focus :global(svg),
+  :global(:root.tv) .tag-row.spoiler:focus :global(svg),
+  :global(:root.tv) .link:focus :global(svg),
+  :global(:root.tv) .more-toggle:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+    opacity: 1;
+  }
+
   @media (pointer: coarse) {
     .fact dt, .more-fact dt, .row-label { font-size: 1.3rem; }
     .fact { min-width: auto; }
     .fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-    .tag-rank { font-size: 1.3rem; }
-    button.chip { min-height: 3.8rem; }
-    /* The rankings, the site links and the "More details" switch readable on a phone, the links and the switch big enough for a thumb (review of 4 Dec). */
     .rank, .link, .more-toggle { font-size: 1.3rem; }
     .link, .more-toggle { height: auto; min-height: var(--button-height); }
   }
-  :global(:root.tv) .fact { min-width: auto; }
-  :global(:root.tv) .fact dt { white-space: nowrap; }
-  :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-  :global(:root.tv) .tag-rank { font-size: 1.3rem; }
-  @media (hover: none) and (pointer: none) {
-    .fact dt, .more-fact dt, .row-label { font-size: 1.3rem; }
-    .fact { min-width: auto; }
-    .fact dt { white-space: nowrap; }
-    .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-    .tag-rank { font-size: 1.3rem; }
+
+  /* Android Phone (:root.phone): compact borderless card matching mobile app proportions. */
+  :global(:root.phone) .about {
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
-  /* A TV: the labels over the facts, the genre and tag chips and a tag's share at the TV's text size (13 pixels at 960), each
-     label still on one line ("Episode Duration" keeps a column wide enough; review of 4 Dec). The rankings, the site links and
-     the "More details" switch too (review of 4 Dec). */
-  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .chip, :global(:root.tv) .tag-rank, :global(:root.tv) .rank, :global(:root.tv) .link, :global(:root.tv) .more-toggle { font-size: 1.35rem; }
-  :global(:root.tv) .more-fact dt { white-space: nowrap; }
-  :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
-  @media (hover: none) and (pointer: none) {
-    .fact dt, .more-fact dt, .row-label, .chip, .tag-rank, .rank, .link, .more-toggle { font-size: 1.35rem; }
-    .more-fact dt { white-space: nowrap; }
-    .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+  :global(:root.phone) .stats {
+    padding: 8px 11px;
+    font-size: 12.5px;
+    row-gap: 4px;
+  }
+  :global(:root.phone) .stat {
+    min-height: 22px;
+  }
+  :global(:root.phone) .stat + .stat::before {
+    margin: 0 7px;
+  }
+  :global(:root.phone) .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :global(:root.phone) .fact {
+    padding: 7px 11px;
+  }
+  :global(:root.phone) .fact dt,
+  :global(:root.phone) .more-fact dt,
+  :global(:root.phone) .row-label {
+    font-size: 9.5px;
+  }
+  :global(:root.phone) .fact dd,
+  :global(:root.phone) .more-fact dd {
+    font-size: 12.5px;
+    margin-top: 1px;
+  }
+  :global(:root.phone) .meta-tags {
+    padding: 10px 11px;
+  }
+  :global(:root.phone) .genre-strip {
+    gap: 6px;
+  }
+  :global(:root.phone) .genre-chip {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .tags-toggle {
+    height: 32px;
+    margin-top: 8px;
+    padding: 0 8px 0 10px;
+    font-size: 12.5px;
+  }
+  :global(:root.phone) .tag-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 6px;
+  }
+  :global(:root.phone) .tag-row {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+  :global(:root.phone) .tag-share {
+    font-size: 10.5px;
+  }
+  :global(:root.phone) .more-panel {
+    padding: 10px 11px;
+    gap: 10px;
+  }
+  :global(:root.phone) .more-toggle {
+    height: 32px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .rank,
+  :global(:root.phone) .link {
+    min-height: 26px;
+    padding: 3px 8px;
+    font-size: 11.5px;
   }
 </style>

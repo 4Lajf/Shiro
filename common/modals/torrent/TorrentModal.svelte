@@ -25,6 +25,22 @@
   }
 </script>
 
-<SoftModal class='m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
+<SoftModal class='torrent-modal-sheet m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
   <TorrentResults search={modal.value[modal.TORRENT_MENU].data} {close} />
 </SoftModal>
+
+<style>
+  @media (max-width: 575px) {
+    :global(.torrent-modal-sheet) {
+      margin-left: 0 !important;
+      margin-right: 0 !important;
+      border-radius: 0 !important;
+    }
+  }
+  :global(:root.phone) :global(.torrent-modal-sheet) {
+    z-index: 90 !important;
+    padding-top: max(12px, var(--safe-area-top, 0px)) !important;
+    padding-bottom: max(12px, var(--safe-area-bottom, 0px)) !important;
+    background: var(--phone-bg, hsl(220, 12%, 7%)) !important;
+  }
+</style>

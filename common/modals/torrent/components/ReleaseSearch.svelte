@@ -125,7 +125,6 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
-  import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
@@ -404,7 +403,7 @@
     let got
     if ($status === 'offline') got = { status: 'unreachable', message: 'You are offline. Connect to the internet to look for episodes.' }
     else if (!activeClient && !String(settings.value?.releaseIndexUrl || '').trim()) {
-      got = { status: 'unreachable', message: 'No custom release source URL is configured. Set your own source URL in Settings → Extensions, or turn off the custom release source to use extensions.' }
+      got = { status: 'unreachable', message: 'No release source is configured. Install an extension in Settings → Extensions to find episodes.' }
     } else {
       got = await loadRankedModal({
         client: activeClient,
@@ -442,8 +441,6 @@
     if (got.status === 'ok' || got.status === 'none') {
       const notAired = notAiredYet()
       if (notAired) return Promise.resolve({ errors: [{ message: [airsLine(notAired.what, notAired.at).line] }], errorCardOnly: true, notAired })
-      // Only streamed officially: "No results found." and the line under it that opens the show's page.
-      if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: ['There is no download of this episode.'] }], errorCardOnly: true, officialOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
       // unless nothing is promised for it (a Completed or Dropped show is never waited for: `waitPromise`).
       return Promise.resolve({ errors: [{ message: emptyWindowLines('none', promised) }], errorCardOnly: true })
@@ -629,15 +626,6 @@
   $: if (rankMode && search) rankList({ ...search }, wantRes)
   // (`promised` is read by rankErrors: the card is worked out again once it is known.)
   $: errors = rankMode ? (promised, rankErrors(ranked)) : (extRanked ? (promised, rankErrors(extRanked)) : getErrors({ ...search }, queries))
-  $: streams = officialStreams(search?.media)
-  /** The show's info page, opened on its videos (trailers and the official streams). */
-  function openShowVideos () {
-    const media = search?.media
-    if (!media) return
-    modal.close(modal.TORRENT_MENU)
-    modal.open(modal.ANIME_DETAILS, media)
-    setTimeout(() => modal.open(modal.TRAILER), 400)
-  }
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
@@ -1540,6 +1528,7 @@
    * @param {string} url
    */
   function openExternal (url) {
+    if (SUPPORTS.isTV) return
     if (!/^https?:\/\//i.test(String(url || ''))) return
     window.open(url, '_blank', 'noreferrer,noopener')
     mirrorFor = null
@@ -1583,9 +1572,9 @@
 </script>
 <div bind:this={containerEl}>
   <div class='controls w-full bg-very-dark position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10'>
-    <div class='d-flex'>
+    <div class='d-flex align-items-center release-header-row'>
       <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
-      <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+      <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 release-close-btn' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
       <div class='position-absolute top-0 left-0 w-full h-full z--1 pointer-events-none'>
         <div class='position-absolute w-full h-full overflow-hidden' >
           <!-- Widest artwork first (owner 2026-11-02: "the image in the background is low quality"). The header is ~1440 device px wide:
@@ -1615,7 +1604,7 @@
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder={WORDS.filterOrPaste} bind:value={searchText} />
+        placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste} bind:value={searchText} />
     </div>
     <div class='toolbar-row d-flex flex-nowrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
@@ -1631,9 +1620,9 @@
           </span>
           </button>
         </div>
-        <div class='d-flex align-items-center mr-5' style='width: calc(5.2rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important' title='Episode'>
+        <div class='d-flex align-items-center mr-5 episode-num-wrap' style='width: calc(5.2rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important'>
           <Clapperboard size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <input type='number' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
+          <input type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
       </div>
       <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"; 14 Nov, R8: the
@@ -1677,9 +1666,9 @@
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
         </div>
         <div class='d-flex align-items-center position-relative'>
-          <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
-            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
+            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer d-flex align-items-center position-relative'>
+              <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
               {qualityLabel}
             </button>
           </NestedDropdown>
@@ -1687,7 +1676,7 @@
       </div>
     </div>
   </div>
-  <div class='mt-15 mb-sm-15 px-30'>
+  <div class='mt-15 mb-sm-15 px-30 release-body'>
     <!-- A Usenet row could not be downloaded by any route the user has set up. Names the
          missing piece and links straight to it, rather than saying "failed". -->
     {#if directFailure}
@@ -1706,7 +1695,7 @@
         <div class='d-flex flex-wrap flex-shrink-0'>
           {#if directFailure.nzb}
             <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
-          {:else if CLIENT_HELPS.has(directFailure.reason)}
+          {:else if CLIENT_HELPS.has(directFailure.reason) && !SUPPORTS.isTV}
             <a
               class='btn btn-sm bg-primary text-white d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
               href='https://sabnzbd.org/downloads'
@@ -1744,17 +1733,8 @@
           <!-- Nothing to download for this episode (not aired yet, or nobody uploaded it): one click and it is downloaded when a
                release exists, for a show that is not downloaded for by itself (owner 2026-11-11). -->
           {#if rankMode && search?.media?.id && (errorResult.notAired || emptyEnding === 'none')}
-            <div class='text-center when-available' class:after-streams={errorResult.officialOnly && streams.length}>
+            <div class='text-center when-available'>
               <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} />
-            </div>
-          {/if}
-          <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
-               no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
-               trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->
-          {#if (errorResult.officialOnly || errorResult.errors?.[0]?.message === 'found no results') && streams.length}
-            <div class='text-center text-muted font-size-16 official-streams'>
-              <div>You can watch it on an official streaming site.</div>
-              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mt-10' on:click={openShowVideos}>Show where to watch</button>
             </div>
           {/if}
         </div>
@@ -1918,13 +1898,18 @@
               <button type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
                 {col.label}{#if rawSort.key === col.key}<svelte:component this={rawSort.desc ? ChevronDown : ChevronUp} size='1.3rem' class='ml-5 flex-shrink-0' />{/if}
               </button>
-              <button type='button' class='raw-resize' aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:keydown={(e) => keyRawResize(e, col)} on:click|stopPropagation />
+              <button type='button' class='raw-resize' tabindex={SUPPORTS.isTV ? -1 : 0} aria-hidden={SUPPORTS.isTV ? 'true' : undefined} aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:keydown={(e) => keyRawResize(e, col)} on:click|stopPropagation />
             </div>
           {/each}
         </div>
         {#each sortedRaw as result}
           <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
+        {#if !$results?.resolved && !sortedRaw.length}
+          {#each Array.from({ length: 12 }) as _}
+            <TorrentCardSk type='raw' />
+          {/each}
+        {/if}
       </div>
     {/if}
     {#if queries && !errorCardOnly}
@@ -2077,23 +2062,18 @@
 {/if}
 
 <style>
-  /* Right under "No results found." (the card above is a fixed-height box with that one line in its middle). */
-  .official-streams {
-    margin-top: -17rem;
-    position: relative;
-  }
-  /* Under the card's lines (the card is a tall box with its text in the middle), as the official-streams line is. */
+  /* Under the card's lines (the card is a tall box with its text in the middle). */
   .when-available {
     margin-top: -15rem;
     position: relative;
   }
-  .when-available.after-streams {
-    margin-top: 1rem;
-  }
 
   .mirror-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100010;
     white-space: normal;
     display: flex;
@@ -2102,7 +2082,10 @@
   }
   .mirror-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: 0;
     padding: 0;
     background: hsla(var(--black-color-hsl), 0.7);
@@ -2298,6 +2281,62 @@
   .raw-head-cell:hover {
     color: #fff;
   }
+  /* Native Android TV Tier 2/4 focus on release toolbar buttons, section tabs, and raw table header sort controls. */
+  :global(:root.tv) .section-tabs {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+  :global(:root.tv) .toolbar-row button.form-control:focus,
+  :global(:root.tv) .toolbar-row input.form-control:focus,
+  :global(:root.tv) .section-tab:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .long-input:focus-within :global(svg) {
+    color: rgba(255, 255, 255, 0.88) !important;
+  }
+  :global(:root.tv) .autoplay-wrap:focus-within :global(svg),
+  :global(:root.tv) .episode-num-wrap:focus-within :global(svg),
+  :global(:root.tv) .toolbar-row button.form-control:focus :global(svg),
+  :global(:root.tv) .tab-more-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .section-tab:focus .tab-count {
+    color: rgba(14, 16, 21, 0.72) !important;
+    opacity: 1;
+  }
+  :global(:root.tv) .raw-head-cell:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .mirror-item:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .mirror-item:focus .text-white-50 {
+    color: rgba(14, 16, 21, 0.68) !important;
+  }
+  :global(:root.tv) .swr-refresh-dismiss:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+  }
+  :global(:root.tv) .raw-resize {
+    display: none;
+  }
+  :global(:root.tv) .unavailable:focus-within {
+    opacity: 1;
+  }
 
   .section-note {
     white-space: normal;
@@ -2377,21 +2416,83 @@
   .mt-80 {
     margin-top: 8rem;
   }
-  /* A phone: the empty list's message right under the controls, its box only as tall as its lines, and the lines under it
-     right after them, instead of a tall box that left the message at the window's foot (review of 4 Dec). */
-  @media (pointer: coarse) and (max-width: 575px) {
-    .mt-80 { margin-top: 2rem; }
-    .mt-80 :global(.h-410) { height: auto; }
-    .official-streams, .when-available { margin-top: 1rem; }
+  /* A phone: balanced proportions for the release sheet: edge-to-edge safe-area header, properly aligned title + close button,
+     comfortable padding, evenly spaced controls, and an empty state that sits cleanly under the controls instead of floating. */
+  @media (max-width: 575px) {
+    .controls {
+      padding: calc(1.2rem + var(--safe-area-top, 0px)) 1.4rem 1.2rem !important;
+      margin-bottom: 0.6rem !important;
+    }
+    .release-header-row {
+      gap: 1rem;
+    }
+    .title {
+      font-size: 2.05rem !important;
+      line-height: 1.25;
+      margin-right: 0 !important;
+    }
+    .release-close-btn {
+      margin-top: 0 !important;
+      width: 3.6rem;
+      height: 3.6rem;
+    }
+    .controls :global(.long-input) {
+      margin-top: 1.2rem !important;
+    }
+    .toolbar-row {
+      flex-wrap: wrap !important;
+      gap: 0.7rem;
+      margin-top: 0.9rem !important;
+    }
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .toolbar-left > div {
+      margin-right: 0 !important;
+    }
+    .autoplay-wrap {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-left: 0 !important;
+      flex: 0 1 auto;
+    }
+    .toolbar-right > div {
+      margin-right: 0 !important;
+    }
+    .release-body {
+      padding-left: 1.4rem !important;
+      padding-right: 1.4rem !important;
+      padding-bottom: calc(2rem + var(--safe-area-bottom, 0px));
+      margin-top: 1rem !important;
+    }
+    .mt-80 {
+      margin-top: 2.4rem;
+    }
+    .mt-80 :global(.h-410) {
+      height: auto;
+      min-height: 14rem;
+    }
+    .when-available {
+      margin-top: 1.2rem;
+    }
   }
   /* A TV: the same, so the message is not left low under a tall empty box (review of 4 Dec). */
   :global(:root.tv) .mt-80 { margin-top: 2rem; }
   :global(:root.tv) .mt-80 :global(.h-410) { height: auto; }
-  :global(:root.tv) .official-streams, :global(:root.tv) .when-available { margin-top: 1rem; }
+  :global(:root.tv) .when-available { margin-top: 1rem; }
   @media (hover: none) and (pointer: none) {
     .mt-80 { margin-top: 2rem; }
     .mt-80 :global(.h-410) { height: auto; }
-    .official-streams, .when-available { margin-top: 1rem; }
+    .when-available { margin-top: 1rem; }
   }
   .px-25 {
     padding-left: 2.5rem;

@@ -6,20 +6,22 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import zlib from 'node:zlib'
 import { spawnSync } from 'node:child_process'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 export const CLIP_ENGINE_RELEASE = 'b6.1.1'
 export const CLIP_ENGINE_DOWNLOAD_BASE = 'https://github.com/eugeneware/ffmpeg-static/releases/download'
-export const SUPPORTED_CLIP_PLATFORMS = Object.freeze(new Set([
-  'win32-x64',
-  'darwin-arm64',
-  'darwin-x64',
-  'linux-x64',
-  'linux-arm64'
-]))
+export const CLIP_ENGINE_SHA256 = Object.freeze({
+  'win32-x64': '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+  'darwin-arm64': '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa',
+  'darwin-x64': '929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106',
+  'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
+  'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0'
+})
+export const SUPPORTED_CLIP_PLATFORMS = Object.freeze(new Set(Object.keys(CLIP_ENGINE_SHA256)))
 
 export function getPlatformClipAsset (platform = process.platform, arch = process.arch) {
   const key = `${platform}-${arch}`
@@ -29,6 +31,7 @@ export function getPlatformClipAsset (platform = process.platform, arch = proces
     key,
     binaryName,
     release: CLIP_ENGINE_RELEASE,
+    sha256: CLIP_ENGINE_SHA256[key],
     url: `${CLIP_ENGINE_DOWNLOAD_BASE}/${CLIP_ENGINE_RELEASE}/ffmpeg-${platform}-${arch}.gz`
   }
 }
@@ -39,6 +42,7 @@ export function createClipEngineManager ({
   arch = process.arch,
   fetchImpl = fetch,
   verifyBinaryImpl = null,
+  expectedSha256 = null,
   onChanged = () => {}
 } = {}) {
   const engineDir = path.resolve(String(rootDir || ''))
@@ -114,6 +118,11 @@ export function createClipEngineManager ({
     activeDownloadPromise = (async () => {
       const partPath = `${binaryPath}.part`
       try {
+        const pinnedSha256 = String(expectedSha256 || asset.sha256 || '').trim().toLowerCase()
+        if (!/^[a-f0-9]{64}$/.test(pinnedSha256)) {
+          throw new Error('Clip Maker integrity checksum is missing for this platform.')
+        }
+
         await fs.promises.mkdir(engineDir, { recursive: true })
         emit({ state: 'downloading', percent: 0, downloadedBytes: 0, totalBytes: 0 })
 
@@ -129,20 +138,42 @@ export function createClipEngineManager ({
         const totalBytes = Number(res.headers?.get?.('content-length')) || 0
         let downloadedBytes = 0
         let lastPercent = -1
+        const hasher = crypto.createHash('sha256')
 
         const nodeReadable = Readable.fromWeb(res.body)
-        nodeReadable.on('data', (chunk) => {
-          downloadedBytes += chunk.length
-          const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0
-          if (percent !== lastPercent) {
-            lastPercent = percent
-            emit({ state: 'downloading', percent, downloadedBytes, totalBytes })
+        const hashTap = new Transform({
+          transform (chunk, _enc, cb) {
+            hasher.update(chunk)
+            downloadedBytes += chunk.length
+            const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0
+            if (percent !== lastPercent) {
+              lastPercent = percent
+              emit({ state: 'downloading', percent, downloadedBytes, totalBytes })
+            }
+            cb(null, chunk)
           }
         })
 
         const gunzip = zlib.createGunzip()
+        const maxUncompressedBytes = 256 * 1024 * 1024
+        let uncompressedBytes = 0
+        const sizeGuard = new Transform({
+          transform (chunk, _enc, cb) {
+            uncompressedBytes += chunk.length
+            if (uncompressedBytes > maxUncompressedBytes) {
+              cb(new Error('Downloaded Clip Maker add-on exceeded maximum allowed size.'))
+              return
+            }
+            cb(null, chunk)
+          }
+        })
         const outStream = fs.createWriteStream(partPath)
-        await pipeline(nodeReadable, gunzip, outStream)
+        await pipeline(nodeReadable, hashTap, gunzip, sizeGuard, outStream)
+
+        const actualSha256 = hasher.digest('hex')
+        if (actualSha256 !== pinnedSha256) {
+          throw new Error('Downloaded Clip Maker add-on failed integrity check.')
+        }
 
         if (platform !== 'win32') {
           try { await fs.promises.chmod(partPath, 0o755) } catch {}

@@ -84,8 +84,11 @@
     padding: 0 1rem;
     border: 0;
     border-radius: 0.5rem;
+    background: rgba(148, 163, 184, 0.22);
     background: color-mix(in srgb, var(--note-hue) 20%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.4);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
+    color: #e2e8f0;
     color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
     font-family: inherit;
     font-size: 1.3rem;
@@ -119,10 +122,23 @@
     scale: 1 !important;
     transition: background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
   }
+  :global(:root.tv) .anime-note.is-button {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .anime-note.is-button:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+  }
   .anime-note.is-button:hover,
   .anime-note.is-button:focus-visible {
+    background: rgba(148, 163, 184, 0.34);
     background: color-mix(in srgb, var(--note-hue) 32%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.65);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
+    color: #f8fafc;
     color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
   }
   /* No note yet: the same shape, with no colour of its own. */

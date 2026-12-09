@@ -258,7 +258,7 @@
           </span>
           {#await notesOf(notesVersion)}
             <span class='sub-dot' aria-hidden='true'>·</span>
-            <span class='skeloader rounded date-sk bg-ske'></span>
+            <span class='skeloader rounded date-sk'></span>
           {:then changelog}
             {#if changelog?.entry?.date}
               <span class='sub-dot' aria-hidden='true'>·</span>
@@ -289,7 +289,7 @@
               <div class='notice-text'>
                 May contain experimental changes and bugs.{#if !semver.prerelease(view.current)}{' '}Once installed, you cannot downgrade back to stable.{/if}
               </div>
-              {#if isLesser}
+              {#if isLesser && !SUPPORTS.isTV}
                 <div class='notice-text mt-4'>
                   Upgrading from an earlier version? <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
                 </div>
@@ -302,7 +302,7 @@
             <div class='min-w-0'>
               <div class='notice-title'>Multiple versions behind</div>
               <div class='notice-text'>
-                Some intermediate updates are skipped here. <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.
+                Some intermediate updates are skipped here.{#if !SUPPORTS.isTV} <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.{/if}
               </div>
             </div>
           </div>
@@ -495,6 +495,7 @@
     display: inline-block;
     width: 7.5rem;
     height: 1.2rem;
+    background: var(--dark-color-very-light);
   }
   .update-close {
     width: 3.2rem;
@@ -783,10 +784,61 @@
   .dialog-btn-primary.is-progress::before {
     content: '';
     position: absolute;
-    inset: 0 auto 0 0;
+    top: 0;
+    bottom: 0;
+    left: 0;
     width: var(--progress-pct, 0%);
     background: hsl(204, 74%, 46%);
     transition: width 0.25s ease;
+  }
+  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important). */
+  :global(:root.tv) .dialog-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .dialog-btn-cancel:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .dialog-btn-primary:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    opacity: 1 !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-cta, 1.07)) !important;
+  }
+  :global(:root.tv) .update-close,
+  :global(:root.tv) .notes-ext-link,
+  :global(:root.tv) .notes-more-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .update-close:focus {
+    outline: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12)) !important;
+  }
+  :global(:root.tv) .update-close:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .inline-link:focus,
+  :global(:root.tv) .notes-ext-link:focus,
+  :global(:root.tv) .notes-more-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .notes-ext-link:focus :global(svg),
+  :global(:root.tv) .notes-more-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .btn-label {
     position: relative;

@@ -12,7 +12,7 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   export let settings
-  const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING'], ['Not on List', 'NOTONLIST']]
+  const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING']]
 
   const THEME_OPTIONS = [
     { value: 'default-dark', label: 'Default (Dark)' },
@@ -68,7 +68,7 @@
 
 <SettingCard title='Scale' description='Size of text, buttons and everything else.'>
   <div class='form-group w-160 flex-shrink-0 my-auto'>
-    <input class='scale-slider w-full' type='range' id='ui-scale' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()}/>
+    <input class='scale-slider w-full' type='range' id='ui-scale' min='0.5' max='2' step='0.05' style='--range-pct: {Math.round(((settings.uiScale - 0.5) / 1.5) * 100)}%' bind:value={settings.uiScale} on:change={() => setScale()}/>
     <div class='d-flex align-items-center justify-content-center gap-2 position-relative'>
       <strong>{Math.round(settings.uiScale * 100)}%</strong>
       <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /><span class='ml-5'>Reset</span></button>
@@ -146,13 +146,15 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
-    <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-{#if SUPPORTS.isAndroid}
+{#if !SUPPORTS.isAndroid || SUPPORTS.isTV}
+  <SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
+      <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
+{#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
   <SettingCard title='Expandable lists' description='Lists on a show page, like recommendations, open as dropdowns instead of scrolling sideways. Scrolling suits small screens better.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='toggle-list' bind:checked={settings.toggleList} />
@@ -208,7 +210,7 @@
   </SettingCard>
 {/if}
 
-{#if Helper.isAuthorized()}
+{#if Helper.hasList()}
   <SettingCard title='Hide my anime' description='Hide shows already on your list from the default home sections.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hide-my-anime' bind:checked={settings.hideMyAnime} />
@@ -228,7 +230,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
+    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
   </div>
 </SettingCard>
 
@@ -264,7 +266,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Section</span></button>
+    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Section</span></button>
   </div>
 </SettingCard>
 
@@ -281,56 +283,28 @@
   </SettingCard>
 {/if}
 
-<h4 class='mb-10 font-weight-bold'>Advanced</h4>
+{#if SUPPORTS.angle || !SUPPORTS.isTV}
+  <h4 class='mb-10 font-weight-bold'>Advanced</h4>
 
-{#if SUPPORTS.angle}
-  <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
-    <SelectMenu variant='control' class='bg-dark w-300 mw-full' label='Graphics backend' options={ANGLE_OPTIONS} bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)} />
-  </SettingCard>
+  {#if SUPPORTS.angle}
+    <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
+      <SelectMenu variant='control' class='bg-dark w-300 mw-full' label='Graphics backend' options={ANGLE_OPTIONS} bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)} />
+    </SettingCard>
+  {/if}
+
+  {#if !SUPPORTS.isTV}
+    <SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables. For advanced users.'>
+      <div class='d-flex flex-column'>
+        <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
+        <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
+      </div>
+    </SettingCard>
+  {/if}
 {/if}
-
-<SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables. For advanced users.'>
-  <div class='d-flex flex-column'>
-    <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
-    <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
-  </div>
-</SettingCard>
 
 <style>
   .scale-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 2.2rem;
     margin-bottom: 0.4rem;
-    background: transparent;
-    cursor: pointer;
-  }
-  .scale-slider::-webkit-slider-runnable-track {
-    height: 0.45rem;
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.16);
-  }
-  .scale-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 1.5rem;
-    height: 1.5rem;
-    margin-top: -0.525rem;
-    border: 0;
-    border-radius: 50%;
-    background: hsl(var(--white-color-hsl));
-    box-shadow: 0 0.1rem 0.4rem hsla(var(--black-color-hsl), 0.5);
-    transition: transform 0.12s ease;
-  }
-  .scale-slider:hover::-webkit-slider-thumb {
-    transform: scale(1.12);
-  }
-  /* A touch screen: a taller strip a finger can grab, with the same thin line drawn in its middle (it was 19 pixels
-     tall on a phone; review of 3 Dec). */
-  @media (pointer: coarse) {
-    .scale-slider {
-      height: 4.2rem;
-    }
   }
   .w-480 {
     width: 48rem;

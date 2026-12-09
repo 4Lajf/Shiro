@@ -1,5 +1,6 @@
 import { chooseNext } from './dpadChoice.js'
 import { layerInfoOf, clippedBox } from './dpadNavigate.js'
+import { isElementShown } from './windowFocus.js'
 import { registerBackOverlay } from '@/modules/navigation.js'
 
 /**
@@ -13,7 +14,7 @@ const open = []
 /** The clicks whose press only closed a panel: the window under the panel must not also act on them. @type {WeakSet<Event>} */
 const closingClicks = new WeakSet()
 
-const CONTROLS = 'button:not([disabled], [tabindex="-1"]), [tabindex]:not([tabindex="-1"], [disabled])'
+const CONTROLS = 'button:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])'
 const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
 /** The bars a phone keeps at the foot of the screen: the bottom navigation and the downloads bar above it. */
 const BOTTOM_BARS = '.navbar-fixed-bottom, .app-bottom-dock'
@@ -140,7 +141,7 @@ export function popover (node, options) {
     current.close({ outside: true })
   }
 
-  const controls = () => /** @type {HTMLElement[]} */ ([...node.querySelectorAll(CONTROLS)]).filter((el) => el.checkVisibility?.() ?? true)
+  const controls = () => /** @type {HTMLElement[]} */ ([...node.querySelectorAll(CONTROLS)]).filter((el) => isElementShown(el))
 
   /** Escape, wherever the focus is (a window that asks escapePopover first never lets it come this far). @param {KeyboardEvent} event */
   function escaped (event) {

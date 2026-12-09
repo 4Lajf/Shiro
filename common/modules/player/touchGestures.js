@@ -9,10 +9,11 @@
  */
 
 const SWIPE_THRESHOLD_PX = 18
-const DOUBLE_TAP_WINDOW_MS = 300
+const DOUBLE_TAP_WINDOW_MS = 260
 const DOUBLE_TAP_MAX_DIST_PX = 72
 const PINCH_OUT_RATIO = 1.18
 const PINCH_IN_RATIO = 0.84
+const EDGE_EXCLUSION_PX = 32
 
 function touchDistance (t1, t2) {
   const dx = t1.clientX - t2.clientX
@@ -84,8 +85,18 @@ export function createTouchGestureHandler (opts = {}) {
       return { handled: true }
     }
     if (touches.length === 1) {
+      const x = touches[0].clientX - offsetX
+      const offsetY = Number(rect?.top) || 0
+      const y = touches[0].clientY - offsetY
+      // Exclude outermost 32px bezel on all 4 edges so Android 16 system Back / notification / gesture bar swipes never collide.
+      if (width > EDGE_EXCLUSION_PX * 3 && height > EDGE_EXCLUSION_PX * 3) {
+        if (x < EDGE_EXCLUSION_PX || x > width - EDGE_EXCLUSION_PX || y < EDGE_EXCLUSION_PX || y > height - EDGE_EXCLUSION_PX) {
+          mode = 'idle'
+          return { handled: false }
+        }
+      }
       mode = 'pending'
-      startX = touches[0].clientX - offsetX
+      startX = x
       startY = touches[0].clientY
       lastY = startY
       return { handled: false }
@@ -203,12 +214,16 @@ export function createTouchGestureHandler (opts = {}) {
     return { handled: true, consumedClick: true }
   }
 
-  function destroy () {
+  function cancelPending () {
     clearSingleTapTimer()
     mode = 'idle'
     lastTapSide = null
     accumulatedSeek = 0
   }
 
-  return { onTouchStart, onTouchMove, onTouchEnd, destroy }
+  function destroy () {
+    cancelPending()
+  }
+
+  return { onTouchStart, onTouchMove, onTouchEnd, cancelPending, destroy }
 }

@@ -247,10 +247,10 @@ export async function exportAnimeClip (opts = {}) {
       try { proc.kill('SIGKILL') } catch {}
     }, 180_000)
     timer.unref?.()
-    proc.on('error', (err) => {
+    proc.on('error', () => {
       clearTimeout(timer)
       if (activeExportProc === proc) activeExportProc = null
-      resolve({ ok: false, error: err?.message || 'Failed to launch ffmpeg' })
+      resolve({ ok: false, error: 'Could not start the Clip Maker encoder.', rawStderr: '' })
     })
     proc.on('close', (code) => {
       clearTimeout(timer)
@@ -258,7 +258,7 @@ export async function exportAnimeClip (opts = {}) {
       if (code === 0 && fs.existsSync(outputPath)) {
         resolve({ ok: true, path: outputPath, filename: path.basename(outputPath), folder: targetDir, format, includeSubs: withSubs })
       } else {
-        resolve({ ok: false, error: stderr.trim() || `ffmpeg exited with code ${code}` })
+        resolve({ ok: false, error: 'Could not export clip.', rawStderr: stderr.trim() })
       }
     })
   })
@@ -267,10 +267,16 @@ export async function exportAnimeClip (opts = {}) {
     let res = await runOnce(includeSubs)
     // If embedded subtitle burn-in failed because the file has no subtitle stream (or bitmap PGS subs),
     // cleanly retry without subtitles and report that fallback clearly.
-    if (!res.ok && includeSubs && !externalSubPath && /stream specifier|matches no streams|subtitles|codec not currently supported/i.test(res.error || '')) {
+    if (!res.ok && includeSubs && !externalSubPath && /stream specifier|matches no streams|subtitles|codec not currently supported/i.test(res.rawStderr || '')) {
       try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath) } catch {}
       res = await runOnce(false)
       if (res.ok) res.subtitleFallback = true
+    }
+    if (res && 'rawStderr' in res) {
+      if (!res.ok && res.rawStderr) {
+        try { console.warn('[clip-recorder] export failed:', res.rawStderr.slice(0, 400)) } catch {}
+      }
+      delete res.rawStderr
     }
     return res
   } finally {

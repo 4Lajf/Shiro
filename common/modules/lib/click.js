@@ -1,4 +1,4 @@
-import { navigateDPad as moveFocus } from './dpadNavigate.js'
+import { navigateDPad as moveFocus, setDpadRepeat } from './dpadNavigate.js'
 import { keepsArrowKey } from './dpadChoice.js'
 import { raiseMenu, MENU_OWNER } from './heldMenu.js'
 import { SUPPORTS } from '@/modules/support.js'
@@ -94,7 +94,8 @@ if (!SUPPORTS.isAndroid) {
 }
 
 if (SUPPORTS.isAndroid) {
-  document.addEventListener('touchstart', ANDROID.hideStatusBar, { passive: true })
+  // On phones, keep the edge-to-edge status bar visible during normal browsing (only hidden in fullscreen player).
+  if (!SUPPORTS.isPhone) document.addEventListener('touchstart', ANDROID.hideStatusBar, { passive: true })
 } else {
   // don't focus what we can't even tab to, fixes function keys being used to focus.
   document.addEventListener('focusin', (e) => {
@@ -125,6 +126,7 @@ export function click(node, cb = noop) {
   if (!SUPPORTS.isAndroid) {
     node.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
+        e.preventDefault()
         e.stopPropagation()
         cb(e)
       }
@@ -233,6 +235,7 @@ export function hover(node, hoverUpdate = noop) {
   })
   node.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
+      e.preventDefault()
       e.stopPropagation()
       lastTapElement?.(false)
       if (lastTapElement === hoverUpdate) {
@@ -321,6 +324,7 @@ export function hoverClick(node, [cb = noop, hoverUpdate = noop, rcb = noop]) {
   })
   node.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
+      e.preventDefault()
       e.stopPropagation()
       lastTapElement?.(false)
       if (lastTapElement === hoverUpdate) {
@@ -509,7 +513,7 @@ function getDistance(anchor, relative) {
  * @returns {Element[]} - An array of keyboard-focusable elements.
  */
 function getKeyboardFocusableElements(element = document.body) {
-  return [...element.querySelectorAll('a[href], button:not([disabled], [tabindex="-1"]), fieldset:not([disabled]), input:not([disabled]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled]), textarea:not([disabled]), details, [tabindex]:not([tabindex="-1"], [disabled]), [contenteditable], [controls]')].filter(
+  return [...element.querySelectorAll('a[href], button:not([disabled]):not([tabindex="-1"]), fieldset:not([disabled]), input:not([disabled]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled]), textarea:not([disabled]), details, [tabindex]:not([tabindex="-1"]):not([disabled]), [contenteditable], [controls]')].filter(
     el => !el.getAttribute('aria-hidden')
   )
 }
@@ -660,6 +664,13 @@ queueMicrotask(() => {
       }
       return
     }
+    if (e.key === 'Enter' && !e.repeat && document.documentElement?.classList?.contains('tv')) {
+      const pressedEl = document.activeElement
+      if (pressedEl instanceof HTMLElement && !pressedEl.matches('input, textarea, select')) {
+        pressedEl.classList.add('tv-pressed')
+        setTimeout(() => pressedEl.classList.remove('tv-pressed'), 110)
+      }
+    }
     if (!DirectionKeyMap[e.key]) {
       lastInteractionMethod = 'keyboard'
       return
@@ -675,6 +686,7 @@ queueMicrotask(() => {
       return
     }
     e.preventDefault()
+    setDpadRepeat(e.repeat)
     lastInteractionMethod = 'dpad'
     moveFocus(DirectionKeyMap[e.key])
   })

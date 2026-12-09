@@ -57,15 +57,14 @@ assert.deepEqual(musicVideos(media.relations, { titleOf: (n) => n.title.romaji.t
 assert.deepEqual(musicVideos(null), [])
 assert.deepEqual(musicVideos({ edges: [null, { node: null }] }), [])
 
-// In the switcher: AniList's trailer, MAL's trailers, the music videos, then the streams; a music video MAL already listed is not repeated.
+// In the switcher: AniList's trailer, MAL's trailers, and the music videos (official streams omitted); a music video MAL already listed is not repeated.
 const sources = showVideoSources(media, [{ id: 'ZEkwCGJ3o7M', title: 'PV 1' }, { id: 'ZRtdQ81jPUQ', title: 'Idol MV' }], { hideAdult: true })
 assert.deepEqual(sources.map((s) => [s.source, s.label, s.youtubeId || s.url]), [
   ['anilist', 'Trailer', 'gKWEUJ4r5do'],
   ['mal', 'PV 1', 'ZEkwCGJ3o7M'],
   ['mal', 'Idol MV', 'ZRtdQ81jPUQ'],
   ['music', 'ED · Mephisto', 'AAAAAAAAAAA'],
-  ['music', 'OP 2 · Fatal', 'BBBBBBBBBBB'],
-  ['stream', 'Crunchyroll', 'https://www.crunchyroll.com/series/x']
+  ['music', 'OP 2 · Fatal', 'BBBBBBBBBBB']
 ])
 assert.ok(sources.filter((s) => s.source === 'music').every((s) => s.youtubeId && !s.url), 'a music video plays in the page, it never opens anything else')
 

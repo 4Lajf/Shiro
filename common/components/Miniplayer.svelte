@@ -76,8 +76,8 @@
   $: playerPage = $page === page.PLAYER && (!$modal || !modal.length || !modal.exists(modal.ANIME_DETAILS))
   $: shelveTabLeft = shelved ? shelveLeft : !!(position + draggingPos).match(/left/i)
   $: {
-    if (active && !dragging && !resizing) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
-    else if (shelved && playerPage && (!$modal || !modal.length)) unshelve()
+    if (active && !dragging && !resizing && !SUPPORTS.isPhone) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
+    else if (shelved && (playerPage || SUPPORTS.isPhone) && (!$modal || !modal.length)) unshelve()
   }
   $: paddingTop = (() => {
     const base = (() => {
@@ -124,6 +124,7 @@
     let clampedLeft = 0
 
     function dragStart(event) {
+      if (SUPPORTS.isPhone) return
       clearTimeout(timeout)
       dragging = true
       touchShelveTime = 0
@@ -320,6 +321,7 @@
     } else if (!isPaused) unshelve()
   }
   function triggerShelve() {
+    if (SUPPORTS.isPhone) return
     const posStr = position + draggingPos
     shelveLeft = !!(posStr.match(/left/i))
     shelved = true
@@ -633,15 +635,46 @@
     color: var(--white-color);
     padding: 0;
     cursor: pointer;
+    transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
+  }
+  /* Phone: Dock miniplayer cleanly above the bottom bar (no tiny right-edge shelf colliding with Android Back). */
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: calc(100% - 20px) !important;
+    border-radius: 14px !important;
+    overflow: hidden;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6) !important;
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    animation: phone-mini-in 240ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
+  }
+  @keyframes phone-mini-in {
+    from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.97); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab,
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-grip {
+    display: none !important;
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
   .miniplayer-container.animate:not(.player-page) {
     transition-duration: 0.5s;
     transition-property: top, left, transform;
     transition-timing-function: cubic-bezier(0.3, 1.5, 0.8, 1);
   }
-  .miniplayer-container:not(.shelved):not(.player-page) {
+  .miniplayer-container:not(.shelved):not(.player-page):not(.dragging) {
     transform: translateX(0);
     transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), top 0.5s cubic-bezier(0.3, 1.5, 0.8, 1), left 0.5s cubic-bezier(0.3, 1.5, 0.8, 1);
+  }
+  .miniplayer-container.dragging:not(.player-page) {
+    transition: none !important;
   }
   .miniplayer-container.shelved-right:not(.player-page) {
     transform: translateX(calc(100% - 3px));

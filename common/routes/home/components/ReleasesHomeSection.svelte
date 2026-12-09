@@ -144,7 +144,7 @@
   })
 
   onMount(() => {
-    scrollContainer?.addEventListener('scroll', handleScroll)
+    scrollContainer?.addEventListener('scroll', handleScroll, { passive: true })
   })
   onDestroy(() => {
     scrollContainer?.removeEventListener('scroll', handleScroll)
@@ -262,9 +262,29 @@
       transform: translateY(-50%);
     }
   }
-  /* Sub and Dub readable from the sofa (review of 4 Dec). */
+  /* Sub and Dub readable from the sofa (review of 4 Dec), with Tier 2 solid-white focus pill. */
   :global(:root.tv) .switch-opt {
     font-size: 1.4rem;
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .switch-opt:focus {
+    outline: none !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .title-btn {
+    border-radius: 0.65rem;
+    padding: 0.3rem 0.9rem;
+    margin: -0.3rem -0.9rem;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .title-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
   @media (hover: none) and (pointer: none) {
     .switch-opt {
@@ -301,8 +321,18 @@
     cursor: grab;
   }
   :global(:root.tv) .gallery {
-    padding-top: 1.2rem;
-    padding-bottom: 1.8rem;
+    padding-top: 2.6rem !important;
+    padding-bottom: 4rem !important;
+    padding-left: 2.2rem !important;
+    padding-right: var(--tv-row-edge, 10rem) !important;
+    margin-top: -1.4rem;
+    margin-bottom: -2.2rem;
+  }
+  :global(:root.tv) .gallery::after {
+    top: 2.6rem !important;
+    bottom: 4rem !important;
+    height: auto !important;
+    z-index: 10;
   }
   .gallery::-webkit-scrollbar {
     display: none;

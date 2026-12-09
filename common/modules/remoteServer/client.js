@@ -14,7 +14,7 @@ import { settings } from '@/modules/settings.js'
 import { page } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
-import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
+import { mergeRemoteAnimeProgress, mergeRemoteAnimeProgressResets, getAnimeProgressResets, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { localList } from '@/modules/localList/index.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
@@ -131,50 +131,16 @@ let sseActiveKey = ''
 let sseBackoffMs = 1500
 const castListeners = new Set()
 
-const SYNCED_SETTING_KEYS = [
-  'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
-  'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
-  'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
-  'playerChapterSkip', 'showTrackPrefs',
-  'titleLang', 'presetTheme'
-]
-const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+// App settings are intentionally NEVER synced between devices — only library data
+// (offline library list entries, notes, deletions, and episode watch progress/resets).
 let applyingRemoteProfile = false
 
 export function isApplyingRemoteProfile () {
   return applyingRemoteProfile
 }
 
-export function syncedSettingsFingerprint (s = settings.value) {
-  const src = s || {}
-  const picked = {}
-  for (const key of SYNCED_SETTING_KEYS) {
-    if (src[key] !== undefined) picked[key] = src[key]
-  }
-  return JSON.stringify(picked)
-}
-
-function mergeShowTrackPrefs (localMap, remoteMap) {
-  const base = (localMap && typeof localMap === 'object' && !Array.isArray(localMap)) ? { ...localMap } : {}
-  if (!remoteMap || typeof remoteMap !== 'object' || Array.isArray(remoteMap)) {
-    return { merged: base, changed: false }
-  }
-  let changed = false
-  for (const [id, rv] of Object.entries(remoteMap)) {
-    if (!rv || typeof rv !== 'object') continue
-    const lv = base[id]
-    const rAt = Number(rv.updatedAt) || 0
-    const lAt = Number(lv?.updatedAt) || 0
-    if (!lv || rAt > lAt) {
-      base[id] = {
-        audio: typeof rv.audio === 'string' ? rv.audio : undefined,
-        sub: typeof rv.sub === 'string' ? rv.sub : undefined,
-        updatedAt: rAt
-      }
-      changed = true
-    }
-  }
-  return { merged: base, changed }
+export function syncedSettingsFingerprint () {
+  return ''
 }
 
 function getClientDeviceIdentity () {
@@ -201,11 +167,6 @@ export function onRemoteCastCommand (fn) {
 }
 
 export function buildLocalSyncedProfile () {
-  const s = settings.value || {}
-  const picked = {}
-  for (const key of SYNCED_SETTING_KEYS) {
-    if (s[key] !== undefined) picked[key] = s[key]
-  }
   let localListSnap = null
   try {
     const snap = localList.snapshot()
@@ -216,14 +177,18 @@ export function buildLocalSyncedProfile () {
       localListSnap = snap
     }
   } catch {}
+  let progressResets = null
+  try {
+    const resets = getAnimeProgressResets()
+    if (resets && Object.keys(resets).length > 0) progressResets = resets
+  } catch {}
   return {
     updatedAt: Date.now(),
-    settings: picked,
-    localList: localListSnap
+    settings: {},
+    localList: localListSnap,
+    ...(progressResets ? { progressResets } : {})
   }
 }
-
-let dirtyLocalSettingKeys = new Set()
 
 function acceptServerUrlForBase (candidate, baseUrl) {
   const norm = normalizeServerUrl(candidate)
@@ -234,52 +199,23 @@ function acceptServerUrlForBase (candidate, baseUrl) {
   return isPrivateOrTailscaleUrl(norm) ? norm : ''
 }
 
-export function applyRemoteSyncedProfile (profile, { skipKeys = null } = {}) {
+export function applyRemoteSyncedProfile (profile) {
   if (!profile || typeof profile !== 'object') return false
   if (settings.value?.remoteServer?.syncProfile === false) return false
   const remoteUpdatedAt = Number(profile.updatedAt) || 0
   const lastApplied = Number(cache.getEntry(caches.GENERAL, 'remoteProfileSyncedAt')) || 0
   if (remoteUpdatedAt <= 0 || remoteUpdatedAt <= lastApplied) return false
-  const nextSettings = { ...(settings.value || {}) }
   let changed = false
-  let themeChanged = false
-  if (profile.settings && typeof profile.settings === 'object') {
-    for (const key of SYNCED_SETTING_KEYS) {
-      if (skipKeys && skipKeys.has(key)) continue
-      const incoming = profile.settings[key]
-      if (incoming === undefined) continue
-      if (key === 'presetTheme') {
-        if (typeof incoming !== 'string' || !VALID_SYNCED_THEMES.has(incoming)) continue
-        if (nextSettings[key] !== incoming) {
-          nextSettings[key] = incoming
-          changed = true
-          themeChanged = true
-        }
-        continue
-      }
-      if (key === 'showTrackPrefs') {
-        const res = mergeShowTrackPrefs(nextSettings[key], incoming)
-        if (res.changed) {
-          nextSettings[key] = res.merged
-          changed = true
-        }
-        continue
-      }
-      if (JSON.stringify(nextSettings[key]) !== JSON.stringify(incoming)) {
-        nextSettings[key] = incoming
-        changed = true
-      }
-    }
-  }
   applyingRemoteProfile = true
   try {
-    if (changed) settings.value = nextSettings
-    if (themeChanged) {
-      import('@/modules/themes.js').then(({ setStyle }) => setStyle()).catch(() => {})
-    }
     if (profile.localList && typeof profile.localList === 'object') {
       try {
         if (localList.merge(profile.localList)) changed = true
+      } catch {}
+    }
+    if (profile.progressResets && typeof profile.progressResets === 'object') {
+      try {
+        if (mergeRemoteAnimeProgressResets(profile.progressResets) > 0) changed = true
       } catch {}
     }
   } finally {
@@ -290,7 +226,8 @@ export function applyRemoteSyncedProfile (profile, { skipKeys = null } = {}) {
 }
 
 /**
- * Sync non-secret preferences & signed-out local watchlist with `/remote/v1/profile`.
+ * Sync library state (offline watchlist, notes, deletions, progress resets) with `/remote/v1/profile`.
+ * App settings are never pushed or overwritten across devices.
  * @param {{ push?: boolean }} [opts]
  */
 export async function syncRemoteProfile ({ push = false } = {}) {
@@ -298,13 +235,11 @@ export async function syncRemoteProfile ({ push = false } = {}) {
   if (!remoteServerConfigured(cfg)) return { ok: false }
   try {
     if (push) {
-      const localEditedKeys = new Set(dirtyLocalSettingKeys)
-      // Pull and merge server state first (without reverting locally edited scalar keys)
-      // so a fresh or stale device never overwrites newer entries/deletes or unrelated settings.
+      // Pull and merge server library state first so a fresh or stale device never overwrites newer entries/deletes.
       try {
         const current = await fetchRemoteJson(cfg, '/remote/v1/profile', { token: cfg.token, timeoutMs: 7_000 })
         if (current?.data?.profile?.updatedAt) {
-          applyRemoteSyncedProfile(current.data.profile, { skipKeys: localEditedKeys })
+          applyRemoteSyncedProfile(current.data.profile)
         }
       } catch {}
       const profile = buildLocalSyncedProfile()
@@ -316,9 +251,8 @@ export async function syncRemoteProfile ({ push = false } = {}) {
       })
       if (data?.applied === false) {
         if (data?.profile?.updatedAt) applyRemoteSyncedProfile(data.profile)
-        return { ok: false, applied: false, error: 'Server has a newer profile', profile: data?.profile }
+        return { ok: false, applied: false, error: 'Server has a newer library snapshot', profile: data?.profile }
       }
-      for (const k of localEditedKeys) dirtyLocalSettingKeys.delete(k)
       const ackUpdatedAt = Number(data?.profile?.updatedAt) || profile.updatedAt
       try { cache.setEntry(caches.GENERAL, 'remoteProfileSyncedAt', ackUpdatedAt) } catch {}
       return { ok: true, applied: true, profile: data?.profile }
@@ -330,6 +264,37 @@ export async function syncRemoteProfile ({ push = false } = {}) {
     return { ok: true, profile: data?.profile }
   } catch (err) {
     debug('syncRemoteProfile failed:', err?.message || err)
+    return { ok: false, error: String(err?.message || err) }
+  }
+}
+
+/**
+ * Pull AniList / MyAnimeList OAuth accounts from a paired Shiru PC (`GET /remote/v1/accounts`).
+ * Used on Android TV so OAuth sign-in happens strictly via PC pairing without opening a browser on the TV.
+ * @param {{ autoReload?: boolean }} [opts]
+ */
+export async function syncRemoteAccounts ({ autoReload = false } = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) {
+    return { ok: false, error: 'Pair this TV with Shiru PC first.' }
+  }
+  try {
+    const { data } = await fetchRemoteJson(cfg, '/remote/v1/accounts', { token: cfg.token, timeoutMs: 7_000 })
+    if (!data?.ok) {
+      return { ok: false, error: data?.error || 'Could not sync accounts from Shiru PC.' }
+    }
+    const { applyRemoteAccountsSnapshot } = await import('@/modules/settings.js')
+    if (typeof applyRemoteAccountsSnapshot !== 'function') {
+      return { ok: false, error: 'Account sync is unavailable in this environment.' }
+    }
+    const applied = await applyRemoteAccountsSnapshot(data.accounts)
+    if (!applied.ok) return applied
+    if (applied.changed && autoReload && typeof location !== 'undefined') {
+      setTimeout(() => { try { location.reload() } catch {} }, 400)
+    }
+    return applied
+  } catch (err) {
+    debug('syncRemoteAccounts failed:', err?.message || err)
     return { ok: false, error: String(err?.message || err) }
   }
 }
@@ -1212,7 +1177,19 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
   markActiveBaseUrl({ url: primaryUrl, fallbackUrl }, connectedBase)
   await testRemoteServerConnection(primaryUrl, data.token)
   await refreshRemoteLibrary({ quiet: true })
-  return { ok: true, serverName: data.serverName, serverKind: data.serverKind }
+  let accountsSynced = null
+  if (SUPPORTS.isTV && data.serverKind === 'shiru-pc') {
+    accountsSynced = await syncRemoteAccounts({ autoReload: false }).catch(() => null)
+    if (accountsSynced?.ok && accountsSynced.changed) {
+      toast.success('Account synced from Shiru PC', {
+        description: `Signed in with ${accountsSynced.count} ${accountsSynced.count === 1 ? 'profile' : 'profiles'} from your PC.`
+      })
+      if (typeof location !== 'undefined') {
+        setTimeout(() => { try { location.reload() } catch {} }, 600)
+      }
+    }
+  }
+  return { ok: true, serverName: data.serverName, serverKind: data.serverKind, accountsSynced }
 }
 
 /**
@@ -1624,8 +1601,6 @@ export function initRemoteServerClient () {
   remoteServerConfig.subscribe(syncTimer)
   onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
 
-  let lastClientProfileFp = syncedSettingsFingerprint(settings.value)
-  let lastSyncedValues = Object.fromEntries(SYNCED_SETTING_KEYS.map((k) => [k, JSON.stringify(settings.value?.[k])]))
   let clientProfilePushTimer = null
   const scheduleClientProfilePush = () => {
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
@@ -1636,27 +1611,13 @@ export function initRemoteServerClient () {
       const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
       if (!remoteServerConfigured(latestCfg) || latestCfg.syncProfile === false) return
       syncRemoteProfile({ push: true }).catch(() => {})
-    }, 1500)
+    }, 1000)
     clientProfilePushTimer.unref?.()
   }
-  settings.subscribe((val) => {
-    const fp = syncedSettingsFingerprint(val)
-    if (fp === lastClientProfileFp) return
-    lastClientProfileFp = fp
-    const nextValues = Object.fromEntries(SYNCED_SETTING_KEYS.map((k) => [k, JSON.stringify(val?.[k])]))
-    if (!applyingRemoteProfile) {
-      for (const k of SYNCED_SETTING_KEYS) {
-        if (nextValues[k] !== lastSyncedValues[k]) dirtyLocalSettingKeys.add(k)
-      }
-      lastSyncedValues = nextValues
-      scheduleClientProfilePush()
-    } else {
-      lastSyncedValues = nextValues
-    }
-  })
   localList.onChange?.(({ source }) => {
     if (source === 'local') scheduleClientProfilePush()
   })
+  onAnimeProgressReset(() => scheduleClientProfilePush())
 
   // Replay offline watch progress whenever network returns.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

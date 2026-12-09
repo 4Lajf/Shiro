@@ -3,6 +3,7 @@
   import { Check, ChevronDown, X } from 'lucide-svelte'
   import { popover } from '@/modules/lib/popover.js'
   import { hasNoHover } from '@/modules/lib/noHover.js'
+  import { popoverPop } from '@/modules/motion.js'
 
   export let id
   export let form = null
@@ -300,7 +301,7 @@
   </span>
   {#if open}
     <!-- The list never lies over the field: the text typed in it to filter the list stays in sight. -->
-    <div bind:this={panel} class='menu-panel custom-menu-{id}' use:popover={{ anchor: field, close, matchWidth: true, overlap: false }} on:focusout={focusLeft}>
+    <div bind:this={panel} class='menu-panel custom-menu-{id}' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: field, close, matchWidth: true, overlap: false }} on:focusout={focusLeft}>
       <div class='menu-list not-reactive' role='listbox' tabindex='-1' on:mousedown|preventDefault>
         {#if hasResults}
           {#each sections as { header, start, options: sectionOptions }, sectionIndex (`${start}:${sectionIndex}`)}
@@ -412,6 +413,9 @@
     transform-origin: bottom left;
     animation-name: menu-in-up;
   }
+  :global(:root.tv) .menu-panel {
+    animation: none !important;
+  }
   @keyframes menu-in {
     from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
     to { opacity: 1; transform: none; }
@@ -483,14 +487,19 @@
     background: hsla(352, 68%, 42%, 0.32);
     color: hsl(352, 90%, 78%);
   }
-  /* On a TV that row also wears the app's focus ring: a light fill alone is hard to see from across the room (look of 3 Dec). */
-  :global(:root.tv) .menu-item.active {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  /* Native Android TV Tier 5 dropdown row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
+  :global(:root.tv) .custom-dropdown-input {
+    transition: background-color 120ms ease, border-color 120ms ease;
   }
-  @media (hover: none) and (pointer: none) {
-    .menu-item.active {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
-    }
+  :global(:root.tv) .menu-item.active {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+    outline: none !important;
+  }
+  :global(:root.tv) .menu-item.alt-chosen.active {
+    background: #e53953 !important;
+    color: #ffffff !important;
   }
   .menu-text {
     flex: 1 1 0;

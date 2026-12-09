@@ -180,10 +180,25 @@
     flex-shrink: 0;
     min-height: 25rem;
     cursor: grab;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  :global(:root.phone) .gallery:after {
+    width: 3.6rem;
   }
   :global(:root.tv) .gallery {
-    padding-top: 1.2rem;
-    padding-bottom: 1.8rem;
+    padding-top: 2.6rem !important;
+    padding-bottom: 4rem !important;
+    padding-left: 2.2rem !important;
+    padding-right: var(--tv-row-edge, 10rem) !important;
+    margin-top: -1.4rem;
+    margin-bottom: -2.2rem;
+  }
+  :global(:root.tv) .gallery::after {
+    top: 2.6rem !important;
+    bottom: 4rem !important;
+    height: auto !important;
+    z-index: 10;
   }
   .gallery :global(.item.small-card) {
     width: 19rem !important;

@@ -13,6 +13,7 @@
   import { click } from '@/modules/lib/click.js'
   import { X } from 'lucide-svelte'
   import { onDestroy } from 'svelte'
+  import { popoverPop } from '@/modules/motion.js'
 
   export let engine
   export let paused
@@ -79,7 +80,7 @@
 </script>
 
 {#if $stats && !miniplayer}
-  <div class='stats-box position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50'>
+  <div class='stats-box position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50' in:popoverPop={{ duration: 160, y: -6 }} out:popoverPop={{ duration: 120, y: -6, out: true }}>
     <button class='close btn btn-square mt-5' type='button' use:click={toggle}>
       <X size='1.4rem' strokeWidth='3'/>
     </button>
@@ -167,6 +168,11 @@
   .bg-tp {
     background: hsla(var(--black-color-hsl), 0.73);
     backdrop-filter: blur(10px);
+  }
+  :global(:root.tv) .bg-tp {
+    background: rgba(14, 16, 22, 0.92);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   .bg-tp .close {

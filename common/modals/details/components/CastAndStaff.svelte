@@ -208,6 +208,19 @@
   .half:hover, .half:focus-visible {
     background: hsla(var(--white-color-hsl), 0.05);
   }
+  /* Native Android TV Tier 2/5 focus inside Details Cast & Staff (inset row prevents clipping by .person-card overflow:hidden). */
+  :global(:root.tv) .tab:focus,
+  :global(:root.tv) .fold:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .half:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
   .half.voice {
     justify-content: flex-end;
   }

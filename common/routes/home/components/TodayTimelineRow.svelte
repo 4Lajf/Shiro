@@ -15,6 +15,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { humanDay } from '@/modules/humanDate.js'
   import MissedPosterCard from '@/routes/seasonal/components/MissedPosterCard.svelte'
+  import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard[]} */
   export let todayCards = []
@@ -207,11 +208,33 @@
   </div>
 
   {#if (todayLoading && !visibleTodayCards.length) && (airingLoading && !upcomingCards.length)}
-    <div class='text-muted font-size-14 py-10'>Loading…</div>
+    <div class='position-relative' aria-busy='true'>
+      <div class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'>
+        {#each Array.from({ length: 8 }) as _, i (i)}
+          <SmallCardSk airingLine />
+        {/each}
+      </div>
+    </div>
   {:else if hasAny || visibleTodayCards.length === 0 && hasUpcoming}
+    {#if !visibleTodayCards.length && !todayLoading && hasUpcoming}
+      <div class='mobile-empty-today-bar'>
+        <img class='mobile-sleep-thumb' src='./today_empty_sleep.png' alt='' draggable='false' />
+        <div class='mobile-empty-copy'>
+          <div class='mobile-empty-title'>Nothing airing today</div>
+          <div class='mobile-empty-sub'>Airing next: {nextDayCaption}</div>
+        </div>
+        {#if onNextDay}
+          <button type='button' class='mobile-schedule-chip' use:click={onNextDay}>
+            <span>Schedule</span>
+            <ChevronRight size='1.4rem' />
+          </button>
+        {/if}
+      </div>
+    {/if}
     <div class='position-relative'>
       <div
         class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'
+        class:mobile-today-empty={!visibleTodayCards.length && !todayLoading && hasUpcoming}
         use:fit
         use:dragScroll
         on:scroll={updateScrollState}
@@ -221,12 +244,9 @@
             <MissedPosterCard {card} previewMode='show' />
           {/each}
         {:else if todayLoading}
-          <div class='empty-today-slot px-md-10 px-sm-5 px-5 py-10'>
-            <div class='airing-line-spacer' aria-hidden='true'>&nbsp;</div>
-            <div class='empty-today-box'>
-              <div class='text-muted font-size-14'>Loading today…</div>
-            </div>
-          </div>
+          {#each [0, 1] as i (i)}
+            <SmallCardSk airingLine />
+          {/each}
         {:else}
           <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct empty-today-card' class:clickable={!!onNextDay}>
             <div class='item small-card empty-today-item d-flex flex-column'>
@@ -243,6 +263,7 @@
               <div
                 class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
                 class:pointer={!!onNextDay}
+                aria-hidden='true'
                 use:click={() => onNextDay?.()}
               >
                 Nothing is airing today
@@ -323,8 +344,57 @@
     cursor: grab;
   }
   :global(:root.tv) .seasonal-row {
-    padding-top: 1.2rem;
-    padding-bottom: 1.8rem;
+    padding-top: 2.6rem !important;
+    padding-bottom: 4rem !important;
+    padding-left: 2.2rem !important;
+    padding-right: var(--tv-row-edge, 10rem) !important;
+    margin-top: -1.4rem;
+    margin-bottom: -2.2rem;
+  }
+  :global(:root.tv) .timeline-header {
+    position: relative;
+    z-index: 12;
+  }
+  :global(:root.tv) .seasonal-row::after {
+    top: 2.6rem !important;
+    bottom: 4rem !important;
+    height: auto !important;
+    z-index: 10;
+  }
+  :global(:root.tv) .timeline-header :global(.btn-link:not(.btn-square)) {
+    border-radius: 0.65rem;
+    padding: 0.3rem 0.9rem !important;
+    margin-top: -0.3rem !important;
+    margin-bottom: -0.3rem !important;
+  }
+  :global(:root.tv) section:focus-within .timeline-header {
+    color: var(--tv-lit-text, #ffffff);
+  }
+  :global(:root.tv) .empty-today-item {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+  :global(:root.tv) .empty-today-card:focus-within .empty-today-item {
+    transform: scale(var(--tv-scale-poster, 1.075));
+  }
+  :global(:root.tv) .empty-schedule-btn {
+    padding: 0.35rem 0.7rem;
+    border-radius: 0.55rem;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .empty-schedule-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .divider-arrow-btn:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .divider-arrow-btn:focus .divider-arrow-body {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(1.06);
   }
   .seasonal-row > :global(*) {
     flex-shrink: 0;
@@ -344,10 +414,6 @@
     pointer-events: none;
   }
   /* Empty Today placeholder matches the real poster card geometry (19rem x 152/296) to the exact pixel. */
-  .empty-today-slot {
-    width: 21rem;
-    box-sizing: border-box;
-  }
   .empty-today-card.clickable:hover {
     z-index: 30;
   }
@@ -529,6 +595,79 @@
     .divider-arrow-body,
     .divider-sub {
       font-size: 1.4rem;
+    }
+  }
+  .mobile-empty-today-bar {
+    display: none;
+  }
+  /* Mobile phone: replace the desktop poster-sized empty card + wide divider with a compact status bar above real upcoming posters. */
+  @media (max-width: 575px) {
+    .mobile-empty-today-bar {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin: 0 0 0.8rem;
+      padding: 0.75rem 1.1rem;
+      border-radius: 0.8rem;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .mobile-sleep-thumb {
+      width: 3.4rem;
+      height: 3.4rem;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .mobile-empty-copy {
+      min-width: 0;
+      flex: 1 1 0;
+    }
+    .mobile-empty-title {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+    .mobile-empty-sub {
+      font-size: 1.2rem;
+      color: hsla(var(--white-color-hsl), 0.62);
+      margin-top: 0.15rem;
+      line-height: 1.2;
+    }
+    .mobile-schedule-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.5rem 0.9rem;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: hsla(var(--white-color-hsl), 0.88);
+      font-size: 1.2rem;
+      font-weight: 600;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .timeline-track.mobile-today-empty > .empty-today-card,
+    .timeline-track.mobile-today-empty > .timeline-divider {
+      display: none !important;
+    }
+    .seasonal-gallery :global(.item.small-card) {
+      width: 15.6rem !important;
+    }
+    .timeline-divider {
+      height: 26rem;
+      padding: 2.6rem 0.2rem 1rem;
+    }
+    .divider-arrow-body {
+      padding: 0.5rem 1.35rem 0.5rem 0.85rem;
+      font-size: 1.15rem;
+    }
+    .divider-sub {
+      font-size: 1.05rem;
+    }
+    .seasonal-row::after {
+      width: 3.6rem;
     }
   }
 </style>

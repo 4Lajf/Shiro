@@ -2,6 +2,7 @@
   import { getContext } from 'svelte'
   import { TABS } from '@/components/tabs/Tabs.svelte'
   import { click } from '@/modules/lib/click.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
 
   const tab = {}
   export let name = ''
@@ -12,12 +13,17 @@
   export let select = false
   const { registerTab, selectTab, selectedTab } = getContext(TABS)
 
+  let el = null
   registerTab(tab)
   $: if (select) selectTab(tab)
+  function activate () {
+    ;(action ?? (() => selectTab(tab)))()
+    el?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
+  }
 </script>
 
 <!-- The open tab is marked, so an arrow move into the tab row or entering Settings with no focus lands on it (dpadChoice.js openTabFor, 2.52). -->
-<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={() => (action ?? (() => selectTab(tab)))()}>
+<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' bind:this={el} aria-selected={$selectedTab === tab} data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={activate}>
   <span class='d-flex align-items-center rounded'>
     <slot active={$selectedTab === tab}/>
   </span>
@@ -26,60 +32,53 @@
 <style>
   .tab-label > span {
     color: var(--highlight-color);
-    border-radius: 0.3rem;
+    border-radius: 0.65rem;
+    transition: background-color 0.16s ease, color 0.16s ease;
   }
-  .tab-label > span {
-    color: var(--highlight-color);
-    transition: background .8s cubic-bezier(0.25, 0.8, 0.25, 1), color .8s cubic-bezier(0.25, 0.8, 0.25, 1);
+  .tab-label[data-dpad-active] > span {
+    background: rgba(255, 255, 255, 0.09);
   }
   .tab-label:active > span {
-    background: var(--highlight-color);
-    color: var(--dark-color);
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--highlight-color);
   }
   @media (hover: hover) and (pointer: fine) {
     .tab-label:hover > span {
-      background: var(--highlight-color);
-      color: var(--dark-color);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--highlight-color);
+    }
+    .tab-label[data-dpad-active]:hover > span {
+      background: rgba(255, 255, 255, 0.13);
     }
   }
   .tab-label:focus-visible > span {
-    background: var(--highlight-color);
-    color: var(--dark-color);
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--highlight-color);
+    box-shadow: inset 0 0 0 2px var(--tertiary-color);
   }
   .tab-label:focus-visible {
     outline: none !important;
     box-shadow: none !important;
   }
-  /* Native Android TV focus presentation: crisp outer white ring + subtle light fill on both :focus and :focus-visible. */
-  :global(:root.tv) .tab-label:focus > span,
-  :global(:root.tv) .tab-label:focus-visible > span {
-    background: rgba(255, 255, 255, 0.14);
-    color: var(--highlight-color);
-    outline: 3px solid #ffffff !important;
-    outline-offset: 2px !important;
-    box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.18), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
-    border-radius: 0.6rem;
+  :global(:root.tv) .tab-label > span {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
   }
-  :global(:root.tv) .tab-label:focus,
-  :global(:root.tv) .tab-label:focus-visible {
+  /* Native Android TV Tier 4 rail focus: cohesive solid white rectangle + dark ink (shadow-free inside scrolling tab rail). */
+  :global(:root.tv) .tab-label:focus > span {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
     outline: none !important;
     box-shadow: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
   }
-  @media (hover: none) and (pointer: none) {
-    .tab-label:focus > span,
-    .tab-label:focus-visible > span {
-      background: rgba(255, 255, 255, 0.14);
-      color: var(--highlight-color);
-      outline: 3px solid #ffffff !important;
-      outline-offset: 2px !important;
-      box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.18), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
-      border-radius: 0.6rem;
-    }
-    .tab-label:focus,
-    .tab-label:focus-visible {
-      outline: none !important;
-      box-shadow: none !important;
-    }
+  :global(:root.tv) .tab-label:focus > span :global(svg),
+  :global(:root.tv) .tab-label:focus > span :global(div) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .tab-label:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
   }
   .tab-label {
     font-size: 1.4rem;

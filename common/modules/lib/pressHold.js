@@ -8,7 +8,7 @@
  */
 
 /** How long a finger rests before the hold fires: longer than a tap, shorter than the system's own long-press menu feels slow. */
-export const HOLD_MS = 500
+export const HOLD_MS = 400
 /** A finger is never perfectly still: movement within this many pixels is still a hold. */
 export const HOLD_SLOP_PX = 10
 /** A tip shown by a hold (or by focus) stays this long by itself: there is no "pointer left" on a touch screen. */

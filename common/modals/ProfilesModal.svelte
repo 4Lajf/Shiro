@@ -1,18 +1,21 @@
 <script context='module'>
   import { createListener, generateRandomString, getAvatar } from '@/modules/util.js'
   import { writable } from 'simple-store-svelte'
-  import { swapProfiles, alToken, malToken, profiles, sync, getProfileKey } from '@/modules/settings.js'
+  import { swapProfiles, alToken, malToken, profiles, sync, settings, getProfileKey } from '@/modules/settings.js'
   import { clientID } from '@/modules/providers/myanimelist/myanimelist.js'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
-  import { ClockAlert, LogOut, Plus, X } from 'lucide-svelte'
-  import { modal } from '@/modules/navigation.js'
+  import { ClockAlert, Link2, LogOut, Plus, RefreshCw, X } from 'lucide-svelte'
+  import { modal, page, requestedSettingsTab } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { signInGate } from '@/modules/signInGate.js'
   import { askBeforeSignIn } from '@/modules/localList/index.js' // R344: the warning while a list is kept on this PC
   import LocalListSignInWarning from '@/components/localList/LocalListSignInWarning.svelte'
+  import { normalizeRemoteServerConfig, remoteServerConfigured } from '@/modules/remoteServer/protocol.js'
+  import { syncRemoteAccounts } from '@/modules/remoteServer/client.js'
 
   const { reactive, init } = createListener(['pa-button', 'p-button', 'custom-switch', 'profile-safe-area'])
   init(true)
@@ -52,11 +55,13 @@
   }
 
   async function confirmAnilist() {
+    if (SUPPORTS.isTV) return
     if (!await askBeforeSignIn('AniList')) return
     linkAccount(`https://anilist.co/api/v2/oauth/authorize?client_id=${atob('MjE3ODg=')}&response_type=token`) // Change redirect_url to shiru://alauth
   }
 
   async function confirmMAL() {
+    if (SUPPORTS.isTV) return
     if (!await askBeforeSignIn('MyAnimeList')) return
     const state = generateRandomString(32)
     const challenge = generateRandomString(50)
@@ -67,6 +72,7 @@
   }
 
   function reauth(profile) {
+    if (SUPPORTS.isTV) return
     if (profile) {
       if (isAniProfile(profile)) confirmAnilist()
       else confirmMAL()
@@ -76,7 +82,7 @@
   let signInAttemptSeq = 0
 
   async function linkAccount(uri) {
-    if (!uri) return
+    if (!uri || SUPPORTS.isTV) return
     const attempt = ++signInAttemptSeq
     // The answer to this sign-in is taken only because the viewer started it here (signInGate.js; security audit 2026-11-11).
     signInGate.started(uri)
@@ -119,6 +125,9 @@
   $: viewCurrent = kit ? (kit.currentProfile ?? null) : $currentProfile
   $: viewProfiles = kit ? (kit.profiles ?? []) : $profiles
   $: viewSync = kit ? (kit.sync ?? []) : $sync
+  $: isTvPairingAuth = !kit && SUPPORTS.isTV
+  $: tvPairedPc = isTvPairingAuth && remoteServerConfigured(normalizeRemoteServerConfig($settings?.remoteServer))
+  let syncingAccounts = false
   $: viewTvPicker = !kit && Boolean($modal[modal.PROFILE]?.data?.tvPicker) && Boolean(viewCurrent || viewProfiles.length)
   $: viewShowSignIn = kit
     ? (kit.showSignInButtons ?? (!viewCurrent && !viewProfiles.length))
@@ -127,6 +136,41 @@
     ...(viewCurrent ? [{ profile: viewCurrent, active: true }] : []),
     ...viewProfiles.map((profile) => ({ profile, active: false }))
   ]
+
+  function openTvPairingSettings () {
+    modal.close(modal.PROFILE)
+    requestedSettingsTab.set('Client')
+    page.navigateTo(page.SETTINGS)
+  }
+
+  async function handleSyncFromPc () {
+    if (syncingAccounts) return
+    if (!tvPairedPc) {
+      openTvPairingSettings()
+      return
+    }
+    syncingAccounts = true
+    try {
+      const res = await syncRemoteAccounts({ autoReload: true })
+      if (res?.ok) {
+        if (res.changed) {
+          toast.success('Accounts synced from Shiru PC', {
+            description: `Loaded ${res.count} ${res.count === 1 ? 'profile' : 'profiles'} from your PC.`
+          })
+        } else {
+          toast.info('Accounts already up to date', {
+            description: 'Your TV already matches the AniList / MyAnimeList accounts signed in on Shiru PC.'
+          })
+        }
+      } else {
+        toast.error('Could not sync accounts', {
+          description: res?.error || 'Sign in to AniList or MyAnimeList on Shiru PC first.'
+        })
+      }
+    } finally {
+      syncingAccounts = false
+    }
+  }
 
   function handleTvSelect (entry) {
     try { sessionStorage.setItem('tvProfilePicked', '1') } catch {}
@@ -184,6 +228,10 @@
   function handleReauth(profile) {
     if (kit) {
       kit.onAction?.(`reauth:${profile?.viewer?.data?.Viewer?.name || 'profile'}`)
+      return
+    }
+    if (isTvPairingAuth) {
+      handleSyncFromPc()
       return
     }
     reauth(profile)
@@ -301,7 +349,32 @@
         </div>
       {/each}
     </div>
-    {#if viewShowSignIn && viewProfiles.length < 5}
+    {#if isTvPairingAuth}
+      <div class='box border-0 info d-flex flex-column align-items-center text-center p-15' class:rounded-top-30={!viewProfiles.length} class:rounded-bottom-30={!viewCurrent}>
+        <p class='font-size-13 text-muted mb-10'>
+          {#if tvPairedPc}
+            Accounts on TV sync from your paired Shiru PC (no TV browser sign-in needed).
+          {:else}
+            Sign in to AniList or MyAnimeList on Shiru PC, then pair this TV to bring your accounts over.
+          {/if}
+        </p>
+        {#if tvPairedPc}
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-10 w-full mb-10 tv-pair-cta' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
+            <RefreshCw size='1.6rem' />
+            <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiru PC'}</span>
+          </button>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' use:click={openTvPairingSettings}>
+            <Link2 size='1.6rem' />
+            <span>Pairing settings</span>
+          </button>
+        {:else}
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' data-dpad-entry use:click={openTvPairingSettings}>
+            <Link2 size='1.6rem' />
+            <span>Pair with Shiru PC</span>
+          </button>
+        {/if}
+      </div>
+    {:else if viewShowSignIn && viewProfiles.length < 5}
       <div class='box border-0 info d-flex flex-column {viewCurrent || viewProfiles.length ? `align-items-center` : `bg-transparent pointer`}' class:rounded-top-30={!viewProfiles.length}>
         <div class='mb-10 d-flex justify-content-center flex-row' class:mt-10={viewCurrent || viewProfiles.length}>
           <button class='btn anilist w-150 d-flex align-items-center justify-content-center' type='button' data-dpad-entry aria-label='Sign in with AniList' use:click={handleAnilist}>
@@ -348,11 +421,28 @@
     min-width: 14rem;
     transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
   }
-  .tv-profile-tile:focus-visible,
   .tv-profile-tile:hover {
     background: var(--dark-color-very-light);
     transform: scale(1.05);
     box-shadow: 0 0 0 2px var(--accent-color, #4f8cff);
+  }
+  :global(:root.tv) .tv-profile-tile {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;
+  }
+  :global(:root.tv) .tv-profile-tile:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(1.08);
+    box-shadow: var(--tv-shadow-card) !important;
+  }
+  :global(:root.tv) .profile-item:focus,
+  :global(:root.tv) .p-button:focus,
+  :global(:root.tv) .pa-button:focus,
+  :global(:root.tv) .box:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
   .tv-profile-active {
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
@@ -385,6 +475,11 @@
   .rounded-bottom-30 {
     border-radius: 0 0 3rem 3rem;
   }
+  :global(:root.tv) .rounded-top-30,
+  :global(:root.tv) .rounded-bottom-30,
+  :global(:root.tv) .box {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
   .auth-icon {
     position: absolute;
     height: 2rem;
@@ -400,6 +495,13 @@
     background: var(--dark-color-light);
     width: 100%;
     margin-bottom: .3rem;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .p-button, .pa-button, .authenticate, .anilist, .myanimelist {
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  :global(:root.tv) .tv-pair-cta:focus {
+    transform: none !important;
   }
 
   .mal-logo {

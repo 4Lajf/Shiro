@@ -138,3 +138,23 @@ export function mediaTitle (media, { signedIn = false, titleLang } = {}) {
   if (titleLang === 'romaji') return media?.title?.romaji || preferredTitle
   else return media?.title?.english || preferredTitle
 }
+
+/**
+ * The show's alternative title across the whole app: strictly Romaji when the main title is English,
+ * or strictly English when the main title is Romaji. Never Japanese native script.
+ * @param {any} media @param {{ signedIn?: boolean, titleLang?: string, shownTitle?: string }} [o]
+ */
+export function altMediaTitle (media, { signedIn = false, titleLang, shownTitle } = {}) {
+  const shown = String(shownTitle ?? mediaTitle(media, { signedIn, titleLang }) ?? '').trim()
+  if (!shown || !media?.title) return ''
+  const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const romaji = String(media.title.romaji || '').trim()
+  const english = String(media.title.english || '').trim()
+  const otherRomaji = romaji && !sameName(romaji, shown) ? romaji : ''
+  const otherEnglish = english && !sameName(english, shown) ? english : ''
+  if (english && sameName(english, shown)) return otherRomaji
+  if (romaji && sameName(romaji, shown)) return otherEnglish
+  if (titleLang === 'romaji') return otherEnglish
+  if (titleLang === 'english') return otherRomaji
+  return otherEnglish || otherRomaji
+}

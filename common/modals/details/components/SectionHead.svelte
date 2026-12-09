@@ -14,10 +14,15 @@
   </div>
 {:else}
   <!-- A section's name on the show's page, between two rules, as the Synopsis has it. -->
-  <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
+  <div class='std-head w-full d-flex flex-row align-items-center pt-20 mt-10'>
     <hr class='w-full' />
     <div class='font-size-18 font-weight-semi-bold px-20 text-white text-nowrap'><slot /></div>
     <hr class='w-full' />
+    {#if $$slots.trail}
+      <div class='std-trail d-inline-flex align-items-center flex-shrink-0 pl-15'>
+        <slot name='trail' />
+      </div>
+    {/if}
   </div>
 {/if}
 

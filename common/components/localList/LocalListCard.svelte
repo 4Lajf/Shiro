@@ -156,20 +156,28 @@
         {#if service}
           <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
         {/if}
-        <div class='d-flex flex-wrap' style='gap: 0.45rem;'>
-          <button type='button' class='btn btn-secondary btn-sm flex-grow-1' use:click={exportXml}>{EXPORT_XML}</button>
-          <button type='button' class='btn btn-secondary btn-sm flex-grow-1' use:click={exportJson}>{EXPORT_JSON}</button>
+        <div class='local-list-btn-row'>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
         </div>
-        <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
           <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
         </button>
         <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
       {/if}
     {:else}
       <div class='text-muted font-size-12 text-md-right'>{CARD_EMPTY}</div>
-      <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
+      <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
         <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
       </button>
     {/if}
   </div>
 </SettingCard>
+
+<style>
+  .local-list-btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+</style>

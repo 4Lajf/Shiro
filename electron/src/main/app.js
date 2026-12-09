@@ -25,6 +25,7 @@ import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { attachLocalIndex } from './localIndex/index.js'
 import { attachRemoteHost } from './remoteHost/index.js'
+import { attachLanSync } from './lanSync/index.js'
 import { attachMpv } from './mpv/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
@@ -377,6 +378,7 @@ export default class App {
     attachSyncplay(this)
     attachLocalIndex(this)
     attachRemoteHost(this)
+    attachLanSync(this)
     attachMpv(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
@@ -883,6 +885,7 @@ export default class App {
     youtubeServer?.close?.()
     await this.localIndex?.destroy?.().catch(() => {})
     await this.remoteHost?.destroy?.().catch(() => {})
+    await this.lanSync?.destroy?.().catch(() => {})
     await this.mpv?.destroy?.().catch(() => {})
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {

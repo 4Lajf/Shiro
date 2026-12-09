@@ -157,12 +157,41 @@
       }
     }
   }
-  .week-entry:hover {
-    background: hsla(0, 0%, 100%, 0.065);
+  @media (hover: hover) and (pointer: fine) {
+    .week-entry:hover {
+      background: hsla(0, 0%, 100%, 0.065);
+    }
+  }
+  :global(:root.phone) .week-entry:active {
+    background: hsla(0, 0%, 100%, 0.09);
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .week-entry:focus-visible {
     background: hsla(0, 0%, 100%, 0.085);
+  }
+  /* Native Android TV Tier 5 schedule row: crisp solid white inversion + internal poster zoom (high legibility at 10ft, zero boxy outline). */
+  :global(:root.tv) .week-entry:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .week-entry:focus .poster-ct :global(img) {
+    transform: scale(1.08);
+  }
+  :global(:root.tv) .week-entry:focus .title,
+  :global(:root.tv) .week-entry:focus .clock {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .week-entry:focus .meta,
+  :global(:root.tv) .week-entry:focus .time,
+  :global(:root.tv) .week-entry:focus .ep,
+  :global(:root.tv) .week-entry:focus .total,
+  :global(:root.tv) .week-entry:focus .soon,
+  :global(:root.tv) .week-entry:focus :global(svg) {
+    color: rgba(14, 16, 21, 0.72) !important;
   }
   /* Aired and nothing left to do: watched, or not on the list. */
   .week-entry.done {
@@ -188,8 +217,10 @@
     transition: transform 0.18s ease;
   }
   /* The home page's hover: the poster zooms, nothing pops up. */
-  .week-entry:hover .poster-ct :global(img) {
-    transform: scale(1.06);
+  @media (hover: hover) and (pointer: fine) {
+    .week-entry:hover .poster-ct :global(img) {
+      transform: scale(1.06);
+    }
   }
   .body {
     min-width: 0;
@@ -266,7 +297,9 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
+    background: rgba(255, 255, 255, 0.14);
     background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: var(--chip, #ffffff);
     color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   .chip-watched { --chip: var(--current-color, #3DB4F2); }

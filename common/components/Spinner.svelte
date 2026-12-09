@@ -17,12 +17,17 @@
     width: calc(var(--spinner-size) * 5 / 6);
     height: calc(var(--spinner-size) * 5 / 6);
     margin: calc(var(--spinner-size) / 12);
+    border: max(2px, calc(var(--spinner-size) / 10)) solid rgba(255, 255, 255, 0.25);
     border: max(2px, calc(var(--spinner-size) / 10)) solid color-mix(in srgb, currentColor 25%, transparent);
     border-top-color: currentColor;
     border-radius: 50%;
     vertical-align: middle;
     animation: spinner-turn .8s linear infinite;
-    will-change: transform;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation-duration: 2.2s;
+    }
   }
   @keyframes spinner-turn {
     to { transform: rotate(360deg); }

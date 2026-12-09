@@ -7,7 +7,7 @@
    * - Renders the extension's basic setup questions dynamically from its manifest.
    */
   import { onDestroy } from 'svelte'
-  import { slide } from 'svelte/transition'
+  import { scrimFade, modalPop, smoothSlide as slide } from '@/modules/motion.js'
   import { Zap, Shield, Copy, Check, RefreshCw, TriangleAlert, CircleCheck, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
@@ -217,10 +217,19 @@
       class='setup-scrim'
       tabindex='-1'
       aria-label='Close setup'
+      in:scrimFade|global={{ duration: 180 }}
+      out:scrimFade|global={{ duration: 140 }}
       on:click={() => (busy && isImporting ? runInBackground() : !busy && submit('skip'))}
     ></button>
 
-    <div class='setup-dialog' role='dialog' aria-modal='true' aria-label={spec.title}>
+    <div
+      class='setup-dialog'
+      role='dialog'
+      aria-modal='true'
+      aria-label={spec.title}
+      in:modalPop|global={{ duration: 200 }}
+      out:modalPop|global={{ duration: 150, out: true }}
+    >
       <div class='setup-head'>
         {#if typeof extension?.icon === 'string' && extension.icon}
           <img
@@ -523,7 +532,10 @@
 <style>
   .setup-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100002;
     display: flex;
     align-items: center;
@@ -531,7 +543,10 @@
   }
   .setup-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: 0;
     padding: 0;
     background: rgba(0, 0, 0, 0.68);
@@ -909,6 +924,43 @@
   }
   .setup-btn-primary:hover:not(:disabled) {
     background: #e6e7ea;
+  }
+  /* Native Android TV Tier 2 focus treatments for ExtensionSetupModal controls (overrides transform: none !important). */
+  :global(:root.tv) .setup-btn,
+  :global(:root.tv) .setup-mini-btn,
+  :global(:root.tv) .seg-opt {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .setup-btn-primary {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .setup-btn-primary:not(:disabled):focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-cta, 1.07)) !important;
+  }
+  :global(:root.tv) .setup-btn-ghost:not(:disabled):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.05)) !important;
+  }
+  :global(:root.tv) .setup-mini-btn:not(:disabled):focus,
+  :global(:root.tv) .seg-opt:not(:disabled):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 
   @media (max-width: 580px) {

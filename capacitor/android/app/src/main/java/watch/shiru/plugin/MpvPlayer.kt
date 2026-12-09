@@ -1,11 +1,15 @@
 package watch.shiru.plugin
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.PictureInPictureParams
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.SurfaceTexture
@@ -16,6 +20,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.system.Os
 import android.util.Base64
 import android.util.Log
 import android.util.Rational
@@ -37,17 +43,11 @@ import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
 import watch.shiru.R
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.zip.ZipInputStream
 
 @CapacitorPlugin(name = "MpvPlayer")
 class MpvPlayer : Plugin(), MPV.EventObserver {
@@ -55,8 +55,6 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
     companion object {
         private const val TAG = "ShiruMpv"
         private const val WEBVIEW_OPAQUE_BG = 0xFF17191C.toInt()
-        private const val ANIME4K_URL = "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip"
-        private const val ANIME4K_SHA256 = "139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7"
         private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
         private const val MAX_SUBTITLE_CONTENT_BYTES = 15 * 1024 * 1024
         private val HEADER_NAME_RX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
@@ -175,6 +173,7 @@ vec4 hook() {
     @Volatile
     private var isPlaying: Boolean = false
     private var matchFrameRateEnabled: Boolean = true
+    private var surfaceFrameRateApplied: Boolean = false
     @Volatile
     private var detectedVideoFps: Double = 0.0
     private var audioEqPreset: String = "flat"
@@ -241,7 +240,11 @@ vec4 hook() {
 
     private val miniTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-            miniSurface?.release()
+            val prev = miniSurface
+            if (prev != null) {
+                if (attachedSurface === prev) detachActiveSurface()
+                releaseSurfaceSafely(prev)
+            }
             miniSurface = Surface(st)
             if (viewportVisible && currentMode == "mini") {
                 attachTargetSurface(miniSurface, width, height)
@@ -255,13 +258,75 @@ vec4 hook() {
         }
 
         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-            if (attachedSurface === miniSurface) detachActiveSurface()
-            miniSurface?.release()
+            val prev = miniSurface
+            if (prev != null && attachedSurface === prev) detachActiveSurface()
             miniSurface = null
+            if (prev != null) releaseSurfaceSafely(prev)
             return true
         }
 
         override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+    }
+
+    private fun releaseSurfaceSafely(surface: Surface) {
+        // Give libmpv's GL thread a brief moment to finish EGL teardown before releasing the Surface
+        // peer, avoiding FenceMonitor mutex races on Android 16.
+        mainHandler.postDelayed({
+            try {
+                if (attachedSurface !== surface) surface.release()
+            } catch (_: Exception) {}
+        }, 80L)
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        if (uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+        val pm = context.packageManager
+        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+    }
+
+    private fun isLowMemoryOr32BitTv(): Boolean {
+        if (isTelevisionDevice()) return true
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am != null) {
+            if (am.isLowRamDevice) return true
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            if (mi.totalMem in 1L..2_600_000_000L) return true
+        }
+        return !Process.is64Bit()
+    }
+
+    private fun defaultHwdecMode(): String {
+        // On Android TVs and 32-bit devices (e.g. MStar OMX chips), mediacodec-copy opens OMX
+        // decoders with surface=0x0 and crashes CodecLooper with SIGSEGV. Zero-copy mediacodec
+        // renders through the attached Android Surface safely (falling back to software if needed).
+        return if (isTelevisionDevice() || !Process.is64Bit()) "mediacodec" else "mediacodec-copy"
+    }
+
+    private fun ensureFontconfigReady(configDir: File, cacheDir: File, fontsDir: File) {
+        try {
+            val fcCacheDir = File(cacheDir, "fontconfig").apply { mkdirs() }
+            val fcConf = File(configDir, "fonts.conf")
+            val xml = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>${fontsDir.absolutePath}</dir>
+  <dir>/system/fonts</dir>
+  <cachedir>${fcCacheDir.absolutePath}</cachedir>
+</fontconfig>
+"""
+            val existing = if (fcConf.exists()) {
+                try { fcConf.readText(Charsets.UTF_8) } catch (_: Exception) { "" }
+            } else ""
+            if (existing != xml) fcConf.writeText(xml, Charsets.UTF_8)
+            Os.setenv("FONTCONFIG_FILE", fcConf.absolutePath, true)
+            Os.setenv("FONTCONFIG_PATH", configDir.absolutePath, true)
+            Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Fontconfig setup skipped", e)
+        }
     }
 
     override fun load() {
@@ -304,34 +369,44 @@ vec4 hook() {
 
     private fun ensureMpv(): MPV {
         mpv?.let { return it }
-        if (!assetsCopied) {
-            assetsCopied = true
-            try {
-                ioExecutor.execute {
-                    try { Utils.copyAssets(context) } catch (_: Exception) {}
-                }
-            } catch (_: Exception) {
-                try { Utils.copyAssets(context) } catch (_: Exception) {}
-            }
-        }
         val configDir = File(context.filesDir, "mpv").apply { mkdirs() }
         val cacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
+        val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
+        ensureFontconfigReady(configDir, cacheDir, fontsDir)
+        if (!assetsCopied) {
+            assetsCopied = true
+            val subfont = File(context.filesDir, "subfont.ttf")
+            if (!subfont.exists()) {
+                try { Utils.copyAssets(context) } catch (_: Exception) {}
+            } else {
+                try {
+                    ioExecutor.execute {
+                        try { Utils.copyAssets(context) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        val lowMem = isLowMemoryOr32BitTv()
         val player = MPV(context, configDir.absolutePath, cacheDir.absolutePath)
 
         player.setOptionString("vo", "null")
         player.setOptionString("force-window", "no")
         player.setOptionString("gpu-context", "android")
         player.setOptionString("opengl-es", "yes")
-        player.setOptionString("hwdec", "mediacodec-copy")
+        player.setOptionString("hwdec", defaultHwdecMode())
         player.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
         player.setOptionString("ao", "audiotrack,opensles")
         player.setOptionString("audio-channels", "auto-safe")
         player.setOptionString("volume-max", "300")
         player.setOptionString("keep-open", "yes")
         player.setOptionString("idle", "yes")
-        val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
         player.setOptionString("embeddedfonts", "yes")
         player.setOptionString("sub-fonts-dir", fontsDir.absolutePath)
+        if (lowMem) {
+            // Avoid expensive system-wide fontconfig scans on slow TV CPUs; embedded MKV fonts,
+            // sub-fonts-dir, and subfont.ttf still load directly without fontconfig stalls.
+            player.setOptionString("sub-font-provider", "none")
+        }
         player.setOptionString("sub-auto", "no")
         player.setOptionString("sub-ass-override", "no")
         player.setOptionString("sub-font", "Roboto")
@@ -339,9 +414,12 @@ vec4 hook() {
         player.setOptionString("hdr-compute-peak", "no")
         player.setOptionString("deband", "no")
         player.setOptionString("cache", "yes")
-        player.setOptionString("demuxer-max-bytes", "48MiB")
-        player.setOptionString("demuxer-max-back-bytes", "16MiB")
-        player.setOptionString("demuxer-readahead-secs", "20")
+        player.setOptionString("demuxer-max-bytes", if (lowMem) "16MiB" else "48MiB")
+        player.setOptionString("demuxer-max-back-bytes", if (lowMem) "6MiB" else "16MiB")
+        player.setOptionString("demuxer-readahead-secs", if (lowMem) "10" else "20")
+        if (lowMem) {
+            player.setOptionString("vd-lavc-threads", "2")
+        }
         player.setOptionString(
             "stream-lavf-o",
             "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=15"
@@ -389,18 +467,50 @@ vec4 hook() {
         }
     }
 
+    private fun hasMatchingRefreshMode(fps: Float): Boolean {
+        if (fps <= 0f) return false
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            activity?.display ?: context.display
+        } else {
+            @Suppress("DEPRECATION")
+            activity?.windowManager?.defaultDisplay
+        } ?: return false
+        fun isMultiple(displayHz: Float): Boolean {
+            if (displayHz <= 0f) return false
+            val nearest = kotlin.math.round(displayHz / fps)
+            return nearest >= 1f && kotlin.math.abs(displayHz - fps * nearest) <= 0.15f
+        }
+        if (isMultiple(display.refreshRate)) return false
+        val modes = try { display.supportedModes } catch (_: Exception) { null } ?: return false
+        return modes.any { isMultiple(it.refreshRate) }
+    }
+
     private fun applySurfaceFrameRate(surface: Surface?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val target = surface ?: return
         if (!target.isValid) return
         try {
             val shouldMatch = matchFrameRateEnabled && target === fullSurface && detectedVideoFps in 15.0..120.0
-            val fps = if (shouldMatch) detectedVideoFps.toFloat() else 0f
-            val compat = if (shouldMatch) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val fps = if (shouldMatch) detectedVideoFps.toFloat() else 0f
+                val compat = if (shouldMatch) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                if (!shouldMatch && !surfaceFrameRateApplied) return
                 target.setFrameRate(fps, compat, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+                surfaceFrameRateApplied = shouldMatch
             } else {
-                target.setFrameRate(fps, compat)
+                // Android 11 (SDK 30) lacks CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS:
+                // - On TVs / external HDMI boxes, skip setFrameRate to avoid 1–2s black HDMI mode-switch flashes.
+                // - On phones/tablets, only apply when a matching integer-multiple display mode exists.
+                if (isTelevisionDevice()) return
+                val fps = if (shouldMatch) detectedVideoFps.toFloat() else 0f
+                if (shouldMatch) {
+                    if (!hasMatchingRefreshMode(fps)) return
+                    target.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                    surfaceFrameRateApplied = true
+                } else if (surfaceFrameRateApplied) {
+                    target.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    surfaceFrameRateApplied = false
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Surface.setFrameRate failed", e)
@@ -411,14 +521,15 @@ vec4 hook() {
         val player = mpv ?: return
         val prevSurface = attachedSurface ?: return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && prevSurface.isValid) {
+            if (surfaceFrameRateApplied && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && prevSurface.isValid) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         prevSurface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
-                    } else {
+                    } else if (!isTelevisionDevice()) {
                         prevSurface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                     }
                 } catch (_: Exception) {}
+                surfaceFrameRateApplied = false
             }
             player.setPropertyString("vo", "null")
             player.setOptionString("force-window", "no")
@@ -427,6 +538,7 @@ vec4 hook() {
             Log.w(TAG, "Failed to detach surface", e)
         } finally {
             attachedSurface = null
+            surfaceFrameRateApplied = false
         }
     }
 
@@ -543,6 +655,7 @@ vec4 hook() {
             if (surfaceView == null) bindViews()
             viewportVisible = visible
             currentMode = mode
+            updateAutoPiP(isPlaying && visible && mode != "mini")
             val sv = surfaceView
             val tv = miniTextureView
 
@@ -724,6 +837,7 @@ vec4 hook() {
             mpv?.command("stop")
             isPlaying = false
             updateScreenWakeLock(false)
+            updateAutoPiP(false)
             abandonAudioFocus()
             detachActiveSurface()
             surfaceView?.visibility = View.GONE
@@ -799,8 +913,14 @@ vec4 hook() {
                     return@post
                 }
                 if (name == "shiru-hwdec-mode") {
-                    val mode = raw?.toString() ?: "auto"
-                    player.setPropertyString("hwdec", if (mode == "software") "no" else "mediacodec-copy")
+                    val mode = raw?.toString()?.trim()?.lowercase() ?: "auto"
+                    val resolved = when (mode) {
+                        "software", "no" -> "no"
+                        "mediacodec" -> "mediacodec"
+                        "mediacodec-copy" -> if (isTelevisionDevice() || !Process.is64Bit()) "mediacodec" else "mediacodec-copy"
+                        else -> defaultHwdecMode()
+                    }
+                    player.setPropertyString("hwdec", resolved)
                     call.resolve()
                     return@post
                 }
@@ -1016,7 +1136,7 @@ vec4 hook() {
         val width = (call.getInt("width", 200) ?: 200).coerceIn(64, 480)
         val headers = call.getObject("headers")
 
-        if (rawTarget.isEmpty() || target == null) {
+        if (rawTarget.isEmpty() || target == null || isLowMemoryOr32BitTv()) {
             call.resolve(JSObject())
             return
         }
@@ -1133,15 +1253,35 @@ vec4 hook() {
                     ratio > 2.38 -> Rational(238, 100)
                     else -> Rational(w, h)
                 }
-                val params = PictureInPictureParams.Builder()
+                val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(rational)
-                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    builder.setAutoEnterEnabled(isPlaying)
+                    builder.setSeamlessResizeEnabled(true)
+                }
+                val params = builder.build()
                 val entered = act.enterPictureInPictureMode(params)
                 call.resolve(JSObject().put("entered", entered))
             } catch (e: Exception) {
                 Log.w(TAG, "enterPictureInPictureMode failed", e)
                 call.resolve(JSObject().put("entered", false))
             }
+        }
+    }
+
+    private fun updateAutoPiP(active: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val act = activity ?: return
+        mainHandler.post {
+            if (destroyed) return@post
+            try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .setAutoEnterEnabled(active && viewportVisible)
+                    .setSeamlessResizeEnabled(true)
+                    .build()
+                act.setPictureInPictureParams(params)
+            } catch (_: Exception) {}
         }
     }
 
@@ -1209,10 +1349,12 @@ vec4 hook() {
         if (property == "pause") {
             isPlaying = !value
             updateScreenWakeLock(isPlaying)
+            updateAutoPiP(isPlaying)
             if (isPlaying) mainHandler.post { if (!destroyed) requestAudioFocus() }
         } else if (property == "eof-reached" && value) {
             isPlaying = false
             updateScreenWakeLock(false)
+            updateAutoPiP(false)
         }
         emitProperty(property, value)
     }
@@ -1320,6 +1462,33 @@ vec4 hook() {
     private fun shaderAnime4kDir(): File = File(shaderRootDir(), "anime4k").apply { mkdirs() }
     private fun shaderCustomDir(): File = File(shaderRootDir(), "custom").apply { mkdirs() }
 
+    @Volatile
+    private var bundledAnime4kSynced = false
+
+    private fun ensureBundledAnime4K() {
+        val a4kDir = shaderAnime4kDir()
+        if (bundledAnime4kSynced &&
+            File(a4kDir, "Anime4K_Clamp_Highlights.glsl").exists() &&
+            File(a4kDir, "Anime4K_Restore_CNN_M.glsl").exists() &&
+            File(a4kDir, "Anime4K_Upscale_CNN_x2_M.glsl").exists()
+        ) return
+        try {
+            val assetList = context.assets.list("shaders/anime4k") ?: return
+            if (assetList.isEmpty()) return
+            for (name in assetList) {
+                val safe = sanitizeShaderName(name)
+                if (safe.isEmpty()) continue
+                val dest = File(a4kDir, safe)
+                if (!dest.exists()) {
+                    context.assets.open("shaders/anime4k/$name").use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            bundledAnime4kSynced = true
+        } catch (_: Exception) {}
+    }
+
     private fun sanitizeShaderName(raw: String?): String {
         val base = File(raw ?: "").name.replace(Regex("[^\\w.\\-() ]+"), "_").trim()
         if (base.isEmpty() || base == "." || base == "..") return ""
@@ -1358,6 +1527,7 @@ vec4 hook() {
     }
 
     private fun buildShaderInventory(): JSObject {
+        ensureBundledAnime4K()
         val a4kDir = shaderAnime4kDir()
         val customDir = shaderCustomDir()
         val a4kList = (a4kDir.listFiles() ?: emptyArray())
@@ -1412,19 +1582,25 @@ vec4 hook() {
             }
             val a4kArr = obj.optJSONArray("anime4kFiles")
             if (a4kArr != null && a4kArr.length() > 0) {
-                val a4kDir = shaderAnime4kDir()
-                val found = mutableListOf<String>()
-                for (i in 0 until a4kArr.length()) {
-                    val safe = sanitizeShaderName(a4kArr.optString(i, ""))
-                    if (safe.isNotEmpty()) {
-                        val f = File(a4kDir, safe)
-                        if (f.exists()) found.add(f.absolutePath)
-                    }
-                }
-                if (found.size == a4kArr.length()) {
-                    resolvedPaths.addAll(found)
-                } else {
+                if (isLowMemoryOr32BitTv()) {
+                    // Multi-pass Anime4K CNN shaders exhaust GPU memory on 32-bit TV chips; fall back safely to Light Sharpen.
                     ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+                } else {
+                    ensureBundledAnime4K()
+                    val a4kDir = shaderAnime4kDir()
+                    val found = mutableListOf<String>()
+                    for (i in 0 until a4kArr.length()) {
+                        val safe = sanitizeShaderName(a4kArr.optString(i, ""))
+                        if (safe.isNotEmpty()) {
+                            val f = File(a4kDir, safe)
+                            if (f.exists()) found.add(f.absolutePath)
+                        }
+                    }
+                    if (found.size == a4kArr.length()) {
+                        resolvedPaths.addAll(found)
+                    } else {
+                        ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+                    }
                 }
             }
             val customArr = obj.optJSONArray("customShaders")
@@ -1467,77 +1643,6 @@ vec4 hook() {
     @PluginMethod
     fun listShaders(call: PluginCall) {
         runOnShaderExecutor(call) {
-            call.resolve(buildShaderInventory())
-        }
-    }
-
-    @PluginMethod
-    fun installAnime4K(call: PluginCall) {
-        runOnShaderExecutor(call) {
-            var conn: HttpURLConnection? = null
-            try {
-                conn = (URL(ANIME4K_URL).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    setRequestProperty("User-Agent", "Shiru-Android")
-                }
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    call.resolve(JSObject().put("ok", false).put("error", "Could not download Anime4K (HTTP $code)"))
-                    return@runOnShaderExecutor
-                }
-                val bytes = conn.inputStream.use { it.readBytes() }
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                val shaHex = digest.joinToString("") { "%02x".format(it) }
-                if (shaHex != ANIME4K_SHA256) {
-                    call.resolve(JSObject().put("ok", false).put("error", "Anime4K checksum mismatch"))
-                    return@runOnShaderExecutor
-                }
-                val a4kDir = shaderAnime4kDir()
-                var written = 0
-                ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val safe = sanitizeShaderName(entry.name)
-                            if (safe.isNotEmpty()) {
-                                val out = ByteArrayOutputStream()
-                                val buf = ByteArray(8192)
-                                var total = 0
-                                while (true) {
-                                    val r = zis.read(buf)
-                                    if (r <= 0) break
-                                    total += r
-                                    if (total > MAX_SHADER_BYTES) break
-                                    out.write(buf, 0, r)
-                                }
-                                if (total in 16..MAX_SHADER_BYTES) {
-                                    val text = out.toString("UTF-8")
-                                    if (isValidGlsl(text)) {
-                                        File(a4kDir, safe).writeBytes(out.toByteArray())
-                                        written++
-                                    }
-                                }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-                call.resolve(buildShaderInventory().put("installedCount", written))
-            } catch (e: Exception) {
-                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Failed to install Anime4K"))
-            } finally {
-                try { conn?.disconnect() } catch (_: Exception) {}
-            }
-        }
-    }
-
-    @PluginMethod
-    fun removeAnime4K(call: PluginCall) {
-        runOnShaderExecutor(call) {
-            try { shaderAnime4kDir().deleteRecursively() } catch (_: Exception) {}
             call.resolve(buildShaderInventory())
         }
     }

@@ -1,7 +1,8 @@
 <script>
-  import { tick } from 'svelte'
+  import { tick, onDestroy } from 'svelte'
   import { modal } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
 
   export let id
@@ -14,6 +15,28 @@
    *  as its content (OverridesModal), where a reserved track is an empty gutter. ReleaseSearch finds its scroller by `.overflow-y-scroll`,
    *  so the default stays. */
   export let overflowY = 'scroll'
+
+  // Keep slot content mounted through the close transition so modals fade/slide out smoothly instead of vanishing on frame 0.
+  let renderOpen = !!showModal
+  let closeTimer = null
+  $: if (showModal) {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null }
+    renderOpen = true
+  } else if (renderOpen) {
+    if (closeTimer) clearTimeout(closeTimer)
+    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : (SUPPORTS.isPhone ? 210 : 210)
+    if (delay === 0) {
+      renderOpen = false
+    } else {
+      closeTimer = setTimeout(() => {
+        renderOpen = false
+        closeTimer = null
+      }, delay)
+    }
+  }
+  onDestroy(() => {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null }
+  })
 
   function handleKeydown(event) {
     if (!showModal || event.key !== 'Escape' || document.fullscreenElement || !modal.focused || modal.focused !== id) return
@@ -44,7 +67,7 @@
 <div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
   <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
     <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}'>
-      {#if showModal || shouldRender}
+      {#if renderOpen || shouldRender}
         <slot />
       {/if}
     </div>
@@ -54,7 +77,7 @@
 <style>
   .modal-soft {
     background-color: hsla(var(--black-color-hsl), 0.85);
-    transition: opacity .2s ease-in-out, visibility .2s ease-in-out;
+    transition: opacity .2s cubic-bezier(0.22, 1, 0.36, 1), visibility .2s linear;
   }
   .modal-soft.show {
     visibility: visible;
@@ -63,19 +86,49 @@
   .modal-soft.hide {
     visibility: hidden;
     opacity: 0;
+    pointer-events: none;
   }
   .modal-soft-dialog {
     width: 100%;
     height: 100%;
-    transition: transform .2s ease-in-out;
-    transform-origin: bottom center;
+    transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1);
+    transform-origin: center center;
   }
   /* Non-none transform while open breaks native <select> popups in Chromium/Electron */
   .modal-soft-dialog.show {
     transform: none;
   }
   .modal-soft-dialog.hide {
-    transform: scale(0.95);
+    transform: scale(0.96) translate3d(0, 0.6rem, 0);
+  }
+  /* Phone: rise up smoothly like a native modal sheet instead of shrinking toward the center. */
+  :global(:root.phone) .modal-soft {
+    transition: opacity var(--phone-in, 240ms) var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1)), visibility var(--phone-out, 190ms) linear;
+  }
+  :global(:root.phone) .modal-soft-dialog {
+    transition: transform var(--phone-in, 240ms) var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
+  }
+  :global(:root.phone) .modal-soft-dialog.hide {
+    transition: transform var(--phone-out, 190ms) var(--phone-ease-out, cubic-bezier(0.4, 0, 1, 1));
+    transform: translate3d(0, 36px, 0) scale(0.985);
+  }
+  /* Android TV (R256): instant modal open/close without opacity or scale fade. */
+  :global(:root.tv) .modal-soft,
+  :global(:root.tv) .modal-soft-dialog {
+    transition: none !important;
+    animation: none !important;
+  }
+  :global(:root.tv) .modal-soft-dialog.hide {
+    transform: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .modal-soft,
+    .modal-soft-dialog,
+    :global(:root.phone) .modal-soft,
+    :global(:root.phone) .modal-soft-dialog {
+      transition: none !important;
+      transform: none !important;
+    }
   }
   /* Below the medium size the window has no top padding (pt-md-wh-40), so on a desktop its header sat under the app's 28 px title
      bar and its window buttons, which covered the close button (release window at 375 and 600 px wide, 20 Nov look). */

@@ -6,7 +6,6 @@
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import ContinueWatchingPage from '@/routes/seasonal/ContinueWatchingPage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
-  import HistoryStatsPage from '@/routes/history/HistoryStatsPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
@@ -44,8 +43,8 @@
     {#key $page}
       <div
         class='page-view w-full h-full'
-        in:pageFadeIn={{ duration: 320 }}
-        out:pageFadeOut={{ duration: 220 }}
+        in:pageFadeIn={{ duration: SUPPORTS.isPhone ? 180 : 280 }}
+        out:pageFadeOut={{ duration: SUPPORTS.isPhone ? 120 : 180 }}
       >
         {#if $page === page.SETTINGS}
           <SettingsPage bind:statusTransition/>
@@ -61,8 +60,6 @@
           <WatchTogether />
         {:else if $page === page.TORRENT_MANAGER}
           <LibraryPage />
-        {:else if $page === page.HISTORY}
-          <HistoryStatsPage />
         {:else if $page === page.UI_SHOWCASE && ShowcasePage}
           <svelte:component this={ShowcasePage} />
         {/if}
@@ -84,7 +81,10 @@
   }
   .page-view {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     overflow: hidden;
     z-index: 1;
   }

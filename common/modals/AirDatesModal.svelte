@@ -40,6 +40,8 @@
   let coverFailed = false
 
   $: media = $airDatesMedia
+  let displayMedia = null
+  $: if (media) displayMedia = media
   let unregBack = null
   $: if (media) {
     if (!unregBack) unregBack = registerBackOverlay(() => { closeAirDates(); return true })
@@ -48,14 +50,14 @@
     unregBack = null
   }
   onDestroy(() => { unregBack?.(); unregBack = null })
-  $: if ((media?.id ?? null) !== shownFor) start(media)
+  $: if (media && (media?.id ?? null) !== shownFor) start(media)
   $: rows = airDateRows(times, {
     now: $minute,
-    syoboi: media?.id ? $syoboiByMedia?.[media.id] : null,
-    delays: media?.id ? $scheduleDelaysByMedia?.[media.id] : null
+    syoboi: displayMedia?.id ? $syoboiByMedia?.[displayMedia.id] : null,
+    delays: displayMedia?.id ? $scheduleDelaysByMedia?.[displayMedia.id] : null
   })
   $: openOn = rowToOpenOn(rows)
-  $: cover = coverFailed ? '' : (media?.coverImage?.medium || media?.coverImage?.large || media?.coverImage?.extraLarge || '')
+  $: cover = coverFailed ? '' : (displayMedia?.coverImage?.medium || displayMedia?.coverImage?.large || displayMedia?.coverImage?.extraLarge || '')
   $: episodes = rows.filter((r) => r.kind === 'episode')
   $: summary = summaryLine(episodes)
 
@@ -140,7 +142,7 @@
 <svelte:window on:keydown|capture={onKey} />
 
 <SoftModal class='m-0 w-full wm-600 mh-full rounded bg-very-dark mx-20' overflowY='auto' showModal={!!media} close={closeAirDates} id='air_dates'>
-  {#if media}
+  {#if displayMedia}
     <div class='air-shell d-flex flex-column'>
       <div class='air-head d-flex align-items-center flex-shrink-0'>
         <div class='air-cover flex-shrink-0 rounded overflow-hidden bg-dark-light'>
@@ -149,7 +151,7 @@
           {/if}
         </div>
         <div class='mw-0 flex-1 ml-15'>
-          <div class='font-size-18 font-weight-semi-bold text-truncate'>{anilistClient.title(media) || 'Air dates'}</div>
+          <div class='font-size-18 font-weight-semi-bold text-truncate'>{anilistClient.title(displayMedia) || 'Air dates'}</div>
           <div class='text-muted font-size-14 text-truncate'>
             Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
           </div>
@@ -160,8 +162,8 @@
       </div>
 
       <div class='air-list flex-1' bind:this={listEl}>
-        {#if more}
-          <button type='button' class='air-earlier btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(media.id)}>
+        {#if more && displayMedia}
+          <button type='button' class='air-earlier btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(displayMedia.id)}>
             {loading ? 'Loading earlier episodes…' : 'Earlier episodes'}
           </button>
         {/if}
@@ -218,7 +220,20 @@
             </div>
           {/if}
         {:else}
-          {#if !loading}<div class='air-empty text-muted'>No air dates are known for this show.</div>{/if}
+          {#if loading}
+            {#each [0, 1, 2, 3, 4, 5] as idx (idx)}
+              <div class='air-row' aria-hidden='true'>
+                <div class='air-main d-flex align-items-center'>
+                  <span class='air-node flex-shrink-0'></span>
+                  <span class='air-what flex-shrink-0'><span class='skeloader rounded sk-air-what' /></span>
+                  <span class='air-day flex-1 mw-0'><span class='skeloader rounded sk-air-day' /></span>
+                  <span class='air-time flex-shrink-0 d-flex justify-content-end'><span class='skeloader rounded sk-air-time' /></span>
+                </div>
+              </div>
+            {/each}
+          {:else}
+            <div class='air-empty text-muted'>No air dates are known for this show.</div>
+          {/if}
         {/each}
         </div>
         {#if failed}
@@ -253,7 +268,7 @@
   /* A plain lighter fill on focus, the same for a click and a key, not the app's blue ring (R6). */
   .air-close {
     color: rgba(255, 255, 255, 0.7);
-    border-radius: 50% !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
     width: 3.6rem;
     height: 3.6rem;
     transition: background-color 0.15s ease, color 0.15s ease;
@@ -477,25 +492,29 @@
     padding: 2rem 1rem;
     text-align: center;
   }
-  /* On a TV the close, Earlier and break links also get the focus ring: the faint fill alone was hard to see from a sofa.
-     The remote stops on each row's date, so a long list scrolls and a cut date shows in full; its row gets the same plain ring
-     (review of 4 Dec). */
-  :global(:root.tv) .air-close:focus-visible,
-  :global(:root.tv) .air-earlier:focus-visible,
-  :global(:root.tv) .air-break-link:focus-visible,
-  :global(:root.tv) .air-row:has(.air-day:focus-visible) {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  /* Native Android TV Tier 2/5 focus inside Air Dates modal (replaces legacy 0.4rem blue rings). */
+  :global(:root.tv) .air-close:focus,
+  :global(:root.tv) .air-earlier:focus,
+  :global(:root.tv) .air-break-link:focus {
+    outline: none !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
-  @media (hover: none) and (pointer: none) {
-    .air-close:focus-visible,
-    .air-earlier:focus-visible,
-    .air-break-link:focus-visible,
-    .air-row:has(.air-day:focus-visible) {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
-    }
+  :global(:root.tv) .air-row:focus-within {
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
   }
-  :global(:root.tv) .air-day:focus-visible { box-shadow: none !important; outline: none; }
-  @media (hover: none) and (pointer: none) {
-    .air-day:focus-visible { box-shadow: none !important; outline: none; }
+  :global(:root.tv) .air-day:focus { box-shadow: none !important; outline: none !important; }
+  .sk-air-what,
+  .sk-air-day,
+  .sk-air-time {
+    display: inline-block;
+    height: 1.3rem;
+    background: var(--dark-color-very-light);
+    vertical-align: middle;
   }
+  .sk-air-what { width: 7.4rem; }
+  .sk-air-day { width: min(14rem, 72%); }
+  .sk-air-time { width: 4.4rem; }
 </style>

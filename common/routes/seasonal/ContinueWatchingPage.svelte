@@ -9,6 +9,7 @@
   import { page, goBack, canGoBack } from '@/modules/navigation.js'
   import { formatMap } from '@/modules/anime/anime.js'
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
+  import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import {
     catchUpCards,
     missedStatus,
@@ -235,7 +236,11 @@
 
   <div class='content flex-1 overflow-y-auto overflow-x-hidden px-20 pb-30 min-h-0'>
     {#if cards === null && $missedStatus === 'loading' && !sourceCards.length}
-      <div class='text-muted py-40 text-center font-size-14'>Loading…</div>
+      <div class='sk-seasonal-grid' aria-busy='true'>
+        {#each Array.from({ length: 12 }) as _, i (i)}
+          <SmallCardSk airingLine grid />
+        {/each}
+      </div>
     {:else if filtered.length}
       <MissedPosterGrid cards={filtered} />
     {:else if hasActiveFilters}
@@ -334,6 +339,28 @@
   .clear-btn {
     gap: 0.3rem;
     white-space: nowrap;
+  }
+  /* Mirrors MissedPosterGrid.svelte .seasonal-grid while Continue Watching loads. */
+  .sk-seasonal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
+    column-gap: 1.4rem;
+    row-gap: 1.4rem;
+    padding-top: 0.6rem;
+  }
+  .sk-seasonal-grid :global(.seasonal-card-ct) {
+    width: 100%;
+    min-width: 0;
+    padding: 0 !important;
+  }
+  .sk-seasonal-grid :global(.item.small-card) {
+    width: 100% !important;
+    max-width: none !important;
+  }
+  :global(:root.tv) .sk-seasonal-grid {
+    padding: 2rem 1.8rem 5rem;
+    column-gap: 2rem;
+    row-gap: 2.2rem;
   }
   /* A phone: the search box gives up room so Sort and Refresh stay on one row with it, instead of Refresh sitting alone on a row
      of its own (review of 4 Dec). */

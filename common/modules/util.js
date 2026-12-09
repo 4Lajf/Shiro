@@ -659,7 +659,17 @@ export function debounce (fn, time = 0) {
  * @param {function} [options.easing=cubicOut] Easing function for the transition.
  * @returns {Object} Svelte transition object with delay, duration, easing, and css function.
  */
-export function fadeIn(node, { delay = 0, duration = 300, y = 1.2, startScale = 0.95, easing = cubicOut } = {}) {
+function isReducedMotion () {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
+
+export function fadeIn(node, { delay = 0, duration = 300, y = 1.2, startScale = 0.95, origin = '', easing = cubicOut } = {}) {
+  if (isReducedMotion() || SUPPORTS.isTV) return { delay: 0, duration: 0, css: () => '' }
+  const originCss = origin ? `transform-origin: ${origin};` : (node?.style?.transformOrigin ? '' : 'transform-origin: bottom center;')
   return {
     delay,
     duration,
@@ -667,7 +677,7 @@ export function fadeIn(node, { delay = 0, duration = 300, y = 1.2, startScale = 
     css: (t, u) => `
       opacity: ${t};
       transform: translateY(${u * y}rem) scale(${startScale + (1 - startScale) * t});
-      transform-origin: bottom center;
+      ${originCss}
       will-change: transform, opacity;`
   }
 }
@@ -684,7 +694,9 @@ export function fadeIn(node, { delay = 0, duration = 300, y = 1.2, startScale = 
  * @param {function} [options.easing=cubicIn] Easing function for the transition.
  * @returns {Object} Svelte transition object with delay, duration, easing, and css function.
  */
-export function fadeOut(node, { delay = 0, duration = 200, y = 1.2, endScale = 0.95, easing = cubicIn } = {}) {
+export function fadeOut(node, { delay = 0, duration = 200, y = 1.2, endScale = 0.95, origin = '', easing = cubicIn } = {}) {
+  if (isReducedMotion() || SUPPORTS.isTV) return { delay: 0, duration: 0, css: () => '' }
+  const originCss = origin ? `transform-origin: ${origin};` : (node?.style?.transformOrigin ? '' : 'transform-origin: bottom center;')
   return {
     delay,
     duration,
@@ -692,7 +704,7 @@ export function fadeOut(node, { delay = 0, duration = 200, y = 1.2, endScale = 0
     css: (t, u) => `
         opacity: ${t};
         transform: translateY(${u * y}rem) scale(${1 + (endScale - 1) * u});
-        transform-origin: bottom center;
+        ${originCss}
         will-change: transform, opacity;`
   }
 }
@@ -925,6 +937,8 @@ export const defaults = {
   // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
   showErrorDetails: false,
   libraryFolders: [],
+  /** Automatically broadcast & sync library data (offline list, notes, episode progress in eps/minutes) with other Shiru devices on the same local network. App settings are never synced. */
+  lanLibrarySync: true,
   /** Remote companion server (Shiru PC or custom anime-release-index server) for TV offload & LAN streaming (R528 / item 2.51). */
   remoteServer: {
     enabled: false,
@@ -1074,10 +1088,12 @@ export const historyDefaults = {
  * @typedef {Object} ExtensionDefaults
  * @property {any} [extensionSources]
  * @property {any} [repositorySources]
+ * @property {string[]} [seededDefaultSources]
  */
 export const extensionDefaults = {
   extensionSources: undefined,
-  repositorySources: undefined
+  repositorySources: undefined,
+  seededDefaultSources: undefined
 }
 
 /**

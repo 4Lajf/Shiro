@@ -35,6 +35,10 @@
 
   function handleClick () {
     if (blank || !aired) return
+    if (SUPPORTS.isPhone || SUPPORTS.isTV) {
+      onSelect()
+      return
+    }
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -160,10 +164,15 @@
     background: hsla(0, 0%, 100%, 0.03);
     color: rgba(255, 255, 255, 0.9);
     min-height: 3.8rem;
-    transition: background 0.12s ease;
+    transition: background-color 0.12s ease, opacity 0.14s ease;
   }
-  .ep-card:hover:not(.disabled) {
-    background: hsla(0, 0%, 100%, 0.07);
+  @media (hover: hover) and (pointer: fine) {
+    .ep-card:hover:not(.disabled) {
+      background: hsla(0, 0%, 100%, 0.07);
+    }
+  }
+  :global(:root.phone) .ep-card:active:not(.disabled) {
+    background: hsla(0, 0%, 100%, 0.09);
   }
   .ep-card.blank {
     background: transparent;
@@ -194,6 +203,16 @@
   .ep-main:hover:not(:disabled) {
     scale: 1 !important;
     transform: none !important;
+  }
+  /* Native Android TV Tier 5 episode row inside LibraryDetailsPanel (lifts dimmed rows to full opacity on focus). */
+  :global(:root.tv) .ep-card:focus-within {
+    opacity: 1 !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    box-shadow: none;
+  }
+  :global(:root.tv) .ep-main:focus {
+    outline: none !important;
+    box-shadow: none !important;
   }
   .ep-num {
     /* Set by the list for a show with four-digit episode numbers (LibraryDetailsPanel). */

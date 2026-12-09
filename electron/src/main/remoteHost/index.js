@@ -322,6 +322,11 @@ export function attachRemoteHost (appCtx) {
     return current
   })
 
+  ipcMain.handle('remoteHost:syncAccounts', (event, accounts) => {
+    if (!fromApp(event)) return false
+    return server.setAccountsSnapshot(accounts || null)
+  })
+
   ipcMain.handle('remoteHost:sendCast', async (event, msg = {}) => {
     if (!fromApp(event)) return { ok: false, error: 'Unauthorized' }
     const st = server.getStatus()

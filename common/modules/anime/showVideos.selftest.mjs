@@ -32,24 +32,18 @@ const media = {
 const sources = showVideoSources(media, parseMalTrailers(page))
 assert.deepEqual(sources.map((s) => [s.source, s.label, s.youtubeId || s.url]), [
   ['anilist', 'Trailer', 'ZEkwCGJ3o7M'],
-  ['mal', 'PV 4', 'aEOyEtArBI8'],
-  ['stream', 'Crunchyroll', 'https://www.crunchyroll.com/series/x'],
-  ['stream', 'YouTube', 'dQw4w9WgXcQ']
-], 'AniList trailer, MAL trailers (no repeat of the same video), then streams; only http(s) streams; a YouTube stream plays inline')
+  ['mal', 'PV 4', 'aEOyEtArBI8']
+], 'AniList trailer and MAL trailers (no repeat of the same video); official streaming links are omitted')
 assert.deepEqual(showVideoSources({ trailer: { id: 'x', site: 'dailymotion' } }), [], 'a non-YouTube trailer is not playable here')
 assert.deepEqual(showVideoSources(null, []), [])
 
-// The official streams the release list names when an episode has no download: STREAMING links only, web links only, one per site.
+// Official streaming service links are omitted from all surfaces.
 assert.deepEqual(officialStreams({
   externalLinks: [
     { site: 'Crunchyroll', type: 'STREAMING', url: 'https://www.crunchyroll.com/series/x' },
-    { site: 'crunchyroll', type: 'STREAMING', url: 'https://www.crunchyroll.com/series/x?lang=de' },
-    { site: 'bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/media/md1' },
-    { site: 'Official Site', type: 'INFO', url: 'https://example.jp' },
-    { site: 'Bad', type: 'STREAMING', url: 'javascript:alert(1)' },
-    { site: '', type: 'STREAMING', url: 'https://nameless.example' }
+    { site: 'bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/media/md1' }
   ]
-}), [{ site: 'Crunchyroll', url: 'https://www.crunchyroll.com/series/x' }, { site: 'bilibili', url: 'https://www.bilibili.com/bangumi/media/md1' }])
+}), [])
 assert.deepEqual(officialStreams(null), [])
 
 console.log('showVideos selftest: ok')

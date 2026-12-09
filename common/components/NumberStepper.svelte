@@ -149,14 +149,26 @@
     border-color: var(--field-edge-focus, hsla(var(--white-color-hsl), 0.38));
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
-  /* Without a mouse (phone, TV remote) the focused field wears the app's ring, as every other text field does. */
-  :global(:root.tv) .stepper:has(.number:focus-visible) {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
-  }
-  @media (hover: none), (pointer: coarse) {
+  @media (pointer: coarse) {
     .stepper:has(.number:focus-visible) {
       box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
     }
+  }
+  /* Native Android TV Tier 6 stepper (placed after coarse-pointer block so touch-reporting TV boxes keep white hairline, R256). */
+  :global(:root.tv) .stepper:focus-within {
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    box-shadow: none !important;
+    border-color: transparent;
+  }
+  :global(:root.tv) .stepper .number:focus {
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+  :global(:root.tv) .step:focus {
+    outline: none !important;
+    box-shadow: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .step {
     width: 3.2rem;
@@ -178,8 +190,8 @@
     background: hsla(var(--white-color-hsl), 0.22);
   }
   .step[disabled] {
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.22);
+    background: hsla(var(--white-color-hsl), 0.03);
+    color: hsla(var(--white-color-hsl), 0.24);
     cursor: default;
   }
   /* The number and what follows it ("7 / 13") are centred together; a press anywhere between the buttons goes to the number. */

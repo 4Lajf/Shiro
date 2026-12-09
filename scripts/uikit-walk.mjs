@@ -19,12 +19,14 @@
 //        [--scenes "<scene>,<scene>"]   only these scenes of the side list (a walk split into shorter runs)
 // It drives the build with the PC's look helper (handbook 04, job f): SHIRU_CDP=<file URL of cdp.mjs>, by default the main
 // checkout's file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs. A look: run by the coordinator under the PC lock.
-import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { collectBoxes, pageSignature, repeatedIn, reportMarkdown } from '../common/routes/showcase/walkChecks.mjs'
 
-const CDP = process.env.SHIRU_CDP || 'file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs'
+const localCdpPath = new URL('../.local/scripts/cdp.mjs', import.meta.url)
+const CDP = process.env.SHIRU_CDP || (existsSync(localCdpPath) ? pathToFileURL(localCdpPath).href : new URL('./cdp-helper.mjs', import.meta.url).href)
 const { launch, sleep, maxRunTime } = await import(CDP)
 
 // 45 minutes: with every scene reachable, the whole kit (15 scenes, up to 40 presses a state) took more than 20 (the look of 20 Nov

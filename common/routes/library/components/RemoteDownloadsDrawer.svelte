@@ -1,6 +1,7 @@
 <script>
   import { ChevronUp, ChevronDown, RefreshCw, Play, Pause, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
+  import { smoothSlide } from '@/modules/motion.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
@@ -126,11 +127,9 @@
             Reconnecting…
           {/if}
         </span>
-        {#if expanded}
-          <ChevronDown size='1.8rem' class='flex-shrink-0 ml-auto' />
-        {:else}
-          <ChevronUp size='1.8rem' class='flex-shrink-0 ml-auto' />
-        {/if}
+        <span class='remote-chev-wrap flex-shrink-0 ml-auto d-inline-flex' class:rotated={expanded} aria-hidden='true'>
+          <ChevronUp size='1.8rem' />
+        </span>
       </button>
       <button
         type='button'
@@ -144,7 +143,7 @@
     </div>
 
     {#if expanded}
-      <div class='remote-panel'>
+      <div class='remote-panel' transition:smoothSlide={{ duration: 220 }}>
         {#if canCacheOffline && (offlineQueueList.length > 0 || offlineSavedList.length > 0)}
           <div class='remote-group'>
             <div class='remote-group-head justify-content-between'>
@@ -315,6 +314,13 @@
     font-weight: 500;
     cursor: pointer;
     text-align: left;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .remote-chev-wrap {
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .remote-chev-wrap.rotated {
+    transform: rotate(180deg);
   }
   .remote-bar-toggle:hover,
   .remote-bar-toggle:focus-visible {
@@ -332,6 +338,7 @@
     color: inherit;
     cursor: pointer;
     flex-shrink: 0;
+    transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .remote-bar-refresh:hover,
   .remote-bar-refresh:focus-visible {
@@ -425,6 +432,7 @@
   .remote-progress-fill {
     height: 100%;
     background: var(--tertiary-color, #60a5fa);
+    transition: width 0.22s ease;
   }
   .remote-empty {
     font-size: 1.35rem;
@@ -435,5 +443,38 @@
   }
   @keyframes remote-spin {
     to { transform: rotate(360deg); }
+  }
+  /* Native Android TV Tier 5/2/3 focus treatments for RemoteDownloadsDrawer (paired TV). */
+  :global(:root.tv) .remote-bar-toggle:focus,
+  :global(:root.tv) .remote-row-btn:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .remote-bar-refresh,
+  :global(:root.tv) .remote-action-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .remote-bar-refresh:focus,
+  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12));
+  }
+  :global(:root.tv) .remote-bar-refresh:focus :global(svg),
+  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .remote-action-btn.remote-action-danger:focus {
+    outline: none !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12));
+  }
+  :global(:root.tv) .remote-action-btn.remote-action-danger:focus :global(svg) {
+    color: #ffffff !important;
   }
 </style>

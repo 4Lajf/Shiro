@@ -14,6 +14,7 @@ import Dialog from './dialog.js'
 
 import { development, loadingClient } from './util.js'
 import { ipcWire } from './ipc.js'
+import { SUPPORTS } from './support.js'
 
 export default class App {
   protocol = new Protocol()
@@ -21,7 +22,40 @@ export default class App {
   debug = new Debug()
   dialog = new Dialog(this.debug)
 
-  ready = NodeJS.whenReady()
+  nodeStarted = false
+  ready = null
+
+  ensureNodeStarted() {
+    if (this.ready) return this.ready
+    this.nodeStarted = true
+    const maxOldSpaceMb = SUPPORTS.isTV ? 96 : 192
+    // CapacitorNodeJS.start() blocks in Java on node::Start() and only resolves when Node exits,
+    // so launch it fire-and-forget and await NodeJS.whenReady() for readiness.
+    NodeJS.start({
+      env: {
+        NODE_OPTIONS: `--max-old-space-size=${maxOldSpaceMb}`
+      }
+    }).catch((err) => {
+      if (!/already been started/i.test(String(err?.message || err || ''))) {
+        console.warn('[NodeJS] manual start warning:', err)
+      }
+    })
+    this.ready = (async () => {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          await NodeJS.whenReady()
+          return
+        } catch (err) {
+          if (/not been started/i.test(String(err?.message || err || '')) && attempt < 9) {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            continue
+          }
+          throw err
+        }
+      }
+    })()
+    return this.ready
+  }
 
   canNotify = false
   NOTIFICATION_FG_ID = 9001
@@ -49,13 +83,26 @@ export default class App {
   ]
 
   constructor() {
-    SystemBars.hide({ bar: SystemBarType.StatusBar })
-    Keyboard.addListener('keyboardWillHide', () => SystemBars.hide({ bar: SystemBarType.StatusBar }))
-    Capacitor.addListener('appStateChange', (state) => {
-      if (state.isActive) SystemBars.hide({ bar: SystemBarType.StatusBar })
-    })
+    if (!SUPPORTS.isPhone) {
+      SystemBars.hide({ bar: SystemBarType.StatusBar })
+      Keyboard.addListener('keyboardWillHide', () => SystemBars.hide({ bar: SystemBarType.StatusBar }))
+      Capacitor.addListener('appStateChange', (state) => {
+        if (state.isActive) SystemBars.hide({ bar: SystemBarType.StatusBar })
+      })
+    } else {
+      SystemBars.show({ bar: SystemBarType.StatusBar })
+    }
     if (development) SplashScreen.hide()
     else ipcWire.once('common:windowReady', () => setTimeout(() => SplashScreen.hide({ fadeOutDuration: 200 }), 150).unref?.()) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
+
+    // On Android TV, defer spawning nodejs-mobile until a local torrent stream is actually requested so 1–2 GB RAM TV sticks
+    // keep ~50 MB of V8 heap free during cold boot and PC-paired remote streaming. Resolve loadingClient on windowReady so shiru://
+    // deep links and Android TV Watch Next intents never block waiting on Node.
+    if (SUPPORTS.isTV) {
+      ipcWire.once('common:windowReady', () => loadingClient.resolve())
+    } else {
+      this.ensureNodeStarted().catch(() => {})
+    }
 
     // Receives log events bridged from webtorrent.js stderr/stdout.
     NodeJS.addListener('torrent:log', ({ args }) => {
@@ -81,7 +128,7 @@ export default class App {
           NodeJS.send({ eventName: 'ipc', args: [{ data }] })
         }
       }
-      await this.ready
+      await this.ensureNodeStarted()
       NodeJS.send({ eventName: 'port-init', args: [] })
       let stethoscope = true
       return new Promise(resolve => {
@@ -98,7 +145,9 @@ export default class App {
         })
       })
     })
-    ipcWire.on('torrent:reload', () => NodeJS.send({ eventName: 'torrent:reload', args: [] }))
+    ipcWire.on('torrent:reload', () => {
+      if (this.nodeStarted) NodeJS.send({ eventName: 'torrent:reload', args: [] }).catch(() => {})
+    })
 
     LocalNotifications.registerActionTypes({ types: this.notifyTypes })
     LocalNotifications.checkPermissions().then(value => {
@@ -112,9 +161,9 @@ export default class App {
       const url = ['watch_anime', 'update_now'].includes(notification.actionId) ? notification.notification.extra?.buttons?.[0]?.activation : notification.notification.extra?.buttons?.[notification.notification.extra?.buttons?.length - 1]?.activation
       if (url) {
         loadingClient.promise.then(() => {
-          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme).
+          // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme or open external web links on TV).
           if (/^shiru:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
-          else if (/^https?:\/\//i.test(url)) window.location.href = url
+          else if (!SUPPORTS.isTV && /^https?:\/\//i.test(url)) window.location.href = url
         }).catch(() => {})
       }
     })

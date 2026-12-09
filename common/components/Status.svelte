@@ -77,8 +77,13 @@
     padding-top: var(--safe-area-top);
   }
   .status-bar-transition {
-    transition: height 0.3s ease, padding-top 0.3s ease;
-    transition-delay: 2s;
+    transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1), padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+    transition-delay: 2s, 2s, 0s;
+  }
+  /* Going offline shows immediately instead of stalling 2 seconds; only collapsing "Connection Restored" waits 2 seconds. */
+  .status-bar-transition.offline,
+  .status-bar-transition.offline-safe {
+    transition-delay: 0s, 0s, 0s;
   }
   .status-bar:not(.status-bar-transition) {
     transition: none !important;

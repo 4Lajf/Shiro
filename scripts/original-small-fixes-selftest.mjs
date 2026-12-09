@@ -32,7 +32,7 @@ assert.equal(pick({ bannerImage: 'banner.jpg', coverImage: { extraLarge: 'cover.
 assert.equal(pick({ coverImage: { extraLarge: 'cover.jpg' } }, { images }), 'cover.jpg', 'no banner: the cover')
 assert.equal(pick({}, { images }), 'fanart.jpg', 'no banner and no cover: the artwork, Fanart before Poster')
 assert.equal(pick({}, {}), undefined, 'nothing to fall back on: no picture')
-assert.match(list, /if \(bannerImage && result\?\.some\(episode => episode\?\.image\)\) result = result\.map\(episode => episode\?\.image \? episode : \{ \.\.\.episode, image: bannerImage \}\)/, 'episodes with no picture get the fallback')
+assert.match(list, /if \(bannerImage\) result = result\.map\(episode => episode\?\.image \? episode : \{ \.\.\.episode, image: bannerImage \}\)/, 'episodes with no picture get the fallback')
 
 // 3. Messages hidden in full screen only on the player.
 const app = read('common/App.svelte')

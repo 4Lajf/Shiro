@@ -180,7 +180,7 @@
         rememberContentFocus(e.currentTarget)
         e.preventDefault()
         e.stopPropagation()
-        railItem.focus()
+        try { railItem.focus({ preventScroll: true }) } catch { railItem.focus() }
         return
       }
     }
@@ -193,7 +193,7 @@
       if (target) {
         e.preventDefault()
         e.stopPropagation()
-        target.focus()
+        try { target.focus({ preventScroll: true }) } catch { target.focus() }
       }
     }
     // A TV remote: Down and Up from the row go to the next and previous row, and from the row's minus or plus back to the
@@ -213,7 +213,10 @@
       if (target instanceof HTMLElement) {
         e.preventDefault()
         e.stopPropagation()
-        if (target !== e.target) target.focus()
+        if (target !== e.target) {
+          try { target.focus({ preventScroll: true }) } catch { target.focus() }
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' })
+        }
       }
     }
   }
@@ -366,6 +369,15 @@
   .library-row:focus-visible {
     background: hsla(0, 0%, 100%, 0.06);
   }
+  /* Native Android TV Tier 5 library row: elevated fill + inset white hairline + internal poster zoom. */
+  :global(:root.tv) .library-row:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .library-row:focus .poster-ct :global(img) {
+    transform: scale(1.08);
+  }
   .library-row.selected,
   .library-row.selected:hover {
     background: hsla(0, 0%, 100%, 0.09);
@@ -411,7 +423,10 @@
   .row-check:checked::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.2l2.4 2.4 4.8-5' fill='none' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 1.1rem no-repeat;
   }
   .row-check:disabled {
@@ -434,8 +449,13 @@
     transition: transform 0.18s ease;
   }
   /* The home page's hover: the poster zooms, nothing pops up. */
-  .library-row:hover .poster-ct :global(img) {
-    transform: scale(1.08);
+  @media (hover: hover) and (pointer: fine) {
+    .library-row:hover .poster-ct :global(img) {
+      transform: scale(1.08);
+    }
+  }
+  :global(:root.phone) .library-row:active {
+    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
   }
   .title-line {
     gap: 0.6rem;

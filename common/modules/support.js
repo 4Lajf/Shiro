@@ -17,6 +17,7 @@ export const SUPPORTS = {
   isAndroid: emulateAndroid,
   // An Android TV, where episodes are streamed and nothing played is kept (owner rule R528, review of 4 Dec): never on a PC.
   isTV: emulateTV,
+  isPhone: emulateMobile,
   maxSeeding: 10,
   externalPlayer: !emulateAndroid,
   permamentNAT: !emulateAndroid

@@ -1,0 +1,1 @@
+{"id": "L0001", "at": "2026-12-03T04:35:47+01:00", "who": "boxq", "kind": "finding", "text": "Account a1 paused for 30 minutes: the account is suspended; its jobs move to the other account or wait, without using a retry", "source": "boxq account health", "state": "open", "ref": ""}

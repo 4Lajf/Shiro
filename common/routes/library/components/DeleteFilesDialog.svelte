@@ -2,6 +2,7 @@
   // The one question before files of several shows are deleted (space tools, owner 2026-11-10): what goes, how much space it
   // frees, and what stays. Replaces the system's own confirm window for this delete.
   import { formatBytes } from '@/modules/library/storage.js'
+  import { scrimFade, modalPop } from '@/modules/motion.js'
 
   /** @type {Array<{ title: string, bytes: number }>} the shows, with what deleting frees for each */
   export let shows = []
@@ -50,8 +51,23 @@
 <!-- 'modal show': the remote's arrows stay inside an open '.modal.show' (click.js), so OK and arrows no longer act on the Library
      behind (TV audit 2026-11-10). Their look stays this dialog's own (the rule below). -->
 <div class='dialog-layer modal show' use:portal>
-  <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Cancel' on:click={() => !busy && onCancel()}></button>
-  <div class='dialog' role='dialog' aria-modal='true' aria-label='Delete files'>
+  <button
+    type='button'
+    class='dialog-scrim'
+    tabindex='-1'
+    aria-label='Cancel'
+    in:scrimFade|global={{ duration: 180 }}
+    out:scrimFade|global={{ duration: 140 }}
+    on:click={() => !busy && onCancel()}
+  ></button>
+  <div
+    class='dialog'
+    role='dialog'
+    aria-modal='true'
+    aria-label='Delete files'
+    in:modalPop|global={{ duration: 200 }}
+    out:modalPop|global={{ duration: 150, out: true }}
+  >
     <div class='dialog-title font-size-18 font-weight-semi-bold mb-10'>Delete {formatBytes(freed)} from {shows.length} {shows.length === 1 ? 'show' : 'shows'}?</div>
     <div class='show-list'>
       {#each shows.slice(0, SHOWN) as show}
@@ -80,7 +96,10 @@
   }
   .dialog-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100000;
     display: flex;
     align-items: center;
@@ -88,7 +107,10 @@
   }
   .dialog-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: none;
     padding: 0;
     background: hsla(0, 0%, 0%, 0.62);
@@ -187,5 +209,25 @@
     background: hsl(352, 74%, 48%);
     border-color: hsla(352, 88%, 70%, 0.5);
     color: #fff;
+  }
+  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important and preserves red danger cue). */
+  :global(:root.tv) .dialog-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .dialog-btn-cancel:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .dialog-btn-danger:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 </style>

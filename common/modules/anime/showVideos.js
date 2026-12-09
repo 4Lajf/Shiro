@@ -97,36 +97,26 @@ export function musicVideos (relations, { titleOf, hideAdult = false, hideHentai
 }
 
 /**
- * The show's official streams (AniList's STREAMING links), one per site, web links only: what the release list names when no
- * download of an episode exists (coordinator 2026-11-10: 10 of 30 sampled episodes with no release exist only as official streams).
- * @param {any} media an AniList media (`externalLinks`)
+ * Official streaming service links are intentionally omitted across all surfaces.
+ * Kept as a no-op export for backwards compatibility.
+ * @param {any} _media
  * @returns {Array<{ site: string, url: string }>}
  */
-export function officialStreams (media) {
-  /** @type {Array<{ site: string, url: string }>} */
-  const out = []
-  for (const link of Array.isArray(media?.externalLinks) ? media.externalLinks : []) {
-    const url = String(link?.url || '')
-    const site = String(link?.site || '').trim()
-    if (link?.type !== 'STREAMING' || !/^https?:\/\//i.test(url) || !site) continue
-    if (out.some((s) => s.site.toLowerCase() === site.toLowerCase())) continue
-    out.push({ site, url })
-  }
-  return out
+export function officialStreams (_media) {
+  return []
 }
 
 /**
  * Every video the info page can switch between, in order: AniList's trailer, MAL's trailers (one entry per video, a video AniList
- * already gave is not repeated), AnimeThemes embeddable openings & endings, the related MUSIC entries' videos (`musicVideos`),
- * then the official streams: a YouTube or AnimeThemes video plays in the page, any other opens in the browser.
- * @param {any} media an AniList media (`trailer`, `externalLinks`, `relations`)
+ * already gave is not repeated), AnimeThemes embeddable openings & endings, and the related MUSIC entries' videos (`musicVideos`).
+ * @param {any} media an AniList media (`trailer`, `relations`)
  * @param {Array<{ id: string, title: string }>} [malTrailers]
  * @param {Parameters<typeof musicVideos>[1]} [musicOptions]
  * @param {Array<any>} [animeThemes]
- * @returns {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' | 'stream' }>}
+ * @returns {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' }>}
  */
 export function showVideoSources (media, malTrailers = [], musicOptions = {}, animeThemes = []) {
-  /** @type {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' | 'stream' }>} */
+  /** @type {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' }>} */
   const out = []
   const seen = new Set()
   const add = (entry) => {
@@ -164,11 +154,5 @@ export function showVideoSources (media, malTrailers = [], musicOptions = {}, an
     })
   }
   for (const video of musicVideos(media?.relations, musicOptions)) add({ ...video, source: 'music' })
-  for (const link of Array.isArray(media?.externalLinks) ? media.externalLinks : []) {
-    if (link?.type !== 'STREAMING' || !/^https?:\/\//i.test(String(link?.url || ''))) continue
-    const youtubeId = youtubeIdOf(link.url)
-    const site = String(link.site || 'Stream')
-    add(youtubeId ? { label: site, youtubeId, source: 'stream' } : { label: site, url: link.url, source: 'stream' })
-  }
   return out
 }

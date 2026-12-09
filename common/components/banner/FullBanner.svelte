@@ -164,7 +164,14 @@
   $: displayLogoSrc = (logoUrl && logoSrcByUrl[logoUrl]) || logoUrl
   $: nextLogoLang = isLogoToggled ? currentArt?.logoLang : currentArt?.altLogoLang
   $: logoTooltipLines = buildLogoTooltipLines(currentStatic, anilistClient.title(currentStatic))
-  $: logoTooltip = logoTooltipLines.length ? { lines: logoTooltipLines, delay: 450 } : null
+  $: tvFactTipLines = SUPPORTS.isTV
+    ? [
+      scoreNumber ? { text: `Average score: ${scoreNumber}` } : null,
+      studioName ? { text: `Studio: ${studioName}` } : null
+    ].filter(Boolean)
+    : []
+  $: logoTooltipAllLines = [...logoTooltipLines, ...tvFactTipLines]
+  $: logoTooltip = logoTooltipAllLines.length ? { lines: logoTooltipAllLines, delay: 450 } : null
   $: logoHeightRem = (logoUrl && logoHeightRemByUrl[logoUrl]) || 16.4
   $: heroImages = buildHeroBackdropImages(currentStatic, currentArt)
 
@@ -352,8 +359,10 @@
   function holdForFocus (e) {
     heldForWindow = false
     if (heldByFocus) return
-    let keys = true
-    try { keys = /** @type {Element} */ (e.target).matches(':focus-visible') } catch {}
+    let keys = !!SUPPORTS.isTV
+    if (!keys) {
+      try { keys = /** @type {Element} */ (e.target).matches(':focus-visible') } catch {}
+    }
     if (!keys) return
     heldByFocus = true
     pauseCountdown()
@@ -385,6 +394,19 @@
       if (heroEl?.contains(document.activeElement)) return
       heldByFocus = false
       resetTimer()
+    })
+  }
+
+  let initialTvFocused = false
+  $: if (SUPPORTS.isTV && !initialTvFocused && currentStatic && heroEl) {
+    initialTvFocused = true
+    tick().then(() => {
+      if (destroyed || document.querySelector('.modal.show, .modal-soft.show')) return
+      const active = document.activeElement
+      const onIdleOrSignIn = !active || active === document.body || !!active.closest?.('.guest-notice, .signed-out-bar, .signin-banner, .phone-signin-row, .quiet-line')
+      if (!onIdleOrSignIn) return
+      /** @type {HTMLElement | null} */ const watch = heroEl?.querySelector('.hero-btn-primary')
+      watch?.focus({ preventScroll: true })
     })
   }
 
@@ -485,17 +507,21 @@
   <!-- Mobile bottom scrim for readability when the split collapses vertically -->
   <div class='hero-mobile-scrim' aria-hidden='true' />
 
-  <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
+  {#if !SUPPORTS.isPhone}
+    <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
+  {/if}
 
   <!-- Left side: calm #17191c editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
-  {#key currentStatic?.id}
-    <div class='hero-stagecol cursor-default'>
+  <div class='hero-stagecol cursor-default'>
+    {#key currentStatic?.id}
+      <div class='hero-stage-anim'>
       {#if logoUrl}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button
               type='button'
               class='hero-logo-hit not-reactive'
+              data-shiru-tip-place='top'
               aria-label={`Switch ${anilistClient.title(currentStatic)} logo to ${nextLogoLang === 'ja' ? 'Japanese' : 'English'}`}
               use:hoverTip={logoTooltip}
               use:click={toggleLogoLang}
@@ -518,6 +544,7 @@
             {#key logoUrl}
               <img
                 class='hero-logo cursor-default'
+                data-shiru-tip-place='top'
                 style='height: {logoHeightRem}rem;'
                 src={displayLogoSrc}
                 alt={anilistClient.title(currentStatic)}
@@ -532,7 +559,13 @@
           {/if}
         </div>
       {:else}
-        <h1 class='hero-title-fallback text-white' title={anilistClient.title(currentStatic)} data-tip-overflow>
+        <h1
+          class='hero-title-fallback text-white'
+          title={anilistClient.title(currentStatic)}
+          data-tip-overflow
+          data-shiru-tip-place='top'
+          use:hoverTip={SUPPORTS.isTV ? logoTooltip : null}
+        >
           {anilistClient.title(currentStatic)}
         </h1>
       {/if}
@@ -599,29 +632,30 @@
           <span>View Details</span>
         </button>
       </div>
+      </div>
+    {/key}
 
-      {#if mediaList.length > 1}
-        <div class='hero-mobile-dashes'>
-          {#each mediaList as media, i}
-            {@const active = i === activeIndex}
-            <button
-              type='button'
-              class='mobile-dash'
-              class:on={active}
-              aria-label={`Show ${i + 1}`}
-              use:click={() => setCurrent(media)}
-            >
-              {#if active}
-                {#key `${currentStatic?.id}-${timerNonce}`}
-                  <i />
-                {/key}
-              {/if}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  {/key}
+    {#if mediaList.length > 1}
+      <div class='hero-mobile-dashes'>
+        {#each mediaList as media, i}
+          {@const active = i === activeIndex}
+          <button
+            type='button'
+            class='mobile-dash'
+            class:on={active}
+            aria-label={`Show ${i + 1}`}
+            use:click={() => setCurrent(media)}
+          >
+            {#if active}
+              {#key `${currentStatic?.id}-${timerNonce}`}
+                <i />
+              {/key}
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -634,7 +668,10 @@
 
   /* Faint ambient wash from the active artwork */
   .hero-amb {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     overflow: hidden;
     pointer-events: none;
     -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 34%, rgba(0, 0, 0, 0.45) 68%, transparent 100%);
@@ -650,6 +687,12 @@
     object-fit: cover;
     filter: blur(72px) saturate(1.15);
     opacity: 0.2;
+  }
+  /* Android TV & Phone WebView: skip expensive full-bleed 72px Gaussian blur filter over hero artwork. */
+  :global(:root.tv) .hero-amb :global(.hero-amb-img),
+  :global(:root.phone) .hero-amb :global(.hero-amb-img) {
+    filter: none;
+    opacity: 0.08;
   }
 
   /* Right side: undimmed 16:9 key visual + right-edge spines */
@@ -707,7 +750,10 @@
   }
   .hero-spine :global(.hero-spine-img) {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -716,7 +762,10 @@
   }
   .hero-spine-shade {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: var(--dark-color, #17191c);
     opacity: 0.56;
     transition: opacity 0.2s ease;
@@ -730,7 +779,10 @@
   .hero-spine:focus-visible::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 3;
     border-radius: inherit;
     pointer-events: none;
@@ -738,6 +790,46 @@
   }
   .hero-spine:hover :global(.hero-spine-img) {
     transform: scale(1.04);
+  }
+  /* Native Android TV hero side-spine focus: vivid artwork lift + solid white top number pill (zero boxy white frame, zero layout shift). */
+  :global(:root.tv) .hero-spine :global(.hero-spine-img) {
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1));
+  }
+  :global(:root.tv) .hero-spine .hero-spine-num {
+    left: 0.55rem;
+    right: 0.55rem;
+    padding: 0.3rem 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .hero-spine .hero-spine-name {
+    color: rgba(255, 255, 255, 0.65);
+    transition: color 120ms ease;
+  }
+  :global(:root.tv) .hero-spine::after {
+    display: none !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .hero-spine:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .hero-spine:focus .hero-spine-shade {
+    opacity: 0.42 !important;
+  }
+  :global(:root.tv) .hero-spine:focus :global(.hero-spine-img) {
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
+    transform: scale(1.07);
+  }
+  :global(:root.tv) .hero-spine:focus .hero-spine-num {
+    background: var(--tv-surface-focus, #f4f6fb);
+    color: var(--tv-ink-focus, #0e1015);
+    text-shadow: none;
+  }
+  :global(:root.tv) .hero-spine:focus .hero-spine-name {
+    color: #ffffff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.85);
   }
   .hero-spine-num {
     position: absolute;
@@ -763,7 +855,10 @@
   }
   .hero-spine-dash i {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: #fff;
     transform-origin: left;
     animation: spineFill 15s linear both;
@@ -807,7 +902,16 @@
     flex-direction: column;
     justify-content: flex-end;
     align-items: flex-start;
-    animation: heroRise 0.45s ease both;
+  }
+  .hero-stage-anim {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    animation: heroRise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .hero-logo-slot {
@@ -1041,6 +1145,59 @@
     outline: none;
     box-shadow: none;
   }
+  /* Native Android TV Tier 2 hero CTAs: Golden Rule ("solid white = focus, only one white surface on screen").
+     Resting Watch Now uses elevated translucent slate so the single focused control pops cleanly in pure white + dark ink. */
+  :global(:root.tv) .hero-btn {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    transform: scale(1) !important;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease !important;
+  }
+  :global(:root.tv) .hero-btn-primary {
+    background: rgba(255, 255, 255, 0.2) !important;
+    color: #ffffff !important;
+    border: none !important;
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .hero-btn-secondary {
+    background: rgba(255, 255, 255, 0.11) !important;
+    color: rgba(255, 255, 255, 0.9) !important;
+  }
+  :global(:root.tv) .hero-btn:focus {
+    position: relative;
+    z-index: 8;
+    opacity: 1 !important;
+    outline: none !important;
+    border-color: transparent !important;
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease !important;
+    transform: scale(var(--tv-scale-cta, 1.065)) !important;
+  }
+  :global(:root.tv) .hero-btn-primary:focus {
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .hero-btn-secondary:focus {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .hero-btn:focus :global(svg),
+  :global(:root.tv) .hero-btn:focus span {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .hero-logo-hit {
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 0.4rem 0.9rem;
+    margin: -0.4rem -0.9rem;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, ease), background-color 120ms ease;
+  }
+  :global(:root.tv) .hero-logo-hit:focus {
+    outline: none !important;
+    background: rgba(255, 255, 255, 0.16) !important;
+    box-shadow: none !important;
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 120ms ease;
+    transform: scale(1.04) !important;
+  }
 
   .hero-mobile-scrim,
   .hero-mobile-dashes {
@@ -1118,7 +1275,10 @@
     .hero-mobile-scrim {
       display: block;
       position: absolute;
-      inset: 0;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       z-index: 2;
       pointer-events: none;
       background: linear-gradient(
@@ -1316,6 +1476,72 @@
     }
     to {
       opacity: 1;
+    }
+  }
+
+  /* Android Phone Hero Polish (:root.phone only) */
+  :global(:root.phone) .hero-mobile-scrim {
+    background: linear-gradient(
+      0deg,
+      var(--phone-bg, hsl(220, 12%, 7%)) 0%,
+      hsla(220, 12%, 7%, 0.94) 36%,
+      hsla(220, 12%, 7%, 0.45) 64%,
+      hsla(220, 12%, 7%, 0.12) 100%
+    ) !important;
+  }
+  :global(:root.phone) .hero-stagecol {
+    top: max(18px, var(--safe-area-top, 0px)) !important;
+    left: 16px !important;
+    right: 16px !important;
+    bottom: 14px !important;
+  }
+  :global(:root.phone) .hero-desc {
+    display: none !important;
+  }
+  :global(:root.phone) .hero-logo-slot {
+    margin-bottom: 10px !important;
+  }
+  :global(:root.phone) .hero-meta {
+    margin-bottom: 14px !important;
+  }
+  :global(:root.phone) .hero-facts {
+    font-size: 13px !important;
+    line-height: 18px !important;
+    color: hsla(0, 0%, 100%, 0.84);
+  }
+  :global(:root.phone) .hero-kicker {
+    font-size: 11px !important;
+    letter-spacing: 0.06em;
+    color: hsla(0, 0%, 100%, 0.68);
+  }
+  :global(:root.phone) .hero-actions {
+    gap: 10px !important;
+  }
+  :global(:root.phone) .hero-btn {
+    height: 42px !important;
+    border-radius: 8px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+  }
+  :global(:root.phone) .hero-btn-primary {
+    flex: 1.65 1 0 !important;
+  }
+  :global(:root.phone) .hero-btn-secondary {
+    flex: 1 1 0 !important;
+    background: hsla(0, 0%, 100%, 0.14) !important;
+  }
+  :global(:root.tv) .hero-amb,
+  :global(:root.tv) .hero-art,
+  :global(:root.tv) .hero-spine,
+  :global(:root.tv) .hero-stage-anim {
+    animation: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hero-amb,
+    .hero-art,
+    .hero-spine,
+    .hero-stage-anim {
+      animation: none !important;
     }
   }
 </style>

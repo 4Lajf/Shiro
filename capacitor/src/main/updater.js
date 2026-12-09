@@ -1,6 +1,7 @@
 import ApkUpdater from 'cordova-plugin-apkupdater'
 import { Browser } from '@capacitor/browser'
 import { development } from './util.js'
+import { SUPPORTS } from './support.js'
 import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
@@ -281,8 +282,8 @@ export default class Updater {
           ApkUpdater.install(
             () => {},
             (installErr) => {
-              console.error('ApkUpdater.install failed, opening release page fallback:', installErr)
-              Browser.open({ url: htmlUrl }).catch(() => {})
+              console.error('ApkUpdater.install failed:', installErr)
+              if (!SUPPORTS.isTV) Browser.open({ url: htmlUrl }).catch(() => {})
               this.updateAborted(true)
             }
           )

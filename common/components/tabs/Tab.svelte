@@ -1,6 +1,7 @@
 <script>
   import { getContext } from 'svelte'
   import { TABS } from '@/components/tabs/Tabs.svelte'
+  import { scrimFade } from '@/modules/motion.js'
 
   const panel = {}
   const { registerPanel, selectedPanel } = getContext(TABS)
@@ -9,15 +10,18 @@
 </script>
 
 {#if $selectedPanel === panel}
-  <slot />
+  <div class='tab-panel-fade' in:scrimFade|global={{ duration: 150 }}>
+    <slot />
+  </div>
 {/if}
 
 <style>
-  slot {
-    margin-bottom: 10px;
-    padding: 40px;
-    border: 1px solid hsla(var(--white-color-hsl), 0.89);
-    border-radius: 0 0 .5rem .5rem;
-    border-top: 0;
+  .tab-panel-fade {
+    display: contents;
+  }
+  @supports (display: block) {
+    .tab-panel-fade {
+      display: block;
+    }
   }
 </style>

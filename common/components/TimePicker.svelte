@@ -2,6 +2,7 @@
   import { createEventDispatcher, tick } from 'svelte'
   import { Clock, ChevronDown } from 'lucide-svelte'
   import { popover } from '@/modules/lib/popover.js'
+  import { popoverPop } from '@/modules/motion.js'
 
   /** A 24-hour time field (`HH:MM`) with Shiru's own popover picker, replacing the native OS `<input type="time">`. */
   export let value = '00:00'
@@ -79,7 +80,7 @@
   <span class='time-chevron d-flex flex-shrink-0' aria-hidden='true'><ChevronDown size='1.5rem' /></span>
 </button>
 {#if open}
-  <div class='time-panel' role='dialog' aria-label='{label}: choose a time' use:popover={{ anchor: main, close }}>
+  <div class='time-panel' role='dialog' aria-label='{label}: choose a time' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: main, close }}>
     <div class='time-cols'>
       <div class='time-col'>
         <div class='time-head'>Hour</div>
@@ -144,6 +145,20 @@
     cursor: not-allowed;
     scale: 1;
   }
+  :global(:root.tv) .time-main {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .time-main:focus {
+    outline: none !important;
+    background-color: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .time-main:focus .time-icon,
+  :global(:root.tv) .time-main:focus .time-chevron {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
   .time-icon, .time-chevron {
     color: hsla(var(--white-color-hsl), 0.48);
     transition: color .15s ease, rotate .15s ease;
@@ -181,6 +196,9 @@
   .time-panel:global([data-side='top']) {
     transform-origin: bottom left;
     animation-name: time-in-up;
+  }
+  :global(:root.tv) .time-panel {
+    animation: none !important;
   }
   @keyframes time-in {
     from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
@@ -255,6 +273,17 @@
   /* The Hour and Min heads were 10 pixels on a TV (review of 4 Dec). */
   :global(:root.tv) .time-head {
     font-size: 1.3rem;
+  }
+  :global(:root.tv) .time-opt:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .time-opt.chosen:focus {
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
   }
   @media (hover: none) and (pointer: none) {
     .time-head {

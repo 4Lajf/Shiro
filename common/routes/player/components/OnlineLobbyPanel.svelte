@@ -7,6 +7,7 @@
   import { humanTime } from '@/modules/humanDate.js'
   import { sanitizePeerAvatarUrl } from '@/modules/util.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { drawerSlide } from '@/modules/motion.js'
   import { keepsArrowKey } from '@/modules/lib/dpadChoice.js'
   import {
     HOST_MARK,
@@ -169,6 +170,8 @@
     class='ol-panel wt-side-panel'
     class:is-fullscreen={isFullscreen}
     aria-label='Watch Together lobby'
+    in:drawerSlide={{ side: SUPPORTS.isPhone ? 'bottom' : 'right', duration: 240 }}
+    out:drawerSlide={{ side: SUPPORTS.isPhone ? 'bottom' : 'right', duration: 180, out: true }}
     on:click|stopPropagation
     on:dblclick|stopPropagation
     on:wheel|stopPropagation
@@ -605,5 +608,24 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  /* Native Android TV focus treatments for OnlineLobbyPanel controls. */
+  :global(:root.tv) .ol-icon-btn:focus,
+  :global(:root.tv) .ol-small-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .ol-icon-btn.ol-icon-danger:focus {
+    background: #e53953 !important;
+    color: #ffffff !important;
+  }
+  :global(:root.tv) .ol-icon-btn:not(.ol-icon-danger):focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .ol-icon-btn.ol-icon-danger:focus :global(svg) {
+    color: #ffffff !important;
   }
 </style>

@@ -564,6 +564,7 @@ contextBridge.exposeInMainWorld('remoteHost', {
   syncLibrary: (snapshot) => ipcRenderer.invoke('remoteHost:syncLibrary', snapshot),
   syncProgress: (entries) => ipcRenderer.invoke('remoteHost:syncProgress', entries),
   syncProfile: (profile) => ipcRenderer.invoke('remoteHost:syncProfile', profile),
+  syncAccounts: (accounts) => ipcRenderer.invoke('remoteHost:syncAccounts', accounts),
   sendCast: (msg) => ipcRenderer.invoke('remoteHost:sendCast', msg),
   runStorageCleanup: (opts) => ipcRenderer.invoke('remoteHost:runStorageCleanup', opts),
   discoverLan: () => ipcRenderer.invoke('remoteHost:discoverLan'),
@@ -603,6 +604,25 @@ contextBridge.exposeInMainWorld('remoteHost', {
     const handler = (_event, info) => callback(info)
     ipcRenderer.on('remoteHost:episodeDeleted', handler)
     return () => ipcRenderer.removeListener('remoteHost:episodeDeleted', handler)
+  }
+})
+
+contextBridge.exposeInMainWorld('lanSync', {
+  supported: true,
+  configure: (opts) => ipcRenderer.invoke('lanSync:configure', opts),
+  syncSnapshot: (snapshot) => ipcRenderer.invoke('lanSync:syncSnapshot', snapshot),
+  broadcastDelta: (delta) => ipcRenderer.invoke('lanSync:broadcastDelta', delta),
+  triggerDiscovery: () => ipcRenderer.invoke('lanSync:triggerDiscovery'),
+  getStatus: () => ipcRenderer.invoke('lanSync:getStatus'),
+  onRemoteUpdate: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('lanSync:remoteUpdate', handler)
+    return () => ipcRenderer.removeListener('lanSync:remoteUpdate', handler)
+  },
+  onPeersChange: (callback) => {
+    const handler = (_event, peers) => callback(peers)
+    ipcRenderer.on('lanSync:peers', handler)
+    return () => ipcRenderer.removeListener('lanSync:peers', handler)
   }
 })
 
@@ -709,8 +729,6 @@ contextBridge.exposeInMainWorld('mpv', {
   screenshot: (opts) => ipcRenderer.invoke('mpv:screenshot', opts),
   getThumbnail: (opts) => ipcRenderer.invoke('mpv:getThumbnail', opts),
   listShaders: () => ipcRenderer.invoke('mpv:listShaders'),
-  installAnime4K: () => ipcRenderer.invoke('mpv:installAnime4K'),
-  removeAnime4K: () => ipcRenderer.invoke('mpv:removeAnime4K'),
   importShaders: () => ipcRenderer.invoke('mpv:importShaders'),
   deleteCustomShader: (name) => ipcRenderer.invoke('mpv:deleteCustomShader', name),
   openShadersFolder: () => ipcRenderer.invoke('mpv:openShadersFolder'),

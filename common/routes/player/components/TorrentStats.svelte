@@ -42,6 +42,7 @@
     white-space: nowrap;
     font-weight: 600;
     font-family: Roboto, Arial, Helvetica, sans-serif;
+    font-variant-numeric: tabular-nums;
   }
 
   .icon {

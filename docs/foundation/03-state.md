@@ -1,5 +1,7 @@
 # Where things stand
 
+> **Status note (2026-12-08):** The snapshot below is from `2026-11-24`. Since then, the hosted release server (`https://anime.anithing.moe`) was **decommissioned** (`RELEASE_INDEX_DEFAULT_URL = ''` in `common/modules/seasonal/grab/releaseIndexClient.js`); fresh installs come with the anime-index extension repository (`gh:AitsukiNakuru67/shiru-extensions`, Release Matcher) pre-added and disabled by default in `Settings → Extensions`. The app is on `master` at `cde1d200` (Windows + Android only, per R321; Linux/macOS release jobs removed).
+
 Refreshed on 2026-11-24 at 11:50 (local Warsaw time) from `git status`, `git log`, `https://anime.anithing.moe/status`, `https://anime.anithing.moe/healthz`, `https://anime.anithing.moe/web-healthz`, `https://anime.anithing.moe/scoreboard.json`, `https://anime.anithing.moe/anime/anilist/{16498,1535,20}/1.list.json`, `boxq.py status`, `boxq` load run `d9bf01739ba34ea9`, `D:/Projekty/Shiru/electron/dist/`, and read-only `ssh anime-ssh` checks.
 
 ## The app (`D:/Projekty/Shiru`)

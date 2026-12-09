@@ -1,57 +1,200 @@
-<div class='load-in rounded w-full h-full overflow-hidden d-flex flex-xsm-column flex-row pointer position-relative bg-dark'>
-  <div class='h-full bg-ske'>
-    <div class='skeloader bg-ske h-full w-266 overflow-hidden img-cover'/>
-  </div>
-  <div class='h-full w-full px-20 pt-15 d-flex flex-column'>
-    <div class='w-full d-flex flex-row mb-20 mt-0 title'>
-      <div class='skeloader episode-title w-full bg-ske h-25 rounded'/>
-      <div class='skeloader ml-auto bg-ske w-30 h-25 rounded flex-shrink-0'/>
+<div class='ep-item content-visibility-auto' aria-hidden='true'>
+  <div class='ep-card load-in'>
+    <div class='ep-thumb skeloader' />
+    <div class='ep-body'>
+      <div class='ep-head'>
+        <div class='skeloader sk-title' />
+      </div>
+      <div class='sk-track'>
+        <div class='skeloader sk-track-bar' />
+      </div>
+      <div class='sk-summary'>
+        <div class='skeloader sk-sum-line' />
+        <div class='skeloader sk-sum-line short' />
+      </div>
+      <div class='ep-meta'>
+        <div class='skeloader sk-meta-chip' />
+        <div class='skeloader sk-meta-sub' />
+      </div>
     </div>
-    <div class='skeloader bg-ske w-full h-10 overflow-hidden rounded'/>
-    <div class='skeloader description bg-ske w-full h-10 overflow-hidden rounded'/>
-    <div class='skeloader n-description bg-ske w-full h-10 overflow-hidden rounded'/>
-    <div class='skeloader n-description bg-ske w-full h-10 overflow-hidden rounded'/>
-    <div class='skeloader bg-ske h-20 rounded mt-15 date'/>
   </div>
 </div>
 
 <style>
-  .w-266 {
-    width: 26.6rem !important;
+  /* Mirrors EpisodeList.svelte (.ep-item / .ep-card / .ep-thumb / .ep-body) across PC, TV, narrow viewports, and Phone. */
+  .ep-item {
+    width: 100%;
+    padding: 0 1.4rem;
+    margin: .9rem 0;
   }
-  .episode-title {
-    max-width: 40rem !important;
-    margin-right: 4rem;
+  .ep-card {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    min-height: 11.4rem;
+    overflow: hidden;
+    border-radius: var(--base-border-radius, .4rem);
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+    background: var(--dark-color-light);
   }
-  .n-description {
-    margin-top: 0.8rem;
+  .ep-thumb {
+    flex: none;
+    width: 19rem;
+    height: 10.7rem;
+    align-self: center;
+    margin: .5rem 0 .5rem .5rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
   }
-  .description {
-    margin-top: 0.8rem;
+  .ep-body {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 1rem 1.3rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: .65rem;
+  }
+  .ep-head {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    min-width: 0;
+  }
+  .sk-title {
+    width: min(32rem, 66%);
+    height: 1.6rem;
+    border-radius: .35rem;
+    background: var(--dark-color-very-light);
+  }
+  .sk-track {
     display: none;
   }
-  .date {
-    max-width: 30rem !important;
+  .sk-summary {
+    display: flex;
+    flex-direction: column;
+    gap: .45rem;
+  }
+  .sk-sum-line {
+    width: 94%;
+    height: 1.15rem;
+    border-radius: .3rem;
+    background: var(--dark-color-very-light);
+  }
+  .sk-sum-line.short {
+    width: 68%;
+  }
+  .ep-meta {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    margin-top: auto;
+  }
+  .sk-meta-chip {
+    width: 8.6rem;
+    height: 1.25rem;
+    border-radius: .3rem;
+    background: var(--dark-color-very-light);
+  }
+  .sk-meta-sub {
+    width: 5.4rem;
+    height: 1.25rem;
+    border-radius: .3rem;
+    background: var(--dark-color-very-light);
   }
 
-  /* Behavior for narrow screens (mobile) */
-  @media (max-width: 470px) {
-    .flex-xsm-column {
-      flex-direction: column !important;
+  :global(:root.tv) .ep-item {
+    content-visibility: visible;
+  }
+
+  @media (max-width: 576px) {
+    .ep-item {
+      padding: 0;
+      margin: 6px 0;
     }
-    .description {
-      display: block !important;
+    .ep-card {
+      min-height: 70px;
     }
-    .title {
-      margin-top: .5rem !important;
+    .ep-thumb {
+      width: 112px;
+      min-width: 112px;
+      height: 63px;
+      margin: 5px 0 5px 5px;
     }
-    .date {
-      max-width: 100% !important;
-      margin-bottom: 1rem !important;
+    .ep-body {
+      padding: 6px 9px;
+      gap: 6px;
     }
-    .img-cover {
-      width: 100% !important;
-      height: 15rem !important;
+    .sk-title {
+      width: 78%;
+      height: 14px;
     }
+    .sk-summary {
+      display: none;
+    }
+    .sk-meta-chip {
+      width: 68px;
+      height: 11px;
+    }
+    .sk-meta-sub {
+      width: 40px;
+      height: 11px;
+    }
+  }
+
+  :global(:root.phone) .ep-item {
+    padding: 0;
+    margin: 6px 0;
+  }
+  :global(:root.phone) .ep-card {
+    min-height: 68px;
+    border: 0;
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .ep-thumb {
+    width: 120px;
+    min-width: 120px;
+    height: auto;
+    min-height: 68px;
+    align-self: stretch;
+    margin: 0;
+    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
+  }
+  :global(:root.phone) .ep-body {
+    padding: 8px 8px 8px 10px;
+    gap: 6px;
+    justify-content: center;
+  }
+  :global(:root.phone) .sk-title {
+    width: 78%;
+    height: 14px;
+  }
+  :global(:root.phone) .sk-track {
+    display: block;
+    height: 3px;
+    width: 100%;
+    border-radius: var(--base-border-radius, 0.4rem);
+    overflow: hidden;
+  }
+  :global(:root.phone) .sk-track-bar {
+    width: 100%;
+    height: 100%;
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .sk-summary {
+    display: none;
+  }
+  :global(:root.phone) .ep-meta {
+    margin-top: 0;
+  }
+  :global(:root.phone) .sk-meta-chip {
+    width: 72px;
+    height: 11px;
+  }
+  :global(:root.phone) .sk-meta-sub {
+    width: 34px;
+    height: 11px;
   }
 </style>

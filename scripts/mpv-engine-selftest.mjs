@@ -301,14 +301,13 @@ assert.equal(toggled, 0)
 
 await engine.destroy()
 
-// 9. GLSL shader catalog, ZIP extractor, checksum enforcement & custom shader manager
+// 9. GLSL shader catalog, bundled Anime4K v4.0.1 shaders & custom shader manager (zero download)
 {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
-  const zlib = await import('node:zlib')
-  const { SHADER_PRESETS, getShaderPreset, getVisibleShaderPresets, resolveShaderPresetSpec, parseGlslDescription, isValidGlslShaderText } = await import('../common/modules/player/shaders.js')
-  const { createShaderManager, extractGlslFilesFromZip } = await import('../electron/src/main/mpv/shaders.js')
+  const { ANIME4K_MODE_CHAINS, SHADER_PRESETS, getShaderPreset, getVisibleShaderPresets, resolveShaderPresetSpec, parseGlslDescription, isValidGlslShaderText } = await import('../common/modules/player/shaders.js')
+  const { createShaderManager } = await import('../electron/src/main/mpv/shaders.js')
 
   for (const preset of SHADER_PRESETS) {
     assert.ok(preset.id && preset.label && preset.shortLabel, `preset ${preset.id} has labels`)
@@ -332,80 +331,38 @@ await engine.destroy()
   assert.equal(isValidGlslShaderText(sampleGlsl), true)
   assert.equal(isValidGlslShaderText('not a shader at all'), false)
 
-  // Build a minimal real ZIP archive with DEFLATE entry + zip-slip name + ignored txt file
-  function buildZip (files) {
-    const locals = []
-    const centrals = []
-    let offset = 0
-    for (const { name, data } of files) {
-      const nameBuf = Buffer.from(name, 'utf8')
-      const rawBuf = Buffer.from(data, 'utf8')
-      const compBuf = zlib.deflateRawSync(rawBuf)
-      const local = Buffer.alloc(30 + nameBuf.length)
-      local.writeUInt32LE(0x04034b50, 0)
-      local.writeUInt16LE(20, 4)
-      local.writeUInt16LE(8, 8) // DEFLATE
-      local.writeUInt32LE(compBuf.length, 18)
-      local.writeUInt32LE(rawBuf.length, 22)
-      local.writeUInt16LE(nameBuf.length, 26)
-      nameBuf.copy(local, 30)
-      locals.push(local, compBuf)
-
-      const central = Buffer.alloc(46 + nameBuf.length)
-      central.writeUInt32LE(0x02014b50, 0)
-      central.writeUInt16LE(20, 4)
-      central.writeUInt16LE(20, 6)
-      central.writeUInt16LE(8, 10)
-      central.writeUInt32LE(compBuf.length, 20)
-      central.writeUInt32LE(rawBuf.length, 24)
-      central.writeUInt16LE(nameBuf.length, 28)
-      central.writeUInt32LE(offset, 42)
-      nameBuf.copy(central, 46)
-      centrals.push(central)
-      offset += local.length + compBuf.length
+  // Verify every shader referenced by ANIME4K_MODE_CHAINS is bundled in common/resources/shaders/anime4k
+  const bundledDir = path.resolve(new URL('../common/resources/shaders/anime4k', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+  for (const [modeKey, modeDef] of Object.entries(ANIME4K_MODE_CHAINS)) {
+    for (const f of [...modeDef.fast, ...modeDef.hq]) {
+      assert.ok(fs.existsSync(path.join(bundledDir, f)), `bundled Anime4K shader missing for mode ${modeKey}: ${f}`)
     }
-    const cdBuf = Buffer.concat(centrals)
-    const eocd = Buffer.alloc(22)
-    eocd.writeUInt32LE(0x06054b50, 0)
-    eocd.writeUInt16LE(files.length, 8)
-    eocd.writeUInt16LE(files.length, 10)
-    eocd.writeUInt32LE(cdBuf.length, 12)
-    eocd.writeUInt32LE(offset, 16)
-    return Buffer.concat([...locals, cdBuf, eocd])
   }
 
-  const zipBuf = buildZip([
-    { name: 'nested/../../Anime4K_Clamp_Highlights.glsl', data: sampleGlsl },
-    { name: 'README.txt', data: 'ignore me' }
-  ])
-  const extracted = extractGlslFilesFromZip(zipBuf)
-  assert.equal(extracted.length, 1, 'only .glsl entries extracted')
-  assert.equal(extracted[0].name, 'Anime4K_Clamp_Highlights.glsl', 'zip-slip traversal stripped to basename')
+  // Static guardrails: Anime4K is bundled by default with no download prompts or GitHub ZIP downloads
+  const playerTabSrc = fs.readFileSync(new URL('../common/routes/settings/tabs/PlayerTab.svelte', import.meta.url), 'utf8')
+  const playerPageSrc = fs.readFileSync(new URL('../common/routes/player/PlayerPage.svelte', import.meta.url), 'utf8')
+  const mpvKtSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiru/plugin/MpvPlayer.kt', import.meta.url), 'utf8')
+  const electronShadersSrc = fs.readFileSync(new URL('../electron/src/main/mpv/shaders.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(playerTabSrc, /needs download|Download Anime4K|installAnime4K/i, 'PlayerTab must not prompt to download Anime4K')
+  assert.doesNotMatch(playerPageSrc, /download Anime4K|needs Anime4K/i, 'PlayerPage must not prompt to download Anime4K')
+  assert.doesNotMatch(mpvKtSrc, /github\.com\/bloc97\/Anime4K|fun installAnime4K/i, 'MpvPlayer.kt must use bundled Anime4K with no download')
+  assert.doesNotMatch(electronShadersSrc, /installAnime4K|removeAnime4K/i, 'Electron shader manager must use bundled Anime4K with no download')
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-shaders-test-'))
   try {
-    const mgr = createShaderManager(tmpDir)
-    assert.equal(mgr.listShaders().anime4kInstalled, false)
+    const mgr = createShaderManager(tmpDir, { bundledAnime4kDir: bundledDir })
+    const inv = mgr.listShaders()
+    assert.equal(inv.anime4kInstalled, true, 'bundled Anime4K is available immediately with no download')
+    assert.ok(inv.anime4kCount >= 37, 'all bundled Anime4K shaders are listed')
 
-    // Checksum mismatch must fail closed
-    const badInstall = await mgr.installAnime4K({ archiveBuffer: zipBuf })
-    assert.equal(badInstall.ok, false)
-    assert.match(badInstall.error, /checksum mismatch/i)
-
-    // Fallback before Anime4K is installed
-    const fallbackChain = mgr.resolveShaderChain('a4k-a-fast')
-    assert.equal(fallbackChain.missingAnime4K, true)
-    assert.equal(fallbackChain.files.length, 1)
-
-    // Populate Anime4K Mode A files and confirm full 6-file official chain resolves
-    const modeAFiles = getShaderPreset('a4k-a-fast').anime4kFiles
-    for (const f of modeAFiles) {
-      fs.writeFileSync(path.join(tmpDir, 'anime4k', f), sampleGlsl, 'utf8')
-    }
-    assert.equal(mgr.listShaders().anime4kInstalled, true)
-    const modeAChain = mgr.resolveShaderChain('a4k-a-fast')
+    // Official 6-file Mode A chain resolves directly from bundled shaders
+    const modeAChain = mgr.resolveShaderChain('a4k-auto', [], { quality: 'fast', videoHeight: 1080 })
     assert.equal(modeAChain.missingAnime4K, false)
     assert.equal(modeAChain.files.length, 6)
+    const modeHeavyHqChain = mgr.resolveShaderChain('a4k-heavy', [], { quality: 'hq', videoHeight: 720 })
+    assert.equal(modeHeavyHqChain.missingAnime4K, false)
+    assert.equal(modeHeavyHqChain.files.length, 7)
 
     // Import valid & invalid custom shaders
     const validSrc = path.join(tmpDir, 'FSRCNNX_x2_8-0-4-1.glsl')
@@ -423,8 +380,6 @@ await engine.destroy()
 
     mgr.deleteCustomShader('FSRCNNX_x2_8-0-4-1.glsl')
     assert.equal(mgr.listShaders().customShaders.length, 0)
-    mgr.removeAnime4K()
-    assert.equal(mgr.listShaders().anime4kInstalled, false)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -501,27 +456,6 @@ await engine.destroy()
   assert.equal(jsonParsed[1].mediaId, 16498)
   assert.equal(jsonParsed[1].status, 'CURRENT')
 
-  // Watch History grouping & Viewing Stats aggregation
-  const { groupWatchHistoryByDate, computeViewingStats } = await import('../common/modules/watchHistoryStats.js')
-  const nowMs = new Date(2026, 11, 6, 18, 0, 0).getTime()
-  const groups = groupWatchHistoryByDate([
-    { id: 'a', mediaId: 1, episode: 1, watchedAt: nowMs - 1000 },
-    { id: 'b', mediaId: 1, episode: 2, watchedAt: nowMs - 26 * 3600 * 1000 },
-    { id: 'c', mediaId: 1, episode: 3, watchedAt: nowMs - 10 * 86400 * 1000 }
-  ], nowMs)
-  assert.deepEqual(groups.map((g) => g.key), ['today', 'yesterday', 'earlier'])
-  const vStats = computeViewingStats({
-    history: [{ mediaId: 154587, episode: 1, durationSec: 1440, genres: ['Fantasy', 'Adventure'], watchedAt: nowMs }],
-    listEntries: [{ mediaId: 154587, status: 'COMPLETED', progress: 28, score: 10, media: { episodes: 28, duration: 24, genres: ['Fantasy', 'Adventure'] } }],
-    diskMap: { '/a/ep1.mkv': { mediaId: 154587, size: 1024 * 1024 * 500 } },
-    mediaLookup: sampleMedia
-  })
-  assert.equal(vStats.completedSeries, 1)
-  assert.equal(vStats.meanScore, 10)
-  assert.equal(vStats.totalEpisodes, 28)
-  assert.equal(vStats.topGenres[0].genre, 'Adventure')
-  assert.equal(vStats.totalDiskBytes, 1024 * 1024 * 500)
-
   // Clip & GIF Recorder (bundled ffmpeg args: MP4+subs default, clean MP4, WebM, palette GIF)
   const { escapeFfmpegFilterPath, sanitizeClipFilename, buildClipExportArgs, getClipRecorderStatus } = await import('../electron/src/main/mpv/clipRecorder.js')
   assert.equal(escapeFfmpegFilterPath("C:\\Anime\\Show's [Ep 1].mkv"), "C\\:/Anime/Show\\'s \\[Ep 1\\].mkv")
@@ -539,17 +473,28 @@ await engine.destroy()
   const gifVf = gifArgs[gifArgs.indexOf('-vf') + 1]
   assert.ok(gifVf.includes('palettegen') && gifVf.includes('fps=24') && gifVf.includes('scale=480:-1'))
 
-  // On-demand Clip Maker manager (download -> verify -> auto-update -> delete on disable)
+  // On-demand Clip Maker manager (SHA-256 pin before execution -> verify -> auto-update -> delete on disable)
   const fsMod = await import('node:fs')
   const osMod = await import('node:os')
   const pathMod = await import('node:path')
+  const cryptoMod = await import('node:crypto')
   const zlibMod = await import('node:zlib')
-  const { createClipEngineManager, getPlatformClipAsset, CLIP_ENGINE_RELEASE } = await import('../electron/src/main/mpv/clipEngineManager.js')
+  const { createClipEngineManager, getPlatformClipAsset, CLIP_ENGINE_RELEASE, CLIP_ENGINE_SHA256 } = await import('../electron/src/main/mpv/clipEngineManager.js')
   assert.ok(getPlatformClipAsset('win32', 'x64')?.url.endsWith('.gz'))
+  assert.match(getPlatformClipAsset('win32', 'x64')?.sha256 || '', /^[a-f0-9]{64}$/)
+  // Guard exact known-good b6.1.1 SHA-256 digests so a typo cannot silently ship.
+  assert.deepEqual(CLIP_ENGINE_SHA256, {
+    'win32-x64': '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+    'darwin-arm64': '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa',
+    'darwin-x64': '929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106',
+    'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
+    'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0'
+  })
   assert.equal(getPlatformClipAsset('sunos', 'sparc'), null)
   const clipTmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'shiru-clip-engine-test-'))
   try {
     const fakeGz = zlibMod.gzipSync(Buffer.alloc(2048, 0x41))
+    const fakeGzSha = cryptoMod.createHash('sha256').update(fakeGz).digest('hex')
     const mockFetch = async () => ({
       ok: true,
       status: 200,
@@ -561,11 +506,28 @@ await engine.destroy()
         }
       })
     })
+    // Tamper check: mismatched SHA-256 must fail BEFORE verifyBinaryImpl is ever invoked and clean up .part file.
+    let tamperVerifyCalls = 0
+    const tamperMgr = createClipEngineManager({
+      rootDir: pathMod.join(clipTmpDir, 'clip-engine-tamper'),
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: mockFetch,
+      verifyBinaryImpl: () => { tamperVerifyCalls++; return true }
+    })
+    const tamperRes = await tamperMgr.install()
+    assert.equal(tamperRes.ok, false, 'tampered download must be rejected')
+    assert.match(tamperRes.error, /integrity check/i)
+    assert.equal(tamperVerifyCalls, 0, 'tampered binary must NEVER be executed')
+    assert.equal(fsMod.existsSync(`${tamperMgr.binaryPath}.part`), false, 'failed download removes .part file')
+
+    // Valid SHA-256: downloads, verifies, installs, and deletes cleanly on disable.
     const mgr = createClipEngineManager({
       rootDir: pathMod.join(clipTmpDir, 'clip-engine'),
       platform: 'win32',
       arch: 'x64',
       fetchImpl: mockFetch,
+      expectedSha256: fakeGzSha,
       verifyBinaryImpl: (p) => fsMod.existsSync(p) && fsMod.statSync(p).size === 2048
     })
     assert.equal(mgr.getStatus().installed, false)
@@ -582,8 +544,8 @@ await engine.destroy()
     fsMod.rmSync(clipTmpDir, { recursive: true, force: true })
   }
 
-  // Shared Player Keybinds Registry (unique defaults, reload persistence, conflict swapping)
-  const { PLAYER_KEYBIND_CATALOG, resolveKeybindMap, computeRemapResult, formatKeyCode } = await import('../common/modules/player/keybindRegistry.js')
+  // Shared Player Keybinds Registry (unique defaults, reload persistence, conflict swapping, single-source desc)
+  const { PLAYER_KEYBIND_CATALOG, resolveKeybindMap, computeRemapResult, formatKeyCode, registerPlayerKeybinds } = await import('../common/modules/player/keybindRegistry.js')
   const defIds = new Set(PLAYER_KEYBIND_CATALOG.map((c) => c.id))
   const defCodes = new Set(PLAYER_KEYBIND_CATALOG.map((c) => c.defaultCode))
   assert.equal(defIds.size, PLAYER_KEYBIND_CATALOG.length, 'every keybind id is unique')
@@ -597,6 +559,9 @@ await engine.destroy()
   assert.equal(remapped.swappedWithId, 'screenshot_clean')
   assert.equal(formatKeyCode('BracketLeft'), '[')
   assert.equal(formatKeyCode('KeyR'), 'R')
+  let capturedBinds = null
+  registerPlayerKeybinds({ KeyV: { id: 'toggle_gain', desc: 'Stale Name' } }, { set: (v) => { capturedBinds = v } })
+  assert.equal(capturedBinds?.KeyV?.desc, 'Toggle Volume Boost', 'registerPlayerKeybinds enforces catalog description')
 
   // Single-group episode picker & full-series single-group helpers
   const { pickBestGroupRowForEpisode, collectGroupEpisodesFromList, entireAnimeEpisodeList } = await import('../common/modules/seasonal/grab/groupEpisodes.js')

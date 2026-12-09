@@ -20,12 +20,12 @@
   import Chapters from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
   import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
+  import { scrimFade, drawerSlide, modalPop, popoverPop } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteLibraryEpisodes, remoteEpisodesByMedia, syncRemoteProgress, flushRemoteProgressPush, remoteConnectedDevices, buildRemoteEpisodeUrl, publishPlaybackHandoff, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import { onTvCastPlayerCommand, tvRemoteOpen, localPlaybackSnapshot, handoffPlaybackToDevice } from '@/modules/remoteServer/tvCast.js'
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
-  import { recordWatchHistoryEntry } from '@/modules/watchHistory.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
@@ -49,7 +49,7 @@
   import { registerPlayerKeybinds } from '@/modules/player/keybindRegistry.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
-  import { ANIME4K_RELEASE, getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
+  import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowRight } from 'lucide-svelte'
   import Debug from 'debug'
@@ -540,7 +540,9 @@
   }
 
   const pictureInPicture = new PiP(resetImmerse)
-  const holdSpeed = new HoldSpeed(playPause)
+  const holdSpeed = new HoldSpeed(playPause, { onHoldActivate: () => touchGestures?.cancelPending?.() })
+  let lastHoldSpeedText = ''
+  $: if ($holdSpeed) lastHoldSpeedText = $holdSpeed
   const thumbnails = new Thumbnails()
   const volume = new Volume()
 
@@ -572,7 +574,6 @@
   let seriesRateSaving = false
   let nextSequelMedia = null
   let nextSequelLoading = false
-  let historyRecordedFor = null
   const ratedSeriesPrompted = new Set()
   let audioDevices = []
   let lastExternalSub = { content: '', name: '' }
@@ -818,18 +819,28 @@
   function onFullscreenChange () {
     isFullscreen = !!document.fullscreenElement
     if (document.fullscreenElement) {
-      if (SUPPORTS.isAndroid) window.AndroidFullScreen?.immersiveMode()
+      if (SUPPORTS.isAndroid) {
+        window.AndroidFullScreen?.immersiveMode()
+        ANDROID.hideStatusBar()
+      }
       if (orientationLockable) screen.orientation.lock('landscape').then(success => debug(success), failure => { if (!failure?.toString()?.includes('NotSupportedError')) { debug(failure) } else { orientationLockable = false } })
     } else {
       if (SUPPORTS.isAndroid) {
         window.AndroidFullScreen?.showSystemUI()
-        ANDROID.hideStatusBar()
+        if (SUPPORTS.isPhone) ANDROID.showStatusBar()
+        else ANDROID.hideStatusBar()
       }
       if (orientationLockable) screen.orientation.unlock()
     }
     syncAndroidViewport()
   }
   document.addEventListener('fullscreenchange', onFullscreenChange)
+
+  // Keep phone status bar hidden only while viewing the full player, and restore it on every other screen.
+  $: if (SUPPORTS.isPhone) {
+    if ($page === page.PLAYER && !miniplayer) ANDROID.hideStatusBar()
+    else if (!isFullscreen) ANDROID.showStatusBar()
+  }
 
   function updateFiles (files) {
     if (files?.length) {
@@ -985,7 +996,6 @@
       clipMarkingLive = false
       clipLiveStartSec = null
       nextSequelMedia = null
-      historyRecordedFor = null
       clearUpNext()
       if (chapters) {
         chapters.destroy()
@@ -1192,9 +1202,6 @@
     const rounded = Number((Number(delay) || 0).toFixed(2))
     subDelay = rounded
     subDelayText = subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`
-    subDelayVisible = true
-    clearTimeout(subDelayTimeout)
-    subDelayTimeout = setTimeout(() => (subDelayVisible = false), 900)
     showGestureOsd(`Subtitle delay ${subDelayText}`)
     if (remember && media?.media?.id) {
       const idKey = String(media.media.id)
@@ -1436,18 +1443,12 @@
     compareOriginalShader = false
     $settings.playerShaderPreset = presetId
     const preset = getShaderPreset(presetId)
-    if (preset.requiresAnime4K && !anime4kInstalled) {
-      showGestureOsd('Light Sharpen (download Anime4K in Settings)')
-    } else {
-      showGestureOsd(`Enhancement: ${preset.shortLabel}`)
-    }
+    showGestureOsd(`Enhancement: ${preset.shortLabel}`)
   }
 
-  let anime4kInstalled = false
   let customShaderCount = 0
   function refreshPlayerShaderInventory () {
     MPV.listShaders().then((res) => {
-      anime4kInstalled = !!res?.anime4kInstalled
       customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
     }).catch(() => {})
   }
@@ -1459,7 +1460,6 @@
   $: activeShaderDisplay = (() => {
     if (compareOriginalShader) return 'Compare: Off'
     const p = getShaderPreset($settings.playerShaderPreset || 'off')
-    if (p.requiresAnime4K && !anime4kInstalled) return 'Light Sharpen (needs Anime4K)'
     return p.shortLabel
   })()
 
@@ -2455,6 +2455,12 @@
   }
 
   let playerBrightness = 1
+  let brightnessHudVisible = false
+  let brightnessHudTimer = null
+  let seekFeedbackSide = null
+  let seekFeedbackText = ''
+  let seekFeedbackVisible = false
+  let seekFeedbackTimer = null
   let gestureOsdText = ''
   let gestureOsdVisible = false
   let gestureOsdTimer = null
@@ -2467,14 +2473,28 @@
     gestureOsdTimer = setTimeout(() => { gestureOsdVisible = false }, 1200)
   }
 
+  function showSeekFeedback (side, text) {
+    seekFeedbackSide = side
+    seekFeedbackText = text
+    seekFeedbackVisible = true
+    clearTimeout(seekFeedbackTimer)
+    seekFeedbackTimer = setTimeout(() => { seekFeedbackVisible = false }, 700)
+  }
+
+  function showBrightnessHud () {
+    brightnessHudVisible = true
+    clearTimeout(brightnessHudTimer)
+    brightnessHudTimer = setTimeout(() => { brightnessHudVisible = false }, 1100)
+  }
+
   const touchGestures = createTouchGestureHandler({
     getSeekSeconds: () => Number(settings.value?.playerSeek) || 5,
-    onSeek: (delta, total) => {
+    onSeek: (delta, total, side) => {
       if (!src || externalPlayback || touchLocked) return
       seek(delta)
       const sign = total >= 0 ? '+' : ''
       const rounded = Math.abs(total % 1) < 0.05 ? Math.round(total) : Number(total.toFixed(1))
-      showGestureOsd(`${sign}${rounded}s`)
+      showSeekFeedback(side || (delta < 0 ? 'left' : 'right'), `${sign}${rounded}s`)
     },
     onVolumeDelta: (delta) => {
       if (touchLocked) return
@@ -2486,7 +2506,7 @@
       if (SUPPORTS.isAndroid && engineMounted) {
         engine.setScreenBrightness(playerBrightness).catch(() => {})
       }
-      showGestureOsd(`Brightness ${Math.round(playerBrightness * 100)}%`)
+      showBrightnessHud()
     },
     onPinchFit: (cover) => {
       if (touchLocked) return
@@ -2603,7 +2623,7 @@
       id: 'toggle_subtitles',
       icon: CaptionsOff,
       type: 'icon',
-      desc: 'Toggle Subtitles On/Off'
+      desc: 'Toggle Subtitles On / Off'
     },
     KeyD: {
       fn: (e) => {
@@ -2657,14 +2677,14 @@
       id: 'mpv_vol_down',
       icon: Volume1,
       type: 'icon',
-      desc: 'Volume Down (mpv 9)'
+      desc: 'Volume Down (Key 9)'
     },
     Digit0: {
       fn: () => !viewAnime && volume.adjust(0.05, media),
       id: 'mpv_vol_up',
       icon: Volume2,
       type: 'icon',
-      desc: 'Volume Up (mpv 0)'
+      desc: 'Volume Up (Key 0)'
     },
     PageUp: {
       fn: () => !viewAnime && jumpChapter(-1),
@@ -2685,14 +2705,14 @@
       icon: List,
       id: 'list',
       type: 'icon',
-      desc: 'Toggle Stats'
+      desc: 'Toggle Playback Stats'
     },
     KeyO: {
       fn: () => { if (media?.media) modal.toggle(modal.ANIME_DETAILS, media.media) },
       icon: Eye,
       id: 'eye',
       type: 'icon',
-      desc: 'Toggle Now Playing'
+      desc: 'Toggle Anime Details'
     },
     KeyE: {
       fn: () => {
@@ -2722,14 +2742,14 @@
       id: 'help_outline',
       icon: CircleHelp,
       type: 'icon',
-      desc: 'Toggle Keybinds'
+      desc: 'Toggle Keybinds Overlay'
     },
     Space: {
       fn: event => !viewAnime && (syncplayActive ? playPause() : holdSpeed.handleKeyDown(event)),
       id: 'play_arrow',
       icon: Play,
       type: 'icon',
-      desc: 'Play/Pause / Hold to Speed Up'
+      desc: 'Play / Pause (Hold to Speed Up)'
     },
     KeyN: {
       fn: () => !viewAnime && playNext(),
@@ -2776,14 +2796,14 @@
     KeyS: {
       fn: () => !viewAnime && skip(),
       id: '+90',
-      desc: 'Skip Intro/90s'
+      desc: 'Skip Intro / 90s'
     },
     KeyW: {
       fn: () => !viewAnime && toggleFitWidth(),
       id: 'fit_width',
       icon: Proportions,
       type: 'icon',
-      desc: 'Toggle Video Cover'
+      desc: 'Toggle Fill Screen'
     },
     KeyC: {
       fn: () => !viewAnime && cycleSubtitles(),
@@ -2797,7 +2817,7 @@
       id: 'toggle_gain',
       icon: SlidersVertical,
       type: 'icon',
-      desc: 'Toggle Volume Limit Increase'
+      desc: 'Toggle Volume Boost'
     },
     KeyL: {
       fn: () => !viewAnime && triggerAbLoop('cycle'),
@@ -2878,7 +2898,7 @@
       id: 'fast_forward',
       icon: FastForward,
       type: 'icon',
-      desc: 'Seek'
+      desc: 'Fast Forward'
     },
     ArrowUp: {
       fn: e => {
@@ -2909,28 +2929,28 @@
       id: 'volume_down',
       icon: Volume1,
       type: 'icon',
-      desc: 'Volume Down (TV Hidden Controls: Quick Actions)'
+      desc: 'Volume Down'
     },
     BracketLeft: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.max(0.1, Number((playbackRate - 0.1).toFixed(1)))),
       id: 'history',
       icon: RotateCcw,
       type: 'icon',
-      desc: 'Decrease Playback Rate'
+      desc: 'Decrease Playback Speed'
     },
     BracketRight: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(Math.min(16, Number((playbackRate + 0.1).toFixed(1)))),
       id: 'update',
       icon: RotateCw,
       type: 'icon',
-      desc: 'Increase Playback Rate'
+      desc: 'Increase Playback Speed'
     },
     Backslash: {
       fn: () => !viewAnime && !externalPlayback && !syncplayActive && setRate(1),
       id: 'schedule',
       icon: RefreshCcw,
       type: 'icon',
-      desc: 'Reset Playback Rate'
+      desc: 'Reset Playback Speed (1x)'
     },
     Comma: {
       fn: (e) => {
@@ -2978,9 +2998,10 @@
     const token = ++immerseToken
     const scheduleHide = () => {
       if (!paused || miniplayer) {
+        const activeSeconds = SUPPORTS.isPhone ? 3.5 : 1.5
         immerseTimeout = setTimeout(() => {
           if (token === immerseToken) immersePlayer()
-        }, (paused ? 5 : 1.5) * 1_000)
+        }, (paused ? 5 : activeSeconds) * 1_000)
       }
     }
     // Fast path when controls are already shown: avoid allocating an extra 0ms setTimeout on every mousemove pixel.
@@ -3166,36 +3187,23 @@
   }
 
   let completed = false
+
+  function completionThreshold () {
+    const threshold = (Number($settings.playerAutocompleteThreshold) || 85) / 100
+    return externalPlayerReady && threshold > 0.7 ? 0.7 : threshold // accommodates skipping op/ed in external player.
+  }
+
   function checkCompletion () {
-    if (historyRecordedFor !== current && current && getEffectiveTime() >= 30 && (media?.media?.id || media?.title)) {
-      historyRecordedFor = current
-      recordWatchHistoryEntry({
-        media: media?.media || media,
-        episode: media?.episode ?? null,
-        episodeTitle: media?.episodeTitle || '',
-        durationSec: safeduration,
-        completed: false
-      })
-    }
     if (!completed && $settings.playerAutocomplete) {
       checkCompletionByTime(currentTime, safeduration)
     }
   }
 
   function checkCompletionByTime (currentTime, safeduration) {
-    let threshold = $settings.playerAutocompleteThreshold / 100
-    if (externalPlayerReady && threshold > 0.7) threshold = 0.7 // accommodates skipping op/ed in external player.
+    const threshold = completionThreshold()
     if (safeduration && currentTime && (engine.ready || externalPlayerReady) && (currentTime >= safeduration * threshold) && (media?.media?.episodes || (media?.media?.nextAiringEpisode?.episode >= (media.episodeRange?.last || media.episode)))) {
       debug(`Marking current episode as completed as it has met the ${$settings.playerAutocompleteThreshold}% threshold.`)
       completed = true
-      historyRecordedFor = current
-      recordWatchHistoryEntry({
-        media: media?.media || media,
-        episode: media?.episode ?? null,
-        episodeTitle: media?.episodeTitle || '',
-        durationSec: safeduration,
-        completed: true
-      })
       externalPlayerReady = false
       if (media?.media?.id && media?.episode != null) {
         cleanupWatchedOfflineEpisode(media.media.id, media.episode).catch(() => {})
@@ -3297,7 +3305,7 @@
   function handleBottomRowKey (e) {
     if (!SUPPORTS.isTV || miniplayer || e.key !== 'ArrowLeft') return
     const shown = node => node.checkVisibility ? node.checkVisibility() : node.offsetParent !== null
-    const first = Array.from(e.currentTarget.querySelectorAll('a[href], button:not([disabled], [tabindex="-1"]), input:not([disabled], [tabindex="-1"]), [tabindex]:not([tabindex="-1"], [disabled])')).find(shown)
+    const first = Array.from(e.currentTarget.querySelectorAll('a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])')).find(shown)
     if (!first || e.target !== first) return
     e.preventDefault()
     e.stopPropagation()
@@ -3657,6 +3665,8 @@
       window.removeEventListener('shiru-miniplayer-layout', syncAndroidViewport)
       window.removeEventListener('resize', syncAndroidViewport)
       clearTimeout(gestureOsdTimer)
+      clearTimeout(brightnessHudTimer)
+      clearTimeout(seekFeedbackTimer)
       touchGestures.destroy()
       flushRemoteProgressPush().catch(() => {})
       appStateListener?.remove()
@@ -3681,7 +3691,6 @@
   bind:this={container}
   role='none'
   on:mousemove={resetImmerse}
-  on:touchmove={resetImmerse}
   on:keypress={resetImmerse}
   on:keydown={resetImmerse}
   on:mouseleave={immersePlayer}
@@ -3893,16 +3902,16 @@
   </div>
   <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage}>
     {#if !SUPPORTS.isAndroid && playerBrightness < 0.99}
-      <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='inset: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
+      <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
     {#if touchLocked && !SUPPORTS.isTV && !miniplayer}
-      <button type='button' class='touch-unlock-pill btn btn-dark position-absolute z-50 d-flex align-items-center' style='top: 1.4rem; right: 1.4rem; gap: 0.5rem;' on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
+      <button type='button' class='touch-unlock-pill btn btn-dark position-absolute z-50 d-flex align-items-center' class:is-phone-unlock={SUPPORTS.isPhone} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
         <Unlock size='1.6rem' />
         <span>Unlock</span>
       </button>
     {/if}
     {#if tvCompatBanner && !miniplayer}
-      <div class='tv-compat-banner position-absolute z-50 d-flex align-items-center flex-wrap' style='top: 1.4rem; left: 50%; transform: translateX(-50%); gap: 0.75rem;'>
+      <div class='tv-compat-banner position-absolute z-50 d-flex align-items-center flex-wrap' in:popoverPop|global={{ duration: 170, y: -8 }} out:popoverPop|global={{ duration: 130, y: -8, out: true }}>
         <span class='font-size-13 font-weight-semi-bold'>{tvCompatReason || 'Video may stutter on this TV'}</span>
         <button type='button' class='btn btn-primary btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={reloadTvCompatibleStream}>
           Stream TV-friendly version from PC
@@ -3913,7 +3922,7 @@
       </div>
     {/if}
     {#if upNextVisible && !miniplayer && hasNext}
-      <div class='up-next-card position-absolute z-50 d-flex flex-column' style='bottom: 1.4rem; right: 1.6rem; gap: 0.65rem;' role='dialog' aria-label='Up Next'>
+      <div class='up-next-card position-absolute z-50 d-flex flex-column' in:popoverPop|global={{ duration: 200, y: 12 }} out:popoverPop|global={{ duration: 150, y: 12, out: true }} role='dialog' aria-label='Up Next'>
         <div class='font-size-12 text-muted font-weight-semi-bold'>Up Next in {upNextCountdown}s</div>
         <div class='font-size-14 font-weight-bold text-white text-truncate'>
           {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}{#if media?.episode != null} · Ep {Number(lastEpisodePlaying(media)) + 1}{/if}
@@ -3930,8 +3939,8 @@
     {/if}
     {#if quickActionsOpen && !miniplayer && !externalPlayback}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
-        <div class='quick-actions-panel'>
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
+        <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between mb-10'>
             <strong class='font-size-16 text-white'>Quick Actions</strong>
             <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close Quick Actions' on:click={closeQuickActions}>
@@ -4048,8 +4057,8 @@
     {/if}
     {#if episodeDrawerOpen && !miniplayer}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' style='inset: 0;' role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
-        <div class='episode-drawer d-flex flex-column'>
+      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
+        <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
           <div class='d-flex align-items-center justify-content-between pb-10 mb-10 border-bottom border-secondary'>
             <div class='mw-0'>
               <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
@@ -4076,6 +4085,8 @@
             </div>
           {/if}
           <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
+            {#key drawerTab}
+            <div class='d-flex flex-column' style:gap='0.45rem' in:scrimFade|global={{ duration: 140 }}>
             {#if drawerTab === 'chapters' && orderedChapters.length}
               {#each orderedChapters as ch, idx (ch.index)}
                 <button
@@ -4120,14 +4131,16 @@
                 </button>
               {/each}
             {/if}
+            </div>
+            {/key}
           </div>
         </div>
       </div>
     {/if}
     {#if seriesRateOpen && !miniplayer && media?.media}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
-        <div class='series-rate-card d-flex flex-column align-items-center text-center'>
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
+        <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between w-full mb-10'>
             <span class='badge badge-success font-size-12 px-10 py-5'>Series Completed</span>
             <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
@@ -4209,15 +4222,15 @@
       </div>
     {/if}
     {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
-      <button type='button' class='clip-live-pill btn btn-danger btn-sm position-absolute z-50 d-flex align-items-center' style='top: 1.4rem; left: 1.6rem; gap: 0.5rem;' on:click|stopPropagation={toggleQuickRecord}>
+      <button type='button' class='clip-live-pill btn btn-danger btn-sm position-absolute z-50 d-flex align-items-center' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
         <Film size='1.4rem' />
         <span>Clip IN {toTS(clipLiveStartSec || 0)} · Click or Shift+R to finish</span>
       </button>
     {/if}
     {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' style='inset: 0;' role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
-        <div class='clip-recorder-card d-flex flex-column'>
+      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
+        <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
           <div class='d-flex align-items-center justify-content-between mb-10'>
             <div class='d-flex align-items-center' style='gap: 0.6rem;'>
               <Film size='1.9rem' class='text-primary' />
@@ -4344,7 +4357,7 @@
       </div>
     {/if}
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
-    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' on:dblclick={toggleFullscreen} use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
+    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute mobile-focus-target d-none' use:holdSpeed on:click|self={handleMiniplayerClick} />
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
@@ -4378,21 +4391,23 @@
             {/if}
           {/if}
         </span>
-        <span class='ui-volume position-absolute z-10 font-weight-bold font-scale-40 rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!$volume.visible} class:text-white={$volume.boosted || !$volume.boostCount} class:boosting={!$volume.boosted && $volume.boostCount} class:muted={$volume.level === 0}>{$volume.text}</span>
-        {#if subDelayText}
-          <span class='position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!subDelayVisible}>{subDelayText}</span>
-        {/if}
-        <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!$holdSpeed}>{$holdSpeed}</span>
-        {#if gestureOsdText}
-          <span class='position-absolute z-10 font-weight-bold font-scale-32 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible}>{gestureOsdText}</span>
-        {/if}
+        <span class='ui-volume position-absolute z-10 font-weight-bold font-scale-40 rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$volume.visible} class:text-white={$volume.boosted || !$volume.boostCount} class:boosting={!$volume.boosted && $volume.boostCount} class:muted={$volume.level === 0}>{$volume.text}</span>
+        <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$holdSpeed}>{$holdSpeed || lastHoldSpeedText}</span>
+        <span class='position-absolute z-10 font-weight-bold font-scale-32 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible || !gestureOsdText}>{gestureOsdText}</span>
+        <span class='seek-feedback-pill position-absolute z-10 pointer-events-none bg-blur rounded-10 font-weight-bold text-white' class:seek-left={seekFeedbackSide === 'left'} class:seek-right={seekFeedbackSide === 'right'} class:transparent={!seekFeedbackVisible || !seekFeedbackText}>
+          {seekFeedbackText}
+        </span>
+        <div class='brightness-hud position-absolute z-10 pointer-events-none bg-blur rounded-10 d-flex flex-column align-items-center' class:transparent={!brightnessHudVisible}>
+          <div class='brightness-hud-track'><div class='brightness-hud-fill' style='height: {Math.round(playerBrightness * 100)}%;'></div></div>
+          <span class='brightness-hud-pct'>{Math.round(playerBrightness * 100)}%</span>
+        </div>
         <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
           <SkipForward size='3rem' fill='currentColor' />
         </span>
       </div>
       <span class='icon ctrl align-items-center w-150 mw-full ml-auto' title='Fast Forward' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={forward}><FastForward size='3rem' /></span>
       {#if currentSkippable}
-        <button type='button' class='skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center' class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
+        <button type='button' class='skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center' in:popoverPop|global={{ duration: 180, y: 10 }} out:popoverPop|global={{ duration: 130, y: 10, out: true }} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
           <FastForward size='1.8rem' fill='currentColor' /><span class='ml-5'>Skip {currentSkippable}</span>
         </button>
       {/if}
@@ -5261,7 +5276,10 @@
 
 <style>
   .mpv-viewport {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     pointer-events: none;
   }
   .mpv-canvas {
@@ -5490,7 +5508,10 @@
   }
   .miniplayer .mpv-canvas {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
   }
   .bg-tp {
     background: hsla(var(--black-color-hsl), 0.73);
@@ -5527,19 +5548,50 @@
     pointer-events: none;
     opacity: 0;
   }
+  /* Phone: Keep Skip Intro/Outro visible & tappable throughout its active window even when HUD immerses, and pad HUD safely around cutouts. */
+  :global(:root.phone) .immersed .skip {
+    pointer-events: auto !important;
+    opacity: 0.92 !important;
+  }
+  :global(:root.phone) .skip {
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: 8px;
+    bottom: max(20px, var(--safe-area-bottom, 0px)) !important;
+    right: max(16px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .top {
+    padding-top: max(10px, var(--safe-area-top, 0px)) !important;
+    padding-left: max(12px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(12px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .bottom {
+    padding-bottom: max(10px, var(--safe-area-bottom, 0px)) !important;
+    padding-left: max(12px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(12px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone) .bottom .controls {
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  :global(:root.phone) .bottom .controls::-webkit-scrollbar {
+    display: none;
+  }
 
   .bufferingDisplay {
     display: flex;
     color: var(--white-color);
     opacity: 0;
     visibility: hidden;
-    transition: 0.2s opacity ease 0s;
+    transition: opacity 0.2s ease, visibility 0s linear 0.2s;
     filter: drop-shadow(0 0 8px var(--black-color));
   }
 
   .buffering .bufferingDisplay {
     opacity: 1 !important;
     visibility: visible !important;
+    transition: opacity 0.2s ease, visibility 0s linear 0s;
   }
   .pip .bufferingDisplay {
     display: none;
@@ -5549,6 +5601,50 @@
     font-size: 4rem;
     z-index: 3;
     display: none;
+    transition: opacity 0.2s ease, transform 0.14s ease;
+  }
+  .seek-feedback-pill {
+    padding: 0.7rem 1.5rem;
+    font-size: 2.2rem;
+    line-height: 1.1;
+    transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    transform: scale(1);
+  }
+  .seek-feedback-pill.seek-left {
+    left: 16%;
+  }
+  .seek-feedback-pill.seek-right {
+    right: 16%;
+  }
+  .seek-feedback-pill.transparent {
+    transform: scale(0.9);
+  }
+  .brightness-hud {
+    left: 2.4rem;
+    padding: 0.9rem 0.75rem;
+    gap: 0.6rem;
+    transition: opacity 0.2s ease;
+  }
+  .brightness-hud-track {
+    width: 0.45rem;
+    height: 10rem;
+    border-radius: 999px;
+    background: hsla(0, 0%, 100%, 0.22);
+    display: flex;
+    align-items: flex-end;
+    overflow: hidden;
+  }
+  .brightness-hud-fill {
+    width: 100%;
+    border-radius: 999px;
+    background: #ffffff;
+    transition: height 60ms linear;
+  }
+  .brightness-hud-pct {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.92);
+    font-variant-numeric: tabular-nums;
   }
   :fullscreen {
     background: var(--black-color) !important;
@@ -5710,7 +5806,10 @@
   /* Empty player dropzone when connected to Syncplay / Online Lobby without a loaded episode */
   .empty-stage {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 35;
     display: flex;
     align-items: center;
@@ -5730,6 +5829,7 @@
     gap: 1.1rem;
     padding: 3.6rem 3rem 3.2rem;
     border-radius: 1rem;
+    background: rgba(23, 25, 28, 0.92);
     background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
     border: 0.15rem dashed hsla(0, 0%, 100%, 0.16);
     cursor: pointer;
@@ -5737,10 +5837,13 @@
   }
   .empty-drop-card:hover {
     border-color: hsla(0, 0%, 100%, 0.3);
+    background: rgba(30, 32, 36, 0.94);
     background: color-mix(in srgb, var(--dark-color-light, #1e2024) 94%, transparent);
   }
   .empty-stage.drop-active .empty-drop-card {
+    border-color: var(--primary-color, #2563eb);
     border-color: color-mix(in srgb, var(--primary-color, #2563eb) 80%, #fff 15%);
+    background: var(--dark-color, #17191c);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 10%, var(--dark-color, #17191c));
   }
   .empty-lobby-card {
@@ -5750,6 +5853,7 @@
   }
   .empty-lobby-card:hover {
     border-color: hsla(0, 0%, 100%, 0.14);
+    background: rgba(23, 25, 28, 0.92);
     background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
   }
   .empty-drop-icon {
@@ -5819,7 +5923,9 @@
     margin-top: 0.8rem;
     padding: 1rem 1.2rem;
     border-radius: 0.55rem;
+    background: rgba(37, 99, 235, 0.16);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 14%, transparent);
+    border: 0.1rem solid rgba(37, 99, 235, 0.38);
     border: 0.1rem solid color-mix(in srgb, var(--primary-color, #2563eb) 36%, transparent);
     text-align: left;
   }
@@ -6116,22 +6222,78 @@
   /* A TV: the bottom row stands off the screen's edges, so the last button's ring is not cut off at the bottom and a TV that crops
      its edges still shows the row; both sides alike keep the seek bar centred over the row (review of 4 Dec). */
   :global(:root.tv) .player:not(.miniplayer) .bottom {
-    padding-bottom: 1.6rem !important;
-    padding-left: 3rem !important;
-    padding-right: 3rem !important;
+    padding-bottom: var(--tv-safe-y, 3.2rem) !important;
+    padding-left: var(--tv-safe-x, 4.5rem) !important;
+    padding-right: var(--tv-safe-x, 4.5rem) !important;
   }
   @media (hover: none) and (pointer: none) {
     .player:not(.miniplayer) .bottom {
-      padding-bottom: 1.6rem !important;
-      padding-left: 3rem !important;
-      padding-right: 3rem !important;
+      padding-bottom: var(--tv-safe-y, 3.2rem) !important;
+      padding-left: var(--tv-safe-x, 4.5rem) !important;
+      padding-right: var(--tv-safe-x, 4.5rem) !important;
     }
   }
-  /* A TV: the big Rewind and Fast Forward get a square focus box like Previous, Play and Next (it was a wide box with the icon at
-     one side); the outer margin keeps each icon where it was, so the five controls keep their spacing (review of 4 Dec). */
+  /* Native Android TV Tier 3 Player transport & icon controls: crisp rectangular solid-white focus surfaces matching app tokens. */
+  :global(:root.tv) .player .ctrl.icon,
+  :global(:root.tv) .player :global(.nd-trigger-wrap) {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    min-width: 4.4rem;
+    min-height: 4.4rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease, opacity 0.2s ease;
+  }
+  :global(:root.tv) .status-pill,
+  :global(:root.tv) .touch-unlock-pill,
+  :global(:root.tv) .clip-live-pill {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
+  :global(:root.tv) .player .bottom .ctrl.icon,
+  :global(:root.tv) .player .bottom :global(.nd-trigger-wrap) {
+    width: 4.4rem !important;
+    height: 4.4rem !important;
+  }
+  :global(:root.tv) .player .ctrl.icon:focus,
+  :global(:root.tv) .player :global(.nd-trigger-wrap:focus) {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease, opacity 0.2s ease;
+    transform: scale(var(--tv-scale-icon, 1.12));
+    box-shadow: var(--tv-shadow-disc) !important;
+  }
+  :global(:root.tv) .player .ctrl.icon:focus :global(svg),
+  :global(:root.tv) .player :global(.nd-trigger-wrap:focus svg),
+  :global(:root.tv) .player :global(.nd-trigger-wrap:focus .ctrl) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .player .sp-bar-ready-btn {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .player .sp-bar-ready-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .player .skip.btn {
+    transition: opacity 0.2s ease, transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .player .skip.btn:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(var(--tv-scale-cta, 1.07)) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
   :global(:root.tv) .middle > .icon.ctrl.w-150 {
     flex-shrink: 0;
     width: 6rem !important;
+    height: 6rem !important;
     justify-content: center !important;
   }
   :global(:root.tv) .middle > .icon.ctrl.w-150.mr-auto {
@@ -6139,6 +6301,83 @@
   }
   :global(:root.tv) .middle > .icon.ctrl.w-150.ml-auto {
     margin-right: 5.5rem;
+  }
+  /* Avoid backdrop-filter blur overhead over native video surface on Android TV. */
+  :global(:root.tv) .quick-actions-backdrop,
+  :global(:root.tv) .episode-drawer-backdrop,
+  :global(:root.tv) .player-prompt,
+  :global(:root.tv) .bg-tp {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  :global(:root.tv) .bg-tp {
+    background: rgba(14, 16, 22, 0.9);
+  }
+  :global(:root.tv) .player-prompt {
+    background: rgba(20, 23, 30, 0.97);
+  }
+  :global(:root.tv) .quick-actions-backdrop {
+    background: rgba(6, 8, 12, 0.78);
+  }
+  :global(:root.tv) .episode-drawer-backdrop {
+    background: rgba(6, 8, 12, 0.7);
+  }
+  /* Unify TV focus inside Player Quick Actions, Episode Drawer, Status Pills & Rating card. */
+  :global(:root.tv) .status-pill,
+  :global(:root.tv) .qa-tile,
+  :global(:root.tv) .series-star-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .status-pill:focus,
+  :global(:root.tv) .qa-tile:focus,
+  :global(:root.tv) .series-star-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+  }
+  /* Episode drawer rows live in overflow-y-auto with zero side padding: use crisp inset white inversion with no horizontal scale. */
+  :global(:root.tv) .episode-row:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .qa-tile:focus .qa-val,
+  :global(:root.tv) .episode-row:focus .ep-num,
+  :global(:root.tv) .episode-row:focus .text-muted {
+    color: rgba(14, 16, 21, 0.72) !important;
+  }
+  :global(:root.tv) .episode-row:focus .badge-secondary {
+    background: rgba(14, 16, 21, 0.14) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .empty-btn-sec {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .empty-btn-sec:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .empty-btn-sec:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .empty-lib-row:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .empty-lib-row:focus * {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   @media (hover: none) and (pointer: none) {
     .middle > .icon.ctrl.w-150 {
@@ -6175,12 +6414,40 @@
     border-color: rgba(130, 180, 255, 0.65);
   }
   .touch-unlock-pill {
+    top: 1.4rem;
+    right: 1.4rem;
+    gap: 0.5rem;
     background: rgba(18, 20, 26, 0.85);
     border: 1px solid rgba(255, 255, 255, 0.28);
     border-radius: 999px;
     padding: 0.55rem 1.1rem;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  }
+  .touch-unlock-pill.is-phone-unlock {
+    top: auto;
+    right: 0;
+    left: 0;
+    bottom: max(24px, var(--safe-area-bottom, 0px));
+    margin: 0 auto;
+    width: max-content;
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: 8px;
+    gap: 0.6rem;
+  }
+  .clip-live-pill {
+    top: 1.4rem;
+    left: 1.6rem;
+    gap: 0.5rem;
   }
   .tv-compat-banner {
+    top: 1.4rem;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: max-content;
+    max-width: calc(100% - 2.4rem);
+    gap: 0.75rem;
     background: rgba(22, 26, 36, 0.94);
     border: 1px solid rgba(245, 185, 66, 0.45);
     border-radius: 0.85rem;
@@ -6188,6 +6455,9 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   .up-next-card {
+    bottom: 1.4rem;
+    right: 1.6rem;
+    gap: 0.65rem;
     width: min(30rem, calc(100% - 3rem));
     background: rgba(18, 21, 28, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.18);
@@ -6196,6 +6466,10 @@
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   }
   .quick-actions-backdrop {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: rgba(8, 10, 14, 0.68);
     backdrop-filter: blur(6px);
   }
@@ -6227,6 +6501,7 @@
     color: #fff;
     cursor: pointer;
     text-align: center;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
   }
   .qa-tile:hover, .qa-tile:focus-visible {
     background: rgba(78, 132, 235, 0.34);
@@ -6251,6 +6526,10 @@
     white-space: nowrap;
   }
   .episode-drawer-backdrop {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: rgba(8, 10, 14, 0.56);
     backdrop-filter: blur(4px);
   }
@@ -6271,6 +6550,7 @@
     color: #fff;
     cursor: pointer;
     gap: 0.6rem;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
   }
   .episode-row:hover, .episode-row:focus-visible {
     background: rgba(78, 132, 235, 0.3);

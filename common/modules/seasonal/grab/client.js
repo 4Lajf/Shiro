@@ -1196,13 +1196,13 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
  */
 export async function grabShow ({ anilistId, episode, preferredGroup = '', media = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const signedOut = !Helper.isAuthorized()
+  const useAskedMedia = !Helper.isAuthorized() || !Helper.hasList() || !media?.mediaListEntry
   const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
     preferredGroup,
-    askedMedia: signedOut && episode != null && Number(media?.id) === Number(anilistId) ? media : null
+    askedMedia: useAskedMedia && episode != null && Number(media?.id) === Number(anilistId) ? media : null
   })
   return withManualPicker(res, anilistId, episode)
 }
@@ -1218,13 +1218,13 @@ export async function grabShow ({ anilistId, episode, preferredGroup = '', media
  * user was avoiding by asking for the whole set at once. The lock only applies to episodes
  * *after* the first, so the first is still chosen on merit.
  *
- * @param {{ anilistId: number, progress: number, latestAired: number, max?: number }} opts
+ * @param {{ anilistId: number, progress: number, latestAired: number, max?: number, media?: any }} opts
  */
-export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8 } = {}) {
+export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, media = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
   const eps = missingEpisodeList(progress, latestAired, max)
   const { results, group } = await runMissingSequence(eps, (episode, { preferredGroup }) =>
-    grabShow({ anilistId, episode, preferredGroup })
+    grabShow({ anilistId, episode, preferredGroup, media })
   )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
   // The run's first miss opens the picker; the rest stay on the ledger for the banner.
@@ -1319,8 +1319,8 @@ export async function declineRemovedTorrent (infoHash, { episode = null } = {}) 
  * decline — the user is asking for this episode again.
  * @param {{ anilistId: number, episode: number }} opts
  */
-export async function retryGrab ({ anilistId, episode } = {}) {
+export async function retryGrab ({ anilistId, episode, media = null } = {}) {
   await SEASONAL.undeclineGrab({ anilistId, episode })
   await dismissGrab({ anilistId, episode })
-  return grabShow({ anilistId, episode })
+  return grabShow({ anilistId, episode, media })
 }

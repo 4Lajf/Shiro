@@ -16,13 +16,14 @@
 // --fake-anilist-429 <step> (a test of that path): the app's AniList requests are answered 429 during that step's first try.
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync, createReadStream } from 'node:fs'
 import { emptyBuildDir } from './smoke-build-dir.mjs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
+import http from 'node:http'
 import { endLeftovers, processesMatching } from './smoke-leftovers.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,8 +36,14 @@ const buildDir = join(root, '.local/smoke/build')
 mkdirSync(outDir, { recursive: true })
 const started = Date.now()
 const HARD_LIMIT_MS = 10 * 60_000
-const report = { commit: null, steps: [], errors: [], notJudged: [], ok: false }
+const report = { commit: null, dirtyHash: 'clean', steps: [], errors: [], notJudged: [], ok: false }
 try { report.commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim() } catch {}
+try {
+  const dirtyDiff = execFileSync('git', ['diff', 'HEAD', '--', 'common', 'electron', 'client', 'capacitor', 'scripts'], { cwd: root, maxBuffer: 64 << 20 }).toString()
+  const untracked = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--', 'common', 'electron', 'client', 'capacitor', 'scripts'], { cwd: root }).toString()
+  const combined = dirtyDiff + '\n' + untracked
+  report.dirtyHash = combined.trim() ? createHash('sha1').update(combined).digest('hex').slice(0, 12) : 'clean'
+} catch {}
 const log = (m) => console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)}s ${m}`)
 
 // The main checkout holds node_modules when this runs from a git worktree that has none.
@@ -69,6 +76,8 @@ function run (cmd, args, opts) {
 let profileDir = null
 let electron = null
 let cdp = null
+let mediaServer = null
+const mainStderrLines = []
 // How long a closed app gets to end by itself. On a PC with every processor busy a window took 16-63 s to go (measured
 // 2026-11-10); the run used to kill the app's main process 4.5 s after closing it, and that left one of its windows running
 // without a parent, for two hours at more than a full processor.
@@ -78,6 +87,7 @@ async function finish (code) {
   if (finishing) return
   finishing = true
   clearTimeout(guard)
+  try { mediaServer?.close() } catch {}
   const before = report.errors.length
   const gone = new Promise((resolve) => { if (!electron || electron.exitCode != null || electron.signalCode != null) resolve(true); else electron.once('exit', () => resolve(true)) })
   // A closing app may never answer the request itself: at most 3 s for that, then only its exit is waited for.
@@ -98,6 +108,7 @@ async function finish (code) {
     } catch (e) { report.errors.push(`could not check for processes left by this run: ${e.message}`) }
   }
   if (report.errors.length > before && code !== 1) code = 1
+  if (mainStderrLines.length) report.mainStderrTail = mainStderrLines.slice(-40)
   report.ok = code === 0
   report.verdict = code === 0 ? 'PASS' : code === 3 ? `NOT JUDGED (${[...new Set(report.steps.map((x) => x.notJudgedWhy).filter(Boolean))].join(', ') || 'AniList limited'})` : 'FAIL'
   report.seconds = Math.round((Date.now() - started) / 100) / 10
@@ -172,10 +183,29 @@ profileDir = mkdtempSync(join(tmpdir(), 'shiru-smoke-'))
 const downloads = join(profileDir, 'downloads')
 mkdirSync(downloads)
 const smokeEnv = { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') }
+const bundledLibmpv = join(pkgRoot, 'electron/resources/mpv', `${process.platform}-${process.arch}`, process.platform === 'win32' ? 'libmpv-2.dll' : process.platform === 'darwin' ? 'libmpv.2.dylib' : 'libmpv.so.2')
+if (!smokeEnv.ELECTRON_LIBMPV_PATH && existsSync(bundledLibmpv)) smokeEnv.ELECTRON_LIBMPV_PATH = bundledLibmpv
 delete smokeEnv.ELECTRON_RUN_AS_NODE
 electron = spawn(req('electron'), [join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`], {
   env: smokeEnv,
-  stdio: 'ignore'
+  stdio: ['ignore', 'ignore', 'pipe']
+})
+const fatalMainRe = /\b(Uncaught Exception|UnhandledPromiseRejection|FATAL ERROR|A JavaScript error occurred in the main process)/
+const noisyChromiumRe = /Passthrough is not supported|ERROR:gpu_|DevTools listening on|ERROR:.*sandbox|WARNING:.*angle/i
+let stderrBuf = ''
+electron.stderr?.on('data', (chunk) => {
+  stderrBuf += chunk.toString('utf8')
+  const parts = stderrBuf.split(/\r?\n/)
+  stderrBuf = parts.pop() || ''
+  for (const rawLine of parts) {
+    const line = rawLine.trim()
+    if (!line) continue
+    mainStderrLines.push(line.slice(0, 400))
+    if (mainStderrLines.length > 200) mainStderrLines.shift()
+    if (fatalMainRe.test(line) && !noisyChromiumRe.test(line)) {
+      report.errors.push(`main stderr: ${line.slice(0, 300)}`)
+    }
+  }
 })
 children.push(electron)
 log(`app started (debug port ${debugPort}, stub ${stubPort}, profile ${profileDir})`)
@@ -432,6 +462,119 @@ await step('seasonal-home', null, `${seasonalCards(2)} && /Today/.test(document.
 await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
 await step('library', nav('Library'), '!!document.querySelector(".library-page")')
 await step('settings', nav('Settings'), 'document.body.innerText.includes("Settings") && document.body.innerText.includes("Player")')
+await step('settings-tabs', async () => {
+  const tabChecks = [
+    ['Client', /Download|Client|Remote|Torrent/i],
+    ['Interface', /Theme|Interface|Language|Sidebar/i],
+    ['Extensions', /Extensions|Source|Repository/i],
+    ['Download choice', /Resolution|Quality|Download|Release|Trusted/i],
+    ['Seasonal', /Seasonal|Auto|Schedule|Episode/i],
+    ['App', /App|Update|Backup|Export|Import/i],
+    ['Changelog', /Changelog|Release|Version|Changes/i],
+    ['Player', /Keybinds|Shortcuts|Playback|Subtitles/i]
+  ]
+  for (const [tab, rx] of tabChecks) {
+    const p = await centreOf(tab)
+    if (!p) throw new Error(`Settings tab "${tab}" not found`)
+    await clickAt(p.x, p.y)
+    const ok = await waitFor(`${rx}.test(document.querySelector('.settings')?.innerText || '')`, 5_000)
+    if (ok == null) throw new Error(`Settings tab "${tab}" did not render expected content`)
+  }
+}, 'document.body.innerText.includes("Player") && /Keybinds|Shortcuts|Playback|Subtitles/i.test(document.body.innerText)', 30_000)
+
+// Real native libmpv playback smoke step (H5): load a tiny local MKV with an embedded ASS subtitle and 2 chapters
+// over loopback HTTP, verify real decoding/advancement (> 1.0s), tracks, chapters, and PNG screenshot capture.
+const smokeFixtureMkv = join(root, 'scripts/fixtures/smoke-sample.mkv')
+if (!existsSync(smokeFixtureMkv)) {
+  report.errors.push(`mpv-playback: required fixture missing at ${smokeFixtureMkv}`)
+} else {
+  const mkvStat = statSync(smokeFixtureMkv)
+  const mediaPort = await freePort()
+  mediaServer = http.createServer((req, res) => {
+    const range = req.headers.range
+    if (range) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range)
+      if (m) {
+        const start = Number(m[1])
+        const end = m[2] ? Math.min(Number(m[2]), mkvStat.size - 1) : mkvStat.size - 1
+        res.writeHead(206, {
+          'content-type': 'video/x-matroska',
+          'accept-ranges': 'bytes',
+          'content-range': `bytes ${start}-${end}/${mkvStat.size}`,
+          'content-length': end - start + 1
+        })
+        createReadStream(smokeFixtureMkv, { start, end }).pipe(res)
+        return
+      }
+    }
+    res.writeHead(200, {
+      'content-type': 'video/x-matroska',
+      'accept-ranges': 'bytes',
+      'content-length': mkvStat.size
+    })
+    createReadStream(smokeFixtureMkv).pipe(res)
+  })
+  await new Promise((resolve) => mediaServer.listen(mediaPort, '127.0.0.1', resolve))
+  const mediaUrl = `http://127.0.0.1:${mediaPort}/smoke-sample.mkv`
+
+  await step('mpv-playback', async () => {
+    const mpvRes = await evaluate(`(async () => {
+      if (!window.mpv || !window.mpv.supported) return { ok: false, error: 'window.mpv bridge missing' }
+      const canvas = document.createElement('canvas')
+      canvas.id = 'smoke-mpv-canvas'
+      canvas.width = 160
+      canvas.height = 90
+      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:160px;height:90px;z-index:99999;pointer-events:none;'
+      document.body.appendChild(canvas)
+      try {
+        window.mpv.attachCanvas('smoke-mpv-canvas')
+        const initRes = await window.mpv.init({ width: 160, height: 90 })
+        if (!initRes?.ok) return { ok: false, error: 'mpv.init failed: ' + (initRes?.error || initRes?.code || 'unknown') }
+        await window.mpv.setProperty('mute', true)
+        const loadRes = await window.mpv.load({ url: ${JSON.stringify(mediaUrl)} })
+        if (!loadRes?.ok) return { ok: false, error: 'mpv.load failed: ' + (loadRes?.error || loadRes?.code || 'unknown') }
+        await window.mpv.setProperty('pause', false)
+        const deadline = Date.now() + 12000
+        let duration = 0
+        let timePos = 0
+        let tracks = []
+        let chapters = []
+        while (Date.now() < deadline) {
+          duration = Number(await window.mpv.getProperty('duration', 'double')) || 0
+          timePos = Number(await window.mpv.getProperty('time-pos', 'double')) || 0
+          tracks = (await window.mpv.getProperty('track-list', 'node')) || []
+          chapters = (await window.mpv.getProperty('chapter-list', 'node')) || []
+          if (duration > 1.5 && timePos > 1.0 && tracks.some((t) => t.type === 'video') && tracks.some((t) => t.type === 'sub')) break
+          await new Promise((r) => setTimeout(r, 150))
+        }
+        const shotRes = await window.mpv.screenshot({ includeSubs: true })
+        const bytes = shotRes?.bytes ? Array.from(shotRes.bytes) : []
+        const isPng = bytes.length > 500 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47
+        await window.mpv.stop()
+        window.mpv.detachCanvas()
+        return {
+          ok: duration > 1.5 && timePos > 1.0 && tracks.some((t) => t.type === 'video') && tracks.some((t) => t.type === 'sub') && chapters.length >= 2 && isPng,
+          duration,
+          timePos,
+          trackTypes: tracks.map((t) => t.type),
+          chapterCount: chapters.length,
+          pngBytes: bytes.length,
+          isPng,
+          pngHeadB64: isPng ? btoa(String.fromCharCode(...bytes.slice(0, 16))) : ''
+        }
+      } finally {
+        try { await window.mpv.stop() } catch {}
+        try { window.mpv.detachCanvas() } catch {}
+        canvas.remove()
+      }
+    })()`, 25_000)
+    report.mpvSmoke = mpvRes
+    if (!mpvRes?.ok) {
+      throw new Error(`libmpv playback check failed: ${JSON.stringify(mpvRes)}`)
+    }
+  }, 'true', 25_000)
+}
+
 await step('search', nav('Search'), picturesOnScreen(6), 30_000)
 
 // The release list for Sousou no Frieren episode 1: Search for it, open the show, press Watch Now (autoplay is off, so the list stays).

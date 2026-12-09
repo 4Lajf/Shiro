@@ -13,6 +13,7 @@
   import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { prefersReducedMotion, smoothSlide } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
@@ -43,6 +44,7 @@
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
+  import LibraryRowSk from '@/components/skeletons/LibraryRowSk.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
   import PlacedFiles from '@/routes/library/components/PlacedFiles.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
@@ -52,6 +54,7 @@
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, collectKnownNoteLabels, compareByNote, matchesNoteFilter } from '@/modules/animeNotes.js'
   import { deletedDescription, notAgainLine } from '@/modules/library/deletedWords.js'
+  import { localList } from '@/modules/localList/index.js'
 
   const debug = Debug('ui:library:page')
   const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' })
@@ -85,13 +88,15 @@
    */
   export let listSource = null
   const hasList = () => (listSource ? listSource.hasList() : Helper.hasList())
+  const canAccessLibrary = () => (listSource ? listSource.hasList() : Helper.keepsList())
   function currentAccountKey () {
+    if (!Helper.isAuthorized()) return 'local'
     const user = Helper.getUser?.()
     return `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`
   }
 
   // Hydrate immediately from the in-memory list cache on re-entry so Library opens with zero loading flash.
-  const initialCached = !listSource && hasList() ? getCachedLibraryLists(currentAccountKey()) : null
+  const initialCached = !listSource && canAccessLibrary() ? getCachedLibraryLists(currentAccountKey()) : null
   let lists = initialCached || {}
   let loadingLists = !initialCached
   let listsError = null
@@ -118,13 +123,13 @@
     narrow = isNarrowNow()
   }
 
-  async function refreshLists (force = false) {
-    if (!hasList()) {
+  async function refreshLists (force = false, { quiet = false } = {}) {
+    if (!canAccessLibrary()) {
       loadingLists = false
       return
     }
     const hadLists = Object.keys(lists).length > 0
-    if (force || !hadLists) loadingLists = true
+    if (!quiet && (force || !hadLists)) loadingLists = true
     listsError = null
     try {
       if (listSource) lists = await listSource.loadLists()
@@ -153,7 +158,21 @@
     refreshLists()
     // Background disk scan — cooldown in scanLibraryOnOpen avoids thrashing large libraries.
     scanLibraryOnOpen()
-    return () => window.removeEventListener('resize', updateNarrow)
+    let localRefreshTimer = null
+    const unsubLocal = !listSource && !Helper.isAuthorized()
+      ? localList.onChange?.(() => {
+          if (localRefreshTimer) clearTimeout(localRefreshTimer)
+          localRefreshTimer = setTimeout(() => {
+            localRefreshTimer = null
+            refreshLists(true, { quiet: true })
+          }, 80)
+        })
+      : null
+    return () => {
+      window.removeEventListener('resize', updateNarrow)
+      if (localRefreshTimer) clearTimeout(localRefreshTimer)
+      unsubLocal?.()
+    }
   })
 
   $: buckets = libraryTabCounts(lists)
@@ -566,6 +585,59 @@
   const ownPage = $page
   $: showDrawer = narrow && !!selectedCard && $page === ownPage
 
+  let drawerRendered = false
+  let drawerShown = false
+  let lastShowDrawer = false
+  let drawerCard = null
+  let drawerEl = null
+  let drawerOpenRaf = 0
+  let drawerCloseTimer = null
+
+  $: if (selectedCard) drawerCard = selectedCard
+
+  async function syncDrawerOpen () {
+    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
+    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
+    drawerRendered = true
+    if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
+      drawerShown = true
+      return
+    }
+    await tick()
+    if (!showDrawer) return
+    void drawerEl?.offsetHeight
+    drawerOpenRaf = requestAnimationFrame(() => {
+      drawerOpenRaf = 0
+      if (showDrawer) drawerShown = true
+    })
+  }
+
+  function syncDrawerClose () {
+    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
+    drawerShown = false
+    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
+    const instant = $page !== ownPage || prefersReducedMotion() || SUPPORTS.isTV
+    if (instant) {
+      drawerRendered = false
+    } else {
+      drawerCloseTimer = setTimeout(() => {
+        drawerCloseTimer = null
+        if (!showDrawer) drawerRendered = false
+      }, 230)
+    }
+  }
+
+  $: if (showDrawer !== lastShowDrawer) {
+    lastShowDrawer = showDrawer
+    if (showDrawer) syncDrawerOpen()
+    else syncDrawerClose()
+  }
+
+  onDestroy(() => {
+    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null }
+    if (drawerOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(drawerOpenRaf); drawerOpenRaf = 0 }
+  })
+
   /** The list row that opened the side panel: closing the panel gives the focus back to it (remote and keyboard, look of 3 Dec). */
   let panelOpener = null
   /** @type {HTMLElement | null} */
@@ -849,22 +921,38 @@
   <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
     <div class='tabs-slot flex-1 mw-0'>
-      {#if hasList() && !loadingLists && !listsError}
+      {#if canAccessLibrary() && !loadingLists && !listsError}
         <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
+      {:else if canAccessLibrary() && loadingLists}
+        <div class='sk-status-tabs d-flex flex-nowrap align-items-center' aria-hidden='true'>
+          {#each [9.6, 8.8, 10.6, 7.8, 8.4] as w, i (i)}
+            <div class='skeloader bg-ske rounded sk-tab-pill' style='width: {w}rem' />
+          {/each}
+        </div>
       {/if}
     </div>
     <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.75rem;'>
-      <button
-        type='button'
-        class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
-        style='gap: 0.55rem; padding: 0 1.2rem;'
-        title='Pick a random anime from this tab'
-        disabled={!filteredCards.length}
-        on:click={pickRandomAnime}
-      >
-        <Shuffle size='1.6rem' />
-        <span>Random</span>
-      </button>
+        <button
+          type='button'
+          class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
+          style='gap: 0.55rem; padding: 0 1.2rem;'
+          title='Pick a random anime from this tab'
+          disabled={!filteredCards.length}
+          on:click={pickRandomAnime}
+        >
+          <Shuffle size='1.6rem' />
+          <span>Random</span>
+        </button>
+        {#if SUPPORTS.isPhone && !SUPPORTS.isTV}
+          <button
+            type='button'
+            class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 phone-downloads-trigger'
+            title='Downloads'
+            on:click={() => { drawerRequest.value = { sort: 'size' } }}
+          >
+            <span>Downloads</span>
+          </button>
+        {/if}
       <div class='input-group filter-input h-40 flex-shrink-0'>
         <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
         <input
@@ -903,10 +991,65 @@
         <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
       </div>
     {/if}
-    {#if !hasList()}
-      <div class='text-muted py-40 text-center'>Sign in to see your library.</div>
+    {#if !canAccessLibrary()}
+      <div class='phone-lib-empty text-muted py-40 text-center'>
+        <div class='phone-lib-empty-title'>Your offline library</div>
+        <div class='phone-lib-empty-sub'>Add anime from Home or Search to track shows and progress locally, or sign in with AniList or MyAnimeList.</div>
+        <div class='phone-lib-empty-actions'>
+          <button type='button' class='phone-lib-signin-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button type='button' class='phone-lib-secondary-btn' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        </div>
+      </div>
     {:else if loadingLists}
-      <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
+      {#if !SUPPORTS.isTV}
+        <div class='storage-line d-flex align-items-center flex-wrap mb-10' aria-hidden='true'>
+          <div class='skeloader bg-ske rounded sk-storage-a' />
+          <div class='skeloader bg-ske rounded sk-storage-b' />
+        </div>
+      {/if}
+      <div class='library-split flex-1 min-h-0 d-flex' aria-busy='true'>
+        <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
+          <div class='list-scroll overflow-y-hidden flex-1 min-h-0'>
+            <div class='library-list w-full'>
+              <div class='library-head' role='row'>
+                {#each VISIBLE_COLUMNS as column (column.key)}
+                  <div class='head-cell col-{column.key}'>
+                    <span class='sort-btn sort-{column.align} sk-head-label'>{column.label}</span>
+                  </div>
+                {/each}
+              </div>
+              {#each Array.from({ length: 10 }) as _, i (i)}
+                <LibraryRowSk index={i} />
+              {/each}
+            </div>
+          </div>
+        </div>
+        {#if !narrow}
+          <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden' aria-hidden='true'>
+            <div class='sk-details-panel d-flex flex-column flex-1 min-h-0'>
+              <div class='skeloader bg-ske sk-details-banner' />
+              <div class='sk-details-body d-flex flex-column'>
+                <div class='d-flex align-items-end sk-details-hero'>
+                  <div class='skeloader bg-ske rounded sk-details-poster flex-shrink-0' />
+                  <div class='flex-1 mw-0 d-flex flex-column sk-details-meta'>
+                    <div class='skeloader bg-ske rounded sk-details-title' />
+                    <div class='skeloader bg-ske rounded sk-details-sub' />
+                  </div>
+                </div>
+                <div class='d-flex sk-details-actions'>
+                  <div class='skeloader bg-ske rounded sk-details-btn' />
+                  <div class='skeloader bg-ske rounded sk-details-btn-sm' />
+                </div>
+                <div class='d-flex flex-column sk-details-eps'>
+                  {#each [0, 1, 2, 3, 4] as idx (idx)}
+                    <div class='skeloader bg-ske rounded sk-details-ep' />
+                  {/each}
+                </div>
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
     {:else if listsError}
       <div class='text-muted py-40 text-center'>
         <div class='mb-15'>Could not load your lists. Check your connection and try again.</div>
@@ -947,7 +1090,7 @@
       </div>
       {/if}
       {#if tabHasNotes}
-        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' role='group' aria-label='Filter by note'>
+        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' transition:smoothSlide|global={{ duration: 160 }} role='group' aria-label='Filter by note'>
           <button type='button' class='note-chip' class:on={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
           <button type='button' class='note-chip' class:on={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
           {#each noteChips as item (item.key)}
@@ -962,7 +1105,18 @@
         <!-- The torrent modal's Raw list table: one framed block, a sticky shaded header, dense rows. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
-            <div class='text-muted py-40 text-center'>{searchText.trim() || noteFilter !== 'all' ? 'No shows match your filter.' : 'Nothing here yet.'}</div>
+            {#if !searchText.trim() && noteFilter === 'all' && !allCards.length && !listSource && !Helper.isAuthorized()}
+              <div class='phone-lib-empty text-muted py-40 text-center'>
+                <div class='phone-lib-empty-title'>Your offline library is empty</div>
+                <div class='phone-lib-empty-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
+                <div class='phone-lib-empty-actions'>
+                  <button type='button' class='phone-lib-signin-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+                  <button type='button' class='phone-lib-secondary-btn' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+                </div>
+              </div>
+            {:else}
+              <div class='text-muted py-40 text-center'>{searchText.trim() || noteFilter !== 'all' ? 'No shows match your filter.' : 'Nothing here yet.'}</div>
+            {/if}
           {:else}
             <div class='list-scroll overflow-y-auto flex-1 min-h-0' use:observeList on:scroll={onListScroll}>
               <div class='library-list w-full'>
@@ -1031,12 +1185,18 @@
     {/if}
   </div>
 
-  {#if showDrawer}
-    <div class='details-drawer-layer' class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
-      <button type='button' class='drawer-scrim' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
-      <div class='details-drawer'>
+  {#if drawerRendered && drawerCard}
+    <div class='details-drawer-layer' class:drawer-open={drawerShown} class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
+      <button
+        type='button'
+        class='drawer-scrim'
+        tabindex='-1'
+        aria-label='Close details'
+        on:click={closeDetails}
+      ></button>
+      <div class='details-drawer' bind:this={drawerEl}>
         <LibraryDetailsPanel
-          card={selectedCard}
+          card={drawerCard}
           drawer
           onPlay={handlePlay}
           onDownload={handleDownload}
@@ -1093,10 +1253,16 @@
   }
   .details-drawer-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 85;
     display: flex;
     justify-content: flex-end;
+  }
+  .details-drawer-layer:not(.drawer-open) {
+    pointer-events: none;
   }
   /* A computer with a mouse: the panel stays under the sidebar and the mini player, as before it was drawn over the whole app
      (review of 4 Dec). */
@@ -1108,11 +1274,32 @@
   /* The backdrop fills the screen, so it does not grow on hover or press like the app's buttons (review of 4 Dec). */
   .drawer-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: 0;
     background: rgba(0, 0, 0, 0.45);
     padding: 0;
     scale: 1 !important;
+    opacity: 0;
+    transition: opacity 210ms ease;
+  }
+  .details-drawer-layer.drawer-open .drawer-scrim {
+    opacity: 1;
+  }
+  .details-drawer-layer:not(.drawer-open) .drawer-scrim {
+    transition: opacity 170ms ease;
+  }
+  :global(:root.tv) .details-drawer {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .drawer-scrim {
+    transition: none !important;
+    opacity: 1 !important;
   }
   .details-drawer {
     position: relative;
@@ -1120,6 +1307,19 @@
     width: min(42rem, 92vw);
     height: 100%;
     box-shadow: -1.2rem 0 3.2rem rgba(0, 0, 0, 0.45);
+    transform: translate3d(100%, 0, 0);
+    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .details-drawer-layer.drawer-open .details-drawer {
+    transform: translate3d(0, 0, 0);
+  }
+  .details-drawer-layer:not(.drawer-open) .details-drawer {
+    transition: transform 210ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .details-drawer, .drawer-scrim {
+      transition: none !important;
+    }
   }
   /* A phone: the panel takes the whole width, so its buttons keep their whole labels (360-pixel phone look of 3 Dec). */
   @media (max-width: 575px) {
@@ -1240,16 +1440,22 @@
   }
   /* A note's own chip, in the colour it has on the rows. */
   .note-chip.tinted {
+    background: rgba(148, 163, 184, 0.16);
     background: color-mix(in srgb, var(--note-hue) 14%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.3);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
+    color: #e2e8f0;
     color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
   }
   .note-chip.tinted:hover,
   .note-chip.tinted:focus-visible {
+    background: rgba(148, 163, 184, 0.28);
     background: color-mix(in srgb, var(--note-hue) 26%, transparent);
   }
   .note-chip.tinted.on {
+    background: rgba(148, 163, 184, 0.4);
     background: color-mix(in srgb, var(--note-hue) 38%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.8);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
     color: #fff;
   }
@@ -1282,12 +1488,51 @@
       font-size: 1.4rem;
     }
   }
-  /* A TV: column names big enough to read from the sofa (review of 4 Dec). */
+  /* A TV: column names big enough to read from the sofa (review of 4 Dec), plus Tier 2/4 focus pills. */
   :global(:root.tv) .head-cell {
     font-size: 1.4rem;
   }
+  :global(:root.tv) .note-filters {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+  :global(:root.tv) .note-chip {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
   :global(:root.tv) .note-chip {
     font-size: 1.45rem;
+  }
+  :global(:root.tv) .note-chip:focus,
+  :global(:root.tv) .sort-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .sort-btn:focus {
+    border-radius: 0.5rem;
+  }
+  :global(:root.tv) .phone-lib-signin-btn {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    opacity: 1 !important;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  }
+  :global(:root.tv) .phone-lib-signin-btn:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    transform: scale(var(--tv-scale-cta, 1.065));
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .note-chip:focus .note-chip-count,
+  :global(:root.tv) .sort-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+    opacity: 0.8;
   }
   @media (hover: none) and (pointer: none) {
     .head-cell {
@@ -1388,6 +1633,131 @@
     .list-scroll .library-list :global(.library-row) {
       content-visibility: visible;
     }
+  }
+  /* Android Phone Library: clean header, warm empty state, vertical show cards (zero 2D horizontal table panning!). */
+  .phone-lib-empty {
+    max-width: 320px;
+    margin: 24px auto;
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-lib-empty-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: hsla(0, 0%, 100%, 0.92);
+  }
+  .phone-lib-empty-sub {
+    font-size: 14px;
+    line-height: 20px;
+    color: hsla(0, 0%, 100%, 0.58);
+    margin-bottom: 8px;
+  }
+  .phone-lib-empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .phone-lib-signin-btn {
+    min-width: 132px;
+    height: 40px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: hsl(220, 12%, 7%);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .phone-lib-secondary-btn {
+    min-width: 108px;
+    height: 40px;
+    padding: 0 18px;
+    border: 1px solid hsla(0, 0%, 100%, 0.16);
+    border-radius: 8px;
+    background: hsla(0, 0%, 100%, 0.06);
+    color: hsla(0, 0%, 100%, 0.88);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  :global(:root.phone) .toolbar {
+    padding-top: calc(max(12px, var(--safe-area-top, 0px)) + 4px) !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 10px !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone) .toolbar h2 {
+    font-size: 24px !important;
+    font-weight: 800 !important;
+  }
+  :global(:root.phone) .toolbar > .d-flex {
+    flex: 1 1 100%;
+    order: 2;
+    gap: 8px !important;
+  }
+  :global(:root.phone) .toolbar .filter-input {
+    flex: 1 1 auto !important;
+    height: 40px !important;
+  }
+  :global(:root.phone) .toolbar .filter-input input {
+    height: 40px !important;
+    border-radius: 8px !important;
+    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
+  }
+  :global(:root.phone) .content {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    padding-bottom: 12px !important;
+  }
+  :global(:root.phone) .list-pane {
+    border: 0 !important;
+    background: transparent !important;
+  }
+  :global(:root.phone) .list-scroll {
+    overflow-x: hidden !important;
+  }
+  :global(:root.phone) .library-head {
+    display: none !important;
+  }
+  :global(:root.phone) .library-list {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row) {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px;
+    padding: 12px !important;
+    border-radius: 14px !important;
+    border: 0 !important;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    width: 100% !important;
+    height: auto !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row.selected),
+  :global(:root.phone) .list-scroll .library-list :global(.library-row:active) {
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col) {
+    padding: 0 !important;
+    width: 100% !important;
+    text-align: left !important;
+  }
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-episodes),
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-size),
+  :global(:root.phone) .list-scroll .library-list :global(.library-row .col-score) {
+    display: inline-block;
+    width: auto !important;
+    font-size: 12.5px;
+    margin-right: 10px;
   }
   .storage-line {
     gap: 0.6rem 1.6rem;
@@ -1511,5 +1881,80 @@
       position: absolute;
       inset: -0.5rem 0;
     }
+  }
+  .sk-status-tabs {
+    gap: 0.4rem;
+    overflow: hidden;
+  }
+  .sk-tab-pill {
+    height: 3.4rem;
+    flex-shrink: 0;
+  }
+  .sk-storage-a {
+    width: 11rem;
+    height: 1.4rem;
+  }
+  .sk-storage-b {
+    width: 22rem;
+    height: 1.4rem;
+  }
+  .sk-head-label {
+    pointer-events: none;
+  }
+  .sk-details-panel {
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
+    overflow: hidden;
+    background: var(--dark-color);
+  }
+  .sk-details-banner {
+    width: 100%;
+    height: 12rem;
+    flex-shrink: 0;
+  }
+  .sk-details-body {
+    padding: 1.4rem;
+    gap: 1.4rem;
+    margin-top: -4.2rem;
+    position: relative;
+    z-index: 1;
+  }
+  .sk-details-hero {
+    gap: 1.2rem;
+  }
+  .sk-details-poster {
+    width: 7.4rem;
+    aspect-ratio: 152 / 220;
+    border: 0.2rem solid var(--dark-color);
+  }
+  .sk-details-meta {
+    gap: 0.65rem;
+    padding-bottom: 0.4rem;
+  }
+  .sk-details-title {
+    width: 82%;
+    height: 1.8rem;
+  }
+  .sk-details-sub {
+    width: 56%;
+    height: 1.25rem;
+  }
+  .sk-details-actions {
+    gap: 0.8rem;
+  }
+  .sk-details-btn {
+    flex: 1 1 0;
+    height: 3.6rem;
+  }
+  .sk-details-btn-sm {
+    width: 8.5rem;
+    height: 3.6rem;
+  }
+  .sk-details-eps {
+    gap: 0.6rem;
+  }
+  .sk-details-ep {
+    width: 100%;
+    height: 4.4rem;
   }
 </style>

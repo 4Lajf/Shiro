@@ -1,3 +1,4 @@
+import './webviewPolyfills.js'
 import { App as Capacitor } from '@capacitor/app'
 import { Toast } from '@capacitor/toast'
 import { Browser } from '@capacitor/browser'
@@ -5,6 +6,7 @@ import { LocalNotifications } from '@capacitor/local-notifications'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
+import { SUPPORTS } from '../main/support.js'
 import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
@@ -30,6 +32,44 @@ if (typeof indexedDB === 'undefined') {
 window.mpv = MpvPlayer
 // Native SharedPreferences-backed pin store out of reach of extension Web Workers.
 window.extensionApprovals = ExtensionApprovals
+// Native Android LAN Library Sync bridge (same shape as Electron preload's window.lanSync).
+let _androidLanSnapshotJson = '{"localList":null,"progress":[],"progressResets":{}}'
+window.lanSync = {
+  supported: true,
+  configure: async (opts = {}) => {
+    if (opts?.enabled === false) return RemoteDiscovery.stopLanSync()
+    return RemoteDiscovery.startLanSync({
+      deviceId: opts?.deviceId || '',
+      deviceName: opts?.deviceName || '',
+      deviceKind: opts?.deviceKind || (SUPPORTS.isTV ? 'tv' : 'mobile')
+    })
+  },
+  syncSnapshot: async (snapshot) => {
+    try {
+      _androidLanSnapshotJson = JSON.stringify(snapshot || { localList: null, progress: [], progressResets: {} })
+      const res = await RemoteDiscovery.updateLanSyncSnapshot({ snapshotJson: _androidLanSnapshotJson, revision: Date.now() })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  },
+  broadcastDelta: async (delta) => {
+    try {
+      const deltaJson = JSON.stringify(delta || {})
+      const res = await RemoteDiscovery.broadcastLanSyncDelta({ deltaJson, snapshotJson: _androidLanSnapshotJson })
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
+  },
+  triggerDiscovery: async () => {
+    const res = await RemoteDiscovery.triggerLanSyncDiscovery()
+    return Boolean(res?.ok)
+  },
+  getStatus: () => RemoteDiscovery.getLanSyncStatus(),
+  onRemoteUpdate: (cb) => RemoteDiscovery.onLanSyncRemoteUpdate(cb),
+  onPeersChange: (cb) => RemoteDiscovery.onLanSyncPeersChange(cb)
+}
 
 const STREAMING_FG_ID = 1001
 ForegroundService.createNotificationChannel({
@@ -53,6 +93,11 @@ function send(type, data, transfer) {
   _portReady.then(() => _port.postMessage({ type, data }, transfer))
 }
 
+function sendIfReady(type, data, transfer) {
+  if (!_port) return
+  _port.postMessage({ type, data }, transfer)
+}
+
 function once(type, callback) {
   const wrapper = (data) => {
     callback(data)
@@ -63,33 +108,40 @@ function once(type, callback) {
 }
 
 window.torrent = {
-  reload: () => ipcWire.send('torrent:reload'),
+  reload: () => { if (_port || !SUPPORTS.isTV) ipcWire.send('torrent:reload') },
   onCrash: (callback) => {}, // Currently not used for Capacitor...
   onRequest: (callback) => ipcWire.on('torrent:onRequest', (event, opts) => callback(opts)),
-  debug: (debug) => send('debug', debug),
-  rescan: () => new Promise(resolve => {
-    once('rescan_done', resolve)
-    send('rescan')
-  }),
-  scrape: (id, infoHashes) => new Promise(resolve => {
-    const finish = result => {
-      listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
-      resolve(result)
-    }
-    function check(detail) {
-      if (detail.id !== id) return
-      finish(detail.result)
-    }
-    if (!listeners['scrape_done']) listeners['scrape_done'] = []
-    listeners['scrape_done'].push(check)
-    send('scrape', { id, infoHashes })
-  }),
+  debug: (debug) => sendIfReady('debug', debug),
+  rescan: () => {
+    if (SUPPORTS.isTV && !_port) return Promise.resolve()
+    return new Promise(resolve => {
+      once('rescan_done', resolve)
+      send('rescan')
+    })
+  },
+  scrape: (id, infoHashes) => {
+    // On TV, nodejs-mobile is started lazily only for local torrent playback; skip passive tracker scraping while Node is asleep.
+    if (SUPPORTS.isTV && !_port) return Promise.resolve([])
+    return new Promise(resolve => {
+      const finish = result => {
+        listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
+        resolve(result)
+      }
+      function check(detail) {
+        if (detail.id !== id) return
+        finish(detail.result)
+      }
+      if (!listeners['scrape_done']) listeners['scrape_done'] = []
+      listeners['scrape_done'].push(check)
+      send('scrape', { id, infoHashes })
+    })
+  },
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   // The same message the desktop sends (common/modules/stageMessage.js): which episode it is for, the server's proven files
   // and the proof run were left out here, so the engine chose a pack's files by their names alone.
   stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),
   complete: (hash) => send('complete', hash),
-  unload: (data) => send('unload', data),
+  unload: (data) => sendIfReady('unload', data),
   untrack: (hash) => send('untrack', hash),
   untrackMany: (data) => send('untrack_many', data),
   pause: (hash) => send('pause', hash),
@@ -139,8 +191,8 @@ window.torrent = {
     if (current) send('load', current)
   },
   launchExternal: (current) => send('externalPlay', { current }),
-  updateNetwork: (status) => send('networking', status),
-  updateSettings: (settings) => send('settings', settings),
+  updateNetwork: (status) => sendIfReady('networking', status),
+  updateSettings: (settings) => sendIfReady('settings', settings),
   onNotify: (callback) => {
     addListener('info', (detail) => callback('info', detail))
     addListener('warn', (detail) => callback('warn', detail))
@@ -183,6 +235,8 @@ window.common = {
   notify: (opts) => ipcWire.send('common:notify', opts),
   windowReady: () => ipcWire.send('common:windowReady'),
   openURI: async (uri) => {
+    // Never open external web links on Android TV (many TVs have no browser; keep users inside the TV app).
+    if (SUPPORTS.isTV) return
     const raw = String(uri || '').trim()
     try {
       const parsed = new URL(raw)
@@ -193,6 +247,8 @@ window.common = {
   pickFile: async (title) => '', // Currently not used for Capacitor...
   pickFolder: async (title) => ipcWire.invoke('common:pickFolder'),
   linkAccount: async (uri) => {
+    // On Android TV, OAuth is only performed via Shiru PC pairing (never open an external browser).
+    if (SUPPORTS.isTV) return null
     const raw = String(uri || '').trim()
     try {
       const parsed = new URL(raw)
@@ -265,6 +321,10 @@ window.android = {
   /** Hides the status bar if the keyboard is not visible. */
   hideStatusBar: () => {
     if (!keyboardVisible) SystemBars.hide({ bar: SystemBarType.StatusBar })
+  },
+  /** Restores the edge-to-edge transparent status bar on Android phones. */
+  showStatusBar: () => {
+    SystemBars.show({ bar: SystemBarType.StatusBar })
   },
   /**
    * Sets the system bar icon and text style to light or dark.

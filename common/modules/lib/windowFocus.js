@@ -12,7 +12,7 @@
 
 /** The controls the arrow keys move between: the list of click.js getKeyboardFocusableElements (the original's, kept there), except
  * fields taken out of the focus order (tabindex -1: the player's folded volume slider took a TV remote's press, 3 Dec). */
-export const CONTROL_SELECTOR = 'a[href], button:not([disabled], [tabindex="-1"]), fieldset:not([disabled]), input:not([disabled], [tabindex="-1"]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled], [tabindex="-1"]), textarea:not([disabled], [tabindex="-1"]), details, [tabindex]:not([tabindex="-1"], [disabled]), [contenteditable], [controls]'
+export const CONTROL_SELECTOR = 'a[href], button:not([disabled]):not([tabindex="-1"]), fieldset:not([disabled]), input:not([disabled]):not([tabindex="-1"]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), details, [tabindex]:not([tabindex="-1"]):not([disabled]), [contenteditable], [controls]'
 
 /** Every open window the arrows must stay inside: the modals, the open More menu and Library's side panel, and every dialog that
  * says it is modal (the download-folder, bulk-download and first-launch questions let the arrows walk the page behind them, TV walk
@@ -87,7 +87,10 @@ export function isElementShown (el) {
   const hasBoxes = typeof el.getClientRects === 'function' ? el.getClientRects().length > 0 : true
   if (!hasBoxes) return false
   if (typeof getComputedStyle === 'function') {
-    try { return getComputedStyle(el).visibility !== 'hidden' } catch {}
+    try {
+      const v = getComputedStyle(el).visibility
+      return v !== 'hidden' && v !== 'collapse'
+    } catch {}
   }
   return true
 }

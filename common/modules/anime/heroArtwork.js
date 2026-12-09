@@ -182,23 +182,30 @@ export function computeLogoHeightRem (naturalWidth, naturalHeight) {
 }
 
 /**
- * Build structured tooltip lines for the hero logo: Japanese title (bold) + English title (normal),
- * deduplicated when identical and omitting any click-to-switch hint.
+ * Build structured tooltip lines for the hero logo: main title (bold) + alternative title (normal —
+ * strictly Romaji when main is English, or English when main is Romaji; never native Japanese script).
  * @param {{ title?: { romaji?: string, english?: string, native?: string, userPreferred?: string } } | null | undefined} media
  * @param {string} [fallbackTitle]
  * @returns {Array<{ text: string, bold: boolean }>}
  */
 export function buildLogoTooltipLines (media, fallbackTitle = '') {
-  const ja = (media?.title?.romaji || media?.title?.native || '').trim()
+  const romaji = (media?.title?.romaji || '').trim()
   const en = (media?.title?.english || '').trim()
+  const shown = String(fallbackTitle || '').trim()
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase()
   /** @type {Array<{ text: string, bold: boolean }>} */
   const lines = []
-  if (ja) lines.push({ text: ja, bold: true })
-  if (en && (!ja || en.toLowerCase() !== ja.toLowerCase())) {
+  if (shown && en && same(shown, en)) {
+    lines.push({ text: en, bold: true })
+    if (romaji && !same(romaji, en)) lines.push({ text: romaji, bold: false })
+    return lines
+  }
+  if (romaji) lines.push({ text: romaji, bold: true })
+  if (en && (!romaji || !same(en, romaji))) {
     lines.push({ text: en, bold: false })
   }
   if (!lines.length) {
-    const fallback = String(fallbackTitle || media?.title?.userPreferred || '').trim()
+    const fallback = String(shown || media?.title?.userPreferred || '').trim()
     if (fallback) lines.push({ text: fallback, bold: false })
   }
   return lines

@@ -513,7 +513,10 @@
 <style>
   .ov-backdrop {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 10040;
     background-color: hsla(var(--black-color-hsl), 0.85);
   }

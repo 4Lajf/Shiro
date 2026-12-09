@@ -115,7 +115,6 @@ export const page = (() => {
     SETTINGS: 'settings',
     PLAYER: 'player',
     TORRENT_MANAGER: 'torrent_manager',
-    HISTORY: 'history',
     WATCH_TOGETHER: 'watch_together',
     UI_SHOWCASE: 'ui_showcase'
   }
@@ -400,6 +399,14 @@ class HistoryManager {
             return
           }
         }
+      }
+
+      // Native Android Phone Back ergonomics: on a non-Home root tab with no modals/overlays open,
+      // pressing Back returns cleanly to Home instead of replaying every historical tab hop.
+      const isPhone = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('phone')
+      if (isPhone && !modal.length && page.value !== page.HOME && page.value !== page.PLAYER) {
+        page.navigateTo(page.HOME)
+        return
       }
 
       if (canGoBack.value) this.goBack()

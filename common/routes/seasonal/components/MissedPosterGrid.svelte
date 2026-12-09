@@ -93,6 +93,22 @@
     overflow-x: scroll;
     cursor: grab;
   }
+  :global(:root.tv) .seasonal-row {
+    padding-top: 2.6rem !important;
+    padding-bottom: 4rem !important;
+    padding-left: 2.2rem !important;
+    padding-right: var(--tv-row-edge, 10rem) !important;
+    margin-top: -1.4rem;
+    margin-bottom: -2.2rem;
+  }
+  :global(:root.tv) .seasonal-row::after {
+    z-index: 10;
+  }
+  :global(:root.tv) .seasonal-grid {
+    padding: 2rem 1.8rem 5rem;
+    column-gap: 2rem;
+    row-gap: 2.2rem;
+  }
   .seasonal-row > :global(*) {
     flex-shrink: 0;
   }

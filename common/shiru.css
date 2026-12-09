@@ -74,6 +74,19 @@
   animation: .35s ease 0s 1 load-in;
   will-change: opacity;
 }
+/* On Android TV (R256), disable card/skeleton/favourite animations completely; on Phone avoid permanent compositor layer. */
+:root.tv .load-in {
+  animation: none !important;
+  will-change: auto;
+}
+:root.phone .load-in {
+  will-change: auto;
+}
+:root.tv .skeloader::before,
+:root.tv .skeleton-img,
+:root.tv .favourite {
+  animation: none !important;
+}
 @keyframes load-in {
   0% { opacity: 0 }
   100% { opacity: 1 }
@@ -119,6 +132,16 @@
   line-height: 1.35;
   white-space: pre-line;
   pointer-events: none;
+  animation: shiru-tip-in 0.11s ease;
+}
+@keyframes shiru-tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shiru-hover-tip {
+    animation: none;
+  }
 }
 .shiru-hover-tip strong {
   font-weight: 700;
@@ -134,7 +157,13 @@
   }
 }
 :root.tv .shiru-hover-tip {
-  font-size: 1.4rem;
+  font-size: 1.5rem;
+  padding: 0.65rem 1.15rem;
+  border: none;
+  border-radius: var(--tip-radius, 0.4rem);
+  background: rgba(14, 16, 22, 0.94);
+  box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, 0.72);
+  animation: none !important;
 }
 @media (hover: none) and (pointer: none) {
   .shiru-hover-tip {
@@ -190,13 +219,19 @@
    Portaled to document.body so transformed/filtered ancestors cannot break position:fixed. */
 .menu-layer {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 100000;
   pointer-events: none;
 }
 .menu-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 0;
   background: transparent;
   border: 0;
@@ -256,6 +291,49 @@
 .card-menu-item:disabled {
   opacity: 0.45;
   cursor: default;
+}
+/* Native Android TV context menus: dark scrim backdrop, clean surface elevation, and Tier 5 inverted white row highlight. */
+:root.tv .menu-backdrop {
+  background: rgba(6, 8, 12, 0.62);
+}
+:root.tv .card-menu {
+  padding: 0.9rem;
+  border-radius: var(--ctx-menu-radius, 0.8rem);
+  background: #171a21;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1.8rem 4.2rem rgba(0, 0, 0, 0.78);
+}
+:root.tv .card-menu-item {
+  border-radius: var(--ctx-menu-item-radius, 0.5rem);
+  transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .card-menu-item:focus:not(:disabled) {
+  outline: none !important;
+  box-shadow: none !important;
+  background: var(--tv-surface-focus, #f4f6fb) !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  transform: none;
+}
+:root.tv .card-menu-item:focus:not(:disabled) .menu-icon,
+:root.tv .card-menu-item:focus:not(:disabled) .menu-chevron {
+  color: var(--tv-ink-focus, #0e1015) !important;
+  opacity: 1;
+}
+:root.tv .card-menu-item:focus:not(:disabled) .menu-gesture,
+:root.tv .card-menu-item:focus:not(:disabled) .menu-item-value {
+  color: rgba(14, 16, 21, 0.68) !important;
+}
+:root.tv .card-menu-item.danger:focus:not(:disabled) {
+  background: #e53953 !important;
+  color: #ffffff !important;
+}
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-icon,
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-chevron {
+  color: #ffffff !important;
+}
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-gesture,
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-item-value {
+  color: rgba(255, 255, 255, 0.85) !important;
 }
 .card-menu .menu-icon {
   width: var(--ctx-menu-icon-size);

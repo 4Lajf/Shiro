@@ -32,6 +32,7 @@
     deriveWolRelayToken
   } from '@/modules/remoteServer/client.js'
   import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { lanSyncStatus, triggerLanLibrarySync } from '@/modules/lanSync/client.js'
   import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, normalizeMacAddress, normalizeWakeUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
@@ -163,10 +164,23 @@
     syncingProfileBusy = true
     try {
       const res = await syncRemoteProfile({ push: true })
-      if (res.ok) toast.success('Settings & local list synced')
-      else toast.error('Profile sync failed', { description: res.error || 'Could not reach server' })
+      if (res.ok) toast.success('Library & watch progress synced')
+      else toast.error('Library sync failed', { description: res.error || 'Could not reach server' })
     } finally {
       syncingProfileBusy = false
+    }
+  }
+
+  let lanSyncBusy = false
+  async function handleLanSyncNow () {
+    if (lanSyncBusy) return
+    lanSyncBusy = true
+    try {
+      const ok = await triggerLanLibrarySync()
+      if (ok) toast.success('Broadcasted library sync on your network')
+      else toast.message('Local network library sync is turned off')
+    } finally {
+      lanSyncBusy = false
     }
   }
 
@@ -518,16 +532,14 @@
 
   {#if host?.config?.enabled}
     <SettingCard title='Network access' description='Home network lets any TV on your Wi-Fi or LAN connect. Tailscale limits access to your Tailnet.'>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
-        <SelectMenu
-          variant='control'
-          class='bg-dark mw-220 w-220'
-          label='Network access'
-          options={EXPOSE_OPTIONS}
-          bind:value={hostExpose}
-          on:change={applyHostConfig}
-        />
-      </div>
+      <SelectMenu
+        variant='control'
+        class='bg-dark mw-220 w-220'
+        label='Network access'
+        options={EXPOSE_OPTIONS}
+        bind:value={hostExpose}
+        on:change={applyHostConfig}
+      />
     </SettingCard>
 
     <SettingCard title='Server name and port' description='Name shown on your TV and the port this PC listens on (default 8789).'>
@@ -647,6 +659,11 @@
               <span>{wolBusy ? 'Configuring…' : 'Auto-configure Wake-on-LAN'}</span>
             </button>
           {/if}
+          {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady && wolStatus?.platform === 'win32'}
+            <div class='w-full font-size-12 text-muted'>
+              On Windows, auto-configure also turns off Windows Fast Startup so Wake-on-LAN works reliably after shutdown.
+            </div>
+          {/if}
           <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => { wolGuideOpen = !wolGuideOpen }}>
             {#if wolGuideOpen}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
             <span>Setup guide</span>
@@ -666,21 +683,21 @@
           {/if}
         </div>
         {#if wolGuideOpen && wolStatus?.steps?.length}
-          <div class='rounded p-10 bg-dark-light border border-secondary font-size-12 d-flex flex-column gap-5'>
+          <div class='rounded p-10 bg-dark-light font-size-12 d-flex flex-column gap-5' style='border: 1px solid rgba(255, 255, 255, 0.09);'>
             {#each wolStatus.steps as step, idx}
               <div><strong>{idx + 1}.</strong> <span class='text-muted'>{step}</span></div>
             {/each}
           </div>
         {/if}
         {#if wolStatus?.recommendation}
-          <div class='rounded p-10 bg-dark-light border border-secondary font-size-12 d-flex flex-column gap-5'>
+          <div class='rounded p-10 bg-dark-light font-size-12 d-flex flex-column gap-5' style='border: 1px solid rgba(255, 255, 255, 0.09);'>
             <div class='font-weight-semi-bold'>Recommended away-from-home wake setup</div>
             <div class='text-muted'>{wolStatus.recommendation.headline}</div>
             {#each wolStatus.recommendation.options || [] as opt (opt.id)}
-              <div class='mt-5 pt-5 border-top border-secondary'>
+              <div class='mt-5 pt-5' style='border-top: 1px solid rgba(255, 255, 255, 0.08);'>
                 <div class='d-flex align-items-center gap-5 flex-wrap'>
                   <strong>{opt.title}</strong>
-                  <span class='badge badge-secondary'>{opt.badge}</span>
+                  <span class='badge' style='background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); border: 1px solid rgba(255, 255, 255, 0.12);'>{opt.badge}</span>
                 </div>
                 <div class='text-muted mt-2'>{opt.detail}</div>
               </div>
@@ -701,6 +718,36 @@
   {/if}
 {/if}
 
+{#if $lanSyncStatus.supported}
+  <h4 class='mb-10 font-weight-bold'>Local network library sync</h4>
+  <SettingCard
+    title='Broadcast library updates on local network'
+    description={$lanSyncStatus.running
+      ? ($lanSyncStatus.peers.length
+          ? `Synced automatically with ${$lanSyncStatus.peers.map((p) => `${p.deviceName} (${p.deviceKind})`).join(' · ')}. Shares offline library, episode progress (episodes & minutes), and notes, never app settings.`
+          : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiru devices, never app settings.')
+      : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiru devices on the same network. App settings stay local to each device.'}
+  >
+    <div class='d-flex flex-wrap align-items-center gap-10'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='lan-library-sync'
+          checked={settings.lanLibrarySync !== false}
+          on:change={(e) => { settings.lanLibrarySync = Boolean(e.currentTarget.checked) }}
+        />
+        <label for='lan-library-sync'>{settings.lanLibrarySync !== false ? 'On' : 'Off'}</label>
+      </div>
+      {#if settings.lanLibrarySync !== false}
+        <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
+          <RefreshCw size='1.4rem' />
+          <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
+        </button>
+      {/if}
+    </div>
+  </SettingCard>
+{/if}
+
 <h4 class='mb-10 font-weight-bold'>Remote download server</h4>
 <SettingCard title='Send downloads to a remote server' description='Keep episodes on Shiru running on your PC or on a custom server built from anime-release-index, and stream them back from there.'>
   <div class='custom-switch fit-content'>
@@ -711,15 +758,13 @@
 
 {#if settings.remoteServer.enabled}
   <SettingCard title='Server type' description='Choose Shiru on your PC (supports 6-digit pairing) or a custom server built from anime-release-index.'>
-    <div>
-      <SelectMenu
-        variant='control'
-        class='bg-dark mw-260 w-260'
-        label='Server type'
-        options={MODE_OPTIONS}
-        bind:value={settings.remoteServer.mode}
-      />
-    </div>
+    <SelectMenu
+      variant='control'
+      class='bg-dark mw-260 w-260'
+      label='Server type'
+      options={MODE_OPTIONS}
+      bind:value={settings.remoteServer.mode}
+    />
   </SettingCard>
 
   <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your anime-release-index server (for example https://index.example.com).' : 'Find your PC automatically on Wi-Fi, or enter the address shown in Settings → Client on your PC.'}>
@@ -931,7 +976,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original MKVs on home Wi-Fi, or transcode on the fly with ffmpeg when on cellular / away via Tailscale.' : 'Uses direct play unless ffmpeg is installed on your Shiru PC or server for on-the-fly 720p/480p transcoding.'}>
+  <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiru PC or server for on-the-fly 720p/480p streaming.'}>
     <SelectMenu
       variant='control'
       class='bg-dark mw-260 w-260'
@@ -941,7 +986,7 @@
     />
   </SettingCard>
 
-  <SettingCard title='Sync settings & local watchlist' description={$remoteEventsConnected ? 'Live updates active. Keep playback preferences and signed-out lists synced across your devices.' : 'Keep playback preferences and signed-out lists synced across your devices.'}>
+  <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server. App settings stay local to each device.'}>
     <div class='d-flex flex-wrap align-items-center gap-10'>
       <div class='custom-switch fit-content'>
         <input
@@ -954,7 +999,7 @@
       </div>
       <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
         <CloudUpload size='1.5rem' />
-        <span>{syncingProfileBusy ? 'Syncing…' : 'Push settings now'}</span>
+        <span>{syncingProfileBusy ? 'Syncing…' : 'Sync library now'}</span>
       </button>
       {#if !SUPPORTS.isTV && onlineDevices.some((d) => d.deviceKind === 'tv')}
         <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>

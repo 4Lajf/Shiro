@@ -92,4 +92,11 @@
   .gallery :global(.small-card-ct) {
     height: 100% !important;
   }
+  /* Native Android TV: prevent clipping of zoomed SmallCards & shadows, and avoid smooth-scroll fighting easeScroll. */
+  :global(:root.tv) .gallery.scroll {
+    scroll-behavior: auto;
+    padding: 2.2rem var(--tv-row-edge, 9.5rem) 3.4rem 1.6rem !important;
+    margin-top: -1rem;
+    margin-bottom: -1.6rem;
+  }
 </style>

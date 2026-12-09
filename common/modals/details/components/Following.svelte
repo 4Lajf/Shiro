@@ -46,7 +46,7 @@
   .avatar {
     transition: z-index .05s;
   }
-  .avatar:has(*:focus) {
+  .avatar:focus-within {
     z-index: 10 !important;
   }
   .avatar:hover {
@@ -68,5 +68,15 @@
   .more:hover, .more:focus-visible {
     background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .more {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
+  :global(:root.tv) .more:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
 </style>

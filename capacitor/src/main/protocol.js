@@ -1,6 +1,7 @@
 import { Filesystem } from '@capacitor/filesystem'
 import { Browser } from '@capacitor/browser'
 import { loadingClient } from './util.js'
+import { SUPPORTS } from './support.js'
 import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 
@@ -19,10 +20,10 @@ export default class Protocol {
     home: () => ipcWire.send('common:onRequestPage', 'home'),
     player: () => ipcWire.send('common:onRequestPage', 'player'),
     schedule: () => ipcWire.send('common:onRequestPage', 'schedule'),
-    donate: () => Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }),
+    donate: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }) },
     // No `update` link: a link (any web page can carry one) must not start an update. Updating is started from the app's own update
     // window only (security audit 2026-11-11, second pass, row 22).
-    changelog: () => Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' })
+    changelog: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' }) }
   }
 
   protocolRx = /^shiru:\/\/([a-z0-9]+)\/(.*)$/i

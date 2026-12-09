@@ -883,8 +883,8 @@
           {#if result.batch}
             <div class='d-flex mr-10' title='Several episodes in one download'><Database size='2.5rem'/></div>
           {/if}
-          {#if result.source?.icon}
-            <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
+          {#if result.source?.icon && result.source.icon !== 'none'}
+            <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
           {:else if result.source?.managed}
             <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
           {/if}
@@ -903,8 +903,8 @@
         </div>
       {:else}
         <div class='d-flex z-1 ml-auto'>
-          {#if result.source?.icon}
-            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
+          {#if result.source?.icon && result.source.icon !== 'none'}
+            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
           {:else}
             <FileQuestion size='2.5rem' />
           {/if}
@@ -949,6 +949,7 @@
               this={canScrape ? 'button' : 'div'}
               type={canScrape ? 'button' : undefined}
               role={canScrape ? undefined : 'status'}
+              tabindex={canScrape && SUPPORTS.isTV ? -1 : undefined}
               class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold' class:torrent-button={canScrape}
               class:seed-dead={seedInfo.tier === 'dead' && !seedersUnknown}
               class:seed-low={seedInfo.tier === 'low' && !seedersUnknown}
@@ -970,7 +971,7 @@
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap meta-dot'>&nbsp;•&nbsp;</div>
           <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={SUPPORTS.isTV || result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
           <ProgramFilesNote files={result.dangerousFiles} />
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
@@ -981,9 +982,9 @@
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
           {#each labels as label}
-            <!-- A chip with an explanation takes focus, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
+            <!-- A chip with an explanation takes focus on desktop/keyboard; on TV, keep D-pad gliding cleanly between release cards. -->
             <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={label.title ? 0 : undefined}>{label.text}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={!SUPPORTS.isTV && label.title ? 0 : undefined}>{label.text}</div>
           {/each}
           {#if result.served}
             {#each result.served.terms as term}
@@ -1023,6 +1024,48 @@
     background: hsla(210, 80%, 60%, 0.12);
     outline: none;
   }
+  /* Native Android TV Tier 5 raw release rows & Tier 1C release cards (clean elevation & inversion, zero boxy border). */
+  :global(:root.tv) .raw-row:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .raw-row:focus .raw-cell {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .scale {
+    position: relative;
+    isolation: isolate;
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease;
+  }
+  :global(:root.tv) .scale::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--tv-shadow-card);
+    opacity: 0;
+    transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
+  }
+  :global(:root.tv) .scale:focus {
+    z-index: 8;
+    outline: none !important;
+    background-color: rgba(255, 255, 255, 0.18) !important;
+    box-shadow: none !important;
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease;
+    transform: scale(1.025);
+  }
+  :global(:root.tv) .scale:focus::before {
+    transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
+    opacity: 1;
+  }
   .raw-cell {
     padding: 0.35rem 0.8rem;
     min-width: 0;
@@ -1052,7 +1095,10 @@
   }
   .score-peek {
     position: absolute;
-    inset: 0.45rem;
+    top: 0.45rem;
+    right: 0.45rem;
+    bottom: 0.45rem;
+    left: 0.45rem;
     z-index: 30;
     box-sizing: border-box;
     width: auto;
@@ -1118,9 +1164,9 @@
   .seadex-mark {
     color: var(--primary-color-light, #3db4f2);
   }
-  .trust-mark { color: color-mix(in srgb, #4ade80 55%, #ffffff); }
+  .trust-mark { color: #9cf2bc; color: color-mix(in srgb, #4ade80 55%, #ffffff); }
   .seadex-badge { --chip: #60a5fa; }
-  .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 32%, transparent); }
+  .chip.seadex-badge-best { background: rgba(96, 165, 250, 0.32); background: color-mix(in srgb, var(--chip) 32%, transparent); }
   .seeders-pill {
     font-size: 1.45rem;
     letter-spacing: 0.02em;
@@ -1142,7 +1188,9 @@
     font-size: 1.2rem;
     line-height: 1;
     border: 0;
+    background: rgba(255, 255, 255, 0.14);
     background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: var(--chip, #ffffff);
     color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   /* One colour per ladder section, so the head of the list reads as its sections. */
@@ -1155,8 +1203,8 @@
   .section-fansub { --chip: #f472b6; }
   .section-disc { --chip: #fb923c; }
   .section-ripper { --chip: #a78bfa; }
-  .action-btn { --chip: #d1d5db; background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
-  .action-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--chip) 40%, transparent); }
+  .action-btn { --chip: #d1d5db; background: rgba(209, 213, 219, 0.28); background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
+  .action-btn:hover:not(:disabled) { background: rgba(209, 213, 219, 0.4); background: color-mix(in srgb, var(--chip) 40%, transparent); }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
@@ -1186,11 +1234,15 @@
   }
   .kind-fansub { --chip: #f472b6; }
   .seed-dead {
+    color: #fca5a5;
     color: color-mix(in srgb, #f87171 60%, #ffffff);
+    background: rgba(248, 113, 113, 0.2);
     background: color-mix(in srgb, #f87171 20%, transparent);
   }
   .seed-low {
+    color: #fde68a;
     color: color-mix(in srgb, #fbbf24 60%, #ffffff);
+    background: rgba(251, 191, 36, 0.2);
     background: color-mix(in srgb, #fbbf24 20%, transparent);
   }
   .seed-ok {
@@ -1198,7 +1250,9 @@
     background: rgba(255, 255, 255, 0.06);
   }
   .seed-good {
+    color: #9cf2bc;
     color: color-mix(in srgb, #4ade80 60%, #ffffff);
+    background: rgba(74, 222, 128, 0.2);
     background: color-mix(in srgb, #4ade80 20%, transparent);
   }
   .seed-badge-dead {

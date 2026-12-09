@@ -433,3 +433,106 @@ function setViewer (profile) {
   }
   localStorage.setItem(profile.viewer?.data?.Viewer?.avatar ? 'ALviewer' : 'MALviewer', JSON.stringify(profile))
 }
+
+function sanitizeSyncedAccount (raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const tok = typeof raw.token === 'string' ? raw.token.trim() : ''
+  if (!tok || tok.length > 8192) return null
+  const viewer = raw.viewer && typeof raw.viewer === 'object' ? raw.viewer : null
+  if (!viewer?.data?.Viewer?.id) return null
+  const out = { token: tok, reauth: Boolean(raw.reauth), viewer }
+  if (Number.isFinite(Number(raw.expires_in)) && Number(raw.expires_in) > 0) out.expires_in = Number(raw.expires_in)
+  if (typeof raw.refresh === 'string' && raw.refresh.trim() && raw.refresh.length <= 8192) out.refresh = raw.refresh.trim()
+  if (Number.isFinite(Number(raw.refresh_in)) && Number(raw.refresh_in) > 0) out.refresh_in = Number(raw.refresh_in)
+  return out
+}
+
+/**
+ * Snapshot of active + secondary AniList / MyAnimeList OAuth accounts on this device
+ * for PC-to-TV pairing sign-in (never stored in non-secret remote profile files).
+ */
+export function buildLocalAccountsSnapshot () {
+  const al = sanitizeSyncedAccount(alToken)
+  const mal = sanitizeSyncedAccount(malToken)
+  const extra = Array.isArray(profiles.value)
+    ? profiles.value.map(sanitizeSyncedAccount).filter(Boolean).slice(0, 6)
+    : []
+  const syncList = Array.isArray(sync.value)
+    ? sync.value.filter((s) => typeof s === 'string' && s.trim()).slice(0, 12)
+    : []
+  return {
+    updatedAt: Date.now(),
+    alToken: al,
+    malToken: mal,
+    profiles: extra,
+    sync: syncList
+  }
+}
+
+/**
+ * Apply OAuth accounts synced from a paired Shiru PC onto this device (used for TV OAuth via pairing).
+ * @param {any} snapshot
+ * @returns {Promise<{ ok: boolean, count: number, changed: boolean, error?: string }>}
+ */
+export async function applyRemoteAccountsSnapshot (snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return { ok: false, count: 0, changed: false, error: 'No account data received from paired PC.' }
+  }
+  const incomingAl = sanitizeSyncedAccount(snapshot.alToken)
+  const incomingMal = sanitizeSyncedAccount(snapshot.malToken)
+  const incomingExtra = Array.isArray(snapshot.profiles)
+    ? snapshot.profiles.map(sanitizeSyncedAccount).filter(Boolean).slice(0, 6)
+    : []
+  const primary = incomingAl || incomingMal || incomingExtra[0] || null
+  if (!primary) {
+    return { ok: false, count: 0, changed: false, error: 'No AniList or MyAnimeList account is signed in on Shiru PC.' }
+  }
+  const primaryKey = getProfileKey(primary)
+  const secondary = []
+  const seen = new Set(primaryKey ? [primaryKey] : [])
+  const candidates = [...(incomingAl && primary !== incomingAl ? [incomingAl] : []), ...(incomingMal && primary !== incomingMal ? [incomingMal] : []), ...incomingExtra]
+  for (const item of candidates) {
+    const key = getProfileKey(item)
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    secondary.push(item)
+    if (secondary.length >= 5) break
+  }
+  const incomingSync = Array.isArray(snapshot.sync)
+    ? snapshot.sync.filter((s) => typeof s === 'string' && s.trim()).slice(0, 12)
+    : []
+
+  const prevSnapshot = JSON.stringify({
+    al: sanitizeSyncedAccount(alToken),
+    mal: sanitizeSyncedAccount(malToken),
+    profiles: (profiles.value || []).map(sanitizeSyncedAccount).filter(Boolean),
+    sync: sync.value || []
+  })
+  const nextAl = primary.viewer?.data?.Viewer?.avatar ? primary : null
+  const nextMal = nextAl ? null : primary
+  const nextSnapshot = JSON.stringify({
+    al: nextAl,
+    mal: nextMal,
+    profiles: secondary,
+    sync: incomingSync
+  })
+  const count = 1 + secondary.length
+  if (prevSnapshot === nextSnapshot) {
+    return { ok: true, count, changed: false }
+  }
+
+  await import('@/modules/player/volume.js').then((m) => m.flushVolumeSettings?.()).catch(() => {})
+  await cache.flush().catch(() => {})
+  if (!isAuthorized() && primaryKey) {
+    await cache.abandon(primaryKey, { preserveOld: false }).catch(() => {})
+  }
+  localStorage.removeItem('ALviewer')
+  localStorage.removeItem('MALviewer')
+  alToken = nextAl
+  malToken = nextMal
+  if (nextAl) localStorage.setItem('ALviewer', JSON.stringify(nextAl))
+  if (nextMal) localStorage.setItem('MALviewer', JSON.stringify(nextMal))
+  profiles.set(secondary)
+  sync.set(incomingSync)
+  return { ok: true, count, changed: true }
+}

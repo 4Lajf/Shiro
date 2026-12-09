@@ -246,9 +246,9 @@ export function renderRemoteWebUiHtml ({ serverName = 'Shiru PC' } = {}) {
     }
 
     function srtToVtt(text) {
-      const clean = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const clean = String(text || '').replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n');
       if (/^WEBVTT/i.test(clean.trim())) return clean;
-      return 'WEBVTT\n\n' + clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+      return 'WEBVTT\\n\\n' + clean.replace(/(\\d{2}:\\d{2}:\\d{2}),(\\d{3})/g, '$1.$2');
     }
 
     async function api(path, opts) {
@@ -542,7 +542,7 @@ export function renderRemoteWebUiHtml ({ serverName = 'Shiru PC' } = {}) {
     }
 
     $('pairBtn').addEventListener('click', async () => {
-      const code = ($('codeInput').value || '').replace(/\s+/g, '');
+      const code = ($('codeInput').value || '').replace(/\\s+/g, '');
       if (!code) return showAuthError('Enter the 6-digit pairing code.');
       showAuthError('');
       try {

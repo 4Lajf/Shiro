@@ -602,6 +602,15 @@
     }
   }
 
+  function isKeyFocus (el) {
+    if (SUPPORTS.isTV) return true
+    try {
+      return !!el?.matches?.(':focus-visible')
+    } catch {
+      return false
+    }
+  }
+
   onDestroy(close)
 
   // A trigger that is itself a control (a button in the slot) is the one focus stop: the wrapping button was a second one, so a TV
@@ -625,8 +634,8 @@
       role='dialog'
       aria-modal='true'
       aria-label={stack[depth]?.label ?? title}
-      in:fadeIn={{ startScale: .95, duration: 150 }}
-      out:fadeOut={{ endScale: 1, duration: 120 }}
+      in:fadeIn={{ startScale: .95, duration: SUPPORTS.isTV ? 0 : 150 }}
+      out:fadeOut={{ endScale: 1, duration: SUPPORTS.isTV ? 0 : 120 }}
       on:click|stopPropagation
       on:pointerup|stopPropagation
       on:pointerleave|stopPropagation
@@ -645,7 +654,7 @@
       <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
         {#if headerDepth !== 0}
           <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
-          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = !!e?.currentTarget?.matches?.(':focus-visible'); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
+          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
             <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
@@ -739,6 +748,14 @@
     filter: drop-shadow(0 1rem 3.5rem hsla(var(--black-color-hsl), .60)) drop-shadow(0 .5rem 1rem hsla(var(--black-color-hsl), .38));
     max-width: var(--panel-max-width);
   }
+  :global(:root.tv) .nd-panel,
+  :global(:root.phone) .nd-panel {
+    filter: none;
+  }
+  :global(:root.tv) .nd-card,
+  :global(:root.phone) .nd-card {
+    box-shadow: 0 1.2rem 3.2rem rgba(0, 0, 0, 0.72);
+  }
   .nd-card {
     background: var(--panel-color);
     border: var(--dropdown-menu-border-width) solid var(--dm-dropdown-divider-bg-color);
@@ -783,6 +800,21 @@
     color: var(--dm-base-text-color) !important;
     outline: none;
   }
+  :global(:root.tv) .nd-back {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .nd-back:focus {
+    outline: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-icon, 1.12)) !important;
+  }
+  :global(:root.tv) .nd-back:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
 
   .nd-rule {
     height: var(--dropdown-divider-height);
@@ -792,6 +824,7 @@
   /* `overflow: clip` prevents Chromium focus/scrollIntoView from shifting `.nd-port.scrollLeft`
      when an item inside a translated `.nd-slide` receives focus (which otherwise blanks the menu). */
   .nd-port {
+    overflow: hidden;
     overflow: clip;
   }
 
@@ -830,24 +863,27 @@
     box-shadow: none !important;
     background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
   }
-  /* On a TV the focused row also gets the focus ring: the faint fill alone was hard to see from a sofa. */
-  :global(:root.tv) .nd-item:focus-visible {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  /* Native Android TV Tier 5 menu row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
+  :global(:root.tv) .nd-item:focus {
+    outline: none !important;
+    box-shadow: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-radius: 0.65rem;
   }
-  @media (hover: none) and (pointer: none) {
-    .nd-item:focus-visible {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
-    }
+  :global(:root.tv) .nd-item:focus .text-dropdown,
+  :global(:root.tv) .nd-item:focus :global(.text-primary),
+  :global(:root.tv) .nd-item:focus .nd-icon,
+  :global(:root.tv) .nd-item:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .nd-item:focus .text-muted {
+    color: rgba(14, 16, 21, 0.68) !important;
   }
   /* On a TV the rows stop short of the menu's right edge, so the focused row's ring is whole there ("External Player" lost its right
      side, review of 4 Dec). */
   :global(:root.tv) .nd-list {
     padding-right: .4rem;
-  }
-  @media (hover: none) and (pointer: none) {
-    .nd-list {
-      padding-right: .4rem;
-    }
   }
   .nd-item.disabled {
     opacity: .34;

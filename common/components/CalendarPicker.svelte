@@ -7,6 +7,7 @@
   import { Calendar, ChevronLeft, ChevronRight, ChevronDown, X } from 'lucide-svelte'
   import { popover } from '@/modules/lib/popover.js'
   import { hasNoHover } from '@/modules/lib/noHover.js'
+  import { popoverPop } from '@/modules/motion.js'
 
   /** A date field: the date written out ("Oct 4, 2026"), and a calendar of the app's own that opens from it. The date is kept as
    * `YYYY-MM-DD`, or '' when there is none. The field takes its fill, edge, corner and height from the window it sits in, as the
@@ -289,7 +290,7 @@
   {/if}
 </div>
 {#if open}
-  <div bind:this={panel} class='cal-panel' role='dialog' aria-label='{label}: choose a date' use:popover={{ anchor: field, close, escape }}>
+  <div bind:this={panel} class='cal-panel' role='dialog' aria-label='{label}: choose a date' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: field, close, escape }}>
     <div class='cal-head d-flex align-items-center'>
       <button type='button' class='cal-nav not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label={backName} title={backName} disabled={atStart} on:click={() => turn(-1)}><ChevronLeft size='1.6rem' /></button>
       <div class='cal-title d-flex align-items-center justify-content-center' aria-live='polite'>
@@ -451,6 +452,9 @@
   .cal-panel:global([data-side='top']) {
     transform-origin: bottom left;
     animation-name: cal-in-up;
+  }
+  :global(:root.tv) .cal-panel {
+    animation: none !important;
   }
   @keyframes cal-in {
     from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
@@ -682,12 +686,47 @@
     }
   }
 
-  /* On a TV the remote's place in the calendar is the app's usual thick ring, so it shows from the sofa (review of 4 Dec). */
-  :global(:root.tv) .cal-panel button:focus-visible {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  /* Native Android TV calendar focus: crisp solid white inverted buttons & active day cells (replaces legacy 0.4rem blue ring). */
+  :global(:root.tv) .cal-days:focus,
+  :global(:root.tv) .cal-picks:focus {
+    outline: none !important;
+    box-shadow: none !important;
   }
-  :global(:root.tv) .cal-days:focus-visible .cal-day.active, :global(:root.tv) .cal-picks:focus-visible .cal-pick.active {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  :global(:root.tv) .cal-main:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .cal-main:focus * {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .cal-panel button,
+  :global(:root.tv) .cal-clear,
+  :global(:root.tv) .cal-today {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .cal-panel button:focus,
+  :global(:root.tv) .cal-clear:focus,
+  :global(:root.tv) .cal-today:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+  }
+  :global(:root.tv) .cal-jump:focus :global(svg),
+  :global(:root.tv) .cal-panel button:focus :global(svg),
+  :global(:root.tv) .cal-clear:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .cal-days:focus .cal-day.active,
+  :global(:root.tv) .cal-picks:focus .cal-pick.active {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
   }
   /* On a TV the field's Today chip at the TV's reading size, as wide as its word (review of 4 Dec). */
   :global(:root.tv) .cal-today {
@@ -695,27 +734,9 @@
     white-space: nowrap;
     font-size: 1.35rem;
   }
-  @media (hover: none) and (pointer: none) {
-    .cal-today {
-      width: auto;
-      white-space: nowrap;
-      font-size: 1.35rem;
-    }
-    .cal-panel button:focus-visible {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
-    }
-    .cal-days:focus-visible .cal-day.active, .cal-picks:focus-visible .cal-pick.active {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
-    }
-  }
   /* The weekday heads were 10 pixels on a TV (review of 4 Dec). */
   :global(:root.tv) .cal-weekday {
     font-size: 1.3rem;
-  }
-  @media (hover: none) and (pointer: none) {
-    .cal-weekday {
-      font-size: 1.3rem;
-    }
   }
 
   /* A short touch or TV screen (a phone held sideways, a 960 x 540 TV): a tighter calendar, so a six-week month with its month,

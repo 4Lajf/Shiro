@@ -9,6 +9,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
   import {
     MAX_NOTE_LENGTH,
     noteEditorState,
@@ -172,9 +173,28 @@
 {#if open && media}
   <!-- 'modal show': keeps TV-remote / keyboard arrow focus inside the window (click.js). -->
   <div class='note-layer modal show' use:portal>
-    <button type='button' class='note-scrim' tabindex='-1' aria-label='Close' on:click={close}></button>
+    <button
+      type='button'
+      class='note-scrim'
+      tabindex='-1'
+      aria-label='Close'
+      out:scrimFade|global={{ duration: 160 }}
+      on:click={close}
+    ></button>
     {#key openedAt}
-      <div class='note-dialog' role='dialog' aria-modal='true' aria-label='Note for {title}' use:focusStart>
+      <div
+        class='note-dialog'
+        role='dialog'
+        aria-modal='true'
+        aria-label='Note for {title}'
+        out:modalPop|global={{ duration: 190, sheetOnPhone: true, out: true }}
+        use:focusStart
+      >
+        {#if SUPPORTS.isPhone}
+          <div class='phone-note-handle-wrap' role='button' tabindex='-1' aria-label='Close' on:click={close}>
+            <div class='phone-note-handle'></div>
+          </div>
+        {/if}
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.8rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
@@ -222,6 +242,7 @@
             </button>
             {#if detailsOpen}
               <textarea
+                transition:smoothSlide={{ duration: 170 }}
                 class='note-field note-details'
                 aria-label='Details'
                 rows='3'
@@ -251,7 +272,10 @@
   }
   .note-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100000;
     display: flex;
     align-items: center;
@@ -261,7 +285,10 @@
   }
   .note-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     padding: 0;
     border: 0;
     background: hsla(var(--black-color-hsl), 0.68);
@@ -297,6 +324,10 @@
   @keyframes note-in {
     from { opacity: 0; transform: translateY(.8rem) scale(.98); }
     to { opacity: 1; transform: none; }
+  }
+  :global(:root.tv) .note-scrim,
+  :global(:root.tv) .note-dialog {
+    animation: none !important;
   }
   /* No button of the window grows under the pointer: each answers with its own fill. */
   .note-layer button:hover {
@@ -406,8 +437,11 @@
     padding: 0 1.2rem;
     border: 0;
     border-radius: .5rem;
+    background: rgba(148, 163, 184, 0.22);
     background: color-mix(in srgb, var(--note-hue) 20%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.4);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
+    color: #e2e8f0;
     color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
     font-family: inherit;
     font-size: 1.3rem;
@@ -416,8 +450,11 @@
     transition: background-color .15s ease, box-shadow .15s ease, color .15s ease;
   }
   .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
+    background: rgba(148, 163, 184, 0.35);
     background: color-mix(in srgb, var(--note-hue) 34%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.68);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 66%, transparent);
+    color: #f8fafc;
     color: color-mix(in srgb, var(--note-hue) 30%, #ffffff);
   }
   .suggestion[disabled] {
@@ -548,12 +585,69 @@
       font-size: 1.3rem;
     }
   }
-  /* A TV: read from the sofa. */
+  /* A TV: read from the sofa + native TV Tier 2/3 focus treatments. */
   :global(:root.tv) .suggestion, :global(:root.tv) .details-toggle {
     font-size: 1.45rem;
   }
+  :global(:root.tv) .details-toggle {
+    padding: 0 0.85rem;
+    border-radius: 0.5rem;
+  }
   :global(:root.tv) .note-caption {
     font-size: 1.35rem;
+  }
+  :global(:root.tv) .note-close,
+  :global(:root.tv) .suggestion,
+  :global(:root.tv) .details-toggle,
+  :global(:root.tv) .note-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .note-btn.primary {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+    border-color: var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .note-close:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    border-radius: 0.5rem !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12));
+  }
+  :global(:root.tv) .note-close:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .note-btn.primary:not([disabled]):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-cta, 1.07));
+  }
+  :global(:root.tv) .note-btn.quiet:not([disabled]):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.05));
+  }
+  :global(:root.tv) .suggestion:not([disabled]):focus,
+  :global(:root.tv) .details-toggle:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+  }
+  :global(:root.tv) .details-toggle:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   @media (hover: none) and (pointer: none) {
     .suggestion, .details-toggle {
@@ -567,5 +661,42 @@
     .note-dialog, .note-scrim {
       animation: none;
     }
+  }
+
+  /* Android Phone Note Sheet Polish (:root.phone only) */
+  .phone-note-handle-wrap {
+    padding: 10px 0 4px;
+    display: flex;
+    justify-content: center;
+  }
+  .phone-note-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(0, 0%, 100%, 0.24);
+  }
+  :global(:root.phone) .note-dialog {
+    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
+    max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
+  }
+  :global(:root.phone) .note-field:focus,
+  :global(:root.phone) .note-field:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+    border: 1.5px solid hsla(0, 0%, 100%, 0.45) !important;
+  }
+  :global(:root.phone) .note-foot {
+    display: flex;
+    gap: 10px;
+  }
+  :global(:root.phone) .note-btn.primary {
+    flex: 1 1 auto;
+    height: 42px !important;
+    border-radius: 8px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
   }
 </style>

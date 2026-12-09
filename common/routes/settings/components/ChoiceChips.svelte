@@ -59,23 +59,32 @@
     font-size: 1.4rem;
     white-space: nowrap;
     cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .tick {
     display: inline-flex;
     flex-shrink: 0;
-    visibility: hidden;
+    opacity: 0;
+    transform: scale(0.7);
+    transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .tick.shown {
-    visibility: visible;
+    opacity: 1;
+    transform: scale(1);
   }
   .words {
     overflow: hidden;
     text-overflow: ellipsis;
   }
   /* Under the pointer only the words get brighter: the app's buttons grow there, which would push a cell into its neighbours. */
-  .chip:hover {
-    color: var(--white-color);
-    scale: 1 !important;
+  @media (hover: hover) and (pointer: fine) {
+    .chip:hover {
+      color: var(--white-color);
+      scale: 1 !important;
+    }
+  }
+  :global(:root.phone) .chip:active {
+    background-color: hsla(var(--white-color-hsl), 0.16);
   }
   .chip:focus-visible {
     outline: 1px solid hsla(var(--white-color-hsl), 0.4);
@@ -83,6 +92,20 @@
   .chip.on {
     background-color: hsla(var(--white-color-hsl), 0.12);
     color: var(--white-color);
+  }
+  /* Native Android TV Tier 2 choice chip focus: crisp solid white pill + subtle scale. */
+  :global(:root.tv) .chip {
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  }
+  :global(:root.tv) .chip:focus {
+    position: relative;
+    z-index: 6;
+    outline: none !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    background-color: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+    transform: scale(var(--tv-scale-btn, 1.04));
   }
   /* A finger: each choice is as tall as the app's other touch buttons (28 pixels on a phone; look of 3 Dec). */
   @media (pointer: coarse) {

@@ -31,7 +31,12 @@ function focusControl (element) {
   const isInput = element.matches('input[type=text], input[type=search], input[type=url], input[type=number], textarea')
   const wasReadOnly = isInput && field.readOnly
   if (isInput) field.readOnly = true
-  element.focus()
+  // On TV, suppress native instant jump-to-scroll so easeScroll glides cleanly in sync with card zoom.
+  if (isTvMode()) {
+    try { element.focus({ preventScroll: true }) } catch { element.focus() }
+  } else {
+    element.focus()
+  }
   if (isInput && !wasReadOnly) setTimeout(() => { field.readOnly = false })
 }
 
@@ -197,8 +202,8 @@ export function layerOf (element, seen, stop = document.body) {
 
 /** Last focused control inside page content before entering the sidebar on TV. @type {HTMLElement | null} */
 let lastContentFocus = null
-/** Active TV scroll animation frame handle so rapid D-pad presses cancel cleanly with zero drift. */
-let activeScrollRaf = 0
+/** Per-scroller active TV scroll animation frame handles and saved inline scroll-behavior so vertical and horizontal glides run cleanly without fighting CSS smooth scrolling. @type {WeakMap<Element, { raf: number, prevBehavior: string }>} */
+const scrollerRafs = new WeakMap()
 
 /** Remember a content control so pressing Right from the sidebar returns directly to it. @param {Element | null} el */
 export function rememberContentFocus (el) {
@@ -212,36 +217,139 @@ function isTvMode () {
   return typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
 }
 
-/** Smoothly ease a scroll container's scrollLeft/scrollTop over ~150ms (cancelling immediately if another D-pad key arrives). */
-function easeScroll (scroller, targetLeft, targetTop, durationMs = 150) {
-  if (activeScrollRaf) {
-    cancelAnimationFrame(activeScrollRaf)
-    activeScrollRaf = 0
+let fastNavTimer = null
+let fastNavActive = false
+let nextNavRepeat = false
+
+/** Record whether the upcoming D-pad move came from a held-key repeat event. @param {boolean} isRepeat */
+export function setDpadRepeat (isRepeat) {
+  nextNavRepeat = !!isRepeat
+}
+
+/** Temporarily switch TV focus transitions & row glide to fast-nav mode while holding a D-pad arrow key. */
+function updateFastNav (isRepeat) {
+  if (typeof document === 'undefined' || !isTvMode()) return
+  if (fastNavTimer) {
+    clearTimeout(fastNavTimer)
+    fastNavTimer = null
+  }
+  if (isRepeat) {
+    fastNavActive = true
+    document.documentElement.classList.add('tv-fast-nav')
+    fastNavTimer = setTimeout(() => {
+      fastNavActive = false
+      fastNavTimer = null
+      document.documentElement.classList.remove('tv-fast-nav')
+    }, 160)
+  } else if (fastNavActive) {
+    fastNavActive = false
+    document.documentElement.classList.remove('tv-fast-nav')
+  }
+}
+
+/** Whether the user prefers reduced motion. */
+function prefersReducedMotion () {
+  try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
+/** Smoothly ease a scroll container's scrollLeft/scrollTop (cancelling cleanly per scroller if another D-pad key arrives). */
+function easeScroll (scroller, targetLeft, targetTop, durationMs = 190, linear = false) {
+  const htmlScroller = /** @type {HTMLElement} */ (scroller)
+  const prev = scrollerRafs.get(scroller)
+  let prevBehavior = htmlScroller.style?.scrollBehavior ?? ''
+  if (prev) {
+    cancelAnimationFrame(prev.raf)
+    prevBehavior = prev.prevBehavior
+    scrollerRafs.delete(scroller)
+  }
+  const restoreBehavior = () => {
+    if (htmlScroller.style) htmlScroller.style.scrollBehavior = prevBehavior
   }
   const startLeft = scroller.scrollLeft
   const startTop = scroller.scrollTop
   const dLeft = targetLeft - startLeft
   const dTop = targetTop - startTop
-  if (Math.abs(dLeft) < 1 && Math.abs(dTop) < 1) return
+  if (Math.abs(dLeft) < 1 && Math.abs(dTop) < 1) {
+    restoreBehavior()
+    return
+  }
+  if (htmlScroller.style) htmlScroller.style.scrollBehavior = 'auto'
+  if (prefersReducedMotion() || durationMs <= 0) {
+    if (Math.abs(dLeft) >= 1) scroller.scrollLeft = targetLeft
+    if (Math.abs(dTop) >= 1) scroller.scrollTop = targetTop
+    restoreBehavior()
+    return
+  }
   const startTime = performance.now()
   const step = (now) => {
-    const t = Math.min(1, (now - startTime) / durationMs)
-    const eased = 1 - Math.pow(1 - t, 3)
+    const t = Math.max(0, Math.min(1, (now - startTime) / durationMs))
+    const eased = linear ? t : (1 - Math.pow(1 - t, 3))
     if (Math.abs(dLeft) >= 1) scroller.scrollLeft = startLeft + dLeft * eased
     if (Math.abs(dTop) >= 1) scroller.scrollTop = startTop + dTop * eased
     if (t < 1) {
-      activeScrollRaf = requestAnimationFrame(step)
+      scrollerRafs.set(scroller, { raf: requestAnimationFrame(step), prevBehavior })
     } else {
-      activeScrollRaf = 0
+      scrollerRafs.delete(scroller)
+      restoreBehavior()
     }
   }
-  activeScrollRaf = requestAnimationFrame(step)
+  scrollerRafs.set(scroller, { raf: requestAnimationFrame(step), prevBehavior })
+}
+
+/** Read a rem/px TV CSS custom property in pixels (with safe fallback). */
+function readTvPx (prop, fallbackPx) {
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(prop).trim()
+    if (!raw) return fallbackPx
+    const n = parseFloat(raw)
+    if (!Number.isFinite(n)) return fallbackPx
+    if (raw.endsWith('rem')) {
+      const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+      return Math.round(n * rootPx)
+    }
+    return Math.round(n)
+  } catch { return fallbackPx }
 }
 
 /**
- * Scroll `target` cleanly into view with Netflix-style eased gliding on TV (cancels cleanly on rapid repeats).
+ * Compute desired horizontal `scrollLeft` inside a sideways-scrolling row with enough right-edge
+ * clearance to stay completely clear of the 9.5rem row-end fade gradient on TV.
+ * @param {HTMLElement} target
+ * @param {Element} row
+ */
+function desiredHorizontalScroll (target, row) {
+  const rowRect = row.getBoundingClientRect()
+  const cardWrapper = target.closest?.('.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .full-card-ct')
+  const visualTarget = cardWrapper ?? target
+  const elRect = visualTarget.getBoundingClientRect()
+  const maxLeft = Math.max(0, row.scrollWidth - row.clientWidth)
+  if (maxLeft <= 0) return 0
+  // For horizontal card carousels on TV (not Schedule week-grid), use Google TV / Netflix left-anchor
+  // rail gliding (~4% inset from row left) so eyes stay calm instead of scanning all the way to the right edge.
+  const isCardCarousel = !row.matches?.('.week-grid') && !!cardWrapper
+  if (isCardCarousel) {
+    const anchorX = Math.max(24, Math.round(rowRect.width * 0.04))
+    const desired = row.scrollLeft + (elRect.left - (rowRect.left + anchorX))
+    return Math.min(maxLeft, Math.max(0, desired))
+  }
+  const leftPad = Math.max(20, Math.round(rowRect.width * 0.03))
+  const edgePx = readTvPx('--tv-row-edge', 120)
+  const rightPad = row.matches?.('.week-grid') ? leftPad : Math.max(edgePx, Math.round(rowRect.width * 0.115))
+  let nextLeft = row.scrollLeft
+  if (elRect.left < rowRect.left + leftPad) {
+    nextLeft -= (rowRect.left + leftPad) - elRect.left
+  } else if (elRect.right > rowRect.right - rightPad) {
+    nextLeft += elRect.right - (rowRect.right - rightPad)
+  }
+  return Math.min(maxLeft, Math.max(0, nextLeft))
+}
+
+/**
+ * Scroll `target` cleanly into view with Netflix-style eased gliding on TV (cancels cleanly per scroller on rapid repeats).
  * - Moving Left/Right inside a horizontal row glides ONLY horizontally (never vertically yanking the page).
- * - Moving Up/Down anchors the focused card's whole row (including poster titles below!) comfortably inside the viewport.
+ * - Moving Up/Down anchors the focused card's whole row comfortably inside EVERY vertical scrolling ancestor
+ *   (e.g. DetailsModal's inner episode list + outer modal scroller), snaps to top when returning to the Home hero,
+ *   and aligns horizontally when landing inside a sideways-scrolling row without RAF collisions on 2D scrollers.
  * @param {HTMLElement} target
  * @param {'up' | 'down' | 'left' | 'right'} direction
  * @param {Element | null} ownRow
@@ -252,44 +360,84 @@ function scrollControlIntoView (target, direction, ownRow, targetRow) {
     target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
     return
   }
+  const hDur = fastNavActive ? 75 : 190
+  const vDur = fastNavActive ? 85 : 220
   if ((direction === 'left' || direction === 'right') && ownRow && targetRow === ownRow) {
-    const rowRect = ownRow.getBoundingClientRect()
-    const elRect = target.getBoundingClientRect()
-    const pad = Math.min(56, Math.round(rowRect.width * 0.08))
-    let nextLeft = ownRow.scrollLeft
-    if (elRect.left < rowRect.left + pad) {
-      nextLeft -= (rowRect.left + pad) - elRect.left
-    } else if (elRect.right > rowRect.right - pad) {
-      nextLeft += elRect.right - (rowRect.right - pad)
-    }
-    const maxLeft = Math.max(0, ownRow.scrollWidth - ownRow.clientWidth)
-    easeScroll(ownRow, Math.min(maxLeft, Math.max(0, nextLeft)), ownRow.scrollTop, 140)
+    easeScroll(ownRow, desiredHorizontalScroll(target, ownRow), ownRow.scrollTop, hDur, fastNavActive)
     return
   }
-  // Vertical glide: find the nearest vertical scroller and anchor the whole card/row comfortably inside view
-  // (using the outer card wrapper so poster titles below the cover are never clipped at the bottom edge).
-  const visualTarget = target.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? target
-  let scroller = target.parentElement
-  while (scroller && scroller !== document.body) {
-    const st = getComputedStyle(scroller)
-    if (/auto|scroll/.test(st.overflowY) && scroller.scrollHeight > scroller.clientHeight + 2) break
-    scroller = scroller.parentElement
-  }
-  if (scroller && scroller !== document.body) {
-    const sRect = scroller.getBoundingClientRect()
-    const eRect = visualTarget.getBoundingClientRect()
-    const topPad = Math.round(sRect.height * 0.14)
-    const botPad = Math.round(sRect.height * 0.18)
-    let nextTop = scroller.scrollTop
-    if (eRect.top < sRect.top + topPad) {
-      nextTop -= (sRect.top + topPad) - eRect.top
-    } else if (eRect.bottom > sRect.bottom - botPad) {
-      nextTop += eRect.bottom - (sRect.bottom - botPad)
+  const visualTarget = target.closest?.('.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .full-card-ct') ?? target
+  const inHeroBanner = !!visualTarget.closest?.('.banner-shell')
+  const desiredRowLeft = targetRow ? desiredHorizontalScroll(target, targetRow) : null
+  // Walk all vertical scrolling ancestors (inner to outer) so nested scrollers (e.g. DetailsModal episode list + modal body)
+  // both scroll cleanly and never leave a focused row off-screen. Skip horizontal-only poster rows whose overflow-x forces overflow-y:auto,
+  // skip the scroller directly holding a sticky header (so focusing sticky headers doesn't yank the list below), and include a fixed scroller itself (e.g. long context menus) before stopping at fixed.
+  const vScrollers = []
+  let sawSticky = getComputedStyle(target).position === 'sticky'
+  let node = getComputedStyle(target).position === 'fixed' ? null : target.parentElement
+  while (node && node !== document.body) {
+    const st = getComputedStyle(node)
+    const isHorizontalCardRow = node === targetRow && /auto|scroll/.test(st.overflowX) && node.scrollHeight <= node.clientHeight + 64
+    if (!isHorizontalCardRow && /auto|scroll/.test(st.overflowY) && node.scrollHeight > node.clientHeight + 2) {
+      if (sawSticky) {
+        sawSticky = false
+      } else {
+        vScrollers.push(node)
+      }
     }
-    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-    easeScroll(scroller, scroller.scrollLeft, Math.min(maxTop, Math.max(0, nextTop)), 160)
-  } else {
+    if (st.position === 'fixed') break
+    if (st.position === 'sticky') sawSticky = true
+    node = node.parentElement
+  }
+  let rowScrolledIn2D = false
+  if (vScrollers.length) {
+    let shiftY = 0
+    const initialRect = visualTarget.getBoundingClientRect()
+    for (let i = 0; i < vScrollers.length; i++) {
+      const scroller = vScrollers[i]
+      const sRect = scroller.getBoundingClientRect()
+      const isOutermost = i === vScrollers.length - 1
+      // Only clamp against the viewport on the outermost vertical scroller; inner scrollers scroll
+      // within their own bounds so partially off-screen inner lists never clip past their own top/bottom.
+      let visTop = isOutermost ? Math.max(0, sRect.top) : sRect.top
+      let visBottom = isOutermost ? Math.min(window.innerHeight, sRect.bottom) : sRect.bottom
+      if (visBottom <= visTop) {
+        visTop = sRect.top
+        visBottom = sRect.bottom
+      }
+      const visHeight = Math.max(1, visBottom - visTop)
+      const topPad = Math.round(visHeight * 0.16)
+      const botPad = Math.round(visHeight * 0.22)
+      const curTop = initialRect.top + shiftY
+      const curBottom = initialRect.bottom + shiftY
+      let nextTop = scroller.scrollTop
+      const isCardRowTarget = isOutermost && !inHeroBanner && !!targetRow && !targetRow.matches?.('.week-grid')
+      const sectionBox = isCardRowTarget ? (targetRow.closest?.('.section, .today-timeline, .today-row, .seasonal-section, .releases-slot-wrap') ?? targetRow.parentElement) : null
+      if (inHeroBanner && scroller.contains(visualTarget.closest('.banner-shell'))) {
+        nextTop = 0
+      } else if (isCardRowTarget && sectionBox && (direction === 'up' || direction === 'down')) {
+        // Native TV row anchoring: land the focused row's heading cleanly near the upper sweet spot (~12% from top)
+        // so rows aren't sliced mid-thumbnail on entry.
+        const secRect = sectionBox.getBoundingClientRect()
+        const anchorTop = visTop + Math.round(visHeight * 0.12)
+        nextTop = scroller.scrollTop + ((secRect.top + shiftY) - anchorTop)
+      } else if (curTop < visTop + topPad) {
+        nextTop -= (visTop + topPad) - curTop
+      } else if (curBottom > visBottom - botPad) {
+        nextTop += curBottom - (visBottom - botPad)
+      }
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      const clampedTop = Math.min(maxTop, Math.max(0, nextTop))
+      shiftY -= (clampedTop - scroller.scrollTop)
+      const nextLeft = (scroller === targetRow && desiredRowLeft != null) ? desiredRowLeft : scroller.scrollLeft
+      if (scroller === targetRow) rowScrolledIn2D = true
+      easeScroll(scroller, nextLeft, clampedTop, vDur, fastNavActive)
+    }
+  } else if (!targetRow) {
     target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' })
+  }
+  if (targetRow && desiredRowLeft != null && !rowScrolledIn2D) {
+    easeScroll(targetRow, desiredRowLeft, targetRow.scrollTop, hDur, fastNavActive)
   }
 }
 
@@ -314,6 +462,12 @@ export function focusPageEntry (root = null) {
   )
   if (!entry) return false
   focusControl(entry)
+  if (isTvMode()) {
+    const targetRow = sideRowOf(entry, new Map())
+    if (targetRow || !inViewport(entry.getBoundingClientRect())) {
+      scrollControlIntoView(entry, 'down', null, targetRow)
+    }
+  }
   return true
 }
 
@@ -323,6 +477,9 @@ export function focusPageEntry (root = null) {
  * @param {'up' | 'down' | 'left' | 'right'} direction
  */
 export function navigateDPad (direction = 'up') {
+  const isRepeat = nextNavRepeat
+  nextNavRepeat = false
+  updateFastNav(isRepeat)
   // The focus is behind the open window (or on its frame): the first press moves it to the window's first control.
   const root = openWindow()
   if (root) {
@@ -331,7 +488,7 @@ export function navigateDPad (direction = 'up') {
     const entry = entryControl(root, document.activeElement, focusableIn(root), (el) => shownByStyle(el))
     if (entry) {
       focusControl(entry)
-      scrollControlIntoView(entry, direction, null, null)
+      scrollControlIntoView(entry, direction, null, sideRowOf(entry, new Map()))
       return
     }
   }
@@ -347,29 +504,54 @@ export function navigateDPad (direction = 'up') {
       all.find(el => inPage(el) && shown(el)) ?? all.find(shown))
     if (start) {
       focusControl(start)
+      if (isTvMode()) {
+        const targetRow = sideRowOf(start, new Map())
+        if (targetRow) scrollControlIntoView(start, direction, null, targetRow)
+      }
       return
     }
   }
   const current = !active || active === document.body ? all[0] : active
   if (!current) return
-  // Native TV sidebar return: pressing Right from the left rail returns straight to the last focused control on the page
-  // (or its entry control) instead of jumping to whichever unrelated card happens to align horizontally with the sidebar icon.
-  if (!root && isTvMode() && direction === 'right' && current.closest?.('.sidebar')) {
+  // Native TV sidebar return: pressing Right from the left rail moves within the sidebar first (e.g. Back -> Forward),
+  // then returns straight to the last focused control on the active page view (or its entry control).
+  const sidebarEl = !root && isTvMode() && direction === 'right' ? current.closest?.('.sidebar') : null
+  if (sidebarEl) {
+    const railOthers = focusableIn(sidebarEl).filter((el) => el !== current && shownByStyle(el))
+    if (railOthers.length) {
+      const railIdx = chooseNext(boxOf(current), railOthers.map((el) => ({
+        box: boxOf(el),
+        inViewport: inViewport(el.getBoundingClientRect()),
+        inOwnRow: false,
+        visible: true,
+        layer: sidebarEl,
+        floating: true
+      })), 'right', sidebarEl, true)
+      if (railIdx !== -1) {
+        focusControl(/** @type {HTMLElement} */ (railOthers[railIdx]))
+        return
+      }
+    }
+    const views = document.querySelectorAll('.router-slot > .page-view')
+    const activeScope = (views.length ? views[views.length - 1] : null) ?? document.querySelector('.router-slot')
     const remembered = lastContentFocus
     if (remembered && !remembered.isConnected) lastContentFocus = null
-    if (remembered && remembered.isConnected && remembered.closest?.('.router-slot') && shownByStyle(remembered) && inViewport(remembered.getBoundingClientRect())) {
+    if (remembered && remembered.isConnected && activeScope?.contains(remembered) && shownByStyle(remembered) && inViewport(remembered.getBoundingClientRect())) {
       focusControl(remembered)
+      const targetRow = sideRowOf(remembered, new Map())
+      if (targetRow) scrollControlIntoView(remembered, 'right', null, targetRow)
       return
     }
-    const slot = document.querySelector('.router-slot')
-    if (slot) {
-      const slotControls = focusableIn(slot)
+    if (activeScope) {
+      const slotControls = focusableIn(activeScope)
       const shown = (el) => shownByStyle(el) && inViewport(el.getBoundingClientRect())
       const entry = /** @type {HTMLElement | undefined} */ (
         slotControls.find((el) => /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shown(el))
       )
       if (entry) {
         focusControl(entry)
+        const targetRow = sideRowOf(entry, new Map())
+        if (targetRow) scrollControlIntoView(entry, 'right', null, targetRow)
         return
       }
     }

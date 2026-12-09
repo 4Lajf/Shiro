@@ -74,8 +74,8 @@ assert.equal(await askBeforeSignIn('AniList'), true)
 
 // The seams in the original author's files: one line each.
 const profiles = read('common/modals/ProfilesModal.svelte')
-assert.match(profiles, /async function confirmAnilist\(\) \{\n    if \(!await askBeforeSignIn\('AniList'\)\) return\n/)
-assert.match(profiles, /async function confirmMAL\(\) \{\n    if \(!await askBeforeSignIn\('MyAnimeList'\)\) return\n/)
+assert.match(profiles, /async function confirmAnilist\(\) \{\r?\n(?:\s*if \(SUPPORTS\.isTV\) return\r?\n)?    if \(!await askBeforeSignIn\('AniList'\)\) return\r?\n/)
+assert.match(profiles, /async function confirmMAL\(\) \{\r?\n(?:\s*if \(SUPPORTS\.isTV\) return\r?\n)?    if \(!await askBeforeSignIn\('MyAnimeList'\)\) return\r?\n/)
 assert.match(profiles, /\n  <LocalListSignInWarning \/>\n/)
 const appTab = read('common/routes/settings/tabs/AppTab.svelte')
 assert.match(appTab, /<\/SettingCard>\n\n<LocalListCard \/>\n/, 'the card beside the list settings')

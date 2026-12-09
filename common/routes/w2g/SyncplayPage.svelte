@@ -1391,8 +1391,10 @@
     padding: 0 1.2rem;
   }
   .ready-active {
+    background: rgba(74, 222, 128, 0.22);
     background: color-mix(in srgb, #4ade80 20%, var(--dark-color-very-light, #26282e));
     color: #bbf7d0;
+    border-color: rgba(74, 222, 128, 0.42);
     border-color: color-mix(in srgb, #4ade80 42%, transparent);
   }
   .inline-bar {
@@ -1592,8 +1594,10 @@
 
   /* Episode focal card */
   .frame.drop-active {
+    border-color: var(--primary-color, #2563eb);
     border-color: color-mix(in srgb, var(--primary-color, #2563eb) 72%, #fff 14%);
     border-style: dashed;
+    background: var(--dark-color-light, #1e2024);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 7%, var(--dark-color-light, #1e2024));
   }
   .episode-body {
@@ -1608,7 +1612,9 @@
     gap: 1rem;
     padding: 0.9rem 1rem;
     border-radius: 0.4rem;
+    background: rgba(37, 99, 235, 0.16);
     background: color-mix(in srgb, var(--primary-color, #2563eb) 14%, transparent);
+    border: 0.1rem solid rgba(37, 99, 235, 0.36);
     border: 0.1rem solid color-mix(in srgb, var(--primary-color, #2563eb) 34%, transparent);
   }
   .match-copy {
@@ -1844,6 +1850,7 @@
     font-size: 1.1rem;
     font-weight: 600;
     line-height: 1.2;
+    background: rgba(251, 191, 36, 0.18);
     background: color-mix(in srgb, #fbbf24 18%, transparent);
     color: #fde68a;
   }
@@ -1865,7 +1872,9 @@
   .error-line {
     gap: 0.8rem;
     padding: 0.8rem 1rem;
+    background: rgba(248, 113, 113, 0.15);
     background: color-mix(in srgb, #f87171 15%, transparent);
+    color: #fca5a5;
     color: color-mix(in srgb, #f87171 55%, #ffffff);
   }
 

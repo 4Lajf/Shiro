@@ -16,6 +16,7 @@
   import { ChevronUp, RotateCw, Search, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { mediaCache } from '@/modules/cache.js'
   import { decisionReasonText } from '@/modules/seasonal/grab/reasons.js'
   import { retryGrab } from '@/modules/seasonal/grab/client.js'
@@ -46,7 +47,7 @@
   $: if (!open) {
     panelSettled = false
     showScrollFade = false
-  } else if (prefersReducedMotion()) {
+  } else if (prefersReducedMotion() || SUPPORTS.isTV) {
     panelSettled = true
   }
   $: fullSentence = `${count} episode${count === 1 ? '' : 's'} could not be downloaded automatically`
@@ -183,7 +184,7 @@
   }
 
   function bannerMotion (node, { duration = 220, y = 0.7, scale = 0.96, easing = cubicOut, out = false } = {}) {
-    if (prefersReducedMotion()) return { duration: 0 }
+    if (prefersReducedMotion() || SUPPORTS.isTV) return { duration: 0 }
     return {
       duration,
       easing,
@@ -198,7 +199,7 @@
   }
 
   function rowMotion (node, { duration = 200, easing = cubicOut, out = false } = {}) {
-    if (prefersReducedMotion()) return { duration: 0 }
+    if (prefersReducedMotion() || SUPPORTS.isTV) return { duration: 0 }
     const style = getComputedStyle(node)
     const opacity = +style.opacity || 1
     const height = parseFloat(style.height) || 0
@@ -509,6 +510,10 @@
       opacity 0.2s ease-out,
       visibility 0s linear 0s;
   }
+  :global(:root.tv) .decision-panel-shell,
+  :global(:root.tv) .decision-panel-shell.open {
+    transition: none !important;
+  }
   .decision-panel-clip {
     overflow: hidden;
     min-height: 0;
@@ -744,6 +749,52 @@
   .row-icon-btn:disabled {
     opacity: 0.5;
     cursor: wait;
+  }
+  /* Native Android TV Tier 2/3/5 focus treatments for DecisionBanner controls (overrides transform: none !important). */
+  :global(:root.tv) .panel-text-btn,
+  :global(:root.tv) .row-icon-btn,
+  :global(:root.tv) .banner-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .banner-btn:focus,
+  :global(:root.tv) .banner-bar:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .banner-btn:focus .banner-count,
+  :global(:root.tv) .banner-bar:focus .banner-count,
+  :global(:root.tv) .banner-btn:focus :global(svg),
+  :global(:root.tv) .banner-bar:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .panel-text-btn:not(:disabled):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .row-icon-btn:not(:disabled):focus {
+    outline: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(var(--tv-scale-icon, 1.12)) !important;
+  }
+  :global(:root.tv) .panel-text-btn:not(:disabled):focus :global(svg),
+  :global(:root.tv) .row-icon-btn:not(:disabled):focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .row-hit:focus {
+    outline: none !important;
+    border-radius: 0.6rem;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
   }
 
   .decision-banner :global(.spin) {

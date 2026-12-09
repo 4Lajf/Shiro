@@ -6,6 +6,7 @@
   import { createEventDispatcher, tick } from 'svelte'
   import { Check, ChevronDown } from 'lucide-svelte'
   import { popover } from '@/modules/lib/popover.js'
+  import { popoverPop } from '@/modules/motion.js'
 
   /** One choice out of a few: a field that opens a menu of the app's own, the chosen one ticked.
    * `variant='field'` matches modal editor fields (Scoring.svelte, 4.2rem tall, inheriting `--field-*`).
@@ -151,7 +152,7 @@
   <span class='menu-chevron d-flex flex-shrink-0' aria-hidden='true'><ChevronDown size={variant === 'control' ? '1.5rem' : '1.7rem'} /></span>
 </button>
 {#if open}
-  <div class='menu-panel' use:popover={{ anchor: main, close, matchWidth: true }}>
+  <div class='menu-panel' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: main, close, matchWidth: true }}>
     <div bind:this={list} class='menu-list not-reactive' role='listbox' tabindex='0' aria-label={label} aria-activedescendant='{uid}-{active}' on:keydown={key} on:mousedown={keepFocus}>
       {#each visibleOptions as option, index (`${option.group || ''}:${String(option.value)}:${index}`)}
         {#if option.group && option.group !== visibleOptions[index - 1]?.group}
@@ -280,6 +281,9 @@
     transform-origin: bottom left;
     animation-name: menu-in-up;
   }
+  :global(:root.tv) .menu-panel {
+    animation: none !important;
+  }
   @keyframes menu-in {
     from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
     to { opacity: 1; transform: none; }
@@ -331,14 +335,34 @@
     background: hsla(var(--white-color-hsl), 0.08);
     color: hsl(var(--white-color-hsl));
   }
-  /* On a TV the row the remote is on also wears the app's focus ring: a light fill alone is hard to see from across the room (look of 3 Dec). */
-  :global(:root.tv) .menu-item.active {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  /* Native Android TV Tier 5 dropdown row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
+  :global(:root.tv) .menu-list:focus {
+    outline: none !important;
+    box-shadow: none !important;
   }
-  @media (hover: none) and (pointer: none) {
-    .menu-item.active {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
-    }
+  :global(:root.tv) .menu-main {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .menu-main:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.05));
+  }
+  :global(:root.tv) .menu-main:focus :global(svg),
+  :global(:root.tv) .menu-main:focus :global(span) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .menu-item.active {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+    outline: none !important;
+  }
+  :global(:root.tv) .menu-item.active .menu-check {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   /* A touch screen: each row is as tall as the app's other touch buttons, big enough for a thumb (review of 4 Dec). */
   @media (pointer: coarse) {

@@ -6,6 +6,7 @@
   import { matchPhrase } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { smoothSlide, prefersReducedMotion } from '@/modules/motion.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
@@ -184,14 +185,33 @@
   // a quiet PC, 2-15 s on a busy one). At most 30 s, so an engine that never answers does not leave it reading Loading.
   let startWait = true
   const startWaitTimer = setTimeout(() => { startWait = false }, 30_000)
+  let mountedVisible = false
+  let hideDrawerTimer = null
   onDestroy(() => {
     clearTimeout(startWaitTimer)
+    clearTimeout(hideDrawerTimer)
     if (appLevel) downloadDrawerVisible.value = false
   })
   $: heading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
-  // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
+  // Always docked on the Library page on PC; on phones, only dock above the Bottombar when something is active/present or expanded
+  // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar).
   $: onLibrary = $page === page.TORRENT_MANAGER
-  $: visible = onLibrary || activeDownloads > 0
+  $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded
+  $: visible = SUPPORTS.isPhone ? (activeDownloads > 0 || expanded || (onLibrary && hasAnyDownloadRows)) : (onLibrary || activeDownloads > 0)
+  // On Phone, delay unmounting the drawer bar until its 340ms collapse animation finishes instead of snapping it off mid-close.
+  $: if (visible) {
+    if (hideDrawerTimer) { clearTimeout(hideDrawerTimer); hideDrawerTimer = null }
+    mountedVisible = true
+  } else if (mountedVisible) {
+    if (!SUPPORTS.isPhone || prefersReducedMotion()) {
+      mountedVisible = false
+    } else if (!hideDrawerTimer) {
+      hideDrawerTimer = setTimeout(() => {
+        hideDrawerTimer = null
+        if (!visible) mountedVisible = false
+      }, 360)
+    }
+  }
   $: if (appLevel) downloadDrawerVisible.value = visible
   $: expanded = onLibrary ? libraryOpen : open
 
@@ -480,8 +500,8 @@
 
 <svelte:window on:keydown|capture={onDrawerKey} on:keydown={onDrawerEscape} />
 
-{#if visible}
-  <div bind:this={drawerEl} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
+{#if mountedVisible}
+  <div bind:this={drawerEl} transition:smoothSlide={{ duration: 180 }} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
     <div class='drawer-bar-row d-flex align-items-center w-full flex-shrink-0'>
       <button
         type='button'
@@ -494,7 +514,9 @@
         on:pointerleave={onBarPointerUp}
         on:pointercancel={onBarPointerUp}
       >
-        <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
+        <span class='drawer-chev-wrap mr-10 flex-shrink-0 d-inline-flex' class:rotated={expanded} aria-hidden='true'>
+          <ChevronUp size='1.8rem' class='drawer-chevron text-muted' />
+        </span>
         <span class='drawer-label flex-1 font-weight-bold text-truncate'>
           {heading}
         </span>
@@ -700,10 +722,22 @@
     scale: 1 !important;
     transform: none !important;
   }
+  .drawer-chev-wrap {
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .drawer-chev-wrap.rotated {
+    transform: rotate(180deg);
+  }
   .drawer-panel {
     display: grid;
     grid-template-rows: 0fr;
-    transition: grid-template-rows 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .drawer-chev-wrap,
+    .drawer-panel {
+      transition: none;
+    }
   }
   .drawer-panel.open {
     grid-template-rows: 1fr;
@@ -834,12 +868,59 @@
     pointer-events: none;
   }
   /* Its box is hidden: a keyboard or TV remote on it rings the whole button, as on every other control. */
-  .advanced-toggle:has(input:focus-visible) {
+  :global(:where(:root:not(.tv))) .advanced-toggle:has(input:focus-visible) {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
   }
-  /* The sort menu keeps its plain highlight, plus the ring when a keyboard or TV remote is on it. */
-  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
+  /* The sort menu keeps its plain highlight, plus the ring when a keyboard is on it. */
+  :global(:where(:root:not(.tv))) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  }
+  /* Native Android TV Tier 2/5 focus for DownloadDrawer controls (no legacy blue ring, works without :has()). */
+  :global(:root.tv) .drawer-bar {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .drawer-bar:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .advanced-toggle:focus-within {
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .sort-wrap :global(.sort-select:focus) {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .sort-wrap:focus-within :global(.sort-icon) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .toolbar-btn.muted-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .toolbar-btn.muted-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .toolbar-btn.muted-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .toolbar-btn.danger-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .toolbar-btn.danger-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 0 0.2rem var(--tv-ink-focus, #0e1015), 0 0 0 0.42rem #ffffff, var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
   .toggle-track {
     position: relative;

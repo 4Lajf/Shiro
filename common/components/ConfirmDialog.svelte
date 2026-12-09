@@ -3,6 +3,7 @@
   // dialog matching DeleteFilesDialog and DownloadFolderDialog.
   import { confirmDialog, resolveConfirm } from '@/modules/confirmDialog.js'
   import { modal } from '@/modules/navigation.js'
+  import { scrimFade, modalPop } from '@/modules/motion.js'
 
   // The dialog remembers what had the focus when it opened and hands the focus back to it when it closes (left on the page's
   // body, a remote's next press had nothing to start from; review of 3 Dec).
@@ -50,8 +51,23 @@
 {#if $confirmDialog}
   <!-- 'modal show': keeps TV-remote / keyboard arrow focus inside this dialog (click.js). -->
   <div class='dialog-layer modal show' use:portal>
-    <button type='button' class='dialog-scrim' tabindex='-1' aria-label={$confirmDialog.cancelLabel} on:click={() => resolveConfirm(false)}></button>
-    <div class='dialog' role='dialog' aria-modal='true' aria-label={$confirmDialog.title}>
+    <button
+      type='button'
+      class='dialog-scrim'
+      tabindex='-1'
+      aria-label={$confirmDialog.cancelLabel}
+      in:scrimFade|global={{ duration: 180 }}
+      out:scrimFade|global={{ duration: 140 }}
+      on:click={() => resolveConfirm(false)}
+    ></button>
+    <div
+      class='dialog'
+      role='dialog'
+      aria-modal='true'
+      aria-label={$confirmDialog.title}
+      in:modalPop|global={{ duration: 200 }}
+      out:modalPop|global={{ duration: 150, out: true }}
+    >
       <div class='font-size-18 font-weight-semi-bold mb-10 dialog-title'>{$confirmDialog.title}</div>
       {#if $confirmDialog.message}
         <div class='text-muted font-size-14 dialog-body'>{$confirmDialog.message}</div>
@@ -75,7 +91,10 @@
   }
   .dialog-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100001;
     display: flex;
     align-items: center;
@@ -83,7 +102,10 @@
   }
   .dialog-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: none;
     padding: 0;
     background: hsla(0, 0%, 0%, 0.62);
@@ -161,5 +183,34 @@
     background: hsl(352, 74%, 48%);
     border-color: hsla(352, 88%, 70%, 0.5);
     color: #fff;
+  }
+  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important and inverts dark translucent primary CTA). */
+  :global(:root.tv) .dialog-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .dialog-btn-cancel:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .dialog-btn-primary:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-cta, 1.07)) !important;
+  }
+  :global(:root.tv) .dialog-btn-danger:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 </style>

@@ -12,6 +12,7 @@ import { wrap } from 'comlink'
 import { parse } from 'tldts'
 import Debug from 'debug'
 import { SHIRU_SOURCE_KEY } from '@/modules/extensions/shiruSource.js'
+import { DEFAULT_EXTENSION_SOURCES, SEEDED_DEFAULT_SOURCES_KEY, normalizeDefaultSourceUrl, pendingDefaultSources } from '@/modules/extensions/defaultSources.js'
 const debug = Debug('ui:extension-manager')
 
 /** @type {RegExp} */
@@ -479,6 +480,10 @@ class ExtensionManager {
   loadingExtensions = new Map()
   /** @type {Map<string, {source: string, generation: object}>} */
   #loadingExtensionSources = new Map()
+  /** @type {boolean} */
+  #defaultSourcesEnabled = false
+  /** @type {Promise<boolean> | null} */
+  #seedingDefaultSources = null
 
   constructor() {
     let sources = null
@@ -556,6 +561,7 @@ class ExtensionManager {
       }
       if (value === 'offline' || value === 'online') _status = value
       if (status.value === 'online') {
+        if (this.#defaultSourcesEnabled) this.seedDefaultSources().catch(() => {})
         const elapsed = Date.now() - this.#lastUpdateCheckAt
         if (elapsed >= 4 * 60 * 60 * 1_000) this.checkForUpdates().catch(() => {})
       }
@@ -802,6 +808,14 @@ class ExtensionManager {
     }
     const removedKeys = Object.keys(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}).filter(key => !(key in extensionSources))
     cache.setEntry(caches.EXTENSIONS, 'extensionSources', extensionSources)
+    const removedUrl = normalizeDefaultSourceUrl(extensionId)
+    if (DEFAULT_EXTENSION_SOURCES.includes(removedUrl)) {
+      const seeded = new Set((cache.getEntry(caches.EXTENSIONS, SEEDED_DEFAULT_SOURCES_KEY) || []).map(normalizeDefaultSourceUrl).filter(Boolean))
+      if (!seeded.has(removedUrl)) {
+        seeded.add(removedUrl)
+        cache.setEntry(caches.EXTENSIONS, SEEDED_DEFAULT_SOURCES_KEY, [...seeded])
+      }
+    }
     this.#skipSourceUpdateCheck = true
     try {
       settings.update(value => {
@@ -818,15 +832,16 @@ class ExtensionManager {
    * Adds a new extension source and validates its manifest.
    *
    * @param {string} url The source URL.
+   * @param {{ quiet?: boolean }} [opts] Suppresses error notifications when seeding default sources in the background.
    * @returns {Promise<string|void>} A status message or undefined.
    */
-  async addSource(url) {
+  async addSource(url, { quiet = false } = {}) {
     if (this.pending.has(url)) return this.pending.get(url)
     const promise = (async () => {
       try {
-        const config = await getManifest(url)
+        const config = await getManifest(url, quiet)
         if (!config) {
-          await printError('Failed to load source', '', { message: `Failed to load source: ${url} ${status.value !== 'offline' ? 'the source is not valid.' : 'no network connection!'}` })
+          if (!quiet) await printError('Failed to load source', '', { message: `Failed to load source: ${url} ${status.value !== 'offline' ? 'the source is not valid.' : 'no network connection!'}` })
           this.pending.delete(url)
           return status.value !== 'offline' ? 'This address has no extensions. Check it and try again.' : 'No internet connection.'
         }
@@ -849,7 +864,7 @@ class ExtensionManager {
         } else { // extension manifests
           for (const extension of config) {
             if (!this.validateConfig(extension)) {
-              await printError('Invalid extension format', '', { message: `Invalid extension config: ${url}` })
+              if (!quiet) await printError('Invalid extension format', '', { message: `Invalid extension config: ${url}` })
               this.pending.delete(url)
               return 'This is not a valid extension.'
             }
@@ -859,7 +874,7 @@ class ExtensionManager {
             const key = getKey(extension)
             const existing = extensionSources[key]
             if (existing && (sourceId(existing) !== sourceId(extension) || Boolean(existing.locale) !== Boolean(extension.locale))) {
-              await printError('Extension key conflict', '', { message: `Extension ${extension.id} conflicts with an already installed source.` })
+              if (!quiet) await printError('Extension key conflict', '', { message: `Extension ${extension.id} conflicts with an already installed source.` })
               this.pending.delete(url)
               return 'This extension conflicts with an already installed source.'
             }
@@ -888,13 +903,56 @@ class ExtensionManager {
         }
         this.pending.delete(url)
       } catch (error) {
-        await printError('Failed to load source', `An unexpected error occurred loading: ${url}`, error)
+        if (!quiet) await printError('Failed to load source', `An unexpected error occurred loading: ${url}`, error)
         this.pending.delete(url)
         return 'These extensions could not be loaded. Check the address and try again.'
       }
     })()
     this.pending.set(url, promise)
     return promise
+  }
+
+  /**
+   * Pre-adds built-in default extension repository links once (disabled by default).
+   * Respects prior user installation, removal, offline state, and source conflict rules (R26).
+   *
+   * @param {readonly string[]} [defaults]
+   * @returns {Promise<boolean>} True if at least one default source was newly added.
+   */
+  async seedDefaultSources(defaults = DEFAULT_EXTENSION_SOURCES) {
+    this.#defaultSourcesEnabled = true
+    if (this.#seedingDefaultSources) return this.#seedingDefaultSources
+    const run = (async () => {
+      const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+      const seededSources = cache.getEntry(caches.EXTENSIONS, SEEDED_DEFAULT_SOURCES_KEY)
+      const { toSeed, alreadyPresent, seededSet } = pendingDefaultSources({ extensionSources, seededSources, defaults })
+      if (alreadyPresent.length) {
+        for (const url of alreadyPresent) seededSet.add(url)
+        cache.setEntry(caches.EXTENSIONS, SEEDED_DEFAULT_SOURCES_KEY, [...seededSet])
+      }
+      if (!toSeed.length) return false
+      if (status.value === 'offline') return false
+      if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false
+      let addedAny = false
+      for (const url of toSeed) {
+        const err = await this.addSource(url, { quiet: true })
+        if (!err) {
+          seededSet.add(url)
+          addedAny = true
+        }
+      }
+      if (addedAny) {
+        cache.setEntry(caches.EXTENSIONS, SEEDED_DEFAULT_SOURCES_KEY, [...seededSet])
+        await cache.flush?.()
+      }
+      return addedAny
+    })()
+    this.#seedingDefaultSources = run
+    try {
+      return await run
+    } finally {
+      if (this.#seedingDefaultSources === run) this.#seedingDefaultSources = null
+    }
   }
 
   /**

@@ -23,6 +23,7 @@
   import { noHover } from '@/modules/lib/noHover.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { WORDS } from '@/modules/plainWords.js'
+  import { smoothSlide, popoverPop } from '@/modules/motion.js'
   import { mediaCache } from '@/modules/cache.js'
   import { wrongEpisodeChanged, wrongMarksOf, markedWrong } from '@/modules/library/wrongEpisode.js'
   import { WRONG_EPISODE, NOT_WRONG, markedNote } from '@/modules/library/wrongEpisodeCore.js'
@@ -571,11 +572,12 @@
       <button
         type='button'
         class='row-toggle'
+        class:open={episodesOpen}
         aria-expanded={episodesOpen}
         aria-label={hasEpisodeList ? (episodesOpen ? 'Hide episodes' : 'Show episodes') : (episodesOpen ? 'Hide files' : 'Show files')}
         use:click={() => { episodesOpen = !episodesOpen }}
       >
-        <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' />
+        <ChevronRight size='1.4rem' />
       </button>
     {:else}
       <span class='row-toggle-spacer'></span>
@@ -658,7 +660,7 @@
   {/if}
 
   {#if hasEpisodeList && episodesOpen}
-    <div class='row-detail' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
+    <div class='row-detail' transition:smoothSlide={{ duration: 180 }} on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <ul class='episode-list'>
         {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
           <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
@@ -723,13 +725,13 @@
   {/if}
 
   {#if otherFiles.length && episodesOpen}
-    <div class='row-detail' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
+    <div class='row-detail' transition:smoothSlide={{ duration: 180 }} on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <OtherFiles files={otherFiles} more={data.otherFilesMore} bring={(index, confirmed) => bringFile(infoHash, index, confirmed === true)} leave={(index) => leaveFile(infoHash, index)} />
     </div>
   {/if}
 
   {#if showAdvanced}
-    <div class='row-advanced'>
+    <div class='row-advanced' transition:smoothSlide={{ duration: 160 }}>
       <span><span class='adv-label'>Size</span> {sizeLabel}</span>
       <span><span class='adv-label'>Sent back</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
       <span><span class='adv-label'>Upload speed</span> {upLabel}</span>
@@ -743,8 +745,13 @@
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
     <div
       bind:this={menuEl}
+      in:popoverPop|global={{ duration: 130 }}
+      out:popoverPop|global={{ duration: 100, out: true }}
       class='card-menu'
-      style='position: fixed; left: {menuX}px; top: {menuY}px; z-index: 100001;'
+      style:position='fixed'
+      style:left='{menuX}px'
+      style:top='{menuY}px'
+      style:z-index='100001'
       role='menu'
     >
       {#if menuDepth > 1}
@@ -828,6 +835,13 @@
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .row-toggle :global(svg) {
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .row-toggle.open :global(svg) {
+    transform: rotate(90deg);
   }
   .row-toggle:hover {
     background: rgba(255, 255, 255, 0.08);
@@ -1066,6 +1080,7 @@
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .episode-play:hover,
   .episode-fix:hover,

@@ -15,7 +15,7 @@ import { MutationQueue } from '@/modules/providers/lib/mutationqueue.js'
 import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
 import { queueNotification } from '@/modules/notification/manager.js'
 import Helper from '@/modules/providers/helper.js'
-import { queryObjects, mediaTitle } from './mediaQuery.js'
+import { queryObjects, mediaTitle, altMediaTitle } from './mediaQuery.js'
 import { retryWait } from './retryWait.js'
 import { emptyCompoundAnswer } from './compoundAnswer.js'
 import { withLatestAirTimes } from './latestAirTimes.js'
@@ -1207,6 +1207,12 @@ class AnilistClient {
   /** @param {import('./al.d.ts').Media} media */
   title(media) {
     return mediaTitle(mediaCache.value[media?.id || media] || media, { signedIn: !!alToken, titleLang: settings.value.titleLang })
+  }
+
+  /** @param {import('./al.d.ts').Media} media */
+  altTitle(media) {
+    const resolved = mediaCache.value[media?.id || media] || media
+    return altMediaTitle(resolved, { signedIn: !!alToken, titleLang: settings.value.titleLang, shownTitle: this.title(resolved) })
   }
 
   /** @param {import('./al.d.ts').Media} media */

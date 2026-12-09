@@ -159,6 +159,17 @@
   .popover:focus-visible {
     box-shadow: 0 0 0 .4rem var(--tertiary-color) !important;
   }
+  :global(:root.tv) .popover:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .avatar {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+  :global(:root.tv) .popover:focus .avatar {
+    box-shadow: var(--tv-shadow-disc) !important;
+    transform: scale(1.1);
+  }
   /* The card hangs under the face with no gap the pointer could fall through on its way down. */
   .popover-container {
     top: 100%;
@@ -185,7 +196,10 @@
     left: 0;
   }
   .scrim {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background:
       linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.92) 0%, hsla(var(--dark-color-hsl), 0.78) 45%, hsla(var(--dark-color-hsl), 0.45) 100%),
       linear-gradient(to top, hsla(var(--dark-color-hsl), 0.55) 0%, transparent 60%);
@@ -238,6 +252,7 @@
     background: hsla(var(--white-color-hsl), 0.42);
   }
   .status-inline.tinted .status-dot {
+    background: var(--status-color, var(--gray-color-light));
     background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
   }
   .tag.role {
@@ -256,6 +271,7 @@
   .tag.role .role-dot {
     width: .5rem;
     height: .5rem;
+    background: var(--theme-base-color, var(--gray-color-light));
     background: color-mix(in srgb, var(--theme-base-color) 65%, var(--gray-color-light));
   }
   /* Four figures on one line, each a number over its name; they share the width equally and never wrap. */
@@ -305,6 +321,10 @@
     border-radius: .6rem;
     font-size: 1.3rem;
     animation: bubble-animation 10s linear infinite;
+  }
+  :global(:root.tv) .bubble {
+    animation: none !important;
+    background-color: rgba(0, 105, 255, .9);
   }
   @keyframes bubble-animation {
     0%   { background-color: rgba(0, 105, 255, .9); }

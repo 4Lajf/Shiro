@@ -434,6 +434,10 @@
     // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (Date.now() - keyOpenedAt < 600) return
+    if (SUPPORTS.isPhone) {
+      if (media) openAnimeDetails(media)
+      return
+    }
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -538,7 +542,7 @@
 
   async function onRetryGrab (ev) {
     grabHover = false
-    const res = await retryGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    const res = await retryGrab({ anilistId: ev.anilistId, episode: ev.episode, media })
     if (res?.picker) openGrabPicker(res.picker)
   }
 
@@ -637,6 +641,7 @@
           on:focusin={onGrabBadgeEnter}
           on:focusout={onGrabBadgeFocusOut}
           on:keydown={onGrabBadgeKey}
+          on:click|stopPropagation={() => { if (grabHover) grabHover = false; else onGrabBadgeEnter() }}
         >
           <div
             class="grab-mark"
@@ -811,35 +816,35 @@
             <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
           {/if}
         </div>
-        {#if progressHover && airedCount > 0}
+        {#if !SUPPORTS.isPhone && !SUPPORTS.isTV && progressHover && airedCount > 0}
           <div class="progress-tip" role="tooltip">
-            <div class="progress-tip-row">
-              <span class="progress-swatch watched"></span>
-              <span class="progress-tip-label">Watched</span>
-              <span class="progress-tip-val">{watchedCount}</span>
+            <div class="progress-tip-head">
+              <span class="progress-tip-ratio">{watchedCount} / {airedCount}</span>
+              <span class="progress-tip-aired">aired</span>
             </div>
-            <!-- On a TV nothing is kept (R528): the box keeps only the watched count and the aired line (review of 4 Dec). -->
-            {#if !SUPPORTS.isTV}
-            <div class="progress-tip-row">
-              <span class="progress-swatch ready"></span>
-              <span class="progress-tip-label">Downloaded</span>
-              <span class="progress-tip-val">{onDiskCount}</span>
-            </div>
-            <div class="progress-tip-row">
-              <span class="progress-swatch missing"></span>
-              <span class="progress-tip-label">Missing</span>
-              <span class="progress-tip-val">{diskBehind.missing}</span>
-            </div>
-            {#if diskBehind.waiting > 0}
-              <div class="progress-tip-row">
-                <span class="progress-swatch waiting"></span>
-                <span class="progress-tip-label">Waiting for your group</span>
-                <span class="progress-tip-val">{diskBehind.waiting}</span>
+            <div class="progress-tip-grid">
+              <div class="progress-tip-row" class:is-zero={watchedCount === 0}>
+                <span class="progress-swatch watched"></span>
+                <span class="progress-tip-label">Watched</span>
+                <span class="progress-tip-val">{watchedCount}</span>
               </div>
-            {/if}
-            {/if}
-            <div class="progress-tip-foot text-muted">
-              {airedCount} aired
+              <div class="progress-tip-row" class:is-zero={onDiskCount === 0}>
+                <span class="progress-swatch ready"></span>
+                <span class="progress-tip-label">Downloaded</span>
+                <span class="progress-tip-val">{onDiskCount}</span>
+              </div>
+              <div class="progress-tip-row" class:is-zero={diskBehind.missing === 0}>
+                <span class="progress-swatch missing"></span>
+                <span class="progress-tip-label">Missing</span>
+                <span class="progress-tip-val">{diskBehind.missing}</span>
+              </div>
+              {#if diskBehind.waiting > 0}
+                <div class="progress-tip-row">
+                  <span class="progress-swatch waiting"></span>
+                  <span class="progress-tip-label">Waiting</span>
+                  <span class="progress-tip-val">{diskBehind.waiting}</span>
+                </div>
+              {/if}
             </div>
           </div>
         {/if}
@@ -878,15 +883,28 @@
 </div>
 
 <style>
-  .seasonal-card-ct:hover {
-    z-index: 30;
-  }
   .zoom-hover .item {
     transition: transform 0.18s ease;
     transform-origin: center center;
   }
-  .zoom-hover:hover .item {
-    transform: scale(1.045);
+  @media (hover: hover) and (pointer: fine) {
+    .seasonal-card-ct:hover {
+      z-index: 30;
+    }
+    .zoom-hover:hover .item {
+      transform: scale(1.045);
+    }
+  }
+  :global(:root.phone) .seasonal-card-ct:active .item {
+    transition: transform var(--phone-tap, 95ms) ease;
+    transform: scale(0.965);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .zoom-hover .item,
+    :global(:root.phone) .seasonal-card-ct:active .item {
+      transition: none;
+      transform: none;
+    }
   }
   .title {
     display: -webkit-box;
@@ -930,10 +948,64 @@
     width: 100%;
     line-height: 0;
   }
-  /* The poster fills its box, so the keyboard and remote focus ring is drawn on top of the image. */
+  /* The poster fills its box, so the keyboard focus ring is drawn on top of the image. */
   .poster-hitbox:focus-visible {
     outline: .4rem solid var(--tertiary-color);
     outline-offset: -.4rem;
+  }
+  /* Native Android TV Tier 1A artwork focus: identical pure 1.10x elevation + deep floating shadow to SmallCard (zero boxy border). */
+  :global(:root.tv) .seasonal-card-ct {
+    padding-left: 1.2rem !important;
+    padding-right: 1.2rem !important;
+  }
+  :global(:root.tv) .seasonal-card-ct .item {
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1));
+  }
+  :global(:root.tv) .grab-mark {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(16, 18, 24, 0.9);
+  }
+  :global(:root.tv) .seasonal-card-ct:focus-within .item {
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
+    transform: scale(var(--tv-scale-poster, 1.1));
+  }
+  :global(:root.tv) .poster-hitbox {
+    isolation: isolate;
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .poster-hitbox :global(img) {
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .poster-hitbox:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .poster-hitbox::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--tv-shadow-card);
+    opacity: 0;
+    transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
+  }
+  :global(:root.tv) .seasonal-card-ct:focus-within .poster-hitbox::before {
+    transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
+    opacity: 1;
+  }
+  :global(:root.tv) .title {
+    color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
+    transition: color 130ms ease;
+  }
+  :global(:root.tv) .seasonal-card-ct:focus-within .title {
+    color: var(--tv-lit-text, #ffffff) !important;
   }
   /* Same corner family as the behind badge, on the left so the two never overlap. */
   .private-mark {
@@ -997,6 +1069,7 @@
     line-height: 1.25;
     text-align: center;
     color: rgba(255, 255, 255, 0.96);
+    background: rgba(164, 130, 32, 0.9);
     background: color-mix(in srgb, #c9a227 72%, rgba(0, 0, 0, 0.55));
     border-radius: 0.4rem 0.4rem 0 0;
     pointer-events: none;
@@ -1225,78 +1298,111 @@
   }
   .progress-watched {
     height: 100%;
+    background: var(--current-color, #3db4f2);
     background: color-mix(in srgb, var(--current-color, #3db4f2) 80%, transparent);
     flex-shrink: 0;
   }
   .progress-ready {
     height: 100%;
+    background: rgba(230, 180, 34, 0.85);
     background: color-mix(in srgb, #e6b422 85%, transparent);
     flex-shrink: 0;
   }
   .progress-missing {
     height: 100%;
+    background: var(--dropped-color, #e85d75);
     background: color-mix(in srgb, var(--dropped-color, #e85d75) 80%, transparent);
     flex-shrink: 0;
   }
   .progress-tip {
     position: absolute;
-    left: 50%;
-    bottom: calc(100% + 0.45rem);
-    transform: translateX(-50%);
+    left: 0.45rem;
+    right: 0.45rem;
+    bottom: calc(100% + 0.35rem);
     z-index: 8;
-    min-width: 13rem;
-    padding: 0.65rem 0.85rem;
-    border-radius: 0.65rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 1rem 2.8rem rgba(0, 0, 0, 0.55);
-    color: var(--dm-base-text-color);
+    padding: 0.5rem 0.7rem 0.55rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: rgba(14, 16, 21, 0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.5);
+    color: hsla(var(--white-color-hsl), 0.9);
     pointer-events: none;
+    animation: tip-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes tip-in {
+    from { opacity: 0; transform: translateY(0.25rem); }
+    to { opacity: 1; transform: none; }
+  }
+  .progress-tip-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 0.35rem;
+    margin-bottom: 0.35rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .progress-tip-ratio {
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  .progress-tip-aired {
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .progress-tip-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
   }
   .progress-tip-row {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
-    font-size: 1.2rem;
-    line-height: 1.4;
-    padding: 0.1rem 0;
+    gap: 0.5rem;
+    font-size: 1.12rem;
+    line-height: 1.35;
+  }
+  .progress-tip-row.is-zero {
+    opacity: 0.46;
   }
   .progress-swatch {
-    width: 0.65rem;
-    height: 0.65rem;
+    width: 0.5rem;
+    height: 0.5rem;
     border-radius: 50%;
     flex-shrink: 0;
   }
   .progress-swatch.watched {
-    background: color-mix(in srgb, var(--current-color, #3db4f2) 90%, white);
+    background: var(--current-color, #3db4f2);
+    background: color-mix(in srgb, var(--current-color, #3db4f2) 92%, white);
   }
   .progress-swatch.ready {
     background: #e6b422;
   }
   .progress-swatch.missing {
-    background: color-mix(in srgb, var(--dropped-color, #e85d75) 90%, white);
+    background: var(--dropped-color, #e85d75);
+    background: color-mix(in srgb, var(--dropped-color, #e85d75) 92%, white);
   }
-  /* The bar leaves a waiting episode unpainted; the swatch shows that empty track. */
   .progress-swatch.waiting {
-    background: rgba(0, 0, 0, 0.55);
-    box-shadow: inset 0 0 0 1px var(--dm-muted-text-color);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55);
   }
   .progress-tip-label {
     flex: 1 1 auto;
     min-width: 0;
-    color: var(--dm-muted-text-color);
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   .progress-tip-val {
     font-weight: 700;
-    color: var(--white-color, #fff);
+    color: #fff;
     font-variant-numeric: tabular-nums;
-  }
-  .progress-tip-foot {
-    margin-top: 0.3rem;
-    padding-top: 0.3rem;
-    border-top: 1px solid var(--tip-divider);
-    font-size: 1.1rem;
-    line-height: 1.3;
   }
   /* One line, never cut off: its words give way to shorter ones where they have no room (FitWords.svelte). */
   .airing-line {

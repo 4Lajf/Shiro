@@ -1,19 +1,16 @@
 <script>
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { TvMinimalPlay, X, ExternalLink, ChevronDown, EyeOff } from 'lucide-svelte'
+  import { X, ChevronDown, EyeOff } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { modal } from '@/modules/navigation.js'
-  import { COMMON } from '@/modules/bridge.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
-  import { toast } from 'svelte-sonner'
 
-  // The info page's one video area (owner 2026-11-03): AniList's trailer, MyAnimeList's trailers, AnimeThemes openings & endings,
-  // the related music entries' videos (owner 2026-11-05) and the official streams, with a switcher between them. A YouTube or
-  // AnimeThemes video plays here; any other stream opens in the browser.
+  // The info page's one video area: AniList's trailer, MyAnimeList's trailers, AnimeThemes openings & endings,
+  // and the related music entries' videos, with a switcher between them.
   export let staticMedia
   export let hasSpoiler = false
 
@@ -59,7 +56,7 @@
       seen.set(base, count)
       return {
         label: count > 1 ? `${base} (${count})` : base,
-        icon: source.url ? ExternalLink : (flags.length ? EyeOff : undefined),
+        icon: flags.length ? EyeOff : undefined,
         value: i === chosen ? '✓' : undefined,
         valueCSS: 'text-primary font-weight-very-bold',
         close: true,
@@ -67,8 +64,8 @@
       }
     }
     const rows = list.map(row)
-    // A separator before AnimeThemes, music videos, and streams (rows are added from the end so the indexes hold).
-    const groupStarts = ['stream', 'music', 'animethemes'].map((kind) => list.findIndex((source) => source.source === kind))
+    // A separator before AnimeThemes and music videos (rows are added from the end so the indexes hold).
+    const groupStarts = ['music', 'animethemes'].map((kind) => list.findIndex((source) => source.source === kind))
     for (const at of groupStarts.sort((a, b) => b - a)) if (at > 0) rows.splice(at, 0, { type: 'separator' })
     return rows
   }
@@ -97,16 +94,7 @@
     selected = index
     loading = Boolean(sources[index]?.youtubeId)
   }
-
-  function openStream () {
-    if (!current?.url) return
-    COMMON.openURI(current.url)
-    toast('Opened in your browser', { duration: 3_000 })
-  }
 </script>
-<button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10' class:d-flex={sources.length} title='Videos' use:click={() => modal.toggle(modal.TRAILER)}>
-  <TvMinimalPlay size='1.7rem' />
-</button>
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
     <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
@@ -175,13 +163,6 @@
           {/key}
         {/if}
       {/if}
-    {:else if current?.url}
-      <div class='stream-panel w-full h-full d-flex flex-column align-items-center justify-content-center bg-dark-light'>
-        <SmartImage class='position-absolute w-full h-full img-cover stream-backdrop' images={[staticMedia.bannerImage, staticMedia.coverImage?.extraLarge, './no_image_episode.jpg']} />
-        <button type='button' class='btn btn-lg d-flex align-items-center position-relative' use:click={openStream}>
-          <ExternalLink size='1.8rem' class='mr-10' />Watch on {current.label}
-        </button>
-      </div>
     {/if}
   </div>
 </SoftModal>

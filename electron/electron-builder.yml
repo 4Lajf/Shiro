@@ -33,6 +33,10 @@ extraResources:
     to: mpv
     filter:
       - "**/*"
+  - from: ../common/resources/shaders/anime4k
+    to: shaders/anime4k
+    filter:
+      - "*.glsl"
 toolsets:
   appimage: "1.0.2"
 portable:

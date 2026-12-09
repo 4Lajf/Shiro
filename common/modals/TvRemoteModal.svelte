@@ -7,6 +7,7 @@
   import { remoteConnectedDevices, refreshRemoteDevices } from '@/modules/remoteServer/client.js'
   import { remoteHostStatus } from '@/modules/remoteServer/hostBridge.js'
   import { tvRemoteOpen, castToTv, handoffPlaybackToDevice, localPlaybackSnapshot } from '@/modules/remoteServer/tvCast.js'
+  import { scrimFade, modalPop } from '@/modules/motion.js'
 
   let selectedDeviceId = ''
   let searchQuery = ''
@@ -114,8 +115,21 @@
 
 {#if $tvRemoteOpen}
   <!-- svelte-ignore a11y-click-events-have-key-events -->
-  <div class='tv-remote-backdrop' role='dialog' aria-modal='true' aria-label='TV Remote Control' on:click|self={close}>
-    <div class='tv-remote-card' bind:this={cardEl}>
+  <div
+    class='tv-remote-backdrop'
+    role='dialog'
+    aria-modal='true'
+    aria-label='TV Remote Control'
+    in:scrimFade|global={{ duration: 190 }}
+    out:scrimFade|global={{ duration: 150 }}
+    on:click|self={close}
+  >
+    <div
+      class='tv-remote-card'
+      bind:this={cardEl}
+      in:modalPop|global={{ duration: 220, sheetOnPhone: true }}
+      out:modalPop|global={{ duration: 170, sheetOnPhone: true, out: true }}
+    >
       <div class='tv-remote-head'>
         <div class='d-flex align-items-center' style='gap: 0.7rem;'>
           <Tv size='2rem' />
@@ -183,7 +197,10 @@
 <style>
   .tv-remote-backdrop {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 1050;
     background: rgba(0, 0, 0, 0.68);
     display: flex;
@@ -220,6 +237,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .tv-remote-close:hover { background: hsla(0, 0%, 100%, 0.1); }
   .tv-remote-targets {
@@ -252,8 +270,10 @@
     gap: 0.4rem;
     font-size: 1.25rem;
     cursor: pointer;
+    transition: background-color 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
   }
   .tv-btn:hover:not(:disabled) { background: hsla(0, 0%, 100%, 0.14); }
+  .tv-btn:active:not(:disabled) { background: hsla(0, 0%, 100%, 0.18); }
   .tv-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .tv-btn-primary {
     background: var(--accent-color, #4f8cff);
@@ -263,5 +283,17 @@
   .tv-remote-search {
     display: flex;
     gap: 0.6rem;
+  }
+  :global(:root.phone) .tv-remote-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  :global(:root.phone) .tv-remote-card {
+    max-width: 100%;
+    border: 0;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.09);
+    border-radius: 20px 20px 0 0;
+    background: var(--phone-sheet, hsl(220, 10%, 13%));
+    padding: 18px 16px max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
   }
 </style>

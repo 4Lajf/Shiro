@@ -226,7 +226,10 @@
     color: #fff;
   }
   .n-safe-area {
-    inset: -0.5rem;
+    top: -0.5rem;
+    right: -0.5rem;
+    bottom: -0.5rem;
+    left: -0.5rem;
   }
   .h-35 {
     height: 3.5rem !important;
@@ -241,7 +244,9 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
+    background: rgba(255, 255, 255, 0.14);
     background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: var(--chip, #ffffff);
     color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   .chip-warn { --chip: #fbbf24; }
@@ -252,7 +257,16 @@
     top: 0;
     background-color: hsla(var(--black-color-hsl), .85) !important;
   }
-  /* A TV: the message and its time read from a sofa (11.5 pixels at 960). */
+  /* A TV: the message and its time read from a sofa (11.5 pixels at 960),
+  plus Tier 5 inset row focus. */
+  :global(:root.tv) .notification-item:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .notification-item:focus .poster-ct :global(img) {
+    transform: scale(1.06);
+  }
   :global(:root.tv) .notification-message { font-size: 1.4rem; }
   /* The time and the Sub/Dub chip as readable as the message from a sofa (13 pixels at 960, review of 4 Dec). */
   :global(:root.tv) .notification-time { font-size: 1.35rem; }

@@ -160,13 +160,16 @@
       {#if loading}
         {#each SKELETON_ROWS as sk, idx (idx)}
           <div class='line status-line sk-line' class:bg-dark-light={!paired} aria-hidden='true'>
-            <span class='sk sk-face rounded-circle flex-shrink-0'></span>
-            <span class='sk sk-bar' style:width={sk.name}></span>
-            <span class='sk sk-bar sk-state' style:width={sk.state}></span>
+            <span class='skeloader sk-fill sk-face rounded-circle flex-shrink-0'></span>
+            <span class='skeloader sk-fill sk-bar' style:width={sk.name}></span>
+            <span class='sk-state-wrap d-inline-flex align-items-center'>
+              <span class='skeloader sk-fill sk-dot rounded-circle flex-shrink-0'></span>
+              <span class='skeloader sk-fill sk-bar sk-state' style:width={sk.state}></span>
+            </span>
             <span class='meter'><span class='track sk-track'></span></span>
             <span class='numbers d-flex align-items-center justify-content-end flex-shrink-0'>
-              <span class='sk sk-bar sk-fig'></span>
-              <span class='sk sk-bar sk-when'></span>
+              <span class='skeloader sk-fill sk-bar sk-fig'></span>
+              <span class='skeloader sk-fill sk-bar sk-when'></span>
             </span>
           </div>
         {/each}
@@ -409,6 +412,7 @@
     background: hsla(var(--white-color-hsl), 0.42);
   }
   .state.tinted .status-dot {
+    background: var(--status-color, var(--gray-color-light));
     background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
   }
   .state .repeat {
@@ -419,22 +423,16 @@
   .sk-line:hover {
     background: transparent !important;
   }
-  .sk {
-    position: relative;
+  .sk-fill {
     display: block;
-    overflow: hidden;
-    background: hsla(var(--white-color-hsl), 0.065);
+    background: var(--dark-color-very-light);
   }
-  .sk::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent 0%, hsla(var(--white-color-hsl), 0.06) 50%, transparent 100%);
-    animation: sk-sweep 1.4s ease-in-out infinite;
+  .sk-state-wrap {
+    gap: .6rem;
   }
-  @keyframes sk-sweep {
-    0% { transform: translateX(-100%); }
-    100% { transform: translateX(100%); }
+  .sk-dot {
+    width: .6rem;
+    height: .6rem;
   }
   .sk-face {
     width: 3.2rem;
@@ -480,6 +478,7 @@
     background: hsla(var(--white-color-hsl), 0.4);
   }
   .fill.tinted {
+    background: var(--status-color, var(--gray-color-light));
     background: color-mix(in srgb, var(--status-color) 70%, var(--gray-color-light));
   }
   .numbers {
@@ -518,6 +517,24 @@
   .when.link:hover, .when.link:focus-visible {
     color: hsl(var(--white-color-hsl));
     background: hsla(var(--white-color-hsl), 0.07);
+  }
+  /* Native Android TV Tier 2/4 focus for FollowingActivity tabs, fold buttons, and timestamps. */
+  :global(:root.tv) .tabs.quiet .tab {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .tabs.quiet .tab,
+  :global(:root.tv) .fold.quiet {
+    padding: 0 0.85rem;
+    border-radius: 0.45rem;
+  }
+  :global(:root.tv) .tab:focus,
+  :global(:root.tv) .fold:focus,
+  :global(:root.tv) .when.link:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+    text-decoration: none !important;
   }
   .deed {
     font-size: 1.35rem;

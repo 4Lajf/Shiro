@@ -97,6 +97,20 @@
   .col-head-btn:hover {
     background: hsla(0, 0%, 100%, 0.08);
   }
+  /* Native Android TV: brighten focused day column header and give day-head button a clean Tier 4 solid-white focus pill. */
+  :global(:root.tv) .week-col:focus-within .label,
+  :global(:root.tv) .week-col:focus-within .date {
+    color: var(--tv-lit-text, #ffffff);
+  }
+  :global(:root.tv) .col-head-btn:focus {
+    outline: none !important;
+    box-shadow: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+  }
+  :global(:root.tv) .col-head-btn:focus .label,
+  :global(:root.tv) .col-head-btn:focus .date {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
   .label {
     font-size: 1.5rem;
     font-weight: 600;
@@ -110,6 +124,7 @@
     background: var(--gray-color-light);
   }
   .selected .col-head {
+    background: var(--gray-color-light);
     background: color-mix(in srgb, var(--gray-color-light) 82%, #fff);
   }
   .today .label,

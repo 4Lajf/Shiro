@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { folderQuestion, temporaryFolder, pickDownloadFolder, keepTemporaryFolder, dismissFolderQuestion } from '@/modules/downloadFolder.js'
+  import { scrimFade, modalPop } from '@/modules/motion.js'
 
   /**
    * Inline UI Kit seam (R339): renders the real dialog full-stage inside its host container (no body portal) with fixture state
@@ -93,8 +94,23 @@
 <svelte:window on:keydown|capture={onKey} />
 {#if isKit || $folderQuestion}
   <div class='dialog-layer' class:is-kit={isKit} use:portal={!isKit}>
-    <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Close' on:click={close}></button>
-    <div class='dialog' role='dialog' aria-modal='true' aria-label='Download folder'>
+    <button
+      type='button'
+      class='dialog-scrim'
+      tabindex='-1'
+      aria-label='Close'
+      in:scrimFade|global={{ duration: isKit ? 0 : 180 }}
+      out:scrimFade|global={{ duration: isKit ? 0 : 140 }}
+      on:click={close}
+    ></button>
+    <div
+      class='dialog'
+      role='dialog'
+      aria-modal='true'
+      aria-label='Download folder'
+      in:modalPop|global={{ duration: isKit ? 0 : 200 }}
+      out:modalPop|global={{ duration: isKit ? 0 : 150, out: true }}
+    >
       <div class='font-size-18 font-weight-semi-bold mb-10'>Where should downloads go?</div>
       <div class='text-muted font-size-14'>
         Without a chosen folder, downloads go to a temporary folder{#if tempPath}&nbsp;(<span class='text-white path'>{tempPath}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them. You can choose a folder later in Settings.
@@ -110,7 +126,10 @@
 <style>
   .dialog-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100000;
     display: flex;
     align-items: center;
@@ -122,7 +141,10 @@
   }
   .dialog-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: none;
     padding: 0;
     background: hsla(0, 0%, 0%, 0.62);
@@ -185,5 +207,26 @@
     background: rgba(255, 255, 255, 0.21);
     border-color: rgba(255, 255, 255, 0.26);
     color: #fff;
+  }
+  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important and inverts dark translucent primary CTA). */
+  :global(:root.tv) .dialog-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .dialog-btn-ghost:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .dialog-btn-primary:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-cta, 1.07)) !important;
   }
 </style>

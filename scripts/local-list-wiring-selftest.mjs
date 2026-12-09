@@ -45,7 +45,7 @@ assert.equal(localList.get(5114), null)
 // The seams: one line each in the original author's helper.js.
 const helper = readFileSync(new URL('../common/modules/providers/helper.js', import.meta.url), 'utf8')
 assert.match(helper, /return this\.isAniAuth\(\) \? anilistClient : this\.isMalAuth\(\) \? malClient : localClient/, 'signed out, the local client')
-assert.match(helper, /if \(filemedia\.media && this\.hasList\(\)\) \{/, 'progress after playing is saved with a local list too')
+assert.match(helper, /if \(filemedia\.media && this\.keepsList\(\)\) \{/, 'progress after playing is saved with a local list even when previously empty')
 assert.match(helper, /\} else res = await localClient\.entry\(variables\)/, 'and saved on it when no account is signed in')
 // The list button on a show can be pressed signed out (the review of 19:41: its own disabled check still asked for an account).
 const scoring = readFileSync(new URL('../common/components/Scoring.svelte', import.meta.url), 'utf8')

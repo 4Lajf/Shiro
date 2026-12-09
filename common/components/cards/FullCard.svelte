@@ -207,6 +207,58 @@
   .full-card-ct:active .full-card {
     filter: brightness(0.96);
   }
+  :global(:root.phone) .full-card-ct:active .full-card {
+    filter: none;
+    transition: transform var(--phone-tap, 95ms) ease;
+    transform: scale(0.985);
+  }
+  /* Native Android TV Tier 1C wide card focus: zoom inner .full-card + compositor-only rim & shadow fade + poster micro-zoom. */
+  :global(:root.tv) .full-card {
+    position: relative;
+    overflow: visible;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease;
+  }
+  :global(:root.tv) .full-card .poster-col {
+    border-radius: var(--tv-radius-card, 0.4rem) 0 0 var(--tv-radius-card, 0.4rem);
+  }
+  :global(:root.tv) .full-card {
+    isolation: isolate;
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .full-card .card-body-col {
+    overflow: hidden;
+    border-radius: 0 var(--tv-radius-card, 0.4rem) var(--tv-radius-card, 0.4rem) 0;
+  }
+  :global(:root.tv) .full-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--tv-shadow-card);
+    opacity: 0;
+    transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
+  }
+  :global(:root.tv) .full-card-ct:focus .full-card,
+  :global(:root.tv) .full-card-ct:focus-within .full-card {
+    transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 120ms ease;
+    transform: scale(var(--tv-scale-full, 1.04));
+    border-color: transparent !important;
+    background: #272b35;
+  }
+  :global(:root.tv) .full-card-ct:focus .full-card::before,
+  :global(:root.tv) .full-card-ct:focus-within .full-card::before {
+    transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
+    opacity: 1;
+  }
+  :global(:root.tv) .full-card-ct:focus .poster-col :global(img),
+  :global(:root.tv) .full-card-ct:focus-within .poster-col :global(img) {
+    transform: scale(1.04);
+  }
   .poster-col {
     flex: none;
     height: 100%;
@@ -387,7 +439,7 @@
     align-items: center;
     height: 2.5rem;
     padding: 0 1rem;
-    border-radius: 99rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.08);
     color: hsla(var(--white-color-hsl), 0.84);
     font-size: 1.2rem;

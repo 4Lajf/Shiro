@@ -197,6 +197,7 @@
       onOpenProfile(user)
       return
     }
+    if (typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv')) return
     const url = (user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(user.saidName ?? user.name)
     window.open(url, '_blank', 'noopener,noreferrer')
   }
@@ -862,6 +863,31 @@
     border-color: hsla(0, 0%, 100%, 0.24);
   }
   .wt-kind:focus-visible { outline: none; border-color: hsla(0, 0%, 100%, 0.5); }
+  /* Native Android TV focus treatments for Watch Together cards, tabs & icon buttons. */
+  :global(:root.tv) .wt-kind {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;
+  }
+  :global(:root.tv) .wt-kind:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-card) !important;
+    transform: scale(1.03);
+  }
+  :global(:root.tv) .wt-tab:focus,
+  :global(:root.tv) .wt-tool-btn:focus,
+  :global(:root.tv) .wt-icon-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .wt-tab:focus :global(svg),
+  :global(:root.tv) .wt-tool-btn:focus :global(svg),
+  :global(:root.tv) .wt-icon-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
   .wt-web .wt-kind { border-width: 1px; border-radius: 4px; }
   .wt-kind-head {
     display: flex;
@@ -1186,7 +1212,9 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
+    background: rgba(96, 165, 250, 0.2);
     background: color-mix(in srgb, #60a5fa 20%, transparent);
+    color: #b7d7fd;
     color: color-mix(in srgb, #60a5fa 55%, #ffffff);
   }
   .wt-member-actions {
@@ -1253,5 +1281,9 @@
   .wt-root:not(.wt-web) .wt-action-controls .wt-input {
     background-color: var(--dark-color) !important;
     box-shadow: inset 0 0 0 0.1rem hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+  }
+  :global(:root.tv) .wt-root:not(.wt-web) .wt-action-controls .wt-input:focus {
+    background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
   }
 </style>

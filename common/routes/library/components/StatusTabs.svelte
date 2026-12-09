@@ -1,11 +1,17 @@
 <script>
   import Helper from '@/modules/providers/helper.js'
   import { STATUSES } from '@/modules/library/index.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
 
   /** @type {Record<string, number>} */
   export let buckets = {}
   export let active = 'CURRENT'
   export let onSelect = () => {}
+
+  function pickTab (statusKey, e) {
+    onSelect(statusKey)
+    e?.currentTarget?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
+  }
 </script>
 
 <!-- The torrent modal's section tabs (ReleaseSearch .section-tab), so both toolbars read as one control family. -->
@@ -22,7 +28,7 @@
       class:empty={!count}
       aria-selected={active === statusKey}
       data-dpad-active={active === statusKey ? '' : undefined}
-      on:click={() => onSelect(statusKey)}
+      on:click={(e) => pickTab(statusKey, e)}
     >
       {Helper.statusName[statusKey] || statusKey}<span class='tab-count'>{count}</span>
     </button>
@@ -36,6 +42,8 @@
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
   }
   .status-tabs::-webkit-scrollbar {
     display: none;
@@ -47,6 +55,10 @@
     width: auto;
     flex-shrink: 0;
     padding: 0 1.4rem;
+    transition: background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+  }
+  :global(:root.phone) .status-tab:active {
+    background: var(--phone-surface-2, hsl(220, 10%, 16%));
   }
   /* A plain lighter fill, as the modal's active tab: no underline (owner 2026-11-02: plain highlights only). */
   .status-tab.active {
@@ -68,6 +80,24 @@
     }
   }
   /* A TV: each tab's count readable from the sofa (it was 11 pixels; review of 4 Dec). */
+  :global(:root.tv) .status-tabs {
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+  }
+  :global(:root.tv) .status-tab {
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .status-tab:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .status-tab:focus .tab-count {
+    color: rgba(14, 16, 21, 0.72) !important;
+    opacity: 1;
+  }
   :global(:root.tv) .tab-count {
     font-size: 1.35rem;
   }

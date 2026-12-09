@@ -7,7 +7,6 @@
   import { click } from '@/modules/lib/click.js'
   import { COMMON, MPV } from '@/modules/bridge.js'
   import {
-    ANIME4K_RELEASE,
     SHADER_PERFORMANCE_OPTIONS,
     getShaderPreset,
     getVisibleShaderPresets,
@@ -15,7 +14,7 @@
     normalizeShaderPresetId
   } from '@/modules/player/shaders.js'
   import { writable } from 'simple-store-svelte'
-  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Sparkles, CheckCircle2, Keyboard, RotateCcw, Film, Search } from 'lucide-svelte'
+  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Keyboard, RotateCcw, Film, Search } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
   import {
@@ -104,7 +103,7 @@
   ]
 
   const TONE_MAPPING_OPTIONS = [
-    { value: 'auto', label: 'Auto (mpv default)' },
+    { value: 'auto', label: 'Auto' },
     { value: 'bt.2446a', label: 'BT.2446a (accurate HDR to SDR)' },
     { value: 'spline', label: 'Spline (balanced highlights)' },
     { value: 'reinhard', label: 'Reinhard (brighter midtones)' },
@@ -214,9 +213,6 @@
 
   let shaderInventory = {
     supported: false,
-    anime4kInstalled: false,
-    anime4kCount: 0,
-    anime4kVersion: ANIME4K_RELEASE.version,
     customShaders: []
   }
   let shaderBusy = false
@@ -229,7 +225,7 @@
   })
   $: SHADER_PRESET_OPTIONS = visiblePresets.map((p) => ({
     value: p.id,
-    label: p.requiresAnime4K && !shaderInventory.anime4kInstalled ? `${p.label} (needs download)` : p.label,
+    label: p.label,
     group: showAdvancedShaders ? p.group : undefined
   }))
   $: activeShaderPreset = getShaderPreset(settings.playerShaderPreset)
@@ -245,54 +241,10 @@
       if (res && typeof res === 'object') {
         shaderInventory = {
           supported: !!res.supported,
-          anime4kInstalled: !!res.anime4kInstalled,
-          anime4kCount: Number(res.anime4kCount) || 0,
-          anime4kVersion: res.anime4kVersion || ANIME4K_RELEASE.version,
           customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
         }
       }
     } catch {}
-  }
-
-  async function installAnime4KPack () {
-    if (shaderBusy) return
-    shaderBusy = true
-    try {
-      const res = await MPV.installAnime4K()
-      if (res?.ok && res?.anime4kInstalled) {
-        await refreshShaderInventory()
-        const norm = normalizeShaderPresetId(settings.playerShaderPreset)
-        if (!norm || norm === 'off' || norm === 'light-sharpen') {
-          settings.playerShaderPreset = 'a4k-auto'
-        }
-        toast.success(`Anime4K v${res.anime4kVersion || ANIME4K_RELEASE.version} installed`, {
-          description: `${res.anime4kCount || 37} official shaders ready. Anime4K: Auto is ready to use.`,
-          duration: 6_000
-        })
-      } else {
-        toast.error('Could not install Anime4K', {
-          description: res?.error || 'Check your internet connection and try again.',
-          duration: 8_000
-        })
-      }
-    } finally {
-      shaderBusy = false
-    }
-  }
-
-  async function removeAnime4KPack () {
-    if (shaderBusy) return
-    shaderBusy = true
-    try {
-      await MPV.removeAnime4K()
-      await refreshShaderInventory()
-      if (getShaderPreset(settings.playerShaderPreset).requiresAnime4K) {
-        settings.playerShaderPreset = 'off'
-      }
-      toast.success('Anime4K shaders removed', { duration: 4_000 })
-    } finally {
-      shaderBusy = false
-    }
   }
 
   async function importCustomShadersDesktop () {
@@ -384,10 +336,10 @@
   }
 
   function gpuBadgeClass (load) {
-    if (load === 'Heavy') return 'badge-danger'
-    if (load === 'Medium') return 'badge-warning'
-    if (load === 'Light') return 'badge-success'
-    return 'badge-secondary'
+    if (load === 'Heavy') return 'gpu-heavy'
+    if (load === 'Medium') return 'gpu-medium'
+    if (load === 'Light') return 'gpu-light'
+    return 'gpu-none'
   }
 
   export let settings
@@ -657,20 +609,22 @@
   })
 </script>
 
-<h4 class='mb-10 font-weight-bold'>Player</h4>
-<SettingCard title='Use the miniplayer' description='Off opens the full player instead of the miniplayer.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
-    <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
-  </div>
-</SettingCard>
-{#if !$playPage}
-  <SettingCard title='Auto-hide miniplayer' description={SUPPORTS.isAndroid ? 'Tuck the miniplayer away while paused. It comes back when playback resumes.' : 'Tuck the miniplayer away while paused. It comes back on hover or when playback resumes.'}>
+{#if !SUPPORTS.isTV}
+  <h4 class='mb-10 font-weight-bold'>Player</h4>
+  <SettingCard title='Use the miniplayer' description='Off opens the full player instead of the miniplayer.'>
     <div class='custom-switch fit-content'>
-      <input type='checkbox' id='autohide-miniplayer' bind:checked={settings.autoHideMiniplayer} />
-      <label for='autohide-miniplayer'>{settings.autoHideMiniplayer ? 'On' : 'Off'}</label>
+      <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
+      <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
     </div>
   </SettingCard>
+  {#if !$playPage}
+    <SettingCard title='Auto-hide miniplayer' description={SUPPORTS.isAndroid ? 'Tuck the miniplayer away while paused. It comes back when playback resumes.' : 'Tuck the miniplayer away while paused. It comes back on hover or when playback resumes.'}>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='autohide-miniplayer' bind:checked={settings.autoHideMiniplayer} />
+        <label for='autohide-miniplayer'>{settings.autoHideMiniplayer ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
 {/if}
 <h4 class='mb-10 font-weight-bold'>Subtitles</h4>
 <SettingCard title='Preferred subtitle language' description='Subtitle language picked when a video has it.'>
@@ -709,19 +663,14 @@
     </div>
   </SettingCard>
 {/if}
-{#if SUPPORTS.isAndroid}
-  <SettingCard title='Subtitle fonts (Android)' description='Fonts embedded inside MKV files are loaded automatically by the player. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
+{#if SUPPORTS.isAndroid && (!SUPPORTS.isTV || androidFonts.length)}
+  <SettingCard title='Subtitle fonts' description='Fonts embedded inside MKV files are loaded automatically by the player. Import custom .ttf, .otf, or .ttc fonts as a fallback for plain subtitles.'>
     <div class='d-flex flex-column gap-10 mw-full w-400'>
-      <div class='font-size-12 text-muted'>
-        MKV embedded fonts: <strong class='text-success'>Automatic</strong> (preserved even during server transcoding)
-      </div>
       {#if !SUPPORTS.isTV}
-        <div class='d-flex flex-wrap align-items-center gap-10'>
-          <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
-          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
-            <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
-          </button>
-        </div>
+        <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
+          <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
+        </button>
       {/if}
       {#if androidFonts.length}
         <SelectMenu
@@ -733,7 +682,7 @@
         />
         <div class='d-flex flex-column gap-5'>
           {#each androidFonts as f (f.name)}
-            <div class='d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light border border-secondary'>
+            <div class='settings-subrow d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light'>
               <div class='mw-0 text-truncate font-size-12'>
                 <span class='font-weight-semi-bold'>{f.family}</span>
                 <span class='text-muted ml-5'>({f.name})</span>
@@ -790,6 +739,7 @@
       step='1'
       aria-label='Subtitle vertical position'
       class='flex-grow-1'
+      style='--range-pct: {previewSubPos}%'
       value={previewSubPos}
       on:input={(e) => { settings.subtitlePos = Number(e.currentTarget.value) }}
     />
@@ -931,7 +881,7 @@
   />
 </SettingCard>
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Smooth motion (PC)' description='Reduces 23.976 fps judder on 60 Hz and 144 Hz monitors using mpv frame interpolation.'>
+  <SettingCard title='Smooth motion' description='Reduces 23.976 fps judder on 60 Hz and 144 Hz monitors using smooth frame interpolation.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-smooth-motion' bind:checked={settings.playerSmoothMotion} />
       <label for='player-smooth-motion'>{settings.playerSmoothMotion ? 'On' : 'Off'}</label>
@@ -1002,35 +952,15 @@
         />
       </div>
     {/if}
-    <div class='shader-guide rounded p-10 bg-dark-light border border-secondary'>
+    <div class='shader-guide'>
       <div class='d-flex align-items-center justify-content-between gap-10 mb-5'>
         <strong class='font-size-14'>{activeShaderPreset.label}</strong>
-        <span class='badge {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU: {activeShaderPreset.costDots} {activeShaderPreset.gpuLoad}</span>
+        <span class='gpu-pill {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU: {activeShaderPreset.costDots} {activeShaderPreset.gpuLoad}</span>
       </div>
       <div class='font-size-12 text-muted'>{activeShaderPreset.summary}</div>
       <div class='font-size-12 mt-5'><span class='font-weight-semi-bold'>Best for:</span> <span class='text-muted'>{activeShaderPreset.bestFor}</span></div>
       {#if SUPPORTS.isTV && activeShaderPreset.requiresAnime4K}
         <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiru will fall back to Light Sharpen if frames drop.</div>
-      {/if}
-      {#if shaderInventory.supported}
-        <div class='mt-10 pt-10 border-top border-secondary d-flex flex-wrap align-items-center justify-content-between gap-10'>
-          {#if shaderInventory.anime4kInstalled}
-            <span class='badge badge-success d-inline-flex align-items-center gap-5 py-5 px-10'>
-              <CheckCircle2 size='1.4rem' />
-              <span>Anime4K v{shaderInventory.anime4kVersion} ready ({shaderInventory.anime4kCount} shaders)</span>
-            </span>
-            <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Remove Anime4K</button>
-          {:else}
-            <span class='font-size-12 {activeShaderPreset.requiresAnime4K ? "text-warning" : "text-muted"}'>
-              {activeShaderPreset.requiresAnime4K
-                ? `Download Anime4K (${ANIME4K_RELEASE.sizeLabel}) to activate this mode (currently using Light Sharpen).`
-                : `Optional: download official Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel}, verified).`}
-            </span>
-            <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
-              <Download size='1.4rem' /><span>{shaderBusy ? 'Downloading...' : `Download Anime4K (${ANIME4K_RELEASE.sizeLabel})`}</span>
-            </button>
-          {/if}
-        </div>
       {/if}
     </div>
     <div class='custom-switch fit-content'>
@@ -1064,7 +994,7 @@
           {#each shaderInventory.customShaders as sh (sh.name)}
             {@const enabled = activeCustomList.includes(sh.name)}
             {@const orderIdx = activeCustomList.indexOf(sh.name)}
-            <div class='d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light border border-secondary'>
+            <div class='settings-subrow d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light'>
               <label class='d-flex align-items-center gap-10 mb-0 mw-0 flex-grow-1 pointer'>
                 <input type='checkbox' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
                 <div class='mw-0 text-truncate'>
@@ -1096,7 +1026,7 @@
     </div>
   </SettingCard>
 {/if}
-{#if SUPPORTS.isAndroid}
+{#if SUPPORTS.isTV}
   <SettingCard title='Match TV refresh rate' description='Switches compatible Android 11+ TV displays seamlessly to 23.976 / 24 fps to eliminate playback judder.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-match-fps' bind:checked={settings.playerMatchFrameRate} />
@@ -1355,6 +1285,45 @@
     background: var(--tertiary-color, #4e84eb);
     transition: width 160ms ease;
   }
+  .shader-guide {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 0.7rem;
+    padding: 1.15rem 1.35rem;
+  }
+  .settings-subrow {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .gpu-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    border: 1px solid transparent;
+  }
+  .gpu-pill.gpu-none {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.76);
+  }
+  .gpu-pill.gpu-light {
+    background: rgba(74, 222, 128, 0.12);
+    border-color: rgba(74, 222, 128, 0.24);
+    color: #86efac;
+  }
+  .gpu-pill.gpu-medium {
+    background: rgba(96, 165, 250, 0.14);
+    border-color: rgba(96, 165, 250, 0.28);
+    color: #93c5fd;
+  }
+  .gpu-pill.gpu-heavy {
+    background: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.28);
+    color: #fca5a5;
+  }
   .keybinds-settings-card {
     border: 1px solid rgba(255, 255, 255, 0.08);
   }
@@ -1398,5 +1367,23 @@
     border-color: #f5b942;
     background: rgba(245, 185, 66, 0.22);
     color: #ffd166;
+  }
+  /* Native Android TV Tier 2 keybind button focus (replaces desktop blue border/fill per R6). */
+  :global(:root.tv) .kb-key-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .kb-key-btn:focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04));
+  }
+  :global(:root.tv) .kb-key-btn.kb-listening:focus {
+    background: rgba(245, 185, 66, 0.28) !important;
+    color: #ffd166 !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
 </style>

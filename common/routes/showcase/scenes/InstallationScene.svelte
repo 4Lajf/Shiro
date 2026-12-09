@@ -36,11 +36,27 @@
   $: firstLaunchKit = current.component === 'first-launch'
     ? {
         ...baseKit,
-        onAction: ({ action, folder, autoGrab }) => {
+        onAction: ({ action, folder, autoGrab, titleLang, audioLanguage, subtitleLanguage, resolution, presetTheme, openAtLogin, startMinimized, clipRecorderEnabled }) => {
           if (action === 'folder') {
             lastAction = folder ? `Folder chosen: ${folder}` : 'Cleared to temporary folder'
           } else if (action === 'autoGrab') {
             lastAction = `Automatic downloads: ${autoGrab ? 'On' : 'Off'}`
+          } else if (action === 'titleLang') {
+            lastAction = `Title language: ${titleLang === 'english' ? 'English' : 'Romaji'}`
+          } else if (action === 'audioLanguage') {
+            lastAction = `Preferred audio: ${audioLanguage === 'eng' ? 'English' : 'Japanese'}`
+          } else if (action === 'subtitleLanguage') {
+            lastAction = `Subtitle language: ${subtitleLanguage || 'None'}`
+          } else if (action === 'resolution') {
+            lastAction = `Preferred resolution: ${resolution ? `${resolution}p` : 'Any'}`
+          } else if (action === 'presetTheme') {
+            lastAction = `Theme: ${presetTheme === 'default-amoled' ? 'AMOLED' : 'Dark'}`
+          } else if (action === 'openAtLogin') {
+            lastAction = `Launch on system startup: ${openAtLogin ? 'On' : 'Off'}`
+          } else if (action === 'startMinimized') {
+            lastAction = `Start minimized to tray: ${startMinimized ? 'On' : 'Off'}`
+          } else if (action === 'clipRecorderEnabled') {
+            lastAction = `Record clips & GIFs: ${clipRecorderEnabled ? 'On' : 'Off'}`
           } else if (action === 'save') {
             lastAction = `Save & continue (${folder || 'temporary folder'}, auto-download ${autoGrab ? 'On' : 'Off'})`
           } else {

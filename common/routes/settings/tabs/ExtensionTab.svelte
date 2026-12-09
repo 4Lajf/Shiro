@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -45,7 +45,7 @@
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
-  import { slide } from 'svelte/transition'
+  import { smoothSlide as slide } from '@/modules/motion.js'
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
   import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap, SlidersHorizontal } from 'lucide-svelte'
@@ -182,6 +182,11 @@
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedSource = '' }, 1500)
   }
+  onMount(() => {
+    extensionManager.seedDefaultSources().then((added) => {
+      if (added) updateAvailable()
+    }).catch(() => {})
+  })
   onDestroy(() => clearTimeout(copiedTimer))
 </script>
 
@@ -290,10 +295,10 @@
                               viewSettings = {}
                               if (event.target.checked) {
                                 const check = canEnableSource(key, settings)
-                                if (!check.allowed) {
+                                if (!check.ok) {
                                   settings.extensionsNew[key].enabled = false
                                   event.target.checked = false
-                                  toast.warning('Source conflict', { description: check.reason || 'Disable the built-in Shiru source before enabling another extension.' })
+                                  toast.warning('Source conflict', { description: check.message || 'Disable the built-in Shiru source before enabling another extension.' })
                                   return
                                 }
                                 extensionManager.enableExtension(key)

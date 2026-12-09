@@ -246,9 +246,7 @@
 {/if}
 
 <SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
-  <div>
-    <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Update channel' options={UPDATE_CHANNEL_OPTIONS} bind:value={settings.updateChannel} />
-  </div>
+  <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Update channel' options={UPDATE_CHANNEL_OPTIONS} bind:value={settings.updateChannel} />
 </SettingCard>
 
 {#if !SUPPORTS.isAndroid}
@@ -281,9 +279,7 @@
     </SettingCard>
   {/if}
   <SettingCard title='Exit action' description='What the close button does.'>
-    <div>
-      <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />
-    </div>
+    <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />
   </SettingCard>
 {/if}
 
@@ -301,9 +297,7 @@
 </SettingCard>
 
 <SettingCard title='Show details' description='Full loads more about each show at once: pages load slower, but the app asks AniList less often later.'>
-  <div>
-    <SelectMenu variant='control' class='bg-dark mw-180 w-180' label='Show details' options={QUERY_COMPLEXITY_OPTIONS} bind:value={settings.queryComplexity} />
-  </div>
+  <SelectMenu variant='control' class='bg-dark mw-180 w-180' label='Show details' options={QUERY_COMPLEXITY_OPTIONS} bind:value={settings.queryComplexity} />
 </SettingCard>
 
 <ForkCard />
@@ -313,13 +307,13 @@
 <SettingCard title='Settings backup' description='Export or import settings as a .json file or via clipboard, or reset them to defaults. Passwords and keys are left out of backups, and importing keeps the ones on this device.'>
   <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
     <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
-    <div class='d-flex flex-wrap' style='gap: 0.45rem;'>
-      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to File (.json)</span></button>
-      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from File</span></button>
+    <div class='backup-btn-row'>
+      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to File (.json)</span></button>
+      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from File</span></button>
     </div>
-    <div class='d-flex flex-wrap' style='gap: 0.45rem;'>
-      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary btn-sm flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy to Clipboard</span></button>
-      <button use:click={importSettings} class='btn btn-secondary btn-sm flex-grow-1 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste from Clipboard</span></button>
+    <div class='backup-btn-row'>
+      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy to Clipboard</span></button>
+      <button use:click={importSettings} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste from Clipboard</span></button>
     </div>
     <ConfirmButton click={() => resetSettings()} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
@@ -376,7 +370,7 @@
 </SettingCard>
 <SettingCard title='Log output' description='Save the log to a file, or clear it.'>
   <div class='d-inline-flex flex-column'>
-    <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center px-40'><span class='text-truncate'>Save Log</span></button>
+    <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Save Log</span></button>
     <ConfirmButton click={resetLog} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Clear' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Clear Log</span>
     </ConfirmButton>
@@ -401,3 +395,11 @@
 {#if !SUPPORTS.isTV}
   <ChangelogTab {version} class='d-lg-none' />
 {/if}
+
+<style>
+  .backup-btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+</style>

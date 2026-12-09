@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { bulkGrabPrompt, registerBulkConfirmUi, resolveBulkGrab } from '@/modules/seasonal/grab/bulkConfirm.js'
+  import { scrimFade, modalPop } from '@/modules/motion.js'
 
   /** @type {Set<string>} */
   let selectedKeys = new Set()
@@ -90,8 +91,23 @@
 
 {#if $bulkGrabPrompt}
   <div class='dialog-layer' use:portal>
-    <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Close' on:click={cancel}></button>
-    <div class='dialog' role='dialog' aria-modal='true' aria-label='Confirm multiple downloads'>
+    <button
+      type='button'
+      class='dialog-scrim'
+      tabindex='-1'
+      aria-label='Close'
+      in:scrimFade|global={{ duration: 180 }}
+      out:scrimFade|global={{ duration: 150 }}
+      on:click={cancel}
+    ></button>
+    <div
+      class='dialog'
+      role='dialog'
+      aria-modal='true'
+      aria-label='Confirm multiple downloads'
+      in:modalPop|global={{ duration: 210, sheetOnPhone: true }}
+      out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}
+    >
       <div class='font-size-18 font-weight-semi-bold mb-10'>
         Download {totalCount} episode{totalCount === 1 ? '' : 's'}?
       </div>
@@ -157,7 +173,10 @@
 <style>
   .dialog-layer {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 100000;
     display: flex;
     align-items: center;
@@ -165,7 +184,10 @@
   }
   .dialog-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border: none;
     padding: 0;
     background: hsla(0, 0%, 0%, 0.62);
@@ -226,6 +248,19 @@
     border-color: rgba(255, 255, 255, 0.26);
     color: #fff;
   }
+  /* Native Android TV Tier 2 dialog buttons: override transform:none and invert dark translucent buttons to solid white pills. */
+  :global(:root.tv) .dialog-btn {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .dialog-btn:focus,
+  :global(:root.tv) .dialog-btn.dialog-btn-primary:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
   .episode-list {
     margin: 0;
     padding: 0.35rem 0;
@@ -278,7 +313,10 @@
   .episode-label input[type='checkbox']:checked::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.2l2.4 2.4 4.8-5' fill='none' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 1.1rem no-repeat;
   }
   .episode-cover {
@@ -309,6 +347,15 @@
   .episode-label:has(input:focus-visible) {
     border-radius: 0.5rem;
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  }
+  :global(:root.tv) .episode-label:focus-within {
+    border-radius: 0.6rem;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .episode-label input:focus {
+    outline: none !important;
+    box-shadow: none !important;
   }
   /* A finger also gets a Select all / Deselect all as tall as a touch button, with room either side (review of 3 Dec). */
   @media (pointer: coarse) {

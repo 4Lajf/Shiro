@@ -8,6 +8,8 @@
   import { writable } from 'simple-store-svelte'
   import SectionsManager from '@/modules/sections.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { settings } from '@/modules/settings.js'
 
   /** @type {any} Reactive key, changing this triggers a fresh search */
   export let key
@@ -127,6 +129,9 @@
    * @param {any} _container Scroll event or container element
    */
   async function handleScroll(_container) {
+    if (SUPPORTS.isPhone && document.activeElement instanceof HTMLInputElement) {
+      document.activeElement.blur()
+    }
     const cachedKey = $key
     const scrollContainer = _container?.currentTarget || _container
     if (scrollContainer && canScroll && $hasNextPage && scrollContainer.scrollTop + scrollContainer.clientHeight > scrollContainer.scrollHeight - scrollThreshold) {
@@ -154,6 +159,7 @@
   onMount(() => loadTillFull($key))
 
   $: searchVars = { ...$search }
+  $: gridCardType = $items?.length ? ($items[0]?.type || $settings.cards || 'small') : null
   /** Resets search state if search was file-edit mode */
   onDestroy(() => {
     if ($search.disableSearch) $search = { format: [], format_not: [], status: [], status_not: [] }
@@ -162,7 +168,12 @@
 
 <div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!$search.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
-  <div bind:this={keyContainer} class='w-full d-grid d-md-flex flex-wrap flex-row px-20 px-md-40 justify-content-center align-content-start pt-10'>
+  <div
+    bind:this={keyContainer}
+    class='w-full d-grid d-md-flex flex-wrap flex-row px-20 px-md-40 justify-content-center align-content-start pt-10'
+    class:small-cards={gridCardType != null && gridCardType !== 'full' && gridCardType !== 'episode'}
+    class:full-cards={gridCardType === 'full'}
+  >
     {#key $key}
       {#each $items as card}
         <Card {card} variables={searchVars} />
@@ -175,11 +186,21 @@
 </div>
 
 <style>
+  /* Explicit class fallbacks in separate rules so Chromium WebView < 105 (no :has()) still lays out poster/full grids cleanly. */
+  .d-grid.small-cards {
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important;
+  }
   .d-grid:has(.item.small-card) {
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important;
   }
+  .d-grid.full-cards :global(.full-card) {
+    width: min(52rem, 95vw) !important;
+  }
   .d-grid:has(.card.full-card) :global(.full-card) {
     width: min(52rem, 95vw) !important;
+  }
+  .d-grid.full-cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(52rem, 95vw), 1fr)) !important;
   }
   .d-grid:has(.card.full-card) {
     grid-template-columns: repeat(auto-fill, minmax(min(52rem, 95vw), 1fr)) !important;
@@ -208,5 +229,29 @@
     .d-grid :global(.small-card-ct .absolute-container) {
       width: min(35rem, 175cqi) !important;
     }
+  }
+  /* Android Phone: symmetric 16px gutters and clean 3-column poster grid (compact) or 2-column (large). */
+  :global(:root.phone) .d-grid {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+    gap: 12px 10px !important;
+  }
+  :global(:root.phone) .d-grid:has(.item.small-card) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  :global(:root.phone) .d-grid :global(.small-card-ct) {
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  :global(:root.phone) .d-grid :global(.item.small-card) {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  /* Native Android TV: generous zoom & shadow headroom around Search result grid cards + bottom overscan clearance. */
+  :global(:root.tv) .d-grid {
+    padding: 1.8rem 2rem 5.5rem !important;
+    row-gap: 1.4rem;
   }
 </style>

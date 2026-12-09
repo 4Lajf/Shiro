@@ -6,6 +6,10 @@
   let seekbar = null
   /** @type {boolean} Whether a seek interaction is currently in progress. */
   let seeking = false
+  /** @type {boolean} Whether the seekbar holds keyboard/D-pad focus (so TV tooltip tracks live progress). */
+  let focused = false
+  /** @type {boolean} Whether a pointer is currently hovering the seekbar. */
+  let pointerHover = false
   /** @type {{ size: number, text: string }[]} Array of chapter objects with `size` (percentage width 0–100) and `text`. */
   export let chapters = []
   /** @type {number} Current playback progress as a percentage (0–100). */
@@ -34,7 +38,12 @@
   /** @type {import('svelte').EventDispatcher<{ seeking: number, seeked: number }>} */
   const dispatch = createEventDispatcher()
 
-  $: if (getThumbnail) fetchThumbnail(seek)
+  $: if (focused && !pointerHover && !seeking) {
+    seek = progress
+    thumbnail = ''
+    thumbnailRequestId++
+  }
+  $: if (getThumbnail && (!focused || pointerHover || seeking)) fetchThumbnail(seek)
   $: processedChapters = getAndProcessChapters(chapters, length)
 
   /**
@@ -67,7 +76,6 @@
    */
   async function fetchThumbnail(seekAtRequest) {
     const requestId = ++thumbnailRequestId
-    thumbnail = ''
     try {
       const result = await getThumbnail(seekAtRequest)
       if (requestId === thumbnailRequestId) thumbnail = result || ''
@@ -154,12 +162,16 @@
     aria-valuetext={length ? toTS(length * (progress / 100)) : `${Math.round(progress)}%`}
     class='seekbar position-relative d-flex flex-row align-items-end h-25px w-full pointer font-size-14 text-white {$$restProps.class}'
     class:chapters={processedChapters?.length}
+    class:seeking={seeking}
     bind:this={seekbar}
     on:pointerdown={startSeeking}
     on:pointerup={stopSeeking}
     on:pointercancel={stopSeeking}
+    on:pointerenter={() => { pointerHover = true }}
     on:pointermove={updateSeekPosition}
-    on:pointerleave={() => { if (!seeking) seek = 0 }}
+    on:pointerleave={() => { pointerHover = false; if (!seeking) seek = focused ? progress : 0 }}
+    on:focus={() => { if (!document?.documentElement?.classList?.contains('tv')) return; focused = true; if (!pointerHover && !seeking) seek = progress }}
+    on:blur={() => { if (!focused) return; focused = false; if (!pointerHover && !seeking) seek = 0 }}
     style:--accent={accentColor}>
   {#each processedChapters as { size, offset, scale }, index (offset)}
     {@const seekPercent = clamp((seek - offset) * scale)}
@@ -184,9 +196,9 @@
     </div>
   {/each}
   <div class='thumb-container position-absolute d-flex justify-content-center align-items-center pointer-events-none' style:left='{progress}%'>
-    <div class='thumb position-absolute w-0 h-0 rounded-circle' class:active={isThumbActive(progress, seek)} />
+    <div class='thumb position-absolute rounded-circle' class:active={isThumbActive(progress, seek)} />
   </div>
-  <div class='hover-container position-absolute d-none justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '11rem' : '3rem'} aria-hidden='true'>
+  <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '11rem' : '3rem'} aria-hidden='true'>
     <div class='tooltip-inner position-absolute d-flex flex-column align-items-center'>
       <div class='font-size-16 text-break-word wm-250 text-truncate'>{getChapterTitleAtPosition(seek) || ''}</div>
       {#if getThumbnail && thumbnail}
@@ -203,10 +215,29 @@
   .h-25px {
     height: 25px;
   }
-  /* A finger: the bar is 4.2rem tall so it is easy to touch; the track keeps its place at the bottom (review of 3 Dec). */
+  /* A finger: 48px touch hit area and visible drag preview offset above thumb (zero blind scrubbing). */
   @media (pointer: coarse) {
     .seekbar.h-25px {
-      height: 4.2rem;
+      height: 48px;
+    }
+    .seekbar .thumb {
+      width: 18px;
+      height: 18px;
+      transform: scale(0.55);
+    }
+    .seekbar.seeking .hover-container {
+      opacity: 1;
+      visibility: visible;
+      transform: translate3d(0, 0, 0);
+    }
+    .seekbar.seeking .chapter div {
+      height: 7px;
+    }
+    .seekbar.seeking .thumb {
+      transform: scale(1);
+    }
+    .seekbar .tooltip-inner {
+      bottom: 52px;
     }
   }
   .seekbar {
@@ -252,14 +283,16 @@
     bottom: 5px;
   }
   .thumb {
+    width: 17px;
+    height: 17px;
     background: var(--accent);
-    transition: width .08s linear, height .08s linear, filter .08s linear;
+    transform: scale(0);
+    transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), filter 0.1s ease;
   }
   .seekbar:hover .thumb,
   .seekbar:active .thumb,
   .seekbar:focus-visible .thumb {
-    width: 12px;
-    height: 12px;
+    transform: scale(0.72);
   }
   .seekbar:hover .thumb.active,
   .seekbar:active .thumb.active,
@@ -267,18 +300,23 @@
   .seekbar:not(.chapters):hover .thumb,
   .seekbar:not(.chapters):active .thumb,
   .seekbar:not(.chapters):focus-visible .thumb {
-    width: 17px;
-    height: 17px;
+    transform: scale(1);
     filter: brightness(120%);
   }
 
   .hover-container {
     left: clamp(var(--padding), var(--progress), calc(100% - var(--padding))) !important;
     text-shadow: 0 0 4px hsla(var(--black-color-hsl), .75);
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, 4px, 0);
+    transition: opacity 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.14s linear;
   }
   @media (pointer: fine) {
     .seekbar:hover .hover-container {
-      display: flex !important;
+      opacity: 1;
+      visibility: visible;
+      transform: translate3d(0, 0, 0);
     }
   }
   .tooltip-inner {
@@ -298,7 +336,10 @@
     border-radius: inherit;
     background: linear-gradient(to bottom, hsla(var(--gray-color-hsl), .08), hsla(var(--gray-color-hsl), .02));
     pointer-events: none;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
   }
   .tooltip-inner div:first-child {
     border-left: 2px solid var(--accent);
@@ -312,5 +353,56 @@
     border-right: 1px solid hsla(var(--gray-color-hsl), .05);
     border-bottom: 1px solid hsla(var(--black-color-hsl), .2);
     box-shadow: 0 4px 24px hsla(var(--black-color-hsl), .4);
+  }
+  /* Native Android TV Tier 6 Seekbar: zero rectangular box — thicken track, spotlight white thumb, show time bubble, no blur over video. */
+  :global(:root.tv) .seekbar:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .chapter {
+    height: 1.4rem;
+  }
+  :global(:root.tv) .chapter div {
+    height: 0.45rem;
+    transition: none;
+  }
+  :global(:root.tv) .seekbar:focus .chapter div,
+  :global(:root.tv) .seekbar:focus .chapter.active div {
+    height: 0.9rem;
+    filter: none;
+  }
+  :global(:root.tv) .thumb-container {
+    bottom: 0.7rem;
+  }
+  :global(:root.tv) .thumb {
+    width: 2.2rem !important;
+    height: 2.2rem !important;
+    transform: scale(0);
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+  :global(:root.tv) .seekbar:focus .thumb {
+    transform: scale(1);
+    filter: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    box-shadow: 0 0 0 0.25rem var(--tv-ink-focus, #0e1015), 0 0.4rem 1.4rem rgba(0, 0, 0, 0.75) !important;
+  }
+  :global(:root.tv) .seekbar:focus .hover-container {
+    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0);
+  }
+  :global(:root.tv) .tooltip-inner {
+    bottom: 3rem;
+  }
+  :global(:root.tv) .tooltip-inner div {
+    background: rgba(14, 16, 22, 0.92);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0.25rem 0.9rem;
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .tooltip-inner div:empty {
+    display: none;
   }
 </style>

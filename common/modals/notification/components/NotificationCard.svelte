@@ -191,6 +191,9 @@
     animation: slide-in .5s ease forwards;
     border-radius: .75rem;
   }
+  :global(:root.tv) .notification-item {
+    animation: none !important;
+  }
   .notification-item {
     border-left: .4rem solid var(--status-color);
   }

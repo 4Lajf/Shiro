@@ -473,7 +473,7 @@ await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /dev
     assert.equal(castEv?.data?.command, 'playEpisode')
     assert.equal(castEv?.data?.payload?.anilistId, 154587)
 
-    // 4. Profile sync allowlists non-secret settings and strips secrets
+    // 4. Library sync via /profile strips ALL app settings (never synced) and broadcasts library state over SSE
     const profRes = await fetch(`${base}/remote/v1/profile`, {
       method: 'POST',
       headers: auth,
@@ -485,19 +485,24 @@ await check('live Shiru PC Remote Host supports SSE /events, /profile sync, /dev
           subtitleScale: 1.3,
           showTrackPrefs: { 154587: { audio: 'jpn|0', sub: 'eng|0', updatedAt: 123 } },
           secretToken: 'MUST_NOT_PASS'
+        },
+        localList: {
+          entries: {
+            154587: { id: 154587, mediaId: 154587, status: 'CURRENT', progress: 8, score: 9, updatedAt: 1000 }
+          },
+          deleted: {},
+          clearedAt: 0
         }
       })
     }).then((r) => r.json())
     assert.equal(profRes.ok, true)
     assert.equal(profRes.applied, true)
-    assert.equal(profRes.profile.settings.playerSeek, 10)
-    assert.equal(profRes.profile.settings.playerShaderPreset, undefined, 'shader preset must remain per-device')
-    assert.equal(profRes.profile.settings.subtitleScale, undefined, 'subtitleScale must remain per-device')
-    assert.equal(profRes.profile.settings.showTrackPrefs['154587'].audio, 'jpn|0')
-    assert.equal(profRes.profile.settings.secretToken, undefined)
+    assert.deepEqual(profRes.profile.settings, {}, 'app settings must never be synced between devices')
+    assert.equal(profRes.profile.localList.entries['154587'].progress, 8)
     assert.equal(hostProfileUpdates.length, 1)
     const profEv = await waitForEvent('profile')
-    assert.equal(profEv?.data?.profile?.settings?.playerSeek, 10)
+    assert.deepEqual(profEv?.data?.profile?.settings, {})
+    assert.equal(profEv?.data?.profile?.localList?.entries?.['154587']?.progress, 8)
 
     // 4b. Live Handoff publishes active playback & broadcasts SSE handoff event
     const handoffRes = await fetch(`${base}/remote/v1/handoff`, {
@@ -761,22 +766,21 @@ await check('audit regressions: setToken closes SSE, updateConfig preserves SSE,
     const appInfo = await fetch(`${base}/remote/v1/info`, { headers: { origin: 'http://localhost:5000' } })
     assert.equal(appInfo.headers.get('access-control-allow-origin'), 'http://localhost:5000')
 
-    // 2. Canonical synced setting keys work & showTrackPrefs 500-cap keeps newest entries
-    const manyTrackPrefs = {}
-    for (let i = 1; i <= 510; i++) {
-      manyTrackPrefs[String(100000 + i)] = { audio: 'jpn|0', sub: 'eng|0', updatedAt: i * 1000 }
-    }
+    // 2. App settings are NEVER synced via /remote/v1/profile (only library state: localList & progressResets)
     const pRes = await fetch(`${base}/remote/v1/profile`, {
       method: 'POST',
       headers: { authorization: 'Bearer tok-initial', 'content-type': 'application/json' },
-      body: JSON.stringify({ updatedAt: Date.now() + 1000, settings: { rssQuality: '1080', titleLang: 'english', presetTheme: 'default-light', showTrackPrefs: manyTrackPrefs } })
+      body: JSON.stringify({
+        updatedAt: Date.now() + 1000,
+        settings: { rssQuality: '1080', titleLang: 'english', presetTheme: 'default-light', playerSeek: 15 },
+        localList: { entries: { '154587': { id: 154587, mediaId: 154587, status: 'CURRENT', progress: 5, notes: 'peak', notesAt: 200, updatedAt: 200 } }, deleted: {}, clearedAt: 0 },
+        progressResets: { '21': 5000 }
+      })
     }).then((r) => r.json())
-    assert.equal(pRes.profile.settings.rssQuality, '1080')
-    assert.equal(pRes.profile.settings.titleLang, 'english')
-    assert.equal(pRes.profile.settings.presetTheme, 'default-light')
-    assert.equal(Object.keys(pRes.profile.settings.showTrackPrefs).length, 500)
-    assert.ok(pRes.profile.settings.showTrackPrefs['100510'], 'newest showTrackPrefs entry must be kept')
-    assert.equal(pRes.profile.settings.showTrackPrefs['100001'], undefined, 'oldest showTrackPrefs entry trimmed first')
+    assert.deepEqual(pRes.profile.settings, {}, 'app settings must never be stored or synced between devices')
+    assert.equal(pRes.profile.localList?.entries?.['154587']?.progress, 5)
+    assert.equal(pRes.profile.localList?.entries?.['154587']?.notes, 'peak')
+    assert.equal(pRes.profile.progressResets?.['21'], 5000)
 
     // 3. updateConfig keeps SSE open; setToken closes SSE immediately
     const sseRes = await fetch(`${base}/remote/v1/events?deviceId=tv-revoke&deviceName=TV&deviceKind=tv`, {
@@ -905,20 +909,22 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
     assert.equal(screenshots.length, 1)
     assert.equal(screenshots[0].filename, 'Frieren - Ep01.png')
 
-    // 5. Clock-skew resilience: profile pushes with an older client clock still merge and stamp server time.
+    // 5. Clock-skew resilience: library pushes with an older client clock still merge and stamp server time, and never sync app settings.
     const p1 = await fetch(`${st.localUrl}/remote/v1/profile`, {
       method: 'POST',
       headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
-      body: JSON.stringify({ updatedAt: Date.now() + 60_000, settings: { playerSeek: 10 } })
+      body: JSON.stringify({ updatedAt: Date.now() + 60_000, settings: { playerSeek: 10 }, localList: { entries: { '1': { id: 1, mediaId: 1, status: 'CURRENT', progress: 2, updatedAt: 100 } }, deleted: {} } })
     }).then((r) => r.json())
     assert.equal(p1.applied, true)
+    assert.deepEqual(p1.profile.settings, {})
     const p2 = await fetch(`${st.localUrl}/remote/v1/profile`, {
       method: 'POST',
       headers: { authorization: 'Bearer secret-web-token', 'content-type': 'application/json' },
-      body: JSON.stringify({ updatedAt: 1, settings: { playerSeek: 15 } })
+      body: JSON.stringify({ updatedAt: 1, settings: { playerSeek: 15 }, localList: { entries: { '1': { id: 1, mediaId: 1, status: 'CURRENT', progress: 3, updatedAt: 200 } }, deleted: {} } })
     }).then((r) => r.json())
     assert.equal(p2.applied, true)
-    assert.equal(p2.profile.settings.playerSeek, 15)
+    assert.deepEqual(p2.profile.settings, {})
+    assert.equal(p2.profile.localList.entries['1'].progress, 3)
     assert.ok(p2.profile.updatedAt > p1.profile.updatedAt)
 
     // 6. B5-9 & B5-7: POST /pair requires application/json (415) and SSE survives >16 KiB backpressure frame.
@@ -961,6 +967,60 @@ await check('B5-10: ffmpeg -protocol_whitelist file precedes -i in transcode arg
   const wlIdx = args.indexOf('-protocol_whitelist')
   const iIdx = args.indexOf('-i')
   assert.ok(wlIdx >= 0 && args[wlIdx + 1] === 'file' && wlIdx < iIdx, '-protocol_whitelist file must appear before -i')
+})
+
+await check('PC Remote Host serves authenticated /remote/v1/accounts for TV pairing-only OAuth and TV blocks external web links', async () => {
+  const { createRemoteHostServer } = await import('../electron/src/main/remoteHost/server.js')
+  const srv = createRemoteHostServer({
+    port: 0,
+    exposeMode: 'local',
+    serverName: 'TestAccountsHost',
+    token: 'tok-acct-secret',
+    enableDiscovery: false
+  })
+  try {
+    const st = await srv.start()
+    const unauth = await fetch(`${st.localUrl}/remote/v1/accounts`)
+    assert.equal(unauth.status, 401, '/remote/v1/accounts must require Bearer auth')
+
+    const statusJson = await fetch(`${st.localUrl}/remote/v1/status`, {
+      headers: { authorization: 'Bearer tok-acct-secret' }
+    }).then((r) => r.json())
+    assert.equal(statusJson.capabilities.accounts, true)
+
+    assert.equal(srv.setAccountsSnapshot({
+      alToken: { token: 'al-secret-token', expires_in: 1999999999, reauth: false, viewer: { data: { Viewer: { id: 42, name: 'TestUser', avatar: { medium: 'https://s4.anilist.co/a.png' } } } } },
+      malToken: { token: '', viewer: { data: { Viewer: { id: 99 } } } }, // invalid empty token must be stripped
+      profiles: [
+        { token: 'mal-secret-token', refresh: 'mal-refresh', refresh_in: 1999999999, reauth: false, viewer: { data: { Viewer: { id: 77, name: 'MalUser' } } } },
+        { token: 'bad-no-viewer', viewer: null }
+      ],
+      sync: ['al:42']
+    }), true)
+
+    const acctRes = await fetch(`${st.localUrl}/remote/v1/accounts`, {
+      headers: { authorization: 'Bearer tok-acct-secret' }
+    })
+    assert.equal(acctRes.status, 200)
+    const acctJson = await acctRes.json()
+    assert.equal(acctJson.ok, true)
+    assert.equal(acctJson.accounts.alToken.token, 'al-secret-token')
+    assert.equal(acctJson.accounts.malToken, null)
+    assert.equal(acctJson.accounts.profiles.length, 1)
+    assert.equal(acctJson.accounts.profiles[0].viewer.data.Viewer.id, 77)
+    assert.deepEqual(acctJson.accounts.sync, ['al:42'])
+  } finally {
+    await srv.destroy()
+  }
+
+  // Guard assertions: TV never opens external web links and OAuth on TV is pairing-only.
+  const preloadSrc = fs.readFileSync(new URL('../capacitor/src/preload/preload.js', import.meta.url), 'utf8')
+  assert.match(preloadSrc, /openURI:\s*async[\s\S]*?if\s*\(\s*SUPPORTS\.isTV\s*\)\s*return/, 'preload.openURI must no-op on TV')
+  assert.match(preloadSrc, /linkAccount:\s*async[\s\S]*?if\s*\(\s*SUPPORTS\.isTV\s*\)\s*return\s+null/, 'preload.linkAccount must no-op on TV')
+  const mainActSrc = fs.readFileSync(new URL('../capacitor/android/app/src/main/java/watch/shiru/MainActivity.java', import.meta.url), 'utf8')
+  assert.match(mainActSrc, /isBlockedTvExternalUrl/, 'MainActivity must block external HTTP(S) WebView navigation on TV')
+  const profilesSrc = fs.readFileSync(new URL('../common/modals/ProfilesModal.svelte', import.meta.url), 'utf8')
+  assert.match(profilesSrc, /isTvPairingAuth/, 'ProfilesModal must render pairing-only sign-in UI on TV')
 })
 
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

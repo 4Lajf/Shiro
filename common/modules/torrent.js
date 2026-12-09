@@ -99,7 +99,7 @@ function rotateSeasonalProofSession () {
   clearSeasonalRuntimeProofs()
 }
 
-export const loadingSession = writable(true)
+export const loadingSession = writable(!SUPPORTS.isTV)
 export const loadedTorrent = writable({})
 export const stagingTorrents = writable([])
 /** Torrents resumed here and not yet listed again by the worker: hash -> when (`stage`, `onStats`). */
@@ -199,7 +199,7 @@ function mergedTrackers (value) {
  * @param {typeof settings.value} value
  */
 function clientSettings (value) {
-  if (SUPPORTS.isTV) value = { ...value, torrentPersist: false, seedingLimit: 1, torrentStreamedDownload: true }
+  if (SUPPORTS.isTV) value = { ...value, torrentPersist: false, seedingLimit: 1, torrentStreamedDownload: true, maxConns: Math.min(Number(value.maxConns) || 20, 20) }
   return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), debug: get(debugStore), seasonalProofSessionId }
 }
 
@@ -242,242 +242,276 @@ function connectTorrentPort (noticeAfter = 8) {
   return engineConnect.connect(noticeAfter)
 }
 
-connectTorrentPort().then(() => {
-  afterEngineConnected()
-  status.subscribe(value => TORRENT.updateNetwork(value))
-  const syncClientSettings = (value = settings.value) => {
-    const settingsVal = clientSettings(value)
-    if (JSON.stringify(_settings) !== JSON.stringify(settingsVal)) {
-      _settings = settingsVal
-      TORRENT.updateSettings(_settings)
+function handleTorrentRequest (opts) {
+  ELECTRON.showAndFocus()
+  const logOpts = opts?.base64 && typeof opts?.magnet === 'string'
+    ? { ...opts, magnet: `[base64:${opts.magnet.length} chars]` }
+    : opts
+  debug(`Got torrent request for:`, JSON.stringify(logOpts))
+  // A link opened outside the app asks first. Magnets go through askLinkDownload; external .torrent files confirm via askConfirm.
+  if (opts.outside) {
+    if (opts.base64 && typeof opts.magnet === 'string' && opts.magnet.length) {
+      import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
+        const ok = await askConfirm({
+          title: 'Add torrent file?',
+          message: 'An external app opened a .torrent file in Shiru. Only add torrent files from sources you trust.',
+          confirmLabel: 'Add torrent',
+          cancelLabel: 'Cancel'
+        })
+        if (ok) add(opts.magnet, null, null, null, true)
+      }).catch((err) => debug('external torrent confirm failed', err))
+      return
     }
+    askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: showLinkQuestion, details: errorDetailsOn() })
+    return
   }
-  settings.subscribe(value => syncClientSettings(value))
-  releaseIndexManifest.subscribe(() => syncClientSettings(settings.value))
+  // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
+  if (opts.own) {
+    return void ownDownload(opts.magnet, opts.own, { trackers: mergedTrackers(settings.value) })
+      .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
+      .catch((error) => debug('own download failed', error))
+  }
+  add(opts.magnet, null, null, null, opts.base64)
+}
 
-  window.addEventListener('add', (event) => add(event.detail.resolvedHash, event.detail.search, event.detail.resolvedHash)) // TODO: Circular Dependency (MediaHandler.svelte)
-  TORRENT.onCrash(() => {
-    console.error('Ooops! WebTorrent Crashed! A crash has been detected... The process has automatically been restarted.')
-    toast.dismiss()
-    toast.error('Downloads stopped and were started again', {
-      duration: 15000
+let engineStartPromise = null
+let tvWindowAddRegistered = false
+let tvOnRequestRegistered = false
+
+/**
+ * Start the local WebTorrent engine if it is not already started.
+ * On Desktop and Android Phone this runs automatically at boot.
+ * On Android TV (R528: no local downloads, often 1–2 GB RAM sticks paired to Shiru PC), it stays dormant until a local torrent stream is requested.
+ */
+export function ensureTorrentEngineStarted () {
+  if (engineStartPromise) return engineStartPromise
+  _settings = clientSettings(settings.value)
+  engineStartPromise = connectTorrentPort().then(() => {
+    afterEngineConnected()
+    status.subscribe(value => TORRENT.updateNetwork(value))
+    const syncClientSettings = (value = settings.value) => {
+      const settingsVal = clientSettings(value)
+      if (JSON.stringify(_settings) !== JSON.stringify(settingsVal)) {
+        _settings = settingsVal
+        TORRENT.updateSettings(_settings)
+      }
+    }
+    settings.subscribe(value => syncClientSettings(value))
+    releaseIndexManifest.subscribe(() => syncClientSettings(settings.value))
+
+    if (!tvWindowAddRegistered) {
+      tvWindowAddRegistered = true
+      window.addEventListener('add', (event) => add(event.detail.resolvedHash, event.detail.search, event.detail.resolvedHash)) // TODO: Circular Dependency (MediaHandler.svelte)
+    }
+    TORRENT.onCrash(() => {
+      console.error('Ooops! WebTorrent Crashed! A crash has been detected... The process has automatically been restarted.')
+      toast.dismiss()
+      toast.error('Downloads stopped and were started again', {
+        duration: 15000
+      })
+      torrentPortReady.value = false
+      // Reject any buffered File#done payload from the crashed worker before reconnecting.
+      rotateSeasonalProofSession()
+      _settings = clientSettings(settings.value)
+      // A second crash while the reconnect is still running: that run goes on (with the new settings) and sets the client up once.
+      if (!engineConnect.connecting) connectTorrentPort(5).then(() => afterEngineConnected()).catch(() => {})
     })
-    torrentPortReady.value = false
-    // Reject any buffered File#done payload from the crashed worker before reconnecting.
-    rotateSeasonalProofSession()
-    _settings = clientSettings(settings.value)
-    // A second crash while the reconnect is still running: that run goes on (with the new settings) and sets the client up once.
-    if (!engineConnect.connecting) connectTorrentPort(5).then(() => afterEngineConnected()).catch(() => {})
-  })
-  TORRENT.onRequest(opts => {
-    ELECTRON.showAndFocus()
-    const logOpts = opts?.base64 && typeof opts?.magnet === 'string'
-      ? { ...opts, magnet: `[base64:${opts.magnet.length} chars]` }
-      : opts
-    debug(`Got torrent request for:`, JSON.stringify(logOpts))
-    // A link opened outside the app asks first. Magnets go through askLinkDownload; external .torrent files confirm via askConfirm.
-    if (opts.outside) {
-      if (opts.base64 && typeof opts.magnet === 'string' && opts.magnet.length) {
-        import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
-          const ok = await askConfirm({
-            title: 'Add torrent file?',
-            message: 'An external app opened a .torrent file in Shiru. Only add torrent files from sources you trust.',
-            confirmLabel: 'Add torrent',
-            cancelLabel: 'Cancel'
-          })
-          if (ok) add(opts.magnet, null, null, null, true)
-        }).catch((err) => debug('external torrent confirm failed', err))
+    if (!tvOnRequestRegistered) {
+      tvOnRequestRegistered = true
+      TORRENT.onRequest(handleTorrentRequest)
+    }
+
+    const reuseUnchangedRows = (prevList, nextList) => {
+      if (!Array.isArray(prevList) || !prevList.length) return { changed: nextList.length > 0, list: nextList }
+      const prevByHash = new Map()
+      for (let i = 0; i < prevList.length; i++) {
+        const row = prevList[i]
+        if (row?.infoHash) prevByHash.set(row.infoHash, row)
+      }
+      let changed = prevList.length !== nextList.length
+      const merged = new Array(nextList.length)
+      for (let i = 0; i < nextList.length; i++) {
+        const next = nextList[i]
+        const prev = next?.infoHash ? prevByHash.get(next.infoHash) : null
+        if (prev && equal(prev, next)) {
+          merged[i] = prev
+          if (prevList[i] !== prev) changed = true
+        } else {
+          merged[i] = next
+          changed = true
+        }
+      }
+      return { changed, list: changed ? merged : prevList }
+    }
+
+    TORRENT.onStats(detail => {
+      // Finished downloads too (the engine lists a loaded one's episodes): their rows are kept for when they are no longer loaded.
+      for (const torrent of [detail.current, ...(detail.staging || []), ...(detail.seeding || [])]) {
+        if (torrent?.infoHash && Array.isArray(torrent.episodes) && torrent.episodes.length) {
+          episodeRowMemory.remember(torrent.infoHash, torrent.episodes, torrent.wholePackFallback)
+        }
+      }
+      const liveStaging = (detail.staging || []).filter((torrent) => !isUntracking(torrent?.infoHash))
+      const liveSeeding = (detail.seeding || []).filter((torrent) => !isUntracking(torrent?.infoHash))
+      const liveCurrent = (!detail.current?.infoHash || isUntracking(detail.current.infoHash)) ? {} : { ...detail.current }
+      // Skip store updates when the incoming snapshot is identical so 5s reports do not cascade across statusBridge/localDisk/decisionQueue/UI.
+      if (!equal(loadedTorrent.value, liveCurrent)) {
+        loadedTorrent.update(() => liveCurrent)
+      }
+      // A torrent resumed here moves to the downloading list at once; the worker lists it only once it has loaded it again. Until
+      // then (at most RESUME_GRACE_MS) the card stays, instead of vanishing from the Library for a few seconds (owner 2026-11-09).
+      const reported = new Set([...liveStaging, ...liveSeeding].map((torrent) => torrent?.infoHash))
+      const now = Date.now()
+      for (const [hash, at] of resumedAt) if (reported.has(hash) || now - at > RESUME_GRACE_MS) resumedAt.delete(hash)
+      const waiting = stagingTorrents.value.filter((torrent) => resumedAt.has(torrent.infoHash) && !reported.has(torrent.infoHash) && !isUntracking(torrent.infoHash))
+      const nextStaging = Array.from(new Map([...liveStaging, ...waiting].map(torrent => [torrent.infoHash, torrent])).values())
+      const stagingDiff = reuseUnchangedRows(stagingTorrents.value, nextStaging)
+      if (stagingDiff.changed) stagingTorrents.update(() => stagingDiff.list)
+      const nextSeeding = Array.from(new Map(liveSeeding.map(torrent => [torrent.infoHash, torrent])).values())
+      const seedingDiff = reuseUnchangedRows(seedingTorrents.value, nextSeeding)
+      if (seedingDiff.changed) seedingTorrents.update(() => seedingDiff.list)
+    })
+
+    TORRENT.onFiles(_files => {
+      debug(`Got files request:`, _files?.length)
+      files.set(_files)
+    })
+
+    // The worker has the only authoritative `File#done` signal and manifest.  Its payload is
+    // already narrowed by the independent runtime oracle; this layer only persists/reconciles
+    // child mappings, never reassigns the whole swarm to whichever target completed last.
+    TORRENT.onSeasonalFileMappings(detail => {
+      const hash = String(detail?.infoHash || '').trim().toLowerCase()
+      if (!hash) return
+      const run = seasonalProofRuns.get(hash)
+      if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofSessionId !== run.sessionId || detail?.proofRunId !== run.runId) {
+        debug(`Ignoring stale/unbound seasonal file proof for ${hash}`)
         return
       }
-      askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: showLinkQuestion, details: errorDetailsOn() })
-      return
-    }
-    // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
-    if (opts.own) {
-      return void ownDownload(opts.magnet, opts.own, { trackers: mergedTrackers(settings.value) })
-        .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
-        .catch((error) => debug('own download failed', error))
-    }
-    add(opts.magnet, null, null, null, opts.base64)
-  })
-
-  const reuseUnchangedRows = (prevList, nextList) => {
-    if (!Array.isArray(prevList) || !prevList.length) return { changed: nextList.length > 0, list: nextList }
-    const prevByHash = new Map()
-    for (let i = 0; i < prevList.length; i++) {
-      const row = prevList[i]
-      if (row?.infoHash) prevByHash.set(row.infoHash, row)
-    }
-    let changed = prevList.length !== nextList.length
-    const merged = new Array(nextList.length)
-    for (let i = 0; i < nextList.length; i++) {
-      const next = nextList[i]
-      const prev = next?.infoHash ? prevByHash.get(next.infoHash) : null
-      if (prev && equal(prev, next)) {
-        merged[i] = prev
-        if (prevList[i] !== prev) changed = true
-      } else {
-        merged[i] = next
-        changed = true
-      }
-    }
-    return { changed, list: changed ? merged : prevList }
-  }
-
-  TORRENT.onStats(detail => {
-    // Finished downloads too (the engine lists a loaded one's episodes): their rows are kept for when they are no longer loaded.
-    for (const torrent of [detail.current, ...(detail.staging || []), ...(detail.seeding || [])]) {
-      if (torrent?.infoHash && Array.isArray(torrent.episodes) && torrent.episodes.length) {
-        episodeRowMemory.remember(torrent.infoHash, torrent.episodes, torrent.wholePackFallback)
-      }
-    }
-    const liveStaging = (detail.staging || []).filter((torrent) => !isUntracking(torrent?.infoHash))
-    const liveSeeding = (detail.seeding || []).filter((torrent) => !isUntracking(torrent?.infoHash))
-    const liveCurrent = (!detail.current?.infoHash || isUntracking(detail.current.infoHash)) ? {} : { ...detail.current }
-    // Skip store updates when the incoming snapshot is identical so 5s reports do not cascade across statusBridge/localDisk/decisionQueue/UI.
-    if (!equal(loadedTorrent.value, liveCurrent)) {
-      loadedTorrent.update(() => liveCurrent)
-    }
-    // A torrent resumed here moves to the downloading list at once; the worker lists it only once it has loaded it again. Until
-    // then (at most RESUME_GRACE_MS) the card stays, instead of vanishing from the Library for a few seconds (owner 2026-11-09).
-    const reported = new Set([...liveStaging, ...liveSeeding].map((torrent) => torrent?.infoHash))
-    const now = Date.now()
-    for (const [hash, at] of resumedAt) if (reported.has(hash) || now - at > RESUME_GRACE_MS) resumedAt.delete(hash)
-    const waiting = stagingTorrents.value.filter((torrent) => resumedAt.has(torrent.infoHash) && !reported.has(torrent.infoHash) && !isUntracking(torrent.infoHash))
-    const nextStaging = Array.from(new Map([...liveStaging, ...waiting].map(torrent => [torrent.infoHash, torrent])).values())
-    const stagingDiff = reuseUnchangedRows(stagingTorrents.value, nextStaging)
-    if (stagingDiff.changed) stagingTorrents.update(() => stagingDiff.list)
-    const nextSeeding = Array.from(new Map(liveSeeding.map(torrent => [torrent.infoHash, torrent])).values())
-    const seedingDiff = reuseUnchangedRows(seedingTorrents.value, nextSeeding)
-    if (seedingDiff.changed) seedingTorrents.update(() => seedingDiff.list)
-  })
-
-  TORRENT.onFiles(_files => {
-    debug(`Got files request:`, _files?.length)
-    files.set(_files)
-  })
-
-  // The worker has the only authoritative `File#done` signal and manifest.  Its payload is
-  // already narrowed by the independent runtime oracle; this layer only persists/reconciles
-  // child mappings, never reassigns the whole swarm to whichever target completed last.
-  TORRENT.onSeasonalFileMappings(detail => {
-    const hash = String(detail?.infoHash || '').trim().toLowerCase()
-    if (!hash) return
-    const run = seasonalProofRuns.get(hash)
-    if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofSessionId !== run.sessionId || detail?.proofRunId !== run.runId) {
-      debug(`Ignoring stale/unbound seasonal file proof for ${hash}`)
-      return
-    }
-    replaceSeasonalFileMappings(hash, detail?.mappings)
-    // A target may become ready while the rest of its pack still downloads. Store activity
-    // does not necessarily change at the same instant as this precise child proof.
-    import('@/modules/seasonal/grab/statusBridge.js')
-      .then(({ requestStatusBridgeSync }) => requestStatusBridgeSync?.())
-      .catch(() => {})
-  })
-
-  // The engine's yes or no to `proveOnDisk`. One of an older run of this download is not this run's answer.
-  TORRENT.onSeasonalDiskProof?.(detail => {
-    const run = seasonalProofRuns.get(String(detail?.infoHash || '').trim().toLowerCase())
-    if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofRunId !== run.runId) return
-    import('@/modules/seasonal/grab/statusBridge.js')
-      .then(({ diskProofAnswered }) => diskProofAnswered?.(detail))
-      .catch(() => {})
-  })
-
-  TORRENT.onLoaded(detail => {
-    cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
-    debug(`Got loaded request for torrent:`, detail?.infoHash)
-    deduplicate(detail?.infoHash)
-  })
-
-  TORRENT.onAway?.(detail => {
-    debug(`Downloads whose folder cannot be reached:`, JSON.stringify(detail))
-    awayTorrents.set(new Set((Array.isArray(detail) ? detail : []).map(hash => String(hash).toLowerCase())))
-  })
-
-  TORRENT.onUntrack(detail => {
-    debug(`Got untrack request for torrent:`, JSON.stringify(detail))
-    const h = typeof detail === 'string' ? detail : detail?.hash
-    if (h) untrackingAt.delete(String(h).toLowerCase())
-    forgetSeasonalProofRun(h)
-    episodeRowMemory.forget(h)
-    stagedTargetMemory.forget(h)
-    deduplicate(h)
-  })
-
-  TORRENT.onUntrackMany?.(hashes => {
-    const list = Array.isArray(hashes) ? hashes.filter(Boolean) : []
-    if (!list.length) return
-    debug(`Got untrack_many for ${list.length} torrent(s)`)
-    for (const h of list) {
-      untrackingAt.delete(String(h).toLowerCase())
-      forgetSeasonalProofRun(h)
-    }
-    episodeRowMemory.forgetMany(list)
-    stagedTargetMemory.forgetMany(list)
-    deduplicateMany(list)
-  })
-
-  TORRENT.onStage(detail => {
-    stageReplay.taken(detail)
-    debug(`Staging torrent:`, JSON.stringify(detail))
-    const torrents = cache.getEntry(caches.GENERAL, 'stagingTorrents') || []
-    if (!torrents.includes(detail)) {
-      cache.setEntry(caches.GENERAL, 'stagingTorrents', Array.from(new Set([...torrents, detail])))
-    }
-    const found = structuredClone(seedingTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)) || completedTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)))
-    deduplicate(detail, 'seedingTorrents', 'completedTorrents')
-    if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail)) loadedTorrent.update(() => ({}))
-    if (found) (found.incomplete ? stagingTorrents : seedingTorrents).update(prev => [found, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail))])
-  })
-
-  TORRENT.onSeed(detail => {
-    stageReplay.taken(detail)
-    debug(`Seeding torrent:`, JSON.stringify(detail))
-    const torrents = cache.getEntry(caches.GENERAL, 'seedingTorrents') || []
-    if (!torrents.includes(detail)) cache.setEntry(caches.GENERAL, 'seedingTorrents', Array.from(new Set([...torrents, detail])))
-    deduplicate(detail, 'stagingTorrents', 'completedTorrents')
-    import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
-  })
-
-  TORRENT.onComplete(detail => {
-    stageReplay.taken(detail?.infoHash)
-    debug(`Completed torrent:`, JSON.stringify(detail))
-    const completedHash = normalizedSeasonalProofHash(detail?.infoHash)
-    // Keep a proof long enough for the exact target to transition ready, but never reuse its
-    // run token for a later re-stage: the worker object is about to be removed/persisted.
-    if (completedHash) terminalSeasonalProofRuns.add(completedHash)
-    const torrents = cache.getEntry(caches.GENERAL, 'completedTorrents') || []
-    if (!torrents.includes(detail?.infoHash)) cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...torrents, detail.infoHash])))
-    deduplicate(detail?.infoHash, 'stagingTorrents', 'seedingTorrents')
-    if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail.infoHash)) loadedTorrent.update(() => ({}))
-    completedTorrents.update(prev => [detail, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail.infoHash))])
-    import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
-  })
-
-  TORRENT.onCompletedStats(detail => {
-    debug('Got completed stats request')
-    completedTorrents.update(torrents => {
-      const byHash = new Map()
-      for (const torrent of (Array.isArray(detail) ? detail : [])) {
-        const key = String(torrent?.infoHash || '').toLowerCase()
-        if (key) byHash.set(key, torrent)
-      }
-      for (const torrent of (Array.isArray(torrents) ? torrents : [])) {
-        const key = String(torrent?.infoHash || '').toLowerCase()
-        if (key && !byHash.has(key)) byHash.set(key, torrent)
-      }
-      return Array.from(byHash.values())
+      replaceSeasonalFileMappings(hash, detail?.mappings)
+      // A target may become ready while the rest of its pack still downloads. Store activity
+      // does not necessarily change at the same instant as this precise child proof.
+      import('@/modules/seasonal/grab/statusBridge.js')
+        .then(({ requestStatusBridgeSync }) => requestStatusBridgeSync?.())
+        .catch(() => {})
     })
-    loadingSession.set(false)
-  })
 
-  TORRENT.onNotify(notify)
-}).catch(() => {})
+    // The engine's yes or no to `proveOnDisk`. One of an older run of this download is not this run's answer.
+    TORRENT.onSeasonalDiskProof?.(detail => {
+      const run = seasonalProofRuns.get(String(detail?.infoHash || '').trim().toLowerCase())
+      if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofRunId !== run.runId) return
+      import('@/modules/seasonal/grab/statusBridge.js')
+        .then(({ diskProofAnswered }) => diskProofAnswered?.(detail))
+        .catch(() => {})
+    })
+
+    TORRENT.onLoaded(detail => {
+      cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
+      debug(`Got loaded request for torrent:`, detail?.infoHash)
+      deduplicate(detail?.infoHash)
+    })
+
+    TORRENT.onAway?.(detail => {
+      debug(`Downloads whose folder cannot be reached:`, JSON.stringify(detail))
+      awayTorrents.set(new Set((Array.isArray(detail) ? detail : []).map(hash => String(hash).toLowerCase())))
+    })
+
+    TORRENT.onUntrack(detail => {
+      debug(`Got untrack request for torrent:`, JSON.stringify(detail))
+      const h = typeof detail === 'string' ? detail : detail?.hash
+      if (h) untrackingAt.delete(String(h).toLowerCase())
+      forgetSeasonalProofRun(h)
+      episodeRowMemory.forget(h)
+      stagedTargetMemory.forget(h)
+      deduplicate(h)
+    })
+
+    TORRENT.onUntrackMany?.(hashes => {
+      const list = Array.isArray(hashes) ? hashes.filter(Boolean) : []
+      if (!list.length) return
+      debug(`Got untrack_many for ${list.length} torrent(s)`)
+      for (const h of list) {
+        untrackingAt.delete(String(h).toLowerCase())
+        forgetSeasonalProofRun(h)
+      }
+      episodeRowMemory.forgetMany(list)
+      stagedTargetMemory.forgetMany(list)
+      deduplicateMany(list)
+    })
+
+    TORRENT.onStage(detail => {
+      stageReplay.taken(detail)
+      debug(`Staging torrent:`, JSON.stringify(detail))
+      const torrents = cache.getEntry(caches.GENERAL, 'stagingTorrents') || []
+      if (!torrents.includes(detail)) {
+        cache.setEntry(caches.GENERAL, 'stagingTorrents', Array.from(new Set([...torrents, detail])))
+      }
+      const found = structuredClone(seedingTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)) || completedTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)))
+      deduplicate(detail, 'seedingTorrents', 'completedTorrents')
+      if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail)) loadedTorrent.update(() => ({}))
+      if (found) (found.incomplete ? stagingTorrents : seedingTorrents).update(prev => [found, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail))])
+    })
+
+    TORRENT.onSeed(detail => {
+      stageReplay.taken(detail)
+      debug(`Seeding torrent:`, JSON.stringify(detail))
+      const torrents = cache.getEntry(caches.GENERAL, 'seedingTorrents') || []
+      if (!torrents.includes(detail)) cache.setEntry(caches.GENERAL, 'seedingTorrents', Array.from(new Set([...torrents, detail])))
+      deduplicate(detail, 'stagingTorrents', 'completedTorrents')
+      import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
+    })
+
+    TORRENT.onComplete(detail => {
+      stageReplay.taken(detail?.infoHash)
+      debug(`Completed torrent:`, JSON.stringify(detail))
+      const completedHash = normalizedSeasonalProofHash(detail?.infoHash)
+      // Keep a proof long enough for the exact target to transition ready, but never reuse its
+      // run token for a later re-stage: the worker object is about to be removed/persisted.
+      if (completedHash) terminalSeasonalProofRuns.add(completedHash)
+      const torrents = cache.getEntry(caches.GENERAL, 'completedTorrents') || []
+      if (!torrents.includes(detail?.infoHash)) cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...torrents, detail.infoHash])))
+      deduplicate(detail?.infoHash, 'stagingTorrents', 'seedingTorrents')
+      if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail.infoHash)) loadedTorrent.update(() => ({}))
+      completedTorrents.update(prev => [detail, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail.infoHash))])
+      import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
+    })
+
+    TORRENT.onCompletedStats(detail => {
+      debug('Got completed stats request')
+      completedTorrents.update(torrents => {
+        const byHash = new Map()
+        for (const torrent of (Array.isArray(detail) ? detail : [])) {
+          const key = String(torrent?.infoHash || '').toLowerCase()
+          if (key) byHash.set(key, torrent)
+        }
+        for (const torrent of (Array.isArray(torrents) ? torrents : [])) {
+          const key = String(torrent?.infoHash || '').toLowerCase()
+          if (key && !byHash.has(key)) byHash.set(key, torrent)
+        }
+        return Array.from(byHash.values())
+      })
+      loadingSession.set(false)
+    })
+
+    TORRENT.onNotify(notify)
+  }).catch(() => {
+    engineStartPromise = null
+  })
+  return engineStartPromise
+}
+
+if (SUPPORTS.isTV) {
+  tvWindowAddRegistered = true
+  window.addEventListener('add', (event) => add(event.detail.resolvedHash, event.detail.search, event.detail.resolvedHash))
+  tvOnRequestRegistered = true
+  TORRENT.onRequest(handleTorrentRequest)
+} else {
+  ensureTorrentEngineStarted()
+}
 
 export async function add(torrentID, search, hash, magnet, base64 = false) {
   if (torrentID) {
+    ensureTorrentEngineStarted()
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV) {
       const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
       if (!(await confirmCellularStream())) return

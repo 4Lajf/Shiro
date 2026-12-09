@@ -13,15 +13,19 @@ export default class HoldSpeed {
   #holdPointerId = null
   #holdPointerType = null
   #holdPointerTarget = null
+  #holdStartX = 0
+  #holdStartY = 0
   #suppressClick = false
   #suppressClickTarget = null
   #holdSession = 0
 
-  constructor (playPause) {
+  constructor (playPause, { onHoldActivate } = {}) {
     this.#playPause = playPause
+    this.#onHoldActivate = onHoldActivate || null
     return Object.assign(this.#init.bind(this), {
       subscribe: this.subscribe.bind(this),
       consumeClick: this.consumeClick.bind(this),
+      isHolding: () => this.#holdActive,
       handleKeyDown: this.handleKeyDown.bind(this),
       cancelHold: this.cancelHold.bind(this),
       stopHold: this.stopHold.bind(this),
@@ -30,6 +34,7 @@ export default class HoldSpeed {
       destroy: this.destroy.bind(this)
     })
   }
+  #onHoldActivate = null
 
   #init (node, options) {
     if (!options || !('engine' in options)) return this.#listen(node)
@@ -54,6 +59,7 @@ export default class HoldSpeed {
     const endPointerHold = this.#endPointerHold.bind(this)
     const listeners = [
       ['pointerdown', this.#startPointerHold.bind(this)],
+      ['pointermove', this.#movePointerHold.bind(this)],
       ['pointerup', endPointerHold],
       ['pointercancel', endPointerHold],
       ['lostpointercapture', endPointerHold],
@@ -71,7 +77,7 @@ export default class HoldSpeed {
 
   #scheduleHold () {
     if (this.#holdTimer || this.#holdActive || !this.engine || !this.src || this.externalPlayback) return false
-    this.#holdTimer = setTimeout(() => this.#activateHold(), 600)
+    this.#holdTimer = setTimeout(() => this.#activateHold(), 450)
     this.#holdTimer.unref?.()
     return true
   }
@@ -81,11 +87,16 @@ export default class HoldSpeed {
     if (!this.engine || !this.src || this.externalPlayback) return
 
     this.#holdActive = true
+    this.#onHoldActivate?.()
+    if (this.#holdPointerType === 'touch') {
+      try { navigator.vibrate?.(12) } catch {}
+    }
     this.#holdRate = this.engine.playbackRate || 1
     this.#holdWasPaused = this.engine.paused
     const nextRate = Math.min(16, Number((this.#holdRate * 2).toFixed(1)))
     this.engine.setRate(nextRate)
-    this.#showPlaybackRateTemporarily(nextRate)
+    clearTimeout(this.#playbackRateTimeout)
+    this.#indicator.set(`${Number(nextRate).toFixed(1)}x`)
 
     const session = ++this.#holdSession
     if (this.#holdWasPaused) {
@@ -121,7 +132,20 @@ export default class HoldSpeed {
       this.#holdPointerId = event.pointerId
       this.#holdPointerType = event.pointerType
       this.#holdPointerTarget = event.currentTarget
+      this.#holdStartX = event.clientX ?? 0
+      this.#holdStartY = event.clientY ?? 0
       try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
+    }
+  }
+
+  #movePointerHold (event) {
+    if (event.pointerId !== this.#holdPointerId || !this.#holdTimer || this.#holdActive) return
+    const dx = (event.clientX ?? 0) - this.#holdStartX
+    const dy = (event.clientY ?? 0) - this.#holdStartY
+    if (Math.hypot(dx, dy) > 10) {
+      clearTimeout(this.#holdTimer)
+      this.#holdTimer = null
+      this.#clearPointerState()
     }
   }
 

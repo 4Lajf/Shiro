@@ -436,6 +436,10 @@
     .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
 
   function onEpClick (ep) {
+    if (SUPPORTS.isPhone && available?.has?.(ep)) {
+      onPlay(card, ep)
+      return
+    }
     runEpisodeAction(clickAction, ep)
   }
 
@@ -679,7 +683,10 @@
   }
   .banner-fade {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: linear-gradient(to bottom, hsla(var(--dark-color-hsl), 0.2) 0%, hsla(var(--dark-color-hsl), 0.7) 55%, var(--dark-color) 100%);
     pointer-events: none;
   }

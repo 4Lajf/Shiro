@@ -20,6 +20,8 @@ import { raiseMenu, dropNativeEcho, MENU_OWNER } from './heldMenu.js'
  * time holds, so the tip is tried once more after this long, if focus is still there.
  */
 const FOCUS_RETRY_MS = 400
+/** Dwell delay before a focus tooltip opens on TV so rapid D-pad navigation stays completely clean while R145/R152 still hold. */
+const TV_FOCUS_DWELL_MS = 700
 
 /** Whether the app runs on a TV (a remote, no keyboard): the `tv` class on the page, or a screen with neither hover nor a pointer. */
 function onTV () {
@@ -63,13 +65,24 @@ export function focusTipSpot (box, rect, view, gap) {
   return { left: Math.max(gap, left), top: Math.max(gap, top) }
 }
 
-/** Puts a tip shown by focus at its spot under or above `rect`. @param {HTMLElement | null} tip @param {DOMRect} rect @param {number} gap */
-function placeForFocus (tip, rect, gap) {
+/** Puts a tip shown by focus at its spot under or above `rect`. @param {HTMLElement | null} tip @param {DOMRect} rect @param {number} gap @param {boolean} [preferTop] */
+function placeForFocus (tip, rect, gap, preferTop = false) {
   if (!tip) return
   const box = tip.getBoundingClientRect()
-  const spot = focusTipSpot(box, rect, { width: window.innerWidth, height: window.innerHeight }, gap)
-  tip.style.left = `${spot.left}px`
-  tip.style.top = `${spot.top}px`
+  const view = { width: window.innerWidth, height: window.innerHeight }
+  const spot = focusTipSpot(box, rect, view, gap)
+  let left = spot.left
+  let top = spot.top
+  if (preferTop) {
+    if (rect.top - gap - box.height >= gap) {
+      top = rect.top - gap - box.height
+    } else if (rect.right + gap * 2 + box.width <= view.width - gap) {
+      left = rect.right + gap * 2
+      top = Math.max(gap, Math.round(rect.top + (rect.height - box.height) / 2))
+    }
+  }
+  tip.style.left = `${left}px`
+  tip.style.top = `${top}px`
 }
 
 /** Puts plain text with a hover text in the focus order where there is no hover. On TV, plain labels/countdowns
@@ -77,7 +90,7 @@ function placeForFocus (tip, rect, gap) {
  * while standalone plain-text tips outside cards (e.g. Details stats/spoiler tags) remain reachable per R145/R152.
  * @param {Element} el */
 function giveFocusStop (el) {
-  if (onTV() && el.closest?.(`${MENU_OWNER}, .small-card-ct, .episode-card, .full-card-ct, .week-entry`)) {
+  if (onTV() && el.closest?.(`${MENU_OWNER}, .small-card-ct, .episode-card, .full-card-ct, .week-entry, .hero-facts, .hero-meta, .hero-kicker`)) {
     if (el.hasAttribute(FOCUS_STOP)) {
       el.removeAttribute('tabindex')
       el.removeAttribute(FOCUS_STOP)
@@ -106,7 +119,8 @@ function swallowNextClick () {
 function focusedByKeys (target) {
   try {
     if (!(target instanceof Element)) return false
-    return target.matches(':focus-visible') || (onTV() && target === document.activeElement)
+    if (onTV() && target === document.activeElement) return true
+    return target.matches(':focus-visible')
   } catch {
     return false
   }
@@ -259,13 +273,20 @@ export function hoverTip (node, param) {
 
   function onFocusIn (e) {
     if (!hasContent() || !focusedByKeys(e.target)) return
+    clearTimeout(timer)
     // Under the element (or below the whole card on TV so the tip never covers the focused show's title),
     // or above it when there is no room below; never beside it over its neighbours (review of 4 Dec + council review).
     const showUnder = () => {
+      if (!node.isConnected || !node.contains(document.activeElement)) return
       const anchor = onTV() ? (node.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? node) : node
       const rect = anchor.getBoundingClientRect()
+      const preferTop = onTV() && node.dataset?.shiruTipPlace === 'top'
       showFor(rect.left - GAP, rect.bottom)
-      placeForFocus(tip, rect, GAP)
+      placeForFocus(tip, rect, GAP, preferTop)
+    }
+    if (onTV()) {
+      timer = setTimeout(() => { timer = null; showUnder() }, TV_FOCUS_DWELL_MS)
+      return
     }
     showUnder()
     if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (node.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
@@ -663,8 +684,18 @@ export function installTitleTips () {
     if (!focusedByKeys(e.target)) return
     const el = titled(e.target)
     if (!el) return
+    clearTimeout(timer)
     // Under the element, or above it when there is no room below; never beside it over its neighbours (review of 4 Dec).
-    const showUnder = () => { const rect = el.getBoundingClientRect(); showFor(el, rect.left - GAP, rect.bottom); placeForFocus(tip, rect, GAP) }
+    const showUnder = () => {
+      if (!el.isConnected || !el.contains(document.activeElement)) return
+      const rect = el.getBoundingClientRect()
+      showFor(el, rect.left - GAP, rect.bottom)
+      placeForFocus(tip, rect, GAP)
+    }
+    if (onTV()) {
+      timer = setTimeout(() => { timer = null; showUnder() }, TV_FOCUS_DWELL_MS)
+      return
+    }
     showUnder()
     if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (el.isConnected && el.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }

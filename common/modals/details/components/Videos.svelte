@@ -24,7 +24,8 @@
 
   $: extras = showVideoExtras(media)
   $: sources = videoSourcesFor(media, $extras)
-  $: videos = sources.filter((source) => source.youtubeId || source.videoUrl)
+  // Openings & endings have their own ThemeSongs section, so keep Trailers & Videos for trailers, PVs, and music videos.
+  $: videos = sources.filter((source) => source.source !== 'animethemes' && (source.youtubeId || source.videoUrl))
   $: present = videos.length > 0
   $: completed = media?.mediaListEntry?.status === 'COMPLETED'
 
@@ -421,8 +422,11 @@
   }
   .now-nsfw {
     border-style: solid;
+    border-color: rgba(239, 68, 68, 0.45);
     border-color: color-mix(in srgb, var(--danger-color) 45%, transparent);
+    background: rgba(127, 29, 29, 0.65);
     background: color-mix(in srgb, var(--danger-color) 24%, hsla(var(--black-color-hsl), 0.55));
+    color: #fca5a5;
     color: color-mix(in srgb, var(--danger-color) 35%, hsl(var(--white-color-hsl)));
   }
   .theme-video {
@@ -436,7 +440,10 @@
     color: hsl(var(--white-color-hsl));
   }
   .shade {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: linear-gradient(to top, hsla(var(--black-color-hsl), 0.82) 0%, hsla(var(--black-color-hsl), 0.18) 48%, hsla(var(--black-color-hsl), 0.28) 100%);
     transition: opacity .2s ease;
   }
@@ -488,6 +495,60 @@
     border-color: hsla(var(--white-color-hsl), 0.14);
     color: hsla(var(--white-color-hsl), 0.85);
   }
+  /* Android TV WebView: avoid backdrop-filter blur over trailer/video overlays + clean inset/spotlight focus treatments. */
+  :global(:root.tv) .spoiler-gate,
+  :global(:root.tv) .play-mark,
+  :global(:root.tv) .now-badge {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(14, 16, 22, 0.88);
+  }
+  :global(:root.tv) .browser-tab {
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .poster :global(img) {
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+  :global(:root.tv) .poster {
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
+  }
+  :global(:root.tv) .poster:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: var(--tv-shadow-card) !important;
+  }
+  :global(:root.tv) .poster:focus :global(img) {
+    transform: scale(1.06);
+  }
+  :global(:root.tv) .spoiler-gate {
+    translate: none;
+    transform: translate(-50%, -50%);
+  }
+  :global(:root.tv) .play-mark {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    translate: none;
+    transform: translate(-50%, -50%);
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease, color 120ms ease;
+  }
+  :global(:root.tv) .poster:focus .play-mark {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: translate(-50%, -50%) scale(var(--tv-scale-icon, 1.12));
+  }
+  :global(:root.tv) .browser-tab:focus,
+  :global(:root.tv) .tab-nav:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .browser-tab:focus .tab-icon,
+  :global(:root.tv) .tab-nav:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+    opacity: 1;
+  }
   .now-meta {
     font-size: 1.1rem;
     font-weight: 600;
@@ -507,7 +568,10 @@
     overflow-wrap: anywhere;
   }
   .fallback {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     gap: 1.2rem;
     background: hsla(var(--black-color-hsl), 0.55);
   }

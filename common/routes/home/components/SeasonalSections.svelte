@@ -10,11 +10,13 @@
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
+  import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import TodayTimelineRow from './TodayTimelineRow.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { openScheduleForDay } from '@/modules/seasonal/scheduleStores.js'
   import { computeHomeSectionOrder } from '@/modules/homeLayout.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { popoverPop } from '@/modules/motion.js'
 
   import {
     airingCards,
@@ -59,7 +61,9 @@
   let missingButton
   async function turnAutoGrabOn (e) {
     if (!KEEPS_DOWNLOAD_RECORDS || autoOn) return
-    const moveFocus = e?.type === 'keydown' || e?.detail === 0 || e?.currentTarget?.matches?.(':focus-visible')
+    let keyVisible = false
+    try { keyVisible = !!e?.currentTarget?.matches?.(':focus-visible') } catch {}
+    const moveFocus = e?.type === 'keydown' || e?.detail === 0 || keyVisible
     updateSeasonalSettings({ autoGrab: true, autoGrabOffered: true })
     toast.message('Automatic downloads on')
     if (moveFocus) {
@@ -209,10 +213,10 @@
     {/if}
   {:else}
     {#if !signedIn}
-      <div class="px-20">
-        <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
+      <div class="px-20 phone-signin-wrap">
+        <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span>Sign in to see your own shows here.</span>
-          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {/if}
@@ -269,7 +273,7 @@
                       <ChevronDown size="1.4rem" class={backlogNoteOpen ? 'backlog-chev open' : 'backlog-chev'} />
                     </button>
                     {#if backlogNoteOpen}
-                      <div class="backlog-popover" role="dialog" data-popover aria-label={backlogWords.title}>
+                      <div class="backlog-popover" role="dialog" data-popover aria-label={backlogWords.title} in:popoverPop={{ duration: 150 }} out:popoverPop={{ duration: 110, out: true }}>
                         <h4>{backlogWords.title}</h4>
                         <p>
                           {#if backlogSkippedCount > 0}
@@ -333,7 +337,7 @@
           {#if Object.keys($scheduleCredited).length}
             <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
             <div class="text-muted font-size-12 mb-20 schedule-credit">
-              Some delay dates from <button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
             </div>
           {/if}
         </div>
@@ -362,6 +366,14 @@
             </div>
             {#if $catchUpCards.length}
               <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
+            {:else if $missedStatus === 'loading'}
+              <div class="position-relative" aria-busy="true">
+                <div class="sk-catchup-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">
+                  {#each Array.from({ length: 8 }) as _, i (i)}
+                    <SmallCardSk airingLine />
+                  {/each}
+                </div>
+              </div>
             {:else}
               <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
             {/if}
@@ -379,6 +391,16 @@
 <style>
   .catchup-head {
     gap: 0.65rem;
+  }
+  .sk-catchup-row {
+    margin: 0 -0.5rem;
+    overflow-x: hidden;
+  }
+  .sk-catchup-row > :global(*) {
+    flex-shrink: 0;
+  }
+  .sk-catchup-row :global(.item.small-card) {
+    width: 19rem !important;
   }
   .catchup-title-btn {
     color: inherit;
@@ -582,5 +604,50 @@
   }
   .backlog-solid-btn:hover {
     background: #e6e7ea;
+  }
+  :global(:root.tv) .catchup-title-btn {
+    border-radius: 0.65rem;
+    padding: 0.3rem 0.9rem !important;
+    margin: -0.3rem -0.9rem !important;
+  }
+  :global(:root.tv) .backlog-solid-btn {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .backlog-solid-btn:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    transform: scale(var(--tv-scale-cta, 1.065)) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+
+  /* Android Phone Sign-In row polish (:root.phone only) */
+  :global(:root.phone) .phone-signin-wrap {
+    padding-inline: 16px !important;
+  }
+  :global(:root.phone) .phone-signin-row {
+    min-height: 56px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--phone-surface-1, hsl(220, 10%, 11%));
+    justify-content: space-between;
+    gap: 12px;
+    border: 0 !important;
+  }
+  :global(:root.phone) .phone-signin-cta {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 8px !important;
+    background: #ffffff !important;
+    color: hsl(220, 12%, 7%) !important;
+    font-weight: 700 !important;
+    font-size: 13px !important;
   }
 </style>

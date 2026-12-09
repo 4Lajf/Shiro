@@ -172,21 +172,6 @@ export function attachMpv (appInstance) {
     return controller.shaderManager.listShaders()
   })
 
-  ipcMain.handle('mpv:installAnime4K', async (event) => {
-    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
-    try {
-      return await controller.shaderManager.installAnime4K()
-    } catch (err) {
-      log?.warn?.('[mpv] installAnime4K failed:', err?.message || err)
-      return { ok: false, error: err?.message || 'Could not install Anime4K' }
-    }
-  })
-
-  ipcMain.handle('mpv:removeAnime4K', (event) => {
-    if (!fromMainApp(event)) return { ok: false }
-    return controller.shaderManager.removeAnime4K()
-  })
-
   ipcMain.handle('mpv:importShaders', async (event) => {
     if (!fromMainApp(event)) return { ok: false, cancelled: true }
     const picked = await dialog.showOpenDialog(appInstance.mainWindow, {

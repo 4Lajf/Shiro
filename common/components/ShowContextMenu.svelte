@@ -9,7 +9,9 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
-  import { grabShow, grabMissing, grabEntireAnime } from '@/modules/seasonal/grab/client.js'
+  import { grabShow, grabMissing, grabEntireAnime, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
+  import { waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
@@ -26,6 +28,7 @@
   import { remoteServerEnabled, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
 
   /** How many notes used before the menu offers as one press each. */
   const QUICK_NOTES = 2
@@ -47,15 +50,32 @@
   $: airedCount = Math.max(0, card?.latestAired || 0)
   $: watchedCount = Math.min(Math.max(0, card?.progress || 0), airedCount || card?.progress || 0)
   $: behindCount = Math.max(0, card?.behind || (airedCount - watchedCount))
+  /** True watched progress from the user's list (0 if not tracked on any list yet, even on public airing cards). */
+  $: actualWatched = media?.mediaListEntry
+    ? Math.min(Math.max(0, Number(media.mediaListEntry.progress) || 0), airedCount || Number(media.mediaListEntry.progress) || 0)
+    : (signedIn ? watchedCount : 0)
+  $: menuProgress = (() => {
+    if (!menuRendered || !airedCount || !media?.id) return null
+    const downloaded = SUPPORTS.isTV ? 0 : countOnDiskEpisodes(media.id, $localDiskMap)
+    const disk = SUPPORTS.isTV ? { behind: Math.max(0, airedCount - actualWatched), ready: 0, missing: 0 } : countBehindDisk({ media, progress: actualWatched, latestAired: airedCount }, $localDiskMap)
+    const events = SUPPORTS.isTV ? [] : ($grabQueue || []).filter((ev) => ev?.anilistId === media.id)
+    const waiting = SUPPORTS.isTV ? 0 : Math.min(disk.missing, waitingBehind(events, { progress: actualWatched, aired: airedCount, now: Date.now(), onDisk: (ep) => !!$localDiskMap?.[`${media.id}:${ep}`] }))
+    const missing = SUPPORTS.isTV ? 0 : Math.max(0, disk.missing - waiting)
+    const wRatio = Math.min(1, Math.max(0, actualWatched / airedCount))
+    const rRatio = SUPPORTS.isTV ? 0 : Math.min(1 - wRatio, Math.max(0, disk.ready / airedCount))
+    const mRatio = SUPPORTS.isTV ? 0 : Math.min(1 - wRatio - rRatio, Math.max(0, missing / airedCount))
+    return { watched: actualWatched, downloaded, missing, waiting, aired: airedCount, wRatio, rRatio, mRatio }
+  })()
+  $: effectiveBehind = media?.mediaListEntry
+    ? Math.max(0, airedCount - actualWatched)
+    : (signedIn ? behindCount : Math.max(0, airedCount - (menuProgress?.downloaded || 0)))
   /** The episode the menu acts on: the card's own episode, else the next unwatched aired one. */
   $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? (Number(card?.nextEpisode) || watchedCount + 1) : null)
   // Which of the four top rows are greyed, why, and the episode "Find downloads", "Play" and "Download" are about
-  // (showMenuRows.js): signed out, those three work for the newest aired episode, as a plain click on the card does (owner
-  // 2026-11-10: the default view must work with no AniList sign-in; 2026-11-13: "Download" too). Whether the viewer is signed
-  // in is read each time the menu opens.
+  // (showMenuRows.js): signed out, those work offline too with no sign-in required.
   let signedIn = true
   // Compute menu-only derived state lazily while the menu is open so 200+ closed cards do zero work on store updates.
-  $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn }) : null
+  $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: effectiveBehind, signedIn }) : null
   $: showCfg = menuOpen ? ($seasonalSettings.perShow?.[media?.id] || null) : null
   $: showEnabled = showCfg?.enabled !== false
   $: hasShowOverride = !!(showCfg && (showCfg.preferredGroup || showCfg.autoGrabGroup || showCfg.allowUntrusted || showCfg.titleOverrides?.length || showCfg.episodeNumbering || showCfg.episodeOffset != null))
@@ -86,6 +106,12 @@
    * Place a fixed menu at viewport (clientX, clientY), then correct if a
    * transformed/filtered ancestor still skews getBoundingClientRect.
    */
+  let menuRendered = false
+  let menuShown = false
+  let lastMenuOpen = false
+  let menuOpenRaf = 0
+  let menuCloseTimer = null
+
   function clampMenu (clientX, clientY) {
     if (!menuEl) return
     const pad = 8
@@ -94,22 +120,75 @@
     let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
     let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
 
-    menuEl.style.left = `${x}px`
-    menuEl.style.top = `${y}px`
-
-    const rect = menuEl.getBoundingClientRect()
-    const dx = x - rect.left
-    const dy = y - rect.top
-    if (dx || dy) {
-      x += dx
-      y += dy
+    if (menuLayerEl && menuLayerEl.parentNode !== document.body) {
       menuEl.style.left = `${x}px`
       menuEl.style.top = `${y}px`
+      const rect = menuEl.getBoundingClientRect()
+      const dx = x - rect.left
+      const dy = y - rect.top
+      if (dx || dy) {
+        x += dx
+        y += dy
+      }
     }
 
     menuX = x
     menuY = y
   }
+
+  async function syncMenuOpen () {
+    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
+    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
+    sheetDragY = 0
+    sheetDragging = false
+    sheetDidDrag = false
+    menuRendered = true
+    if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
+      menuShown = true
+      return
+    }
+    await tick()
+    if (!menuOpen) return
+    ensureBody(menuLayerEl)
+    void menuEl?.offsetHeight
+    menuOpenRaf = requestAnimationFrame(() => {
+      menuOpenRaf = 0
+      if (menuOpen) menuShown = true
+    })
+  }
+
+  async function syncMenuClose () {
+    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
+    sheetDragging = false
+    if (sheetDragY > 0) {
+      await tick()
+      if (menuOpen) return
+      void menuEl?.offsetHeight
+      sheetDragY = 0
+    }
+    menuShown = false
+    if (menuCloseTimer) clearTimeout(menuCloseTimer)
+    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : (SUPPORTS.isPhone ? 230 : 120)
+    if (delay === 0) {
+      menuRendered = false
+    } else {
+      menuCloseTimer = setTimeout(() => {
+        menuCloseTimer = null
+        if (!menuOpen) menuRendered = false
+      }, delay)
+    }
+  }
+
+  $: if (menuOpen !== lastMenuOpen) {
+    lastMenuOpen = menuOpen
+    if (menuOpen) syncMenuOpen()
+    else syncMenuClose()
+  }
+
+  onDestroy(() => {
+    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
+    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
+  })
 
   /** Open the menu at a mouse event's position (a card's `contextmenu`). */
   export async function open (e) {
@@ -123,14 +202,15 @@
     // The notes used most, read when the menu opens: a closed menu reads nothing.
     try { quickNotes = getKnownNoteLabels([], { limit: QUICK_NOTES }) } catch { quickNotes = [] }
     menuByKeys = openedByKeys()
+    if (SUPPORTS.isPhone) {
+      try { navigator.vibrate?.(18) } catch {}
+    }
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
-    clampMenu(clientX, clientY)
-    requestAnimationFrame(() => {
-      ensureBody(menuLayerEl)
+    if (!SUPPORTS.isPhone) {
       clampMenu(clientX, clientY)
-    })
+    }
   }
 
   export function close () {
@@ -259,10 +339,11 @@
   }
 
   function downloadMissing () {
-    if (!airedCount || behindCount < 1) return
-    const count = behindCount
+    if (!airedCount || effectiveBehind < 1) return
+    const progressForGrab = media?.mediaListEntry ? actualWatched : (signedIn ? watchedCount : 0)
+    const count = effectiveBehind
     return runGrab(
-      () => grabMissing({ anilistId: media.id, progress: card.progress, latestAired: card.latestAired }),
+      () => grabMissing({ anilistId: media.id, progress: progressForGrab, latestAired: card.latestAired, media }),
       `Downloading ${count || 1} missing episode${count === 1 ? '' : 's'}`
     )
   }
@@ -354,19 +435,159 @@
     const res = await saveAnimeNote(media, label)
     if (res?.ok) toast.success(showName(), { description: res.addedToPlanning ? `Note: ${shortNote(label)}. Added to Planning.` : `Note: ${shortNote(label)}` })
   }
+
+  let sheetDragStartY = 0
+  let sheetDragStartTime = 0
+  let sheetDragY = 0
+  let sheetDragging = false
+  let sheetDidDrag = false
+  $: sheetScrimOpacity = sheetDragY > 0 ? Math.max(0.15, 1 - sheetDragY / 300) : 1
+  function onSheetTouchStart (e) {
+    if (!SUPPORTS.isPhone || !e.touches?.length) return
+    sheetDragStartY = e.touches[0].clientY
+    sheetDragStartTime = Date.now()
+    sheetDragY = 0
+    sheetDragging = true
+    sheetDidDrag = false
+  }
+  function onSheetTouchMove (e) {
+    if (!sheetDragging || !e.touches?.length) return
+    const dy = e.touches[0].clientY - sheetDragStartY
+    if (Math.abs(dy) > 6) sheetDidDrag = true
+    sheetDragY = dy > 0 ? dy : 0
+  }
+  function onSheetTouchEnd () {
+    if (!sheetDragging) return
+    const elapsed = Math.max(1, Date.now() - sheetDragStartTime)
+    const velocity = sheetDragY / elapsed
+    sheetDragging = false
+    if (sheetDragY > 68 || (sheetDragY > 24 && velocity > 0.45)) {
+      close()
+    } else {
+      sheetDragY = 0
+    }
+  }
+  function onSheetHandleClick () {
+    if (sheetDidDrag) { sheetDidDrag = false; return }
+    close()
+  }
 </script>
 
-{#if menuOpen}
-  <div class='menu-layer' bind:this={menuLayerEl} use:portal>
-    <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
-    <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+{#if menuRendered}
+  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={SUPPORTS.isPhone} bind:this={menuLayerEl} use:portal>
+    <button
+      type='button'
+      class='menu-backdrop'
+      class:sheet-dragging={sheetDragging}
+      aria-label='Close menu'
+      style:opacity={SUPPORTS.isPhone && sheetDragY > 0 ? sheetScrimOpacity : null}
+      on:click={close}
+      on:contextmenu|preventDefault={close}
+    ></button>
+    <div
+      bind:this={menuEl}
+      class='card-menu'
+      class:phone-action-sheet={SUPPORTS.isPhone}
+      class:sheet-dragging={sheetDragging}
+      style:left={!SUPPORTS.isPhone ? `${menuX}px` : null}
+      style:top={!SUPPORTS.isPhone ? `${menuY}px` : null}
+      style:transform={SUPPORTS.isPhone && sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : null}
+      role='menu'
+    >
+      {#if SUPPORTS.isPhone}
+        <div
+          class='phone-sheet-handle-wrap'
+          role='button'
+          tabindex='-1'
+          aria-label='Drag down to close'
+          on:touchstart|passive={onSheetTouchStart}
+          on:touchmove|passive={onSheetTouchMove}
+          on:touchend={onSheetTouchEnd}
+          on:touchcancel={onSheetTouchEnd}
+          on:click={onSheetHandleClick}
+        >
+          <div class='phone-sheet-handle'></div>
+        </div>
+        <div
+          class='phone-sheet-header'
+          on:touchstart|passive={onSheetTouchStart}
+          on:touchmove|passive={onSheetTouchMove}
+          on:touchend={onSheetTouchEnd}
+          on:touchcancel={onSheetTouchEnd}
+        >
+          {#if media?.coverImage?.medium || media?.coverImage?.large}
+            <img src={media.coverImage.medium || media.coverImage.large} alt='' class='phone-sheet-poster' />
+          {/if}
+          <div class='phone-sheet-meta'>
+            <div class='phone-sheet-title'>{showName()}</div>
+            {#if rows?.openEpisode != null}
+              <div class='phone-sheet-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
+            {:else if airedCount}
+              <div class='phone-sheet-sub'>{airedCount} aired episode{airedCount === 1 ? '' : 's'}</div>
+            {/if}
+          </div>
+        </div>
+        {#if menuProgress}
+          <div class='menu-progress phone-sheet-progress' aria-label='Episode progress breakdown'>
+            <div class='mp-bar' aria-hidden='true'>
+              {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
+              {#if menuProgress.rRatio > 0}<span class='mp-seg ready' style='width: {menuProgress.rRatio * 100}%'></span>{/if}
+              {#if menuProgress.mRatio > 0}<span class='mp-seg missing' style='width: {menuProgress.mRatio * 100}%'></span>{/if}
+            </div>
+            <div class='mp-stats'>
+              <span class='mp-stat' class:is-zero={menuProgress.watched === 0}><span class='mp-dot watched'></span><strong>{menuProgress.watched}</strong> watched</span>
+              <span class='mp-stat' class:is-zero={menuProgress.downloaded === 0}><span class='mp-dot ready'></span><strong>{menuProgress.downloaded}</strong> saved</span>
+              <span class='mp-stat' class:is-zero={menuProgress.missing === 0}><span class='mp-dot missing'></span><strong>{menuProgress.missing}</strong> missing</span>
+              {#if menuProgress.waiting > 0}
+                <span class='mp-stat'><span class='mp-dot waiting'></span><strong>{menuProgress.waiting}</strong> waiting</span>
+              {/if}
+              <span class='mp-aired'>{menuProgress.aired} aired</span>
+            </div>
+          </div>
+        {/if}
+      {:else if SUPPORTS.isTV && media}
+        <div class='tv-menu-header' aria-hidden='true'>
+          <div class='tv-menu-title'>{showName()}</div>
+          {#if menuProgress}
+            <div class='mp-bar tv-mp-bar'>
+              {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
+            </div>
+            <div class='mp-stats tv-mp-stats'>
+              <span class='mp-stat' class:is-zero={menuProgress.watched === 0}><span class='mp-dot watched'></span><strong>{menuProgress.watched}</strong> watched</span>
+              <span class='mp-aired'>{menuProgress.aired} aired</span>
+            </div>
+          {:else if rows?.openEpisode != null}
+            <div class='tv-menu-sub'>Episode {rows.openEpisode}{airedCount ? ` of ${airedCount}` : ''}</div>
+          {:else if airedCount}
+            <div class='tv-menu-sub'>{airedCount} aired episode{airedCount === 1 ? '' : 's'}</div>
+          {/if}
+        </div>
+      {:else if menuProgress}
+        <div class='menu-progress' aria-label='Episode progress breakdown'>
+          <div class='mp-bar' aria-hidden='true'>
+            {#if menuProgress.wRatio > 0}<span class='mp-seg watched' style='width: {menuProgress.wRatio * 100}%'></span>{/if}
+            {#if menuProgress.rRatio > 0}<span class='mp-seg ready' style='width: {menuProgress.rRatio * 100}%'></span>{/if}
+            {#if menuProgress.mRatio > 0}<span class='mp-seg missing' style='width: {menuProgress.mRatio * 100}%'></span>{/if}
+          </div>
+          <div class='mp-stats'>
+            <span class='mp-stat' class:is-zero={menuProgress.watched === 0}><span class='mp-dot watched'></span><strong>{menuProgress.watched}</strong> watched</span>
+            <span class='mp-stat' class:is-zero={menuProgress.downloaded === 0}><span class='mp-dot ready'></span><strong>{menuProgress.downloaded}</strong> saved</span>
+            <span class='mp-stat' class:is-zero={menuProgress.missing === 0}><span class='mp-dot missing'></span><strong>{menuProgress.missing}</strong> missing</span>
+            {#if menuProgress.waiting > 0}
+              <span class='mp-stat'><span class='mp-dot waiting'></span><strong>{menuProgress.waiting}</strong> waiting</span>
+            {/if}
+            <span class='mp-aired'>{menuProgress.aired} aired</span>
+          </div>
+        </div>
+        <div class='menu-sep'></div>
+      {/if}
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
       <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
            "Find downloads", not in his list, stays below them (R445, answered for him). -->
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
            it offers sending the download there. -->
@@ -374,7 +595,7 @@
         <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
           <Download size='1.8rem' class='menu-icon' />
           <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
-          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
         {#if !SUPPORTS.isTV}
           <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
@@ -394,20 +615,20 @@
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
            enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
-      <button type='button' class='card-menu-item' disabled>
+      <button type='button' class='card-menu-item phone-hide-placeholder' disabled>
         <MonitorPlay size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>{!SUPPORTS.isTV && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
+        <span class='menu-gesture'>{!SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
       </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
-        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+        <span class='menu-item-text'>{rows.openEpisode != null ? `${SUPPORTS.isTV && !$remoteServerEnabled ? 'Find releases' : 'Find downloads'} for episode ${rows.openEpisode}` : (SUPPORTS.isTV && !$remoteServerEnabled ? 'Find releases' : 'Find downloads')}</span>
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
-        {#if !SUPPORTS.isTV && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
+        {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
       </button>
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>
@@ -458,3 +679,246 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .menu-layer:not(.menu-open) {
+    pointer-events: none;
+  }
+  .menu-layer:not(.phone-action-layer) .card-menu {
+    transform-origin: top left;
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.97);
+    transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .menu-layer.menu-open:not(.phone-action-layer) .card-menu {
+    opacity: 1;
+    transform: none;
+  }
+  .menu-layer:not(.menu-open):not(.phone-action-layer) .card-menu {
+    transition: opacity 105ms cubic-bezier(0.4, 0, 1, 1), transform 105ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  .phone-action-layer .menu-backdrop {
+    background: rgba(0, 0, 0, 0.62) !important;
+    opacity: 0;
+    transition: opacity 210ms ease;
+  }
+  .phone-action-layer.menu-open .menu-backdrop {
+    opacity: 1;
+  }
+  .phone-action-layer:not(.menu-open) .menu-backdrop {
+    transition: opacity 170ms ease;
+  }
+  .phone-action-layer .menu-backdrop.sheet-dragging {
+    transition: none;
+  }
+  .card-menu.phone-action-sheet {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: min(78vh, calc(100vh - 48px)) !important;
+    max-height: min(78dvh, calc(100dvh - 48px)) !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: var(--phone-sheet, hsl(220, 10%, 13%)) !important;
+    border: 0 !important;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.09) !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding: 0 12px max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+    box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55) !important;
+    transform: translate3d(0, 100%, 0);
+    transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .phone-action-layer.menu-open .card-menu.phone-action-sheet {
+    transform: translate3d(0, 0, 0);
+  }
+  .phone-action-layer:not(.menu-open) .card-menu.phone-action-sheet {
+    transition: transform 210ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  .card-menu.phone-action-sheet.sheet-dragging {
+    transition: none;
+  }
+  :global(:root.tv) .menu-layer .card-menu,
+  :global(:root.tv) .menu-layer .menu-backdrop {
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .menu-layer .card-menu,
+    .menu-layer .menu-backdrop {
+      transition: none !important;
+    }
+  }
+  .phone-sheet-handle-wrap {
+    padding: 10px 0 8px;
+    display: flex;
+    justify-content: center;
+    touch-action: none;
+  }
+  .phone-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(0, 0%, 100%, 0.24);
+  }
+  .phone-sheet-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 8px 12px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--phone-hairline, hsla(0, 0%, 100%, 0.07));
+  }
+  .phone-sheet-poster {
+    width: 38px;
+    height: 54px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .phone-sheet-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .phone-sheet-title {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 700;
+    color: hsla(0, 0%, 100%, 0.94);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .phone-sheet-sub {
+    font-size: 12.5px;
+    line-height: 16px;
+    color: hsla(0, 0%, 100%, 0.6);
+    margin-top: 2px;
+  }
+  .phone-action-sheet :global(.card-menu-item) {
+    min-height: 48px !important;
+    padding: 10px 12px !important;
+    border-radius: 12px !important;
+    font-size: 15px !important;
+    font-weight: 600;
+    gap: 12px !important;
+    transition: background-color 0.12s ease !important;
+  }
+  .phone-action-sheet :global(.card-menu-item:active:not(:disabled)) {
+    background: hsla(0, 0%, 100%, 0.1) !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .phone-action-sheet :global(.card-menu-item.phone-hide-placeholder) {
+    display: none !important;
+  }
+  .phone-action-sheet :global(.menu-sep) {
+    margin: 6px 4px !important;
+    background: var(--phone-hairline, hsla(0, 0%, 100%, 0.07)) !important;
+  }
+  .tv-menu-header {
+    padding: 0.5rem 1.2rem 0.9rem;
+    margin-bottom: 0.45rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    max-width: 34rem;
+  }
+  .tv-menu-title {
+    font-size: 1.55rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #ffffff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tv-menu-sub {
+    font-size: 1.25rem;
+    color: rgba(255, 255, 255, 0.62);
+    margin-top: 0.2rem;
+  }
+  .menu-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.55rem 0.9rem 0.6rem;
+    user-select: none;
+  }
+  .menu-progress.phone-sheet-progress {
+    padding: 0 6px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid hsla(0, 0%, 100%, 0.07);
+    gap: 6px;
+  }
+  .tv-mp-bar {
+    margin-top: 0.55rem;
+  }
+  .tv-mp-stats {
+    margin-top: 0.45rem;
+    font-size: 1.25rem;
+  }
+  .mp-bar {
+    display: flex;
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    background: hsla(0, 0%, 100%, 0.1);
+    overflow: hidden;
+  }
+  .mp-seg {
+    height: 100%;
+    flex-shrink: 0;
+  }
+  .mp-seg.watched { background: var(--current-color, #3db4f2); background: color-mix(in srgb, var(--current-color, #3db4f2) 85%, transparent); }
+  .mp-seg.ready { background: #e6b422; }
+  .mp-seg.missing { background: var(--dropped-color, #e85d75); background: color-mix(in srgb, var(--dropped-color, #e85d75) 85%, transparent); }
+  .mp-stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.85rem;
+    font-size: 1.12rem;
+    line-height: 1.25;
+    color: hsla(var(--white-color-hsl), 0.66);
+    font-variant-numeric: tabular-nums;
+  }
+  .phone-sheet-progress .mp-stats {
+    gap: 4px 10px;
+    font-size: 11.5px;
+  }
+  .mp-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .mp-stat strong {
+    font-weight: 700;
+    color: #fff;
+  }
+  .mp-stat.is-zero {
+    opacity: 0.45;
+  }
+  .mp-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .phone-sheet-progress .mp-dot {
+    width: 6px;
+    height: 6px;
+  }
+  .mp-dot.watched { background: var(--current-color, #3db4f2); background: color-mix(in srgb, var(--current-color, #3db4f2) 92%, white); }
+  .mp-dot.ready { background: #e6b422; }
+  .mp-dot.missing { background: var(--dropped-color, #e85d75); background: color-mix(in srgb, var(--dropped-color, #e85d75) 92%, white); }
+  .mp-dot.waiting { background: transparent; box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55); }
+  .mp-aired {
+    margin-left: auto;
+    color: hsla(var(--white-color-hsl), 0.44);
+    font-weight: 500;
+  }
+</style>

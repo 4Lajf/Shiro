@@ -47,8 +47,8 @@ export const PLAYER_KEYBIND_CATALOG = Object.freeze([
   // Audio & Subtitles
   { id: 'volume_up', defaultCode: 'ArrowUp', category: 'Audio & Subtitles', desc: 'Volume Up' },
   { id: 'volume_down', defaultCode: 'ArrowDown', category: 'Audio & Subtitles', desc: 'Volume Down' },
-  { id: 'mpv_vol_down', defaultCode: 'Digit9', category: 'Audio & Subtitles', desc: 'Volume Down (Alt Key)' },
-  { id: 'mpv_vol_up', defaultCode: 'Digit0', category: 'Audio & Subtitles', desc: 'Volume Up (Alt Key)' },
+  { id: 'mpv_vol_down', defaultCode: 'Digit9', category: 'Audio & Subtitles', desc: 'Volume Down (Key 9)' },
+  { id: 'mpv_vol_up', defaultCode: 'Digit0', category: 'Audio & Subtitles', desc: 'Volume Up (Key 0)' },
   { id: 'volume_off', defaultCode: 'KeyM', category: 'Audio & Subtitles', desc: 'Toggle Mute' },
   { id: 'toggle_gain', defaultCode: 'KeyV', category: 'Audio & Subtitles', desc: 'Toggle Volume Boost' },
   { id: 'cycle_audio', defaultCode: 'KeyJ', category: 'Audio & Subtitles', desc: 'Cycle Audio Track' },
@@ -235,13 +235,14 @@ function syncLiveStore (idToCode) {
  */
 export function registerPlayerKeybinds (defaultsByCode, bindsStore) {
   liveBindsStore = bindsStore
-  const catalogIds = new Set(PLAYER_KEYBIND_CATALOG.map((c) => c.id))
+  const catalogById = new Map(PLAYER_KEYBIND_CATALOG.map((c) => [c.id, c]))
   const byId = {}
   const staticByCode = {}
   for (const [code, entry] of Object.entries(defaultsByCode || {})) {
     if (!entry?.id) continue
-    if (catalogIds.has(entry.id)) {
-      byId[entry.id] = { ...entry, defaultCode: code, code }
+    const catalogMeta = catalogById.get(entry.id)
+    if (catalogMeta) {
+      byId[entry.id] = { ...entry, desc: catalogMeta.desc, defaultCode: code, code }
     } else {
       staticByCode[code] = { ...entry, code }
     }

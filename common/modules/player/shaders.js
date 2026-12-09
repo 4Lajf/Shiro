@@ -6,10 +6,7 @@
  */
 
 export const ANIME4K_RELEASE = Object.freeze({
-  version: '4.0.1',
-  url: 'https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip',
-  sha256: '139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7',
-  sizeLabel: '776 KB'
+  version: '4.0.1'
 })
 
 // Built-in lightweight zero-download mpv GLSL hook (works identically on OpenGL, gpu-next, PC, Android, and TV).
@@ -208,7 +205,7 @@ export const SHADER_PRESETS = Object.freeze([
     gpuLoad: 'Light',
     costDots: '●○○',
     requiresAnime4K: false,
-    summary: 'Gentle built-in edge crispness with zero download.',
+    summary: 'Gentle edge crispness with minimal GPU usage.',
     bestFor: 'Safe on phones, Android TVs, and laptops.',
     sharpen: 0,
     builtinFiles: ['shiru-anime-fast.glsl'],

@@ -33,7 +33,7 @@
 {:else if type === 'full'}
 
   {#await card.data}
-    <FullCardSk />
+    <FullCardSk {variables} />
   {:then data}
     {#if data}
       <FullCard {data} {variables} />

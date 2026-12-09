@@ -118,6 +118,7 @@ const androidDefaults = {
   setMediaSession: noopVoid,
   exitPiP: noopVoid,
   hideStatusBar: noopVoid,
+  showStatusBar: noopVoid,
   /** @param {'LIGHT' | 'DARK'} style */
   setSystemStyle: (style = 'LIGHT') => {},
   requestFileAccess: async () => ({ granted: true }),
@@ -193,6 +194,7 @@ const remoteHostDefaults = {
   syncLibrary: async () => false,
   syncProgress: async () => false,
   syncProfile: async () => null,
+  syncAccounts: async () => false,
   sendCast: async () => ({ ok: false, error: 'Desktop only' }),
   runStorageCleanup: async () => ({ ok: false, deleted: [], freedBytes: 0 }),
   discoverLan: async () => [],
@@ -227,8 +229,6 @@ const mpvDefaults = {
   screenshot: async () => null,
   getThumbnail: async () => null,
   listShaders: async () => ({ ok: false, supported: false, anime4kInstalled: false, anime4kCount: 0, customShaders: [] }),
-  installAnime4K: async () => ({ ok: false, error: 'Shader installation is not available on this platform' }),
-  removeAnime4K: async () => ({ ok: false }),
   importShaders: async () => ({ ok: false, cancelled: true, imported: [], rejected: [] }),
   importShaderContent: async () => ({ ok: false, error: 'Not supported on this platform' }),
   deleteCustomShader: async () => ({ ok: false }),
@@ -253,6 +253,16 @@ const mpvDefaults = {
   onEvent: () => noopVoid,
   onFrameRendered: () => noopVoid
 }
+const lanSyncDefaults = {
+  supported: false,
+  configure: async () => ({ running: false, peers: [] }),
+  syncSnapshot: async () => false,
+  broadcastDelta: async () => false,
+  triggerDiscovery: async () => false,
+  getStatus: async () => ({ running: false, peers: [] }),
+  onRemoteUpdate: () => noopVoid,
+  onPeersChange: () => noopVoid
+}
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
  * nothing). The bridges were taken whole, so one member missing on one system was a call of `undefined`: on Android the
@@ -267,4 +277,5 @@ export const ANDROID = filled(window.android, androidDefaults)
 export const ELECTRON = filled(window.electron, electronDefaults)
 export const LOCAL_INDEX = filled(window.localIndex, localIndexDefaults)
 export const REMOTE_HOST = filled(window.remoteHost, remoteHostDefaults)
+export const LAN_SYNC = filled(window.lanSync, lanSyncDefaults)
 export const MPV = filled(window.mpv, mpvDefaults)

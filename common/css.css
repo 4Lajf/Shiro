@@ -360,6 +360,98 @@
   --default-html-font-size: 0.64vw;
   --default-html-font-size-1600: 0.64vw;
   --default-html-font-size-1920: 0.64vw;
+
+  /* Native TV Design System tokens (strictly scoped to :root.tv; PC and :root.phone untouched). */
+  --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tv-ease-out: cubic-bezier(0.4, 0, 1, 1);
+  --tv-in: 180ms;
+  --tv-out: 120ms;
+  --tv-color-dur: 110ms;
+  --tv-rail-dur: 180ms;
+
+  --tv-radius-card: var(--base-border-radius, 0.4rem);
+  --tv-scale-poster: 1.1;
+  --tv-scale-wide: 1.08;
+  --tv-scale-full: 1.04;
+  --tv-scale-cta: 1.065;
+  --tv-scale-btn: 1.05;
+  --tv-scale-icon: 1.14;
+
+  --tv-frame: 0rem;
+  --tv-hairline: 0rem;
+  --tv-rim: rgba(255, 255, 255, 0.28);
+  --tv-surface-focus: #f4f6fb;
+  --tv-ink-focus: #0e1015;
+  --tv-primary-rest-bg: rgba(255, 255, 255, 0.2);
+  --tv-primary-rest-border: transparent;
+  --tv-fill-row: rgba(255, 255, 255, 0.2);
+  --tv-fill-row-active: rgba(255, 255, 255, 0.11);
+  --tv-dim-text: rgba(255, 255, 255, 0.68);
+  --tv-lit-text: #ffffff;
+
+  --tv-shadow-card: 0 1.8rem 3.4rem -0.6rem rgba(0, 0, 0, 0.88), 0 0.5rem 1.2rem rgba(0, 0, 0, 0.6);
+  --tv-shadow-pill: 0 1rem 2.4rem -0.4rem rgba(0, 0, 0, 0.72), 0 0.3rem 0.8rem rgba(0, 0, 0, 0.45);
+  --tv-shadow-disc: 0 0.7rem 1.8rem -0.3rem rgba(0, 0, 0, 0.65);
+
+  --tv-z-focus: 15;
+  --tv-safe-x: 4.5rem;
+  --tv-safe-y: 3.2rem;
+  --tv-row-edge: 10rem;
+}
+:root.tv.tv-fast-nav {
+  --tv-in: 0ms;
+  --tv-out: 0ms;
+  --tv-color-dur: 0ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root.tv {
+    --tv-in: 0ms;
+    --tv-out: 0ms;
+    --tv-color-dur: 0ms;
+    --tv-rail-dur: 0ms;
+    --tv-scale-poster: 1;
+    --tv-scale-wide: 1;
+    --tv-scale-full: 1;
+    --tv-scale-cta: 1;
+    --tv-scale-btn: 1;
+    --tv-scale-icon: 1;
+  }
+  :root.phone {
+    --phone-in: 0ms;
+    --phone-out: 0ms;
+    --phone-tap: 0ms;
+  }
+  .favourite,
+  .skeloader::before,
+  .skeleton-img {
+    animation: none !important;
+  }
+  .load-in {
+    animation-duration: 0.01ms !important;
+  }
+}
+/* Hide desktop scrollbars on TV — a remote never drags a scrollbar. */
+:root.tv *,
+:root.tv *::-webkit-scrollbar {
+  scrollbar-width: none !important;
+}
+:root.tv *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+/* Avoid expensive backdrop-filter fill-rate cliffs on Android TV WebViews. */
+:root.tv .bg-blur {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(14, 16, 22, 0.92);
+}
+/* Keep toasts comfortably inside TV overscan safe area. */
+:root.tv [data-sonner-toaster][data-x-position='right'] {
+  right: var(--tv-safe-x) !important;
+}
+:root.tv [data-sonner-toaster][data-y-position='top'] {
+  top: var(--tv-safe-y) !important;
 }
 
 @media (min-width: 769px) {
@@ -441,7 +533,7 @@
 }
 
 a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-toast] > button), fieldset:not([disabled]):active, optgroup:not([disabled]):active, option:not([disabled]):active, select:not([disabled]):active, details:active, [tabindex]:not([disabled], [tabindex="-1"], [aria-hidden="true"], .seekbar, .dropdown, .scoring, .not-reactive, input, textarea):active, [controls]:active {
-  transition: box-shadow 0.1s ease, filter 0.1s ease !important;
+  transition: transform 0.09s ease, box-shadow 0.1s ease, filter 0.1s ease !important;
   filter: brightness(0.95) contrast(1.05) !important;
   box-shadow: 0 0 2rem hsla(var(--black-color-hsl), 0.1), 0 .4rem .6rem hsla(var(--black-color-hsl), 0.05) !important;
   transform: translateY(0.15rem) !important;
@@ -877,6 +969,10 @@ body {
   opacity: 0;
   pointer-events: none;
 }
+:root.tv .transparent {
+  opacity: 0;
+  pointer-events: none;
+}
 
 .opacity-55 {
   opacity: .55;
@@ -886,7 +982,10 @@ body {
 }
 
 .inset-0 {
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 .gap-5 {
@@ -923,27 +1022,46 @@ img[src=''], img[src=' '] {
 *:focus-visible {
   outline: none;
 }
-/* Keyboard and TV-remote focus shows a clear ring, so the focused item can be found; a mouse click shows none (owner
+/* Keyboard focus shows a clear ring, so the focused item can be found; a mouse click shows none (owner
    2026-11-03: "it still has a weird outline when clicked"). tabindex -1 targets (modals, the seekbar) are focused by
-   code, not moved to, and stay plain. */
-*:focus-visible:not(input, textarea, select, [tabindex='-1']) {
+   code, not moved to, and stay plain. :where() preserves exact original specificity on PC and Phone. */
+:where(:root:not(.tv)) *:focus-visible:not(input, textarea, select, [tabindex='-1']) {
   border-radius: .5rem;
   box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
 /* A text field or list counts as keyboard-focused even when it was clicked, so with a mouse it shows only its caret.
-   On a phone or TV, where there is no mouse, it gets the ring too. */
+   On a phone, where there is no mouse, it gets the ring too. */
 @media (hover: none), (pointer: coarse) {
-  input:focus-visible, textarea:focus-visible, select:focus-visible {
+  :where(:root:not(.tv)) input:focus-visible,
+  :where(:root:not(.tv)) textarea:focus-visible,
+  :where(:root:not(.tv)) select:focus-visible {
     border-radius: .5rem;
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
   }
 }
-:root.tv input:focus-visible, :root.tv textarea:focus-visible, :root.tv select:focus-visible {
-  border-radius: .5rem;
-  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+/* On a TV, text fields use a clean fill-only highlight with zero box outline and zero zoom (R256).
+   Uses :focus alone (no :focus-visible twin) so Chromium WebViews 80-85 never drop the rule. */
+:root.tv input:focus,
+:root.tv textarea:focus,
+:root.tv select:focus {
+  outline: none !important;
+  background-color: rgba(255, 255, 255, 0.28) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
 }
-.btn-secondary:focus-visible {
+:root.tv input:focus::placeholder,
+:root.tv textarea:focus::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+  opacity: 1 !important;
+}
+:where(:root:not(.tv)) .btn-secondary:focus-visible {
   box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
+}
+@media (hover: none) and (pointer: none) {
+  :where(:root:not(.tv)) .btn-secondary:focus-visible {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
 }
 /* A switch or tick box hides its real box: the ring goes on the drawn one (a TV remote landing on a switch in Settings showed
    nothing, 3 Dec). */
@@ -952,18 +1070,12 @@ img[src=''], img[src=' '] {
   /* A dark gap between the switch and the ring: on a switch that is on (blue) the ring alone ran into it. */
   box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
 }
-/* On a TV the remote's focus is the only pointer: a white button (Watch Now) gets the same ring as every other control, where a
-   hairline could not be seen from a sofa. */
-@media (hover: none) and (pointer: none) {
-  .btn-secondary:focus-visible {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
-  }
-}
-/* Native Android TV focus presentation:
-   - Dense controls (inputs, selects, headers, icon buttons) get a crisp inner white ring so they NEVER clip
-     inside headers, cover adjacent labels ("Unlimited", "On", mic icon), or alter layout positioning.
-   - Cards & primary CTAs get the iconic Android TV outer white ring + translucent halo + 1.03x elevation lift.
-   Applied on both :focus and :focus-visible so programmatic focus on boot, route change, or modal open is always visible. */
+/* Native Android TV 6-tier focus & elevation system:
+   - Replaces the old blanket 2.5px white box and 10px wrapper outline+halo with native TV zoom,
+     crisp artwork hairlines, inverted solid-white pills/discs, and clean inset row highlights.
+   - Compositor-friendly focus motion (transform + opacity on cards/discs; never animates box-shadow, outline, width, or filter).
+   - Chromium WebView 80-106 compatible: no :focus-visible in TV selector lists, no Level 4 :not(a, b), no inset shorthand.
+   - Strictly scoped to :root.tv — PC (Electron) and Android Phone (:root.phone) are untouched. */
 :root.tv a[href],
 :root.tv button,
 :root.tv input,
@@ -971,97 +1083,315 @@ img[src=''], img[src=' '] {
 :root.tv textarea,
 :root.tv [tabindex]:not([tabindex='-1']) {
   scroll-margin-block: 6rem;
-  scroll-margin-inline: 5rem;
+  scroll-margin-inline: 6rem;
 }
-:root.tv *:focus:not([tabindex='-1'], .modal, .modal-soft, .modal-soft-dialog),
-:root.tv *:focus-visible:not([tabindex='-1'], .modal, .modal-soft, .modal-soft-dialog) {
-  outline: none !important;
-  box-shadow: inset 0 0 0 2.5px #ffffff !important;
+/* Quiet fill-only fallback for uncategorized leaf controls that don't belong to a specific TV tier below.
+   Kept at (0,3,0) — strictly below every Tier 1-6 rule (0,3,1 / 0,4,0+) — so tier rules always win,
+   while uncategorized controls get a clean native TV fill highlight with zero web-style box outlines. */
+:root.tv *:focus {
+  outline: none;
+  background-color: rgba(255, 255, 255, 0.2);
+  box-shadow: none !important;
 }
-:root.tv .episode-card,
-:root.tv .small-card-ct,
-:root.tv .poster-hitbox,
-:root.tv .full-card-ct,
-:root.tv .week-entry,
-:root.tv .hero-btn,
-:root.tv .cta {
-  transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 0.14s ease, outline-color 0.12s ease;
+:root.tv [data-shiru-tip-stop]:focus {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  border-radius: var(--base-border-radius, 0.4rem);
+  box-shadow: 0 0 0 0.4rem rgba(255, 255, 255, 0.2) !important;
 }
-:root.tv .episode-card:focus,
-:root.tv .episode-card:focus-visible,
+:root.tv [tabindex='-1']:focus,
+:root.tv [role='listbox']:focus,
+:root.tv .modal:focus,
+:root.tv .modal-soft:focus,
+:root.tv .modal-soft-dialog:focus {
+  background-color: transparent;
+  box-shadow: none !important;
+}
+/* Real tactile OK/Enter press feedback on TV (driven by click.js .tv-pressed + :active fallback). */
+:root.tv .tv-pressed:not(input):not(textarea):not(select):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row),
+:root.tv a[href]:active,
+:root.tv button:not([disabled]):not(.not-reactive):active,
+:root.tv [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row):not(input):not(textarea):active {
+  transition: transform 75ms ease !important;
+  filter: none !important;
+  transform: scale(0.97) !important;
+}
+:root.tv .small-card-ct.tv-pressed .item,
+:root.tv .seasonal-card-ct.tv-pressed .item,
+:root.tv .episode-card.zoom-hover.tv-pressed .item {
+  transition: transform 75ms ease !important;
+  transform: scale(1.03) !important;
+}
+:root.tv .small-card-ct:active,
+:root.tv .seasonal-card-ct:active,
+:root.tv .episode-card:active,
+:root.tv .full-card-ct:active,
+:root.tv .week-entry:active,
+:root.tv .library-row:active,
+:root.tv select:not([disabled]):active,
+:root.tv [data-sonner-toast] > button:not([disabled]):not(.not-reactive):active {
+  transition: none !important;
+  filter: none !important;
+  transform: none !important;
+}
+
+/* Tier 1 — Artwork & Card Wrappers: NEVER ring or scale the padded wrapper; elevate stacking only.
+   Inner visual surfaces (.item, .poster-box, .image, .full-card) handle zoom, hairline, and shadow. */
 :root.tv .small-card-ct:focus,
-:root.tv .small-card-ct:focus-visible,
-:root.tv .poster-hitbox:focus,
-:root.tv .poster-hitbox:focus-visible,
+:root.tv .small-card-ct:focus-within,
+:root.tv .seasonal-card-ct:focus,
+:root.tv .seasonal-card-ct:focus-within,
+:root.tv .episode-card.zoom-hover:focus,
+:root.tv .episode-card.zoom-hover:focus-within,
 :root.tv .full-card-ct:focus,
-:root.tv .full-card-ct:focus-visible,
-:root.tv .week-entry:focus,
-:root.tv .week-entry:focus-visible,
-:root.tv .hero-btn:focus,
-:root.tv .hero-btn:focus-visible,
-:root.tv .cta:focus,
-:root.tv .cta:focus-visible {
+:root.tv .full-card-ct:focus-within {
   position: relative;
-  z-index: 6;
-  outline: 3px solid #ffffff !important;
-  outline-offset: 2px !important;
-  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.2), 0 10px 24px rgba(0, 0, 0, 0.52) !important;
+  z-index: var(--tv-z-focus);
+  outline: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
-:root.tv .episode-card:focus,
-:root.tv .episode-card:focus-visible,
-:root.tv .small-card-ct:focus,
-:root.tv .small-card-ct:focus-visible,
-:root.tv .poster-hitbox:focus,
-:root.tv .poster-hitbox:focus-visible,
-:root.tv .full-card-ct:focus,
-:root.tv .full-card-ct:focus-visible,
-:root.tv .hero-btn:focus,
-:root.tv .hero-btn:focus-visible,
-:root.tv .cta:focus,
-:root.tv .cta:focus-visible {
-  transform: scale(1.03);
+:root.tv .poster-hitbox:focus {
+  outline: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
-:root.tv .sidebar .nav-link:focus,
-:root.tv .sidebar .nav-link:focus-visible {
-  background: rgba(255, 255, 255, 0.16) !important;
+
+/* Tier 2 — Buttons, Primary/Secondary CTAs, Dialog & Prompt Buttons */
+:root.tv .btn,
+:root.tv .dialog-btn,
+:root.tv .prompt-btn,
+:root.tv .cta {
+  transition: transform var(--tv-out) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+/* Dark / translucent buttons invert to a crisp solid-white pill with dark ink + lift (Apple TV / Google TV style). */
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus,
+:root.tv .dialog-btn:not(.dialog-btn-primary):not(.dialog-btn-danger):focus,
+:root.tv .prompt-btn:not(.prompt-btn-primary):focus,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus {
+  z-index: 8;
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  transform: scale(var(--tv-scale-btn));
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus svg,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus span:not(.badge),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus div:not(.badge),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus small:not(.badge),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus h1,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus h2,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus h3,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus h4,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus p,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus strong,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):focus label,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus svg,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus span:not(.badge) {
+  color: var(--tv-ink-focus) !important;
+}
+:root.tv .btn.long-button:focus {
+  transform: none !important;
+}
+/* Destructive buttons keep their clear red cue + white ink/icons on TV focus everywhere (including .text-danger, square trash icons & ConfirmButton). */
+:root.tv .btn.btn-danger:not(.btn-square):focus,
+:root.tv .btn.btn-danger-dim:not(.btn-square):focus,
+:root.tv .btn.text-danger:not(.btn-square):focus,
+:root.tv .dialog-btn.dialog-btn-danger:not(.dialog-btn-primary):focus {
+  z-index: 8;
+  outline: none !important;
+  background: #e53953 !important;
   color: #ffffff !important;
-  box-shadow: inset 0 0 0 2.5px #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  transform: scale(var(--tv-scale-btn));
+}
+:root.tv .btn.btn-danger:not(.btn-square):focus svg,
+:root.tv .btn.btn-danger:not(.btn-square):focus span,
+:root.tv .btn.btn-danger:not(.btn-square):focus div,
+:root.tv .btn.btn-danger:not(.btn-square):focus small,
+:root.tv .btn.btn-danger-dim:not(.btn-square):focus svg,
+:root.tv .btn.btn-danger-dim:not(.btn-square):focus span,
+:root.tv .btn.btn-danger-dim:not(.btn-square):focus div,
+:root.tv .btn.btn-danger-dim:not(.btn-square):focus small,
+:root.tv .btn.text-danger:not(.btn-square):focus svg,
+:root.tv .btn.text-danger:not(.btn-square):focus span,
+:root.tv .btn.text-danger:not(.btn-square):focus div,
+:root.tv .btn.text-danger:not(.btn-square):focus small,
+:root.tv .dialog-btn.dialog-btn-danger:not(.dialog-btn-primary):focus svg,
+:root.tv .dialog-btn.dialog-btn-danger:not(.dialog-btn-primary):focus span {
+  color: #ffffff !important;
+}
+/* Golden Rule of Native TV ("Solid White = Focus, only one white surface on screen at a time"):
+   Primary/secondary white buttons rest in elevated translucent slate so the single focused control pops in pure white + dark ink. */
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger),
+:root.tv .dialog-btn.dialog-btn-primary,
+:root.tv .prompt-btn.prompt-btn-primary {
+  background: var(--tv-primary-rest-bg) !important;
+  color: #ffffff !important;
+  border-color: var(--tv-primary-rest-border) !important;
+  opacity: 1 !important;
+  transition: transform var(--tv-out) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger) svg,
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger) span:not(.badge),
+:root.tv .dialog-btn.dialog-btn-primary svg,
+:root.tv .prompt-btn.prompt-btn-primary svg {
+  color: #ffffff !important;
+}
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus,
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus,
+:root.tv .dialog-btn.dialog-btn-primary:focus,
+:root.tv .prompt-btn.prompt-btn-primary:focus {
+  z-index: 8;
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-cta));
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus svg,
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus span:not(.badge),
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus svg,
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge),
+:root.tv .dialog-btn.dialog-btn-primary:focus svg,
+:root.tv .dialog-btn.dialog-btn-primary:focus span:not(.badge),
+:root.tv .prompt-btn.prompt-btn-primary:focus svg,
+:root.tv .prompt-btn.prompt-btn-primary:focus span:not(.badge) {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* Tier 3 — Icon & Close Buttons: keep Shiru's existing rectangular rounding (never 50% circles), solid white surface on focus. */
+:root.tv .btn-square,
+:root.tv button.close,
+:root.tv .modal-close {
+  border-radius: var(--base-border-radius, 0.4rem) !important;
+  transition: transform var(--tv-out) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .btn-square:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus,
+:root.tv button.close:focus,
+:root.tv .modal-close:focus {
+  z-index: 8;
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus {
+  opacity: 1 !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .btn-square:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):focus svg,
+:root.tv button.close:focus svg,
+:root.tv .modal-close:focus svg {
+  color: var(--tv-ink-focus) !important;
+}
+:root.tv .btn.btn-square.btn-danger:focus,
+:root.tv .btn.btn-square.btn-danger-dim:focus,
+:root.tv .btn.btn-square.text-danger:focus {
+  z-index: 8;
+  outline: none !important;
+  background: #e53953 !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .btn.btn-square.btn-danger:focus svg,
+:root.tv .btn.btn-square.btn-danger-dim:focus svg,
+:root.tv .btn.btn-square.text-danger:focus svg {
+  color: #ffffff !important;
+}
+
+/* Tier 4 — Sidebar Navigation Rail: solid white rectangular focus surface + dark ink (unfocused active page keeps subtle fill). */
+:root.tv .sidebar .nav-link {
+  transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .sidebar .nav-link:focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-radius: var(--base-border-radius, 0.4rem) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
 }
 :root.tv .sidebar .nav-link:focus .nav-link-text,
-:root.tv .sidebar .nav-link:focus-visible .nav-link-text,
 :root.tv .sidebar .nav-link:focus > span,
-:root.tv .sidebar .nav-link:focus-visible > span {
-  color: #ffffff !important;
+:root.tv .sidebar .nav-link:focus svg {
+  color: var(--tv-ink-focus) !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+:root.tv .sidebar .nav-link:focus .more-icon span {
+  background: var(--tv-ink-focus) !important;
+}
+:root.tv .sidebar .nav-link:focus .noselect {
+  opacity: 1 !important;
+}
+
+/* Tier 6 — Switches, Checkboxes & Range Sliders (uses box-shadow so WebView < 94 follows pill border-radius). */
+:root.tv .custom-switch label::after {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
 }
 :root.tv .custom-switch input[type='checkbox']:focus + label::before,
-:root.tv .custom-switch input[type='checkbox']:focus-visible + label::before,
-:root.tv .custom-checkbox input[type='checkbox']:focus + label::before,
-:root.tv .custom-checkbox input[type='checkbox']:focus-visible + label::before {
-  outline: 2px solid #ffffff !important;
-  outline-offset: 1px !important;
-  box-shadow: none !important;
+:root.tv .custom-checkbox input[type='checkbox']:focus + label::before {
+  outline: none !important;
+  box-shadow: 0 0 0 0.28rem #ffffff, var(--tv-shadow-disc) !important;
+}
+:root.tv .custom-switch input[type='checkbox']:focus + label::after {
+  transform: translate3d(0, -50%, 0) scale(1.14);
+}
+:root.tv .custom-switch input[type='checkbox']:checked:focus + label::after {
+  transform: translate3d(1.8rem, -50%, 0) scale(1.14);
 }
 :root.tv .custom-switch input[type='checkbox']:focus,
 :root.tv .custom-checkbox input[type='checkbox']:focus {
   outline: none !important;
   box-shadow: none !important;
+  background-color: transparent !important;
 }
-:root.tv .btn-secondary:focus-visible,
-:root.tv .btn-secondary:focus {
-  box-shadow: inset 0 0 0 2.5px #ffffff, 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
+/* Range sliders: never draw a rectangular box around the slider — thicken track and spotlight the thumb. */
+:root.tv input[type='range']:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
-:root.tv .btn.btn-primary:focus-visible,
-:root.tv .btn.btn-primary:focus,
-:root.tv .dialog-btn.dialog-btn-primary:focus-visible,
-:root.tv .dialog-btn.dialog-btn-primary:focus,
-:root.tv .prompt-btn.prompt-btn-primary:focus-visible,
-:root.tv .prompt-btn.prompt-btn-primary:focus {
-  box-shadow: inset 0 0 0 2.5px #ffffff, 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
+:root.tv input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+  transition: transform var(--tv-in) var(--tv-ease);
+}
+:root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-runnable-track {
+  height: 0.8rem;
+}
+:root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+  margin-top: -0.425rem;
+  background: var(--tv-surface-focus);
+  border-color: var(--tv-surface-focus);
+  transform: scale(1.38);
+  box-shadow: 0 0 0 0.25rem var(--tv-ink-focus), 0 0.4rem 1.2rem rgba(0, 0, 0, 0.65);
+}
+@media (pointer: coarse) {
+  :root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+    margin-top: -0.6rem;
+  }
 }
 
 .modal-soft-ellipse {
   background: radial-gradient(ellipse at center, transparent 0%, hsla(var(--black-color-hsl), 0.85) 100%), hsla(var(--black-color-hsl), 0.65) !important;
   backdrop-filter: blur(8px) !important;
+}
+:root.tv .modal-soft-ellipse {
+  background: rgba(8, 10, 14, 0.86) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 .modal:focus-visible {
   box-shadow: none !important;
@@ -1340,7 +1670,7 @@ body.window-minimized *::after {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  button:not([disabled], .card-menu-item), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .progressive:not([disabled]), .long-button:not([disabled]) {
+  button:not([disabled]):not(.card-menu-item), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .progressive:not([disabled]), .long-button:not([disabled]) {
     transition: scale 0.2s ease;
   }
   button.bg-dark:not([disabled]):hover {
@@ -1361,16 +1691,300 @@ body.window-minimized *::after {
   .icon.text-white:not([disabled]):hover > svg, .icon.text-dark-light:not([disabled]):hover > svg, .button:not([disabled]):hover > svg, .progressive:not([disabled]):hover {
     scale: 1.15;
   }
-  button:not([disabled], .long-button, .card-menu-item, .ep-btn, .tab, .sort-btn):hover {
+  button:not([disabled]):not(.long-button):not(.card-menu-item):not(.ep-btn):not(.tab):not(.sort-btn):hover {
     scale: 1.04;
   }
   .long-button:not([disabled]):hover {
     scale: 1.01;
   }
-  .custom-switch:not([disabled]):hover {
-    scale: 1.05;
-  }
   button.btn-square:not([disabled]):hover {
     scale: 1.1;
+  }
+}
+
+/* Modern, centered toggles across all dark surfaces (replaces Quartermoon's misaligned default pill switch). */
+.custom-switch {
+  min-height: 2.4rem;
+  justify-content: center;
+}
+.custom-switch label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.4rem;
+  padding-left: 4.9rem;
+  line-height: 1.25;
+  color: hsla(var(--white-color-hsl), 0.8);
+  font-size: 1.35rem;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+.custom-switch label.blank {
+  padding-left: 4.0rem;
+}
+.custom-switch label::before,
+.dark-mode .custom-switch label::before {
+  width: 4.0rem;
+  height: 2.2rem;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  border: 1px solid hsla(var(--white-color-hsl), 0.16);
+  background-color: hsla(var(--white-color-hsl), 0.1);
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.25);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:hover + label::before,
+.dark-mode .custom-switch input[type='checkbox']:hover + label::before {
+  background-color: hsla(var(--white-color-hsl), 0.15);
+  border-color: hsla(var(--white-color-hsl), 0.24);
+}
+.custom-switch input[type='checkbox']:checked + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.18);
+}
+.custom-switch input[type='checkbox']:checked:hover + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked:hover + label::before {
+  background-color: var(--tertiary-color-light);
+  border-color: transparent;
+}
+.custom-switch label::after,
+.dark-mode .custom-switch label::after {
+  width: 1.6rem;
+  height: 1.6rem;
+  top: 50%;
+  left: 0.3rem;
+  transform: translate3d(0, -50%, 0);
+  border: 0;
+  border-radius: 50%;
+  background-color: hsla(var(--white-color-hsl), 0.88);
+  box-shadow: 0 1px 3px hsla(var(--black-color-hsl), 0.45);
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:checked + label::after,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::after {
+  top: 50%;
+  left: 0.3rem;
+  transform: translate3d(1.8rem, -50%, 0);
+  background-color: #ffffff;
+}
+.custom-switch input[type='checkbox']:disabled + label {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.custom-switch input[type='checkbox']:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:disabled + label::before {
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  border-color: hsla(var(--white-color-hsl), 0.12);
+}
+.custom-switch input[type='checkbox']:checked:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked:disabled + label::before {
+  background-color: hsla(var(--tertiary-color-hsl), 0.55);
+  border-color: transparent;
+}
+
+/* Consistent checkboxes and radios across dark surfaces. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--tertiary-color);
+}
+.custom-checkbox label::before,
+.dark-mode .custom-checkbox label::before {
+  border-radius: 0.45rem;
+  border: 1px solid hsla(var(--white-color-hsl), 0.22);
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.custom-checkbox input[type='checkbox']:checked + label::before,
+.dark-mode .custom-checkbox input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+}
+
+/* Sleek global styling for range sliders (excluding player volume's dedicated .custom-range). */
+input[type='range']:not(.custom-range) {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 2.4rem;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+input[type='range']:not(.custom-range)::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--tertiary-color) 0%,
+    var(--tertiary-color) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) 100%
+  );
+}
+input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  margin-top: -0.575rem;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--tertiary-color);
+  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+input[type='range']:not(.custom-range):hover::-webkit-slider-thumb,
+input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+input[type='range']:not(.custom-range)::-moz-range-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: hsla(var(--white-color-hsl), 0.16);
+}
+input[type='range']:not(.custom-range)::-moz-range-progress {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--tertiary-color);
+}
+input[type='range']:not(.custom-range)::-moz-range-thumb {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: var(--tertiary-color);
+  box-shadow: 0 2px 6px hsla(var(--black-color-hsl), 0.5);
+}
+@media (pointer: coarse) {
+  input[type='range']:not(.custom-range) {
+    height: 3.6rem;
+  }
+  input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+    width: 2rem;
+    height: 2rem;
+    margin-top: -0.75rem;
+  }
+}
+
+/* ==========================================================================
+   Android Phone Design Language (:root.phone)
+   Strictly scoped to :root.phone — PC (Electron) and Android TV (:root.tv)
+   are never affected.
+   ========================================================================== */
+:root.phone {
+  --phone-bg: hsl(220, 12%, 7%);
+  --phone-surface-1: hsl(220, 10%, 11%);
+  --phone-surface-2: hsl(220, 10%, 16%);
+  --phone-sheet: hsl(220, 10%, 13%);
+  --phone-hairline: hsla(0, 0%, 100%, 0.07);
+  --phone-glass: hsla(220, 12%, 7%, 0.84);
+  --phone-gutter: 16px;
+  --phone-touch-min: 48px;
+  --phone-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --phone-ease-out: cubic-bezier(0.4, 0, 1, 1);
+  --phone-in: 240ms;
+  --phone-out: 190ms;
+  --phone-tap: 95ms;
+
+  --dark-color-hsl: 220deg, 12%, 7% !important;
+  --dark-color-light-hsl: 220deg, 10%, 11%;
+  --dark-color-very-light-hsl: 220deg, 10%, 16%;
+  --dark-color-dim-hsl: 220deg, 12%, 5%;
+  --default-bottombar-height: 58px;
+  --bottombar-height: 58px;
+  --button-height: 40px;
+  --input-height: 40px;
+  --nav-button-size: 20px;
+}
+
+/* Crisp compositor-only touch press feedback on Android Phone (replaces desktop translateY + box-shadow + filter jump). */
+:root.phone a[href]:active,
+:root.phone button:not([disabled]):not(.not-reactive):not(.bs-scrim):not(.drawer-backdrop):not(.menu-backdrop):active,
+:root.phone [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.week-entry):not(input):not(textarea):active {
+  transition: transform var(--phone-tap, 95ms) ease, opacity var(--phone-tap, 95ms) ease !important;
+  filter: none !important;
+  box-shadow: none !important;
+  transform: scale(0.97) !important;
+  opacity: 0.88;
+}
+:root.phone .small-card-ct:active,
+:root.phone .seasonal-card-ct:active,
+:root.phone .episode-card:active,
+:root.phone .full-card-ct:active,
+:root.phone .library-row:active,
+:root.phone .week-entry:active {
+  transition: none !important;
+  filter: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+/* Hide Bottombar immediately when IME keyboard opens; slide it away smoothly when a full-screen phone sheet or Player opens. */
+:root.phone.ime-open,
+:root.phone.phone-hide-bottombar {
+  --bottombar-height: 0px !important;
+}
+:root.phone .navbar.navbar-fixed-bottom {
+  transition: transform var(--phone-in, 240ms) var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--phone-out, 190ms) ease;
+}
+:root.phone.phone-hide-bottombar .navbar.navbar-fixed-bottom {
+  transform: translate3d(0, 100%, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+:root.phone.ime-open .navbar.navbar-fixed-bottom {
+  display: none !important;
+}
+
+/* Crisp PC-style rounded-rectangle touch targets on phones */
+:root.phone .btn:not(.btn-sm):not(.phone-compact-btn) {
+  min-height: 40px;
+  border-radius: 8px;
+}
+:root.phone .form-control:not(textarea) {
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px !important;
+}
+
+/* Full-bleed edge-to-edge safe-area helper for phone pages */
+:root.phone .phone-safe-top {
+  padding-top: max(12px, var(--safe-area-top, 0px)) !important;
+}
+
+/* Short-height landscape phones: convert bottom nav to a compact left rail so video/browsing keeps vertical height. */
+@media (max-height: 500px) and (orientation: landscape) {
+  :root.phone {
+    --bottombar-height: 0px !important;
+    --sidebar-minimised: 0px;
+  }
+  :root.phone:not(.phone-hide-bottombar):not(.ime-open) .page-wrapper > .content-wrapper {
+    margin-left: calc(64px + var(--safe-area-left, 0px)) !important;
+    width: calc(100% - 64px - var(--safe-area-left, 0px)) !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom {
+    top: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: calc(64px + var(--safe-area-left, 0px)) !important;
+    height: 100% !important;
+    padding-left: var(--safe-area-left, 0px) !important;
+    margin-bottom: 0 !important;
+    border-top: 0 !important;
+    border-right: 1px solid var(--phone-hairline) !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom::after {
+    display: none !important;
+  }
+  :root.phone .navbar.navbar-fixed-bottom .navbar-menu,
+  :root.phone .navbar.navbar-fixed-bottom .nav-items {
+    flex-direction: column !important;
+    justify-content: space-around !important;
+    padding: 8px 0 !important;
   }
 }

@@ -138,15 +138,40 @@
   .sidebar.animated.open .sidebar-overlay {
     width: 63rem
   }
+  /* Native Android TV sidebar: compositor-only expansion on D-pad :focus-within (no width layout animation, no blur). */
+  :global(:root.tv) .sidebar.animated,
+  :global(:root.tv) .sidebar-overlay.animated {
+    transition: none !important;
+  }
+  :global(:root.tv) .sidebar-overlay {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  :global(:root.tv) .sidebar.animated .sidebar-overlay {
+    width: 56rem;
+    background: linear-gradient(90deg, rgba(11, 13, 18, 0.96) 0%, rgba(11, 13, 18, 0.84) 48%, rgba(11, 13, 18, 0) 100%);
+    opacity: 0;
+    transition: opacity var(--tv-rail-dur, 180ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) !important;
+  }
+  :global(:root.tv) .sidebar.animated.transparent-rail .sidebar-overlay {
+    opacity: 0.48;
+  }
+  :global(:root.tv) .sidebar.animated:not(.open):focus-within {
+    width: 22rem;
+  }
+  :global(:root.tv) .sidebar.animated:focus-within .sidebar-overlay,
+  :global(:root.tv) .sidebar.animated.open .sidebar-overlay {
+    opacity: 1;
+  }
 
   .drawer {
     border-radius: 0 1rem 0 0;
-    transform: translateX(-200%);
-    transition: transform .38s cubic-bezier(.32, .72, 0, 1);
+    transform: translate3d(-110%, 0, 0);
+    transition: transform .28s cubic-bezier(.32, .72, 0, 1);
     padding: .5rem 3rem .5rem calc(var(--safe-area-left) + var(--sidebar-width) + 1rem);
   }
   .drawer.expanding {
-    transform: translateY(200%);
+    transform: translate3d(0, 110%, 0);
     padding: .5rem 3rem 1rem 1rem;
     background: transparent !important;
     left: calc(var(--safe-area-left) + var(--sidebar-width)) !important;
@@ -161,8 +186,8 @@
     background: var(--gray-color-very-dim);
   }
   .drawer-backdrop { background: hsla(var(--black-color-hsl), .45); }
-  .drawer.expanding.open { transform: translateY(0); }
-  .drawer.open { transform: translateX(0); }
+  .drawer.expanding.open { transform: translate3d(0, 0, 0); }
+  .drawer.open { transform: translate3d(0, 0, 0); }
   /* A TV remote closes the menu with Back: the grab handle, there for a finger, only looked like a scrollbar. */
   :global(:root.tv) .drawer-handle { display: none; }
   /* A TV: the More menu has its own dark fill, so its names stay clear over a bright banner behind it. */
@@ -171,7 +196,12 @@
     .drawer-handle { display: none; }
   }
   /* Closed, the drawer is out of reach too: the arrow keys skip hidden controls, and took the off-screen Settings (TV walk of 3 Dec). */
-  .drawer:not(.open) { visibility: hidden; transition: transform .38s cubic-bezier(.32, .72, 0, 1), visibility 0s linear .38s; }
+  .drawer:not(.open) { visibility: hidden; transition: transform .22s cubic-bezier(.4, 0, 1, 1), visibility 0s linear .22s; }
+  @media (prefers-reduced-motion: reduce) {
+    .drawer, .drawer:not(.open), .sidebar.animated, .sidebar-overlay.animated {
+      transition: none !important;
+    }
+  }
 
   @media (min-width: 769px) {
     .sidebar::after {

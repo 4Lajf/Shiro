@@ -73,6 +73,34 @@ export function resolveBundledLibmpvPath () {
   return ''
 }
 
+/**
+ * Locate the bundled Anime4K v4.0.1 `.glsl` shaders directory in packaged or dev builds.
+ */
+export function resolveBundledAnime4kDir () {
+  const isPackaged = Boolean(app?.isPackaged)
+  const appPath = (() => {
+    try { return app?.getAppPath?.() || '' } catch { return '' }
+  })()
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'shaders', 'anime4k') : '',
+    ...(isPackaged ? [] : [
+      appPath ? path.resolve(appPath, '..', '..', 'common', 'resources', 'shaders', 'anime4k') : '',
+      appPath ? path.resolve(appPath, '..', 'common', 'resources', 'shaders', 'anime4k') : '',
+      appPath ? path.resolve(appPath, 'common', 'resources', 'shaders', 'anime4k') : '',
+      path.resolve(MODULE_DIR, '..', '..', 'common', 'resources', 'shaders', 'anime4k'),
+      path.resolve(MODULE_DIR, '..', '..', '..', '..', 'common', 'resources', 'shaders', 'anime4k'),
+      path.resolve(process.cwd(), 'common', 'resources', 'shaders', 'anime4k'),
+      path.resolve(process.cwd(), '..', 'common', 'resources', 'shaders', 'anime4k')
+    ])
+  ].filter(Boolean)
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'Anime4K_Clamp_Highlights.glsl'))) return dir
+    } catch {}
+  }
+  return ''
+}
+
 function sanitizeFilename (name, fallback = 'sub.ass') {
   const base = path.basename(String(name || fallback)).replace(/[^\w.\-()[\] ]+/g, '_').trim()
   return base || fallback
@@ -123,7 +151,8 @@ export class ElectronMpvController {
     } catch {
       shaderRoot = path.join(os.tmpdir(), 'shiru-mpv-shaders')
     }
-    this.shaderManager = createShaderManager(shaderRoot)
+    const bundledAnime4kDir = resolveBundledAnime4kDir()
+    this.shaderManager = createShaderManager(shaderRoot, { bundledAnime4kDir })
     purgeTmpDirBestEffort(getShotTmpDir())
   }
 
@@ -624,7 +653,7 @@ export class ElectronMpvController {
     if (!this.#player || !this.#initialized) return -1
     const resolved = this.shaderManager.resolveShaderChain(preset, customShaders, opts)
     if (resolved.missingAnime4K) {
-      this.#log?.warn?.(`[mpv] preset "${preset}" requires Anime4K v4; using Light Sharpen fallback until installed`)
+      this.#log?.warn?.(`[mpv] preset "${preset}" could not locate bundled Anime4K shaders; using Light Sharpen fallback`)
     }
     this.#player.property('sharpen', Number(resolved.sharpen) || 0)
     if (resolved.files.length) {

@@ -87,7 +87,8 @@ export const INSTALLATION_SCREENS = [
       temporaryFolder: TEMP_FOLDER,
       showFolderRow: true,
       showAutoGrabRow: true,
-      pickingFolder: false
+      pickingFolder: false,
+      initialStep: 'extras'
     })
   },
   {
@@ -103,7 +104,8 @@ export const INSTALLATION_SCREENS = [
       temporaryFolder: TEMP_FOLDER,
       showFolderRow: true,
       showAutoGrabRow: true,
-      pickingFolder: true
+      pickingFolder: true,
+      initialStep: 'downloads'
     })
   },
   {
@@ -119,7 +121,8 @@ export const INSTALLATION_SCREENS = [
       temporaryFolder: TEMP_FOLDER,
       showFolderRow: true,
       showAutoGrabRow: false,
-      pickingFolder: false
+      pickingFolder: false,
+      initialStep: 'downloads'
     })
   },
   {

@@ -92,4 +92,8 @@
       padding-left: var(--sidebar-minimised);
     }
   }
+  /* Native Android TV: keep the lowest row comfortably clear of the bottom overscan & TvRemoteHint pill. */
+  :global(:root.tv) .home-body {
+    padding-bottom: 6.5rem;
+  }
 </style>

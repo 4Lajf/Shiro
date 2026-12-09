@@ -1,43 +1,101 @@
 <script>
-  import { Play, Maximize2, ChevronDown, EyeOff } from 'lucide-svelte'
+  import { tick } from 'svelte'
+  import { Play, ChevronLeft, ChevronRight, EyeOff } from 'lucide-svelte'
   import SectionHead from '@/modals/details/components/SectionHead.svelte'
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
 
-  /** Embeddable AnimeThemes opening & ending credits under Trailers and Following: shows the first three
-   * credits immediately (one full row on desktop) and folds the rest behind "Show more". Clicking any row opens that
-   * theme in the large video modal; AnimeThemes spoiler-tagged themes blur until clicked once to reveal. */
   export let media = null
   export let hasSpoiler = false
+  export let paired = false
+  export let maxHeightPx = null
+  export let present = false
 
-  const SHOWN = 3
+  const DEFAULT_PAGE_SIZE = 4
+  const MIN_PAIRED_PAGE_SIZE = 3
 
   $: extras = showVideoExtras(media)
   $: themes = videoSourcesFor(media, $extras).filter((source) => source.source === 'animethemes')
+  $: present = themes.length > 0
   $: hasOp = themes.some((t) => t.themeType === 'OP')
   $: hasEd = themes.some((t) => t.themeType === 'ED')
   $: heading = hasOp && hasEd ? 'Openings & Endings' : hasOp ? 'Openings' : 'Endings'
   $: completed = media?.mediaListEntry?.status === 'COMPLETED'
 
-  let all = false
+  let page = 0
   let revealed = new Set()
   let loadedFor = null
   $: if (media?.id !== loadedFor) {
     loadedFor = media?.id
-    all = false
+    page = 0
     revealed = new Set()
   }
-  $: shown = all ? themes : themes.slice(0, SHOWN)
 
-  /** @param {boolean} spoiler @param {boolean} nsfw */
+  let rowHeightPx = 0
+  let rowGapPx = 0
+
+  $: effectivePageSize = (!paired || !maxHeightPx || maxHeightPx <= 0 || rowHeightPx <= 0)
+    ? DEFAULT_PAGE_SIZE
+    : Math.max(MIN_PAIRED_PAGE_SIZE, Math.floor((maxHeightPx + rowGapPx + 2) / (rowHeightPx + rowGapPx)))
+  $: totalPages = Math.ceil(themes.length / effectivePageSize)
+  $: safePage = Math.min(page, Math.max(0, totalPages - 1))
+  $: shown = themes.slice(safePage * effectivePageSize, (safePage + 1) * effectivePageSize)
+  $: fitToTrailer = Boolean(paired && maxHeightPx && maxHeightPx > 0 && shown.length >= 2)
+
+  function watchRows (list) {
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+      const height = 5.2 * rem
+      const parsedGap = parseFloat(getComputedStyle(list).rowGap)
+      const gap = Number.isFinite(parsedGap) ? parsedGap : 0.8 * rem
+      if (height !== rowHeightPx) rowHeightPx = height
+      if (gap !== rowGapPx) rowGapPx = gap
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return {
+      destroy () {
+        observer.disconnect()
+      }
+    }
+  }
+
+  async function turn (step, event) {
+    const pressed = event?.currentTarget
+    const focused = document.activeElement === pressed
+    page = Math.min(Math.max(safePage + step, 0), Math.max(0, totalPages - 1))
+    await tick()
+    if (focused && pressed?.disabled) {
+      pressed.parentElement?.querySelector('button:not(:disabled)')?.focus()
+    }
+  }
+
+  function parseEpisodeRanges (raw) {
+    const text = String(raw || '').trim()
+    if (!text) return []
+    return text
+      .split(/\s*,\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        if (/^\d+\s*-\s*$/.test(part)) return `${part.replace(/\s*-\s*$/, '')}–end`
+        return part.replace(/\s*-\s*/g, '–')
+      })
+  }
+
+  function runWords (run) {
+    return run === '1–end' ? 'All episodes' : `Ep ${run}`
+  }
+
   function guardWords (spoiler, nsfw) {
     if (spoiler && nsfw) return 'Contains spoilers & NSFW content'
     if (spoiler) return 'Contains spoilers'
     return 'NSFW content'
   }
 
-  /** @param {{ key: string, spoiler?: boolean, nsfw?: boolean }} theme */
   function openTheme (theme) {
     if (!theme?.key) return
     const guarded = Boolean((theme.spoiler && !completed) || theme.nsfw)
@@ -50,87 +108,142 @@
 </script>
 
 {#if themes.length}
-  <SectionHead>{heading}</SectionHead>
-  <div class='themes pt-20'>
-    <div class='theme-list'>
-      {#each shown as theme (theme.key)}
-        {@const isSpoiler = Boolean(theme.spoiler && !completed)}
-        {@const isNsfw = Boolean(theme.nsfw)}
-        {@const guarded = isSpoiler || isNsfw}
-        {@const locked = guarded && !revealed.has(theme.key)}
-        <button
-          type='button'
-          class='theme-row not-reactive bg-dark-light pointer text-left'
-          class:spoiler={locked}
-          title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}\nClick to reveal` : (guarded && theme.notes ? theme.notes : undefined)}
-          use:click={() => openTheme(theme)}>
-          <span class='play-pill d-inline-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
-            {#if locked}
-              <EyeOff size='1.35rem' />
-            {:else}
-              <Play size='1.3rem' fill='currentColor' />
-            {/if}
-          </span>
-          <span class='kind flex-shrink-0 text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
-            {theme.tag || theme.label}
-          </span>
-          <span class='credit mw-0'>
-            <span class='song text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
-            {#if theme.artistText}
-              <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
-            {/if}
-          </span>
-          <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
-            {#if isSpoiler}
-              <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
-            {/if}
-            {#if isNsfw}
-              <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
-            {/if}
-            {#if theme.episodes}
-              <span class='ep'>ep {theme.episodes}</span>
-            {/if}
-            {#if theme.nc}
-              <span class='tag'>NC</span>
-            {/if}
-            {#if theme.resolution}
-              <span class='tag'>{theme.resolution}p</span>
-            {/if}
-            <span class='fs-icon d-inline-flex align-items-center' aria-hidden='true'><Maximize2 size='1.4rem' /></span>
-          </span>
-        </button>
-      {/each}
-    </div>
-    {#if themes.length > SHOWN}
-      <button
-        type='button'
-        class='more-toggle not-reactive pointer d-flex align-items-center justify-content-center w-full'
-        aria-expanded={all}
-        use:click={() => { all = !all }}>
-        <span>{all ? 'Show less' : `Show more (${themes.length - SHOWN})`}</span>
-        <span class='chevron d-inline-flex' class:up={all} aria-hidden='true'><ChevronDown size='1.5rem' /></span>
-      </button>
+  <section class='theme-songs' class:paired>
+    {#if totalPages > 1}
+      <SectionHead compact={paired}>
+        {heading}
+        <svelte:fragment slot='trail'>
+          <div class='pager'>
+            <button
+              type='button'
+              class='page-btn not-reactive pointer'
+              aria-label='Previous themes'
+              disabled={safePage === 0}
+              on:click={(event) => turn(-1, event)}
+            >
+              <ChevronLeft size='1.7rem' strokeWidth={2.4} />
+            </button>
+            <button
+              type='button'
+              class='page-btn not-reactive pointer'
+              aria-label='Next themes'
+              disabled={safePage >= totalPages - 1}
+              on:click={(event) => turn(1, event)}
+            >
+              <ChevronRight size='1.7rem' strokeWidth={2.4} />
+            </button>
+          </div>
+        </svelte:fragment>
+      </SectionHead>
+    {:else}
+      <SectionHead compact={paired}>{heading}</SectionHead>
     {/if}
-  </div>
+
+    <div class='themes'>
+      <div
+        class='theme-list'
+        class:fit-height={fitToTrailer}
+        style:height={fitToTrailer ? `${maxHeightPx}px` : undefined}
+        use:watchRows
+      >
+        {#each shown as theme (theme.key)}
+          {@const isSpoiler = Boolean(theme.spoiler && !completed)}
+          {@const isNsfw = Boolean(theme.nsfw)}
+          {@const guarded = isSpoiler || isNsfw}
+          {@const locked = guarded && !revealed.has(theme.key)}
+          {@const epRanges = parseEpisodeRanges(theme.episodes)}
+          {@const isSplitRun = epRanges.length > 1}
+          <button
+            type='button'
+            class='theme-row not-reactive bg-dark-light pointer text-left'
+            class:spoiler={locked}
+            title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}\nClick to reveal` : (guarded && theme.notes ? theme.notes : undefined)}
+            use:click={() => openTheme(theme)}
+          >
+            <span class='play-pill d-inline-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
+              {#if locked}
+                <EyeOff size='1.35rem' />
+              {:else}
+                <Play size='1.25rem' fill='currentColor' />
+              {/if}
+            </span>
+            <span class='kind flex-shrink-0 text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
+              {theme.tag || theme.label}
+            </span>
+            <span class='credit mw-0'>
+              <span class='song text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
+              {#if theme.artistText}
+                <span class='artist text-truncate d-block' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? `by ${theme.artistText}` : undefined} data-tip-overflow>by {theme.artistText}</span>
+              {/if}
+              {#if isSplitRun}
+                <span class='split-eps' aria-label={`Episodes ${epRanges.join(', ')}`}>
+                  <span class='split-eps-label'>Ep</span>
+                  {#each epRanges as seg (seg)}
+                    <span class='ep-chip'>{seg}</span>
+                  {/each}
+                </span>
+              {/if}
+            </span>
+            {#if isSpoiler || isNsfw || epRanges.length === 1}
+              <span class='meta d-inline-flex align-items-center flex-shrink-0 text-nowrap'>
+                {#if isSpoiler}
+                  <span class='tag spoiler-tag d-inline-flex align-items-center'><EyeOff size='1.05rem' />Spoiler</span>
+                {/if}
+                {#if isNsfw}
+                  <span class='tag nsfw-tag d-inline-flex align-items-center'>NSFW</span>
+                {/if}
+                {#if epRanges.length === 1}
+                  <span class='ep-single'>{runWords(epRanges[0])}</span>
+                {/if}
+              </span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    </div>
+  </section>
 {/if}
 
 <style>
+  .theme-songs {
+    min-width: 0;
+  }
+  .themes {
+    padding-top: 2rem;
+    container-type: inline-size;
+    container-name: theme-list;
+  }
+  .paired .themes {
+    padding-top: 1.4rem;
+  }
   .theme-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(36rem, (100% - 1.6rem) / 3)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(36rem, (100% - 1.6rem) / 2)), 1fr));
     gap: .8rem;
+  }
+  .paired .theme-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .7rem;
+  }
+  .theme-list.fit-height {
+    grid-auto-rows: 1fr;
   }
   .theme-row {
     display: flex;
     align-items: center;
     gap: 1.1rem;
     min-width: 0;
-    min-height: 5.4rem;
-    padding: .9rem 1.4rem .9rem 1.1rem;
+    min-height: 5.2rem;
+    padding: .85rem 1.3rem .85rem 1rem;
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-    border-radius: .6rem;
+    border-radius: var(--base-border-radius, .4rem);
     color: hsl(var(--white-color-hsl));
     transition: background-color .15s ease, border-color .15s ease;
+  }
+  .paired .theme-row {
+    gap: .8rem;
+    min-height: 0;
+    padding: .65rem 1rem;
   }
   .theme-row.spoiler {
     border-style: dashed;
@@ -141,13 +254,17 @@
     border-color: hsla(var(--white-color-hsl), 0.14);
   }
   .play-pill {
-    width: 3.2rem;
-    height: 3.2rem;
+    width: 3.1rem;
+    height: 3.1rem;
     padding-left: .15rem;
-    border-radius: .5rem;
+    border-radius: var(--base-border-radius, .4rem);
     background: hsla(var(--white-color-hsl), 0.07);
     color: hsla(var(--white-color-hsl), 0.72);
     transition: background-color .15s ease, color .15s ease;
+  }
+  .paired .play-pill {
+    width: 2.8rem;
+    height: 2.8rem;
   }
   .theme-row.spoiler .play-pill {
     padding-left: 0;
@@ -157,8 +274,8 @@
     color: hsl(var(--white-color-hsl));
   }
   .kind {
-    min-width: 4.4rem;
-    padding: .3rem .75rem;
+    min-width: 4.2rem;
+    padding: .28rem .65rem;
     border-radius: var(--base-border-radius, .4rem);
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
     background: hsla(var(--white-color-hsl), 0.04);
@@ -169,6 +286,10 @@
     line-height: 1.25;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+  .paired .kind {
+    min-width: 3.8rem;
+    padding: .24rem .55rem;
   }
   .kind.op {
     background: hsla(var(--white-color-hsl), 0.11);
@@ -191,16 +312,50 @@
     color: hsla(var(--white-color-hsl), 0.58);
   }
   .meta {
-    gap: .6rem;
+    gap: .55rem;
     font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: hsla(var(--white-color-hsl), 0.54);
   }
-  .ep {
-    margin-right: .2rem;
+  .ep-single {
+    padding: .22rem .6rem;
+    border-radius: .35rem;
+    background: hsla(var(--white-color-hsl), 0.05);
+    color: hsla(var(--white-color-hsl), 0.65);
+    font-size: 1.1rem;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  .split-eps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+    margin-top: .4rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .split-eps-label {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: hsla(var(--white-color-hsl), 0.42);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    margin-right: .1rem;
+  }
+  .ep-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: .14rem .5rem;
+    border-radius: .3rem;
+    background: hsla(var(--white-color-hsl), 0.06);
+    border: 1px solid hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.05rem;
+    font-weight: 500;
+    line-height: 1.25;
   }
   .tag {
-    padding: .2rem .55rem;
+    padding: .2rem .5rem;
     border-radius: var(--base-border-radius, .35rem);
     background: hsla(var(--white-color-hsl), 0.06);
     color: hsla(var(--white-color-hsl), 0.65);
@@ -214,43 +369,142 @@
     color: hsla(var(--white-color-hsl), 0.78);
   }
   .nsfw-tag {
-    border: var(--base-border-width, 1px) solid color-mix(in srgb, var(--danger-color) 42%, transparent);
+    border: var(--base-border-width, 1px) solid rgba(229, 57, 83, 0.42);
+    border-color: color-mix(in srgb, var(--danger-color) 42%, transparent);
+    background: rgba(229, 57, 83, 0.2);
     background: color-mix(in srgb, var(--danger-color) 20%, transparent);
+    color: #f8b4be;
     color: color-mix(in srgb, var(--danger-color) 35%, hsl(var(--white-color-hsl)));
   }
-  .fs-icon {
-    margin-left: .4rem;
-    opacity: .45;
-    transition: opacity .15s ease, color .15s ease;
+  .pager {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
   }
-  .theme-row:hover .fs-icon, .theme-row:focus-visible .fs-icon {
-    opacity: 1;
-    color: hsl(var(--white-color-hsl));
-  }
-  .more-toggle {
-    margin-top: .8rem;
-    gap: .6rem;
-    height: 3.6rem;
+  .page-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.8rem;
+    height: 2.8rem;
     padding: 0;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-    border-radius: .6rem;
-    background: hsla(var(--white-color-hsl), 0.03);
-    color: hsla(var(--white-color-hsl), 0.62);
-    font-size: 1.25rem;
-    font-weight: 500;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
-  }
-  .more-toggle:hover, .more-toggle:focus-visible {
-    color: hsl(var(--white-color-hsl));
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
     background: hsla(var(--white-color-hsl), 0.07);
-    border-color: hsla(var(--white-color-hsl), 0.12);
+    color: hsla(var(--white-color-hsl), 0.72);
+    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
   }
-  .chevron {
-    transition: rotate .2s ease;
+  .page-btn:disabled {
+    opacity: .35;
+    cursor: default;
   }
-  .chevron.up {
-    rotate: 180deg;
+  .page-btn:not(:disabled):hover, .page-btn:not(:disabled):focus-visible {
+    background: hsla(var(--white-color-hsl), 0.18);
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .theme-row:focus,
+  :global(:root.tv) .page-btn:not(:disabled):focus {
+    outline: none !important;
+    border-color: transparent !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .theme-row:focus .song,
+  :global(:root.tv) .theme-row:focus .kind,
+  :global(:root.tv) .theme-row:focus .play-pill,
+  :global(:root.tv) .theme-row:focus :global(svg),
+  :global(:root.tv) .page-btn:not(:disabled):focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .theme-row:focus .artist,
+  :global(:root.tv) .theme-row:focus .ep-single {
+    color: rgba(14, 16, 21, 0.72) !important;
+  }
+  @container theme-list (max-width: 44rem) {
+    .meta {
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: center;
+      gap: .3rem;
+    }
+  }
+  @container theme-list (max-width: 26rem) {
+    .theme-row {
+      flex-wrap: wrap;
+    }
+    .credit {
+      flex-basis: 50%;
+    }
+    .meta {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-start;
+      gap: .5rem;
+      width: 100%;
+      padding-left: 3.9rem;
+      white-space: normal;
+    }
+  }
+  :global(:root.phone) .themes {
+    padding-top: 12px;
+  }
+  :global(:root.phone) .theme-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  :global(:root.phone) .theme-row {
+    min-height: 48px;
+    padding: 8px 10px;
+    gap: 8px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light) !important;
+  }
+  :global(:root.phone) .theme-row:hover,
+  :global(:root.phone) .theme-row:focus-visible {
+    background: var(--dark-color-very-light) !important;
+  }
+  :global(:root.phone) .play-pill {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+  }
+  :global(:root.phone) .kind {
+    min-width: 36px;
+    padding: 2px 5px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    font-size: 11px;
+  }
+  :global(:root.phone) .kind.op {
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone) .song {
+    font-size: 13px;
+  }
+  :global(:root.phone) .artist {
+    font-size: 11.5px;
+  }
+  :global(:root.phone) .ep-single,
+  :global(:root.phone) .ep-chip {
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    font-size: 11px;
+  }
+  :global(:root.phone) .tag {
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 11px;
+  }
+  :global(:root.phone) .page-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
   }
 </style>

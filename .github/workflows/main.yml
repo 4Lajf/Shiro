@@ -14,7 +14,33 @@ env:
   PNPM_VERSION: '10.34.1'
 
 jobs:
+  test:
+    runs-on: windows-2022
+    if: ${{ inputs.version_confirmed == true }}
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Setup PNPM
+        uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Automated Test Suite
+        run: pnpm test
+
   prepare-release:
+    needs: test
     runs-on: ubuntu-latest
     if: ${{ inputs.version_confirmed == true }}
     outputs:
@@ -49,7 +75,7 @@ jobs:
           fi
 
   release-windows:
-    needs: prepare-release
+    needs: [test, prepare-release]
     runs-on: windows-2022
 
     steps:
@@ -75,72 +101,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm --dir electron publish
 
-  release-linux:
-    needs: prepare-release
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v6
-
-      - name: Setup PNPM
-        uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Install Flatpak dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
-          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build and Publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm --dir electron publish
-
-  release-macos:
-    needs: prepare-release
-    runs-on: macos-latest
-
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v6
-
-      - name: Setup PNPM
-        uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
-
-      - name: Install Setuptools for Python (macOS only)
-        run: pip3 install setuptools --break-system-packages
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build and Publish
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm --dir electron publish
-
   release-android:
-    needs: prepare-release
+    needs: [test, prepare-release]
     runs-on: ubuntu-latest
     env:
       APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
@@ -190,8 +152,8 @@ jobs:
       - name: Build Native + Web
         run: pnpm run build:app
 
-      - name: Build Android APK
-        run: cd android && chmod +x ./gradlew && ./gradlew assembleRelease
+      - name: Run Android Unit Tests and Build APK
+        run: cd android && chmod +x ./gradlew && ./gradlew :app:testDebugUnitTest assembleRelease
 
       - name: Stop Gradle Daemon
         run: cd android && ./gradlew --stop

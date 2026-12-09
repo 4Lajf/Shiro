@@ -40,13 +40,13 @@
   function handleFocusOrClick () {
     clearTimeout(checkTimer)
     const active = document.activeElement
-    // Hide synchronously when focus leaves a menu owner or moves to an input/control.
-    if (!active || active === document.body || !active.isConnected || isTextControl(active) || !active.closest?.(MENU_OWNER) || document.querySelector('.card-menu')) {
+    if (document.querySelector('.card-menu') || isTextControl(active)) {
       clearTimeout(fadeTimer)
       visible = false
       return
     }
-    checkTimer = setTimeout(updateHint, 40)
+    // Debounce briefly so focusout -> focusin between cards does not flicker the hint pill off/on.
+    checkTimer = setTimeout(updateHint, 45)
   }
 
   function handleContextMenu (e) {
@@ -98,18 +98,18 @@
 <style>
   .tv-remote-hint {
     position: fixed;
-    right: 2.4rem;
-    bottom: 2rem;
+    right: var(--tv-safe-x, 4.5rem);
+    bottom: var(--tv-safe-y, 3.2rem);
     z-index: 45;
     display: inline-flex;
     align-items: center;
     gap: 0.9rem;
     padding: 0.65rem 1.25rem;
-    border-radius: 999px;
-    background: rgba(14, 16, 22, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    color: rgba(255, 255, 255, 0.88);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: rgba(14, 16, 22, 0.92);
+    border: 0.1rem solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
+    color: rgba(255, 255, 255, 0.9);
     font-size: 1.3rem;
     font-weight: 500;
     pointer-events: none;
@@ -133,8 +133,8 @@
     border: 1px solid rgba(255, 255, 255, 0.22);
     color: #ffffff;
     font-family: inherit;
-    font-size: 1.15rem;
+    font-size: 1.3rem;
     font-weight: 700;
-    line-height: 1.3;
+    line-height: 1.25;
   }
 </style>

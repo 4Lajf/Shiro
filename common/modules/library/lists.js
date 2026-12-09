@@ -167,12 +167,51 @@ export function setCachedLibraryLists (next, accountKey = undefined) {
 }
 
 /**
- * Fetches the current user's lists (AniList or MyAnimeList, whichever is authorized) and
- * flattens them by status. Throws the first GraphQL/REST error when the fetch itself failed.
+ * Fetches the current user's lists (AniList, MyAnimeList, or this device's offline library when signed out)
+ * and flattens them by status. Throws the first GraphQL/REST error when the fetch itself failed.
  *
  * @returns {Promise<Record<string, any[]>>}
  */
 export async function loadLibraryLists ({ force = false } = {}) {
+  const { isAuthorized } = await import('@/modules/settings.js')
+  if (!isAuthorized()) {
+    const accountKey = 'local'
+    const { localList, buildFallbackMediaFromEntry } = await import('@/modules/localList/index.js')
+    const { mediaCache } = await import('@/modules/cache.js')
+    const entries = localList.entries().sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    const missingIds = []
+    for (const entry of entries) {
+      const id = Number(entry?.mediaId)
+      if (Number.isInteger(id) && id > 0 && !mediaCache.value?.[id]) missingIds.push(id)
+    }
+    if (missingIds.length && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      try {
+        const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
+        for (let i = 0; i < missingIds.length; i += 50) {
+          const chunk = missingIds.slice(i, i + 50)
+          await anilistClient.searchIDS({ page: 1, perPage: chunk.length, id: chunk }).catch(() => null)
+        }
+      } catch {}
+    }
+    const buckets = Object.fromEntries(BUCKET_STATUSES.map(status => [status, []]))
+    for (const entry of entries) {
+      const bucket = buckets[entry?.status]
+      if (!bucket) continue
+      const cached = mediaCache.value?.[entry.mediaId]
+      const mediaListEntry = {
+        ...entry,
+        customLists: (entry.customLists || []).map((name) => ({ name, enabled: true }))
+      }
+      const media = cached
+        ? { ...cached, mediaListEntry }
+        : buildFallbackMediaFromEntry(entry)
+      if (media) bucket.push(media)
+    }
+    cachedSourceRes = null
+    cachedAccountKey = accountKey
+    cachedLists = buckets
+    return buckets
+  }
   const { default: Helper } = await import('@/modules/providers/helper.js')
   const user = Helper.getUser?.()
   const accountKey = `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`

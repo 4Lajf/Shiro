@@ -101,6 +101,9 @@ const ALWAYS_ENQUEUE_HISTORY_KEYS = new Set([
   'animeResolvedHash'
 ])
 
+/** Guest episode positions kept in the guest store across sign-in so they return after signing out (R344). */
+const GUEST_KEPT_HISTORY_KEYS = ['animeEpisodeProgress']
+
 /**
  * Map of user IDs to their corresponding batch writer instances.
  *
@@ -1243,7 +1246,19 @@ class Cache {
       }
     }
     if (!preserveOld && oldCacheID === 'default') {
+      // What was watched signed out is kept for after signing out (R344: "still keep it if you decided to sign out so it's not
+      // lost"): the guest's store is emptied of everything else, and its watch history and episode positions are put back.
+      const guestHistory = GUEST_KEPT_HISTORY_KEYS
+        .map((key) => [key, this.history.value?.[key]])
+        .filter(([, value]) => Array.isArray(value) && value.length)
       await purge(oldCacheID)
+      if (guestHistory.length) {
+        try {
+          await putMany(oldCacheID, caches.HISTORY, guestHistory)
+        } catch (error) {
+          debug(`IDB update failed for ${oldCacheID}: the watch history kept for after signing out:`, error)
+        }
+      }
     }
   }
 
@@ -1277,8 +1292,10 @@ class Cache {
       await remove(this.#getDatabase(caches.EXTENSIONS), caches.EXTENSIONS, Object.keys(this.extensions.value).filter(key => !defaultKeys.has(key)))
       location.reload()
     } else {
+      const seededDefaultSources = this.extensions.value?.seededDefaultSources
       await reset(this.#getDatabase(caches.EXTENSIONS), caches.EXTENSIONS)
-      this.extensions.value = { ...extensionDefaults }
+      this.extensions.value = { ...extensionDefaults, ...(seededDefaultSources ? { seededDefaultSources } : {}) }
+      if (seededDefaultSources) await set(this.#getDatabase(caches.EXTENSIONS), caches.EXTENSIONS, 'seededDefaultSources', seededDefaultSources)
     }
   }
 
