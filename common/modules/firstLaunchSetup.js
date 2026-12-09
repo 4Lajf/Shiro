@@ -26,11 +26,18 @@ const VALID_LANG_CODE = /^[a-z]{3}$/
 export function shouldShowFirstLaunchSetup (settings, { keepsDownloadRecords = true, isAndroid = false } = {}) {
   if (!settings || typeof settings !== 'object') return false
   if (settings.firstLaunchDone) return false
-  if (isAndroid && !keepsDownloadRecords) return false
 
   const seasonal = settings.seasonal && typeof settings.seasonal === 'object' ? settings.seasonal : {}
+  if (isAndroid) {
+    // Existing Android/TV installs that already paired a media server or answered auto-grab are not nagged.
+    const rs = settings.remoteServer && typeof settings.remoteServer === 'object' ? settings.remoteServer : null
+    const alreadyPaired = Boolean(rs && (String(rs.token || '').trim() || String(rs.url || '').trim()))
+    const autoDecided = keepsDownloadRecords && (!!seasonal.autoGrab || !!seasonal.autoGrabOffered)
+    return !(alreadyPaired || autoDecided)
+  }
+
   const autoDecided = !keepsDownloadRecords || !!seasonal.autoGrab || !!seasonal.autoGrabOffered
-  const folderDecided = isAndroid || !!String(settings.torrentPathNew || '').trim() || !!settings.downloadFolderAsked
+  const folderDecided = !!String(settings.torrentPathNew || '').trim() || !!settings.downloadFolderAsked
 
   return !(autoDecided && folderDecided)
 }

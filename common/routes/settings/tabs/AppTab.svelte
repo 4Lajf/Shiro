@@ -343,7 +343,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings backup' description='Export or import settings as a .json file or via clipboard, or reset them to defaults. Passwords and keys are left out of backups, and importing keeps the ones on this device.'>
+<SettingCard title='Settings backup' description='Export or import settings as a .json file or via clipboard, or reset them to defaults. Passwords and keys are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
   <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
     <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
     <div class='backup-btn-row'>

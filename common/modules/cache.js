@@ -1,4 +1,5 @@
 import { generalDefaults, historyDefaults, extensionDefaults, notifyDefaults, isValidNumber, getRandomInt } from './util.js'
+import { buildResetSettingsValue } from './resetSettings.js'
 import { getProfileKey } from './profileKey.js'
 import { writable } from 'simple-store-svelte'
 import equal from 'fast-deep-equal/es6'
@@ -1263,11 +1264,19 @@ class Cache {
   }
 
   /**
-   * Resets all settings completely clearing the general cache.
-   * See {@link generalDefaults} for all values that will be reset.
+   * Resets user settings and miniplayer layout back to defaults while preserving
+   * downloads (`loadedTorrent`, `stagingTorrents`, `seedingTorrents`, `completedTorrents`),
+   * offline sync queues (`sync`, `syncQueueAni`, `syncQueueMal`), and paired media server tokens.
    */
   async resetSettings() {
-    await reset(this.#getDatabase(caches.GENERAL), caches.GENERAL)
+    const dbName = this.#getDatabase(caches.GENERAL)
+    const currentSettings = this.general?.value?.settings
+    const nextSettings = buildResetSettingsValue(currentSettings, generalDefaults.settings)
+    await putMany(dbName, caches.GENERAL, [
+      ['settings', nextSettings],
+      ['posMiniplayer', generalDefaults.posMiniplayer],
+      ['widthMiniplayer', generalDefaults.widthMiniplayer]
+    ])
     location.reload()
   }
 

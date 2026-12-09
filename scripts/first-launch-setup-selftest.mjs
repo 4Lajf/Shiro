@@ -46,10 +46,37 @@ assert.equal(
   false
 )
 
-// 5. Android without unattended download records -> skipped.
+// 5. Fresh Android TV install (no unattended download records, not paired yet) -> shows setup modal once.
 assert.equal(
   shouldShowFirstLaunchSetup(
     { firstLaunchDone: false, downloadFolderAsked: false, seasonal: { autoGrab: false, autoGrabOffered: false } },
+    { keepsDownloadRecords: false, isAndroid: true }
+  ),
+  true
+)
+
+// 5b. Fresh Android Phone install -> shows setup modal once.
+assert.equal(
+  shouldShowFirstLaunchSetup(
+    { firstLaunchDone: false, downloadFolderAsked: false, seasonal: { autoGrab: false, autoGrabOffered: false } },
+    { keepsDownloadRecords: true, isAndroid: true }
+  ),
+  true
+)
+
+// 5c. Existing Android TV install already paired to a remote server -> does not nag.
+assert.equal(
+  shouldShowFirstLaunchSetup(
+    { firstLaunchDone: false, remoteServer: { url: 'http://192.168.1.15:8789', token: 'paired-token' } },
+    { keepsDownloadRecords: false, isAndroid: true }
+  ),
+  false
+)
+
+// 5d. Android install after firstLaunchDone -> never shows again.
+assert.equal(
+  shouldShowFirstLaunchSetup(
+    { firstLaunchDone: true, remoteServer: {} },
     { keepsDownloadRecords: false, isAndroid: true }
   ),
   false

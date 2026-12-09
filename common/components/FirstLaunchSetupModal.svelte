@@ -138,6 +138,7 @@
   let initialDomTheme = null
   let themeSaved = false
   let unregBack = null
+  let unsubSetupReq = null
   let tickTimer = null
   let nowTick = Date.now()
   let lastRequestNonce = 0
@@ -162,6 +163,8 @@
   onDestroy(() => {
     unregBack?.()
     unregBack = null
+    unsubSetupReq?.()
+    unsubSetupReq = null
     clearInterval(tickTimer)
     clearTimeout(copiedTimer)
     if (!kit && !themeSaved && initialDomTheme) {
@@ -406,13 +409,6 @@
     }
   }
 
-  $: if (!kit && $firstLaunchSetupRequest && $firstLaunchSetupRequest.nonce !== lastRequestNonce) {
-    lastRequestNonce = $firstLaunchSetupRequest.nonce
-    const req = $firstLaunchSetupRequest
-    firstLaunchSetupRequest.set(null)
-    openFromRequest(req)
-  }
-
   async function openFromRequest (req) {
     initialDomTheme = document.documentElement.getAttribute('data-theme') || 'default-dark'
     themeSaved = false
@@ -526,6 +522,12 @@
       open = true
       return
     }
+    unsubSetupReq = firstLaunchSetupRequest.subscribe((req) => {
+      if (!req || req.nonce === lastRequestNonce) return
+      lastRequestNonce = req.nonce
+      firstLaunchSetupRequest.set(null)
+      openFromRequest(req)
+    })
     if (!shouldShowFirstLaunchSetup(settings.value || {}, { keepsDownloadRecords: KEEPS_DOWNLOAD_RECORDS, isAndroid: SUPPORTS.isAndroid })) return
     open = true
   })
