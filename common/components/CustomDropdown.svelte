@@ -447,193 +447,25 @@
     opacity: 0.35;
   }
 
-  /* Same app menu panel as SelectMenu.svelte, portaled via popover so nothing clips it. */
+  /* Shared dropdown panel/search/list/phone/TV rules live in common/shiru.css under .menu-panel;
+     only CustomDropdown multi-select & exclude (alt-chosen) variants stay scoped here. */
   .menu-panel {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 100002;
-    max-width: min(40rem, calc(100vw - 1.6rem));
     max-height: min(32rem, calc(100vh - 3.2rem));
-    display: flex;
-    flex-direction: column;
-    padding: .5rem;
-    overflow: hidden;
-    overscroll-behavior: contain;
-    border: var(--tip-border);
-    border-color: hsla(var(--white-color-hsl), 0.1);
-    border-radius: .75rem;
-    background: var(--tip-bg);
-    box-shadow: var(--tip-shadow);
-    cursor: auto;
-    user-select: none;
-    transform-origin: top left;
-    animation: menu-in .14s cubic-bezier(.2, .8, .2, 1);
-  }
-  .menu-panel:global([data-side='top']) {
-    transform-origin: bottom left;
-    animation-name: menu-in-up;
-  }
-  :global(:root.tv) .menu-panel {
-    animation: none !important;
-  }
-  @keyframes menu-in {
-    from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
-    to { opacity: 1; transform: none; }
-  }
-  @keyframes menu-in-up {
-    from { opacity: 0; transform: translateY(.4rem) scale(.98); }
-    to { opacity: 1; transform: none; }
-  }
-  .menu-search-wrap {
-    position: relative;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    padding: .15rem .15rem .45rem;
-  }
-  .menu-search-wrap :global(.menu-search-icon) {
-    position: absolute;
-    left: 1rem;
-    color: hsla(var(--white-color-hsl), 0.45);
-    pointer-events: none;
-  }
-  .menu-search {
-    width: 100%;
-    height: 3.1rem;
-    padding: 0 3rem 0 3rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: .45rem;
-    background: hsla(var(--white-color-hsl), 0.05);
-    color: hsl(var(--white-color-hsl));
-    font-family: inherit;
-    font-size: 1.35rem;
-    outline: none;
-  }
-  .menu-search::-webkit-search-cancel-button {
-    -webkit-appearance: none;
-    appearance: none;
-  }
-  .menu-search::placeholder {
-    color: hsla(var(--white-color-hsl), 0.45);
-  }
-  .menu-search:focus {
-    border-color: hsla(var(--white-color-hsl), 0.25);
-    background: hsla(var(--white-color-hsl), 0.08);
-  }
-  .menu-search-clear {
-    position: absolute;
-    right: .45rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.4rem;
-    height: 2.4rem;
-    padding: 0;
-    border: 0;
-    border-radius: .35rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.56);
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .menu-search-clear:active {
-    background: hsla(var(--white-color-hsl), 0.12);
-    color: hsl(var(--white-color-hsl));
-  }
-  :global(:root.phone) .menu-panel {
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px rgba(0, 0, 0, 0.55);
-  }
-  :global(:root.phone) .menu-list {
-    scrollbar-width: none;
-  }
-  :global(:root.phone) .menu-list::-webkit-scrollbar {
-    display: none;
-  }
-  :global(:root.phone) .menu-search-wrap {
-    padding: 2px 2px 6px;
-  }
-  :global(:root.phone) .menu-search-wrap :global(.menu-search-icon) {
-    left: 12px;
-    width: 15px;
-    height: 15px;
-  }
-  :global(:root.phone) .menu-search {
-    height: 36px;
-    padding: 0 36px 0 34px;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-1, var(--dark-color-light));
-    border-color: hsla(var(--white-color-hsl), 0.1);
-    font-size: 13px;
-  }
-  :global(:root.phone) .menu-search-clear {
-    right: 4px;
-    width: 32px;
-    height: 32px;
-  }
-  :global(:root.phone) .menu-search-clear :global(svg) {
-    width: 15px;
-    height: 15px;
-  }
-  :global(:root.phone) .menu-item {
-    height: auto;
-    min-height: 44px;
-    padding: 8px 12px;
-    border-radius: 0.4rem;
-    font-size: 14px;
-    line-height: 20px;
-  }
-  :global(:root.phone) .menu-empty {
-    padding: 12px;
-    font-size: 13px;
-  }
-  .menu-list {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    outline: none;
-  }
-  .menu-group {
-    padding: .7rem 1.1rem .3rem;
-    font-size: 1.1rem;
-    font-weight: 700;
-    letter-spacing: .05em;
-    text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.45);
-  }
-  .menu-group:first-child {
-    padding-top: .35rem;
   }
   .menu-item {
     gap: 1.2rem;
-    width: 100%;
     height: 3.4rem;
-    margin: 0;
-    padding: 0 1rem 0 1.1rem;
-    border: 0;
-    border-radius: .45rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.82);
-    font-family: inherit;
-    font-size: 1.4rem;
-    line-height: 1.4;
-    text-align: left;
     transition: background-color .1s ease, color .1s ease;
   }
   .menu-item:hover {
-    scale: 1;
     background: hsla(var(--white-color-hsl), 0.08);
     color: hsl(var(--white-color-hsl));
   }
   .menu-item.chosen {
     background: hsla(var(--white-color-hsl), 0.1);
-    color: hsl(var(--white-color-hsl));
-    font-weight: 600;
   }
-  .menu-item.chosen:hover {
+  .menu-item.chosen:hover,
+  .menu-item.chosen.active {
     background: hsla(var(--white-color-hsl), 0.15);
   }
   .menu-item.alt-chosen {
@@ -641,53 +473,16 @@
     color: hsl(352, 90%, 78%);
     font-weight: 600;
   }
-  .menu-item.alt-chosen:hover {
-    background: hsla(352, 68%, 42%, 0.32);
-  }
-  /* The row the arrow keys are on: the same lighter fill as a row under the pointer (look of 3 Dec). */
-  .menu-item.active {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
-  .menu-item.chosen.active {
-    background: hsla(var(--white-color-hsl), 0.15);
-  }
+  .menu-item.alt-chosen:hover,
   .menu-item.alt-chosen.active {
     background: hsla(352, 68%, 42%, 0.32);
     color: hsl(352, 90%, 78%);
   }
-  /* Native Android TV Tier 5 dropdown row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
   :global(:root.tv) .custom-dropdown-trigger {
     transition: background-color 120ms ease, border-color 120ms ease;
-  }
-  :global(:root.tv) .menu-item.active {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-    outline: none !important;
   }
   :global(:root.tv) .menu-item.alt-chosen.active {
     background: #e53953 !important;
     color: #ffffff !important;
-  }
-  .menu-text {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .menu-check {
-    width: 1.5rem;
-    color: currentColor;
-  }
-  .menu-empty {
-    padding: .8rem 1.1rem;
-    font-size: 1.3rem;
-    color: hsla(var(--white-color-hsl), 0.45);
-    text-align: center;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .menu-panel {
-      animation: none;
-    }
   }
 </style>

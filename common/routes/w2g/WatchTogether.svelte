@@ -81,7 +81,6 @@
 <!-- The title-bar space of every page toolbar (.pt-28px, shiru.css), so the title never sits under the window buttons. -->
 <div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)} bind:this={pageRoot}>
   <WatchTogetherLobby
-    mode='app'
     client={$lobbyState}
     showSyncplayTab={!SUPPORTS.isAndroid && !SUPPORTS.isPhone}
     bind:activeKind={$lobbyKind}

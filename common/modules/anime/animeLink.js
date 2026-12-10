@@ -2,8 +2,7 @@
  * Parse and resolve anime database links (AniList, MyAnimeList, AniDB, Kitsu, Anime-Planet,
  * LiveChart, AniSearch, TVDB, TMDB, IMDb, Notify.moe) to an AniList ID using `api.ani.zip`.
  *
- * Pure browser + Node module with zero desktop-only imports so both Shiru desktop and the
- * standalone Release Index web UI share one implementation.
+ * Pure browser + Node module with zero desktop-only imports.
  */
 
 const ANIZIP_BASE = 'https://api.ani.zip/mappings'

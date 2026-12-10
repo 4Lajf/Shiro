@@ -1,17 +1,6 @@
 import assert from 'node:assert/strict'
-import { animeThemesUrl, fetchAnimeThemesGraphQL, parseAnimeThemes, pickBestVideo, videoUrlOf } from './animeThemes.js'
+import { fetchAnimeThemesGraphQL, parseAnimeThemes, pickBestVideo, videoUrlOf } from './animeThemes.js'
 import { showVideoSources } from './showVideos.js'
-
-assert.equal(
-  animeThemesUrl('AniList', 154587),
-  'https://api.animethemes.moe/anime?filter[has]=resources&filter[site]=AniList&filter[external_id]=154587&include=animethemes.animethemeentries.videos,animethemes.song.artists'
-)
-assert.equal(
-  animeThemesUrl('MyAnimeList', 52991),
-  'https://api.animethemes.moe/anime?filter[has]=resources&filter[site]=MyAnimeList&filter[external_id]=52991&include=animethemes.animethemeentries.videos,animethemes.song.artists'
-)
-assert.equal(animeThemesUrl('AniList', 0), null)
-assert.equal(animeThemesUrl('Other', 1), null)
 
 // Video URL resolution + scoring prefers NC 1080p BD over subbed 720p WEB.
 assert.equal(videoUrlOf({ link: 'https://v.animethemes.moe/Test-OP1.webm' }), 'https://v.animethemes.moe/Test-OP1.webm')

@@ -12,10 +12,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  NOT_THIS_POST, postIdentity, addPostMark, markedPostsIn, notThisPostReport, createNotThisPostReporter, markNotThisPost, notThisPostsFor,
+  NOT_THIS_POST, postIdentity, addPostMark, markedPostsIn, markNotThisPost, notThisPostsFor, notThisPost,
   MAX_MARKS_PER_EPISODE, MAX_EPISODES
 } from '../common/modules/seasonal/grab/notThisPost.js'
-import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 
 const POST = 'nzb:animetosho:664474'
 assert.equal(NOT_THIS_POST, 'Not this Usenet post')
@@ -64,46 +63,8 @@ for (const bad of ['', 'animetosho:1', 'nzb:nowhere:1', 'nzb:animetosho:', null,
   }
 }
 
-// What one report says: the post, the show, the episode, the app's version; nothing else.
-assert.deepEqual(notThisPostReport({ post: POST, mediaId: 21, episode: 3 }, '6.4.2'),
-  { indexer: 'animetosho', id: '664474', body: { anilistId: 21, episode: 3, appVersion: '6.4.2' } })
-assert.equal(notThisPostReport({ post: POST, mediaId: 21, episode: 3 }, 'v 6').body.appVersion, null)
-assert.equal(notThisPostReport({ post: 'nope', mediaId: 21, episode: 3 }), null)
-assert.equal(notThisPostReport({ post: POST, mediaId: 21, episode: 0 }), null)
-
-// The reporter: one post per mark; no server, a bad mark or a failing request sends nothing and never throws.
-{
-  const sent = []
-  const r = createNotThisPostReporter({ post: async (indexer, id, body) => { sent.push([indexer, id, body]); return true }, version: async () => '6.4.2' })
-  assert.equal(await r.send({ post: POST, mediaId: 21, episode: 3 }), true)
-  assert.deepEqual(sent, [['animetosho', '664474', { anilistId: 21, episode: 3, appVersion: '6.4.2' }]])
-  assert.equal(await r.send({ post: 'x', mediaId: 21, episode: 3 }), false)
-  assert.equal(sent.length, 1)
-  assert.equal(await createNotThisPostReporter({ post: null, version: async () => '1' }).send({ post: POST, mediaId: 1, episode: 1 }), false)
-  assert.equal(await createNotThisPostReporter({ post: async () => { throw new Error('down') }, version: async () => '1' }).send({ post: POST, mediaId: 1, episode: 1 }), false)
-}
-
-// The request itself: POST /usenet/{indexer}/{id}/not-this-post with the JSON body.
-{
-  const calls = []
-  const fetchImpl = async (url, init) => { calls.push({ url, method: init?.method, type: init?.headers?.['content-type'], body: init?.body ? JSON.parse(init.body) : null }); return { ok: true, status: 200, json: async () => ({ ok: true }) } }
-  const client = createReleaseIndexClient({ base: 'https://server.example', fetch: fetchImpl })
-  assert.equal(await client.postNotThisPost('animetosho', '664474', { anilistId: 21, episode: 3, appVersion: '6.4.2' }), true)
-  assert.equal(await client.postNotThisPost('animetosho', '664474', { anilistId: 21, episode: 3, appVersion: null }), true)
-  assert.equal(await client.postNotThisPost('Bad Site', '1', { anilistId: 21, episode: 3 }), false)
-  assert.equal(await client.postNotThisPost('animetosho', '', { anilistId: 21, episode: 3 }), false)
-  assert.equal(await client.postNotThisPost('animetosho', '1', { anilistId: 21, episode: 0 }), false)
-  assert.deepEqual(calls.filter((c) => c.url.includes('/not-this-post')), [
-    { url: 'https://server.example/usenet/animetosho/664474/not-this-post', method: 'POST', type: 'application/json', body: { anilistId: 21, episode: 3, appVersion: '6.4.2' } },
-    { url: 'https://server.example/usenet/animetosho/664474/not-this-post', method: 'POST', type: 'application/json', body: { anilistId: 21, episode: 3 } }
-  ])
-  const failing = createReleaseIndexClient({ base: 'https://server.example', fetch: async () => { throw new Error('down') } })
-  assert.equal(await failing.postNotThisPost('animetosho', '1', { anilistId: 1, episode: 1 }), false)
-  const refused = createReleaseIndexClient({ base: 'https://server.example', fetch: async () => ({ ok: false, status: 404 }) })
-  assert.equal(await refused.postNotThisPost('animetosho', '1', { anilistId: 1, episode: 1 }), false, 'a server without the route: false, nothing else')
-}
-
 // The row menu: the entry on a Usenet row with a post, the show and an episode; its words are the module's.
+assert.equal(notThisPost, markNotThisPost)
 {
   const card = readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8')
   const line = card.split('\n').find((l) => l.includes('{NOT_THIS_POST}'))

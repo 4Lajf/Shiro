@@ -28,12 +28,8 @@ declare global {
       reannounce: (hash: any) => void
       onStats: (callback: (data: any) => void) => void
       onFiles: (callback: (data: any) => void) => void
-      onMagnet: (callback: (data: any) => void) => void
-      onTracks: (callback: (data: any) => void) => void
-      offTracks: () => void
-      onSubtitles: (cbSubtitle: any, cbFont: any, cbFiles: any) => void
+      onSubtitles: (cbFiles: (data: any) => void) => void
       offSubtitles: () => void
-      onChapters: (callback: (data: any) => void) => void
       onProgress: (callback: (data: any) => void) => void
       onCurrentStats: (callback: (data: any) => void) => void
       onExternalReady: (callback: (data: any) => void) => void

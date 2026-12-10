@@ -10,7 +10,7 @@
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
-  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import Helper from '@/modules/providers/helper.js'
   import { posterStates, FIRST_POSTER_ID } from '../posterStates.js'
 

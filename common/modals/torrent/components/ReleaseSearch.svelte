@@ -5,7 +5,6 @@
   import { emptyWindowLines } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
   import { noteLinkMismatch, mismatchDetail, LINK_MISMATCH_LINE } from '@/modules/seasonal/grab/linkMismatch.js'
-  import { reportLinkMismatch } from '@/modules/seasonal/grab/linkMismatchReport.js'
   import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
@@ -13,12 +12,11 @@
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-  import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
+  import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
   import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { rankExtensionList } from '@/modules/extensions/extensionList.js'
-  import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
-  import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
+  import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { rowDeliveryStage, handQueueTorrentDelivery } from '@/modules/torrentDelivery.js'
   import { rememberPlayedFile } from '@/modules/library/playedFiles.js' // R325: a played file is listed by its episodes
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
@@ -924,9 +922,6 @@
         const hit = byHash[String(scrapeableHash(r) || '').toLowerCase()]
         if (hit) { r.downloads = hit.downloads; filled++ }
       }
-      for (const [h, hit] of Object.entries(byHash)) {
-        if (hit.seeders != null) shareMeasuredSeeders(h, hit.seeders, { downloads: hit.downloads })
-      }
       if (filled) rawRows = rawRows
     } catch (e) {
       console.warn('[completed] scrape failed', e)
@@ -1057,9 +1052,6 @@
       // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
       const checkedAt = Date.now()
       saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
-      // Shared with everyone through the release index (fire and forget). A click sends it whatever list the row came from (R457);
-      // the server takes it only for a release it serves.
-      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, downloads: downloads[h] ?? null, checkedAt: new Date(checkedAt).toISOString() }, { clicked })
       // Write the measurement onto the rows themselves: the seeder badge and the click's route read `seeders`. The row stays in
       // its section until the next request (owner 2026-11-01: rows never jump mid-action).
       for (const row of pool) {
@@ -1147,7 +1139,6 @@
   function linkAnsweredWrong (payload) {
     if (!payload?.mismatch) return
     noteLinkMismatch(payload.mismatch)
-    reportLinkMismatch(payload.mismatch)
     toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })
   }
 
@@ -1523,13 +1514,6 @@
   /** Release whose third-party mirrors are being shown, and its links. */
   let mirrorFor = null
   let mirrors = []
-  /** Nyaa removed the upload (the index's mirror lookup answered 410): no links are offered. */
-  let mirrorsRemoved = false
-  let mirrorsLoading = false
-  /** Why the lookup brought no links (mirrorsLookup.js `MIRROR_FAILURE_LINES`), or null. */
-  let mirrorsFailed = null
-  /** The release's Anime Tosho page, when the index's lookup named one. */
-  let mirrorViewPage = null
 
   let groupModalOpen = false
   let groupModalName = ''
@@ -1752,25 +1736,12 @@
   }
 
   /**
-   * The release's mirrors: the row's own list, or, when it has none, the index's lookup (mirrorsLookup.js). A row with none
-   * still offers its listing page, where the host lists them.
+   * The release's own direct-download mirrors. A row with none still offers its listing page.
    * @param {any} result
    */
-  async function openMirrors (result) {
+  function openMirrors (result) {
     mirrorFor = result
-    mirrorsRemoved = false
-    mirrorsFailed = null
-    mirrorViewPage = null
     mirrors = rowMirrors(result)
-    mirrorsLoading = !mirrors.length
-    if (!mirrorsLoading) return
-    const found = await mirrorsFor(result)
-    if (mirrorFor !== result) return
-    mirrors = found.mirrors
-    mirrorsRemoved = found.removed
-    mirrorViewPage = found.viewPage
-    mirrorsFailed = found.failed
-    mirrorsLoading = false
   }
 
   /**
@@ -1883,8 +1854,8 @@
         {/if}
         {#if !mobileToolbar}
           <div class='d-flex align-items-center mr-5 autoplay-wrap'>
-            <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-            <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
+            <Timer size='2.75rem' class='position-absolute z-10 pl-10 pointer-events-none {$settings.rssAutoplay ? `text-white` : `text-dark-light`}' />
+            <button type='button' class='form-control w-full pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} use:click={() => autoPlayToggle()}>
             <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
               {#if $settings.rssAutoplay}
                 Autoplay in {countdown}
@@ -2259,15 +2230,6 @@
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
       <h4 class='font-weight-bold mb-5'>Direct download</h4>
       <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title} data-tip-overflow>{mirrorFor.title}</p>
-      {#if mirrorsRemoved}
-        <div class='mirror-warn rounded-2 px-15 py-10 font-size-13'>
-          <div class='font-weight-bold mb-5 d-flex align-items-center'>
-            <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
-            Removed from Nyaa
-          </div>
-          <div class='text-white-50'>This upload was taken down, possibly because it was unsafe. No links are offered.</div>
-        </div>
-      {:else}
       <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
         <div class='font-weight-bold mb-5 d-flex align-items-center'>
           <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
@@ -2275,10 +2237,8 @@
         </div>
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
-      {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Looking for direct downloads…</p>
-      {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>{mirrorsFailed || 'No direct downloads found.'}</p>
+      {#if !mirrors.length}
+        <p class='text-white-50 font-size-13'>No direct downloads found.</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
@@ -2289,20 +2249,12 @@
           {/each}
         </div>
       {/if}
-      {#if mirrorViewPage && !mirrorsLoading}
-        <button type='button' class='btn btn-link text-muted p-0 mt-10 font-size-13 d-flex align-items-center' use:click={() => openExternal(mirrorViewPage)}>
-          <ExternalLink size='1.4rem' class='mr-5' />
-          View on Anime Tosho
-        </button>
-      {/if}
-      {/if}
       <div class='d-flex justify-content-end mt-15'>
         <!--
           The manual route: the release's own listing page, where the user can
           read the description, the file list and the comments, and take a link from there.
-          Offered whether or not any mirror was published; not for an upload Nyaa removed.
         -->
-        {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
+        {#if releasePageUrl(mirrorFor)}
           <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />
             Open its page on the site
@@ -2529,8 +2481,9 @@
     flex-shrink: 0;
     padding: 0 1.4rem;
   }
-  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"); a phone's Autoplay while on too. */
+  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"); Autoplay while on too. */
   .section-tab.active,
+  .autoplay-btn.active,
   .autoplay-compact.active {
     background: var(--gray-color-light);
     color: #fff;

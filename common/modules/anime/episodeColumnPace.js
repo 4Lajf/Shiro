@@ -22,13 +22,3 @@ export function answerNow (answer) {
     () => ({ done: true, value: null })
   )
 }
-
-/**
- * How many rows the column adds while it cannot scroll yet: as many as it shows already (at least `step`), so rows that are not
- * shown are passed in a few steps instead of `step` at a time.
- * @param {number} shown
- * @param {number} step
- */
-export function rowsToAdd (shown, step) {
-  return Math.max(step, shown)
-}

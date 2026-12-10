@@ -1116,6 +1116,3 @@ export const subtitleExtensions = ['srt', 'vtt', 'ass', 'ssa', 'sub', 'txt']
 export const subRx = new RegExp(`.(${subtitleExtensions.join('|')})$`, 'i')
 
 export const videoRx = videoFileRx
-
-// freetype supported
-export const fontExtensions = ['ttf', 'ttc', 'woff', 'woff2', 'otf', 'cff', 'otc', 'pfa', 'pfb', 'pcf', 'fnt', 'bdf', 'pfr', 'eot']

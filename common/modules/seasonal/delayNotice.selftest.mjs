@@ -159,7 +159,7 @@ assert.equal(syoboiBreaks([{ chId: 1, st: jstMs('2026-09-01T22:00:00'), count: 1
 
 // A stopped show with no next date, or AniList's hiatus: the banner still shows, with the date the next episode was due (owner
 // 2026-11-08: "actually still show banner to not make user miunderstand that episode iwll come"; no status words).
-const { usualSubWaitFrom, unannouncedNoticeFrom } = await import('./delayNoticeCore.js')
+const { unannouncedNoticeFrom } = await import('./delayNoticeCore.js')
 const dayOf = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 const stopped = (lastIso, extra = {}) => ({ status: 'RELEASING', episodes: 12, nextAiringEpisode: null, airingSchedule: { nodes: weeklyNodes(lastIso, 6).map((n) => ({ ...n, airingAt: n.airingAt - 5 * 7 * 86400 })) }, ...extra })
 assert.equal(delayNoticeFrom({ media: stopped('2026-10-28T13:00:00Z'), mediaId: 1, now: NOV7 })?.label, 'Delayed · Episode 7')
@@ -242,14 +242,6 @@ assert.equal(lateSubNoticeFrom({ episodes: two, now: two[4].airedAt + 30 * H }),
 assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow })?.label, late.label)
 assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow, dub: true }), null)
 
-// "Usually out 2 days after airing" (owner 2026-11-07), as a countdown: a group that always takes two weeks, newest episode 3 days old with
-// nothing yet: the countdown line gets the usual wait. A fast show, or once the release came: nothing.
-const wait = usualSubWaitFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 3 * 24 * H })
-assert.deepEqual(wait && { episode: wait.episode, dueMs: wait.dueMs }, { episode: 7, dueMs: ya[6].airedAt + 336 * H })
-assert.equal(usualSubWaitFrom({ episodes: me, now: me[4].airedAt + 3 * H }), null)
-assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40, 38, 41, 39, 40]), now: Date.parse('2026-09-01T00:00:00Z') }), null)
-assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40, 38, 41, 39, null]), now: Date.parse('2026-08-30T00:00:00Z') })?.dueMs, Date.parse('2026-08-29T15:00:00Z') + 40 * H)
-
 // AnimeSchedule.net's delays from the release index's list (owner 2026-11-08: "Server serves a list"); rows as the list served them on
 // 2026-11-07 23:20Z.
 const { scheduledNoticeFrom } = await import('./delayNoticeCore.js')
@@ -278,50 +270,6 @@ assert.match(delayNoticeFrom({ mediaId: 217628, scheduled: wanmei, dub: true, no
 assert.match(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, now: NOV8 }).label, /^Delayed · Episode 5 subs/)
 assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, dub: true, now: NOV8 }), null)
 assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], now: NOV8 }), null)
-// The recent episode files: back from the episode before the newest, ending at the first one with no file.
-{
-  const { readArrivals } = await import('./delayNoticeCore.js')
-  const reader = (files) => {
-    const asked = []
-    return {
-      asked,
-      read: async (episode) => {
-        asked.push(episode)
-        if (files[episode] === 'error') throw new Error('down')
-        if (files[episode] === 500) return { ok: false, status: 500, json: async () => { throw new Error('no body') } }
-        return files[episode] ? { ok: true, status: 200, json: async () => ({ answer: { arrivals: files[episode] } }) } : { ok: false, status: 404, json: async () => ({}) }
-      }
-    }
-  }
-  const eps = [1, 2, 3, 4].map((episode) => ({ episode, airedAt: episode }))
-  const arrivalsOf = (out) => out.map((e) => e.arrivals)
-  // A show the index hasn't judged: the episode before the newest, then the newest.
-  let r = reader({})
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, null, null])
-  assert.deepEqual(r.asked, [3, 4])
-  // Everything there: all read, in the episodes' own order.
-  r = reader({ 1: 'a', 2: 'b', 3: 'c', 4: 'd' })
-  const whole = await readArrivals(eps, r.read)
-  assert.deepEqual(arrivalsOf(whole), ['a', 'b', 'c', 'd'])
-  assert.deepEqual(whole.map((e) => e.episode), [1, 2, 3, 4])
-  assert.deepEqual(r.asked, [3, 2, 1, 4])
-  // The newest not judged yet: the history is still read (lateSubNoticeFrom and usualSubWaitFrom use it).
-  r = reader({ 1: 'a', 2: 'b', 3: 'c' })
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), ['a', 'b', 'c', null])
-  // Older episodes from before the index knew the show (Ranma 1/2 3rd Season, 2026-11-09): one miss, and the newest still read.
-  r = reader({ 3: 'c', 4: 'd' })
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, 'c', 'd'])
-  assert.deepEqual(r.asked, [3, 2, 4], 'a 404 ends the reading of the older ones; the newest is read all the same')
-  // The episode before the newest has no file, the newest has: the newest is read (it was not, until 2026-11-11).
-  r = reader({ 4: 'd' })
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, null, 'd'])
-  assert.deepEqual(r.asked, [3, 4])
-  // A failure that isn't a 404 says nothing about the others.
-  r = reader({ 1: 'a', 2: 'error', 3: 500, 4: 'd' })
-  const errors = []
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read, (episode) => errors.push(episode))), ['a', null, null, 'd'])
-  assert.deepEqual(errors, [2])
-}
 
 // On a poster whose line above already counts down to the delayed episode, the banner is the one word that line does not say
 // (a card says a thing once); everywhere else it keeps its whole text.

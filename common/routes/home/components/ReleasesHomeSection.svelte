@@ -144,7 +144,7 @@
 </span>
 
 <div class='position-relative isRSS'>
-  <div class='pb-10 w-full d-flex flex-row justify-content-start gallery' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
+  <div class='pb-10 w-full d-flex flex-row justify-content-start gallery tv-carousel-row' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
     {#key mode}
       {#if ($preview || fakecards)[0]}
         <Card card={($preview || fakecards)[0]} variables={{ ...activeSection.variables, section: true }} defaultType='episode' />
@@ -254,14 +254,6 @@
     flex-shrink: 0;
     min-height: 25rem;
     cursor: grab;
-  }
-  :global(:root.tv) .gallery {
-    padding-top: 2.6rem !important;
-    padding-bottom: 4rem !important;
-    padding-left: 2.2rem !important;
-    padding-right: var(--tv-row-edge, 10rem) !important;
-    margin-top: -1.4rem;
-    margin-bottom: -2.2rem;
   }
   :global(:root.tv) .gallery::after {
     top: 2.6rem !important;

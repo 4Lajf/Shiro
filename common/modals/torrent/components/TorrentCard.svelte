@@ -18,9 +18,9 @@
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
-  import { scrapeableHash, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
+  import { scrapeableHash, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
   import { nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
-  import { NOT_THIS_POST } from '@/modules/seasonal/grab/notThisPost.js'; import { notThisPost } from '@/modules/seasonal/grab/notThisPostSend.js'; import { postOf } from '@/modules/seasonal/grab/nzbJobRetry.js'
+  import { NOT_THIS_POST, notThisPost } from '@/modules/seasonal/grab/notThisPost.js'; import { postOf } from '@/modules/seasonal/grab/nzbJobRetry.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -480,7 +480,6 @@
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
-  import { knownMirrorCount, lookedUpMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { releaseIndexManifest } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { SUPPORTS } from '@/modules/support.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
@@ -921,7 +920,7 @@
           <!-- The button only when the row has mirrors (owner 2026-11-09: "Display only Mirrors button when there are mirrors");
                the right-click menu's Mirrors… still looks a release up. -->
           <!-- Not on an Android TV, which offers no downloads (owner rule R528, review of 4 Dec). -->
-          {#if openMirrors && !SUPPORTS.isTV && (knownMirrorCount(result, $lookedUpMirrors) || 0) > 0}
+          {#if openMirrors && !SUPPORTS.isTV && rowMirrors(result).length > 0}
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'

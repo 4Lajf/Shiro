@@ -12,6 +12,7 @@ import { executeStorageCleanup } from '../storageCleanup.js'
 import { performExtensionFetch } from '../extensionFetch.js'
 import * as libraryFs from '../libraryFs.js'
 import { saveScreenshotToDisk } from '../mpv/index.js'
+import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -22,19 +23,7 @@ const DEFAULT_CONFIG = Object.freeze({
   allowRemoteDelete: false
 })
 
-function readJsonSafe (file) {
-  try {
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {}
-  return null
-}
-
-function writeJsonAtomic (file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp.${process.pid}`
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n')
-  fs.renameSync(tmp, file)
-}
+const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 /**
  * Attach Shiru PC's Remote Companion server to the Electron App lifecycle.
@@ -63,7 +52,7 @@ export function attachRemoteHost (appCtx) {
   config.serverName = String(config.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
   if (!config.token || typeof config.token !== 'string') {
     config.token = generateRemoteToken()
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
   }
 
   /** @type {Map<string, { resolve: Function, timer: any }>} */
@@ -211,7 +200,7 @@ export function attachRemoteHost (appCtx) {
       sendToRenderer('remoteHost:progressUpdate', entries)
     },
     onProfileUpdate: (profile) => {
-      try { writeJsonAtomic(profilePath, profile) } catch {}
+      try { writePrettyJson(profilePath, profile) } catch {}
       sendToRenderer('remoteHost:profileUpdate', profile)
     },
     onStatusChange: (status) => {
@@ -255,7 +244,7 @@ export function attachRemoteHost (appCtx) {
     }
     if (typeof next.allowRemoteDelete === 'boolean') config.allowRemoteDelete = next.allowRemoteDelete
 
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
 
     if (!config.enabled) {
       await server.stop()
@@ -289,7 +278,7 @@ export function attachRemoteHost (appCtx) {
   ipcMain.handle('remoteHost:regenerateToken', (event) => {
     if (!fromApp(event)) return null
     config.token = server.setToken(generateRemoteToken())
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
     return fullStatus()
   })
 
@@ -317,7 +306,7 @@ export function attachRemoteHost (appCtx) {
     const applied = server.setProfileSnapshot(profile, false)
     const current = server.getProfileSnapshot()
     if (applied) {
-      try { writeJsonAtomic(profilePath, current) } catch {}
+      try { writePrettyJson(profilePath, current) } catch {}
     }
     return current
   })

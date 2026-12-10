@@ -29,8 +29,7 @@
     restoreScheduleViewIfOverridden
   } from '@/modules/seasonal/scheduleStores.js'
   import { startOfLocalDay, startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
-  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
-  import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { scheduleCredited, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
   import { watchPlans, watchCalendarVersion, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
@@ -64,11 +63,9 @@
   let mounted = false
   /** The Airing list tabs were set for this visit (the page opened on Airing, or switched to it). */
   let airingModeInitialized = false
-  let calendarDelaysRequested = false
 
   onMount(() => {
     resetAiringLoadedWeek()
-    calendarDelaysRequested = false
     airingModeInitialized = false
     mounted = true
     nowTimer = setInterval(() => { nowMs = Date.now() }, 30_000)
@@ -86,8 +83,6 @@
       airingModeInitialized = true
       weekListMode.value = Helper.hasList() ? 'show' : 'all'
     }
-    // AnimeSchedule.net's delays for the entries' Delayed chips (one list for every show).
-    requestScheduleDelays()
     if (getAiringLoadedWeekMs() !== weekStart.value?.getTime() && weekStatus.value !== 'loading') refreshWeekSchedule({ force: true })
   }
 
@@ -180,15 +175,6 @@
   }
 
   $: visibleSessions = calendarColumns.reduce((n, c) => n + c.entries.filter((e) => e.state !== 'superseded' && e.state !== 'completed').length, 0)
-  $: hasReleasingPlan = calendarColumns.some((c) => c.entries.some((e) => {
-    const st = e.media?.status || e.plan?.meta?.status
-    return st === 'RELEASING' || st === 'NOT_YET_RELEASED'
-  }))
-  // The airing slots' delay list serves the calendar's Delayed chips too: read once a visit, only when a show still airs.
-  $: if (mounted && $scheduleView === 'calendar' && hasReleasingPlan && !calendarDelaysRequested) {
-    calendarDelaysRequested = true
-    requestScheduleDelays()
-  }
   $: calendarShowsDelayed = $scheduleView === 'calendar' && ($scheduleDelaysByMedia, $dubAiring, $subAiring, calendarColumns.some((c) => c.entries.some((e) => calendarDelayOf(e, { dub: !!$settings.preferDubs })?.via === 'animeschedule')))
   $: showCredit = Object.keys($scheduleCredited).length > 0 && ($scheduleView === 'airing' || calendarShowsDelayed)
 
@@ -295,7 +281,7 @@
           type='button'
           role='tab'
           class='form-control control pointer text-nowrap mode-tab'
-          class:bg-dark-very-light={$scheduleView !== view.id}
+          class:bg-dark-light={$scheduleView !== view.id}
           class:active={$scheduleView === view.id}
           aria-selected={$scheduleView === view.id}
           on:click={() => selectView(view.id)}
@@ -310,7 +296,7 @@
               type='button'
               role='tab'
               class='form-control control pointer text-nowrap mode-tab'
-              class:bg-dark-very-light={$weekListMode !== mode.id}
+              class:bg-dark-light={$weekListMode !== mode.id}
               class:active={$weekListMode === mode.id}
               aria-selected={$weekListMode === mode.id}
               on:click={() => selectMode(mode.id)}
@@ -335,16 +321,16 @@
       </div>
     {/if}
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
+      <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
       </button>
       <span class='week-label text-nowrap'>{weekLabel}</span>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
+      <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
-      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
+      <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
       {#if airing}
-        <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
+        <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
           {#if loading}
             <Spinner size='1.6rem' />
           {:else}
@@ -353,11 +339,11 @@
         </button>
       {:else if !SUPPORTS.isPhone && !emptyCalendar}
         {#if !SUPPORTS.isTV}
-          <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
+          <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
             <Copy size='1.5rem' /><span>Copy</span>
           </button>
         {/if}
-        <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn cal-add' on:click={addToCalendar}>
+        <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-add' on:click={addToCalendar}>
           <Plus size='1.6rem' /><span>Add</span>
         </button>
       {/if}

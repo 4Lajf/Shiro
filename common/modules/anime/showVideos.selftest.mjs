@@ -2,7 +2,7 @@
 // trailer, MAL's trailers and the official streams.
 // Run: node --experimental-default-type=module common/modules/anime/showVideos.selftest.mjs
 import assert from 'node:assert/strict'
-import { parseMalTrailers, showVideoSources, youtubeIdOf, officialStreams } from './showVideos.js'
+import { parseMalTrailers, showVideoSources } from './showVideos.js'
 
 // The shape of MAL's /anime/{id}/_/video page (Sousou no Frieren), trimmed: the Trailers block, then another block.
 const unit = (id, title) => `<div class="video-list-outer po-r pv"><a class="iframe js-fancybox-video video-list di-ib po-r" href="https://www.youtube-nocookie.com/embed/${id}?enablejsapi=1&wmode=opaque&autoplay=1"><img class="thumbs lazyload" data-title="${title}"><div class="info-container"><span class="title">${title}</span></div><span class="btn-play">play</span></a></div>`
@@ -12,13 +12,6 @@ const page = `<div class="video-block episode-video"><a href="https://www.youtub
 assert.deepEqual(parseMalTrailers(page), [{ id: 'ZEkwCGJ3o7M', title: 'PV 5' }, { id: 'aEOyEtArBI8', title: 'PV 4' }], 'the Trailers block only, once each, entities decoded')
 assert.deepEqual(parseMalTrailers('<html>no videos</html>'), [])
 assert.deepEqual(parseMalTrailers(null), [])
-
-assert.equal(youtubeIdOf('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
-assert.equal(youtubeIdOf('https://youtu.be/dQw4w9WgXcQ?t=3'), 'dQw4w9WgXcQ')
-assert.equal(youtubeIdOf('https://www.youtube.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
-assert.equal(youtubeIdOf('https://www.youtube.com/@somestudio'), null)
-assert.equal(youtubeIdOf('https://www.bilibili.com/bangumi/play/ss1'), null)
-assert.equal(youtubeIdOf('not a url'), null)
 
 const media = {
   trailer: { id: 'ZEkwCGJ3o7M', site: 'youtube' },
@@ -36,14 +29,5 @@ assert.deepEqual(sources.map((s) => [s.source, s.label, s.youtubeId || s.url]), 
 ], 'AniList trailer and MAL trailers (no repeat of the same video); official streaming links are omitted')
 assert.deepEqual(showVideoSources({ trailer: { id: 'x', site: 'dailymotion' } }), [], 'a non-YouTube trailer is not playable here')
 assert.deepEqual(showVideoSources(null, []), [])
-
-// Official streaming service links are omitted from all surfaces.
-assert.deepEqual(officialStreams({
-  externalLinks: [
-    { site: 'Crunchyroll', type: 'STREAMING', url: 'https://www.crunchyroll.com/series/x' },
-    { site: 'bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/media/md1' }
-  ]
-}), [])
-assert.deepEqual(officialStreams(null), [])
 
 console.log('showVideos selftest: ok')

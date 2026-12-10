@@ -1,12 +1,6 @@
-import { join, dirname } from 'node:path'
-import { mkdirSync, writeFileSync, renameSync, readFileSync, unlinkSync, existsSync } from 'node:fs'
-
-function writeJsonAtomic (filePath, data) {
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp.${process.pid}`
-  writeFileSync(tmp, JSON.stringify(data))
-  renameSync(tmp, filePath)
-}
+import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { readJsonSafe, writeJsonAtomic } from './atomicJson.js'
 
 class Store {
   /**
@@ -58,10 +52,9 @@ class Store {
 function parseDataFile (filePath, defaults) {
   try {
     if (!existsSync(dirname(filePath))) mkdirSync(dirname(filePath), { recursive: true })
-    return { ...defaults || {}, ...JSON.parse(readFileSync(filePath).toString()) }
-  } catch (error) {
-    return defaults || {}
-  }
+  } catch {}
+  const parsed = readJsonSafe(filePath)
+  return parsed && typeof parsed === 'object' ? { ...(defaults || {}), ...parsed } : (defaults || {})
 }
 
 export default Store

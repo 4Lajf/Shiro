@@ -3384,9 +3384,6 @@
   TORRENT.onProgress(progress => {
     buffer = progress * 100
   })
-  TORRENT.onChapters(_chapters => {
-    chapters?.setEmbedded(_chapters)
-  })
 
   let currentSkippable = null
   $: currentSkippable && $settings.playerSkip && !syncplayActive && skip(true)
@@ -3709,7 +3706,7 @@
 
     // Wire sidecar subtitle files discovered by WebTorrent / localFileServer into libmpv.
     const textDecoder = new TextDecoder()
-    TORRENT.onSubtitles(null, null, (subFile) => {
+    TORRENT.onSubtitles((subFile) => {
       if (destroyed || !subFile?.data) return
       try {
         const content = typeof subFile.data === 'string' ? subFile.data : textDecoder.decode(subFile.data)

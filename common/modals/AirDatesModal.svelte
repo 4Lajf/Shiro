@@ -20,8 +20,7 @@
   import { noHover } from '@/modules/lib/noHover.js'
   import { airDatesMedia, closeAirDates, ownAirTimes, airTimesPage, aniZipAirTimesFor } from '@/modules/seasonal/airDatesPanel.js'
   import { airDateRows, airDateWords, rowToOpenOn } from '@/modules/seasonal/airDates.js'
-  import { syoboiByMedia, requestSyoboi } from '@/modules/seasonal/syoboi.js'
-  import { scheduleDelaysByMedia, requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { humanMonthDay, humanTime, humanWeekday } from '@/modules/humanDate.js'
 
   /** The time now, moved on twice a minute: the next episode's countdown counts down. */
@@ -53,7 +52,7 @@
   $: if (media && (media?.id ?? null) !== shownFor) start(media)
   $: rows = airDateRows(times, {
     now: $minute,
-    syoboi: displayMedia?.id ? $syoboiByMedia?.[displayMedia.id] : null,
+    syoboi: null,
     delays: displayMedia?.id ? $scheduleDelaysByMedia?.[displayMedia.id] : null
   })
   $: openOn = rowToOpenOn(rows)
@@ -96,8 +95,6 @@
     failed = null
     coverFailed = false
     if (!show) return
-    requestSyoboi(show)
-    requestScheduleDelays()
     await load(show.id, true, show)
   }
 

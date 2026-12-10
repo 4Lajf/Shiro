@@ -50,7 +50,7 @@
 {#if cards.length}
   {#if row}
     <div class="position-relative">
-      <div class="seasonal-gallery seasonal-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" class:no-fade={!fade} use:fit use:dragScroll on:scroll={grow}>
+      <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" class:no-fade={!fade} use:fit use:dragScroll on:scroll={grow}>
         {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
           <MissedPosterCard {card} {previewMode} />
         {/each}
@@ -92,14 +92,6 @@
   .seasonal-row {
     overflow-x: scroll;
     cursor: grab;
-  }
-  :global(:root.tv) .seasonal-row {
-    padding-top: 2.6rem !important;
-    padding-bottom: 4rem !important;
-    padding-left: 2.2rem !important;
-    padding-right: var(--tv-row-edge, 10rem) !important;
-    margin-top: -1.4rem;
-    margin-bottom: -2.2rem;
   }
   :global(:root.tv) .seasonal-row::after {
     z-index: 10;

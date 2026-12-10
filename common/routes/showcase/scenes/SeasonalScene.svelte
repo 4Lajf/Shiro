@@ -14,8 +14,7 @@
 
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { airingAt } from '@/modules/anime/anime.js'
-  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
-  import { arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { onDestroy } from 'svelte'
 
   /** @type {string} */
@@ -134,22 +133,11 @@
   ]
   let caseCards = []
   let caseTimer = null
-  const caseArrivals = (media) => {
-    const now = Date.now()
-    const aired = (media.airingSchedule?.nodes || []).filter((n) => n.airingAt * 1000 <= now).slice(-4)
-    return aired.map((n, i) => {
-      const airedAt = n.airingAt * 1000
-      const first = i < aired.length - 1 ? new Date(airedAt + 3600000).toISOString() : null
-      return { episode: n.episode, airedAt, arrivals: { at: new Date(now).toISOString(), first, byGroup: first ? { SubsPlease: first } : {} } }
-    })
-  }
-  function applyCases (late) {
+  function applyCases () {
     scheduleDelaysByMedia.value = { ...scheduleDelaysByMedia.value, 140842: CASE_SCHEDULE.filter((d) => d.anilistId === 140842), 217628: CASE_SCHEDULE.filter((d) => d.anilistId === 217628) }
-    if (late) arrivalsByMedia.value = { ...arrivalsByMedia.value, [late.id]: caseArrivals(late) }
   }
   async function loadCases () {
     const cards = []
-    let late = null
     for (const id of [140842, 217628, 195516, 152677]) {
       try {
         let media = (await anilistClient.searchIDSingle({ id }))?.data?.Media
@@ -158,7 +146,7 @@
           const nodes = (media.airingSchedule?.nodes || []).filter((n) => n.airingAt * 1000 <= Date.now())
           media = { ...media, id: -id, status: 'HIATUS', nextAiringEpisode: null, airingSchedule: { ...media.airingSchedule, nodes } }
         }
-        if (id === 152677) { media = { ...media, id: -id }; late = media }
+        if (id === 152677) media = { ...media, id: -id }
         const aired = Math.max(0, (media.nextAiringEpisode?.episode ?? 1) - 1)
         const at = airingAt(media, {}) || null
         cards.push({ media, progress: aired, latestAired: aired, nextEpisode: null, upcomingEpisode: media.nextAiringEpisode?.episode ?? null,
@@ -167,9 +155,9 @@
         liveError = String(error?.message || error)
       }
     }
-    applyCases(late)
+    applyCases()
     clearInterval(caseTimer)
-    caseTimer = setInterval(() => applyCases(late), 5000)
+    caseTimer = setInterval(applyCases, 5000)
     caseCards = cards
   }
   $: if (state === 'cases' && !caseCards.length) loadCases()

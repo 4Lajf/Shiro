@@ -6,7 +6,6 @@
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
   import { hideSecrets, withoutSecrets, keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
-  import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
 
   const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
   const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
@@ -425,8 +424,6 @@
 <SettingCard title='Logging levels' description='Choose which parts of the app write to the log.'>
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logging levels' options={DEBUG_OPTIONS} bind:value={$debugStore} />
 </SettingCard>
-
-<PickerBenchSetting bind:settings />
 
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Developer tools' description='For finding bugs. Never paste code someone sends you into them.'>

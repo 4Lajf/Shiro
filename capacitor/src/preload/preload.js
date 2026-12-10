@@ -153,20 +153,8 @@ window.torrent = {
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),
-  onMagnet: (callback) => addListener('magnet', callback),
-  onTracks: (callback) => addListener('tracks', callback),
-  offTracks: () => { listeners['tracks'] = [] },
-  onSubtitles: (cbSubtitle, cbFont, cbFiles) => {
-    addListener('subtitle', cbSubtitle)
-    addListener('file', cbFont)
-    addListener('subtitleFile', cbFiles)
-  },
-  offSubtitles: () => {
-    listeners['subtitle'] = []
-    listeners['file'] = []
-    listeners['subtitleFile'] = []
-  },
-  onChapters: (callback) => addListener('chapters', callback),
+  onSubtitles: (cbFiles) => addListener('subtitleFile', cbFiles),
+  offSubtitles: () => { listeners['subtitleFile'] = [] },
   onProgress: (callback) => addListener('progress', callback),
   onCurrentStats: (callback) => addListener('stats', callback),
   onExternalReady: (callback) => { listeners['externalReady'] = [callback] },

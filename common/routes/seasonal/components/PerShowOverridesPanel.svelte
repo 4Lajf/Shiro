@@ -22,8 +22,8 @@
     { value: 'offset', label: 'Shifted by a number I set' }
   ]
 
-  /** @type {'modal' | 'soft' | 'embedded'} soft = inside SoftModal (torrent-sized shell) */
-  export let mode = 'modal'
+  /** @type {'soft' | 'embedded'} soft = inside SoftModal (torrent-sized shell) */
+  export let mode = 'soft'
   /** When true (embedded/soft), always render content. */
   export let forceOpen = false
   /** Optional close handler (OverridesModal SoftModal). */
@@ -31,7 +31,6 @@
 
   $: open = forceOpen || mode === 'embedded' || mode === 'soft' || $overridesPanelOpen
   $: isSoftShell = mode === 'soft'
-  $: isModalShell = mode === 'modal'
   $: focusId = $overridesFocusId
   $: perShow = $seasonalSettings.perShow || {}
   $: rows = Object.entries(perShow)
@@ -269,39 +268,31 @@
 <svelte:window on:keydown={onKeydown} />
 
 {#if open}
-  {#if isModalShell}
-    <div
-      class="ov-backdrop"
-      role="presentation"
-      on:pointerdown|self={closePanel}
-    ></div>
-  {/if}
   <div
     class="ov-panel"
-    class:ov-modal={isModalShell}
     class:ov-soft={isSoftShell}
     class:ov-embedded={mode === 'embedded'}
     role="dialog"
     aria-label="Fix the search"
-    aria-modal={isModalShell || isSoftShell ? 'true' : undefined}
+    aria-modal={isSoftShell ? 'true' : undefined}
   >
     <!-- Inside Settings the card above already says "Fix the search": no second heading (d-none lost to d-flex). -->
     {#if mode !== 'embedded'}
     <div
       class="ov-head d-flex align-items-start justify-content-between"
-      class:ov-head-sticky={isSoftShell || isModalShell}
-      class:bg-very-dark={isSoftShell || isModalShell}
+      class:ov-head-sticky={isSoftShell}
+      class:bg-very-dark={isSoftShell}
     >
       <div class="min-w-0">
         <div
           class="ov-title font-weight-bold"
-          class:font-scale-40={isSoftShell || isModalShell}
-          class:text-white={isSoftShell || isModalShell}
+          class:font-scale-40={isSoftShell}
+          class:text-white={isSoftShell}
         >
           Fix the search
         </div>
       </div>
-      {#if isModalShell || isSoftShell}
+      {#if isSoftShell}
         <button
           type="button"
           class="btn btn-square bg-dark-very-light d-flex align-items-center justify-content-center rounded-2 flex-shrink-0"
@@ -511,35 +502,6 @@
 {/if}
 
 <style>
-  .ov-backdrop {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 10040;
-    background-color: hsla(var(--black-color-hsl), 0.85);
-  }
-  /* Legacy self-chrome modal (fallback if opened without SoftModal) */
-  .ov-panel.ov-modal {
-    position: fixed;
-    z-index: 10050;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: calc(100% - 4rem);
-    max-width: 115rem;
-    height: calc(100% - 2rem);
-    max-height: calc(100% - 2rem);
-    overflow-x: hidden;
-    overflow-y: auto;
-    background: inherit;
-    border: none;
-    border-radius: 0.5rem;
-    padding: 2rem 3rem 2.5rem;
-    display: flex;
-    flex-direction: column;
-  }
   /* Inside SoftModal — as tall as its content; the shell (OverridesModal: mh-full) caps it at the screen and scrolls past that */
   .ov-panel.ov-soft {
     width: 100%;
@@ -579,8 +541,7 @@
     line-height: 1.25;
     margin-bottom: 0.15rem;
   }
-  .ov-panel.ov-soft .ov-title,
-  .ov-panel.ov-modal .ov-title {
+  .ov-panel.ov-soft .ov-title {
     margin-bottom: 0.25rem;
   }
   .ov-toolbar {

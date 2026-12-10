@@ -1,46 +1,31 @@
 /**
- * The hosted release index's client (owner 2026-11-01, "yeah we would like to build that"; 2026-11-02, "The app should relay only
- * on our api"): the index's answer for a target's (AniList id, episode), its `POST /rank` lists (the modal, AutoGrab) and nothing
- * else (titles are the app's own). The answer's rows are AutoGrab's served rows (`releaseIndexSearch.js`); the app searches nothing when the index is down.
+ * Optional custom release-index client: reads per-episode answers and `POST /rank` / `.list.json` lists when
+ * a viewer configures a custom `releaseIndexUrl` in Settings → Extensions (empty by default; the former hosted
+ * `anime.anithing.moe` service is decommissioned).
  *
  * Reads are the index server's per-episode files: `/anime/anilist/{id}/{ep}.json`, the episode's entry flattened (releases,
  * possiblyInaccurate, answer with privatelyAvailable and its pool ref; header fields the app ignores). A 404 means the episode was
  * never judged: the app asks for it (`POST /requests`); the server answers it at once (200) or queues it and names the same
  * per-episode file to read again and when (202 `poll`, `retryAfterSeconds`). The whole-show file is not read.
  *
- * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
- * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
+ * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and shared seeder counts (`seedersShared`).
  *
- * The base URL comes from the seasonal settings (`releaseIndex.url`); empty: nothing is connected.
+ * The base URL comes from `releaseIndexUrl`; empty: nothing is connected.
  */
 import { writable } from 'simple-store-svelte'
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
-// Default schedule/delay metadata origin: empty (decommissioned hosted server). Schedule/delay metadata
-// is only fetched when the viewer connects a custom server URL in Settings -> Extensions.
-export const METADATA_DEFAULT_URL = ''
 // Default custom release source URL: empty on a fresh install so Shiru connects to no release index
 // until the viewer explicitly sets `releaseIndexUrl` in Settings -> Extensions (HTTPS or localhost only).
 export const RELEASE_INDEX_DEFAULT_URL = ''
-// How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage. Measured on the live
-// server 2026-11-06 (14:5xZ, .local/jobs/sa06-latency-2026-11-06.jsonl): episode files p90 0.22 s, max 0.27 s (n 40); existence
-// checks, each a live Nyaa recheck, p90 3.2 s, max 3.7 s (n 12).
+// How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage.
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
-// A mirrors lookup asks Anime Tosho live when the server has no cached answer, and the server puts no limit on it: measured p50 5.4 s,
-// p90 11.9 s, max 17.3 s (n 8, none cached), so 2 of 8 ran past the 8 s read limit and the dialog said "unavailable" while the
-// server was still answering. It waits as long as a slow Anime Tosho lookup takes, with room.
-export const RELEASE_INDEX_MIRRORS_TIMEOUT_MS = 30_000
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
 export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
-// Every seeder count the app measures is sent (owner 2026-11-02: "always send the data if it has it already"; the index moves to
-// the owner's server, so no per-day request cap applies): gathered for a moment so one scrape's counts leave together.
-export const RELEASE_INDEX_SHARE_EVERY_MS = 2000
-export const RELEASE_INDEX_SHARE_MAX = Infinity
-// `POST /rank` runs the server's cascade and walk for the request: it answers within its own 60 s cap (504 past it), so the app waits
-// a little longer than that before it calls the server unreachable. Measured 2026-11-06: p50 6.2 s, p90 24.6 s, max 30.3 s (n 14).
+// `POST /rank` runs the server's cascade and walk for the request: wait slightly past its 60 s cap before calling it unreachable.
 export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 // A 503 whose retry-after is at most this is the server saying "come back shortly" (its served build is loading: 30 s), not its
 // publish guard's refusal (an hour): busy, asked again after the retry-after it states.
@@ -92,11 +77,11 @@ const keyOf = (target) => {
 }
 
 /**
- * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, mirrorsTimeoutMs?: number, ttlMs?: number, now?: () => number,
+ * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, now?: () => number,
  *   schedule?: (fn: () => void, ms: number) => any, pause?: (ms: number) => Promise<void> }} o `schedule`: the timer of the
  *   re-read after a request (tests run it at once); `pause`: the wait a busy server asks for before a read is made again
  */
-export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, mirrorsTimeoutMs = RELEASE_INDEX_MIRRORS_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms), pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms), pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
   /** @type {Map<string, { body: any, etag: string | null, at: number }>} cached `.list.json` files per `${id}:${ep}` */
@@ -578,164 +563,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       } finally {
         clearTimeout(timer)
       }
-    },
-    /**
-     * A release's direct-download mirrors as the index looks them up on Anime Tosho (`GET /releases/{btih}/mirrors`, index
-     * docs/api.md): `{ status: 'ok', mirrors: [{ label, host, url }], viewPage }` (only http(s) links kept; `viewPage` is the
-     * release's Anime Tosho page, read from the route's `viewPage: { url, fetched, reason }` object and kept only as an https
-     * animetosho.(net|org|xyz)/view/ address, else null), or `{ status:
-     * 'deleted' }` when Nyaa removed the upload (410, possibly malware: no links), or `{ status: 'failed', why }` saying why none came
-     * (the dialog says it, R458): 'used-up' (429 with a wait past an hour: the day's lookups are used up), 'busy' (another 429),
-     * 'tosho' (502: Anime Tosho could not be asked), 'still-asking' (202 still at this call's limit), 'not-served' (404: the
-     * server does not serve this release), 'unreachable' (a timeout, a refused connection, any other answer or a bad body).
-     * Null only for a malformed hash (nothing is asked). Never rejects.
-     * @param {string} btih
-     */
-    async mirrors (btih) {
-      const hash = String(btih || '').toLowerCase()
-      if (!/^[a-f0-9]{40}$/.test(hash)) return null
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), mirrorsTimeoutMs)
-      const until = now() + mirrorsTimeoutMs
-      try {
-        let res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
-        // 202: the index is still asking Anime Tosho (its request waits at most 4 s); asked again after its retry time, within this call's limit.
-        while (res.status === 202) {
-          const stated = Number(res.headers?.get?.('retry-after')) || Number((await res.json().catch(() => null))?.retryAfterSeconds) || 5
-          const waitMs = Math.min(Math.max(stated, 1), 10) * 1000
-          if (now() + waitMs >= until) return { status: 'failed', why: 'still-asking' }
-          await new Promise((resolve) => setTimeout(resolve, waitMs))
-          res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
-        }
-        if (res.status === 410) return { status: 'deleted' }
-        if (res.status === 429) {
-          const stated = Number(res.headers?.get?.('retry-after')) || Number((await res.json().catch(() => null))?.retryAfterSeconds) || 0
-          return { status: 'failed', why: stated > 3600 ? 'used-up' : 'busy' }
-        }
-        if (res.status === 502) return { status: 'failed', why: 'tosho' }
-        if (res.status === 404) return { status: 'failed', why: 'not-served' }
-        if (!res.ok) return { status: 'failed', why: 'unreachable' }
-        const body = await res.json()
-        const link = (u) => typeof u === 'string' && /^https?:\/\//i.test(u)
-        const mirrors = (Array.isArray(body?.mirrors) ? body.mirrors : [])
-          .filter((m) => m && link(m.url))
-          .map((m) => ({ label: String(m.label || m.host || 'Mirror'), host: String(m.host || ''), url: m.url }))
-        const view = body?.viewPage?.url
-        const viewPage = typeof view === 'string' && /^https:\/\/animetosho\.(?:net|org|xyz)\/view\/[^\s/?#]+$/i.test(view) ? view : null
-        return { status: 'ok', mirrors, viewPage }
-      } catch {
-        return { status: 'failed', why: 'unreachable' }
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-    /**
-     * Post a measured seeder count (only for a release the index listed: the index refuses others). Fire and forget; never rejects.
-     * `clicked`: the viewer clicked that download's seeder count (R457, 2026-11-14: "clicking on seeder count re-evaluates it and
-     * sends it to server"): sent whatever list the row came from (the release window's rows come from `/rank`, not from an episode
-     * page read here); the server still takes it only for a release it serves, as today.
-     * @param {string} btih @param {{ seeders: number, leechers?: number | null, downloads?: number | null, checkedAt?: string }} count
-     *   `downloads`: the swarm's completed count the tracker stated beside the seeders.
-     * @param {{ clicked?: boolean }} [opts]
-     */
-    async postSeeders (btih, { seeders, leechers = null, downloads = null, checkedAt = new Date(now()).toISOString() }, { clicked = false } = {}) {
-      const hash = String(btih || '').toLowerCase()
-      if (!/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(seeders) || seeders < 0) return false
-      const listed = clicked === true || [...answers.values()].some((a) => a.releases.some((r) => r.btih === hash))
-      if (!listed) return false
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const res = await fetchImpl(`${base}/releases/${hash}/seeders`, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ seeders, leechers: Number.isSafeInteger(leechers) ? leechers : null, downloads: Number.isSafeInteger(downloads) && downloads >= 0 ? downloads : null, checkedAt })
-        })
-        return res.ok
-      } catch {
-        return false
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-    /**
-     * Tell the server that a viewer marked this download as not that episode (`POST /releases/{btih}/wrong-episode`; owner
-     * 2026-11-13, R346: "only locally but logged in the sever to put in a future admin console"). The server writes one line and
-     * reads nothing about the sender. One request, never retried here; never rejects.
-     * @param {string} btih the download
-     * @param {{ anilistId: number, episode: number, appVersion?: string | null }} said
-     */
-    async postWrongEpisode (btih, { anilistId, episode, appVersion = null } = /** @type {any} */ ({})) {
-      const hash = String(btih || '').toLowerCase()
-      if (!/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return false
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const res = await fetchImpl(`${base}/releases/${hash}/wrong-episode`, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ anilistId, episode, ...(appVersion ? { appVersion } : {}) })
-        })
-        return res.ok
-      } catch {
-        return false
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-    /**
-     * Tell the server that a viewer marked this Usenet post as not that episode (`POST /usenet/{indexer}/{id}/not-this-post`;
-     * owner 2026-11-14, R471: "the same as the torrent report: in the right-click menu, local, logged on the server"). The server
-     * writes one line and reads nothing about the sender. One request, never retried here; never rejects.
-     * @param {string} indexer the post's site @param {string} id its id there (notThisPost.js checked both)
-     * @param {{ anilistId: number, episode: number, appVersion?: string | null }} said
-     */
-    async postNotThisPost (indexer, id, { anilistId, episode, appVersion = null } = /** @type {any} */ ({})) {
-      const site = String(indexer || '')
-      const post = String(id || '')
-      if (!/^[a-z0-9.-]{1,40}$/.test(site) || !post || post.length > 200 || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return false
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const res = await fetchImpl(`${base}/usenet/${encodeURIComponent(site)}/${encodeURIComponent(post)}/not-this-post`, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ anilistId, episode, ...(appVersion ? { appVersion } : {}) })
-        })
-        return res.ok
-      } catch {
-        return false
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-    /**
-     * Tell the server that a release's link answered with another file (`POST /releases/{btih}/link-mismatch`; the server counts
-     * each release once and keeps nothing about the sender). One request, never retried here; never rejects.
-     * @param {string} btih the release
-     * @param {{ answeredBtih: string | null, linkHost: string | null }} said the fingerprint the link answered with, the link's host
-     */
-    async postLinkMismatch (btih, { answeredBtih = null, linkHost = null } = /** @type {any} */ ({})) {
-      const hash = String(btih || '').toLowerCase()
-      if (!/^[a-f0-9]{40}$/.test(hash)) return false
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const res = await fetchImpl(`${base}/releases/${hash}/link-mismatch`, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ answeredBtih, linkHost })
-        })
-        return res.ok
-      } catch {
-        return false
-      } finally {
-        clearTimeout(timer)
-      }
     }
   }
 }
@@ -814,43 +641,8 @@ function refreshConnectedManifest (base, fetchImpl) {
 
 /** The connected client, or null. */
 export const releaseIndexClient = () => connected
-/** The base URL of the connected index, '' when none (the poster's release-history reads, lateSubs.js). */
-export const releaseIndexConnectedBase = () => connectedBase
-/** The base URL for schedule/broadcast metadata (delays, Syoboi TV calendar): connected custom source if set, else '' (no default server). */
-export const scheduleMetadataBase = () => connectedBase || METADATA_DEFAULT_URL
 /** The leads the index's events brought (`createLeadStore`: the home feed reads `recent()`), or null when nothing is connected. */
 export const releaseIndexEventStore = () => events?.store || null
-
-/**
- * Share a seeder count the app measured (owner 2026-11-02: "Can the app like always send the data if it has it already"): the
- * modal's Check seeders. Fire and forget; nothing when no index is connected.
- * @param {string} btih @param {number} seeders @param {{ downloads?: number | null, checkedAt?: string }} [extra]
- */
-export function shareMeasuredSeeders (btih, seeders, extra = {}) {
-  const hash = String(btih || '').toLowerCase()
-  if (!connected || !/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(seeders) || seeders < 0) return
-  shareQueue.set(hash, { seeders, downloads: extra.downloads ?? null, checkedAt: extra.checkedAt ?? new Date().toISOString() })
-  if (!shareTimer) shareTimer = setTimeout(flushSharedSeeders, Math.max(0, lastShareAt + RELEASE_INDEX_SHARE_EVERY_MS - Date.now()))
-}
-
-/** @type {Map<string, { seeders: number, downloads: number | null, checkedAt: string }>} the latest count per hash, not sent yet */
-const shareQueue = new Map()
-let shareTimer = null
-let lastShareAt = -Infinity
-
-/** Send the queued counts, the freshest first. */
-function flushSharedSeeders () {
-  shareTimer = null
-  lastShareAt = Date.now()
-  const client = connected
-  if (!client) { shareQueue.clear(); return }
-  const batch = [...shareQueue.entries()].sort((a, b) => Date.parse(b[1].checkedAt) - Date.parse(a[1].checkedAt)).slice(0, RELEASE_INDEX_SHARE_MAX)
-  for (const [hash, count] of batch) {
-    shareQueue.delete(hash)
-    client.postSeeders(hash, count).catch?.(() => {})
-  }
-  if (shareQueue.size) shareTimer = setTimeout(flushSharedSeeders, RELEASE_INDEX_SHARE_EVERY_MS)
-}
 
 /**
  * Connect the index at `url` to the search hooks and its events to AutoGrab (`wake`); an empty url disconnects. Returns the client.
@@ -865,10 +657,6 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = 
   if (!base) {
     refreshConnectedManifest('', null)
     setReleaseIndexCandidateSource(null)
-    // Disconnected: the seeder counts still queued go nowhere.
-    if (shareTimer) clearTimeout(shareTimer)
-    shareTimer = null
-    shareQueue.clear()
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })

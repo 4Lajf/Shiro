@@ -38,10 +38,9 @@ export const DEFAULT_SEASONAL = {
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
   /**
-   * The groups the user trusts by name (owner 2026-11-03), sent to the index server as `trustedGroups` (rankPrefs.js), which
-   * decides trust. Trusted means one of three: a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06:
-   * "SeaDex is trusted"), or a release whose group, read from its name, is on this list. A listed group is a name, not a Nyaa
-   * account: anyone can upload under it. The safety checks still run on every trusted release.
+   * Groups the user trusts by name (owner R32/R228), applied by local ranking and sent as `trustedGroups` (`rankPrefs.js`) when
+   * connected to a custom release server. Trusted means one of three: a Nyaa trusted uploader, a release listed on SeaDex (R84),
+   * or a release whose group, read from its name, is on this list. Safety checks still run on every trusted release (R514).
    */
   trustedGroups: [],
   /**

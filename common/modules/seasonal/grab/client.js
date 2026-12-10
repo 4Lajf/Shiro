@@ -1079,11 +1079,9 @@ export function startGrabClient () {
 }
 
 /**
- * The hosted release index (`releaseIndexClient.js`): its answers asked first by every search, its stored rows while nyaa is down,
- * the shared seeder counts, and its instant events (each a lead of its episode; an event of a show on the list whose episode is not
- * watched yet asks AutoGrab to look at that episode now). The base URL is `releaseIndexUrl` (default RELEASE_INDEX_DEFAULT_URL:
- * the index server). Only while the built-in Shiru source is on (owner 2026-11-04 15:45): turning it on connects, turning it off
- * disconnects, and with it off the app asks the server nothing.
+ * Optional custom release index (`releaseIndexClient.js`): connects to the viewer-configured `releaseIndexUrl`
+ * (empty by default) for served answers, shared seeder counts, and instant events. Turning the Shiru source off
+ * disconnects it and sends nothing.
  */
 function connectReleaseIndexEventStream () {
   appSettings.subscribe((s) => {

@@ -3,7 +3,7 @@
 // automatic download read. Owner 2026-11-12: "do re-ordering on the client".
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ordered-list-selftest.mjs
 import assert from 'node:assert/strict'
-import { listInOrder, releasesOf, downloadFromChoice, downloadRowsOf, downloadRowsForResolution, defaultListFromFile, ORDERED_SECTIONS } from '../common/modules/seasonal/grab/orderedList.js'
+import { listInOrder, releasesOf, downloadFromChoice, downloadRowsOf, downloadRowsForResolution, ORDERED_SECTIONS } from '../common/modules/seasonal/grab/orderedList.js'
 import { rankedModalView } from '../common/modules/seasonal/grab/rankedModal.js'
 import { rankedDeliveryFor } from '../common/modules/seasonal/grab/servedDelivery.js'
 
@@ -86,7 +86,7 @@ const order = (more = {}) => ({ sections: { recommended: [2, 0], usenet: [4], po
   }
 }
 
-// 6. downloadFromChoice & downloadRowsForResolution & defaultListFromFile (v2 `.list.json`).
+// 6. downloadFromChoice & downloadRowsForResolution (v2 `.list.json`).
 {
   const r0 = rel('a', 'Alpha', { judged: { j: 1 }, wideSection: 'recommended' })
   const r1 = rel('b', 'Beta', { judged: { j: 2 }, wideSection: 'recommended' })
@@ -95,23 +95,10 @@ const order = (more = {}) => ({ sections: { recommended: [2, 0], usenet: [4], po
     v: 2,
     profile: { resolution: '1080' },
     releases: [r0, r1],
-    default: {
-      sections: { recommended: [0, 1], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [0, 1] },
-      rows: { 0: { cardType: 'best', crown: 'best' } },
-      pick: { btih: hex('a'), pass: true, unknownSwarm: false, reason: null, name: r0.title },
-      autoplay: r0.key,
-      hiddenRevisions: 0,
-      resolution: { relaxed: false, matched: 2, wanted: '1080' }
-    },
     downloadRows: [r0, r1],
     resolutions: ['1080', '720'],
     downloadRowsBy: { 720: [1, extra720] }
   }
-  const def = defaultListFromFile(v2)
-  assert.equal(def.sections.recommended.length, 2)
-  assert.equal(def.sections.recommended[0].crown, 'best')
-  assert.equal('judged' in def.sections.recommended[0], false)
-  assert.equal(def.autoplay, r0.key)
   assert.equal(downloadRowsOf(v2).length, 2)
   assert.deepEqual(downloadRowsForResolution(v2, '720').map((r) => r.hash), [hex('b'), hex('c')])
   assert.equal(downloadRowsForResolution(v2, '480'), null, 'missing resolution variant returns null')

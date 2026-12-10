@@ -100,21 +100,6 @@ export async function filesOnDisk (folder, files, indexes) {
 }
 
 /**
- * Whether anything of a torrent is on disk.
- * @param {string} folder @param {Array<{ path?: string }>} files
- */
-export async function anyFileOnDisk (folder, files) {
-  for (const file of Array.isArray(files) ? files : []) {
-    for (const target of diskPaths(folder, file?.path)) {
-      try {
-        if ((await lstat(target)).isFile()) return true
-      } catch {}
-    }
-  }
-  return false
-}
-
-/**
  * Delete a torrent's files from the download folder, then the folders that held them once they are empty.
  *
  * Only the torrent's own file list is deleted, each as a plain file at its own path: nothing is removed recursively, a link is

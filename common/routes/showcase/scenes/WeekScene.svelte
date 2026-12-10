@@ -4,7 +4,7 @@
   import WeekEntry from '@/routes/seasonal/components/WeekEntry.svelte'
   import CalendarEntry from '@/routes/seasonal/components/CalendarEntry.svelte'
   import CalendarNoteFilters from '@/routes/seasonal/components/CalendarNoteFilters.svelte'
-  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { noteHueFor } from '@/modules/animeNotes.js'
   import { matchesNoteFilter } from '@/modules/animeNotesCore.js'
   import SceneShell from '../SceneShell.svelte'

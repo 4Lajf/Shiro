@@ -862,17 +862,6 @@ export function stampException (planId, exKey, exception, { source = 'local' } =
   return true
 }
 
-/** Set a `'plan'`-mode schedule's next episode (its own register). */
-export function setPlanNextEpisode (planId, nextEpisode, { now = Date.now(), source = 'local' } = {}) {
-  const plan = state.plans[planId]
-  const ep = Math.floor(Number(nextEpisode))
-  if (!plan || plan.progressMode !== 'plan' || !(ep >= 1)) return false
-  if (plan.nextEpisode === ep) return false
-  commit(withPlan({ ...plan, nextEpisode: ep, nextEpisodeUpdatedAt: nextFieldTimestamp(plan, plan.nextEpisodeUpdatedAt, now) }), source)
-  seedSeenEpisodeRatios(plan.mediaId)
-  return true
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Playback watcher ('plan' schedules)
 // ---------------------------------------------------------------------------------------------------------------------

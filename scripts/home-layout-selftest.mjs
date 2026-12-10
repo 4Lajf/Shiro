@@ -2,7 +2,7 @@
 // Run: node --experimental-default-type=module scripts/home-layout-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { computeHomeRowPlan, computeHomeSectionOrder } from '../common/modules/homeLayout.js'
+import { computeHomeRowPlan } from '../common/modules/homeLayout.js'
 
 // 1. Active seasonal watcher WITH rich Continue Watching -> two separate populated rows: Today -> Continue Watching -> Releases.
 assert.deepEqual(
@@ -79,7 +79,7 @@ assert.deepEqual(
 
 // 7. Loading & partial-load transitions: never flash an empty settled row while the other side is still loading.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: false }),
+  computeHomeRowPlan({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: false }).order,
   ['today', 'catchUp', 'releases']
 )
 assert.deepEqual(
@@ -107,7 +107,7 @@ assert.deepEqual(
 
 // 9. Respects hasReleases: false.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 2, loaded: true, hasReleases: false }),
+  computeHomeRowPlan({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 2, loaded: true, hasReleases: false }).order,
   ['catchUp']
 )
 

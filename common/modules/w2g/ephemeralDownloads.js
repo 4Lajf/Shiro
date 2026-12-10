@@ -242,6 +242,4 @@ export function startEphemeralW2GCleanup ({ isOwned, isActive, isReady, onExpire
 export const trackEphemeralW2G = (hash) => ephemeralW2GDownloads.track(hash)
 export const touchEphemeralW2G = (hash) => ephemeralW2GDownloads.touch(hash)
 export const promoteEphemeralW2G = (hash) => ephemeralW2GDownloads.promote(hash)
-export const isEphemeralW2G = (hash) => ephemeralW2GDownloads.isEphemeral(hash)
 export const sweepEphemeralW2G = () => ephemeralW2GDownloads.sweep()
-export const listEphemeralW2G = () => ephemeralW2GDownloads.list()

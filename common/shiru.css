@@ -426,3 +426,265 @@ input[type='number']::-webkit-outer-spin-button {
   margin: 0;
   display: none;
 }
+
+/* Shared portaled dropdown menu panel (SelectMenu.svelte & CustomDropdown.svelte).
+   Scoped under .menu-panel so component triggers stay independent while Desktop/Phone/TV panel chrome stays identical. */
+.menu-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100002;
+  max-width: min(40rem, calc(100vw - 1.6rem));
+  max-height: min(36rem, calc(100vh - 3.2rem));
+  display: flex;
+  flex-direction: column;
+  padding: .5rem;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: var(--tip-border);
+  border-color: hsla(var(--white-color-hsl), 0.1);
+  border-radius: .75rem;
+  background: var(--tip-bg);
+  box-shadow: var(--tip-shadow);
+  cursor: auto;
+  user-select: none;
+  transform-origin: top left;
+  animation: shiru-menu-in .14s cubic-bezier(.2, .8, .2, 1);
+}
+.menu-panel[data-side='top'] {
+  transform-origin: bottom left;
+  animation-name: shiru-menu-in-up;
+}
+:root.tv .menu-panel {
+  animation: none !important;
+}
+@keyframes shiru-menu-in {
+  from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shiru-menu-in-up {
+  from { opacity: 0; transform: translateY(.4rem) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+.menu-panel .menu-search-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: .15rem .15rem .45rem;
+}
+.menu-panel .menu-search-wrap .menu-search-icon {
+  position: absolute;
+  left: 1rem;
+  color: hsla(var(--white-color-hsl), 0.45);
+  pointer-events: none;
+}
+.menu-panel .menu-search {
+  width: 100%;
+  height: 3.1rem;
+  padding: 0 3rem 0 3rem;
+  border: 1px solid hsla(var(--white-color-hsl), 0.1);
+  border-radius: .45rem;
+  background: hsla(var(--white-color-hsl), 0.05);
+  color: hsl(var(--white-color-hsl));
+  font-family: inherit;
+  font-size: 1.35rem;
+  outline: none;
+}
+.menu-panel .menu-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.menu-panel .menu-search::placeholder {
+  color: hsla(var(--white-color-hsl), 0.45);
+}
+.menu-panel .menu-search:focus {
+  border-color: hsla(var(--white-color-hsl), 0.25);
+  background: hsla(var(--white-color-hsl), 0.08);
+}
+.menu-panel .menu-search-clear {
+  position: absolute;
+  right: .45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: .35rem;
+  background: transparent;
+  color: hsla(var(--white-color-hsl), 0.56);
+  cursor: pointer;
+  scale: 1 !important;
+}
+.menu-panel .menu-search-clear:active {
+  background: hsla(var(--white-color-hsl), 0.12);
+  color: hsl(var(--white-color-hsl));
+}
+.menu-panel .menu-empty {
+  padding: .9rem 1.1rem;
+  font-size: 1.3rem;
+  color: hsla(var(--white-color-hsl), 0.48);
+  text-align: center;
+}
+.menu-panel .menu-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.menu-panel .menu-list:focus-visible {
+  box-shadow: none !important;
+}
+.menu-panel .menu-group {
+  padding: .7rem 1.1rem .3rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: hsla(var(--white-color-hsl), 0.45);
+}
+.menu-panel .menu-group:first-child {
+  padding-top: .35rem;
+}
+.menu-panel .menu-item {
+  gap: 1.6rem;
+  width: 100%;
+  height: 3.6rem;
+  margin: 0;
+  padding: 0 1rem 0 1.1rem;
+  border: 0;
+  border-radius: .45rem;
+  background: transparent;
+  color: hsla(var(--white-color-hsl), 0.82);
+  font-family: inherit;
+  font-size: 1.4rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.menu-panel .menu-item:hover {
+  scale: 1;
+}
+.menu-panel .menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.menu-panel .menu-item.active {
+  background: hsla(var(--white-color-hsl), 0.08);
+  color: hsl(var(--white-color-hsl));
+}
+.menu-panel .menu-item.chosen {
+  color: hsl(var(--white-color-hsl));
+  font-weight: 600;
+}
+.menu-panel .menu-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.menu-panel .menu-check {
+  width: 1.5rem;
+  color: currentColor;
+}
+@media (pointer: coarse) {
+  .menu-panel .menu-item {
+    height: auto;
+    min-height: var(--button-height);
+  }
+}
+:root.phone .menu-panel {
+  border: 0;
+  border-radius: 0.4rem;
+  background: var(--phone-surface-2, var(--dark-color-very-light));
+  box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px rgba(0, 0, 0, 0.55);
+  scrollbar-width: none;
+}
+:root.phone .menu-panel::-webkit-scrollbar,
+:root.phone .menu-panel .menu-list::-webkit-scrollbar {
+  display: none;
+}
+:root.phone .menu-panel .menu-list {
+  scrollbar-width: none;
+}
+:root.phone .menu-panel .menu-search-wrap {
+  padding: 2px 2px 6px;
+}
+:root.phone .menu-panel .menu-search-wrap .menu-search-icon {
+  left: 12px;
+  width: 15px;
+  height: 15px;
+}
+:root.phone .menu-panel .menu-search {
+  height: 36px;
+  padding: 0 36px 0 34px;
+  border-radius: 0.4rem;
+  background: var(--phone-surface-1, var(--dark-color-light));
+  border-color: hsla(var(--white-color-hsl), 0.1);
+  font-size: 13px;
+}
+:root.phone .menu-panel .menu-search-clear {
+  right: 4px;
+  width: 32px;
+  height: 32px;
+}
+:root.phone .menu-panel .menu-search-clear svg {
+  width: 15px;
+  height: 15px;
+}
+:root.phone .menu-panel .menu-group {
+  font-size: 12px;
+  line-height: 16px;
+}
+:root.phone .menu-panel .menu-item {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 0.4rem;
+  font-size: 14px;
+  line-height: 20px;
+}
+:root.phone .menu-panel .menu-item:not(:disabled):active {
+  background: var(--gray-color-light);
+  color: hsl(var(--white-color-hsl));
+}
+:root.phone .menu-panel .menu-empty {
+  padding: 12px;
+  font-size: 13px;
+}
+:root.phone .menu-panel .menu-check {
+  width: 16px;
+}
+:root.phone .menu-panel .menu-check svg {
+  width: 16px;
+  height: 16px;
+}
+:root.tv .menu-panel .menu-list:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+:root.tv .menu-panel .menu-item.active {
+  background: var(--tv-surface-focus, #f4f6fb) !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+:root.tv .menu-panel .menu-item.active .menu-check {
+  color: var(--tv-ink-focus, #0e1015) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel {
+    animation: none;
+  }
+}
+
+/* Shared Android TV horizontal poster carousel padding so scaled focused cards never clip at row edges. */
+:root.tv .tv-carousel-row {
+  padding-top: 2.6rem !important;
+  padding-bottom: 4rem !important;
+  padding-left: 2.2rem !important;
+  padding-right: var(--tv-row-edge, 10rem) !important;
+  margin-top: -1.4rem;
+  margin-bottom: -2.2rem;
+}

@@ -118,7 +118,6 @@
 </script>
 
 <WatchTogetherLobby
-  mode='app'
   client={$state}
   onCreateLobby={() => joinLobby()}
   onJoinLobby={(code) => joinLobby(code)}

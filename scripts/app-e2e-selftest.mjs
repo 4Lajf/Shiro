@@ -78,7 +78,7 @@ import {
   detectServerProtocol,
   fetchExternalLibrary
 } from '../common/modules/remoteServer/adapters.js'
-import { computeHomeRowPlan, computeHomeSectionOrder } from '../common/modules/homeLayout.js'
+import { computeHomeRowPlan } from '../common/modules/homeLayout.js'
 import { makeLobbyDownloads, typedLobbyCode } from '../common/modules/lobbyAsks.js'
 import {
   SIMPLE_SECTION_KEYS,
@@ -800,7 +800,7 @@ await test('4. Home layout prevents empty dead rows in BOTH directions and combi
   assert.equal(noToday.combineMode, 'none')
 
   // Both empty -> releases only
-  assert.deepEqual(computeHomeSectionOrder({ signedIn: true, todayCount: 0, airingCount: 0, catchUpCount: 0, loaded: true }), ['releases'])
+  assert.deepEqual(computeHomeRowPlan({ signedIn: true, todayCount: 0, airingCount: 0, catchUpCount: 0, loaded: true }).order, ['releases'])
 
   // Direction A: sparse Today/Airing (1-3) + Continue Watching -> combined inside Today row
   const dirA = computeHomeRowPlan({ signedIn: true, todayCount: 2, airingCount: 3, catchUpCount: 5, loaded: true })
@@ -818,7 +818,7 @@ await test('4. Home layout prevents empty dead rows in BOTH directions and combi
   assert.deepEqual(rich.order, ['today', 'catchUp', 'releases'])
 
   // Signed out with 0 airing -> no empty Today row
-  assert.deepEqual(computeHomeSectionOrder({ signedIn: false, todayCount: 0, airingCount: 0, loaded: true }), ['releases'])
+  assert.deepEqual(computeHomeRowPlan({ signedIn: false, todayCount: 0, airingCount: 0, loaded: true }).order, ['releases'])
 })
 
 // =====================================================================================================================

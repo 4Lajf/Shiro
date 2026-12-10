@@ -377,6 +377,7 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort, skipFirstLau
         else proc.kill('SIGKILL')
       } catch {}
     }
+    await sleep(400)
   }
   return { cdp, stop }
 }
@@ -652,6 +653,15 @@ async function main () {
     }
     await clickSidebar(cdp, 'Sign in')
     await until('ProfilesModal open', () => cdp.ev(`!!document.querySelector('#profiles_modal.show')`), 5000, 150)
+    const oauthBtns = await cdp.evBlock(`
+      const m = document.querySelector('#profiles_modal');
+      return {
+        hasAniList: !!m?.querySelector('button[aria-label="Sign in with AniList"]'),
+        hasMAL: !!m?.querySelector('button[aria-label="Sign in with MyAnimeList"]')
+      };
+    `)
+    assert.equal(oauthBtns.hasAniList, true, 'ProfilesModal renders Sign in with AniList button')
+    assert.equal(oauthBtns.hasMAL, true, 'ProfilesModal renders Sign in with MyAnimeList button')
     await cdp.pressKey('Escape', 'Escape', 27)
     await until('ProfilesModal closed', () => cdp.ev(`!document.querySelector('#profiles_modal.show')`), 5000, 150)
 
@@ -722,7 +732,8 @@ async function main () {
     const cardPt = await cdp.evBlock(`
       const cands = [...document.querySelectorAll('div, span, article, tr')].filter(e => {
         const r = e.getBoundingClientRect();
-        return r.width > 30 && r.height > 12 && r.height < 160 && r.top > 80 && r.left > 60 && r.left < window.innerWidth * 0.7 && /frieren/i.test(e.textContent || '');
+        const txt = (e.textContent || '').trim();
+        return r.width > 30 && r.height > 12 && r.height < 160 && r.top > 80 && r.left > 60 && r.left < window.innerWidth * 0.7 && /frieren/i.test(txt) && !/cowboy bebop/i.test(txt) && txt.length < 80;
       }).sort((a, b) => (a.getBoundingClientRect().width * a.getBoundingClientRect().height) - (b.getBoundingClientRect().width * b.getBoundingClientRect().height));
       const el = cands[0];
       if (!el) return null;
@@ -843,11 +854,13 @@ async function main () {
     await cdp.pressKey('Escape', 'Escape', 27)
     await until('WatchPlanModal closed on 2nd Escape', () => cdp.ev(`!document.querySelector('.plan-dialog[role="dialog"]')`), 5000, 150)
 
-    // Reopen WatchPlanModal -> pick Frieren -> save Weekly timed schedule
+    // Reopen WatchPlanModal -> pick Frieren -> save One-time timed schedule for today (works at any hour of the day, even after 20:00)
     await cdp.ev(`document.querySelector('.cal-empty-btn')?.click()`)
     await until('WatchPlanModal reopen', () => cdp.ev(`!!document.querySelector('.plan-dialog[role="dialog"] .pick')`), 5000, 150)
     await cdp.clickText('.plan-dialog .pick', 'Frieren')
     await sleep(250)
+    await cdp.clickText('.plan-dialog .seg-btn', 'One-time')
+    await sleep(200)
     await cdp.evBlock(`
       const btn = document.querySelector('.plan-dialog .plan-btn.primary');
       if (!btn || btn.disabled) throw new Error('WatchPlanModal Save disabled');

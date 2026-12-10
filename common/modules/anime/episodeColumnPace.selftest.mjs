@@ -3,7 +3,7 @@
 // run: node --experimental-default-type=module common/modules/anime/episodeColumnPace.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { answerNow, rowsToAdd } from './episodeColumnPace.js'
+import { answerNow } from './episodeColumnPace.js'
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -30,23 +30,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
   assert.deepEqual(await answerNow(failed), { done: true, value: null })
 }
 
-// 2. Growing while the column cannot scroll: at least 15 at a time, then as many as are shown. One Piece's 1181 rows, of which the
-// first shown after episode 1 is 1124: reached in 7 steps instead of 75 (0.7 s instead of 7.5 s at one step per 0.1 s).
-{
-  assert.equal(rowsToAdd(0, 15), 15)
-  assert.equal(rowsToAdd(15, 15), 15)
-  assert.equal(rowsToAdd(30, 15), 30)
-  let shown = 15
-  let steps = 0
-  while (shown < 1124) { shown = Math.min(1181, shown + rowsToAdd(shown, 15)); steps++ }
-  assert.equal(steps, 7)
-  let old = 15
-  let oldSteps = 0
-  while (old < 1124) { old += 15; oldSteps++ }
-  assert.equal(oldSteps, 74)
-}
-
-// 3. The column uses answerNow for immediate first build, rebuilds once MAL arrives, and paginates long series in pages of 12.
+// 2. The column uses answerNow for immediate first build, rebuilds once MAL arrives, and paginates long series in pages of 12.
 {
   const svelte = readFileSync(new URL('../../modals/details/components/EpisodeList.svelte', import.meta.url), 'utf8')
   assert.match(svelte, /const PAGINATE_THRESHOLD = 15/)

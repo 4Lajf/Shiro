@@ -56,46 +56,6 @@ export function privateRowsOf (file) {
 }
 
 /**
- * Expand the server's precomputed `file.default` section indexes into the exact `RankResponse` shape (mirrors
- * `anime-release-index/src/live/list-file.mjs` `listFileDefault`). Returns null when the file carries no `default.sections`.
- * @param {any} file
- */
-export function defaultListFromFile (file) {
-  const d = file?.default
-  if (!isObject(file) || !isObject(d) || !isObject(d.sections)) return null
-  const releases = releasesOf(file)
-  const made = new Map()
-  const at = (i) => {
-    if (!Number.isInteger(i) || !releases[i]) return null
-    if (!made.has(i)) made.set(i, stripFileRow(releases[i], d.rows?.[i]))
-    return made.get(i)
-  }
-  /** @type {Record<string, any[]>} */
-  const sections = {}
-  for (const k of ['recommended', 'usenet', 'private', 'foreign', 'possible', 'unseeded', 'unconfirmed', 'raw']) {
-    const indexes = d.sections[k]
-    if (indexes == null) { sections[k] = []; continue }
-    if (!Array.isArray(indexes)) return null
-    const rows = []
-    for (const i of indexes) {
-      const row = at(i)
-      if (!row) return null
-      rows.push(row)
-    }
-    sections[k] = rows
-  }
-  return {
-    list: sections.recommended || [],
-    sections,
-    pick: d.pick ?? null,
-    autoplay: typeof d.autoplay === 'string' ? d.autoplay : null,
-    hiddenRevisions: Number(d.hiddenRevisions) || 0,
-    resolution: isObject(d.resolution) ? d.resolution : null,
-    ...(d.adultBlocked === true ? { adultBlocked: true } : {})
-  }
-}
-
-/**
  * The list in the order given.
  * @param {any} file the published file
  * @param {{ sections?: Record<string, number[]>, rows?: Record<string, Record<string, any>>, pick?: number | null, pickObj?: any,

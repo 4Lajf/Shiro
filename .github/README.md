@@ -10,13 +10,13 @@
   <a href="https://github.com/RockinChaos/Shiru/wiki/features/">✨ Features</a> •
   <a href="https://github.com/RockinChaos/Shiru/wiki/faq/">❓ FAQ</a> •
   <a href="#-building--development">🔧 Building & Development</a> •
-  <a href="https://github.com/RockinChaos/Shiru/releases/latest/">⬇️ Download</a>
+  <a href="https://github.com/4Lajf/Shiru/releases/latest/">⬇️ Download</a>
 </p>
 <p align="center">
-  <a href="https://github.com/RockinChaos/Shiru/releases/latest/"><img alt="Downloads" src="https://img.shields.io/github/downloads/RockinChaos/Shiru/total?style=flat-square"></a>
-  <a href="https://github.com/RockinChaos/Shiru/releases/latest/"><img alt="Latest Release" src="https://img.shields.io/github/v/release/RockinChaos/Shiru?style=flat-square"></a>
-  <a href="https://github.com/RockinChaos/Shiru/commits"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/RockinChaos/Shiru?style=flat-square"></a>
-  <a href="https://github.com/RockinChaos/Shiru/stargazers"><img alt="Stargazers" src="https://img.shields.io/github/stars/RockinChaos/Shiru?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiru/releases/latest/"><img alt="Downloads" src="https://img.shields.io/github/downloads/4Lajf/Shiru/total?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiru/releases/latest/"><img alt="Latest Release" src="https://img.shields.io/github/v/release/4Lajf/Shiru?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiru/commits"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/4Lajf/Shiru?style=flat-square"></a>
+  <a href="https://github.com/4Lajf/Shiru/stargazers"><img alt="Stargazers" src="https://img.shields.io/github/stars/4Lajf/Shiru?style=flat-square"></a>
   <a href="../LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/github/license/RockinChaos/Shiru?style=flat-square"></a>
 </p>
 
@@ -153,7 +153,7 @@ yay -S shiru
 ```
 
 #### Debian/Ubuntu:
-1. 🔗 Download the `linux-Shiru-version.deb` from the [releases page](https://github.com/RockinChaos/Shiru/releases/latest).
+1. 🔗 Download the `linux-Shiru-version.deb` from the [releases page](https://github.com/4Lajf/Shiru/releases/latest).
 2. 📦 Install using the package manager:
 
     ```bash
@@ -170,7 +170,7 @@ winget install shiru
 ```
 
 #### Option 2: 🔄 Installer or Portable Version
-1. 🔗 Download from the [releases page](https://github.com/RockinChaos/Shiru/releases/latest):
+1. 🔗 Download from the [releases page](https://github.com/4Lajf/Shiru/releases/latest):
    - **Installer:** `win-Shiru-vx.x.x-installer.exe`
    - **Portable:** `win-Shiru-vx.x.x-portable.exe` *(No installation required, just run it)*
 

@@ -56,19 +56,6 @@ const SOURCE_SCORE = {
 }
 
 /**
- * Build the AnimeThemes REST API URL for an AniList or MyAnimeList id (kept for reference/compatibility).
- * @param {'AniList' | 'MyAnimeList'} site
- * @param {number} externalId
- * @returns {string | null}
- */
-export function animeThemesUrl (site, externalId) {
-  if (site !== 'AniList' && site !== 'MyAnimeList') return null
-  const id = Number(externalId)
-  if (!Number.isSafeInteger(id) || id <= 0) return null
-  return `https://api.animethemes.moe/anime?filter[has]=resources&filter[site]=${site}&filter[external_id]=${id}&include=animethemes.animethemeentries.videos,animethemes.song.artists`
-}
-
-/**
  * Resolve a playable HTTPS video URL from an AnimeThemes video record.
  * @param {any} video
  * @returns {string | null}

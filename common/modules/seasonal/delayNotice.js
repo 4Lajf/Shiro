@@ -1,22 +1,19 @@
 /**
  * Delay notices for seasonal posters.
  *
- * Data sources: Shiru’s AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`, from RockinChaos/AniSchedule) for dub delays, the
- * AniList entry's air times for broadcast breaks, Syoboi Calendar (syoboi.js) for the breaks AniList missed, the release index's
- * history of the show's recent episodes (lateSubs.js) for subs later than usual, and the AnimeSchedule.net delay list the release
- * index serves (scheduleDelays.js) for TV, stream and dub delays. Only the English-dub schedule feed carries delay fields
- * (`delayedFrom`, `delayedUntil`, `delayedIndefinitely`, from AnimeSchedule.net). The decision is in delayNoticeCore.js: a broadcast
- * break shows to everyone, late subs to a sub viewer, a dub delay to a viewer who prefers dubs.
+ * Data sources: Shiru's AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`) for dub delays and the
+ * AniList entry's air times for broadcast breaks. The decision is in `delayNoticeCore.js`: a broadcast
+ * break shows to everyone, a dub delay to a viewer who prefers dubs.
  */
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
-import { delayNoticeFrom, usualSubWaitFrom } from './delayNoticeCore.js'
-import { syoboiByMedia } from './syoboi.js'
-import { arrivalsByMedia } from './lateSubs.js'
-import { scheduleDelaysByMedia } from './scheduleDelays.js'
+import { delayNoticeFrom } from './delayNoticeCore.js'
 import { writable } from 'simple-store-svelte'
 import { lastGroupFor } from './grab/groupAffinity.js'
 
 /** @typedef {import('./delayNoticeCore.js').DelayNotice} DelayNotice */
+
+/** Local reactive store for per-show delay overrides (populated by UI Kit showcase scenes). @type {import('simple-store-svelte').Writable<Record<number, any[]>>} */
+export const scheduleDelaysByMedia = writable({})
 
 /**
  * The shows whose banner comes from AnimeSchedule.net right now: the Seasonal page credits it while any does (its API terms ask for a
@@ -58,8 +55,8 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
     airingAtInfo,
     dub,
     media,
-    syoboi: mediaId != null ? syoboiByMedia.value?.[mediaId] ?? null : null,
-    arrivals: mediaId != null ? arrivalsByMedia.value?.[mediaId] ?? null : null,
+    syoboi: null,
+    arrivals: null,
     group,
     scheduled: mediaId != null ? scheduleDelaysByMedia.value?.[mediaId] ?? null : null
   })
@@ -67,15 +64,6 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
   return notice
 }
 
-/**
- * The countdown line's "Episode 5 subs in 1d 13h" for a sub viewer: when the show's (or the viewer's group's) usual wait is 12 hours or
- * more and the newest aired episode has no release yet, the time its subs usually come (usualSubWaitFrom), else null.
- * @param {number} mediaId
- * @param {{ dub?: boolean }} [o]
- */
-export function resolveSubWait (mediaId, { dub = false } = {}) {
-  if (dub || mediaId == null) return null
-  const arrivals = arrivalsByMedia.value?.[mediaId]
-  if (!Array.isArray(arrivals) || !arrivals.length) return null
-  return usualSubWaitFrom({ episodes: arrivals, group: groupOf(mediaId) })
+export function resolveSubWait () {
+  return null
 }

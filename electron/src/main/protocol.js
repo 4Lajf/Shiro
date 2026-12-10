@@ -8,14 +8,18 @@ import * as libraryFs from './libraryFs.js'
 
 const MAX_TORRENT_FILE_BYTES = 25 * 1024 * 1024
 
-if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('shiru', process.execPath, [path.resolve(process.argv[1])])
-    app.setAsDefaultProtocolClient('magnet', process.execPath, [path.resolve(process.argv[1])])
+function registerDefaultProtocols () {
+  // Never overwrite the OS shiru:// / magnet: handler from an isolated --user-data-dir run (tests/E2E)
+  if (process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))) return
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('shiru', process.execPath, [path.resolve(process.argv[1])])
+      app.setAsDefaultProtocolClient('magnet', process.execPath, [path.resolve(process.argv[1])])
+    }
+  } else {
+    app.setAsDefaultProtocolClient('shiru')
+    app.setAsDefaultProtocolClient('magnet')
   }
-} else {
-  app.setAsDefaultProtocolClient('shiru')
-  app.setAsDefaultProtocolClient('magnet')
 }
 
 export default class Protocol {
@@ -45,6 +49,7 @@ export default class Protocol {
    */
   constructor (window) {
     this.window = window
+    registerDefaultProtocols()
 
     app.on('open-url', (event, url) => {
       event.preventDefault()

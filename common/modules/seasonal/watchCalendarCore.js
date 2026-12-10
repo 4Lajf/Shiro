@@ -25,8 +25,6 @@ export const REMINDER_LATE_MS = 5 * MINUTE_MS
 export const GROUP_EARLY_MS = 30 * MINUTE_MS
 export const GROUP_LATE_MS = 45 * MINUTE_MS
 export const MAX_EPISODES_PER_SESSION = 12
-export const PLAN_ID_RX = /^(?:ani:\d+|mal:\d+|local):(\d+)$/
-export const OWNER_RX = /^(?:ani:\d+|mal:\d+|local)$/
 
 const DATE_KEY_RX = /^(\d{4})-(\d{2})-(\d{2})$/
 const TIME_RX = /^([01]\d|2[0-3]):([0-5]\d)$/

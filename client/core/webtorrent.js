@@ -667,7 +667,6 @@ export default class TorrentClient extends WebTorrent {
       }
     })
     this.dispatch('files', files)
-    this.dispatch('magnet', { magnet: torrent.magnetURI, hash: torrent.infoHash })
     const timeout = setTimeout(() => {
       this.timeouts.delete(timeout)
       if (this.destroyed || torrent.destroyed) return

@@ -26,7 +26,7 @@
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
-  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { airsLine, countdownWords, humanTime } from '@/modules/humanDate.js'
   import { SUPPORTS } from '@/modules/support.js'
   import Helper from '@/modules/providers/helper.js'

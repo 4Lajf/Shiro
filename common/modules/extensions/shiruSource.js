@@ -1,12 +1,11 @@
 /**
- * The built-in "Shiru" source (owner: "make OUR way the default turned on thing and treat it as extension (it can be
- * turned off to allow something else to take over results)"; "thing is tho we want to have it built-in").
+ * Optional custom release-index source ("Shiru" source, off on fresh installs until a custom `releaseIndexUrl`
+ * is configured in Settings -> Extensions).
  *
- * Its list is the hosted release index's `POST /rank` answer (rankedModal.js, read by the torrent modal) and nothing else: the app
- * searches no host itself (owner: "App relies only on the index API", "Finder only in the API"). An index outage
- * is the server's error, shown as one, never answered by a search of the app's own. Settings → Extensions turns it off like any
- * extension (`settings.extensionsNew.shiru.enabled`; on unless turned off), and installed extensions run only while it is off
- * (sourceConflict.js).
+ * When configured, its list comes from the connected release index's `POST /rank` / `.list.json` answer
+ * (`rankedModal.js`, read by the torrent modal) and nothing else. Settings → Extensions turns it off like any
+ * extension (`settings.extensionsNew.shiru.enabled`), and installed extensions run only while it is off
+ * (`sourceConflict.js`).
  */
 import { settings } from '@/modules/settings.js'
 

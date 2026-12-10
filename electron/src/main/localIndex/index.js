@@ -6,6 +6,7 @@ import log from 'electron-log'
 import { createEmbeddedLocalIndexServer } from './server.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode } from './network.js'
 import { normalizeSeedUrl } from './seedStore.js'
+import { readJsonSafe, writeJsonAtomic } from '../atomicJson.js'
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -17,19 +18,7 @@ const DEFAULT_CONFIG = Object.freeze({
   autoCatchup: true
 })
 
-function readJsonSafe (file) {
-  try {
-    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {}
-  return null
-}
-
-function writeJsonAtomic (file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp.${process.pid}`
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n')
-  fs.renameSync(tmp, file)
-}
+const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
 
 /**
  * Attach Shiru's embedded local index server to the Electron App lifecycle and expose
@@ -138,14 +127,14 @@ export function attachLocalIndex (appCtx) {
         manifest,
         code: code || extensionSnapshot?.code || null
       }
-      try { writeJsonAtomic(snapshotPath, extensionSnapshot) } catch {}
+      try { writePrettyJson(snapshotPath, extensionSnapshot) } catch {}
     }
     if (typeof payload.sourcesUrl === 'string' && payload.sourcesUrl.trim()) {
       const safe = normalizeSeedUrl(payload.sourcesUrl)
       if (safe && safe !== config.sourcesUrl) {
         config.sourcesUrl = safe
         server.setSourcesUrl(safe)
-        try { writeJsonAtomic(configPath, config) } catch {}
+        try { writePrettyJson(configPath, config) } catch {}
       }
     }
     return true
@@ -168,7 +157,7 @@ export function attachLocalIndex (appCtx) {
     if (next.exposeMode !== undefined) config.exposeMode = sanitizeExposeMode(next.exposeMode)
     if (typeof next.autoCatchup === 'boolean') config.autoCatchup = next.autoCatchup
 
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
 
     if (!config.enabled) {
       server.cancelSeedImport()
@@ -210,7 +199,7 @@ export function attachLocalIndex (appCtx) {
   ipcMain.handle('localIndex:start', async (event) => {
     if (!fromApp(event)) return null
     config.enabled = true
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
     try {
       await server.start({ port: config.port, exposeMode: config.exposeMode, sourcesUrl: config.sourcesUrl })
     } catch (err) {
@@ -222,7 +211,7 @@ export function attachLocalIndex (appCtx) {
   ipcMain.handle('localIndex:stop', async (event) => {
     if (!fromApp(event)) return null
     config.enabled = false
-    try { writeJsonAtomic(configPath, config) } catch {}
+    try { writePrettyJson(configPath, config) } catch {}
     server.cancelSeedImport()
     await server.stop()
     return fullStatus()

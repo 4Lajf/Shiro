@@ -8,8 +8,7 @@
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
-  import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
-  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
+  import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
 
   const dubAiring = animeSchedule.dubAiring
   const subAiring = animeSchedule.subAiring

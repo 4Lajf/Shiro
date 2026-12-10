@@ -28,8 +28,7 @@ Shiru.iml
 /scripts/vendor-anitomyscript/
 docs/foundation/autopilot/state/
 docs/foundation/autopilot/config.local.json
-docs/foundation/autopilot/tools/__pycache__/
-docs/foundation/autopilot/tools/tests/__pycache__/
+**/__pycache__/
 /electron/resources/mpv/
 /electron/resources/ffmpeg/
 capacitor/android/keystore.properties

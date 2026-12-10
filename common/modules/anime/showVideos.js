@@ -35,20 +35,6 @@ export function parseMalTrailers (html) {
   return out
 }
 
-/** A link's YouTube video id, or null. @param {unknown} url */
-export function youtubeIdOf (url) {
-  try {
-    const u = new URL(String(url || ''))
-    const host = u.hostname.replace(/^www\./, '').replace(/^m\./, '')
-    const id = host === 'youtu.be' ? u.pathname.slice(1).split('/')[0]
-      : /(^|\.)youtube(-nocookie)?\.com$/.test(host) ? (u.searchParams.get('v') || /^\/(?:embed|shorts|live)\/([^/?#]+)/.exec(u.pathname)?.[1] || '')
-        : ''
-    return YOUTUBE_ID.test(id) ? id : null
-  } catch {
-    return null
-  }
-}
-
 /** An opening/ending marker in a music entry's title: "OP", "ED 2", "Opening Theme", "(Ending)". "OP"/"ED" only in capitals ("Ed"). */
 const MUSIC_TYPE = /[\s:\-–([]*\b(OP|ED|[Oo]pening|[Ee]nding|OPENING|ENDING)(?:\s+(?:[Tt]heme|[Ss]ong|[Mm]ovie|[Aa]nimation))?(?:\s*(\d{1,2}))?\b[\s)\]]*/
 
@@ -94,16 +80,6 @@ export function musicVideos (relations, { titleOf, hideAdult = false, hideHentai
   }
   return nodes.sort((a, b) => startKey(a) - startKey(b))
     .map((node) => ({ label: musicVideoLabel(nameOf(node)), youtubeId: node.trailer.id, mediaId: node.id }))
-}
-
-/**
- * Official streaming service links are intentionally omitted across all surfaces.
- * Kept as a no-op export for backwards compatibility.
- * @param {any} _media
- * @returns {Array<{ site: string, url: string }>}
- */
-export function officialStreams (_media) {
-  return []
 }
 
 /**

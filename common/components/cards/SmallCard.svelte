@@ -17,9 +17,8 @@
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { CalendarDays, Tv, Clock } from 'lucide-svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
-  import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
-  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -89,7 +88,6 @@
       })
     }
     if (_variables?.scheduleList) {
-      requestScheduleDelays()
       refreshDelay()
       delayUnsubs = [scheduleDelaysByMedia, animeSchedule.dubAiring, animeSchedule.subAiring].map((store) => {
         let first = true

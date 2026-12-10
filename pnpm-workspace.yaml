@@ -8,13 +8,11 @@ allowBuilds:
   electron-libmpv: true
   electron-winstaller: true
   fs-native-extensions: true
-  fsctl: true
   ip-set: true
   node-datachannel: true
   sharp: true
   utf-8-validate: true
   utp-native: true
-  wrtc: true
 overrides:
   '@electron/universal': 3.0.4
   # The builder's own table of Electron versions (node-abi 4.31) does not know Electron 45; the original app pins this one too.

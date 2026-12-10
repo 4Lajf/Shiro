@@ -10,13 +10,10 @@
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
-  import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
+  import { resolveDelayNotice, resolveSubWait, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
-  import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
-  import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
   import { humanDay } from '@/modules/humanDate.js'
   import { airingLabel } from '@/modules/anime/airingEpisode.js'
-  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
@@ -73,8 +70,6 @@
   let delayNotice = null
   let dubUnsub = null
   let subUnsub = null
-  let syoboiUnsub = null
-  let arrivalsUnsub = null
   let scheduleUnsub = null
 
   function formatLiveCountdown (airingAt) {
@@ -163,14 +158,6 @@
     refreshAiringInfo()
     dubUnsub = subscribeAfterInitial(animeSchedule.dubAiring, refreshAiringInfo)
     subUnsub = subscribeAfterInitial(animeSchedule.subAiring, refreshAiringInfo)
-    // Japanese TV listings for the breaks AniList missed (syoboi.js); the banner refreshes when they arrive.
-    requestSyoboi(media)
-    syoboiUnsub = subscribeAfterInitial(syoboiByMedia, refreshAiringInfo)
-    // The release history of its recent episodes, for "later than usual" (lateSubs.js).
-    requestArrivals(media)
-    arrivalsUnsub = subscribeAfterInitial(arrivalsByMedia, refreshAiringInfo)
-    // AnimeSchedule.net's delays, as the release index lists them (scheduleDelays.js; one read for every poster).
-    requestScheduleDelays()
     scheduleUnsub = subscribeAfterInitial(scheduleDelaysByMedia, refreshAiringInfo)
   })
   onDestroy(() => {
@@ -181,8 +168,6 @@
     airingClockUnsub = null
     dubUnsub?.()
     subUnsub?.()
-    syoboiUnsub?.()
-    arrivalsUnsub?.()
     scheduleUnsub?.()
   })
 

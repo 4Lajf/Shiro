@@ -127,12 +127,3 @@ export function computeHomeRowPlan ({
     combineMode
   }
 }
-
-/**
- * Backward-compatible helper returning only the ordered Home section keys.
- * @param {Parameters<typeof computeHomeRowPlan>[0]} [o]
- * @returns {Array<'today' | 'catchUp' | 'releases'>}
- */
-export function computeHomeSectionOrder (o = {}) {
-  return computeHomeRowPlan(o).order
-}

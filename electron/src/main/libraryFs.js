@@ -397,14 +397,6 @@ export async function isAllowedExtensionPathReal (filePath, extraRoots = []) {
   return { allowed: false }
 }
 
-/**
- * True if `filePath` is a Windows/POSIX UNC network path (`\\host\share` or `//host/share`).
- * @param {string} filePath
- */
-export function isUncPath (filePath) {
-  return typeof filePath === 'string' && /^(?:\\\\|\/\/)/.test(filePath.trim())
-}
-
 function isSameOrInsideRoot (targetPath, root) {
   return normalizeForCompare(path.resolve(targetPath)) === normalizeForCompare(path.resolve(root)) || isInsideRoot(targetPath, root)
 }

@@ -298,37 +298,6 @@ export const STEADY_GROUPS = ['SubsPlease', 'Erai-raws', 'ToonsHub', 'AnoZu', 'A
 const STEADY = new Set(STEADY_GROUPS.map((g) => g.toLowerCase()))
 
 /**
- * A show's recent episode files, read for `answer.arrivals`. A file that isn't there (404: not judged) or can't be read is unknown, never
- * "nothing yet". The reading goes back from the episode before the newest and ends at the first 404, since the older ones have no file
- * either and the browser prints every 404. Measured 2026-11-09 on the 50 most popular airing shows: 46 had every file, and in the other
- * 4 every missing file came before all the present ones. The newest is always read, last: its file says whether the server has
- * looked since it aired, and an older episode with no file says nothing about it (until 2026-11-11 one older 404 ended the reading
- * before the newest, so such a show never got its banner).
- * @template {{ episode: number }} E
- * @param {E[]} eps oldest first
- * @param {(episode: number) => Promise<{ ok: boolean, status: number, json: () => Promise<any> }>} fetchEpisode
- * @param {(episode: number, error: unknown) => void} [onError]
- * @returns {Promise<Array<E & { arrivals: any }>>} `eps`, in their order
- */
-export async function readArrivals (eps, fetchEpisode, onError) {
-  const arrivals = new Map()
-  /** @returns {Promise<boolean>} false: no file (404) */
-  const read = async (e) => {
-    try {
-      const res = await fetchEpisode(e.episode)
-      if (res.status === 404) return false
-      arrivals.set(e.episode, res.ok ? (await res.json())?.answer?.arrivals ?? null : null)
-    } catch (error) {
-      onError?.(e.episode, error)
-    }
-    return true
-  }
-  for (const e of eps.slice(0, -1).reverse()) if (!(await read(e))) break
-  for (const e of eps.slice(-1)) await read(e)
-  return eps.map((e) => ({ ...e, arrivals: arrivals.get(e.episode) ?? null }))
-}
-
-/**
  * Subs late, from the release index's history (`answer.arrivals` of each episode file: when the episode's releases first appeared,
  * overall and per group, and when the index judged it). Two ways to know when subs are due:
  * - A steady group (STEADY_GROUPS) posted the previous episode within two days: its time after broadcast then is this show's stream time,
@@ -383,33 +352,6 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
   if (now - target.airedAt < limit) return null
   if (!(judgedAt >= target.airedAt + limit)) return null
   return late(target.airedAt + Math.max(0, usual) * HOUR, g ? 'group' : 'show')
-}
-
-/**
- * Subs that normally come a while after airing (owner 2026-11-07: build "Usually out 2 days after airing"): the show's usual wait, the
- * viewer's group's when that group has three of the last six episodes, else the first release's (lateSubNoticeFrom's second way). Given
- * for the newest aired episode while it has no release yet and only when the usual wait is 12 hours or more, so the countdown line can
- * say "Episode 5 subs in 1d 13h" instead of "out for 3h". `dueMs` is when its subs usually come (the episode's air time plus the
- * usual wait); null once that has passed. Steady stream-rip groups are never that slow.
- * @param {{ episodes?: Array<{ episode: number, airedAt: number, arrivals?: { at?: string, first?: string | null, byGroup?: Record<string, string> } | null }>,
- *   group?: string | null, now?: number }} o
- * @returns {{ episode: number, dueMs: number } | null}
- */
-export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now() }) {
-  const eps = (Array.isArray(episodes) ? episodes : []).filter((e) => Number.isFinite(e?.episode) && Number.isFinite(e?.airedAt)).sort((a, b) => a.episode - b.episode)
-  const aired = eps.filter((e) => e.airedAt <= now)
-  const target = aired[aired.length - 1]
-  if (!target) return null
-  const lagOf = (e, g) => { const t = g ? e.arrivals?.byGroup?.[g] : e.arrivals?.first; return t ? (Date.parse(t) - e.airedAt) / HOUR : null }
-  const history = aired.filter((e) => e.episode < target.episode).slice(-6)
-  const g = group && history.filter((e) => lagOf(e, group) != null).length >= 3 ? group : null
-  const lags = history.map((e) => lagOf(e, g)).filter((x) => x != null && Number.isFinite(x)).sort((a, b) => a - b)
-  if (lags.length < 3) return null
-  const usual = lags[Math.floor(lags.length / 2)]
-  if (usual < 12 || lagOf(target, g) != null) return null
-  const dueMs = target.airedAt + usual * HOUR
-  if (dueMs <= now) return null
-  return { episode: target.episode, dueMs }
 }
 
 /**

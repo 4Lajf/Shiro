@@ -48,9 +48,6 @@
 
   /** My calendar's schedule editor, loaded once the app has started (it brings the calendar's module with it). */
   let WatchPlanModal = null
-  // The release-picker bench is a developer tool: only a development build loads it.
-  let PickerBench = null
-  if (process.env.NODE_ENV === 'development') import('@/components/PickerBench.svelte').then((module) => { PickerBench = module.default })
 
   let currentStatus = status.value
   let transitionTimer
@@ -172,7 +169,6 @@
     <NotificationModal />
     <EpisodePickerModal />
     <ProfilesModal />
-    <svelte:component this={PickerBench} />
     <div class='router-slot flex-1 min-h-0 overflow-hidden position-relative'>
       <Router bind:statusTransition={$statusTransition} />
     </div>

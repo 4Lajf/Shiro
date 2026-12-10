@@ -277,7 +277,7 @@
 
   {#if (todayLoading && !visibleTodayCards.length) && (airingLoading && !upcomingCards.length) && !hasCombinedCatchUp}
     <div class='position-relative' aria-busy='true'>
-      <div class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'>
+      <div class='seasonal-gallery seasonal-row tv-carousel-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'>
         {#each Array.from({ length: 8 }) as _, i (i)}
           <SmallCardSk airingLine />
         {/each}
@@ -301,7 +301,7 @@
     {/if}
     <div class='position-relative'>
       <div
-        class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'
+        class='seasonal-gallery seasonal-row tv-carousel-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'
         class:mobile-today-empty={showEmptyTodayChrome}
         use:fit
         use:dragScroll
@@ -483,14 +483,6 @@
   .seasonal-row {
     overflow-x: scroll;
     cursor: grab;
-  }
-  :global(:root.tv) .seasonal-row {
-    padding-top: 2.6rem !important;
-    padding-bottom: 4rem !important;
-    padding-left: 2.2rem !important;
-    padding-right: var(--tv-row-edge, 10rem) !important;
-    margin-top: -1.4rem;
-    margin-bottom: -2.2rem;
   }
   :global(:root.tv) .timeline-header {
     position: relative;

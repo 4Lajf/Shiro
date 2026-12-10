@@ -83,42 +83,5 @@ export function markNotThisPost (mark) {
 /** The posts never to take for that episode again. @returns {string[]} */
 export const notThisPostsFor = (mediaId, episode) => markedPostsIn(readMarks(), mediaId, episode)
 
-/** The version as the server takes it (the torrent report's rule): letters, digits, dots, plus and minus, at most 24. */
-const APP = /^[A-Za-z0-9.+-]{1,24}$/
-
-/**
- * One report, or null when the mark cannot be reported.
- * @param {{ post: string, mediaId: number, episode: number }} mark @param {unknown} version
- * @returns {{ indexer: string, id: string, body: { anilistId: number, episode: number, appVersion: string | null } } | null}
- */
-export function notThisPostReport ({ post, mediaId, episode } = /** @type {any} */ ({}), version = null) {
-  const identity = postIdentity(post)
-  const anilistId = Number(mediaId)
-  const ep = Number(episode)
-  if (!identity || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
-  const v = typeof version === 'string' ? version.trim() : ''
-  return { indexer: identity.indexer, id: identity.id, body: { anilistId, episode: ep, appVersion: APP.test(v) ? v : null } }
-}
-
-/**
- * Sends one report through the connected server's `postNotThisPost`. Never rejects: false when nothing was sent or the server
- * did not take it.
- * @param {{ post: ((indexer: string, id: string, body: any) => Promise<boolean> | boolean) | null, version: () => unknown }} deps
- */
-export function createNotThisPostReporter ({ post, version }) {
-  return {
-    /** @param {{ post: string, mediaId: number, episode: number }} mark */
-    async send (mark) {
-      try {
-        if (!post) return false
-        let v = null
-        try { v = await version() } catch {}
-        const report = notThisPostReport(mark, v)
-        if (!report) return false
-        return !!(await post(report.indexer, report.id, report.body))
-      } catch {
-        return false
-      }
-    }
-  }
-}
+/** Alias used by the release window's row menu ("Not this Usenet post", R471). */
+export const notThisPost = markNotThisPost

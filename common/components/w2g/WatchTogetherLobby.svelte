@@ -1,24 +1,21 @@
 <script>
   /**
-   * Shared Watch Together UI (used by both Shiru desktop/Android and `anithing.moe`).
+   * Watch Together UI for Shiru desktop and Android.
    *
    * Idle: one centred stage (title, Online lobby / Syncplay switch on desktop, one card) so a wide window shows it in the middle.
    * In a session: Shiru's page toolbar (title, mode tabs, session actions) over full-width framed panes, as on Library and Schedule.
-   * Colors are the app's theme tokens; the primary action is the app's white button. Sizes use `--u` (0.1rem in the app, 1px on the web).
+   * Colors are the app's theme tokens; the primary action is the app's white button.
    */
-  import { onDestroy, afterUpdate } from 'svelte'
+  import { onDestroy } from 'svelte'
   import {
     Link2,
-    SendHorizontal,
     DoorOpen,
     ExternalLink,
-    Download,
     TriangleAlert,
     Play,
     Plus
   } from 'lucide-svelte'
   import { typedLobbyCode } from '@/modules/lobbyAsks.js'
-  import { humanTime } from '@/modules/humanDate.js'
   import {
     HOST_MARK,
     MAKE_HOST,
@@ -29,22 +26,12 @@
 
   /** @type {import('@/modules/w2g/client.js').W2GCoreClient | null} */
   export let client = null
-  /** `'app'` in Shiru desktop/Android; `'web'` on anithing.moe. @type {'app' | 'web'} */
-  export let mode = 'app'
   /** Show the desktop-only Syncplay tab (Shiru desktop only). */
   export let showSyncplayTab = false
   /** Active mode in the top toolbar. @type {'online' | 'syncplay'} */
   export let activeKind = 'online'
   /** Whether a Syncplay room is currently connected (desktop only). */
   export let syncplayActive = false
-  /** Optional top safe padding when rendered inside Electron's frameless titlebar. */
-  export let topInset = 0
-  /** Optional editable display name (used on web when not signed in). */
-  export let nickname = ''
-  export let nicknameLocked = false
-  export let shiruDownloadUrl = 'https://github.com/4Lajf/Shiru'
-  /** Optional `shiru://w2g/<code>` handoff link shown on web while in a lobby. */
-  export let openInShiruUrl = ''
 
   /** @type {() => void} */
   export let onCreateLobby = () => {}
@@ -58,8 +45,6 @@
   export let onOpenPlayer = null
   /** @type {((user: any) => void) | null} */
   export let onOpenProfile = null
-  /** @type {((name: string) => void) | null} */
-  export let onNicknameChange = null
 
   const KINDS = [
     { id: 'online', label: 'Online lobby' },
@@ -90,7 +75,7 @@
   }
 
   function markLobbyMembers () {
-    if (typeof document === 'undefined' || mode !== 'app') return {}
+    if (typeof document === 'undefined') return {}
     const rootClasses = document.documentElement?.classList
     // On Android Phone the active lobby stacks into a single column at all widths, so never shift toasts left.
     if (rootClasses?.contains('phone') && !rootClasses?.contains('tv')) return {}
@@ -148,11 +133,9 @@
 
   // --- Active lobby subscriptions ---
   $: peersStore = client?.peers
-  $: messagesStore = client?.messages
   $: declinedStore = client?.declinedPick
   $: transportStore = client?.transport
   $: peers = peersStore ? $peersStore : {}
-  $: messages = messagesStore ? $messagesStore : []
   $: declined = declinedStore ? $declinedStore : null
   $: transportMode = transportStore ? $transportStore : 'connecting'
   $: peerEntries = Object.entries(peers)
@@ -172,14 +155,11 @@
   function listenTo (nextClient) {
     if (nextClient === listening) return
     for (const type of ['host', 'members', 'reach']) listening?.removeEventListener?.(type, hostChanged)
-    if (mode === 'web') listening?.shownInPage?.(false)
     listening = nextClient
     for (const type of ['host', 'members', 'reach']) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
   }
   $: listenTo(client)
-  // Only suppress toast notices when this page actually renders the chat/notice stream (web mode).
-  $: if (mode === 'web') listening?.shownInPage?.(viewingActiveOnline)
   onDestroy(() => listenTo(null))
 
   function isHost (peerId, _changes) {
@@ -194,21 +174,6 @@
 
   function canMakeHost (peerId, _changes) {
     return !!client && client.isHost === true && peerId !== String(client.self?.id) && client.canMakeHost(client.memberIdOf(peerId))
-  }
-
-  function groupMessages (list) {
-    if (!list?.length) return []
-    const grouped = []
-    for (const { message, user, memberId, type, date } of list.slice(-50)) {
-      const senderKey = memberId ?? user?.id
-      const last = grouped[grouped.length - 1]
-      if (last && last.type === type && last.senderKey === senderKey) {
-        last.messages.push(message)
-      } else {
-        grouped.push({ user, senderKey, messages: [message], type, date })
-      }
-    }
-    return grouped
   }
 
   function initials (user) {
@@ -248,48 +213,13 @@
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 
-  let draft = ''
-  /** @type {HTMLDivElement | null} */
-  let chatLogEl = null
-  /** @type {HTMLTextAreaElement | null} */
-  let chatInputEl = null
-  let lastScrolledCount = 0
-
   function onClientChange (nextClient) {
-    lastScrolledCount = 0
     if (nextClient) joinError = ''
   }
   $: onClientChange(client)
-
-  afterUpdate(() => {
-    if (chatLogEl && messages.length !== lastScrolledCount) {
-      lastScrolledCount = messages.length
-      chatLogEl.scrollTop = chatLogEl.scrollHeight
-    }
-  })
-
-  function resizeDraft () {
-    if (!chatInputEl) return
-    chatInputEl.style.height = 'auto'
-    chatInputEl.style.height = `${Math.min(chatInputEl.scrollHeight, 96)}px`
-  }
-
-  function sendMessage () {
-    const text = draft.trim()
-    if (!text || !client) return
-    client.message(text)
-    draft = ''
-    if (chatInputEl) chatInputEl.style.height = ''
-  }
-  function onDraftKey (e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      sendMessage()
-    }
-  }
 </script>
 
-<div class='wt-root' class:wt-web={mode === 'web'} style={topInset ? `padding-top: ${topInset}px;` : ''}>
+<div class='wt-root'>
   <!-- In a session: one page toolbar matching Library and Schedule (title, mode tabs, session actions). Idle: a centred stage below. -->
   {#if viewingActiveSession}
   <div class='wt-toolbar'>
@@ -324,28 +254,10 @@
     {/if}
 
     {#if viewingActiveOnline}
-      {#if mode === 'web'}
-        <div class='wt-room-meta'>
-          <span
-            class='wt-status-inline'
-            class:is-connected={transportMode === 'server'}
-            class:is-warn={transportMode !== 'server'}
-          >
-            <span class='wt-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
-            <span>{transportLabel}</span>
-          </span>
-          <span class='wt-muted wt-nowrap wt-tabular'>{peerCount} {peerCount === 1 ? 'member' : 'members'}</span>
-        </div>
-      {/if}
-      <div class='wt-tool-group' class:wt-tool-right={mode === 'app'}>
+      <div class='wt-tool-group wt-tool-right'>
         <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn' on:click={onCopyInvite}>
           <Link2 size='1.15em' /><span>Copy invite</span>
         </button>
-        {#if mode === 'web' && openInShiruUrl}
-          <a class='form-control control pointer bg-dark-very-light wt-tool-btn' href={openInShiruUrl}>
-            <ExternalLink size='1.15em' /><span>Open in Shiru</span>
-          </a>
-        {/if}
         <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
           <DoorOpen size='1.15em' /><span>Leave</span>
         </button>
@@ -363,119 +275,43 @@
       id={showSyncplayTab ? 'wt-panel-online' : undefined}
       role={showSyncplayTab ? 'tabpanel' : undefined}
       aria-labelledby={showSyncplayTab ? 'wt-tab-online' : undefined}
-      class='wt-content'
-      class:wt-active-content={mode === 'app'}
-      class:wt-room={mode === 'web'}
+      class='wt-content wt-active-content'
     >
-      {#if mode === 'web' && $$slots['web-stage']}
-        <div class='wt-web-stage'>
-          <slot name='web-stage' />
-        </div>
-      {/if}
-
-      <div class={mode === 'app' ? 'wt-active-grid' : 'wt-room-split'}>
-        {#if mode === 'app'}
-          <section class='wt-frame wt-session-pane' aria-label='Active lobby'>
-            <div class='wt-pane-head wt-pane-head-split'>
-              <span>Session</span>
-              <span
-                class='wt-status-inline'
-                class:is-connected={transportMode === 'server'}
-                class:is-warn={transportMode !== 'server'}
-              >
-                <span class='wt-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
-                <span>{transportLabel}</span>
-              </span>
-            </div>
-            <div class='wt-session-body'>
-              <h3 class='wt-session-title'>{sessionHeading}</h3>
-              <p class='wt-session-sub wt-muted'>Chat and playback controls are in the player.</p>
-              {#if typeof onOpenPlayer === 'function'}
-                <div class='wt-session-cta'>
-                  <button type='button' class='btn btn-secondary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
-                    <Play size='1.1em' /><span>Open player</span>
-                  </button>
-                </div>
-              {/if}
-              {#if declined}
-                <div class='wt-declined' role='status'>
-                  <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                  <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
-                </div>
-              {/if}
-            </div>
-          </section>
-        {:else}
-          <section class='wt-frame wt-chat-pane' aria-label='Lobby chat'>
-            <div class='wt-pane-head'><span>Chat</span></div>
-            <div class='wt-chat-log' bind:this={chatLogEl}>
-              {#if !messages.length}
-                <div class='wt-chat-empty wt-muted'>No messages yet.</div>
-              {/if}
-              {#each groupMessages(messages) as group, groupIndex (groupIndex)}
-                {#if group.type === 'notice'}
-                  {#each group.messages as line, lineIndex (lineIndex)}
-                    <div class='wt-notice wt-muted' role='status'>{line}</div>
-                  {/each}
-                {:else}
-                  <div class='wt-msg' class:outgoing={group.type === 'outgoing'}>
-                    {#if avatarUrl(group.user)}
-                      <img class='wt-avatar' src={avatarUrl(group.user)} alt='' />
-                    {:else}
-                      <span class='wt-avatar wt-avatar-fallback'>{initials(group.user)}</span>
-                    {/if}
-                    <div class='wt-msg-col'>
-                      <div class='wt-msg-head'>
-                        <span class='wt-msg-author'>{group.user?.name || 'Anonymous'}</span>
-                        <span class='wt-msg-time wt-muted wt-tabular'>{humanTime(group.date)}</span>
-                      </div>
-                      {#each group.messages as text, textIndex (textIndex)}
-                        <div class='wt-msg-bubble'>{text}</div>
-                      {/each}
-                    </div>
-                  </div>
-                {/if}
-              {/each}
-              {#if declined}
-                <div class='wt-declined' role='status'>
-                  <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                  <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
-                </div>
-              {/if}
-            </div>
-            <div class='wt-chat-bar'>
-              <textarea
-                bind:this={chatInputEl}
-                bind:value={draft}
-                class='form-control wt-chat-input'
-                aria-label='Message lobby'
-                rows='1'
-                maxlength='2048'
-                autocomplete='off'
-                placeholder='Send a message…'
-                on:input={resizeDraft}
-                on:keydown={onDraftKey}
-              />
-              <button
-                type='button'
-                class='form-control control pointer bg-dark-very-light wt-send-btn'
-                class:is-ready={!!draft.trim()}
-                title='Send'
-                aria-label='Send'
-                disabled={!draft.trim()}
-                on:click={sendMessage}
-              >
-                <SendHorizontal size='1.1em' />
-              </button>
-            </div>
-          </section>
-        {/if}
+      <div class='wt-active-grid'>
+        <section class='wt-frame wt-session-pane' aria-label='Active lobby'>
+          <div class='wt-pane-head wt-pane-head-split'>
+            <span>Session</span>
+            <span
+              class='wt-status-inline'
+              class:is-connected={transportMode === 'server'}
+              class:is-warn={transportMode !== 'server'}
+            >
+              <span class='wt-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
+              <span>{transportLabel}</span>
+            </span>
+          </div>
+          <div class='wt-session-body'>
+            <h3 class='wt-session-title'>{sessionHeading}</h3>
+            <p class='wt-session-sub wt-muted'>Chat and playback controls are in the player.</p>
+            {#if typeof onOpenPlayer === 'function'}
+              <div class='wt-session-cta'>
+                <button type='button' class='btn btn-secondary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
+                  <Play size='1.1em' /><span>Open player</span>
+                </button>
+              </div>
+            {/if}
+            {#if declined}
+              <div class='wt-declined' role='status'>
+                <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
+                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+              </div>
+            {/if}
+          </div>
+        </section>
 
         <aside
           use:markLobbyMembers
-          class='wt-frame wt-members-pane'
-          class:lobby-members={mode === 'app'}
-          class:wt-active-members-pane={mode === 'app'}
+          class='wt-frame wt-members-pane lobby-members wt-active-members-pane'
           aria-label='Lobby members'
         >
           <div class='wt-pane-head'>
@@ -566,21 +402,6 @@
         >
           {#if !showSyncplayTab || activeKind === 'online'}
             <section class='wt-frame wt-card' aria-label='Online lobby'>
-              {#if mode === 'web' && !nicknameLocked}
-                <div class='wt-field'>
-                  <label class='wt-field-label' for='wt-web-nick'>Display name</label>
-                  <input
-                    id='wt-web-nick'
-                    type='text'
-                    class='form-control wt-input'
-                    maxlength='32'
-                    placeholder='Optional'
-                    value={nickname}
-                    on:input={(e) => onNicknameChange?.(e.currentTarget.value)}
-                  />
-                </div>
-              {/if}
-
               <button type='button' data-initial-focus class='btn btn-secondary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
                 <Plus size='1.2em' strokeWidth='2.4' /><span>Create lobby</span>
               </button>
@@ -620,11 +441,6 @@
                 <TriangleAlert size='1.15em' strokeWidth='2' class='wt-warn-icon' aria-hidden='true' />
                 <span>Online lobbies are experimental.</span>
               </span>
-              {#if mode === 'web' && !showSyncplayTab}
-                <a class='wt-foot-link' href={shiruDownloadUrl} target='_blank' rel='noopener noreferrer'>
-                  <Download size='1.1em' /><span>Stream and download together in Shiru</span>
-                </a>
-              {/if}
             </div>
           {:else}
             <slot name='syncplay' />
@@ -636,8 +452,7 @@
 </div>
 
 <style>
-  /* `--u` is one design unit: 0.1rem in the app, 1px on the web (`anithing.moe`). Colors are Shiru's theme tokens (Dark and AMOLED),
-     with literal fallbacks for the standalone web page where the app stylesheet is not loaded. */
+  /* `--u` is one design unit (0.1rem). Colors come from Shiru's theme tokens (Dark and AMOLED). */
   .wt-root {
     --u: 0.1rem;
     --wt-canvas: var(--dark-color, #17191c);
@@ -669,61 +484,8 @@
     font-size: calc(var(--u) * 14);
     white-space: normal;
   }
-  .wt-root.wt-web {
-    --u: 1px;
-    --wt-radius: 4px;
-    --wt-control-h: 40px;
-    height: auto;
-    min-height: 60vh;
-  }
   .wt-muted { color: var(--wt-muted); }
-  .wt-nowrap { white-space: nowrap; }
   .wt-tabular { font-variant-numeric: tabular-nums; }
-
-  /* Standalone web base fallbacks wrapped in :where() so component classes always win by cascade. */
-  .wt-web :global(:where(input.form-control, textarea.form-control)) {
-    padding: 0 12px;
-    border: 1px solid var(--wt-line-strong);
-    border-radius: var(--wt-radius);
-    background: var(--wt-canvas);
-    color: var(--wt-ink);
-    font: inherit;
-    font-size: 14px;
-    outline: none;
-  }
-  .wt-web :global(:where(input.form-control)) {
-    height: 40px;
-  }
-  .wt-web :global(:where(input.form-control, textarea.form-control):focus) {
-    border-color: var(--wt-line-focus);
-  }
-  .wt-web :global(:where(button.form-control, a.form-control)) {
-    border: 1px solid transparent;
-    border-radius: var(--wt-radius);
-    background: var(--wt-control-bg);
-    color: var(--wt-ink);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    outline: none;
-  }
-  .wt-web :global(:where(button.form-control, a.form-control):hover:not(:disabled)) {
-    background: var(--wt-control-active);
-  }
-  .wt-web :global(:where(button.form-control):disabled) {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .wt-web :global(:where(.btn)) {
-    border: 0;
-    font: inherit;
-    cursor: pointer;
-    outline: none;
-  }
-  .wt-web :global(:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1'])) {
-    box-shadow: inset 0 0 0 2px var(--wt-line-focus);
-  }
 
   /* Primary call to action (Create lobby, Open player): white surface, dark ink. */
   .wt-cta {
@@ -754,8 +516,7 @@
       background: var(--wt-cta-bg-hover) !important;
     }
   }
-  :global(:root:not(.tv):not(.phone)) .wt-cta:focus-visible,
-  .wt-web .wt-cta:focus-visible {
+  :global(:root:not(.tv):not(.phone)) .wt-cta:focus-visible {
     box-shadow: 0 0 0 calc(var(--u) * 2) var(--wt-surface), 0 0 0 calc(var(--u) * 4) var(--wt-ink-soft) !important;
   }
   .wt-full-btn { width: 100%; }
@@ -770,12 +531,6 @@
     padding: 0 calc(var(--u) * 20) calc(var(--u) * 10);
     flex-shrink: 0;
     min-width: 0;
-  }
-  .wt-web .wt-toolbar {
-    max-width: calc(var(--u) * 1120);
-    margin: 0 auto;
-    padding-left: 0;
-    padding-right: 0;
   }
   .wt-title {
     margin: 0;
@@ -824,13 +579,6 @@
     background: var(--wt-warn);
   }
 
-  .wt-room-meta {
-    margin-left: auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 10);
-  }
   .wt-tool-group {
     display: flex;
     align-items: center;
@@ -884,8 +632,7 @@
   /* Outline-less secondary buttons matching Shiru's global button style (Dark and AMOLED). */
   .wt-frame .wt-tool-btn,
   .wt-frame .wt-icon-btn,
-  .wt-join-submit,
-  .wt-send-btn {
+  .wt-join-submit {
     border: 0 !important;
   }
 
@@ -952,12 +699,6 @@
     gap: calc(var(--u) * 20);
     flex-shrink: 0;
   }
-  .wt-web .wt-landing {
-    flex: none;
-    overflow: visible;
-    padding: calc(var(--u) * 40) 0 calc(var(--u) * 32);
-  }
-  .wt-web .wt-stage { margin: 0 auto; }
   .wt-stage-head {
     display: flex;
     flex-direction: column;
@@ -1031,16 +772,6 @@
     gap: calc(var(--u) * 14);
     padding: calc(var(--u) * 24);
   }
-  .wt-field {
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 6);
-  }
-  .wt-field-label {
-    font-size: calc(var(--u) * 12);
-    font-weight: 600;
-    color: var(--wt-muted);
-  }
   .wt-or {
     display: flex;
     align-items: center;
@@ -1078,17 +809,16 @@
     border-radius: var(--wt-radius);
   }
   /* Recessed input set into the card surface (same contrast schema as Settings cards). */
-  .wt-root:not(.wt-web) .wt-input {
+  .wt-root .wt-input {
     background-color: var(--wt-canvas) !important;
     border: calc(var(--u) * 1) solid var(--wt-line-strong) !important;
     color: var(--wt-ink);
     transition: border-color 0.14s ease;
   }
-  .wt-root:not(.wt-web) .wt-input:focus {
+  .wt-root .wt-input:focus {
     border-color: var(--wt-line-focus) !important;
   }
-  .wt-root:not(.wt-web) .wt-input.is-invalid,
-  .wt-web .wt-input.is-invalid {
+  .wt-root .wt-input.is-invalid {
     border-color: var(--danger-color-light, #e53953) !important;
   }
   .wt-join-submit {
@@ -1129,8 +859,7 @@
     font-size: calc(var(--u) * 12.5);
     line-height: 1.4;
   }
-  .wt-foot-note,
-  .wt-foot-link {
+  .wt-foot-note {
     display: inline-flex;
     align-items: center;
     gap: calc(var(--u) * 7);
@@ -1139,15 +868,8 @@
     color: var(--wt-warn);
     flex-shrink: 0;
   }
-  .wt-foot-link {
-    color: var(--wt-ink-soft);
-    font-weight: 600;
-    text-decoration: none;
-    border-radius: var(--wt-radius);
-  }
-  .wt-foot-link:hover { color: var(--wt-ink); }
 
-  /* Active Online Lobby workspace: full-width in app mode so the 35rem right member column matches shiru.css's `right: 39rem` toast offset; 1120px centered on web. */
+  /* Active Online Lobby workspace: full-width so the 35rem right member column matches shiru.css's `right: 39rem` toast offset. */
   .wt-content {
     flex: 1;
     min-height: 0;
@@ -1165,8 +887,6 @@
     margin: 0;
     overflow-y: auto;
   }
-  .wt-room { overflow: hidden; }
-  .wt-web .wt-content { padding: calc(var(--u) * 8) 0 calc(var(--u) * 24); overflow: visible; }
 
   .wt-active-grid {
     display: grid;
@@ -1209,82 +929,14 @@
     max-height: calc(var(--u) * 480);
   }
 
-  /* Open lobby split (web mode): chat and members side by side. */
-  .wt-web-stage { flex-shrink: 0; }
-  .wt-room-split {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    gap: calc(var(--u) * 16);
-  }
-  .wt-web .wt-room-split { min-height: 420px; }
-  .wt-chat-pane,
   .wt-members-pane {
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
     flex-shrink: 1;
-  }
-  .wt-chat-pane { flex: 1; }
-  .wt-members-pane { width: min(38%, calc(var(--u) * 340)); min-width: calc(var(--u) * 240); }
-
-  .wt-chat-log {
-    flex: 1;
-    min-height: calc(var(--u) * 180);
-    overflow-y: auto;
-    padding: calc(var(--u) * 14) calc(var(--u) * 16);
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 10);
-  }
-  .wt-chat-empty {
-    margin: auto;
-    text-align: center;
-    font-size: calc(var(--u) * 13);
-    max-width: calc(var(--u) * 320);
-  }
-  .wt-notice {
-    text-align: center;
-    font-size: calc(var(--u) * 12);
-    padding: calc(var(--u) * 2) calc(var(--u) * 8);
-  }
-  .wt-msg {
-    display: flex;
-    align-items: flex-end;
-    gap: calc(var(--u) * 10);
-  }
-  .wt-msg.outgoing { flex-direction: row-reverse; }
-  .wt-msg-col {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: calc(var(--u) * 4);
-    max-width: 78%;
-    min-width: 0;
-  }
-  .wt-msg.outgoing .wt-msg-col { align-items: flex-end; }
-  .wt-msg-head {
-    display: flex;
-    align-items: baseline;
-    gap: calc(var(--u) * 8);
-    padding: 0 calc(var(--u) * 2);
-  }
-  .wt-msg-author { font-size: calc(var(--u) * 13); font-weight: 600; color: var(--wt-ink); }
-  .wt-msg-time { font-size: calc(var(--u) * 11.5); }
-  .wt-msg-bubble {
-    padding: calc(var(--u) * 7) calc(var(--u) * 11);
-    border-radius: var(--wt-radius);
-    background: var(--wt-control-bg);
-    font-size: calc(var(--u) * 13.5);
-    line-height: 1.45;
-    white-space: pre-wrap;
-    word-break: break-word;
-    user-select: text;
-  }
-  .wt-msg.outgoing .wt-msg-bubble {
-    background: var(--wt-control-active);
-    color: var(--wt-ink);
+    width: min(38%, calc(var(--u) * 340));
+    min-width: calc(var(--u) * 240);
   }
   .wt-declined {
     display: flex;
@@ -1298,50 +950,6 @@
     color: var(--wt-ink-soft);
     background: var(--wt-control-bg);
     border: calc(var(--u) * 1) solid var(--wt-line);
-  }
-  .wt-chat-bar {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 8);
-    padding: calc(var(--u) * 10) calc(var(--u) * 12);
-    border-top: calc(var(--u) * 1) solid var(--wt-line);
-  }
-  .wt-chat-input {
-    flex: 1;
-    min-width: 0;
-    resize: none;
-    height: calc(var(--u) * 36);
-    min-height: calc(var(--u) * 36);
-    max-height: calc(var(--u) * 96);
-    overflow-y: auto;
-    padding: calc(var(--u) * 7) calc(var(--u) * 12);
-    line-height: 1.35;
-    background-color: var(--wt-canvas) !important;
-    border: calc(var(--u) * 1) solid var(--wt-line-strong) !important;
-    transition: border-color 0.14s ease;
-  }
-  .wt-chat-input:focus {
-    border-color: var(--wt-line-focus) !important;
-  }
-  .wt-send-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(var(--u) * 40);
-    height: calc(var(--u) * 36);
-    padding: 0;
-    flex-shrink: 0;
-    color: var(--wt-ink-soft);
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-  }
-  .wt-send-btn.is-ready {
-    background: var(--wt-cta-bg) !important;
-    border-color: transparent !important;
-    color: var(--wt-cta-ink) !important;
-  }
-  .wt-send-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   .wt-members-status {
@@ -1421,8 +1029,7 @@
     .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
     .wt-toolbar :global(.wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled)),
     .wt-icon-btn:hover:not(:disabled),
-    .wt-join-submit:hover:not(:disabled),
-    .wt-send-btn:not(.is-ready):hover:not(:disabled) {
+    .wt-join-submit:hover:not(:disabled) {
       background: var(--wt-control-active) !important;
       color: var(--wt-ink) !important;
     }
@@ -1430,9 +1037,6 @@
       background-color: var(--wt-control-active) !important;
       background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1)) !important;
       color: var(--wt-ink) !important;
-    }
-    .wt-send-btn.is-ready:hover:not(:disabled) {
-      background: var(--wt-cta-bg-hover) !important;
     }
     .wt-tool-btn.wt-leave-btn:hover:not(:disabled),
     .wt-toolbar :global(.wt-tool-btn.wt-leave-btn:hover:not(:disabled)) {
@@ -1453,16 +1057,12 @@
     .wt-active-grid {
       grid-template-columns: minmax(0, 1fr);
     }
-    .wt-room-split { flex-direction: column; }
-    .wt-room-split .wt-members-pane { width: auto; min-width: 0; max-height: 40%; }
-    .wt-web .wt-room-split .wt-members-pane { max-height: 240px; }
   }
   @media (max-width: 640px) {
     .wt-toolbar {
       flex-wrap: wrap;
       row-gap: calc(var(--u) * 8);
     }
-    .wt-room-meta { margin-left: 0; flex: 1 1 auto; }
     .wt-tool-group { flex-wrap: wrap; max-width: 100%; }
   }
   @media (max-width: 560px) {
@@ -1479,38 +1079,6 @@
     .wt-stage { gap: calc(var(--u) * 14); }
     .wt-stage-head { gap: calc(var(--u) * 10); }
     .wt-card { padding: calc(var(--u) * 16) calc(var(--u) * 18); gap: calc(var(--u) * 10); }
-  }
-
-  /* Mobile standalone web touch ergonomics and anti-zoom (`16px` inputs, `>= 40-44px` tap targets). */
-  @media (pointer: coarse), (max-width: 640px) {
-    .wt-web :global(:where(input.form-control, textarea.form-control)) {
-      font-size: 16px;
-      min-height: 44px;
-    }
-    .wt-web .wt-input,
-    .wt-web .wt-chat-input {
-      font-size: 16px;
-    }
-    .wt-web .wt-input,
-    .wt-web .wt-join-submit,
-    .wt-web .wt-cta,
-    .wt-web .wt-send-btn {
-      min-height: 44px;
-      height: 44px;
-    }
-    .wt-web .wt-send-btn {
-      width: 44px;
-    }
-    .wt-web .wt-tool-btn,
-    .wt-web .wt-tab,
-    .wt-web .wt-segment-btn,
-    .wt-web .wt-icon-btn {
-      min-height: 40px;
-      min-width: 40px;
-    }
-    .wt-web .wt-chat-bar {
-      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
-    }
   }
 
   /* Native Android TV: secondary controls light up as the solid white pill; the white CTA rests in translucent slate so only the
@@ -1566,13 +1134,13 @@
     transform: none !important;
   }
   /* Match Shiru's global TV text-input focus spec (common/css.css) while preserving invalid cues. */
-  :global(:root.tv) .wt-root:not(.wt-web) .wt-input:focus {
+  :global(:root.tv) .wt-root .wt-input:focus {
     background-color: rgba(255, 255, 255, 0.28) !important;
     border-color: transparent !important;
     color: #ffffff !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .wt-root:not(.wt-web) .wt-input.is-invalid:focus {
+  :global(:root.tv) .wt-root .wt-input.is-invalid:focus {
     box-shadow: inset 0 0 0 2px var(--danger-color-light, #e53953) !important;
   }
 
@@ -1622,7 +1190,7 @@
   :global(:root.phone:not(.tv)) .wt-or::after {
     background: var(--phone-hairline, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07)) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input {
+  :global(:root.phone:not(.tv)) .wt-root .wt-input {
     height: 44px !important;
     min-height: 44px !important;
     font-size: 16px !important;
@@ -1630,10 +1198,10 @@
     background-color: var(--phone-bg, var(--dark-color)) !important;
     border: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08)) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input:focus {
+  :global(:root.phone:not(.tv)) .wt-root .wt-input:focus {
     border-color: var(--wt-line-focus) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input.is-invalid {
+  :global(:root.phone:not(.tv)) .wt-root .wt-input.is-invalid {
     border-color: var(--danger-color-light, #e53953) !important;
   }
   :global(:root.phone:not(.tv)) .wt-join-submit {
@@ -1710,7 +1278,6 @@
   :global(:root.phone:not(.tv)) .wt-status-inline,
   :global(:root.phone:not(.tv)) .wt-count,
   :global(:root.phone:not(.tv)) .wt-members-status,
-  :global(:root.phone:not(.tv)) .wt-room-meta,
   :global(:root.phone:not(.tv)) .wt-foot {
     font-size: 12px !important;
   }

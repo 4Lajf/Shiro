@@ -3,12 +3,9 @@ import dns from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
-import { videoRx } from '@/modules/util.js'
 import { isOwnNetworkHost } from '@/modules/linkDownload.js'
 import querystring from 'querystring'
 import parseTorrent from 'parse-torrent'
-import { stat } from 'fs/promises'
-import path from 'path'
 import { defaultDownloadDir } from './defaultDownloadDir.js'
 
 /**
@@ -27,48 +24,6 @@ export const stringifyQuery = obj => {
   ret = ret.replace(/[@*/+]/g, char => // `escape` doesn't encode the characters @*/+ so we do it manually
       `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
   return ret
-}
-
-/**
- * Calculates progress and total size from a cached torrent.
- * @param {Object} cache - Cached torrent object.
- * @param {Uint8Array} cache._bitfield - Bitfield indicating completed pieces.
- * @returns {Promise<{progress: number, size: number} | null>}
- */
-export async function getProgressAndSize(cache) {
-  if (!cache) return null
-  try {
-    if (!cache?.pieces?.length || !cache._bitfield) return { progress: 0, size: cache?.length || 0 }
-    const bits = new Uint8Array(cache._bitfield)
-    let pieces = 0
-    for (let i = 0; i < cache.pieces.length; i++) {
-      if (bits[i >> 3] & (1 << (7 - (i & 7)))) pieces++
-    }
-    return { progress: (pieces / cache.pieces.length) || 0, size: cache.length || 0 }
-  } catch {
-    return { progress: 0, size: 0}
-  }
-}
-
-/**
- * Checks whether all video files in a torrent are fully downloaded and match expected sizes.
- * @param {Object} cache - Cached torrent object.
- * @param {string} torrentPath - Path to downloaded torrent content.
- * @returns {Promise<boolean|null>} True if complete, false if incomplete, null if invalid input.
- */
-export async function hasIntegrity(cache, torrentPath) {
-  if (!cache || torrentPath == null) return null
-  try {
-    if (cache.files && cache.files.length) {
-      for (const file of cache.files?.filter(file => videoRx.test(file.name))) {
-        const stats = await stat(path.join(torrentPath, file.path))
-        if (stats.size !== file.length) return false
-      }
-    }
-    return true
-  } catch {
-    return false
-  }
 }
 
 /**

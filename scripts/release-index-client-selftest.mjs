@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, METADATA_DEFAULT_URL, scheduleMetadataBase, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
@@ -218,52 +218,15 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(idx.calls.filter((c) => c.method === 'POST' && JSON.parse(c.body).episode === 5).length, 1, 'never asked twice within the gap')
 }
 
-// 3. Seeder counts: posted only for a release the index listed, as JSON; a failure answers false and never throws.
-{
-  const idx = fakeIndex({ [P5]: { status: 200, body: ep5 }, [`/releases/${hex('a')}/seeders`]: { status: 200, body: { accepted: true } } })
-  const client = createReleaseIndexClient({ base: 'https://index.test', fetch: idx.fetch })
-  assert.equal(await client.postSeeders(hex('a'), { seeders: 4 }), false, 'nothing listed yet')
-  await client.prefetch(T)
-  assert.equal(await client.postSeeders(hex('a'), { seeders: 4, leechers: 2, downloads: 37, checkedAt: '2026-11-01T12:00:00.000Z' }), true)
-  const sent = idx.calls.find((c) => c.method === 'POST')
-  assert.equal(sent.url, `https://index.test/releases/${hex('a')}/seeders`)
-  assert.deepEqual(JSON.parse(sent.body), { seeders: 4, leechers: 2, downloads: 37, checkedAt: '2026-11-01T12:00:00.000Z' })
-  assert.equal(await client.postSeeders(hex('c'), { seeders: 4 }), false, 'a release the index never listed')
-  assert.equal(await client.postSeeders(hex('a'), { seeders: -1 }), false)
-  assert.equal(await client.postSeeders(hex('b'), { seeders: 1 }), false, 'the index refusing it (404) answers false')
-}
-
-// 3b. A clicked seeder count (R457) is sent even for a row no episode page listed here (the release window's `/rank` rows); the
-// server's answer still decides, and an unclicked count keeps today's rule.
-{
-  const idx = fakeIndex({ [`/releases/${hex('d')}/seeders`]: { status: 200, body: { accepted: true } } })
-  const client = createReleaseIndexClient({ base: 'https://index.test', fetch: idx.fetch })
-  assert.equal(await client.postSeeders(hex('d'), { seeders: 7 }), false, 'not clicked, not listed: not sent')
-  assert.equal(idx.calls.length, 0)
-  assert.equal(await client.postSeeders(hex('d'), { seeders: 7, checkedAt: '2026-11-17T21:00:00.000Z' }, { clicked: true }), true, 'clicked: sent')
-  const sent = idx.calls.find((c) => c.method === 'POST')
-  assert.equal(sent.url, `https://index.test/releases/${hex('d')}/seeders`)
-  assert.equal(JSON.parse(sent.body).seeders, 7)
-  assert.equal(await client.postSeeders(hex('e'), { seeders: 1 }, { clicked: true }), false, 'clicked, the server refusing it (404): false')
-  assert.equal(await client.postSeeders(hex('e'), { seeders: -1 }, { clicked: true }), false, 'a bad count is never sent')
-  assert.equal(idx.calls.filter((c) => c.url.endsWith(`${hex('e')}/seeders`)).length, 1, 'only the good count was sent')
-  // The release window: the badge click passes `clicked`, and the scrape's post hands it on.
-  const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-  assert.match(win, /async function scrapeRow \(row\) \{[\s\S]*?await scrapeHashes\(\[hash\], scrapePool\(\), \{ clicked: true \}\)/, 'the badge click is marked clicked')
-  assert.match(win, /postSeeders\(h, \{[^\n]*\}, \{ clicked \}\)/, 'the post carries the click')
-}
-
 // 4. Connected: the search rows read the client's answer; the events stream is the same base; an empty url disconnects.
 {
   assert.equal(RELEASE_INDEX_DEFAULT_URL, '', 'no release index is connected by default (BYO custom source URL)')
-  assert.equal(METADATA_DEFAULT_URL, '', 'no hardcoded metadata server is connected by default')
-  assert.equal(scheduleMetadataBase(), '', 'schedule metadata stays off while no release index is connected')
   assert.deepEqual(['', 'ftp://x', 'not a url', ' https://index.test/ '].map(releaseIndexBase), ['', '', '', 'https://index.test'])
   // Plain http is used only to this computer: anywhere else, whoever sits on the network in between could answer for the server.
   for (const local of ['http://localhost:8787', 'http://LOCALHOST:8787/', 'http://dev.localhost', 'http://127.0.0.1:8787', 'http://127.8.9.10', 'http://[::1]:8787']) {
     assert.equal(releaseIndexBase(local), local.replace(/\/+$/, ''), local)
   }
-  for (const elsewhere of ['http://index.test', 'http://anime.anithing.moe', 'http://192.168.1.10:8787', 'http://10.0.0.2', 'http://localhost.evil.example', 'http://127.0.0.1.evil.example',
+  for (const elsewhere of ['http://index.test', 'http://remote.example.test', 'http://192.168.1.10:8787', 'http://10.0.0.2', 'http://localhost.evil.example', 'http://127.0.0.1.evil.example',
     'http://evil.example/localhost', 'http://localhost@evil.example', 'http://[::2]:8787', 'http://0.0.0.0:8787']) {
     assert.equal(releaseIndexBase(elsewhere), '', elsewhere)
   }
@@ -460,7 +423,6 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   const off = (url = 'https://index.test') => followShiruSource({ enabled: false, url, fetch: idx.fetch })
   assert.equal(off(), null)
   assert.equal(releaseIndexClient(), null, 'switch off at start: no client')
-  shareMeasuredSeeders(hex('a'), 5)
   assert.deepEqual(releaseIndexSearchRows(T), [])
   await settle()
   assert.equal(idx.calls.length, 0, 'not one request with the switch off')
@@ -471,15 +433,12 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(followShiruSource({ enabled: true, url: 'https://index.test', fetch: idx.fetch }), on, 'an unrelated settings change does not reconnect')
   await settle()
   assert.ok(idx.calls.some((c) => c.url === 'https://index.test/latest.json'))
-  // Off again: disconnected; a count measured and queued before is never sent, nor one measured after.
-  shareMeasuredSeeders(hex('a'), 7)
+  // Off again: disconnected; nothing asked after turning it off.
   const before = idx.calls.length
   assert.equal(off(), null)
   assert.equal(releaseIndexClient(), null)
-  shareMeasuredSeeders(hex('b'), 3)
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(idx.calls.length, before, 'nothing asked after turning it off')
-  assert.ok(!idx.calls.some((c) => /\/seeders$/.test(new URL(c.url).pathname)), 'no seeder count shared')
 }
 
 // 8. Release search only (owner 2026-11-04 15:45): episode titles are the app's own, so the client offers no

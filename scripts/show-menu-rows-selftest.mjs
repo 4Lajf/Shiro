@@ -1,10 +1,9 @@
 // node --experimental-default-type=module scripts/show-menu-rows-selftest.mjs
 // The four top rows of a show's right-click menu (common/modules/seasonal/showMenuRows.js): which are greyed and why.
-// Owner 2026-11-10: the default view must work with no AniList sign-in. Signed out, "Find downloads", "Play" and "Download"
-// (owner 2026-11-13: "yes") work for the newest aired episode (what a plain click opens); "Download missing episodes" needs
-// the viewer's list and says "Sign in first".
+// Owner 2026-11-10: the default view must work with no AniList sign-in. Signed out, "Find downloads", "Play", "Download",
+// and "Download missing episodes" all work offline without sign-in.
 import assert from 'node:assert/strict'
-import { showMenuRows, NOTHING_AIRED, SIGN_IN_FIRST, NOTHING_TO_DOWNLOAD } from '../common/modules/seasonal/showMenuRows.js'
+import { showMenuRows, NOTHING_AIRED, NOTHING_TO_DOWNLOAD } from '../common/modules/seasonal/showMenuRows.js'
 
 // Signed out, a show whose episode 3 is out with 3 missing episodes on disk: Download missing works offline without sign-in.
 let r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 3, signedIn: false })
@@ -82,7 +81,6 @@ assert.equal(showMenuRows({ behindEpisode: 0, latestAired: 3 }).openEpisode, 0, 
 
 // The words: plain, no technical terms.
 assert.equal(NOTHING_AIRED, 'Nothing aired yet')
-assert.equal(SIGN_IN_FIRST, 'Sign in first')
 assert.equal(NOTHING_TO_DOWNLOAD, 'Nothing to download')
 
 console.log('show-menu-rows selftest: ok')

@@ -18,8 +18,6 @@
 
 /** A show with no episode out yet. */
 export const NOTHING_AIRED = 'Nothing aired yet'
-/** Kept exported for compatibility; offline list & downloads no longer require sign-in. */
-export const SIGN_IN_FIRST = 'Sign in first'
 /** A row that needs an aired episode to download when none remain. */
 export const NOTHING_TO_DOWNLOAD = 'Nothing to download'
 

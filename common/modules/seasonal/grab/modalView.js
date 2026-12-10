@@ -236,3 +236,8 @@ export function ladderSectionLabel (section) {
 export function displayCardType (row) {
   return row?.type === 'best' && !row?.seadex ? 'best' : 'default'
 }
+
+/** The row's own http(s) direct-download mirror links. @param {any} result */
+export function rowMirrors (result) {
+  return Array.isArray(result?.mirrors) ? result.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
+}

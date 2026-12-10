@@ -273,7 +273,7 @@
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span class="signin-text">Add shows to your list or sign in to track them here.</span>
-          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type="button" class="btn btn-sm bg-dark-very-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
           <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
           {#if !SUPPORTS.isTV}
             <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
@@ -425,7 +425,7 @@
               <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
             {:else}
               <div class="position-relative" aria-busy="true">
-                <div class="sk-catchup-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">
+                <div class="sk-catchup-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">
                   {#each Array.from({ length: 8 }) as _, i (i)}
                     <SmallCardSk airingLine />
                   {/each}
@@ -456,14 +456,6 @@
   }
   .sk-catchup-row :global(.item.small-card) {
     width: 19rem !important;
-  }
-  :global(:root.tv) .sk-catchup-row {
-    padding-top: 2.6rem !important;
-    padding-bottom: 4rem !important;
-    padding-left: 2.2rem !important;
-    padding-right: var(--tv-row-edge, 10rem) !important;
-    margin-top: -1.4rem;
-    margin-bottom: -2.2rem;
   }
   :global(:root.phone) .sk-catchup-row {
     margin: 0 -14px;

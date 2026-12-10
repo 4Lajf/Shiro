@@ -337,6 +337,12 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "info",
+  "file": "common/modals/ProfilesModal.svelte",
+  "title": "Continue in your browser",
+  "description": "Finish signing in there — Shiru will sign you in automatically when it redirects back."
+ },
+ {
   "kind": "error",
   "file": "common/modals/ProfilesModal.svelte",
   "title": "Sign-in cancelled",
@@ -2063,6 +2069,12 @@ export const POPUPS = [
   "file": "common/routes/w2g/WatchTogetherPage.svelte",
   "title": null,
   "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/w2g/components/w2g.js",
+  "title": null,
+  "description": null
  }
 ]
 export const HOVER_TEXTS = [
@@ -2149,24 +2161,6 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "file.path"
- },
- {
-  "file": "common/components/PickerBench.svelte",
-  "kind": "title",
-  "text": "Previous (Alt+←)",
-  "madeBy": null
- },
- {
-  "file": "common/components/PickerBench.svelte",
-  "kind": "title",
-  "text": "Next (Alt+→)",
-  "madeBy": null
- },
- {
-  "file": "common/components/PickerBench.svelte",
-  "kind": "title",
-  "text": "Close bench",
-  "madeBy": null
  },
  {
   "file": "common/components/RemoteStatusBanner.svelte",
@@ -2413,12 +2407,6 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "live"
- },
- {
-  "file": "common/components/w2g/WatchTogetherLobby.svelte",
-  "kind": "title",
-  "text": "Send",
-  "madeBy": null
  },
  {
   "file": "common/components/w2g/WatchTogetherLobby.svelte",
@@ -4083,12 +4071,6 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
-  "file": "common/routes/settings/components/PickerBenchSetting.svelte",
-  "kind": "title",
-  "text": "Release picker bench",
-  "madeBy": null
- },
- {
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "kind": "title",
   "text": "Accept TV downloads & stream library",
@@ -5196,6 +5178,18 @@ export const HOVER_TEXTS = [
   "file": "common/routes/w2g/SyncplayPage.svelte",
   "kind": "title",
   "text": "Add to playlist",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/w2g/components/SyncplayCombobox.svelte",
+  "kind": "title",
+  "text": "Show saved options",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/w2g/components/SyncplayCombobox.svelte",
+  "kind": "title",
+  "text": "Remove from history",
   "madeBy": null
  }
 ]

@@ -3,7 +3,6 @@ import { subRx } from '@/modules/util.js'
 
 /**
  * Listens for pasted subtitle files / raw ASS text and delivers them to the active `PlayerEngine`.
- * Replaces the clipboard portion of the deleted JASSUB `subtitles.js` module.
  *
  * @param {(source: { content?: string, name: string }, select?: boolean) => Promise<any>} onAddSubtitle
  * @returns {{ destroy: () => void }}
