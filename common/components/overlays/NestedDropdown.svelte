@@ -654,7 +654,7 @@
       <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
         {#if headerDepth !== 0}
           <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
-          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
+          <button type='button' class='nd-back tv-focus-pill d-flex align-items-center justify-content-center border-0 rounded bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
             <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
@@ -670,7 +670,7 @@
                   {#if item.type === 'separator'}
                     <li class='nd-separator my-5 mx-0' role='separator' />
                   {:else if item.type === 'input'}
-                    <li class='nd-item nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
+                    <li class='nd-item tv-focus-flat nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 w-20 h-20' aria-hidden='true'>
@@ -712,7 +712,7 @@
                     />
                     </li>
                   {:else}
-                    <li class='nd-item d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' class:disabled={item.disabled} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
+                    <li class='nd-item tv-focus-flat d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' class:disabled={item.disabled} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 {compact ? `` : `w-20 h-20`}' aria-hidden='true'>
@@ -805,15 +805,8 @@
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .nd-back:focus {
-    outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
-  :global(:root.tv) .nd-back:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
 
   .nd-rule {
@@ -865,16 +858,11 @@
   }
   /* Native Android TV Tier 5 menu row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
   :global(:root.tv) .nd-item:focus {
-    outline: none !important;
-    box-shadow: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     border-radius: 0.65rem;
   }
   :global(:root.tv) .nd-item:focus .text-dropdown,
   :global(:root.tv) .nd-item:focus :global(.text-white),
-  :global(:root.tv) .nd-item:focus .nd-icon,
-  :global(:root.tv) .nd-item:focus :global(svg) {
+  :global(:root.tv) .nd-item:focus .nd-icon {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .nd-item:focus .text-muted {

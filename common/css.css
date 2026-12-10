@@ -1900,3 +1900,111 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
     padding: 0 !important;
   }
 }
+
+/* Shared context-menu layer open/close transitions (ShowContextMenu & EpisodeContextMenu). */
+.menu-layer:not(.menu-open),
+.menu-layer:not(.menu-open) .menu-backdrop,
+.menu-layer:not(.menu-open) .card-menu {
+  pointer-events: none !important;
+}
+.menu-layer:not(.phone-action-layer) .card-menu {
+  transform-origin: top left;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.97);
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.menu-layer.menu-open:not(.phone-action-layer) .card-menu {
+  opacity: 1;
+  transform: none;
+}
+.menu-layer:not(.menu-open):not(.phone-action-layer) .card-menu {
+  transition: opacity 105ms cubic-bezier(0.4, 0, 1, 1), transform 105ms cubic-bezier(0.4, 0, 1, 1);
+}
+:root.tv .menu-layer .card-menu,
+:root.tv .menu-layer .menu-backdrop {
+  transition: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-layer .card-menu,
+  .menu-layer .menu-backdrop {
+    transition: none !important;
+  }
+}
+
+/* Shared Design Canvas TV focus & plain hover primitives (see docs/design-canvas.md; WebView 80-106 safe). */
+:root.tv .tv-focus-pill:not(:disabled):focus {
+  outline: none !important;
+  border-color: transparent !important;
+  background: var(--tv-surface-focus, #f4f6fb) !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .tv-focus-pill:not(:disabled):focus svg {
+  color: var(--tv-ink-focus, #0e1015) !important;
+}
+:root.tv .tv-focus-flat:not(:disabled):focus {
+  outline: none !important;
+  border-color: transparent !important;
+  background: var(--tv-surface-focus, #f4f6fb) !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  box-shadow: none !important;
+}
+:root.tv .tv-focus-flat:not(:disabled):focus svg {
+  color: var(--tv-ink-focus, #0e1015) !important;
+}
+:root.tv .tv-focus-cta {
+  background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+  color: #ffffff !important;
+  border-color: var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+}
+:root.tv .tv-focus-cta:not(:disabled):focus {
+  outline: none !important;
+  border-color: transparent !important;
+  opacity: 1 !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .tv-focus-cta:not(:disabled):focus svg {
+  color: var(--tv-ink-focus, #0e1015) !important;
+}
+:root.tv .tv-focus-danger:not(:disabled):focus {
+  outline: none !important;
+  border-color: transparent !important;
+  background: var(--danger-color-light, #e53953) !important;
+  color: #ffffff !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .tv-focus-danger:not(:disabled):focus svg {
+  color: #ffffff !important;
+}
+:root.tv .tv-focus-danger.tv-focus-flat:not(:disabled):focus {
+  box-shadow: none !important;
+}
+:root.tv .tv-focus-input:focus {
+  outline: none !important;
+  background-color: rgba(255, 255, 255, 0.28) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+@media (hover: hover) {
+  :root:not(.tv) .hover-fill:not(:disabled):hover {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  :root:not(.tv) .hover-fill-soft:not(:disabled):hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+}
+:root:not(.tv) .hover-fill:not(:disabled):focus-visible {
+  background: var(--gray-color-light);
+  color: hsl(var(--white-color-hsl));
+}
+:root:not(.tv) .hover-fill-soft:not(:disabled):focus-visible {
+  background: hsla(var(--white-color-hsl), 0.08);
+  color: hsl(var(--white-color-hsl));
+}

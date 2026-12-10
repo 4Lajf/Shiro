@@ -280,7 +280,7 @@
         <button
           type='button'
           role='tab'
-          class='form-control control pointer text-nowrap mode-tab'
+          class='form-control control pointer text-nowrap mode-tab tv-focus-flat'
           class:bg-dark-light={$scheduleView !== view.id}
           class:active={$scheduleView === view.id}
           aria-selected={$scheduleView === view.id}
@@ -295,7 +295,7 @@
             <button
               type='button'
               role='tab'
-              class='form-control control pointer text-nowrap mode-tab'
+              class='form-control control pointer text-nowrap mode-tab tv-focus-flat'
               class:bg-dark-light={$weekListMode !== mode.id}
               class:active={$weekListMode === mode.id}
               aria-selected={$weekListMode === mode.id}
@@ -321,16 +321,16 @@
       </div>
     {/if}
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
-      <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
+      <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
       </button>
       <span class='week-label text-nowrap'>{weekLabel}</span>
-      <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
+      <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
-      <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
+      <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn tv-focus-flat' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
       {#if airing}
-        <button type='button' class='form-control control pointer bg-dark-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
+        <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Refresh' use:click={refresh} disabled={loading}>
           {#if loading}
             <Spinner size='1.6rem' />
           {:else}
@@ -343,7 +343,7 @@
             <Copy size='1.5rem' /><span>Copy</span>
           </button>
         {/if}
-        <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-add' on:click={addToCalendar}>
+        <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-add tv-focus-flat' on:click={addToCalendar}>
           <Plus size='1.6rem' /><span>Add</span>
         </button>
       {/if}
@@ -393,7 +393,7 @@
     {#if emptyCalendar}
       <div class='cal-empty d-flex flex-column align-items-center text-center'>
         <div class='cal-empty-title'>Nothing on your calendar yet</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
       </div>
     {:else if airing && $weekStatus === 'loading' && !$weekColumns.length}
       {#if SUPPORTS.isPhone}
@@ -425,12 +425,12 @@
       <div class='py-40 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
         <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' use:click={refresh} disabled={loading}>Try again</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' use:click={refresh} disabled={loading}>Try again</button>
       </div>
     {:else if airing && $weekListMode === 'show' && !Helper.hasList()}
       <div class='text-muted py-40 text-center'>
         <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if SUPPORTS.isPhone && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
@@ -439,7 +439,7 @@
           <div class='week-empty text-muted'>
             <div>{airing ? 'Nothing airing on this day.' : 'Nothing scheduled on this day.'}</div>
             {#if filtered}
-              <button type='button' class='btn btn-link show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
+              <button type='button' class='btn btn-link show-all hover-fill-soft tv-focus-pill' on:click={() => chooseNoteFilter('all')}>Show all</button>
             {/if}
           </div>
         {/if}
@@ -463,7 +463,7 @@
               Nothing airing this week.
             {:else if filtered}
               <div>No sessions this week · {filterLabel}</div>
-              <button type='button' class='btn btn-link show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
+              <button type='button' class='btn btn-link show-all hover-fill-soft tv-focus-pill' on:click={() => chooseNoteFilter('all')}>Show all</button>
             {:else}
               Nothing scheduled this week.
             {/if}
@@ -566,6 +566,9 @@
       row-gap: 0.8rem;
     }
     .week-nav {
+      flex-wrap: wrap;
+      flex-shrink: 1;
+      max-width: 100%;
       margin-left: auto;
     }
   }
@@ -644,6 +647,8 @@
   }
   :global(:root.phone) .week-nav {
     flex: 1 1 100%;
+    flex-wrap: wrap;
+    max-width: 100%;
     margin-left: 0 !important;
     gap: 6px !important;
   }
@@ -826,27 +831,16 @@
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
   }
-  :global(:root.tv) .mode-tab:focus,
   :global(:root.tv) .today-btn:focus {
-    outline: none !important;
     opacity: 1 !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
   }
   :global(:root.tv) .icon-control {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
   }
   :global(:root.tv) .icon-control:focus {
-    outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
-  }
-  :global(:root.tv) .icon-control:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
 
   /* The two views: always in view, before the list tabs. */
@@ -894,11 +888,6 @@
     font-size: 1.4rem;
     transition: background-color 0.14s ease, color 0.14s ease;
   }
-  .show-all:hover,
-  .show-all:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-  }
   /* A narrow PC window: the week's controls go under the title row rather than squeezing the tabs. */
   @media (max-width: 899px) {
     :global(:root:not(.phone)) .toolbar {
@@ -924,24 +913,6 @@
   :global(:root.tv) .view-tabs {
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
-  }
-  :global(:root.tv) .cal-add:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .cal-empty-btn {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .cal-empty-btn:focus,
-  :global(:root.tv) .show-all:focus {
-    outline: none !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   /* A phone: row one the title and the two views; row two the list tabs (Airing) or the calendar's actions; row three the week. */
   :global(:root.phone) .view-tabs {

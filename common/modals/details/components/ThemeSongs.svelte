@@ -138,7 +138,7 @@
           <div class='pager'>
             <button
               type='button'
-              class='page-btn not-reactive pointer'
+              class='page-btn hover-fill tv-focus-pill not-reactive pointer'
               aria-label='Previous themes'
               disabled={safePage === 0}
               on:click={(event) => turn(-1, event)}
@@ -147,7 +147,7 @@
             </button>
             <button
               type='button'
-              class='page-btn not-reactive pointer'
+              class='page-btn hover-fill tv-focus-pill not-reactive pointer'
               aria-label='Next themes'
               disabled={safePage >= totalPages - 1}
               on:click={(event) => turn(1, event)}
@@ -177,7 +177,7 @@
           {@const epText = epRanges.join(', ')}
           <button
             type='button'
-            class='theme-row not-reactive bg-dark-light pointer text-left'
+            class='theme-row tv-focus-pill not-reactive bg-dark-light pointer text-left'
             class:spoiler={locked}
             title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}\nClick to reveal` : (guarded && theme.notes ? theme.notes : undefined)}
             use:click={() => openTheme(theme)}
@@ -401,10 +401,6 @@
     opacity: .35;
     cursor: default;
   }
-  .page-btn:not(:disabled):hover, .page-btn:not(:disabled):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
   /* A phone: compact pixel sizing matching mobile card geometry. */
   :global(:root.phone) .themes {
     padding-top: 12px;
@@ -468,20 +464,10 @@
     font-size: 9.5px;
     margin-right: 1px;
   }
-  :global(:root.tv) .theme-row:focus,
-  :global(:root.tv) .page-btn:not(:disabled):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
   :global(:root.tv) .theme-row:focus .song,
   :global(:root.tv) .theme-row:focus .kind,
   :global(:root.tv) .theme-row:focus .play-pill,
-  :global(:root.tv) .theme-row:focus .tag,
-  :global(:root.tv) .theme-row:focus :global(svg),
-  :global(:root.tv) .page-btn:not(:disabled):focus :global(svg) {
+  :global(:root.tv) .theme-row:focus .tag {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .theme-row:focus .kind,

@@ -3,7 +3,7 @@
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
   // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
   import { onDestroy, tick } from 'svelte'
-  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, menuCloseDelayMs } from '@/modules/lib/contextMenu.js'
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -58,25 +58,6 @@
   let menuEl = null
   let menuLayerEl = null
 
-  /** Keep overlays on document.body — card scale/filter break position:fixed. */
-  function ensureBody (node) {
-    if (node && node.parentNode !== document.body) document.body.appendChild(node)
-  }
-
-  function portal (node) {
-    ensureBody(node)
-    return {
-      update () { ensureBody(node) },
-      destroy () {
-        if (node.parentNode) node.parentNode.removeChild(node)
-      }
-    }
-  }
-
-  /**
-   * Place a fixed menu at viewport (clientX, clientY), then correct if a
-   * transformed/filtered ancestor still skews getBoundingClientRect.
-   */
   let menuRendered = false
   let menuShown = false
   let lastMenuOpen = false
@@ -89,27 +70,8 @@
   let sheetDidDrag = false
 
   function clampMenu (clientX, clientY) {
-    if (!menuEl) return
-    const pad = 8
-    const w = menuEl.offsetWidth || 220
-    const h = menuEl.offsetHeight || 200
-    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
-    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
-
-    if (menuLayerEl && menuLayerEl.parentNode !== document.body) {
-      menuEl.style.left = `${x}px`
-      menuEl.style.top = `${y}px`
-      const rect = menuEl.getBoundingClientRect()
-      const dx = x - rect.left
-      const dy = y - rect.top
-      if (dx || dy) {
-        x += dx
-        y += dy
-      }
-    }
-
-    menuX = x
-    menuY = y
+    const pos = clampMenuPosition(menuEl, menuLayerEl, clientX, clientY)
+    if (pos) { menuX = pos.x; menuY = pos.y }
   }
 
   async function syncMenuOpen () {
@@ -144,7 +106,7 @@
     }
     menuShown = false
     if (menuCloseTimer) clearTimeout(menuCloseTimer)
-    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : (SUPPORTS.isPhone ? 230 : 120)
+    const delay = menuCloseDelayMs(SUPPORTS)
     if (delay === 0) {
       menuRendered = false
     } else {
@@ -345,21 +307,12 @@
   // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
   // Opened with a mouse, the focus stays where it was.
   let menuByKeys = false
-  const menuFocus = windowFocusKeeper({
-    active: () => (document.activeElement === document.body ? null : document.activeElement),
+  const menuFocus = createMenuFocusKeeper({
     frame: () => menuEl,
     isOpen: () => menuOpen,
-    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
-    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+    isByKeys: () => menuByKeys
   })
   $: menuFocus(menuOpen)
-
-  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
-  function openedByKeys () {
-    try {
-      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
-    } catch { return false }
-  }
 
   /** Esc closes the menu, as the release card's menu does (owner 2026-11-01: "the context meni doesnt close on ESC"). */
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
@@ -851,24 +804,6 @@
 {/if}
 
 <style>
-  .menu-layer:not(.menu-open),
-  .menu-layer:not(.menu-open) .menu-backdrop,
-  .menu-layer:not(.menu-open) .card-menu {
-    pointer-events: none !important;
-  }
-  .menu-layer:not(.phone-action-layer) .card-menu {
-    transform-origin: top left;
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.97);
-    transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .menu-layer.menu-open:not(.phone-action-layer) .card-menu {
-    opacity: 1;
-    transform: none;
-  }
-  .menu-layer:not(.menu-open):not(.phone-action-layer) .card-menu {
-    transition: opacity 105ms cubic-bezier(0.4, 0, 1, 1), transform 105ms cubic-bezier(0.4, 0, 1, 1);
-  }
   .phone-action-layer .menu-backdrop {
     background: rgba(0, 0, 0, 0.62) !important;
     opacity: 0;
@@ -934,18 +869,6 @@
   }
   .card-menu.phone-action-sheet.sheet-dragging {
     transition: none;
-  }
-  :global(:root.tv) .menu-layer .card-menu,
-  :global(:root.tv) .menu-layer .menu-backdrop {
-    transition: none !important;
-    transform: none !important;
-    opacity: 1 !important;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .menu-layer .card-menu,
-    .menu-layer .menu-backdrop {
-      transition: none !important;
-    }
   }
   .phone-sheet-top {
     position: sticky;

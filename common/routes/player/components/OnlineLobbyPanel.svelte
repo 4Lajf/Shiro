@@ -251,13 +251,13 @@
         <div class='ol-sub text-truncate' class:is-warn={transportMode !== 'server'}>{transportLabel}</div>
       </div>
       <div class='ol-head-actions'>
-        <button type='button' class='ol-icon-btn' title='Copy invite link' aria-label='Copy invite link' on:click={invite}>
+        <button type='button' class='ol-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' on:click={invite}>
           <Link2 size='1.5rem' />
         </button>
-        <button type='button' class='ol-icon-btn ol-icon-danger' title='Leave lobby' aria-label='Leave lobby' on:click={handleLeave}>
+        <button type='button' class='ol-icon-btn ol-icon-danger tv-focus-danger tv-focus-flat' title='Leave lobby' aria-label='Leave lobby' on:click={handleLeave}>
           <DoorOpen size='1.5rem' />
         </button>
-        <button type='button' class='ol-icon-btn' title='Close panel' aria-label='Close panel' on:click={closePanel}>
+        <button type='button' class='ol-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
           <X size='1.6rem' />
         </button>
       </div>
@@ -286,10 +286,10 @@
             </div>
             <div class='ol-member-actions'>
               {#if canMakeHost(peerId, hostChanges)}
-                <button type='button' class='ol-small-btn' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
+                <button type='button' class='ol-small-btn tv-focus-flat' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
               {/if}
               {#if user?.name && (user?.avatar?.medium || user?.picture)}
-                <button type='button' class='ol-icon-btn ol-icon-sm' title='Open profile' aria-label='Open profile' on:click={() => openProfile(user)}>
+                <button type='button' class='ol-icon-btn ol-icon-sm tv-focus-flat' title='Open profile' aria-label='Open profile' on:click={() => openProfile(user)}>
                   <ExternalLink size='1.35rem' />
                 </button>
               {/if}
@@ -332,7 +332,7 @@
       {#if declined}
         <div class='ol-declined' role='status'>
           <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-          <button type='button' class='ol-small-btn' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+          <button type='button' class='ol-small-btn tv-focus-flat' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
         </div>
       {/if}
     </div>
@@ -340,7 +340,7 @@
     <form class='ol-chat-form' on:submit|preventDefault={sendMessage}>
       <input
         type='text'
-        class='form-control ol-chat-input'
+        class='form-control ol-chat-input tv-focus-input'
         aria-label='Message lobby'
         bind:value={draft}
         maxlength='2048'
@@ -348,7 +348,7 @@
         placeholder='Message lobby…'
         on:keydown={onDraftKey}
       />
-      <button type='submit' class='form-control control pointer bg-dark-very-light ol-send-btn' class:is-ready={!!draft.trim()} title='Send' aria-label='Send' disabled={!draft.trim()}>
+      <button type='submit' class='form-control control pointer bg-dark-very-light ol-send-btn tv-focus-flat' class:is-ready={!!draft.trim()} title='Send' aria-label='Send' disabled={!draft.trim()}>
         <SendHorizontal size='1.5rem' />
       </button>
     </form>
@@ -778,35 +778,8 @@
     min-height: 42px !important;
   }
 
-  /* Native Android TV focus treatments for OnlineLobbyPanel controls. */
+  /* Native Android TV layout override (focus styling comes from shared .tv-focus-* classes in common/css.css). */
   :global(:root.tv) .ol-panel {
     padding-top: 0;
-  }
-  :global(:root.tv) .ol-icon-btn:focus,
-  :global(:root.tv) .ol-small-btn:focus,
-  :global(:root.tv) .ol-send-btn:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .ol-chat-input:focus {
-    outline: none !important;
-    background-color: rgba(255, 255, 255, 0.28) !important;
-    border-color: transparent !important;
-    color: #ffffff !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .ol-icon-btn.ol-icon-danger:focus {
-    background: #e53953 !important;
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .ol-icon-btn:not(.ol-icon-danger):focus :global(svg),
-  :global(:root.tv) .ol-send-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  :global(:root.tv) .ol-icon-btn.ol-icon-danger:focus :global(svg) {
-    color: #ffffff !important;
   }
 </style>

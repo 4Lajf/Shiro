@@ -278,7 +278,7 @@
           {@const viewer = entry.profile?.viewer?.data?.Viewer}
           <button
             type='button'
-            class='tv-profile-tile d-flex flex-column align-items-center p-15 rounded border-0 pointer'
+            class='tv-profile-tile tv-focus-pill d-flex flex-column align-items-center p-15 rounded border-0 pointer'
             class:tv-profile-active={entry.active}
             data-dpad-entry={entry.active ? '' : undefined}
             use:click={() => handleTvSelect(entry)}
@@ -435,9 +435,6 @@
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;
   }
   :global(:root.tv) .tv-profile-tile:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     transform: scale(1.08);
     box-shadow: var(--tv-shadow-card) !important;
   }

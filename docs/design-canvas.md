@@ -238,6 +238,14 @@ Or scoped CSS:
 - Primary CTAs rest translucent (`var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2))`, white ink) and invert to solid white (`#ffffff`, `var(--tv-ink-focus, #0e1015)`, `var(--tv-shadow-pill)`, `scale(var(--tv-scale-cta, 1.065))`) on `:focus`.
 - Quiet buttons/rows invert to `var(--tv-surface-focus, #f4f6fb)` + `var(--tv-ink-focus, #0e1015)` on `:focus`.
 - Destructive buttons invert to `#e53953` + `#ffffff` on `:focus`.
+- **Prefer shared utility classes in `common/css.css`** instead of copy-pasting `:global(:root.tv) ...:focus` / plain-hover blocks in new components:
+  - `.tv-focus-pill` — solid inverted white focus surface + `--tv-shadow-pill` + SVG color inversion.
+  - `.tv-focus-flat` — same inverted white surface with `box-shadow: none` (for tabs, drawers, popovers, and dense lists).
+  - `.tv-focus-cta` — translucent `--tv-primary-rest-bg` at rest, solid `#ffffff` + `--tv-shadow-pill` on `:focus`.
+  - `.tv-focus-danger` — red `#e53953` + white ink/SVG on `:focus` (combine with `.tv-focus-flat` to drop shadow).
+  - `.tv-focus-input` — recessed translucent focus fill (`rgba(255, 255, 255, 0.28)`) for text fields.
+  - `.hover-fill` / `.hover-fill-soft` — desktop/pointer plain hover + `:focus-visible` fills (`var(--gray-color-light)` / `hsla(white, 0.08)`), automatically suppressed on `:root.tv`.
+  - For right-click / `⋮` context menus, reuse `common/modules/lib/contextMenu.js` (`portal`, `clampMenuPosition`, `openedByKeys`, `createMenuFocusKeeper`, `menuCloseDelayMs`) and the shared `.menu-layer` chrome in `common/css.css`.
 - **WebView 80–106 safety** (enforced by `scripts/android-guards-selftest.mjs`):
   - Never put `:focus-visible` inside a `:root.tv` selector list (use `:focus`).
   - Never use CSS Selectors Level 4 `:not(a, b)` comma lists in TV/Android rules — chain `:not(a):not(b)`.

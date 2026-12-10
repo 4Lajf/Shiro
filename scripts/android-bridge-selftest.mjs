@@ -54,7 +54,6 @@ globalThis.window = globalThis
 globalThis.addEventListener ??= () => {}
 globalThis.removeEventListener ??= () => {}
 globalThis.document ??= { addEventListener () {}, removeEventListener () {}, querySelector: () => null }
-globalThis.HTMLVideoElement ??= class HTMLVideoElement {}
 globalThis.PictureInPicture ??= { enter () {} }
 
 // ---------- Android's real bridge ----------

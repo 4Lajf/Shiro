@@ -9,6 +9,8 @@
  * Zero browser/Electron imports so it can be unit-tested directly in plain Node.
  */
 
+import { sanitizeProgressEntry as sanitizeLanProgressEntry } from '../lanSync/protocol.js'
+
 /** Supported remote server protocol modes. */
 export const REMOTE_SERVER_MODES = Object.freeze([
   'pc',
@@ -414,24 +416,18 @@ export function parsePairingUri (raw) {
  * @returns {{ name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number } | null}
  */
 export function sanitizeProgressEntry (raw) {
-  if (!raw || typeof raw !== 'object') return null
-  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 300) : ''
-  const mediaIdNum = Number(raw.mediaId)
-  const mediaId = Number.isSafeInteger(mediaIdNum) && mediaIdNum > 0 ? mediaIdNum : null
-  const epNum = raw.episode != null && raw.episode !== '' ? Number(raw.episode) : null
-  const episode = epNum != null && Number.isFinite(epNum) && epNum >= 0 ? epNum : null
-  const currentTime = Number(raw.currentTime)
-  const safeduration = Number(raw.safeduration ?? raw.duration)
-  const updatedAt = Number(raw.updatedAt) || Date.now()
-  if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0) {
-    return null
-  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const normalized = sanitizeLanProgressEntry({
+    ...raw,
+    updatedAt: Number(raw.updatedAt) || Date.now()
+  })
+  if (!normalized) return null
   return {
-    name,
-    mediaId,
-    episode,
-    currentTime: Math.min(currentTime, safeduration),
-    safeduration,
-    updatedAt: Math.max(0, Math.floor(updatedAt))
+    name: normalized.name,
+    mediaId: normalized.mediaId,
+    episode: normalized.episode,
+    currentTime: normalized.currentTime,
+    safeduration: normalized.safeduration,
+    updatedAt: normalized.updatedAt
   }
 }

@@ -68,7 +68,7 @@
   {#if onSelect}
     <!-- On a TV the remote's first press lands on this day's head (today, or the chosen day), not on the previous-week arrow
          (review of 4 Dec). -->
-    <button type='button' class='col-head col-head-btn' data-dpad-entry={entry ? '' : undefined} on:click={() => onSelect(column)}>
+    <button type='button' class='col-head col-head-btn tv-focus-flat' data-dpad-entry={entry ? '' : undefined} on:click={() => onSelect(column)}>
       <span class='label'>{column.label}</span>
       <span class='date'>{column.dateLabel}</span>
     </button>
@@ -146,11 +146,6 @@
   :global(:root.tv) .week-col:focus-within .label,
   :global(:root.tv) .week-col:focus-within .date {
     color: var(--tv-lit-text, #ffffff);
-  }
-  :global(:root.tv) .col-head-btn:focus {
-    outline: none !important;
-    box-shadow: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
   }
   :global(:root.tv) .col-head-btn:focus .label,
   :global(:root.tv) .col-head-btn:focus .date {

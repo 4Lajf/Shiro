@@ -695,13 +695,13 @@
           </div>
         </div>
         <div class='sp-head-actions'>
-          <button type='button' class='sp-icon-btn' title='Copy invite link' aria-label='Copy invite link' disabled={!connected} on:click={copyInvite}>
+          <button type='button' class='sp-icon-btn tv-focus-flat' title='Copy invite link' aria-label='Copy invite link' disabled={!connected} on:click={copyInvite}>
             <Link2 size='1.5rem' />
           </button>
           <button
             type='button'
             bind:this={roomSwitchBtnEl}
-            class='sp-icon-btn'
+            class='sp-icon-btn tv-focus-flat'
             class:active={showRoomSwitch}
             aria-expanded={showRoomSwitch}
             title='Switch room'
@@ -715,7 +715,7 @@
             <button
               type='button'
               bind:this={controllerBtnEl}
-              class='sp-icon-btn'
+              class='sp-icon-btn tv-focus-flat'
               class:active={showControllerAuth}
               aria-expanded={showControllerAuth}
               title='Room operator'
@@ -726,10 +726,10 @@
               <Shield size='1.45rem' />
             </button>
           {/if}
-          <button type='button' class='sp-icon-btn sp-icon-danger' title='Leave Syncplay room' aria-label='Leave Syncplay room' on:click={leaveRoom}>
+          <button type='button' class='sp-icon-btn sp-icon-danger tv-focus-danger' title='Leave Syncplay room' aria-label='Leave Syncplay room' on:click={leaveRoom}>
             <DoorOpen size='1.5rem' />
           </button>
-          <button type='button' class='sp-icon-btn' title='Close panel' aria-label='Close panel' on:click={closePanel}>
+          <button type='button' class='sp-icon-btn tv-focus-flat' title='Close panel' aria-label='Close panel' on:click={closePanel}>
             <X size='1.6rem' />
           </button>
         </div>
@@ -741,7 +741,7 @@
             <input
               type='text'
               bind:this={switchRoomInputEl}
-              class='form-control sp-inline-input'
+              class='form-control sp-inline-input tv-focus-input'
               class:is-invalid={!!switchError}
               aria-label='Room name'
               aria-invalid={switchError ? 'true' : undefined}
@@ -749,8 +749,8 @@
               placeholder='Room name'
               bind:value={switchRoomDraft}
             />
-            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn' class:is-ready={!!switchRoomDraft.trim()} disabled={!connected}>Switch room</button>
-            <button type='button' class='sp-icon-btn' title='Cancel' aria-label='Cancel' on:click={() => closeRoomSwitch(true)}>
+            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn tv-focus-flat' class:is-ready={!!switchRoomDraft.trim()} disabled={!connected}>Switch room</button>
+            <button type='button' class='sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeRoomSwitch(true)}>
               <X size='1.4rem' />
             </button>
           </div>
@@ -764,7 +764,7 @@
             <input
               type='password'
               bind:this={controllerPassInputEl}
-              class='form-control sp-inline-input'
+              class='form-control sp-inline-input tv-focus-input'
               class:is-invalid={!!authError}
               aria-label='Operator password'
               aria-invalid={authError ? 'true' : undefined}
@@ -772,8 +772,8 @@
               placeholder='Operator password'
               bind:value={controllerPassword}
             />
-            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn' class:is-ready={!!controllerPassword.trim()} disabled={!connected}>Authenticate</button>
-            <button type='button' class='sp-icon-btn' title='Cancel' aria-label='Cancel' on:click={() => closeControllerAuth(true)}>
+            <button type='submit' class='form-control control pointer bg-dark-very-light sp-inline-btn tv-focus-flat' class:is-ready={!!controllerPassword.trim()} disabled={!connected}>Authenticate</button>
+            <button type='button' class='sp-icon-btn tv-focus-flat' title='Cancel' aria-label='Cancel' on:click={() => closeControllerAuth(true)}>
               <X size='1.4rem' />
             </button>
           </div>
@@ -789,7 +789,7 @@
             <div class='sp-match-label'>{drawerMatch.label}</div>
             <div class='sp-match-name text-truncate' title={drawerMatch.candidate.name}>{drawerMatch.candidate.name}</div>
           </div>
-          <button type='button' class='sp-match-btn' disabled={openingMatch} on:click={(e) => { blurPointer(e); openCandidate(drawerMatch.candidate) }}>
+          <button type='button' class='sp-match-btn tv-focus-flat' disabled={openingMatch} on:click={(e) => { blurPointer(e); openCandidate(drawerMatch.candidate) }}>
             <Play size='1.25rem' /><span>Open</span>
           </button>
         </div>
@@ -841,7 +841,7 @@
                 {#if peerMatch && peerMatch.id !== drawerMatch?.candidate?.id}
                   <button
                     type='button'
-                    class='sp-peer-open'
+                    class='sp-peer-open tv-focus-flat'
                     title={`Open ${peerMatch.name}`}
                     disabled={openingMatch}
                     on:click={(e) => { blurPointer(e); openCandidate(peerMatch) }}
@@ -878,7 +878,7 @@
         >
           <button
             type='button'
-            class='sp-playlist-toggle'
+            class='sp-playlist-toggle tv-focus-flat'
             aria-expanded={playlistExpanded}
             on:click={(e) => { blurPointer(e); playlistExpanded = !playlistExpanded }}
           >
@@ -901,7 +901,7 @@
                     <div class='sp-playlist-row' class:active={idx === playlistIndex}>
                       <button
                         type='button'
-                        class='sp-playlist-item'
+                        class='sp-playlist-item tv-focus-flat'
                         aria-current={idx === playlistIndex ? 'true' : undefined}
                         disabled={!connected || openingMatch}
                         on:click={(e) => { blurPointer(e); selectDrawerPlaylistItem(idx) }}
@@ -911,7 +911,7 @@
                       </button>
                       <button
                         type='button'
-                        class='sp-playlist-del'
+                        class='sp-playlist-del tv-focus-danger'
                         title='Remove'
                         aria-label='Remove'
                         disabled={!connected}
@@ -928,7 +928,7 @@
               <form class='sp-playlist-add' on:submit|preventDefault={addPlaylistItem}>
                 <input
                   type='text'
-                  class='form-control sp-playlist-input'
+                  class='form-control sp-playlist-input tv-focus-input'
                   aria-label='Add filename to playlist'
                   placeholder={ownFile || 'Add filename to playlist…'}
                   bind:value={playlistInput}
@@ -936,7 +936,7 @@
                 />
                 <button
                   type='submit'
-                  class='sp-icon-btn sp-playlist-add-btn'
+                  class='sp-icon-btn sp-playlist-add-btn tv-focus-flat'
                   title='Add to playlist'
                   aria-label='Add to playlist'
                   disabled={!connected || !(playlistInput.trim() || ownFile)}
@@ -957,20 +957,20 @@
             <input
               type='text'
               bind:this={librarySearchInputEl}
-              class='form-control sp-lib-search'
+              class='form-control sp-lib-search tv-focus-input'
               aria-label='Filter Library episodes'
               placeholder='Filter Library episodes…'
               bind:value={libraryQuery}
               autocomplete='off'
             />
-            <button type='button' class='sp-icon-btn' aria-label='Close library picker' on:click={() => closeLibraryPicker(true)}>
+            <button type='button' class='sp-icon-btn tv-focus-flat' aria-label='Close library picker' on:click={() => closeLibraryPicker(true)}>
               <X size='1.4rem' />
             </button>
           </div>
           <div class='sp-library-list'>
             {#if filteredLibrary.length}
               {#each filteredLibrary as item (item.id)}
-                <button type='button' class='sp-lib-row' disabled={openingMatch} on:click={() => openCandidate(item)}>
+                <button type='button' class='sp-lib-row tv-focus-flat' disabled={openingMatch} on:click={() => openCandidate(item)}>
                   <span class='sp-lib-title text-truncate'>
                     {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                   </span>
@@ -990,9 +990,9 @@
       <div class='sp-section-head sp-log-head'>
         <span>Chat &amp; log</span>
         <div class='sp-filter-group' role='tablist' aria-label='Filter room log' data-dpad-tabs>
-          <button type='button' role='tab' aria-selected={logFilter === 'all'} data-dpad-active={logFilter === 'all' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'all' ? 0 : -1} class='sp-filter-btn' class:active={logFilter === 'all'} on:click={() => { logFilter = 'all'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
-          <button type='button' role='tab' aria-selected={logFilter === 'chat'} data-dpad-active={logFilter === 'chat' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'chat' ? 0 : -1} class='sp-filter-btn' class:active={logFilter === 'chat'} on:click={() => { logFilter = 'chat'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
-          <button type='button' role='tab' aria-selected={logFilter === 'log'} data-dpad-active={logFilter === 'log' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'log' ? 0 : -1} class='sp-filter-btn' class:active={logFilter === 'log'} on:click={() => { logFilter = 'log'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
+          <button type='button' role='tab' aria-selected={logFilter === 'all'} data-dpad-active={logFilter === 'all' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'all' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'all'} on:click={() => { logFilter = 'all'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
+          <button type='button' role='tab' aria-selected={logFilter === 'chat'} data-dpad-active={logFilter === 'chat' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'chat' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'chat'} on:click={() => { logFilter = 'chat'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
+          <button type='button' role='tab' aria-selected={logFilter === 'log'} data-dpad-active={logFilter === 'log' ? '' : undefined} tabindex={SUPPORTS.isTV || logFilter === 'log' ? 0 : -1} class='sp-filter-btn tv-focus-flat' class:active={logFilter === 'log'} on:click={() => { logFilter = 'log'; lastLogId = 0 }} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
         </div>
       </div>
 
@@ -1021,7 +1021,7 @@
         <div class='sp-footer-controls'>
           <button
             type='button'
-            class='sp-ready-toggle'
+            class='sp-ready-toggle tv-focus-flat'
             class:is-ready={isReady}
             class:not-ready={!isReady}
             disabled={!connected}
@@ -1039,7 +1039,7 @@
           </button>
           <button
             type='button'
-            class='sp-action-btn'
+            class='sp-action-btn tv-focus-flat'
             title='Open video file from disk'
             aria-label='Open video file from disk'
             disabled={openingMatch}
@@ -1050,7 +1050,7 @@
           <button
             type='button'
             bind:this={libraryBtnEl}
-            class='sp-action-btn'
+            class='sp-action-btn tv-focus-flat'
             class:active={showLibraryPicker}
             aria-expanded={showLibraryPicker}
             title='Pick from Library'
@@ -1064,7 +1064,7 @@
         <form class='sp-chat-form' on:submit|preventDefault={submitChat}>
           <input
             type='text'
-            class='form-control sp-chat-input'
+            class='form-control sp-chat-input tv-focus-input'
             aria-label='Message room'
             bind:value={chatDraft}
             maxlength={maxChatLen}
@@ -1075,7 +1075,7 @@
           />
           <button
             type='submit'
-            class='form-control control pointer bg-dark-very-light sp-send-btn'
+            class='form-control control pointer bg-dark-very-light sp-send-btn tv-focus-flat'
             class:is-ready={!!(connected && chatEnabled && chatDraft.trim())}
             disabled={!connected || !chatEnabled || !chatDraft.trim()}
             aria-label='Send'
@@ -2042,56 +2042,9 @@
   :global(:root.tv) .sp-panel {
     padding-top: 0;
   }
-  :global(:root.tv) .sp-icon-btn:not(.sp-icon-danger):focus,
-  :global(:root.tv) .sp-ready-toggle:focus,
-  :global(:root.tv) .sp-action-btn:focus,
-  :global(:root.tv) .sp-filter-btn:focus,
-  :global(:root.tv) .sp-playlist-toggle:focus,
-  :global(:root.tv) .sp-peer-open:focus,
-  :global(:root.tv) .sp-match-btn:focus,
-  :global(:root.tv) .sp-inline-btn:focus,
-  :global(:root.tv) .sp-send-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .sp-chat-input:focus,
-  :global(:root.tv) .sp-inline-input:focus,
-  :global(:root.tv) .sp-playlist-input:focus,
-  :global(:root.tv) .sp-lib-search:focus {
-    outline: none !important;
-    background-color: rgba(255, 255, 255, 0.28) !important;
-    border-color: transparent !important;
-    color: #ffffff !important;
-    box-shadow: none !important;
-  }
-  :global(:root.tv) .sp-icon-btn:not(.sp-icon-danger):focus :global(svg),
-  :global(:root.tv) .sp-action-btn:focus :global(svg),
-  :global(:root.tv) .sp-ready-toggle:focus :global(svg),
-  :global(:root.tv) .sp-match-btn:focus :global(svg),
-  :global(:root.tv) .sp-send-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
   :global(:root.tv) .sp-icon-btn.sp-icon-danger:focus,
   :global(:root.tv) .sp-playlist-del:focus {
-    outline: none !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    border-color: transparent !important;
     box-shadow: var(--tv-shadow-disc) !important;
-  }
-  :global(:root.tv) .sp-icon-btn.sp-icon-danger:focus :global(svg),
-  :global(:root.tv) .sp-playlist-del:focus :global(svg) {
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .sp-playlist-item:focus,
-  :global(:root.tv) .sp-lib-row:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
   }
   :global(:root.tv) .sp-playlist-item:focus *,
   :global(:root.tv) .sp-lib-row:focus * {

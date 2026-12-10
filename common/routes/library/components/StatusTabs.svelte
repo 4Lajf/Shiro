@@ -86,7 +86,7 @@
         type='button'
         role='tab'
         data-status={statusKey}
-        class='form-control control pointer text-nowrap status-tab'
+        class='form-control control pointer text-nowrap status-tab tv-focus-pill'
         class:active={active === statusKey}
         class:empty={!disabled && !count}
         {disabled}
@@ -142,12 +142,6 @@
   .status-tab.active {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
-  }
-  :global(:root.tv) .status-tab:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .status-tab:focus .tab-count {
     color: var(--tv-ink-focus, #0e1015) !important;

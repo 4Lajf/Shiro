@@ -488,7 +488,7 @@
           <div class='plan-title text-truncate' title={!compact && media ? title : undefined} data-tip-overflow>
             {#if mode === 'move'}Move session{:else if mode === 'add-extra'}Extra session{:else if media}{title}{:else}Add to calendar{/if}
           </div>
-          <button type='button' class='plan-close d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
+          <button type='button' class='plan-close hover-fill-soft tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
         </header>
 
         <div class='plan-body'>
@@ -501,7 +501,7 @@
                 <div class='plan-warn d-flex align-items-center flex-wrap'>
                   <span>Already scheduled on this day</span>
                   {#if mode === 'add-extra' && occupyingKey}
-                    <button type='button' class='plan-link pointer' on:click={moveInstead}>Move instead</button>
+                    <button type='button' class='plan-link tv-focus-pill pointer' on:click={moveInstead}>Move instead</button>
                   {/if}
                 </div>
               {/if}
@@ -510,16 +510,16 @@
               <div class='plan-caption'>Time</div>
               <div class='time-row d-flex align-items-center'>
                 <div class='time-cell'><TimePicker label='Time' bind:value={time} disabled={anytime} /></div>
-                <button type='button' class='plan-toggle pointer' class:on={anytime} aria-pressed={anytime} on:click={() => { anytime = !anytime }}>Anytime</button>
+                <button type='button' class='plan-toggle tv-focus-pill pointer' class:on={anytime} aria-pressed={anytime} on:click={() => { anytime = !anytime }}>Anytime</button>
               </div>
             </div>
             {#if mode === 'add-extra' && !single}
               <div class='plan-section'>
                 <div class='plan-caption'>Episodes</div>
                 <div class='stepper d-inline-flex align-items-center'>
-                  <button type='button' class='step-btn pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
+                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
                   <span class='step-value'>{perSession}</span>
-                  <button type='button' class='step-btn pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
                 </div>
               </div>
             {/if}
@@ -537,7 +537,7 @@
               on:input={onQuery} />
             <div class='picks'>
               {#each shownPicks as m (m.id)}
-                <button type='button' class='pick d-flex align-items-center pointer' on:click={() => pickShow(m)}>
+                <button type='button' class='pick tv-focus-pill d-flex align-items-center pointer' on:click={() => pickShow(m)}>
                   <span class='pick-cover flex-shrink-0'>
                     <SmartImage class='w-full h-full' color={m.coverImage?.color || 'var(--tertiary-color)'} images={[m.coverImage?.medium || m.coverImage?.extraLarge, './no_image_cover.jpg']} />
                   </span>
@@ -552,13 +552,13 @@
           {:else}
             <div class='plan-section first'>
               <div class='seg d-flex' role='group' aria-label='How often'>
-                <button type='button' class='seg-btn pointer' class:on={kind === 'weekly'} aria-pressed={kind === 'weekly'} data-autofocus on:click={() => { kind = 'weekly' }}>Weekly</button>
-                <button type='button' class='seg-btn pointer' class:on={kind === 'once'} aria-pressed={kind === 'once'} on:click={() => { kind = 'once' }}>One-time</button>
+                <button type='button' class='seg-btn tv-focus-pill pointer' class:on={kind === 'weekly'} aria-pressed={kind === 'weekly'} data-autofocus on:click={() => { kind = 'weekly' }}>Weekly</button>
+                <button type='button' class='seg-btn tv-focus-pill pointer' class:on={kind === 'once'} aria-pressed={kind === 'once'} on:click={() => { kind = 'once' }}>One-time</button>
               </div>
               {#if kind === 'weekly'}
                 <div class='days d-flex' role='group' aria-label='Days'>
                   {#each WEEKDAYS as day (day.n)}
-                    <button type='button' class='day-btn pointer' class:on={weekdays.includes(day.n)} aria-pressed={weekdays.includes(day.n)} aria-label={day.long} on:click={() => toggleDay(day.n)}>{day.short}</button>
+                    <button type='button' class='day-btn tv-focus-pill pointer' class:on={weekdays.includes(day.n)} aria-pressed={weekdays.includes(day.n)} aria-label={day.long} on:click={() => toggleDay(day.n)}>{day.short}</button>
                   {/each}
                 </div>
               {:else}
@@ -570,7 +570,7 @@
               <div class='plan-caption'>Time</div>
               <div class='time-row d-flex align-items-center'>
                 <div class='time-cell'><TimePicker label='Time' bind:value={time} disabled={anytime} /></div>
-                <button type='button' class='plan-toggle pointer' class:on={anytime} aria-pressed={anytime} on:click={() => { anytime = !anytime }}>Anytime</button>
+                <button type='button' class='plan-toggle tv-focus-pill pointer' class:on={anytime} aria-pressed={anytime} on:click={() => { anytime = !anytime }}>Anytime</button>
               </div>
             </div>
 
@@ -578,17 +578,17 @@
               <div class='plan-section'>
                 <div class='plan-caption'>Episodes per session</div>
                 <div class='stepper d-inline-flex align-items-center'>
-                  <button type='button' class='step-btn pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
+                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
                   <span class='step-value'>{perSession}</span>
-                  <button type='button' class='step-btn pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
                 </div>
               </div>
 
               <div class='plan-section'>
                 <div class='plan-caption'>Progress</div>
                 <div class='seg d-flex' role='group' aria-label='Progress'>
-                  <button type='button' class='seg-btn pointer' class:on={progressMode === 'list'} aria-pressed={progressMode === 'list'} on:click={() => chooseProgress('list')}>Track with my list</button>
-                  <button type='button' class='seg-btn pointer' class:on={progressMode === 'plan'} aria-pressed={progressMode === 'plan'} on:click={() => chooseProgress('plan')}>Track separately</button>
+                  <button type='button' class='seg-btn tv-focus-pill pointer' class:on={progressMode === 'list'} aria-pressed={progressMode === 'list'} on:click={() => chooseProgress('list')}>Track with my list</button>
+                  <button type='button' class='seg-btn tv-focus-pill pointer' class:on={progressMode === 'plan'} aria-pressed={progressMode === 'plan'} on:click={() => chooseProgress('plan')}>Track separately</button>
                 </div>
                 {#if progressMode === 'plan'}
                   <label class='next-row d-flex align-items-center' transition:smoothSlide={{ duration: 150 }}>
@@ -621,11 +621,11 @@
                 {#if suggestions.length}
                   <div class='suggestions d-flex flex-wrap' role='group' aria-label='Used before'>
                     {#each suggestions as item (item.key)}
-                      <button type='button' class='suggestion pointer' style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
+                      <button type='button' class='suggestion tv-focus-pill pointer' style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
                     {/each}
                   </div>
                 {/if}
-                <button type='button' class='details-toggle d-inline-flex align-items-center pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={() => { detailsOpen = !detailsOpen }}>
+                <button type='button' class='details-toggle tv-focus-pill d-inline-flex align-items-center pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={() => { detailsOpen = !detailsOpen }}>
                   <ChevronDown size='1.5rem' class='details-chevron' />
                   <span>{details.trim() ? 'Details' : 'Add details'}</span>
                 </button>
@@ -637,7 +637,7 @@
 
             {#if canRebind}
               <div class='plan-section'>
-                <button type='button' class='plan-btn quiet pointer' on:click={useMyAccount}>Use my account</button>
+                <button type='button' class='plan-btn quiet tv-focus-pill pointer' on:click={useMyAccount}>Use my account</button>
               </div>
             {/if}
           {/if}
@@ -646,11 +646,11 @@
         {#if compact || media}
           <footer class='plan-foot d-flex align-items-center'>
             {#if mode === 'edit' && plan}
-              <button type='button' class='plan-btn quiet danger pointer' disabled={saving} on:click={removePlan}>Remove</button>
+              <button type='button' class='plan-btn quiet danger tv-focus-danger pointer' disabled={saving} on:click={removePlan}>Remove</button>
             {/if}
             {#if blockedWhy}<span class='plan-why text-truncate'>{blockedWhy}</span>{/if}
-            <button type='button' class='plan-btn quiet pointer ml-auto' disabled={saving} on:click={close}>Cancel</button>
-            <button type='button' class='plan-btn primary pointer' disabled={!canSave} on:click={save}>Save</button>
+            <button type='button' class='plan-btn quiet tv-focus-pill pointer ml-auto' disabled={saving} on:click={close}>Cancel</button>
+            <button type='button' class='plan-btn primary tv-focus-cta pointer' disabled={!canSave} on:click={save}>Save</button>
           </footer>
         {/if}
       </div>
@@ -756,10 +756,6 @@
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.72);
     transition: background-color .15s ease, color .15s ease;
-  }
-  .plan-close:hover, .plan-close:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
   }
 
   .plan-body {
@@ -1224,54 +1220,10 @@
     border-radius: 0.4rem;
     background: hsla(0, 0%, 100%, 0.24);
   }
-  /* A TV: read from the sofa, the app's solid white focus. */
+  /* A TV: read from the sofa (button/chip focus uses shared .tv-focus-* classes in common/css.css). */
   :global(:root.tv) .seg-btn, :global(:root.tv) .day-btn, :global(:root.tv) .plan-toggle,
   :global(:root.tv) .suggestion, :global(:root.tv) .details-toggle, :global(:root.tv) .plan-caption {
     font-size: 1.45rem;
-  }
-  :global(:root.tv) .plan-btn.primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-    border-color: var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
-    opacity: 1;
-  }
-  :global(:root.tv) .plan-btn.primary[disabled] {
-    opacity: .4;
-  }
-  :global(:root.tv) .plan-btn.primary:not([disabled]):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .plan-close:focus,
-  :global(:root.tv) .plan-btn.quiet:not(.danger):not([disabled]):focus,
-  :global(:root.tv) .seg-btn:focus,
-  :global(:root.tv) .day-btn:focus,
-  :global(:root.tv) .plan-toggle:focus,
-  :global(:root.tv) .step-btn:not([disabled]):focus,
-  :global(:root.tv) .suggestion:focus,
-  :global(:root.tv) .details-toggle:focus,
-  :global(:root.tv) .pick:focus,
-  :global(:root.tv) .plan-link:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .plan-btn.quiet.danger:not([disabled]):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .plan-close:focus :global(svg),
-  :global(:root.tv) .step-btn:focus :global(svg),
-  :global(:root.tv) .details-toggle:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .plan-field:focus {
     outline: none !important;

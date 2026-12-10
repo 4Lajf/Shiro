@@ -15,6 +15,7 @@
   import { cubicOut } from 'svelte/easing'
   import { ChevronUp, RotateCw, Search, X } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
   import { modal } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -171,10 +172,6 @@
     if (open && root && !root.contains(event.target)) open = false
   }
 
-  function prefersReducedMotion () {
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  }
-
   function onPanelTransitionEnd (event) {
     if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return
     if (open) {
@@ -264,7 +261,7 @@
           <div class='head-actions'>
             <button
               type='button'
-              class='panel-text-btn'
+              class='panel-text-btn tv-focus-pill'
               disabled={retryingAll}
               use:click={retryAll}
             >
@@ -273,7 +270,7 @@
             </button>
             <button
               type='button'
-              class='panel-text-btn'
+              class='panel-text-btn tv-focus-pill'
               use:click={markAllRead}
             >
               <span>Dismiss all</span>
@@ -314,7 +311,7 @@
               <div class='row-actions'>
                 <button
                   type='button'
-                  class='row-icon-btn'
+                  class='row-icon-btn tv-focus-pill'
                   title={single ? `Retry Episode ${single.episode}` : `Retry ${group.items.length} episodes`}
                   aria-label='Retry'
                   disabled={busy}
@@ -324,7 +321,7 @@
                 </button>
                 <button
                   type='button'
-                  class='row-icon-btn'
+                  class='row-icon-btn tv-focus-pill'
                   title={`Pick release for Episode ${first.episode}`}
                   aria-label='Pick release'
                   use:click={() => openSearch(first)}
@@ -333,7 +330,7 @@
                 </button>
                 <button
                   type='button'
-                  class='row-icon-btn dismiss'
+                  class='row-icon-btn dismiss tv-focus-pill'
                   title={single ? 'Dismiss' : `Dismiss all ${group.items.length} episodes`}
                   aria-label='Dismiss'
                   use:click={() => dismissShow(group)}
@@ -351,7 +348,7 @@
     {#if mode === 'bar'}
       <button
         type='button'
-        class='banner-bar d-flex align-items-center w-full text-start bg-transparent border-0 px-20'
+        class='banner-bar tv-focus-pill d-flex align-items-center w-full text-start bg-transparent border-0 px-20'
         aria-expanded={open}
         use:click={() => { open = !open }}
       >
@@ -364,7 +361,7 @@
     {:else}
       <button
         type='button'
-        class='banner-btn d-flex align-items-center'
+        class='banner-btn tv-focus-pill d-flex align-items-center'
         class:floating-btn={mode === 'floating'}
         aria-expanded={open}
         aria-label={fullSentence}
@@ -755,39 +752,17 @@
   :global(:root.tv) .banner-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .banner-btn:focus,
-  :global(:root.tv) .banner-bar:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
   :global(:root.tv) .banner-btn:focus .banner-count,
-  :global(:root.tv) .banner-bar:focus .banner-count,
-  :global(:root.tv) .banner-btn:focus :global(svg),
-  :global(:root.tv) .banner-bar:focus :global(svg) {
+  :global(:root.tv) .banner-bar:focus .banner-count {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .panel-text-btn:not(:disabled):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
   :global(:root.tv) .row-icon-btn:not(:disabled):focus {
-    outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
-  :global(:root.tv) .panel-text-btn:not(:disabled):focus :global(svg),
-  :global(:root.tv) .row-icon-btn:not(:disabled):focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .row-hit:focus {
     outline: none !important;

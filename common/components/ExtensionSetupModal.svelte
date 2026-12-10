@@ -273,7 +273,7 @@
                 type='button'
                 role='radio'
                 aria-checked={!enableLocalIndex}
-                class='seg-opt'
+                class='seg-opt tv-focus-pill'
                 class:active={!enableLocalIndex}
                 disabled={busy}
                 on:click={() => { enableLocalIndex = false }}
@@ -282,7 +282,7 @@
                 type='button'
                 role='radio'
                 aria-checked={enableLocalIndex}
-                class='seg-opt'
+                class='seg-opt tv-focus-pill'
                 class:active={enableLocalIndex}
                 disabled={busy}
                 on:click={() => { enableLocalIndex = true }}
@@ -348,7 +348,7 @@
                         />
                       </label>
                       {#if exposeMode === 'tailscale' && previewTailscaleUrl}
-                        <button type='button' class='setup-mini-btn' on:click={() => copyUrl(previewTailscaleUrl)}>
+                        <button type='button' class='setup-mini-btn tv-focus-pill' on:click={() => copyUrl(previewTailscaleUrl)}>
                           {#if copiedUrl === previewTailscaleUrl}
                             <Check size='1.25rem' />
                             <span>Copied</span>
@@ -358,7 +358,7 @@
                           {/if}
                         </button>
                       {:else if exposeMode === 'tailscale' && !tailscaleIp}
-                        <button type='button' class='setup-mini-btn' on:click={refreshNetwork}>
+                        <button type='button' class='setup-mini-btn tv-focus-pill' on:click={refreshNetwork}>
                           <RefreshCw size='1.25rem' />
                           <span>Re-check Tailscale</span>
                         </button>
@@ -370,7 +370,7 @@
                       type='button'
                       role='radio'
                       aria-checked={exposeMode === 'local'}
-                      class='seg-opt'
+                      class='seg-opt tv-focus-pill'
                       class:active={exposeMode === 'local'}
                       disabled={busy}
                       on:click={() => { exposeMode = 'local' }}
@@ -379,7 +379,7 @@
                       type='button'
                       role='radio'
                       aria-checked={exposeMode === 'tailscale'}
-                      class='seg-opt'
+                      class='seg-opt tv-focus-pill'
                       class:active={exposeMode === 'tailscale'}
                       disabled={busy}
                       on:click={() => { exposeMode = 'tailscale' }}
@@ -388,7 +388,7 @@
                       type='button'
                       role='radio'
                       aria-checked={exposeMode === 'lan'}
-                      class='seg-opt'
+                      class='seg-opt tv-focus-pill'
                       class:active={exposeMode === 'lan'}
                       disabled={busy}
                       on:click={() => { exposeMode = 'lan' }}
@@ -414,7 +414,7 @@
                   type='button'
                   role='radio'
                   aria-checked={!fieldValues[field.key]}
-                  class='seg-opt'
+                  class='seg-opt tv-focus-pill'
                   class:active={!fieldValues[field.key]}
                   disabled={busy}
                   on:click={() => setField(field.key, false)}
@@ -423,7 +423,7 @@
                   type='button'
                   role='radio'
                   aria-checked={!!fieldValues[field.key]}
-                  class='seg-opt'
+                  class='seg-opt tv-focus-pill'
                   class:active={!!fieldValues[field.key]}
                   disabled={busy}
                   on:click={() => setField(field.key, true)}
@@ -468,7 +468,7 @@
                 <div class='status-share'>
                   <span>Tailscale URL for other devices:</span>
                   <code class='setup-code'>{status.tailscaleUrl}</code>
-                  <button type='button' class='setup-mini-btn' on:click={() => copyUrl(status.tailscaleUrl)}>
+                  <button type='button' class='setup-mini-btn tv-focus-pill' on:click={() => copyUrl(status.tailscaleUrl)}>
                     {#if copiedUrl === status.tailscaleUrl}
                       <Check size='1.25rem' />
                       <span>Copied</span>
@@ -490,25 +490,25 @@
           {#if busy && isImporting}
             <button
               type='button'
-              class='setup-btn setup-btn-primary'
+              class='setup-btn setup-btn-primary tv-focus-cta'
               on:click={runInBackground}
             >Run in background</button>
           {:else if doneMessage}
             <button
               type='button'
-              class='setup-btn setup-btn-primary'
+              class='setup-btn setup-btn-primary tv-focus-cta'
               on:click={closeExtensionSetup}
             >Done</button>
           {:else}
             <button
               type='button'
-              class='setup-btn setup-btn-ghost'
+              class='setup-btn setup-btn-ghost tv-focus-pill'
               disabled={busy}
               on:click={() => submit('skip')}
             >Skip</button>
             <button
               type='button'
-              class='setup-btn setup-btn-primary'
+              class='setup-btn setup-btn-primary tv-focus-cta'
               disabled={busy}
               on:click={() => submit('save')}
             >
@@ -960,41 +960,20 @@
   .setup-btn-primary:hover:not(:disabled) {
     background: #e6e7ea;
   }
-  /* Native Android TV Tier 2 focus treatments for ExtensionSetupModal controls (overrides transform: none !important). */
+  /* Native Android TV Tier 2 scale overrides (colors/shadows come from shared .tv-focus-* classes in common/css.css). */
   :global(:root.tv) .setup-btn,
   :global(:root.tv) .setup-mini-btn,
   :global(:root.tv) .seg-opt {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .setup-btn-primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
-    opacity: 1 !important;
-  }
   :global(:root.tv) .setup-btn-primary:not(:disabled):focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-cta, 1.07)) !important;
   }
   :global(:root.tv) .setup-btn-ghost:not(:disabled):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
   }
   :global(:root.tv) .setup-mini-btn:not(:disabled):focus,
   :global(:root.tv) .seg-opt:not(:disabled):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 

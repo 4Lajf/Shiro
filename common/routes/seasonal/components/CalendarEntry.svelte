@@ -273,7 +273,7 @@
 {/if}
 <button
   type='button'
-  class='cal-entry w-full text-left pointer'
+  class='cal-entry tv-focus-pill w-full text-left pointer'
   class:done={entry.dimmed}
   on:click={onClick}
   on:dblclick|preventDefault={onDblClick}
@@ -368,10 +368,6 @@
   }
   /* A TV: the airing card's solid white focus (Tier 5). */
   :global(:root.tv) .cal-entry:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     opacity: 1 !important;
     transform: none !important;
   }

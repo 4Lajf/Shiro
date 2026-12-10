@@ -29,7 +29,8 @@
   import { waitingShows, removeWaitingShow } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { declineGrabs } from '@/modules/seasonal/grab/client.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
-  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+  import { windowControls } from '@/modules/lib/windowFocus.js'
+  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
 
   /** Whether the app-level bottom Downloads bar is currently visible (used so DecisionBanner sits inline instead of stacking a second bar). */
   export const downloadDrawerVisible = writable(false)
@@ -336,28 +337,11 @@
   /** @type {{ label: string, items: any[] }[]} */
   let bulkMenuStack = []
 
-  function ensureBody (node) {
-    if (node && node.parentNode !== document.body) document.body.appendChild(node)
-  }
-  function portal (node) {
-    ensureBody(node)
-    return {
-      update () { ensureBody(node) },
-      destroy () { if (node.parentNode) node.parentNode.removeChild(node) }
-    }
-  }
   function clampBulkMenu (clientX, clientY) {
-    if (!bulkMenuEl) return
-    const pad = 8
-    const w = bulkMenuEl.offsetWidth || 240
-    const h = bulkMenuEl.offsetHeight || 200
-    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
-    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
-    bulkMenuEl.style.position = 'fixed'
-    bulkMenuEl.style.left = `${x}px`
-    bulkMenuEl.style.top = `${y}px`
-    bulkMenuX = x
-    bulkMenuY = y
+    const pos = clampMenuPosition(bulkMenuEl, clientX, clientY, { defaultWidth: 240, defaultHeight: 200 })
+    if (!pos) return
+    bulkMenuX = pos.x
+    bulkMenuY = pos.y
   }
   function closeBulkMenu () {
     bulkMenuOpen = false
@@ -367,20 +351,13 @@
   // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
   // Opened with a mouse, the focus stays where it was.
   let bulkMenuByKeys = false
-  const bulkMenuFocus = windowFocusKeeper({
-    active: () => (document.activeElement === document.body ? null : document.activeElement),
-    frame: () => bulkMenuEl,
+  const bulkMenuFocus = createMenuFocusKeeper({
+    getFrame: () => bulkMenuEl,
     isOpen: () => bulkMenuOpen,
-    controls: (frame) => (bulkMenuByKeys ? windowControls(frame) : []),
-    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+    byKeys: () => bulkMenuByKeys,
+    tick
   })
   $: bulkMenuFocus(bulkMenuOpen)
-  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
-  function openedByKeys () {
-    try {
-      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
-    } catch { return false }
-  }
   // Into or out of a submenu the focused item is drawn away: the focus goes to the first item now shown, not to the page body
   // (review of 3 Dec).
   function focusFirstBulkItem () {
@@ -549,7 +526,7 @@
                 <ArrowDownWideNarrow size='1.5rem' strokeWidth='2.25' class='sort-icon' />
                 <SelectMenu
                   variant='control'
-                  class='toolbar-btn sort-select'
+                  class='toolbar-btn sort-select tv-focus-pill'
                   label='Sort downloads'
                   options={DOWNLOAD_SORT_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
                   value={activeSort}
@@ -565,7 +542,7 @@
                 type='button'
                 use:click={rescan}
                 disabled={scanning || $loadingSession}
-                class='toolbar-btn muted-btn d-flex align-items-center justify-content-center'
+                class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
                 class:cursor-wait={scanning || $loadingSession}
               >
                 <RefreshCw size='1.5rem' strokeWidth='2.5' />
@@ -590,24 +567,24 @@
               <span class='selection-count font-weight-semi-bold'>{selectedEntries.length} selected</span>
               <div class='selection-actions d-flex align-items-center flex-wrap ml-auto'>
                 {#if pausableSelected.length}
-                  <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkPause}>
+                  <button type='button' class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center' use:click={bulkPause}>
                     <Pause size='1.4rem' />
                     <span>Pause</span>
                   </button>
                 {/if}
                 {#if resumableSelected.length}
-                  <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkResume}>
+                  <button type='button' class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center' use:click={bulkResume}>
                     <Play size='1.4rem' />
                     <span>Resume</span>
                   </button>
                 {/if}
-                <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkRemoveFromList}>
+                <button type='button' class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center' use:click={bulkRemoveFromList}>
                   <span>Remove from this list</span>
                 </button>
-                <button type='button' class='toolbar-btn danger-btn d-flex align-items-center' use:click={bulkDeleteFiles}>
+                <button type='button' class='toolbar-btn danger-btn tv-focus-danger d-flex align-items-center' use:click={bulkDeleteFiles}>
                   <span>Delete files</span>
                 </button>
-                <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' title='Clear selection (Esc)' aria-label='Clear selection' use:click={clearSelection}>
+                <button type='button' class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center' title='Clear selection (Esc)' aria-label='Clear selection' use:click={clearSelection}>
                   <X size='1.4rem' />
                 </button>
               </div>
@@ -886,37 +863,17 @@
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .sort-wrap :global(.sort-select:focus) {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
   :global(:root.tv) .sort-wrap:focus-within :global(.sort-icon) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .toolbar-btn.muted-btn {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .toolbar-btn.muted-btn:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .toolbar-btn.muted-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
+  :global(:root.tv) .toolbar-btn.muted-btn,
   :global(:root.tv) .toolbar-btn.danger-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
+  :global(:root.tv) .toolbar-btn.muted-btn:focus {
+    transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
   :global(:root.tv) .toolbar-btn.danger-btn:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
     box-shadow: 0 0 0 0.2rem var(--tv-ink-focus, #0e1015), 0 0 0 0.42rem #ffffff, var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }

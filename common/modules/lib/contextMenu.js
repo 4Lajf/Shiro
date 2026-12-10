@@ -1,0 +1,85 @@
+import { tick } from 'svelte'
+import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+import { prefersReducedMotion } from '@/modules/motion.js'
+
+/** Keep overlays on document.body — card scale/filter ancestors break position:fixed. */
+export function ensureBody (node) {
+  if (node && typeof document !== 'undefined' && node.parentNode !== document.body) {
+    document.body.appendChild(node)
+  }
+}
+
+/** Svelte action that portals an overlay element directly under document.body. */
+export function portal (node) {
+  ensureBody(node)
+  return {
+    update () { ensureBody(node) },
+    destroy () {
+      if (node.parentNode) node.parentNode.removeChild(node)
+    }
+  }
+}
+
+/**
+ * Clamp a fixed context menu to the viewport with padding, and compensate if a
+ * transformed/filtered ancestor skews `getBoundingClientRect` before portaling completes.
+ * @param {HTMLElement | null} menuEl
+ * @param {HTMLElement | null} menuLayerEl
+ * @param {number} clientX
+ * @param {number} clientY
+ * @param {number} [pad]
+ * @returns {{ x: number, y: number } | null}
+ */
+export function clampMenuPosition (menuEl, menuLayerEl, clientX, clientY, pad = 8) {
+  if (!menuEl || typeof window === 'undefined') return null
+  const w = menuEl.offsetWidth || 220
+  const h = menuEl.offsetHeight || 200
+  let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
+  let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
+
+  if (menuLayerEl && typeof document !== 'undefined' && menuLayerEl.parentNode !== document.body) {
+    menuEl.style.left = `${x}px`
+    menuEl.style.top = `${y}px`
+    const rect = menuEl.getBoundingClientRect()
+    const dx = x - rect.left
+    const dy = y - rect.top
+    if (dx || dy) {
+      x += dx
+      y += dy
+    }
+  }
+
+  return { x, y }
+}
+
+/** True on TV, or when a keyboard's `:focus-visible` element opened the menu (mouse/touch focus stays put). */
+export function openedByKeys () {
+  try {
+    return document.documentElement.classList.contains('tv') ||
+      matchMedia('(hover: none) and (pointer: none)').matches ||
+      !!document.activeElement?.matches(':focus-visible')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Shared focus keeper for context menus: moves focus into the menu only when opened via TV/keyboard,
+ * and restores focus back to the opener on close.
+ * @param {{ frame: () => HTMLElement | null, isOpen: () => boolean, isByKeys: () => boolean }} opts
+ */
+export function createMenuFocusKeeper ({ frame, isOpen, isByKeys }) {
+  return windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame,
+    isOpen,
+    controls: (el) => (isByKeys() ? windowControls(el) : []),
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+}
+
+/** Close-unmount delay matching `.menu-layer` / `.phone-action-layer` CSS transitions (0 ms on TV / reduced motion). */
+export function menuCloseDelayMs ({ isPhone = false, isTV = false } = {}) {
+  if (prefersReducedMotion() || isTV) return 0
+  return isPhone ? 230 : 120
+}

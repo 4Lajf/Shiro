@@ -76,7 +76,7 @@
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click', details: 'Middle-click' }} />{/if}
 <button
   type='button'
-  class='week-entry w-full text-left pointer'
+  class='week-entry tv-focus-pill w-full text-left pointer'
   class:done={past && (watched || !entry.onList)}
   use:click={onPlay}
   on:mousedown={onMouseDown}
@@ -191,10 +191,6 @@
   }
   /* Native Android TV Tier 5 schedule row: crisp solid white inversion + internal poster zoom (high legibility at 10ft, zero boxy outline). */
   :global(:root.tv) .week-entry:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     opacity: 1 !important;
     transform: none !important;
   }

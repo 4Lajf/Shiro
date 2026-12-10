@@ -67,7 +67,7 @@
   type='button'
   {id}
   {disabled}
-  class='time-main not-reactive d-flex align-items-center {className}'
+  class='time-main tv-focus-pill not-reactive d-flex align-items-center {className}'
   class:pointer={!disabled}
   class:open
   aria-haspopup='dialog'
@@ -88,7 +88,7 @@
           {#each HOURS as h (h)}
             <button
               type='button'
-              class='time-opt not-reactive pointer'
+              class='time-opt tv-focus-flat not-reactive pointer'
               class:chosen={parsed.hour === h}
               aria-pressed={parsed.hour === h}
               on:click={() => setTime(h, parsed.minute)}
@@ -102,7 +102,7 @@
           {#each MINUTES as m (m)}
             <button
               type='button'
-              class='time-opt not-reactive pointer'
+              class='time-opt tv-focus-flat not-reactive pointer'
               class:chosen={parsed.minute === m}
               aria-pressed={parsed.minute === m}
               on:click={() => setTime(parsed.hour, m)}
@@ -149,13 +149,6 @@
   }
   :global(:root.tv) .time-main {
     transition: background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .time-main:focus {
-    outline: none !important;
-    background-color: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .time-main:focus .time-icon,
   :global(:root.tv) .time-main:focus .time-chevron {
@@ -276,16 +269,8 @@
   :global(:root.tv) .time-head {
     font-size: 1.3rem;
   }
-  :global(:root.tv) .time-opt:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-  }
   :global(:root.tv) .time-opt.chosen:focus {
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
   }
   @media (hover: none) and (pointer: none) {
     .time-head {

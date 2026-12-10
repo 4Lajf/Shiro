@@ -122,14 +122,14 @@
 </script>
 
 <div class='stepper d-flex align-items-center'>
-  <button type='button' class='step not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='{label}: one less' disabled={value <= min} on:click={() => stepBy(-1)}><Minus size='1.6rem' strokeWidth='2.25' /></button>
+  <button type='button' class='step tv-focus-flat not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='{label}: one less' disabled={value <= min} on:click={() => stepBy(-1)}><Minus size='1.6rem' strokeWidth='2.25' /></button>
   <label class='readout d-flex align-items-center justify-content-center'>
     <span class='sizer' data-value={text || '0'}>
       <input bind:this={input} {id} class='number' type='text' size='1' inputmode={decimals ? 'decimal' : 'numeric'} autocomplete='off' spellcheck='false' value={text} on:input={typing} on:focus={focused} on:blur={left} on:mousedown={pressed} on:keydown={key} />
     </span>
     {#if suffix}<span class='suffix text-nowrap' aria-hidden='true'>{suffix}</span>{/if}
   </label>
-  <button type='button' class='step not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='{label}: one more' disabled={max != null && value >= max} on:click={() => stepBy(1)}><Plus size='1.6rem' strokeWidth='2.25' /></button>
+  <button type='button' class='step tv-focus-flat not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='{label}: one more' disabled={max != null && value >= max} on:click={() => stepBy(1)}><Plus size='1.6rem' strokeWidth='2.25' /></button>
 </div>
 
 <style>
@@ -164,12 +164,6 @@
   :global(:root.tv) .stepper .number:focus {
     box-shadow: none !important;
     background: transparent !important;
-  }
-  :global(:root.tv) .step:focus {
-    outline: none !important;
-    box-shadow: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .step {
     width: 3.2rem;

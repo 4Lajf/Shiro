@@ -31,7 +31,7 @@
 <div class='chips' role='group' aria-label={label}>
   {#each options as option (option.value)}
     {@const on = (values || []).includes(option.value)}
-    <button type='button' class='chip' class:on aria-pressed={on} on:click={() => toggle(option.value)}>
+    <button type='button' class='chip tv-focus-pill' class:on aria-pressed={on} on:click={() => toggle(option.value)}>
       <span class='tick' class:shown={on}><Check size='1.4rem' strokeWidth='3' /></span>
       <span class='words'>{option.label}</span>
     </button>
@@ -100,10 +100,6 @@
   :global(:root.tv) .chip:focus {
     position: relative;
     z-index: 6;
-    outline: none !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    background-color: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
     transform: scale(var(--tv-scale-btn, 1.04));
   }

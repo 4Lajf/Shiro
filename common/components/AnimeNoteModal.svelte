@@ -194,7 +194,7 @@
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.8rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
-          <button type='button' class='note-close d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
+          <button type='button' class='note-close tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
         </header>
 
         <div class='note-body'>
@@ -218,7 +218,7 @@
                 {#each suggestions as item, index (item.key)}
                   <button
                     type='button'
-                    class='suggestion pointer'
+                    class='suggestion tv-focus-pill pointer'
                     class:on={item.key === labelKey}
                     style:--note-hue={item.hue.hex}
                     aria-pressed={item.key === labelKey}
@@ -232,7 +232,7 @@
           {/if}
 
           <div class='note-section'>
-            <button type='button' class='details-toggle d-inline-flex align-items-center pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={toggleDetails}>
+            <button type='button' class='details-toggle tv-focus-pill d-inline-flex align-items-center pointer' class:on={detailsOpen} aria-expanded={detailsOpen} on:click={toggleDetails}>
               <ChevronDown size='1.5rem' class='details-chevron' />
               <span>{details.trim() ? 'Details' : 'Add details'}</span>
             </button>
@@ -251,9 +251,9 @@
 
         <footer class='note-foot d-flex align-items-center'>
           {#if hadNote}
-            <button type='button' class='note-btn quiet pointer' disabled={saving} on:click={() => save('')}>Clear</button>
+            <button type='button' class='note-btn quiet tv-focus-pill pointer' disabled={saving} on:click={() => save('')}>Clear</button>
           {/if}
-          <button type='button' class='note-btn primary pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>Save</button>
+          <button type='button' class='note-btn primary tv-focus-cta pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>Save</button>
         </footer>
       </div>
     {/key}
@@ -590,52 +590,20 @@
   :global(:root.tv) .note-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .note-btn.primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-    border-color: var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
-    opacity: 1 !important;
-  }
   :global(:root.tv) .note-close:focus {
-    outline: none !important;
-    border-color: transparent !important;
     border-radius: 0.5rem !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
   }
-  :global(:root.tv) .note-close:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
   :global(:root.tv) .note-btn.primary:not([disabled]):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-cta, 1.07));
   }
   :global(:root.tv) .note-btn.quiet:not([disabled]):focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.05));
   }
   :global(:root.tv) .suggestion:not([disabled]):focus,
   :global(:root.tv) .details-toggle:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
-  }
-  :global(:root.tv) .details-toggle:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   @media (hover: none) and (pointer: none) {
     .suggestion, .details-toggle {

@@ -153,14 +153,14 @@
             Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
           </div>
         </div>
-        <button type='button' class='air-close btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
+        <button type='button' class='air-close tv-focus-pill btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
           <X size='1.8rem' strokeWidth='2.5' />
         </button>
       </div>
 
       <div class='air-list flex-1' bind:this={listEl}>
         {#if more && displayMedia}
-          <button type='button' class='air-earlier btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(displayMedia.id)}>
+          <button type='button' class='air-earlier tv-focus-pill btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(displayMedia.id)}>
             {loading ? 'Loading earlier episodes…' : 'Earlier episodes'}
           </button>
         {/if}
@@ -190,7 +190,7 @@
                     <span></span>
                   {/if}
                   {#if row.url}
-                    <button type='button' class='air-break-link d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                    <button type='button' class='air-break-link tv-focus-pill d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
                       <span>{row.urlLabel || 'Announcement'}</span>
                       <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
                     </button>
@@ -489,15 +489,7 @@
     padding: 2rem 1rem;
     text-align: center;
   }
-  /* Native Android TV Tier 2/5 focus inside Air Dates modal (replaces legacy 0.4rem blue rings). */
-  :global(:root.tv) .air-close:focus,
-  :global(:root.tv) .air-earlier:focus,
-  :global(:root.tv) .air-break-link:focus {
-    outline: none !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
+  /* Native Android TV Tier 5 row focus (button focus uses shared .tv-focus-pill in common/css.css). */
   :global(:root.tv) .air-row:focus-within {
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;

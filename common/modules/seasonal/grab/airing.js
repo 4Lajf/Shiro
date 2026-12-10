@@ -36,14 +36,13 @@ export function latestAiredEpisode (media, now = Date.now()) {
 }
 
 /**
- * Local midnight before `ms`.
+ * Local midnight timestamp before `ms`.
  *
- * Deliberately a local-time boundary, not UTC: "the day it aired" is the user's day. Mirrors
- * `startOfLocalDay` in `weekSchedule.js`, reimplemented here only because this module is kept
- * import-free (that one reaches the schedule collector's dependency graph).
- * @param {number} ms
+ * Deliberately a local-time boundary, not UTC: "the day it aired" is the user's day.
+ * @param {Date | number} ms
+ * @returns {number}
  */
-function startOfLocalDay (ms) {
+export function startOfLocalDayMs (ms) {
   const d = new Date(ms)
   d.setHours(0, 0, 0, 0)
   return d.getTime()
@@ -223,5 +222,5 @@ export function airingWindowState (media, now = Date.now()) {
     localDayFromAniListDate(media.endDate)
   if (lastDay == null) return 'closed'
 
-  return startOfLocalDay(lastDay) === startOfLocalDay(now) ? 'grace' : 'closed'
+  return startOfLocalDayMs(lastDay) === startOfLocalDayMs(now) ? 'grace' : 'closed'
 }

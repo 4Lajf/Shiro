@@ -477,7 +477,7 @@
 <script>
   import { onDestroy, tick } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
-  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+  import { portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
   import { releaseIndexManifest } from '@/modules/seasonal/grab/releaseIndexClient.js'
@@ -645,21 +645,21 @@
     menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
-    if (!menuEl) return
-    const pad = 8
-    menuX = Math.min(Math.max(pad, menuX), Math.max(pad, window.innerWidth - menuEl.offsetWidth - pad))
-    menuY = Math.min(Math.max(pad, menuY), Math.max(pad, window.innerHeight - menuEl.offsetHeight - pad))
+    const pos = clampMenuPosition(menuEl, menuX, menuY)
+    if (pos) {
+      menuX = pos.x
+      menuY = pos.y
+    }
   }
   // A keyboard or a TV remote: the menu opens on its first item, and closed (Esc, Back, or a pick that stays on the page) it gives
   // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
   // Opened with a mouse, the focus stays where it was.
   let menuByKeys = false
-  const menuFocus = windowFocusKeeper({
-    active: () => (document.activeElement === document.body ? null : document.activeElement),
-    frame: () => menuEl,
+  const menuFocus = createMenuFocusKeeper({
+    getFrame: () => menuEl,
     isOpen: () => menuOpen,
-    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
-    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+    byKeys: () => menuByKeys,
+    tick
   })
   $: menuFocus(menuOpen)
   let unregBack = null
@@ -670,21 +670,10 @@
     unregBack = null
   }
   onDestroy(() => { unregBack?.(); unregBack = null })
-  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
-  function openedByKeys () {
-    try {
-      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
-    } catch { return false }
-  }
   /** @param {() => void} action */
   function fromMenu (action) {
     menuOpen = false
     action()
-  }
-  /** @param {HTMLElement} node */
-  function toBody (node) {
-    document.body.appendChild(node)
-    return { destroy () { node.remove() } }
   }
 
   function onCardActivate () {
@@ -740,7 +729,7 @@
 
 <svelte:window on:keydown={onWindowKey} on:keyup={onWindowKey} />
 {#if menuOpen}
-  <div class='menu-layer' use:toBody>
+  <div class='menu-layer' use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       {#if isRemote}
@@ -813,7 +802,7 @@
 {#if type === 'raw'}
   <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
-  <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
+  <div class='raw-row tv-focus-flat' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
     <span class='raw-cell raw-source'>{result.source?.remote ? result.source.name : (releaseHostLabel(result) || '–')}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
@@ -1066,12 +1055,6 @@
     outline: none;
   }
   /* Native Android TV Tier 5 raw release rows & Tier 1C release cards (clean elevation & inversion, zero boxy border). */
-  :global(:root.tv) .raw-row:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: none !important;
-  }
   :global(:root.tv) .raw-row:focus .raw-cell {
     color: var(--tv-ink-focus, #0e1015) !important;
   }

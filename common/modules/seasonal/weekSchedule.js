@@ -4,7 +4,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import Helper from '@/modules/providers/helper.js'
 import { getSeasonalListEntries } from './listTargets.js'
-import { finishedCouldAirIn } from './grab/airing.js'
+import { finishedCouldAirIn, startOfLocalDayMs } from './grab/airing.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -13,9 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * @param {Date | number} d
  */
 export function startOfLocalDay (d) {
-  const date = new Date(d)
-  date.setHours(0, 0, 0, 0)
-  return date
+  return new Date(startOfLocalDayMs(d))
 }
 
 /**

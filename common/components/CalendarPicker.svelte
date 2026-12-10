@@ -279,31 +279,31 @@
 </script>
 
 <div class='cal position-relative' class:open class:wrong bind:this={field}>
-  <button bind:this={main} type='button' {id} class='cal-main not-reactive d-flex align-items-center pointer' class:empty={!shown} aria-haspopup='dialog' aria-expanded={open} aria-label='{label}: {shown || placeholder}' on:click={() => (open ? close() : openCalendar())}>
+  <button bind:this={main} type='button' {id} class='cal-main tv-focus-pill not-reactive d-flex align-items-center pointer' class:empty={!shown} aria-haspopup='dialog' aria-expanded={open} aria-label='{label}: {shown || placeholder}' on:click={() => (open ? close() : openCalendar())}>
     <span class='cal-icon d-flex flex-shrink-0' aria-hidden='true'><Calendar size='1.6rem' /></span>
     <span class='cal-value text-truncate'>{shown || placeholder}</span>
   </button>
   {#if shown}
-    <button type='button' class='cal-side cal-clear not-reactive d-flex align-items-center justify-content-center pointer' aria-label='Clear the {label.toLowerCase()}' title='Clear' on:click={() => choose('')}><X size='1.5rem' /></button>
+    <button type='button' class='cal-side cal-clear tv-focus-pill not-reactive d-flex align-items-center justify-content-center pointer' aria-label='Clear the {label.toLowerCase()}' title='Clear' on:click={() => choose('')}><X size='1.5rem' /></button>
   {:else}
-    <button type='button' class='cal-side cal-today not-reactive pointer' aria-label='Set the {label.toLowerCase()} to today' on:click={() => choose(write(new Date()))}>Today</button>
+    <button type='button' class='cal-side cal-today tv-focus-pill not-reactive pointer' aria-label='Set the {label.toLowerCase()} to today' on:click={() => choose(write(new Date()))}>Today</button>
   {/if}
 </div>
 {#if open}
   <div bind:this={panel} class='cal-panel' role='dialog' aria-label='{label}: choose a date' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: field, close, escape }}>
     <div class='cal-head d-flex align-items-center'>
-      <button type='button' class='cal-nav not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label={backName} title={backName} disabled={atStart} on:click={() => turn(-1)}><ChevronLeft size='1.6rem' /></button>
+      <button type='button' class='cal-nav tv-focus-pill not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label={backName} title={backName} disabled={atStart} on:click={() => turn(-1)}><ChevronLeft size='1.6rem' /></button>
       <div class='cal-title d-flex align-items-center justify-content-center' aria-live='polite'>
         {#if view === 'days'}
-          <button type='button' class='cal-jump not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('months')}><span>{MONTHS[month]}</span><ChevronDown size='1.3rem' /></button>
-          <button type='button' class='cal-jump not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('years')}><span>{year}</span><ChevronDown size='1.3rem' /></button>
+          <button type='button' class='cal-jump tv-focus-pill not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('months')}><span>{MONTHS[month]}</span><ChevronDown size='1.3rem' /></button>
+          <button type='button' class='cal-jump tv-focus-pill not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('years')}><span>{year}</span><ChevronDown size='1.3rem' /></button>
         {:else if view === 'months'}
-          <button type='button' class='cal-jump not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('years')}><span>{year}</span><ChevronDown size='1.3rem' /></button>
+          <button type='button' class='cal-jump tv-focus-pill not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('years')}><span>{year}</span><ChevronDown size='1.3rem' /></button>
         {:else}
-          <button type='button' class='cal-jump not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('days')}><span>{page} – {page + YEARS_SHOWN - 1}</span></button>
+          <button type='button' class='cal-jump tv-focus-pill not-reactive d-inline-flex align-items-center pointer' on:click={() => setView('days')}><span>{page} – {page + YEARS_SHOWN - 1}</span></button>
         {/if}
       </div>
-      <button type='button' class='cal-nav not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label={onName} title={onName} disabled={atEnd} on:click={() => turn(1)}><ChevronRight size='1.6rem' /></button>
+      <button type='button' class='cal-nav tv-focus-pill not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label={onName} title={onName} disabled={atEnd} on:click={() => turn(1)}><ChevronRight size='1.6rem' /></button>
     </div>
     {#if view === 'days'}
       <div class='cal-days not-reactive' data-grid role='grid' tabindex='0' aria-label='{MONTHS[month]} {year}' aria-activedescendant='{uid}-{active}' on:keydown={dayKey} on:mousedown={keepFocus}>
@@ -332,8 +332,8 @@
       </div>
     {/if}
     <div class='cal-foot d-flex align-items-center justify-content-between'>
-      <button type='button' class='cal-quick not-reactive pointer' on:click={() => choose(now)}>Today</button>
-      <button type='button' class='cal-quick quiet not-reactive pointer' disabled={!value} on:click={() => choose('')}>Clear</button>
+      <button type='button' class='cal-quick tv-focus-pill not-reactive pointer' on:click={() => choose(now)}>Today</button>
+      <button type='button' class='cal-quick quiet tv-focus-pill not-reactive pointer' disabled={!value} on:click={() => choose('')}>Clear</button>
     </div>
   </div>
 {/if}
@@ -683,18 +683,11 @@
     }
   }
 
-  /* Native Android TV calendar focus: crisp solid white inverted buttons & active day cells (replaces legacy 0.4rem blue ring). */
+  /* Native Android TV calendar focus (button inversion uses shared .tv-focus-pill in common/css.css). */
   :global(:root.tv) .cal-days:focus,
   :global(:root.tv) .cal-picks:focus {
     outline: none !important;
     box-shadow: none !important;
-  }
-  :global(:root.tv) .cal-main:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .cal-main:focus * {
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -707,17 +700,8 @@
   :global(:root.tv) .cal-panel button:focus,
   :global(:root.tv) .cal-clear:focus,
   :global(:root.tv) .cal-today:focus {
-    outline: none !important;
-    border-color: transparent !important;
     box-shadow: var(--tv-shadow-disc) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
-  }
-  :global(:root.tv) .cal-jump:focus :global(svg),
-  :global(:root.tv) .cal-panel button:focus :global(svg),
-  :global(:root.tv) .cal-clear:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .cal-days:focus .cal-day.active,
   :global(:root.tv) .cal-picks:focus .cal-pick.active {
