@@ -1,3 +1,7 @@
+> **Archived on 2026-12-10 (foundation cleanup):** Moved to `docs/foundation/archive/08-completed.md`. Also closed out of `04-open-work.md` on 2026-12-10:
+> - `2.49`, `2.50`, `2.51`, `2.52` (Android phone, physical MiTV, PC Remote Host offload, and mobile/TV council fixes): verified live on PC Electron, physical POCO X6 Pro (`PFIBWWCMU8GQCYAQ`), and physical Xiaomi MiTV (`192.168.1.17:5555`) — see `docs/testing-status.md`.
+> - `8.7`, `3.32`, `5.54`, `5.55`, `9.48` (hosted `anime.anithing.moe` server/Daytona/VPS items): archived following decommissioning of the hosted release server (`RELEASE_INDEX_DEFAULT_URL = ''`).
+
 # 08. Completed work: items moved out of the open list
 
 Items of `04-open-work.md` that are done, answered with nothing left to do, or ruled out by the owner are moved here, with their text unchanged and one line saying when and why they moved. Your order of 13 Nov 2026 (R378): "if something was done in the registry than move it to the completed file". An item that is only partly done stays in the open list.

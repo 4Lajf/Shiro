@@ -1,35 +1,27 @@
-# What Shiru is
+# What Shiru Is
 
-**Status: a draft that the owner has not yet confirmed line by line.** It was written on 2026-11-10 from his own messages (after his "comeup with a copyt") and is copied here unchanged except for the one sentence marked below. Until he confirms or corrects it, his decisions in `02-decisions.md` win over this page wherever they differ.
+> Refreshed on **2026-12-10** to reflect Shiru's current local-first architecture after decommissioning the hosted `anime.anithing.moe` release server (`RELEASE_INDEX_DEFAULT_URL = ''`). Where any line here conflicts with an explicit owner ruling, [`active-rules.md`](active-rules.md) wins.
 
-Changed on 2026-11-12, after his decision of that evening ("do re-ordering on the client"): the list for an episode is ordered and filtered for your settings by the app, from the one complete list the server publishes; the server keeps nothing per setting or per viewer.
+## The Promise
 
-One page. Every decision in the app and on the server should follow from it; a rule that is not here is a detail, and a change that fights this page is wrong even if its tests pass.
+Open the app and watch anime across Windows, Android Phone, and Android TV with as little waiting, clicking, and clutter as possible.
 
-## The promise
-Open the app and watch anime with as little waiting, clicking and reading as possible.
+1. **What's on — even signed out or offline.** The first screen shows what you follow: Today, Airing, Behind, and Continue Watching. It works without an account (with local lists and watched history), falls back cleanly when AniList is down (cached state + MyAnimeList metadata), and includes a **My calendar** view integrated with show notes for planning watch sessions.
+2. **Fast, transparent release selection.** Release discovery runs through opt-in extensions (pre-configured with `gh:AitsukiNakuru67/shiru-extensions` disabled by default) or an optional self-hosted release server. Preferences filter and re-order the episode's release list locally in the app (`Last used` → `Curated Best` → `Best`, with variety and plain labels).
+3. **Automatic downloads when you want them.** Off on fresh installs and never offered on Android. When enabled on desktop, new unwatched episodes of airing shows on Watching/Rewatching download automatically, preferring the group you used last (with a configurable fallback wait) and respecting size and trust settings.
+4. **Your disk is yours.** Finished downloads are kept by default as a personal Library, nothing deletes automatically, dangerous executables are always blocked, and seeding limits (default 10) prioritize keeping the rarest downloads alive.
+5. **Seamless multi-device viewing.** Watch Together lobbies (relay + P2P fallback) and Syncplay keep friends synchronized with `libmpv`; Android TV runs stream-only by default and pairs with Shiru PC's Remote Companion Host (or compatible media/NAS servers) to offload downloads and stream saved episodes with subtitles; PC and mobile sync Library/calendar/notes over LAN.
+6. **Plain words and calm dark UI.** Human-readable dates/countdowns following Windows custom patterns, zero technical jargon on viewer screens, and consistent Dark/AMOLED surfaces with outline-less controls (`docs/design-canvas.md`).
 
-1. **What's on.** The first screen shows what you follow: what aired, what is next and when, what is ready to watch. It works the first time you open it, with no account, and it shows your last known list at once when AniList is slow or down.
-2. **The right release, already found — for any anime, however obscure.** The point of the app is to "search the entire internet for the one anime": an old OVA or a DVD-only show matters as much as this season's hit. For any show and episode the server has already found, checked and ordered the releases. Asking is reading a stored answer: well under a second, the same answer for the same question, sorted and filtered to your preferences on the spot. For every show in the catalogue we either deliver each episode or say plainly which of three things is true: it exists only as an official stream, it exists but nobody is sharing it right now, or no release of it has ever been found. We look wherever a copy can actually be downloaded from, torrents and Usenet alike, and we keep looking.
-3. **It arrives by itself.** New episodes of shows you follow download on their own, in the release line you have been watching (same group, size, resolution), without asking and without surprising you. The same holds for the long tail: an episode you wanted and could not get is remembered, and it arrives by itself the day a copy appears.
-4. **Your disk is yours.** Nothing downloads that you did not want, nothing is deleted that you did not ask to delete, and what the screen says about a file is true.
-5. **Plain words.** Dates, countdowns and states a viewer understands. No internal terms, no log text, nothing on screen that carries no information.
+## How It Is Built
 
-## How it is built (and why)
-- **The server does the finding, once.** Searching, identifying, proving files and counting seeders happen on the server when something changes (a new release, new metadata, a deletion) or when an answer gets old — never when a viewer asks. The app never searches or judges.
-- **A viewer's settings are a filter and a sort** over what the server stored, done by the app on the one complete list the server publishes for each episode (owner 2026-11-12). They never cause a new search, and the server keeps nothing per setting or per viewer.
-- **The app owns the experience:** lists, metadata, playback, downloads, the library. It asks the server one kind of question: "releases for this show and episode".
-- **One source of truth per fact.** Which episode a file is, whether a file is on disk, how many seeders a release has: each has one owner, and everything else reads it.
-- **Work happens on events, not on timers**, except where a timer is the only way to see the world change (source polls, seeder recounts on the owner's schedule).
+- **Shared Svelte frontend (`common/`) + native shells:** Desktop runs on Electron (`electron/`) with zero-copy `libmpv` (`vendor/electron-libmpv`); Android Phone and Android TV run on Capacitor (`capacitor/`) with native `MpvPlayer.kt`, WebView polyfills, and D-pad navigation.
+- **Settings filter and sort locally:** Changing preferences re-orders/filters the release list in the app without rebuilding per-setting server caches.
+- **Minimal upstream drift:** New features live in dedicated modules/components with minimal seams in upstream files so upstream improvements remain easy to integrate.
+- **Verification by real playback and screens:** Fast offline Node suites (`pnpm test`), real headless Electron + `libmpv` E2E (`pnpm test:e2e`), Android JUnit (`:app:testDebugUnitTest`), and physical Phone/TV smoke (`pnpm test:hardware`).
 
-## How we know it is good
-- **By what a viewer waits and sees**, measured in the running app and on the live server: seconds to first useful screen, seconds from a click to a list and to video, wrong or missing picks, on shows people watch now and on the long tail alike, things that jump, break or read badly.
-- **A scoreboard written every night:** the share of aired episodes delivered, by how popular the show is, and the seconds a viewer waits for the first screen, a list and a video. "However obscure" has a number, and it has to move.
-- Benchmarks, gates and checklists exist to protect that, and are worth their cost only while they do.
+## What It Is Not
 
-## What it is not
-- Not a second, different release finder inside the app.
-- Not a settings panel for every internal knob: if the app can do the right thing, it has no setting for it.
-- Not a fork that drifts from the original player by accident: we change the original's files as little as possible and keep taking its fixes.
-- Not a list of websites. A source earns its place by delivering episodes nothing else delivers, measured; a site that adds none is not searched.
-- Not a taker only. When a seeding limit is set, the downloads with the fewest other seeders are the ones kept shared: a viewer who holds the only copy of an old show keeps it alive.
+- Not a built-in scraper hardcoded into core app UI (sources are opt-in extensions or user-configured servers).
+- Not a bloated settings panel for every internal knob: if the app can do the right thing by default, don't add a setting.
+- Not generic "AI slop" UI: no default Quartermoon blue buttons, no pill buttons, no decorative glows or outlines.

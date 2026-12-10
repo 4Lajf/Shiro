@@ -1,15 +1,23 @@
-# Shiru: read this before anything else
+# Shiru: Start Here
 
-This repo is the Shiru app (an anime player that finds, downloads and plays episodes by itself). Its release finder runs on a server whose code is the repo `D:/Projekty/anime-release-index`.
+This repository is the **Shiru** anime player (Windows Electron + `libmpv`, Android Phone, and Android TV).
 
-**Start with `docs/foundation/README.md`, then search `docs/foundation/02-decisions.md` for the area you touch;** read the other pages only when the task needs them. That folder says what the app is meant to be, every decision the owner has made, what is published and running, and everything that is open. It was made on 2026-11-12 because work had spread over a dozen chats and hundreds of branches and the owner could no longer tell what was being built.
+## Read Only What Your Task Needs
 
-## Rules for every chat (the owner's; details in `docs/foundation/handbook/01-working-rules.md`)
+| When your task touches… | Read first |
+|---|---|
+| Any UI (`common/**/*.svelte` or CSS) | **`docs/design-canvas.md`** (Dark/AMOLED tokens, outline-less buttons, Quartermoon traps, `NOTE_HUES`, TV/Phone guardrails; live in UI Kit → Design canvas) |
+| Any app behavior, ranking, settings, or platform feature | **`docs/foundation/active-rules.md`** (concise, topical, final-winning owner rules, ~14 KB; verbatim `R1`–`R530` quotes live in `docs/foundation/archive/02-decisions-log.md`) |
+| Project map, current state, or open follow-ups | `docs/foundation/README.md`, `docs/foundation/03-state.md`, `docs/foundation/04-open-work.md`, `docs/testing-status.md` |
+| Windows shell, git, junction, or build commands | `docs/foundation/handbook/02-this-machine.md` |
 
-1. **Work on the task you were given.** The owner's direct order in a chat is that chat's task. Without an order, take the next clear item at the top of `docs/foundation/04-open-work.md`; outside the weekend, a question that is his is answered for him and saved (written down as answered for him with the question and its examples, built, corrected by him later: his "Answer them for me and save them; I correct later", 2026-11-14); during the weekend his questions wait. What you notice on the way is added there as one line; it is not built.
-2. **Look up his decisions first** (search `docs/foundation/02-decisions.md` for the area you touch). A change that breaks one does not ship. Only a real decision of his about the app (what it does, how it looks, what it may spend, how the work is done) is written there, as one line with his words and the date. A passing remark is not a rule, and no chat adds a rule after its own slip (his "Yes, apply all four", 2026-11-14).
-3. **Say only what you checked in this turn.** "Done" and "fixed" mean seen working in the running app or on the live server; tests passing is "not checked live". A real gap in a result is said in the same message.
-4. **Keep the tree clean.** One working branch for your item; delete it, and its worktree, in the turn its work is on `master`. Never leave a base, backup, probe or pre-rebase branch behind. Check "is it on master" by content (`git merge-tree --write-tree master <branch>`), not by ancestry.
-5. **Keep the foundation true.** If your change makes a line in `docs/foundation/` wrong, correct that line in the same commit. `03-state.md` is rewritten from what you read now, never from memory.
-6. **Before the app's `master` moves:** the whole test (`pnpm test`), the guard checks (`node D:/Projekty/shiru-guards/run-guards.mjs D:/Projekty/Shiru`), and for a change to a screen a look at it in a built app.
-7. **Plain words to the owner**, his local time, the answer first, no internal names. A file path is fine as a clickable link, with words saying what the file is.
+## Standing Working Rules (Owner's)
+
+1. **Work on the task you were given.** The owner's direct request is the task. Without one, pick the next clear item from `docs/foundation/04-open-work.md`. Note incidental findings there instead of expanding scope.
+2. **Use judgement inside the task; don't stall on minor choices (`R445`, `R508`).** Make technical and implementation decisions backed by data/rules, state in one line what you chose and why, and move forward. Still ask before deleting untracked/single-copy data, killing others' processes, spending outside standing approval, or overriding a protection. When asking about something specific, list every concrete example by name (`R337`).
+3. **Honor owner decisions (`R416`, `R417`).** Check `docs/foundation/active-rules.md` for the area you touch — never ship a change that violates an active rule. Fix mistakes in code rather than inventing chat-made rules. Only real owner decisions are recorded: append the verbatim quote to `docs/foundation/archive/02-decisions-log.md`, update `docs/foundation/active-rules.md`, and run `python -I docs/foundation/check.py`.
+4. **Verify live; never overclaim (`R4`, `R31`, `R101`, `R196`).** Say only what you verified in this turn. `"Done"` / `"fixed"` means seen working in the running app; passing tests alone is `"not checked live"`. Call out real gaps in the same message.
+5. **Finalized-feature E2E policy (`R530`, details in `AGENTS.md`).** Write full multi-tier E2E tests (`pnpm test`, offline Electron + `libmpv` `pnpm test:e2e`, Android JUnit, `scripts/hardware-release-smoke.mjs`) **only when the owner confirms a feature is finalized — not before**. If a feature looks finished and he hasn't said whether it is finalized, ask him explicitly so it isn't forgotten.
+6. **Before `master` moves:** run `pnpm test`, verify UI changes (`svelte-compile-selftest.mjs`, `design-canvas-selftest.mjs`, `android-guards-selftest.mjs`), and check screen changes in a built app. Keep the git tree clean (explicit paths on commit, merge checked branches promptly, delete merged branches/worktrees).
+7. **Keep active foundation docs true.** If a change makes `docs/foundation/03-state.md`, `04-open-work.md`, or `active-rules.md` wrong, update it in the same commit (`03-state.md` only from live reads, never from memory).
+8. **Plain words, local time, silent bookkeeping (`R90`, `R96`, `R208`).** Lead with the answer in plain language, use local Warsaw time (no UTC), clickable file links with plain descriptions, no internal jargon or rule recitals.

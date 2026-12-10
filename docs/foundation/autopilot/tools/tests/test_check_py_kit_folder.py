@@ -1,9 +1,8 @@
-"""check.py checks the repo's own weekend list and registry wherever a run has pointed AUTOPILOT_DIR (registry 10.9):
-with AUTOPILOT_DIR set to an empty folder it still exits 0, and it exits 1 when the repo's own list and registry differ.
+"""check.py validates foundation provenance archive parity, active-rules.md traceability & bloat budget,
+and time/state checks wherever AUTOPILOT_DIR points.
 Runs on a copy of docs/foundation in a temp git repo (the time check reads git's changes).
 Run: python -m unittest discover -s docs/foundation/autopilot/tools/tests -p "test_*.py"
 """
-import json
 import os
 import shutil
 import subprocess
@@ -39,21 +38,27 @@ class CheckPyKitFolder(unittest.TestCase):
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
         return r.returncode, r.stdout + r.stderr
 
-    def test_an_empty_kit_folder_still_checks_the_repos_own_list(self):
+    def test_clean_foundation_passes_with_empty_autopilot_dir(self):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn('registry_sync: registry and weekend list agree', out)
-        self.assertNotIn('does not exist', out)
+        self.assertIn('archive provenance:', out)
+        self.assertIn('active-rules.md:', out)
+        self.assertIn('0 untraced', out)
 
-    def test_the_repos_own_list_and_registry_differing_still_fails(self):
-        p = self.found / 'autopilot' / 'weekend-list.json'
-        data = json.loads(p.read_text(encoding='utf-8'))
-        gone = data['items'].pop()
-        p.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
+    def test_untraced_r_id_in_active_rules_fails(self):
+        p = self.found / 'active-rules.md'
+        p.write_text(p.read_text(encoding='utf-8') + '\n- Fake rule *(R99999)*\n', encoding='utf-8')
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
-        self.assertIn('registry_sync:', out)
-        self.assertIn('difference(s) between the registry and the weekend list', out, 'item %s dropped' % gone.get('id'))
+        self.assertIn('UNTRACED R-IDs in active-rules.md', out)
+        self.assertIn('R99999', out)
+
+    def test_bloat_budget_exceeded_fails(self):
+        p = self.found / 'active-rules.md'
+        p.write_text(p.read_text(encoding='utf-8') + ('\n' + 'x' * 200) * 200, encoding='utf-8')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('BLOAT: active-rules.md', out)
 
 
 if __name__ == '__main__':

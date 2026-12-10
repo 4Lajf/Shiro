@@ -81,14 +81,15 @@ import clock  # noqa: E402
 import hb  # noqa: E402
 import stopflag  # noqa: E402
 
-KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load', 'apptest', 'guards')
+KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load', 'apptest', 'guards', 'appe2e', 'image')
 CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready', 'refused')
-MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards')
-APP_KINDS = ('apptest', 'guards')      # --repo app; the tool is the server repo's, at the pinned tools commit
+MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards', 'appe2e', 'image')
+APP_KINDS = ('apptest', 'guards', 'appe2e')      # --repo app; the tool is the server repo's, at the pinned tools commit
 UPLOAD_HEAVY = ('replay', 'parity')
 # Per-account limits on jobs of one kind at once (each limit's peak sum stays at or under 96 vCPU).
-KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2, 'load': 2, 'apptest': 2, 'guards': 2}
+KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2, 'load': 2, 'apptest': 2, 'guards': 2, 'appe2e': 2, 'image': 1}
 APPTEST_MACHINES = 7                  # one per test group of the app's `pnpm test` (7 on 14 Nov)
+APPE2E_MACHINES = 2                   # test:e2e:sync + test:e2e:app (baked Electron + Xvfb + libmpv2 + ffmpeg)
 WINDOWS_ONLY = 'apptest-windows-only.json'   # beside this kit: commands and guards judged on the PC only
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
@@ -103,18 +104,20 @@ KIND_ARGS = {
     'load': {'data', 'levels', 'max_spend', 'tools_commit'},
     'apptest': {'tools_commit'},
     'guards': {'tools_commit'},
+    'appe2e': {'tools_commit', 'working_tree', 'group', 'only', 'max_spend', 'deadline_min'},
+    'image': {'tools_commit', 'image_repo', 'all_accounts'},
 }
 # Kinds whose tool runs from a worktree of the pinned tools commit (boxq_tools_commit) and is given the commit under
 # test as --commit: an older commit's own copy of the tool may lack today's options (28842cf1 has no --overlay).
-TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards')
+TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards', 'appe2e', 'image')
 KIND_NEEDS = {'replay': ('ctl', 'pairs', 'frozen'), 'parity': ('pack', 'frozen'), 'fullcheck': ('tools_commit',),
               'local': ('cmd',), 'load': ('data',)}
 COMMON_ARGS = {'again'}   # --arg again=N: a new run of a job that already has a result
 TIME_LIMIT_MIN = {'content': 15, 'selftests': 20, 'suite': 40, 'compose': 60, 'local': 60, 'fullcheck': 30, 'apptest': 30,
-                  'guards': 15}
+                  'guards': 15, 'appe2e': 30, 'image': 25}
 DEFAULT_DEADLINE = {'replay': 140, 'parity': 90}
 # passed to run_selftests.py / run_app_tests.py, under the kit's limits
-TOOL_DEADLINE = {'selftests': 15, 'suite': 35, 'apptest': 25, 'guards': 12}
+TOOL_DEADLINE = {'selftests': 15, 'suite': 35, 'apptest': 25, 'guards': 12, 'appe2e': 25}
 QUOTA_VCPU = 100
 GATE_OTHERS_MAX = 40          # a5's other work beside a full check
 GATE_JOB_PREFIXES = ('ga-', 'ns-', 'rpost-', 'cmpsides-')   # the full check's own machines (pool.py:72-90)
@@ -1291,9 +1294,9 @@ class Queue:
                                 'weekend\'s set-up)' % (kind, key, cfg_key))
                 args[key] = str(v)
 
-        if kind in ('selftests', 'suite', 'compose', 'load', 'apptest', 'guards'):
+        if kind in ('selftests', 'suite', 'compose', 'load', 'apptest', 'guards', 'appe2e', 'image'):
             need('tools_commit', 'boxq_tools_commit')
-            if kind != 'load' and str(args.get('overlay', 'on')).lower() not in ('on', 'off'):
+            if kind in ('selftests', 'suite', 'compose') and str(args.get('overlay', 'on')).lower() not in ('on', 'off'):
                 raise Usage('--arg overlay= is on (the default) or off, not %r' % args.get('overlay'))
         if kind == 'replay':
             if control and not args.get('ctl'):
@@ -1357,7 +1360,7 @@ class Queue:
                 raise Usage('local: --arg cmd= is a JSON list of strings, e.g. ["python","x.py"]')
         if kind in APP_KINDS and repo != 'app':
             raise Usage('the kind %s tests an app commit (--repo app)' % kind)
-        if kind not in APP_KINDS and kind != 'local' and repo != 'server':
+        if kind not in APP_KINDS and kind not in ('local', 'image') and repo != 'server':
             raise Usage('the kind %s runs on the server repo (--repo server)' % kind)
         state, _ = self.stop_state()
         if state != 'none':
@@ -1616,10 +1619,14 @@ class Queue:
             o = read_parity(a['out'], rc, phase, first=(job.get('rerun') or {}) if phase == 'rerun' else None)
         elif kind == 'load':
             o = read_load(a['out'], rc)
-        elif kind == 'apptest':
+        elif kind in ('apptest', 'appe2e'):
             o = read_apptest(a['out'], rc, log_text, ctx)
         elif kind == 'guards':
             o = read_guards(a['out'], rc, log_text, ctx)
+        elif kind == 'image':
+            lines = [l.strip() for l in (log_text or '').splitlines() if 'snapshot ' in l]
+            detail = '; '.join(lines[-4:])[:360] if lines else ('exit %s' % rc)
+            o = outcome('passed' if rc == 0 else 'failed', detail)
         else:
             o = outcome('passed' if rc == 0 else 'failed', 'exit %s' % rc)
         return self.settle(job, o)
@@ -1693,7 +1700,7 @@ class Queue:
             job['phase'] = 'control'
             job['control'] = {'selftests': data.get('failing_selftests') or [], 'index': data.get('failing_index') or [],
                               'first': o['detail']}
-            if job['kind'] == 'apptest':   # the app's failing commands: ids to rerun, texts to remember
+            if job['kind'] in ('apptest', 'appe2e'):   # the app's failing commands: ids to rerun, texts to remember
                 job['control'].update(steps=data.get('failing_steps') or [], cmds=data.get('failing_cmds') or [])
             return self.requeue(job, 'red: only the failing tests rerun once on fresh machines (%s)' % o['detail'][:200],
                                 interrupted=True)
@@ -1931,8 +1938,8 @@ class Queue:
         a = job.get('attempt') or {}
         wt = a.get('worktree')
         if wt and job['kind'] != 'fullcheck':
-            # An app job's worktree is of the server repo (its tool), at the tools commit.
-            self.remove_tree(server_repo() if job['kind'] in APP_KINDS else repo_path(job['repo']), wt)
+            # An app/image job's worktree is of the server repo (its tool), at the tools commit.
+            self.remove_tree(server_repo() if job['kind'] in APP_KINDS + ('image',) else repo_path(job['repo']), wt)
             a['worktree'] = None
         if wt and job['kind'] == 'fullcheck' and job.get('state') in ('done', 'queued'):
             self.remove_tree(repo_path(job['repo']), wt)
@@ -1976,10 +1983,14 @@ class Queue:
         out = out_root() / job['id'] / str(n)
         argv, cwd, wt = None, None, None
         args = job.get('args') or {}
-        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load') + APP_KINDS:
+        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load', 'image') + APP_KINDS:
             at = args.get('tools_commit') if kind in TOOLS_KINDS and args.get('tools_commit') else job['commit']
-            wt = self.worktree(job, server_repo() if kind in APP_KINDS else repo, at)
-            cwd = wt
+            if kind in TOOLS_KINDS and at == 'local':
+                wt = None
+                cwd = server_repo()
+            else:
+                wt = self.worktree(job, server_repo() if kind in APP_KINDS + ('image',) else repo, at)
+                cwd = wt
         if kind == 'content':
             argv = ['node', '--test'] + list(CONTENT_TESTS)
             limit = TIME_LIMIT_MIN['content']
@@ -2049,11 +2060,21 @@ class Queue:
                 argv += ['--levels', args['levels']]
             limit = load_minutes(args.get('levels')) + 15
         elif kind in APP_KINDS:
-            argv = ['bash', 'tools/daytona/py', 'tools/daytona/run_app_tests.py', '--kind', 'tests' if kind == 'apptest' else 'guards',
-                    '--commit', job['commit'], '--app-repo', str(app_repo()), '--out', str(out), '--max-spend', '1.5',
-                    '--deadline-min', str(TOOL_DEADLINE[kind]), '--wait-min', '5']
+            rat_kind = 'e2e' if kind == 'appe2e' else ('tests' if kind == 'apptest' else 'guards')
+            deadline = str(int(float(args.get('deadline_min') or TOOL_DEADLINE[kind])))
+            max_spend = str(args.get('max_spend') or '1.5')
+            argv = ['bash', 'tools/daytona/py', 'tools/daytona/run_app_tests.py', '--kind', rat_kind,
+                    '--commit', job['commit'], '--app-repo', str(app_repo()), '--out', str(out), '--max-spend', max_spend,
+                    '--deadline-min', deadline, '--wait-min', '5']
             if kind == 'guards':
                 argv += ['--guards', str(guards_dir())]
+            if kind == 'appe2e':
+                if str(args.get('working_tree') or '').lower() in ('1', 'true', 'yes'):
+                    argv.append('--working-tree')
+                for g in [x.strip() for x in str(args.get('group') or '').split(',') if x.strip()]:
+                    argv += ['--group', g]
+                for oid in [x.strip() for x in str(args.get('only') or '').split(',') if x.strip()]:
+                    argv += ['--only', oid]
             control = job.get('control') if job.get('phase') == 'control' else None
             if control is not None:
                 for sid in control.get('steps') or []:
@@ -2061,7 +2082,18 @@ class Queue:
                 attempt['control'] = control
             win_cmds, win_guards = windows_only(self.adir)
             attempt['windows_only'], attempt['windows_only_guards'] = win_cmds, win_guards
-            limit = TIME_LIMIT_MIN[kind]
+            limit = max(TIME_LIMIT_MIN[kind], int(deadline) + 5)
+        elif kind == 'image':
+            image_repo = str(args.get('image_repo') or ('app-e2e' if job['repo'] == 'app' else 'index')).strip()
+            if str(args.get('all_accounts') or '').lower() in ('1', 'true', 'yes'):
+                env['SHIRU_POOL_ACCOUNTS'] = ','.join(names)
+                kf = ','.join('%s:%s' % (a, keys[a]) for a in names if keys.get(a))
+                if kf:
+                    env['SHIRU_POOL_KEYFILES'] = kf
+            argv = ['bash', 'tools/daytona/py', '-m', 'shiru_bench.image', '--repo', image_repo, '--commit', job['commit']]
+            if image_repo in ('app', 'app-e2e'):
+                argv += ['--app-repo', str(app_repo())]
+            limit = TIME_LIMIT_MIN['image']
         elif kind == 'local':
             argv = json.loads(args['cmd'])
             cwd = Path(args.get('cwd') or app_repo())
@@ -2409,7 +2441,13 @@ def peak(job):
         steps = (job.get('control') or {}).get('steps') if job.get('phase') == 'control' else None
         groups = {s.split('#')[0] for s in steps} if steps else None
         return 4 * (min(len(groups), APPTEST_MACHINES) if groups else APPTEST_MACHINES)
-    if k == 'guards':
+    if k == 'appe2e':
+        steps = (job.get('control') or {}).get('steps') if job.get('phase') == 'control' else None
+        groups = {s.split('#')[0] for s in steps} if steps else None
+        if groups:
+            return 4 * min(len(groups), APPE2E_MACHINES)
+        return 4 if (args.get('group') or args.get('only')) else 4 * APPE2E_MACHINES
+    if k in ('guards', 'image'):
         return 4
     return 0
 
@@ -2465,6 +2503,7 @@ def proof_lines(q, item, ids):
             if r.get('reading_owed'):
                 lines.append('READING_OWED=1 (%s)' % '; '.join(r.get('owed') or []))
         for kind, marker, what in (('apptest', 'TEST_EXIT', 'the app\'s whole test on rented machines'),
+                                   ('appe2e', 'E2E_EXIT', 'the app\'s offline Electron E2E suite on rented machines'),
                                    ('guards', 'GUARDS_EXIT', 'the guard checks on a rented machine')):
             r = kinds.get(kind)
             if r:

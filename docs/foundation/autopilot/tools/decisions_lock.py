@@ -35,7 +35,13 @@ import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
 TOOLS = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS.parents[3]
 PAGE = 'docs/foundation/02-decisions.md'
+ARCHIVE_PAGE = 'docs/foundation/archive/02-decisions-log.md'
 RULE_ID = re.compile(r'· (R\d+[a-z]?) ·|· ([NW]\d+[a-z]?)\b')
+
+
+def _resolve_repo_page(root):
+    p = Path(root) / ARCHIVE_PAGE
+    return p if p.exists() else Path(root) / PAGE
 
 
 def autopilot_dir():
@@ -58,9 +64,9 @@ def page_path(a):
     if getattr(a, 'decisions', None):
         return Path(a.decisions)
     if getattr(a, 'repo', None):
-        return Path(a.repo) / PAGE
+        return _resolve_repo_page(a.repo)
     app = config().get('app_repo')
-    return Path(app) / PAGE if app else REPO_ROOT / PAGE
+    return _resolve_repo_page(app) if app else _resolve_repo_page(REPO_ROOT)
 
 
 def lock_path(a):

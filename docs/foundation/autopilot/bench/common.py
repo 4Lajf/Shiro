@@ -19,7 +19,9 @@ BENCH = Path(__file__).resolve().parent
 AUTOPILOT = BENCH.parent
 TOOLS = AUTOPILOT / 'tools'
 REPO_ROOT = AUTOPILOT.parents[2]
-DECISIONS_REAL = REPO_ROOT / 'docs' / 'foundation' / '02-decisions.md'
+DECISIONS_REAL = REPO_ROOT / 'docs' / 'foundation' / 'archive' / '02-decisions-log.md'
+if not DECISIONS_REAL.exists():
+    DECISIONS_REAL = REPO_ROOT / 'docs' / 'foundation' / '02-decisions.md'
 CLOCKSHIM = BENCH / 'clockshim'
 
 

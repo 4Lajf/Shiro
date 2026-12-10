@@ -236,6 +236,40 @@ class AppJobs(Base):
         (self.adir / 'config.local.json').write_text(json.dumps({'guards_dir': 'D:/x/guards'}), encoding='utf-8')
         self.assertEqual(boxq.guards_dir(), Path('D:/x/guards'))
 
+    def test_appe2e_and_image_kinds_run_under_boxq(self):
+        # 1. image kind builds app-e2e snapshot with BOXQ_JOB and all_accounts
+        img_id = self.submit_app('image', tools_commit='local', image_repo='app-e2e', all_accounts='1')
+        self.tick()
+        rec = self.last()
+        argv = rec['spec']['argv']
+        self.assertEqual(argv[:6], ['bash', 'tools/daytona/py', '-m', 'shiru_bench.image', '--repo', 'app-e2e'])
+        self.assertEqual(argv[argv.index('--commit') + 1], APP_SHA)
+        self.assertEqual(argv[argv.index('--app-repo') + 1], str(boxq.app_repo()))
+        self.assertEqual(rec['spec']['cwd'], str(boxq.server_repo()))
+        self.assertEqual(rec['env']['BOXQ_JOB'], img_id)
+        self.assertIn('a5', rec['env']['SHIRU_POOL_ACCOUNTS'])
+        self.assertIn('a6', rec['env']['SHIRU_POOL_ACCOUNTS'])
+        self.fake.finish(rec, 0, log='12:00:00 a5: snapshot ari-app-e2e-node22-1234567890: active in 95s\n')
+        self.tick()
+        r = self.result(img_id)
+        self.assertEqual(r['class'], 'passed', r)
+        self.assertIn('ari-app-e2e-node22-1234567890', r['detail'])
+
+        # 2. appe2e kind invokes run_app_tests.py --kind e2e with working_tree & reads steps.json
+        e2e_id = self.submit_app('appe2e', tools_commit='local', working_tree='1')
+        self.tick()
+        rec = self.last()
+        argv = rec['spec']['argv']
+        self.assertEqual(argv[:5], ['bash', 'tools/daytona/py', 'tools/daytona/run_app_tests.py', '--kind', 'e2e'])
+        self.assertIn('--working-tree', argv)
+        self.assertEqual(boxq.peak(self.running(e2e_id)), 8)
+        self.end(0, [step('test:e2e:sync#1', CMD_A, calls=24), step('test:e2e:app#1', CMD_B, calls=56)])
+        self.tick()
+        r = self.result(e2e_id)
+        self.assertEqual(r['class'], 'passed', r)
+        self.assertIn('2/2 commands passed (80 checks)', r['detail'])
+        self.assertIn('E2E_EXIT=0', ' '.join(boxq.proof_lines(self.q, 'app-item', [e2e_id])))
+
 
 if __name__ == '__main__':
     unittest.main()

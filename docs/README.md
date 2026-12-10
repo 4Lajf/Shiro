@@ -1,30 +1,32 @@
-# Shiru: where things are
+# Shiru Documentation Map
 
-This folder holds every page about the project that is not code. The code is outside it, in the folders listed below.
+Non-code documentation for Shiru lives in this folder; source folders sit at the repository root.
 
-## In this folder
+## In This Folder
 
-| Path | What it is |
+| Path | What It Is |
 |---|---|
-| `foundation/` | The project's rules and state: what the app is meant to be, every decision of the owner, what is open, how the work is done. Start at `foundation/README.md`. |
-| `foundation/handbook/` | What a fresh chat on any PC needs: the working rules, the PC's command pitfalls, how the two repos fit together, the recurring jobs step by step. |
-| `foundation/04-open-work.md` | The registry: the one list work is picked from. |
-| `foundation/autopilot/` | The kit for the unattended weekend: the work list, the protected files, the tools and their tests, the packing list of the zip. |
-| `signing-updates.md` | How the app's own updates are signed and checked. |
-| `episode-delays-research-2026-11-07.md` | Research of 7 Nov: where delays of episodes can be read from, and a design. |
+| [`design-canvas.md`](design-canvas.md) | **Shared Design Canvas** for models & developers: Dark/AMOLED tokens, outline-less button recipes, `NOTE_HUES`, and TV/Phone UI guardrails (live in UI Kit → Design canvas). |
+| [`testing-status.md`](testing-status.md) | Consolidated live hardware (PC, Phone, MiTV) and automated/E2E verification matrix. |
+| [`foundation/`](foundation/README.md) | Active owner rules ([`foundation/active-rules.md`](foundation/active-rules.md)), current state, open work, and Windows/architecture handbook — plus [`foundation/archive/`](foundation/archive/02-decisions-log.md) for verbatim historical logs (`R1`–`R530`). |
+| [`foundation/autopilot/`](foundation/autopilot/README.md) | Historical weekend kit + active Daytona E2E runner tools (`autopilot/tools/boxq.py`). |
+| [`signing-updates.md`](signing-updates.md) | How Shiru updates are signed and verified with free Ed25519 keys. |
+| [`extension-list-protocol.md`](extension-list-protocol.md) | Protocol for Shiru release extensions. |
+| [`episode-delays-research-2026-11-07.md`](episode-delays-research-2026-11-07.md) | Research notes on episode delay sources. |
 
-## The source
+## Source Folders
 
-| Folder | What is in it |
+| Folder | Role |
 |---|---|
-| `../common/` | The screens (`routes/`, `components/`, `modals/`) and the app's logic (`modules/`); `modules/seasonal/` is our biggest addition (the Seasonal home and automatic downloads). |
-| `../electron/` | The desktop shell: `electron/src/main/` is the main process. |
-| `../capacitor/` | The Android build. |
-| `../client/` | The torrent side. |
-| `../web/` | The public web search page the server serves. |
-| `../extensions/` | The original author's example source extension. |
-| `../vendor/` | Two libraries kept in the repo because npm only has empty placeholders of them. |
-| `../patches/` | Fixes applied to installed packages (pnpm's patch files). |
-| `../scripts/` | The tests (`pnpm test` runs them) and their helpers, the app check (`smoke.mjs`), the update signing tools and the files shared with the server. Tests that belong to one module sit beside it as `*.selftest.mjs`. |
+| `../common/` | Shared Svelte UI (`routes/`, `components/`, `modals/`) and core logic (`modules/`, incl. `seasonal/`, `library/`, `remoteServer/`, `lanSync/`, `w2g/`, `syncplay/`). |
+| `../electron/` | Desktop Electron shell (`electron/src/main/` IPC, `libmpv`, `remoteHost/`, `lanSync/`, Usenet). |
+| `../capacitor/` | Android Phone & Android TV Capacitor shell + native Kotlin/Java plugins (`MpvPlayer.kt`, `RemoteDiscovery.java`). |
+| `../client/` | BitTorrent / WebTorrent engine layer. |
+| `../vendor/` | Vendored `electron-libmpv` N-API addon. |
+| `../watch-worker/`, `../signal-worker/`, `../artwork-worker/` | Cloudflare Workers for Watch Together relay, signaling, and artwork proxy. |
+| `../web/` | Standalone web search page. |
+| `../extensions/` | Example source extension. |
+| `../patches/` | `pnpm` package patches. |
+| `../scripts/` | Automated test suites (`pnpm test`), offline Electron E2E (`pnpm test:e2e`), hardware smoke (`pnpm test:hardware`), `smoke.mjs`, and update signing tools. |
 
-Not in git: `../.local/` (tools, logs and old data of earlier chats; it does not travel with a clone) and the source-text checks, which live in the separate guard repo (`D:/Projekty/shiru-guards`).
+Not in git: `../.local/` (local scratch tools, logs, and archived artifacts that do not travel with clones).

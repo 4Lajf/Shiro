@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parents[1] / 'decisions_lock.py'
-REAL_PAGE = Path(__file__).resolve().parents[3] / '02-decisions.md'
+_FOUNDATION = Path(__file__).resolve().parents[3]
+REAL_PAGE = _FOUNDATION / 'archive' / '02-decisions-log.md'
+if not REAL_PAGE.exists():
+    REAL_PAGE = _FOUNDATION / '02-decisions.md'
 
 
 class DecisionsLockTest(unittest.TestCase):
