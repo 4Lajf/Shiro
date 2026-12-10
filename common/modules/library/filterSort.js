@@ -110,7 +110,7 @@ export function cardHasDownloaded (card, offlineMediaIds = null) {
  *
  * @param {{ watched?: number, aired?: number, total?: number, media?: any }} card
  * @param {{ available?: Set<number> | null, offlineEpisodes?: Set<number> | null, offline?: boolean }} [opts]
- * @returns {{ nextEp: number, hasLocalNext: boolean, playable: boolean, isCompleted: boolean, isNotReleased: boolean, isCaughtUpAiring: boolean }}
+ * @returns {{ nextEp: number, hasLocalNext: boolean, playable: boolean, isCompleted: boolean, isNotReleased: boolean, isCaughtUpAiring: boolean, isOfflineUnavailable: boolean }}
  */
 export function resolveNextPlayEpisode (card, opts = {}) {
   const media = card?.media

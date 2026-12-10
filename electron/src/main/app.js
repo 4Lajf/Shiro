@@ -294,19 +294,15 @@ export default class App {
     registerExtensionFetch({ ipcMain, fromApp: fromMainApp, ...this.extFetchDeps })
     ipcMain.on('electron:showAndFocus', () => this.showAndFocus())
     ipcMain.on('minimize', () => this.mainWindow?.minimize())
-    ipcMain.on('maximize', () => this.mainWindow?.isMaximized() ? this.mainWindow.unmaximize() : this.mainWindow.maximize())
-    ipcMain.on('webtorrent-restart', () => this.setWebTorrentWindow(true))
     ipcMain.on('webtorrent-uncaught', ({ sender }, text) => {
       const engine = this.webtorrentWindow
       if (engine && !engine.isDestroyed() && sender === engine.webContents) this.workerExit.noteError(text)
     })
     this.mainWindow.on('maximize', () => {
       saveWindowState(this.mainWindow)
-      this.mainWindow.webContents.send('isMaximized', true)
     })
     this.mainWindow.on('unmaximize', () => {
       saveWindowState(this.mainWindow)
-      this.mainWindow.webContents.send('isMaximized', false)
     })
     const minimize = (isMinimized) => {
       this.isMinimized = isMinimized
@@ -637,122 +633,25 @@ export default class App {
       return openAuthorizedLocalVideo(registered)
     })
 
-    let authWindow
-    let authRejectPrev = null
-    let authResolveCurrent = null
-    ipcMain.handle('common:linkAccount', (event, url) => {
+    // Open AniList / MyAnimeList OAuth in the user's real system browser so saved logins,
+    // Google/Apple OAuth, and MAL's Google reCAPTCHA work natively; the redirect comes back
+    // via the registered `shiru://alauth` / `shiru://malauth` protocol handler (guarded by signInGate).
+    ipcMain.handle('common:linkAccount', async (event, url) => {
       if (!fromMainApp(event)) {
-        return Promise.reject(new Error('common:failedAccount'))
+        throw new Error('common:failedAccount')
       }
       let parsedUrl
       try {
         parsedUrl = new URL(String(url || ''))
       } catch {
-        return Promise.reject(new Error('common:failedAccount'))
+        throw new Error('common:failedAccount')
       }
       const allowedHosts = new Set(['anilist.co', 'www.anilist.co', 'myanimelist.net', 'www.myanimelist.net'])
       if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
-        return Promise.reject(new Error('common:failedAccount'))
+        throw new Error('common:failedAccount')
       }
-      return new Promise((resolve, reject) => {
-        if (authRejectPrev) {
-          try { authRejectPrev(new Error('common:failedAccount')) } catch {}
-          authRejectPrev = null
-          authResolveCurrent = null
-        }
-        let settled = false
-        const settleResolve = (val) => {
-          if (settled) return
-          settled = true
-          authRejectPrev = null
-          authResolveCurrent = null
-          resolve(val)
-        }
-        const settleReject = (err) => {
-          if (settled) return
-          settled = true
-          authRejectPrev = null
-          authResolveCurrent = null
-          reject(err)
-        }
-        authRejectPrev = settleReject
-        authResolveCurrent = settleResolve
-
-        if (authWindow && !authWindow.isDestroyed()) {
-          authWindow.loadURL(parsedUrl.toString()).catch(settleReject)
-          authWindow.focus()
-          return
-        }
-        const partitionName = 'common:linkAccount'
-        authWindow = new BrowserWindow({
-          width: 480,
-          height: 720,
-          webPreferences: {
-            sandbox: true,
-            contextIsolation: true,
-            backgroundThrottling: false,
-            allowRunningInsecureContent: false,
-            partition: partitionName
-          },
-          icon: this.icon,
-          title: 'Login',
-          backgroundColor: '#17191c',
-          autoHideMenuBar: true
-        })
-        authWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-        authWindow.webContents.on('did-finish-load', () => authWindow?.show())
-        authWindow.webContents.on('did-start-loading', () => authWindow?.webContents?.insertCSS
-          (`
-            ::-webkit-scrollbar {
-              width: 6px;
-              height: 6px;
-              background-color: transparent;
-            }
-            ::-webkit-scrollbar-thumb {
-              background-color: #2a2e32;
-              border-radius: 3px;
-            }
-            ::-webkit-scrollbar-corner {
-              background-color: transparent;
-            }
-          `))
-        authWindow.on('close', () => {
-          session.fromPartition(partitionName).clearStorageData()
-          if (authRejectPrev) authRejectPrev(new Error('common:failedAccount'))
-        })
-        const handleAuthCallback = (ev, targetUrl) => {
-          const raw = String(targetUrl || '')
-          if (/^shiru:\/\/(alauth|malauth)\//i.test(raw)) {
-            ev.preventDefault()
-            let currentHost = ''
-            try { currentHost = new URL(authWindow.webContents.getURL()).hostname.toLowerCase() } catch {}
-            if (!allowedHosts.has(currentHost)) {
-              authWindow.destroy()
-              session.fromPartition(partitionName).clearStorageData()
-              settleReject(new Error('common:failedAccount'))
-              return
-            }
-            const done = authResolveCurrent
-            authWindow.destroy()
-            session.fromPartition(partitionName).clearStorageData()
-            if (done) done(targetUrl)
-            return
-          }
-          if (/^shiru:\/\//i.test(raw)) {
-            ev.preventDefault()
-            return
-          }
-          try {
-            const parsed = new URL(raw)
-            if (parsed.protocol !== 'https:') ev.preventDefault()
-          } catch {
-            ev.preventDefault()
-          }
-        }
-        authWindow.webContents.on('will-navigate', handleAuthCallback)
-        authWindow.webContents.on('will-redirect', handleAuthCallback)
-        authWindow.loadURL(parsedUrl.toString()).catch(settleReject)
-      })
+      await shell.openExternal(parsedUrl.toString())
+      return null
     })
 
     ipcMain.on('common:quitAndInstall', async (event) => {

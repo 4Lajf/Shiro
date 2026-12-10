@@ -11,6 +11,7 @@
 import { writable, derived } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { settings } from '@/modules/settings.js'
+import { status as networkStatus } from '@/modules/networking.js'
 import { page } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
@@ -27,6 +28,8 @@ import {
   normalizeRemoteServerConfig,
   remoteServerConfigured,
   remoteServerDisplayLabel,
+  isShiruCompanionMode,
+  modeRequiresToken,
   buildRemoteStreamUrl,
   buildRemoteSubtitleUrl,
   indexRemoteEpisodesByMedia,
@@ -34,12 +37,21 @@ import {
   parsePairingUri,
   sanitizeProgressEntry
 } from './protocol.js'
+import {
+  defaultRequestFn,
+  detectServerProtocol,
+  authenticateJellyfin,
+  testExternalServer,
+  fetchExternalLibrary
+} from './adapters.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-client')
 
 export const remoteServerConfig = derived(settings, ($s) => normalizeRemoteServerConfig($s?.remoteServer))
 export const remoteServerEnabled = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg))
+/** True only when the connected remote server speaks Shiru's companion protocol and can receive download jobs. */
+export const remoteServerCanDownload = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg) && isShiruCompanionMode($cfg.mode))
 
 export const remoteServerState = writable({
   status: /** @type {'idle' | 'checking' | 'connected' | 'error'} */ ('idle'),
@@ -62,6 +74,14 @@ export const remoteLibraryEpisodes = writable([])
 export const remoteActiveDownloads = writable([])
 /** Map<anilistId, RemoteEpisode[]> for fast lookup in Library and Details. */
 export const remoteEpisodesByMedia = derived(remoteLibraryEpisodes, ($eps) => indexRemoteEpisodesByMedia($eps))
+
+// Keep singleton derived stores hot so imperative `.value` reads (e.g. `remoteServerCanDownload.value`
+// in menu handlers or `remoteServerEnabled.value` in player utils) are never `undefined` or stale when
+// no Svelte template happens to be subscribed yet.
+remoteServerEnabled.subscribe(() => {})
+remoteServerCanDownload.subscribe(() => {})
+remoteServerLabel.subscribe(() => {})
+remoteEpisodesByMedia.subscribe(() => {})
 /** Devices currently connected via `/remote/v1/events` SSE (used for Cast / Phone-as-Remote). */
 export const remoteConnectedDevices = writable([])
 /** Whether the live SSE push channel is connected. */
@@ -122,6 +142,7 @@ async function fetchRemoteJson (cfg, apiPath, opts = {}) {
 let pollTimer = null
 let initialized = false
 let inFlightLibrary = null
+let libraryRefreshQueued = false
 let progressPushTimer = null
 let pendingProgress = new Map()
 let lastProgressSyncAt = 0
@@ -359,8 +380,19 @@ export async function syncRemoteAccounts ({ autoReload = false } = {}) {
     }
     const applied = await applyRemoteAccountsSnapshot(data.accounts)
     if (!applied.ok) return applied
-    if (applied.changed && autoReload && typeof location !== 'undefined') {
-      setTimeout(() => { try { location.reload() } catch {} }, 400)
+    if (applied.changed && autoReload) {
+      try {
+        if (typeof sessionStorage !== 'undefined' && settings.value?.remoteServer) {
+          sessionStorage.setItem('shiru:remoteServerCarryover', JSON.stringify({
+            remoteServer: settings.value.remoteServer,
+            savedAt: Date.now()
+          }))
+        }
+      } catch {}
+      try { await cache.flush?.() } catch {}
+      if (typeof location !== 'undefined') {
+        setTimeout(() => { try { location.reload() } catch {} }, 400)
+      }
     }
     return applied
   } catch (err) {
@@ -563,21 +595,123 @@ function handleSseEvent (eventName, rawData) {
   }
 }
 
+let nativeSseOffEvent = null
+let nativeSseOffState = null
+let nativeSseSessionId = ''
+let nativeSseSeq = 0
+
 function disconnectRemoteEvents () {
   sseActiveKey = ''
+  nativeSseSessionId = ''
   if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null }
   if (sseAbort) { try { sseAbort.abort() } catch {}; sseAbort = null }
+  if (nativeSseOffEvent) { try { nativeSseOffEvent() } catch {}; nativeSseOffEvent = null }
+  if (nativeSseOffState) { try { nativeSseOffState() } catch {}; nativeSseOffState = null }
+  if (SUPPORTS.isAndroid && typeof ANDROID.stopRemoteEvents === 'function') {
+    ANDROID.stopRemoteEvents().catch(() => {})
+  }
   remoteEventsConnected.set(false)
   remoteConnectedDevices.set([])
 }
 
 function connectRemoteEvents (cfg) {
   const key = `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}`
-  if (sseActiveKey === key && sseAbort) return
+  if (sseActiveKey === key && (sseAbort || nativeSseSessionId)) return
   disconnectRemoteEvents()
   sseActiveKey = key
   sseBackoffMs = 1500
   let attemptIdx = 0
+
+  const useNativeAndroidSse = Boolean(
+    SUPPORTS.isAndroid &&
+    typeof ANDROID.startRemoteEvents === 'function' &&
+    typeof ANDROID.onRemoteSseEvent === 'function' &&
+    typeof ANDROID.onRemoteSseState === 'function'
+  )
+
+  if (useNativeAndroidSse) {
+    const startNativeLoop = async () => {
+      if (sseActiveKey !== key) return
+      const candidates = [cfg.url, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx)
+      const preferred = getActiveBaseUrl(cfg)
+      const ordered = preferred && candidates.includes(preferred)
+        ? [preferred, ...candidates.filter((u) => u !== preferred)]
+        : candidates
+      const targetBase = ordered[attemptIdx % Math.max(1, ordered.length)] || cfg.url
+      const isReconnect = attemptIdx > 0
+      attemptIdx++
+      const ident = getClientDeviceIdentity()
+      const qs = new URLSearchParams({
+        deviceId: ident.deviceId,
+        deviceName: ident.deviceName,
+        deviceKind: ident.deviceKind
+      })
+      const sessionId = `sse-${++nativeSseSeq}-${Date.now()}`
+      nativeSseSessionId = sessionId
+      if (nativeSseOffEvent) { try { nativeSseOffEvent() } catch {}; nativeSseOffEvent = null }
+      if (nativeSseOffState) { try { nativeSseOffState() } catch {}; nativeSseOffState = null }
+
+      let closed = false
+      const scheduleReconnect = () => {
+        if (closed || sseActiveKey !== key || nativeSseSessionId !== sessionId) return
+        closed = true
+        remoteEventsConnected.set(false)
+        const wait = sseBackoffMs
+        sseBackoffMs = Math.min(30_000, Math.round(sseBackoffMs * 1.8))
+        sseReconnectTimer = setTimeout(() => {
+          sseReconnectTimer = null
+          startNativeLoop()
+        }, wait)
+        sseReconnectTimer.unref?.()
+      }
+
+      nativeSseOffEvent = ANDROID.onRemoteSseEvent((ev) => {
+        if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
+        handleSseEvent(ev.event || 'message', ev.data || '')
+      })
+      nativeSseOffState = ANDROID.onRemoteSseState((ev) => {
+        if (!ev || ev.sessionId !== sessionId || sseActiveKey !== key) return
+        if (ev.state === 'open') {
+          markActiveBaseUrl(cfg, targetBase)
+          remoteEventsConnected.set(true)
+          sseBackoffMs = 1500
+          replayOfflineProgressQueue().catch(() => {})
+          if (isReconnect) {
+            refreshRemoteLibrary({ quiet: true }).catch(() => {})
+            syncRemoteProgress().catch(() => {})
+            if (settings.value?.remoteServer?.syncProfile !== false) {
+              syncRemoteProfile({ push: false }).catch(() => {})
+            }
+          }
+          return
+        }
+        if (ev.state === 'auth_error') {
+          closed = true
+          remoteEventsConnected.set(false)
+          remoteServerState.update((s) => ({ ...s, status: 'error', error: 'Access token was refused by the server.' }))
+          return
+        }
+        if (ev.state === 'closed') {
+          debug('Native Android SSE disconnected:', ev.error || 'closed')
+          scheduleReconnect()
+        }
+      })
+
+      try {
+        const res = await ANDROID.startRemoteEvents({
+          url: `${targetBase}/remote/v1/events?${qs.toString()}`,
+          token: cfg.token,
+          sessionId
+        })
+        if (!res?.ok) scheduleReconnect()
+      } catch (err) {
+        debug('Native Android SSE start failed:', err?.message || err)
+        scheduleReconnect()
+      }
+    }
+    startNativeLoop()
+    return
+  }
 
   const startLoop = async () => {
     if (sseActiveKey !== key) return
@@ -1254,6 +1388,21 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
       toast.success('Account synced from Shiru PC', {
         description: `Signed in with ${accountsSynced.count} ${accountsSynced.count === 1 ? 'profile' : 'profiles'} from your PC.`
       })
+      // Switching from signed-out ('default') to the newly synced per-user IndexedDB database
+      // would otherwise lose the remoteServer pairing credentials we just saved. Carry them over
+      // once across the reload and flush the current cache before reloading.
+      try {
+        if (typeof sessionStorage !== 'undefined' && settings.value?.remoteServer) {
+          sessionStorage.setItem('shiru:remoteServerCarryover', JSON.stringify({
+            remoteServer: settings.value.remoteServer,
+            savedAt: Date.now()
+          }))
+        }
+      } catch {}
+      try {
+        const { cache } = await import('@/modules/cache.js')
+        await cache.flush?.()
+      } catch {}
       if (typeof location !== 'undefined') {
         setTimeout(() => { try { location.reload() } catch {} }, 600)
       }
@@ -1268,15 +1417,204 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
  * @param {string} [overrideUrl]
  * @param {string} [overrideToken]
  */
-export async function testRemoteServerConnection (overrideUrl, overrideToken) {
+/**
+ * CORS-free HTTP(S) transport for external NAS/media server adapters (Jellyfin, Emby, Plex, WebDAV, HTTP Directory).
+ * Uses Electron main process on Desktop, Capacitor RemoteDiscovery on Android/TV, and falls back to `fetch`.
+ */
+export async function mediaServerRequestFn (url, opts = {}) {
+  if (typeof REMOTE_HOST?.proxyFetch === 'function') {
+    const res = await REMOTE_HOST.proxyFetch(url, opts)
+    if (res && typeof res === 'object') {
+      if (res.status === 0 && res.error) throw new Error(res.error)
+      return res
+    }
+  }
+  if (typeof ANDROID?.mediaServerFetch === 'function') {
+    const res = await ANDROID.mediaServerFetch({ url, ...opts })
+    if (res && typeof res === 'object') {
+      if (res.status === 0 && res.error) throw new Error(res.error)
+      return res
+    }
+  }
+  return defaultRequestFn(url, opts)
+}
+
+const EXTERNAL_MATCH_CACHE_KEY = 'externalNasMatchCache'
+const externalMatchMem = new Map()
+let externalMatchLoaded = false
+
+function loadExternalMatchCache () {
+  if (externalMatchLoaded) return
+  externalMatchLoaded = true
+  try {
+    const stored = cache.getEntry(caches.GENERAL, EXTERNAL_MATCH_CACHE_KEY)
+    if (stored && typeof stored === 'object') {
+      for (const [k, v] of Object.entries(stored)) externalMatchMem.set(k, v)
+    }
+  } catch {}
+}
+
+let externalMatchSaveTimer = null
+function persistExternalMatchCache () {
+  if (externalMatchSaveTimer) return
+  externalMatchSaveTimer = setTimeout(() => {
+    externalMatchSaveTimer = null
+    try {
+      const entries = [...externalMatchMem.entries()].slice(-2000)
+      cache.setEntry(caches.GENERAL, EXTERNAL_MATCH_CACHE_KEY, Object.fromEntries(entries))
+    } catch {}
+  }, 1500)
+  externalMatchSaveTimer.unref?.()
+}
+
+/**
+ * Resolve a show title or video filename/folder from an external NAS into `{ mediaId, episode }`,
+ * backed by Shiru's AnimeResolver with a persistent cache so repeat refreshes cost zero lookups.
+ */
+async function resolveExternalMediaEntry ({ title = '', filename = '', folder = '', episode = null } = {}) {
+  loadExternalMatchCache()
+  const cleanTitle = String(title || '').trim()
+  const cleanFile = String(filename || '').trim()
+  const cleanFolder = String(folder || '').trim()
+  const epNum = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
+
+  if (cleanTitle && epNum != null) {
+    const key = `t:${cleanTitle.toLowerCase()}`
+    if (externalMatchMem.has(key)) {
+      const id = externalMatchMem.get(key)
+      return id ? { mediaId: id, episode: epNum } : null
+    }
+    const [{ default: AnimeResolver }] = await Promise.all([import('@/modules/anime/animeresolver.js')])
+    const resolved = (await AnimeResolver.resolveFileAnime(`${cleanTitle} - 01.mkv`))?.[0]
+    const mediaId = (!resolved?.failed && resolved?.media?.id) ? Number(resolved.media.id) : null
+    if (mediaId) {
+      externalMatchMem.set(key, mediaId)
+      persistExternalMatchCache()
+      return { mediaId, episode: epNum }
+    }
+    return null
+  }
+
+  if (!cleanFile) return null
+  const fileKey = `f:${cleanFolder.toLowerCase()}/${cleanFile.toLowerCase()}`
+  if (externalMatchMem.has(fileKey)) {
+    const cached = externalMatchMem.get(fileKey)
+    return cached && cached.mediaId && cached.episode != null ? cached : null
+  }
+  const [{ default: AnimeResolver }, { resolveScanMatch }] = await Promise.all([
+    import('@/modules/anime/animeresolver.js'),
+    import('@/modules/library/episodeMath.js')
+  ])
+  const fileResolved = (await AnimeResolver.resolveFileAnime(cleanFile))?.[0]
+  let folderResolved = null
+  if ((!fileResolved?.media?.id || fileResolved?.failed) && cleanFolder) {
+    folderResolved = (await AnimeResolver.resolveFileAnime(`${cleanFolder} - 01.mkv`))?.[0]
+  }
+  const match = resolveScanMatch({
+    fileMediaId: fileResolved?.media?.id,
+    fileFailed: fileResolved?.failed,
+    fileEpisode: fileResolved?.episode,
+    folderMediaId: folderResolved?.media?.id,
+    folderFailed: folderResolved?.failed
+  })
+  if (match?.mediaId && match.episode != null) {
+    externalMatchMem.set(fileKey, match)
+    persistExternalMatchCache()
+    return match
+  }
+  return null
+}
+
+/**
+ * Auto-detect which protocol (Shiru PC, Jellyfin, Emby, Plex, WebDAV, HTTP Directory) runs at `rawUrl`.
+ * @param {string} rawUrl
+ */
+export async function autoDetectRemoteServer (rawUrl) {
+  return detectServerProtocol(rawUrl, { requestFn: mediaServerRequestFn })
+}
+
+/**
+ * Sign in to Jellyfin or Emby with username & password, storing only the returned API token & userId.
+ * @param {{ url: string, mode?: 'jellyfin' | 'emby', username: string, password?: string }} input
+ */
+export async function signInJellyfinServer ({ url, mode = 'jellyfin', username = '', password = '' } = {}) {
+  const res = await authenticateJellyfin({ baseUrl: url, mode, username, password, requestFn: mediaServerRequestFn })
+  if (!res.ok) return res
+  const cur = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  settings.value = {
+    ...settings.value,
+    remoteServer: {
+      ...cur,
+      enabled: true,
+      mode: mode === 'emby' ? 'emby' : 'jellyfin',
+      url: normalizeServerUrl(url),
+      token: res.token,
+      userId: res.userId || '',
+      username: '',
+      password: '',
+      serverName: res.serverName || cur.serverName || (mode === 'emby' ? 'Emby' : 'Jellyfin'),
+      serverKind: mode === 'emby' ? 'emby' : 'jellyfin'
+    }
+  }
+  await testRemoteServerConnection()
+  await refreshRemoteLibrary({ quiet: true })
+  return res
+}
+
+export async function testRemoteServerConnection (overrideUrl, overrideToken, overrideOpts = null) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  const mode = overrideOpts?.mode ? normalizeRemoteServerConfig({ mode: overrideOpts.mode }).mode : cfg.mode
   const base = normalizeServerUrl(overrideUrl ?? cfg.url)
   const token = String(overrideToken ?? cfg.token).trim()
+  const username = overrideOpts && 'username' in overrideOpts ? String(overrideOpts.username || '').trim() : cfg.username
+  const password = overrideOpts && 'password' in overrideOpts ? String(overrideOpts.password || '') : cfg.password
   if (!base) return { ok: false, error: 'Enter a valid server address.' }
-  if (!token) return { ok: false, error: 'Enter an access token or pair with a 6-digit code.' }
+  if (modeRequiresToken(mode) && !token) {
+    return {
+      ok: false,
+      error: mode === 'pc'
+        ? 'Enter an access token or pair with a 6-digit code.'
+        : (mode === 'plex' ? 'Enter your Plex token (X-Plex-Token).' : 'Enter an API key / token or sign in.')
+    }
+  }
 
-  const effectiveCfg = { ...cfg, url: base, token }
-  remoteServerState.update((s) => ({ ...s, status: 'checking', error: '' }))
+  const effectiveCfg = { ...cfg, mode, url: base, token, username, password }
+  if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'checking', error: '' }))
+
+  if (!isShiruCompanionMode(mode)) {
+    const candidates = getCandidateUrls(effectiveCfg)
+    let lastError = 'Could not reach media server.'
+    for (const candidateBase of candidates) {
+      const res = await testExternalServer(effectiveCfg, { baseUrl: candidateBase, requestFn: mediaServerRequestFn })
+      if (res?.ok) {
+        const serverName = String(res.serverName || cfg.serverName || remoteServerDisplayLabel(effectiveCfg))
+        const serverKind = String(res.serverKind || mode)
+        const nextUserId = String(res.userId || cfg.userId || '')
+        if (!overrideOpts) {
+          markActiveBaseUrl(effectiveCfg, candidateBase)
+          remoteServerState.set({
+            status: 'connected',
+            error: '',
+            serverName,
+            serverKind,
+            capabilities: { download: false, stream: true, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false, transcode: false },
+            counts: remoteServerState.value?.counts || { episodes: 0, activeDownloads: 0 },
+            lastSyncedAt: Date.now()
+          })
+          if (serverName !== cfg.serverName || serverKind !== cfg.serverKind || nextUserId !== cfg.userId) {
+            settings.value = {
+              ...settings.value,
+              remoteServer: { ...cfg, url: base, token, userId: nextUserId, serverName, serverKind }
+            }
+          }
+        }
+        return { ok: true, data: res, usedBase: candidateBase }
+      }
+      lastError = res?.error || lastError
+    }
+    if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'error', error: lastError }))
+    return { ok: false, error: lastError }
+  }
   try {
     const { data, base: usedBase } = await fetchRemoteJson(effectiveCfg, '/remote/v1/status', { token, timeoutMs: 7_000 })
     // Read MAC & Tailscale fallback URL from authenticated /status (falling back to /info on older servers).
@@ -1351,17 +1689,59 @@ function notifyNewlyArrivedEpisodes (episodes, serverLabel) {
   }
 }
 
-export async function refreshRemoteLibrary ({ quiet = true } = {}) {
+export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}) {
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg)) {
     knownRemoteEpisodeIds = null
+    libraryRefreshQueued = false
     remoteLibraryEpisodes.set([])
     remoteActiveDownloads.set([])
     return { ok: false, reason: 'unconfigured' }
   }
-  if (inFlightLibrary) return inFlightLibrary
+  if (inFlightLibrary) {
+    libraryRefreshQueued = true
+    if (!force) return inFlightLibrary
+    await inFlightLibrary.catch(() => {})
+    if (inFlightLibrary) return inFlightLibrary
+  }
+  libraryRefreshQueued = false
   inFlightLibrary = (async () => {
     try {
+      if (!isShiruCompanionMode(cfg.mode)) {
+        const candidates = getCandidateUrls(cfg)
+        let lastErr = null
+        let rawEpisodes = null
+        for (const candidateBase of candidates) {
+          try {
+            rawEpisodes = await fetchExternalLibrary(cfg, {
+              baseUrl: candidateBase,
+              requestFn: mediaServerRequestFn,
+              resolveMedia: resolveExternalMediaEntry
+            })
+            markActiveBaseUrl(cfg, candidateBase)
+            break
+          } catch (err) {
+            lastErr = err
+            if (err?.status && err.status >= 400 && err.status < 500) throw err
+          }
+        }
+        if (rawEpisodes === null) throw lastErr || new Error('Could not reach media server')
+        const episodes = rawEpisodes.filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
+        remoteLibraryEpisodes.set(episodes)
+        remoteActiveDownloads.set([])
+        notifyNewlyArrivedEpisodes(episodes, remoteServerDisplayLabel(cfg, remoteServerState.value))
+        remoteServerState.update((s) => ({
+          ...s,
+          status: 'connected',
+          error: '',
+          serverName: cfg.serverName || (s.serverKind === cfg.mode ? s.serverName : '') || remoteServerDisplayLabel(cfg),
+          serverKind: cfg.mode,
+          capabilities: { download: false, stream: true, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false, transcode: false },
+          counts: { episodes: episodes.length, activeDownloads: 0 },
+          lastSyncedAt: Date.now()
+        }))
+        return { ok: true, episodes, activeDownloads: [] }
+      }
       const { data } = await fetchRemoteJson(cfg, '/remote/v1/library', { token: cfg.token, timeoutMs: 10_000 })
       const episodes = (Array.isArray(data?.episodes) ? data.episodes : []).filter((e) => e && isValidOfflineEpisodeId(String(e.id || '')))
       const activeDownloads = Array.isArray(data?.activeDownloads) ? data.activeDownloads : []
@@ -1386,6 +1766,10 @@ export async function refreshRemoteLibrary ({ quiet = true } = {}) {
       return { ok: false, error: msg }
     } finally {
       inFlightLibrary = null
+      if (libraryRefreshQueued) {
+        libraryRefreshQueued = false
+        refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      }
     }
   })()
   return inFlightLibrary
@@ -1403,6 +1787,11 @@ export async function sendDownloadToRemote (payload, { quiet = false } = {}) {
     return { ok: false, error: 'No remote server configured' }
   }
   const label = remoteServerDisplayLabel(cfg, remoteServerState.value)
+  if (!isShiruCompanionMode(cfg.mode)) {
+    const msg = `${label} is a media library server and cannot accept downloads.`
+    if (!quiet) toast.message(msg)
+    return { ok: false, error: msg }
+  }
   try {
     const { data } = await fetchRemoteJson(cfg, '/remote/v1/downloads', {
       method: 'POST',
@@ -1492,23 +1881,45 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
     else if (prefQuality === 'auto' && meteredCellular) streamQuality = '720p'
   }
   const resumeAt = Math.max(0, Number(startSec) || 0)
-  const externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
-    quality: streamQuality,
-    startSec: streamQuality !== 'original' ? resumeAt : 0
-  })
-  if (!externalStreamUrl) return { ok: false, error: 'Invalid remote stream URL' }
-  const cleanBase = normalizeServerUrl(activeBase)
-  const qs = new URLSearchParams()
-  if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
-  if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
-  const streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
-  const authHeaders = { Authorization: `Bearer ${cfg.token}` }
+  let streamUrl = ''
+  let externalStreamUrl = ''
+  let authHeaders = {}
+  let remoteSubtitles = []
 
-  const remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
-    name: s.name,
-    url: `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}/subtitles/${Number(s.index)}`,
-    headers: authHeaders
-  })).filter((s) => Number.isInteger(Number(s.url.split('/').pop())))
+  if (typeof remoteEp.streamUrl === 'string' && /^https?:\/\//i.test(remoteEp.streamUrl)) {
+    // External NAS / media server protocol (Jellyfin, Emby, Plex, WebDAV, HTTP Directory)
+    streamQuality = 'original'
+    streamUrl = remoteEp.streamUrl
+    externalStreamUrl = (typeof remoteEp.externalUrl === 'string' && /^https?:\/\//i.test(remoteEp.externalUrl))
+      ? remoteEp.externalUrl
+      : remoteEp.streamUrl
+    authHeaders = (remoteEp.headers && typeof remoteEp.headers === 'object') ? { ...remoteEp.headers } : {}
+    remoteSubtitles = (Array.isArray(remoteEp.subtitles) ? remoteEp.subtitles : [])
+      .filter((s) => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url))
+      .map((s) => ({
+        name: s.name || 'Subtitle',
+        url: s.url,
+        headers: (s.headers && typeof s.headers === 'object') ? { ...s.headers } : authHeaders
+      }))
+  } else {
+    externalStreamUrl = buildRemoteStreamUrl(activeBase, remoteEp.id, cfg.token, {
+      quality: streamQuality,
+      startSec: streamQuality !== 'original' ? resumeAt : 0
+    })
+    if (!externalStreamUrl) return { ok: false, error: 'Invalid remote stream URL' }
+    const cleanBase = normalizeServerUrl(activeBase)
+    const qs = new URLSearchParams()
+    if (streamQuality === '720p' || streamQuality === '480p' || streamQuality === 'tv-compat') qs.set('quality', streamQuality)
+    if (streamQuality !== 'original' && resumeAt > 0) qs.set('start', String(Math.floor(resumeAt)))
+    streamUrl = `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}${qs.toString() ? `?${qs.toString()}` : ''}`
+    authHeaders = { Authorization: `Bearer ${cfg.token}` }
+
+    remoteSubtitles = (remoteEp.subtitles || []).map((s) => ({
+      name: s.name,
+      url: `${cleanBase}/remote/v1/stream/${encodeURIComponent(String(remoteEp.id).trim())}/subtitles/${Number(s.index)}`,
+      headers: authHeaders
+    })).filter((s) => Number.isInteger(Number(s.url.split('/').pop())))
+  }
 
   const { nowPlaying, files } = await import('@/components/MediaHandler.svelte')
 
@@ -1577,6 +1988,7 @@ export function tryPlayRemoteEpisode (media, episode, opts = {}) {
     })
     return true
   }
+  if (/offline/i.test(String(networkStatus.value || ''))) return false
   const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
   if (!remoteServerConfigured(cfg) || !cfg.preferRemoteStream) return false
   const hit = findRemoteEpisode(remoteLibraryEpisodes.value, media?.id, episode)
@@ -1588,20 +2000,35 @@ export function tryPlayRemoteEpisode (media, episode, opts = {}) {
 }
 
 /**
- * Look up a remote episode for `(anilistId, episode)` synchronously from the cached remote library.
- * @param {number} anilistId
- * @param {number} episode
- */
-export function getRemoteEpisode (anilistId, episode) {
-  return findRemoteEpisode(remoteLibraryEpisodes.value, anilistId, episode)
-}
-
-/**
  * Initialize background polling for the remote server library when configured.
  */
 export function initRemoteServerClient () {
   if (initialized) return
   initialized = true
+  // Restore TV/device pairing credentials carried across an account-sync reload into a newly created user DB.
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const rawCarry = sessionStorage.getItem('shiru:remoteServerCarryover')
+      if (rawCarry) {
+        sessionStorage.removeItem('shiru:remoteServerCarryover')
+        const parsed = JSON.parse(rawCarry)
+        const fresh = parsed && (Date.now() - (Number(parsed.savedAt) || 0)) < 120_000
+        const carriedCfg = fresh ? normalizeRemoteServerConfig(parsed.remoteServer) : null
+        const currentCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+        if (carriedCfg && remoteServerConfigured(carriedCfg) && !remoteServerConfigured(currentCfg)) {
+          settings.value = {
+            ...settings.value,
+            firstLaunchDone: true,
+            remoteServer: {
+              ...(settings.value?.remoteServer || {}),
+              ...parsed.remoteServer,
+              enabled: true
+            }
+          }
+        }
+      }
+    }
+  } catch {}
   initOfflineCache()
 
   let lastKey = ''
@@ -1610,7 +2037,8 @@ export function initRemoteServerClient () {
     if (pollTimer) clearInterval(pollTimer)
     pollTimer = setInterval(() => {
       refreshRemoteLibrary({ quiet: true }).catch(() => {})
-      syncRemoteProgress().catch(() => {})
+      const curCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+      if (isShiruCompanionMode(curCfg.mode)) syncRemoteProgress().catch(() => {})
     }, 180_000)
     pollTimer.unref?.()
   }
@@ -1636,7 +2064,9 @@ export function initRemoteServerClient () {
 
   const syncTimer = (cfg) => {
     syncWolRelay(cfg)
-    const key = remoteServerConfigured(cfg) ? `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}` : ''
+    const key = remoteServerConfigured(cfg)
+      ? `${cfg.mode}|${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}|${cfg.username || ''}|${cfg.password || ''}`
+      : ''
     if (key === lastKey) return
     lastKey = key
     lastProgressSyncAt = 0
@@ -1660,35 +2090,42 @@ export function initRemoteServerClient () {
       return
     }
     if (bgPaused) return
+    const companion = isShiruCompanionMode(cfg.mode)
+    if (!companion) disconnectRemoteEvents()
     testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
       // Optional zero-friction auto-wake when Shiru opens and the PC is asleep.
-      if (!res?.ok && cfg.autoWakeOnOpen && (cfg.mac || cfg.wakeUrl)) {
+      if (companion && !res?.ok && cfg.autoWakeOnOpen && (cfg.mac || cfg.wakeUrl)) {
         wakeRemotePc().catch(() => {})
       }
     }).catch(() => {})
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
-    refreshRemoteDevices().catch(() => {})
-    syncRemoteProgress().catch(() => {})
-    if (settings.value?.remoteServer?.syncProfile !== false) {
-      syncRemoteProfile({ push: false }).catch(() => {})
+    if (companion) {
+      refreshRemoteDevices().catch(() => {})
+      syncRemoteProgress().catch(() => {})
+      if (settings.value?.remoteServer?.syncProfile !== false) {
+        syncRemoteProfile({ push: false }).catch(() => {})
+      }
+      connectRemoteEvents(cfg)
     }
-    connectRemoteEvents(cfg)
-    // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds).
+    // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds for Shiru PC).
     startPollingTimer()
   }
 
   remoteServerConfig.subscribe(syncTimer)
-  onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
+  onAnimeProgressSaved((entry) => {
+    const curCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+    if (isShiruCompanionMode(curCfg.mode)) queueRemoteProgressPush(entry)
+  })
 
   let clientProfilePushTimer = null
   const scheduleClientProfilePush = () => {
     const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-    if (!remoteServerConfigured(cfg) || cfg.syncProfile === false) return
+    if (!remoteServerConfigured(cfg) || !isShiruCompanionMode(cfg.mode) || cfg.syncProfile === false) return
     if (clientProfilePushTimer) clearTimeout(clientProfilePushTimer)
     clientProfilePushTimer = setTimeout(() => {
       clientProfilePushTimer = null
       const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-      if (!remoteServerConfigured(latestCfg) || latestCfg.syncProfile === false) return
+      if (!remoteServerConfigured(latestCfg) || !isShiruCompanionMode(latestCfg.mode) || latestCfg.syncProfile === false) return
       syncRemoteProfile({ push: true }).catch(() => {})
     }, 1000)
     clientProfilePushTimer.unref?.()

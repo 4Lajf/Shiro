@@ -115,7 +115,7 @@
     />
     <button
       type="button"
-      class="btn btn-square bg-dark-very-light border d-flex align-items-center justify-content-center h-40 sp-combo-toggle"
+      class="btn btn-square bg-dark-very-light border-0 d-flex align-items-center justify-content-center h-40 sp-combo-toggle"
       title="Show saved options"
       on:click={toggleOpen}
       aria-expanded={open}

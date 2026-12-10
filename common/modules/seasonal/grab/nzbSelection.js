@@ -1,5 +1,4 @@
-// The app's own part of an NZB: which of its files a download keeps. nzbManifest.js is shared with the release index server and
-// copied from it byte for byte (scripts/shared-with-server.json); what only the app's downloads use lives here.
+// App-specific NZB file selection helpers built on top of `nzbManifest.js`.
 import { nzbSelectedFiles, nzbSelectionByNames } from './nzbManifest.js'
 import { wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'

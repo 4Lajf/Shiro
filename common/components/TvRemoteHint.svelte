@@ -106,8 +106,8 @@
     gap: 0.9rem;
     padding: 0.65rem 1.25rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: rgba(14, 16, 22, 0.92);
-    border: 0.1rem solid rgba(255, 255, 255, 0.16);
+    background: var(--dark-color, #17191c);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.16);
     box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
     color: rgba(255, 255, 255, 0.9);
     font-size: 1.3rem;
@@ -128,10 +128,10 @@
     align-items: center;
     justify-content: center;
     padding: 0.15rem 0.6rem;
-    border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    color: #ffffff;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 700;

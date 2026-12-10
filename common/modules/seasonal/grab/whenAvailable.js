@@ -2,9 +2,8 @@
  * The app's side of "Download when available" (whenAvailableCore.js holds the rules and the owner's words): the setting, and what
  * a click does.
  */
-import { cache } from '@/modules/cache.js'
 import { getSeasonalSettings, updateSeasonalSettings } from '../settings.js'
-import { askedFrom, isAskedEpisode, withAsked, withoutAsked, askedShows } from './whenAvailableCore.js'
+import { isAskedEpisode, withAsked, withoutAsked } from './whenAvailableCore.js'
 import { rememberEmptyWindow, removeWaitingShow, waitingShows, catchUpWaiting, refreshWaitingShows } from './waitingForRelease.js'
 import Debug from 'debug'
 
@@ -12,12 +11,8 @@ const debug = Debug('ui:seasonal:whenAvailable')
 
 const perShow = () => getSeasonalSettings().perShow || {}
 
-/** The first episode asked for, or null. @param {number} anilistId */
-export const askedFromOf = (anilistId) => askedFrom(perShow(), anilistId)
 /** @param {number} anilistId @param {number} episode */
 export const askedEpisode = (anilistId, episode) => isAskedEpisode(perShow(), anilistId, episode)
-/** The asked-for shows with the app's stored data of each. */
-export const allAskedShows = () => askedShows(perShow(), (id) => cache.getMedia(id))
 
 /**
  * The click: this show's episodes from `episode` on are downloaded when a release exists.

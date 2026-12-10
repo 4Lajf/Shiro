@@ -59,32 +59,30 @@
     gap: 0.35rem;
     padding: 0.25rem;
     margin-bottom: 1.2rem;
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 0.1rem solid rgba(255, 255, 255, 0.06);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
   }
   .width-chip {
     height: 2.7rem;
     padding: 0 1rem;
-    border-radius: 0.4rem;
-    border: 0.1rem solid transparent;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
     background: transparent;
-    color: rgba(232, 232, 234, 0.7);
+    color: hsla(var(--white-color-hsl), 0.7);
     font-size: 1.2rem;
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .width-chip:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .width-chip.active {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .width-chip:focus:not(:focus-visible) {
     outline: none;

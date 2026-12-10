@@ -8,7 +8,7 @@
 </script>
 
 <script>
-  import { onMount, afterUpdate } from 'svelte'
+  import { onMount, afterUpdate, tick } from 'svelte'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { status } from '@/modules/networking.js'
@@ -26,15 +26,13 @@
   import {
     Plug,
     DoorOpen,
-    UserPlus,
+    Link2,
     CircleAlert,
     ClipboardPaste,
     SendHorizontal,
     Check,
     Shield,
-    Lock,
     ArrowRightLeft,
-    ListMusic,
     Plus,
     Trash2,
     FolderOpen,
@@ -94,6 +92,30 @@
   let password = passwordForServer(initialServer())
   let busy = false
   let joinText = ''
+  let serverError = ''
+  let roomError = ''
+  let inviteError = ''
+  let connectError = ''
+  let connectErrorRaw = ''
+  let switchError = ''
+  let authError = ''
+  /** @type {HTMLInputElement | null} */
+  let serverInputEl = null
+  /** @type {HTMLInputElement | null} */
+  let roomInputEl = null
+  /** @type {HTMLInputElement | null} */
+  let inviteInputEl = null
+
+  function onServerChange () { serverError = ''; connectError = ''; connectErrorRaw = '' }
+  function onRoomChange () { roomError = ''; connectError = ''; connectErrorRaw = '' }
+  function onCredentialsChange () { connectError = ''; connectErrorRaw = '' }
+  function onSwitchDraftChange () { switchError = '' }
+  function onControllerPassChange () { authError = '' }
+  $: onServerChange(server)
+  $: onRoomChange(room)
+  $: onCredentialsChange(username, password)
+  $: onSwitchDraftChange(switchRoomDraft)
+  $: onControllerPassChange(controllerPassword)
 
   // Connected room controls
   let chatDraft = ''
@@ -102,14 +124,26 @@
   let logEl = null
   let lastLogId = 0
 
-  let showRoomSwitch = false
+  export let showRoomSwitch = false
   let switchRoomDraft = ''
-  let showControllerAuth = false
+  export let showControllerAuth = false
   let controllerPassword = ''
   let playlistInput = ''
   let showLibraryPicker = false
   let libraryQuery = ''
   let openingVideo = false
+  /** @type {HTMLButtonElement | null} */
+  export let roomSwitchBtnEl = null
+  /** @type {HTMLButtonElement | null} */
+  export let controllerBtnEl = null
+  /** @type {HTMLButtonElement | null} */
+  let libraryBtnEl = null
+  /** @type {HTMLInputElement | null} */
+  let switchRoomInputEl = null
+  /** @type {HTMLInputElement | null} */
+  let controllerPassInputEl = null
+  /** @type {HTMLInputElement | null} */
+  let librarySearchInputEl = null
 
   onMount(() => {
     refreshSyncplayState()
@@ -140,6 +174,11 @@
     ? ($nowPlaying.episode != null ? `${$nowPlaying.title} · Ep ${$nowPlaying.episode}` : $nowPlaying.title)
     : ''
   $: connected = !!$syncplayState?.connected || !!$syncplayState?.reconnecting
+  $: if (!connected) {
+    showRoomSwitch = false
+    showControllerAuth = false
+    showLibraryPicker = false
+  }
   $: users = Object.entries($syncplayState?.users || {})
     .filter(([, info]) => {
       const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
@@ -162,6 +201,10 @@
   $: playlistsEnabled = $syncplayState?.serverFeatures?.sharedPlaylists !== false
   $: maxChatLen = Number($syncplayState?.serverFeatures?.maxChatMessageLength) || 150
   $: managedRoom = String($syncplayState?.room || '').startsWith('+')
+  $: if (!managedRoom && showControllerAuth) {
+    showControllerAuth = false
+    authError = ''
+  }
   $: playlist = $syncplayState?.playlist || []
   $: playlistIndex = $syncplayState?.playlistIndex ?? null
   $: activePlaylistFile = playlistIndex != null && playlist[playlistIndex] ? playlist[playlistIndex] : ''
@@ -390,13 +433,20 @@
       toast.error('Watch Together with Syncplay works only in the desktop app.')
       return
     }
+    if (busy) return
+    serverError = ''
+    roomError = ''
+    connectError = ''
+    connectErrorRaw = ''
     const parsed = parseServerAddress(server)
     if (!parsed) {
-      toast.error('Enter the server address, like syncplay.pl:8997')
+      serverError = 'Enter a server address, like syncplay.pl:8997.'
+      serverInputEl?.focus()
       return
     }
     if (!room.trim()) {
-      toast.error('Enter a room name')
+      roomError = 'Enter a room name.'
+      roomInputEl?.focus()
       return
     }
 
@@ -423,12 +473,12 @@
       }
       if (!res?.ok) {
         console.error('Syncplay connect failed', res?.error)
-        toast.error(plainSyncplayError(res?.error) || 'Could not connect to that server.', {
-          raw: res?.error,
-          duration: 12_000
-        })
+        connectError = plainSyncplayError(res?.error) || 'Could not connect to that server.'
+        connectErrorRaw = String(res?.error || '')
         return
       }
+      connectError = ''
+      connectErrorRaw = ''
       persistLists({
         serverValue: parsed.value,
         roomValue: room,
@@ -442,12 +492,16 @@
     }
   }
 
-  async function disconnect () {
+  export async function disconnect () {
     await disconnectSyncplay()
     showRoomSwitch = false
     showControllerAuth = false
     showLibraryPicker = false
     toast.message('Disconnected from Syncplay')
+  }
+
+  export function copyInvite () {
+    invite()
   }
 
   function invite () {
@@ -609,28 +663,40 @@
 
   async function submitRoomSwitch () {
     const next = switchRoomDraft.trim()
-    if (!next) return
+    if (!next) {
+      switchError = 'Enter a room name.'
+      switchRoomInputEl?.focus()
+      return
+    }
+    switchError = ''
     const res = await changeSyncplayRoom(next)
     if (!res?.ok) {
-      toast.error(res?.error || 'Could not switch rooms')
+      switchError = res?.error || 'Could not switch rooms.'
+      switchRoomInputEl?.focus()
       return
     }
     room = next
     rememberRoom(next)
-    showRoomSwitch = false
     switchRoomDraft = ''
+    closeRoomSwitch()
   }
 
   async function submitControllerAuth () {
     const pass = controllerPassword.trim()
-    if (!pass) return
+    if (!pass) {
+      authError = 'Enter the operator password.'
+      controllerPassInputEl?.focus()
+      return
+    }
+    authError = ''
     const res = await authenticateSyncplayController(pass, $syncplayState?.room)
     if (!res?.ok) {
-      toast.error(res?.error || 'Authentication failed')
+      authError = res?.error || 'Authentication failed.'
+      controllerPassInputEl?.focus()
       return
     }
     controllerPassword = ''
-    showControllerAuth = false
+    closeControllerAuth()
   }
 
   async function addPlaylistItem () {
@@ -680,9 +746,102 @@
     }
   }
 
-  function applyPaste (allowShort = false) {
+  const LOG_FILTERS = ['all', 'chat', 'log']
+  function onLogFilterKey (e, index) {
+    let next = -1
+    if (e.key === 'ArrowRight') next = (index + 1) % LOG_FILTERS.length
+    else if (e.key === 'ArrowLeft') next = (index - 1 + LOG_FILTERS.length) % LOG_FILTERS.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = LOG_FILTERS.length - 1
+    if (next < 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    setLogFilter(LOG_FILTERS[next])
+    e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')?.[next]?.focus()
+  }
+
+  export async function toggleRoomSwitch () {
+    if (showRoomSwitch) {
+      closeRoomSwitch()
+      return
+    }
+    showControllerAuth = false
+    switchError = ''
+    switchRoomDraft = $syncplayState?.room || ''
+    showRoomSwitch = true
+    await tick()
+    switchRoomInputEl?.focus()
+    switchRoomInputEl?.select?.()
+  }
+
+  function closeRoomSwitch () {
+    showRoomSwitch = false
+    switchError = ''
+    roomSwitchBtnEl?.focus()
+  }
+
+  export async function toggleControllerAuth () {
+    if (showControllerAuth) {
+      closeControllerAuth()
+      return
+    }
+    showRoomSwitch = false
+    authError = ''
+    showControllerAuth = true
+    await tick()
+    controllerPassInputEl?.focus()
+  }
+
+  function closeControllerAuth () {
+    showControllerAuth = false
+    authError = ''
+    controllerBtnEl?.focus()
+  }
+
+  async function toggleLibraryPicker () {
+    if (showLibraryPicker) {
+      closeLibraryPicker()
+      return
+    }
+    showLibraryPicker = true
+    await tick()
+    librarySearchInputEl?.focus()
+  }
+
+  function closeLibraryPicker () {
+    showLibraryPicker = false
+    libraryBtnEl?.focus()
+  }
+
+  function markSyncplaySide () {
+    if (typeof document === 'undefined') return {}
+    document.body.classList.add('has-sp-room-side')
+    return {
+      destroy () {
+        if (!document.querySelector('.sp-room-side')) {
+          document.body.classList.remove('has-sp-room-side')
+        }
+      }
+    }
+  }
+
+  function onWindowKey (e) {
+    if (e.defaultPrevented || !connected || e.key !== 'Escape') return
+    if (typeof document !== 'undefined' && document.querySelector('.menu-layer, .bs-layer:not(.is-closing), .modal-soft, [role="dialog"][aria-modal="true"]')) return
+    if (showRoomSwitch) { e.preventDefault(); closeRoomSwitch(); return }
+    if (showControllerAuth) { e.preventDefault(); closeControllerAuth(); return }
+    if (showLibraryPicker) { e.preventDefault(); closeLibraryPicker() }
+  }
+
+  function applyPaste (allowShort = false, showInvalid = false) {
     const text = String(joinText || '').trim()
-    if (!text) return
+    if (!text) {
+      if (showInvalid) {
+        inviteError = 'Paste a shiru://syncplay/ link or server/room.'
+        inviteInputEl?.focus()
+      }
+      return
+    }
     const m = text.match(/shiru:\/\/syncplay\/(.+)/i)
     if (m) {
       const parsed = parseInviteQuery(m[1])
@@ -692,6 +851,7 @@
       }
       if (parsed.room) room = parsed.room
       joinText = ''
+      inviteError = ''
       toast.message('Invite fields filled in')
       return
     }
@@ -702,52 +862,76 @@
       password = passwordForServer(server)
       room = short[2]
       joinText = ''
+      inviteError = ''
       toast.message('Invite fields filled in')
+      return
+    }
+    if (showInvalid) {
+      inviteError = 'Use a shiru://syncplay/ link or server/room.'
+      inviteInputEl?.focus()
     }
   }
 
   function onInviteKey (e) {
     if (e.key === 'Enter') {
       e.preventDefault()
-      applyPaste(true)
+      applyPaste(true, true)
     }
   }
 
   function onInvitePaste () {
-    setTimeout(() => applyPaste(true), 0)
+    inviteError = ''
+    setTimeout(() => applyPaste(true, Boolean(String(joinText || '').trim())), 0)
   }
 
-  $: if (joinText) applyPaste(false)
+  function onJoinTextChange (val) {
+    inviteError = ''
+    if (val) applyPaste(false, false)
+  }
+
+  // Track only `joinText` (never `inviteError`) so setting an inline error on Enter never clears itself.
+  $: onJoinTextChange(joinText)
 </script>
 
+<svelte:window on:keydown={onWindowKey} />
+
 {#if embedded && !connected}
-  <!-- Inside the Watch Together page under its kind cards: framed header + single-row connect form. -->
+  <!-- Inside the Watch Together stage under its mode switch: one compact card (invite, then the four fields and Connect). -->
   <section class='frame embedded-connect' aria-label='Syncplay'>
-    <div class='pane-head embedded-head'>
-      <span class='text-nowrap'>Join a Syncplay room</span>
-      {#if !SUPPORTS.isAndroid}
-        <div class='input-group paste-input embedded-paste ml-auto flex-shrink-0'>
-          <ClipboardPaste size='2.2rem' strokeWidth='2' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+    {#if SUPPORTS.isAndroid}
+      <div class='text-muted py-20 text-center'>Syncplay is available on the desktop app only.</div>
+    {:else}
+      <div class='paste-col embedded-paste-col'>
+        <div class='paste-wrap embedded-paste'>
+          <ClipboardPaste size='1.5rem' strokeWidth='2' class='paste-icon' aria-hidden='true' />
           <input
-            class='form-control bg-dark-very-light pl-40 rounded-1 text-truncate embedded-paste-input'
+            bind:this={inviteInputEl}
+            class='form-control text-truncate paste-field embedded-paste-input'
+            class:is-invalid={!!inviteError}
             bind:value={joinText}
+            aria-label='Paste a Syncplay invite'
+            aria-invalid={inviteError ? 'true' : undefined}
+            aria-describedby={inviteError ? 'sp-invite-error' : undefined}
             placeholder='Paste an invite'
             autocomplete='off'
             spellcheck='false'
             on:paste={onInvitePaste}
             on:keydown={onInviteKey} />
         </div>
-      {/if}
-    </div>
-    {#if SUPPORTS.isAndroid}
-      <div class='text-muted py-20 text-center'>Syncplay is available on the desktop app only.</div>
-    {:else}
-      <form class='connect' on:submit|preventDefault={connect}>
-        <div class='connect-row'>
+        {#if inviteError}
+          <div id='sp-invite-error' class='invite-error' role='alert'>{inviteError}</div>
+        {/if}
+      </div>
+      <div class='embedded-or' aria-hidden='true'><span>or</span></div>
+      <form class='connect embedded-form' on:submit|preventDefault={connect} novalidate>
+        <div class='connect-row embedded-row'>
           <SyncplayCombobox
             id='sp-server'
             label='Server'
+            initialFocus={true}
             bind:value={server}
+            bind:inputEl={serverInputEl}
+            error={serverError}
             placeholder='syncplay.pl:8997'
             options={serverOptions}
             onDelete={deleteServer}
@@ -757,6 +941,8 @@
             id='sp-room'
             label='Room'
             bind:value={room}
+            bind:inputEl={roomInputEl}
+            error={roomError}
             placeholder='Room name'
             options={roomOptions}
             onDelete={deleteRoom}
@@ -775,7 +961,7 @@
             <label class='field-label' for='sp-pass'>Password</label>
             <input
               id='sp-pass'
-              class='form-control bg-dark-very-light rounded-1 h-40 border'
+              class='form-control recessed-input h-40'
               type='password'
               placeholder='Optional'
               bind:value={password}
@@ -787,17 +973,31 @@
                 }
               }} />
           </div>
-          <button
-            class='btn btn-primary d-flex align-items-center justify-content-center h-40 connect-btn'
-            type='submit'
-            disabled={busy || !server.trim() || !room.trim()}>
-            <Plug size='1.6rem' />
-            <span class='font-weight-semi-bold'>{busy ? 'Connecting…' : 'Connect'}</span>
-          </button>
         </div>
+        <button
+          class='btn btn-secondary sp-cta connect-btn embedded-connect-btn'
+          type='submit'
+          aria-disabled={busy ? 'true' : undefined}>
+          <Plug size='1.55rem' />
+          <span>{busy ? 'Connecting…' : 'Connect'}</span>
+        </button>
+        {#if connectError}
+          <div class='error-line connect-error d-flex flex-column font-size-12' role='alert'>
+            <div class='d-flex align-items-center connect-error-head'>
+              <CircleAlert size='1.5rem' class='flex-shrink-0' />
+              <span>{connectError}</span>
+            </div>
+            {#if connectErrorRaw}
+              <ErrorDetails raw={connectErrorRaw} line={connectError} />
+            {/if}
+          </div>
+        {/if}
       </form>
     {/if}
   </section>
+  {#if !SUPPORTS.isAndroid}
+    <div class='embedded-foot text-muted'>For downloaded files. Friends can join from mpv, VLC or MPC.</div>
+  {/if}
 {:else}
 <div
   class='wt-page bg-dark d-flex flex-column h-full w-full overflow-hidden'
@@ -807,10 +1007,11 @@
   on:dragleave={onRoomDragLeave}
   on:drop={onRoomDrop}
 >
-  <div class='room-shell d-flex flex-column flex-1 min-h-0' class:standalone={!bare}>
-    <!-- Room header bar: centered on the exact same 112rem rail as the Watch Together title bar and workspace below. -->
-    <div class='toolbar d-flex align-items-center flex-wrap flex-shrink-0' class:pt-28px={!bare && !$status.match(/offline/i)} class:pt-15={!bare && $status.match(/offline/i)}>
-      {#if !bare}<h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>{/if}
+  <div class='room-shell d-flex flex-column flex-1 min-h-0' class:bare-shell={bare} class:standalone={!bare}>
+    <!-- Standalone header bar (hidden in bare mode, where WatchTogetherLobby renders the single unified page toolbar). -->
+    {#if !bare}
+    <div class='toolbar d-flex align-items-center flex-wrap flex-shrink-0' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+      <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
       {#if connected}
         <div class='room-identity flex-1 mw-0 d-flex flex-column'>
           <div class='room-title-row d-flex align-items-center flex-wrap'>
@@ -832,76 +1033,110 @@
         <div class='room-actions d-flex align-items-center flex-wrap flex-shrink-0'>
           <button
             type='button'
-            class='btn btn-primary d-flex align-items-center tool-btn'
-            on:click={openPlayer}
-          >
-            <Play size='1.5rem' /><span>Open player</span>
-          </button>
-          <button
-            type='button'
+            bind:this={roomSwitchBtnEl}
             class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn'
+            class:active-toggle={showRoomSwitch}
+            aria-expanded={showRoomSwitch}
             disabled={!$syncplayState?.connected}
-            on:click={() => { showRoomSwitch = !showRoomSwitch; showControllerAuth = false; switchRoomDraft = $syncplayState?.room || '' }}
+            on:click={toggleRoomSwitch}
           >
-            <ArrowRightLeft size='1.5rem' /><span>Room</span>
+            <ArrowRightLeft size='1.45rem' /><span>Switch room</span>
           </button>
           {#if managedRoom}
             <button
               type='button'
+              bind:this={controllerBtnEl}
               class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn'
+              class:active-toggle={showControllerAuth}
+              aria-expanded={showControllerAuth}
               disabled={!$syncplayState?.connected}
-              on:click={() => { showControllerAuth = !showControllerAuth; showRoomSwitch = false }}
+              on:click={toggleControllerAuth}
             >
-              <Shield size='1.5rem' /><span>Operator</span>
+              <Shield size='1.45rem' /><span>Operator</span>
             </button>
           {/if}
           <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn' disabled={!$syncplayState?.connected} on:click={invite}>
-            <UserPlus size='1.5rem' /><span>Copy invite</span>
+            <Link2 size='1.45rem' /><span>Copy invite</span>
           </button>
-          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn' on:click={disconnect}>
-            <DoorOpen size='1.5rem' /><span>Leave</span>
+          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn leave-btn' on:click={disconnect}>
+            <DoorOpen size='1.45rem' /><span>Leave</span>
           </button>
         </div>
       {:else if !SUPPORTS.isAndroid}
         <div class='flex-1' />
-        <div class='input-group paste-input h-40 flex-shrink-0'>
-          <ClipboardPaste size='2.6rem' strokeWidth='2' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-          <input
-            class='form-control bg-dark-very-light pl-40 rounded-1 h-40 text-truncate'
-            bind:value={joinText}
-            placeholder='Paste an invite'
-            autocomplete='off'
-            spellcheck='false'
-            on:paste={onInvitePaste}
-            on:keydown={onInviteKey} />
+        <div class='paste-col flex-shrink-0'>
+          <div class='paste-wrap paste-input'>
+            <ClipboardPaste size='1.5rem' strokeWidth='2' class='paste-icon' aria-hidden='true' />
+            <input
+              bind:this={inviteInputEl}
+              class='form-control paste-field h-40 text-truncate'
+              class:is-invalid={!!inviteError}
+              bind:value={joinText}
+              aria-label='Paste a Syncplay invite'
+              aria-invalid={inviteError ? 'true' : undefined}
+              aria-describedby={inviteError ? 'sp-invite-error-standalone' : undefined}
+              placeholder='Paste an invite'
+              autocomplete='off'
+              spellcheck='false'
+              on:paste={onInvitePaste}
+              on:keydown={onInviteKey} />
+          </div>
+          {#if inviteError}
+            <div id='sp-invite-error-standalone' class='invite-error' role='alert'>{inviteError}</div>
+          {/if}
         </div>
       {/if}
     </div>
+    {/if}
 
     {#if connected && (showRoomSwitch || showControllerAuth)}
       <div class='inline-bar d-flex align-items-center flex-wrap flex-shrink-0'>
         {#if showRoomSwitch}
-          <form class='inline-form d-flex align-items-center' on:submit|preventDefault={submitRoomSwitch}>
-            <input
-              type='text'
-              class='form-control bg-dark-very-light h-36 inline-input'
-              placeholder='Room name'
-              bind:value={switchRoomDraft}
-            />
-            <button type='submit' class='btn btn-primary h-36 px-15' disabled={!switchRoomDraft.trim()}>Switch room</button>
-            <button type='button' class='btn btn-link text-muted h-36' on:click={() => { showRoomSwitch = false }}>Cancel</button>
+          <form class='inline-form d-flex flex-column' on:submit|preventDefault={submitRoomSwitch} novalidate>
+            <div class='inline-form-row d-flex align-items-center flex-wrap'>
+              <input
+                bind:this={switchRoomInputEl}
+                type='text'
+                class='form-control recessed-input h-36 inline-input'
+                class:is-invalid={!!switchError}
+                aria-label='Room name'
+                aria-invalid={switchError ? 'true' : undefined}
+                aria-describedby={switchError ? 'sp-switch-error' : undefined}
+                placeholder='Room name'
+                bind:value={switchRoomDraft}
+              />
+              <button type='submit' class='form-control control pointer bg-dark-very-light h-36 inline-submit-btn' class:is-ready={!!switchRoomDraft.trim()} disabled={!$syncplayState?.connected}>Switch room</button>
+              <button type='button' class='picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeRoomSwitch}>
+                <X size='1.45rem' />
+              </button>
+            </div>
+            {#if switchError}
+              <div id='sp-switch-error' class='invite-error' role='alert'>{switchError}</div>
+            {/if}
           </form>
         {/if}
         {#if showControllerAuth}
-          <form class='inline-form d-flex align-items-center' on:submit|preventDefault={submitControllerAuth}>
-            <input
-              type='password'
-              class='form-control bg-dark-very-light h-36 inline-input'
-              placeholder='Room operator password'
-              bind:value={controllerPassword}
-            />
-            <button type='submit' class='btn btn-primary h-36 px-15' disabled={!controllerPassword.trim()}>Authenticate</button>
-            <button type='button' class='btn btn-link text-muted h-36' on:click={() => { showControllerAuth = false }}>Cancel</button>
+          <form class='inline-form d-flex flex-column' on:submit|preventDefault={submitControllerAuth} novalidate>
+            <div class='inline-form-row d-flex align-items-center flex-wrap'>
+              <input
+                bind:this={controllerPassInputEl}
+                type='password'
+                class='form-control recessed-input h-36 inline-input'
+                class:is-invalid={!!authError}
+                aria-label='Room operator password'
+                aria-invalid={authError ? 'true' : undefined}
+                aria-describedby={authError ? 'sp-auth-error' : undefined}
+                placeholder='Room operator password'
+                bind:value={controllerPassword}
+              />
+              <button type='submit' class='form-control control pointer bg-dark-very-light h-36 inline-submit-btn' class:is-ready={!!controllerPassword.trim()} disabled={!$syncplayState?.connected}>Authenticate</button>
+              <button type='button' class='picker-close-btn' title='Cancel' aria-label='Cancel' on:click={closeControllerAuth}>
+                <X size='1.45rem' />
+              </button>
+            </div>
+            {#if authError}
+              <div id='sp-auth-error' class='invite-error' role='alert'>{authError}</div>
+            {/if}
           </form>
         {/if}
       </div>
@@ -910,14 +1145,16 @@
     <!-- `wt-content`, not `content`: the UI library gives `.content` a side margin. -->
     <div class='wt-content flex-1 min-h-0 overflow-hidden d-flex flex-column'>
       {#if SUPPORTS.isAndroid}
-        <div class='text-muted py-40 text-center'>Watch Together is available on the desktop app only.</div>
+        <div class='text-muted py-40 text-center'>Watch Together with Syncplay is available on the desktop app only.</div>
       {:else if !connected}
-        <form class='frame connect' on:submit|preventDefault={connect}>
+        <form class='frame connect' on:submit|preventDefault={connect} novalidate>
           <div class='connect-row'>
             <SyncplayCombobox
               id='sp-server'
               label='Server'
               bind:value={server}
+              bind:inputEl={serverInputEl}
+              error={serverError}
               placeholder='syncplay.pl:8997'
               options={serverOptions}
               onDelete={deleteServer}
@@ -927,6 +1164,8 @@
               id='sp-room'
               label='Room'
               bind:value={room}
+              bind:inputEl={roomInputEl}
+              error={roomError}
               placeholder='Room name'
               options={roomOptions}
               onDelete={deleteRoom}
@@ -945,7 +1184,7 @@
               <label class='field-label' for='sp-pass'>Password</label>
               <input
                 id='sp-pass'
-                class='form-control bg-dark-very-light rounded-1 h-40 border'
+                class='form-control recessed-input h-40'
                 type='password'
                 placeholder='Optional'
                 bind:value={password}
@@ -958,27 +1197,54 @@
                 }} />
             </div>
             <button
-              class='btn btn-primary d-flex align-items-center justify-content-center h-40 connect-btn'
+              class='btn btn-secondary sp-cta d-flex align-items-center justify-content-center h-40 connect-btn'
               type='submit'
-              disabled={busy || !server.trim() || !room.trim()}>
-              <Plug size='1.6rem' />
-              <span class='font-weight-semi-bold'>{busy ? 'Connecting…' : 'Connect'}</span>
+              aria-disabled={busy ? 'true' : undefined}>
+              <Plug size='1.55rem' />
+              <span>{busy ? 'Connecting…' : 'Connect'}</span>
             </button>
           </div>
-          <div class='hint text-muted font-size-12'>Plays pre-downloaded files directly in Shiru and syncs with friends on Shiru, mpv, VLC, or MPC.</div>
+          {#if connectError}
+            <div class='error-line connect-error d-flex flex-column font-size-12' role='alert'>
+              <div class='d-flex align-items-center connect-error-head'>
+                <CircleAlert size='1.5rem' class='flex-shrink-0' />
+                <span>{connectError}</span>
+              </div>
+              {#if connectErrorRaw}
+                <ErrorDetails raw={connectErrorRaw} line={connectError} />
+              {/if}
+            </div>
+          {/if}
+          <div class='hint text-muted font-size-12'>For downloaded files. Friends can join from mpv, VLC or MPC.</div>
         </form>
       {:else}
         <div class='room-grid flex-1 min-h-0'>
           <!-- Left primary column: Chat & Room Activity Log -->
           <section class='frame chat-pane d-flex flex-column min-h-0' aria-label='Syncplay chat and room log'>
-            <div class='pane-head justify-content-between'>
-              <div class='d-flex align-items-center pane-head-left'>
-                <span>Chat &amp; log</span>
+            <div class='pane-head justify-content-between chat-pane-head'>
+              <div class='d-flex align-items-center flex-wrap pane-head-left mw-0'>
+                {#if bare}
+                  <span class='pane-room-name text-truncate' title={$syncplayState.room}>{$syncplayState.room}</span>
+                  {#if $syncplayState.reconnecting}
+                    <span class='status-flag status-amber'>Reconnecting…</span>
+                  {:else}
+                    <span class='playback-meta d-inline-flex align-items-center' class:is-playing={!$syncplayClock.paused}>
+                      <span class='state-dot' aria-hidden='true'></span>
+                      <span>{$syncplayClock.paused ? 'Paused' : 'Playing'}</span>
+                      <span class='tabular-clock'>{formatClock($syncplayClock.position)}</span>
+                    </span>
+                  {/if}
+                  {#if $syncplayState.host}
+                    <span class='meta-quiet text-truncate'>· {formatServerHost($syncplayState.host, $syncplayState.port)}</span>
+                  {/if}
+                {:else}
+                  <span>Chat &amp; log</span>
+                {/if}
               </div>
-              <div class='log-filters d-flex align-items-center' role='tablist' aria-label='Filter room log'>
-                <button type='button' role='tab' aria-selected={logFilter === 'all'} class='filter-btn' class:active={logFilter === 'all'} on:click={() => setLogFilter('all')}>All</button>
-                <button type='button' role='tab' aria-selected={logFilter === 'chat'} class='filter-btn' class:active={logFilter === 'chat'} on:click={() => setLogFilter('chat')}>Chat</button>
-                <button type='button' role='tab' aria-selected={logFilter === 'log'} class='filter-btn' class:active={logFilter === 'log'} on:click={() => setLogFilter('log')}>Log</button>
+              <div class='log-filters d-flex align-items-center flex-shrink-0' role='tablist' aria-label='Filter room log'>
+                <button type='button' role='tab' aria-selected={logFilter === 'all'} tabindex={logFilter === 'all' ? 0 : -1} class='filter-btn' class:active={logFilter === 'all'} on:click={() => setLogFilter('all')} on:keydown={(e) => onLogFilterKey(e, 0)}>All</button>
+                <button type='button' role='tab' aria-selected={logFilter === 'chat'} tabindex={logFilter === 'chat' ? 0 : -1} class='filter-btn' class:active={logFilter === 'chat'} on:click={() => setLogFilter('chat')} on:keydown={(e) => onLogFilterKey(e, 1)}>Chat</button>
+                <button type='button' role='tab' aria-selected={logFilter === 'log'} tabindex={logFilter === 'log' ? 0 : -1} class='filter-btn' class:active={logFilter === 'log'} on:click={() => setLogFilter('log')} on:keydown={(e) => onLogFilterKey(e, 2)}>Log</button>
               </div>
             </div>
 
@@ -1005,7 +1271,8 @@
             <div class='chat-bar d-flex align-items-center'>
               <input
                 type='text'
-                class='form-control bg-dark-very-light chat-input flex-1 mw-0'
+                class='form-control recessed-input chat-input flex-1 mw-0'
+                aria-label='Send a chat message'
                 bind:value={chatDraft}
                 maxlength={maxChatLen}
                 disabled={!$syncplayState?.connected || !chatEnabled}
@@ -1015,20 +1282,21 @@
               />
               <button
                 type='button'
-                class='btn btn-primary send-btn d-inline-flex align-items-center justify-content-center'
+                class='form-control control pointer bg-dark-very-light send-btn d-inline-flex align-items-center justify-content-center'
+                class:is-ready={!!($syncplayState?.connected && chatEnabled && chatDraft.trim())}
                 title='Send'
                 aria-label='Send'
                 disabled={!$syncplayState?.connected || !chatEnabled || !chatDraft.trim()}
                 on:click={submitChat}
               >
-                <SendHorizontal size='1.6rem' />
+                <SendHorizontal size='1.55rem' />
               </button>
             </div>
           </section>
 
           <!-- Right column: Playback first, then People in room, then Shared playlist. -->
-          <aside class='side-col d-flex flex-column min-h-0 overflow-y-auto'>
-            <!-- 1. Episode / Shiru Player Focal Card -->
+          <aside use:markSyncplaySide class='side-col sp-room-side d-flex flex-column min-h-0 overflow-y-auto'>
+            <!-- 1. Episode / Shiru Player Focal Card (sole solid primary CTA on screen) -->
             <section class='frame episode-pane flex-shrink-0' class:drop-active={isDraggingRoom && !isDraggingPlaylist} aria-label='Your episode'>
               <div class='pane-head justify-content-between'>
                 <span>{isDraggingRoom && !isDraggingPlaylist ? 'Drop video to play' : 'Episode'}</span>
@@ -1054,11 +1322,11 @@
                     </div>
                     <button
                       type='button'
-                      class='btn btn-primary match-btn'
+                      class='match-btn'
                       disabled={openingVideo}
                       on:click={() => handleOpenCandidate(suggestedTarget.candidate)}
                     >
-                      <Play size='1.35rem' /><span>Open match</span>
+                      <Play size='1.3rem' /><span>Open match</span>
                     </button>
                   </div>
                 {/if}
@@ -1078,7 +1346,7 @@
                     {/if}
                   </div>
                   <div class='episode-actions'>
-                    <button type='button' class='btn btn-primary episode-primary-btn flex-1' on:click={openPlayer}>
+                    <button type='button' class='btn btn-secondary sp-cta episode-primary-btn flex-1' on:click={openPlayer}>
                       <Play size='1.5rem' /><span>Open player</span>
                     </button>
                     <button
@@ -1086,6 +1354,7 @@
                       class='form-control control pointer episode-sec-btn'
                       class:ready-active={isReady}
                       class:bg-dark-very-light={!isReady}
+                      aria-pressed={isReady}
                       disabled={!$syncplayState?.connected}
                       on:click={toggleReady}
                     >
@@ -1103,19 +1372,21 @@
                     </button>
                     <button
                       type='button'
+                      bind:this={libraryBtnEl}
                       class='form-control bg-dark-very-light control pointer episode-sec-btn'
                       class:active-toggle={showLibraryPicker}
-                      on:click={() => { showLibraryPicker = !showLibraryPicker }}
+                      aria-expanded={showLibraryPicker}
+                      on:click={toggleLibraryPicker}
                     >
                       <Library size='1.5rem' /><span>Library</span>
                     </button>
                   </div>
                 {:else}
-                  <p class='episode-empty-copy text-muted'>Open or drop a video file here to play directly in Shiru and sync with this room.</p>
+                  <p class='episode-empty-copy text-muted'>Open or drop a video file here to play in Shiru and sync with this room.</p>
                   <div class='episode-actions'>
                     <button
                       type='button'
-                      class='btn btn-primary episode-primary-btn flex-1'
+                      class='btn btn-secondary sp-cta episode-primary-btn flex-1'
                       disabled={openingVideo}
                       on:click={handleBrowseVideo}
                     >
@@ -1123,9 +1394,11 @@
                     </button>
                     <button
                       type='button'
+                      bind:this={libraryBtnEl}
                       class='form-control bg-dark-very-light control pointer episode-sec-btn'
                       class:active-toggle={showLibraryPicker}
-                      on:click={() => { showLibraryPicker = !showLibraryPicker }}
+                      aria-expanded={showLibraryPicker}
+                      on:click={toggleLibraryPicker}
                     >
                       <Library size='1.5rem' /><span>Library</span>
                     </button>
@@ -1135,6 +1408,7 @@
                     class='form-control control pointer episode-sec-btn w-full'
                     class:ready-active={isReady}
                     class:bg-dark-very-light={!isReady}
+                    aria-pressed={isReady}
                     disabled={!$syncplayState?.connected}
                     on:click={toggleReady}
                   >
@@ -1147,13 +1421,15 @@
                     <div class='picker-search-row'>
                       <Search size='1.4rem' class='picker-search-icon' />
                       <input
+                        bind:this={librarySearchInputEl}
                         type='text'
-                        class='form-control bg-dark-very-light picker-search-input'
+                        class='form-control recessed-input picker-search-input'
+                        aria-label='Filter downloaded episodes'
                         placeholder='Filter downloaded episodes…'
                         bind:value={libraryQuery}
                         autocomplete='off'
                       />
-                      <button type='button' class='picker-close-btn' aria-label='Close library picker' on:click={() => { showLibraryPicker = false }}>
+                      <button type='button' class='picker-close-btn' aria-label='Close library picker' on:click={closeLibraryPicker}>
                         <X size='1.4rem' />
                       </button>
                     </div>
@@ -1202,7 +1478,7 @@
                 {/if}
 
                 {#if $syncplayState?.lastError && (!$syncplayState?.connected || $syncplayState?.reconnecting)}
-                  <div class='error-line d-flex align-items-center font-size-13 rounded-1'>
+                  <div class='error-line d-flex align-items-center font-size-13'>
                     <CircleAlert class='flex-shrink-0' size='1.6rem' />
                     <span>{plainSyncplayError($syncplayState.lastError)}</span>
                   </div>
@@ -1211,7 +1487,7 @@
               </div>
             </section>
 
-            <!-- 2. People in room (natural compact height, no empty void) -->
+            <!-- 2. People in room -->
             <section class='frame people-pane flex-shrink-0' aria-label='In room'>
               <div class='pane-head'>In room<span class='head-count'>{users.length}</span></div>
               <div class='people-scroll overflow-y-auto'>
@@ -1225,7 +1501,7 @@
                       </span>
                       <div class='mw-0 flex-1'>
                         <div class='person-head d-flex align-items-center flex-wrap'>
-                          <span class='font-weight-semi-bold text-white text-truncate'>{user.name}</span>
+                          <span class='person-name font-weight-semi-bold text-truncate'>{user.name}</span>
                           {#if user.name === $syncplayState?.username}<span class='meta-quiet'>You</span>{/if}
                           {#if user.controller}<span class='status-inline status-blue'>Operator</span>{/if}
                           {#if user.isReady === true}
@@ -1255,7 +1531,7 @@
                     </div>
                   {/each}
                 {:else}
-                  <div class='text-muted font-size-13 px-15 py-12'>Waiting for the room list…</div>
+                  <div class='text-muted font-size-13 sp-empty-pad'>Waiting for the room list…</div>
                 {/if}
               </div>
             </section>
@@ -1271,7 +1547,6 @@
               on:drop={onPlaylistDrop}
             >
               <div class='pane-head'>
-                <ListMusic size='1.4rem' />
                 <span>{isDraggingPlaylist ? 'Drop videos to queue' : 'Shared playlist'}</span>
                 <span class='head-count'>{playlist.length}</span>
               </div>
@@ -1280,8 +1555,8 @@
                   <div class='playlist-items overflow-y-auto'>
                     {#each playlist as item, idx (`${idx}:${item}`)}
                       <div class='playlist-row d-flex align-items-center' class:active={idx === playlistIndex}>
-                        <button type='button' class='playlist-select flex-1 mw-0 text-truncate' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
-                          <span class='text-muted mr-5 tabular-clock'>{idx + 1}.</span>{item}
+                        <button type='button' class='playlist-select flex-1 mw-0 text-truncate' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
+                          <span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}
                         </button>
                         <button type='button' class='btn btn-square btn-link text-muted playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
                           <Trash2 size='1.3rem' />
@@ -1295,7 +1570,8 @@
                 <form class='playlist-add d-flex align-items-center' on:submit|preventDefault={addPlaylistItem}>
                   <input
                     type='text'
-                    class='form-control bg-dark-very-light h-32 flex-1 mw-0 font-size-12'
+                    class='form-control recessed-input h-32 flex-1 mw-0 font-size-12'
+                    aria-label='Add filename to playlist'
                     disabled={!$syncplayState?.connected || !playlistsEnabled}
                     placeholder={playlistsEnabled ? (ownFile || torrentName || 'Add filename to playlist…') : 'Shared playlists are disabled on this server'}
                     bind:value={playlistInput}
@@ -1324,17 +1600,63 @@
   .wt-page {
     white-space: normal;
   }
-  /* Centered 112rem workspace rail matching WatchTogetherLobby toolbar & landing proportions. */
+  /* Standalone uses a 112rem rail; bare mode inside WatchTogetherLobby aligns full-width to its 2rem toolbar gutter. */
   .room-shell {
     width: 100%;
     max-width: 112rem;
     margin: 0 auto;
-    padding: 0 2rem 5.2rem;
+    padding: 0 2rem 4.8rem;
     gap: 1.4rem;
+  }
+  .room-shell.bare-shell {
+    max-width: none;
+    margin: 0;
+    padding-bottom: 2rem;
+  }
+  .room-shell.bare-shell .inline-bar {
+    justify-content: flex-end;
   }
   .toolbar {
     gap: 1rem 1.4rem;
     padding: 0.4rem 0 0;
+  }
+  .paste-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-width: 100%;
+  }
+  .paste-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .paste-wrap :global(.paste-icon) {
+    position: absolute;
+    left: 1rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56));
+    pointer-events: none;
+    z-index: 1;
+  }
+  .paste-field {
+    width: 100%;
+    padding-left: 3.2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background-color: var(--dark-color, #17191c) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
+  .paste-field:focus {
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3) !important;
+  }
+  .paste-field.is-invalid {
+    border-color: var(--danger-color-light, #e53953) !important;
+  }
+  .invite-error {
+    font-size: 1.15rem;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   .paste-input {
     width: min(30rem, 30vw);
@@ -1347,91 +1669,170 @@
     gap: 1rem;
   }
   .room-name {
-    font-size: 1.9rem;
+    font-size: 1.8rem;
     line-height: 1.2;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
   }
   .room-submeta {
-    gap: 0.9rem;
+    gap: 0.8rem;
     line-height: 1.3;
-  }
-  .meta-inline {
-    gap: 0.35rem;
   }
   .playback-meta {
     gap: 0.55rem;
     font-size: 1.25rem;
     font-weight: 500;
-    color: var(--dm-muted-text-color, hsla(0, 0%, 100%, 0.68));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
   }
   .playback-meta.is-playing {
-    color: #bbf7d0;
+    color: var(--completed-color, #67d453);
   }
   .state-dot {
     width: 0.65rem;
     height: 0.65rem;
     border-radius: 50%;
-    background: hsla(0, 0%, 100%, 0.32);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.32);
     flex-shrink: 0;
   }
   .playback-meta.is-playing .state-dot {
-    background: #4ade80;
+    background: var(--completed-color, #67d453);
   }
   .tabular-clock {
     font-variant-numeric: tabular-nums;
   }
   .room-actions {
-    gap: 0.7rem;
+    gap: 0.6rem;
   }
   .tool-btn {
     gap: 0.55rem;
     width: auto;
-    height: 3.4rem;
+    height: var(--button-height, 3.2rem);
     flex-shrink: 0;
     padding: 0 1.2rem;
+    font-size: 1.3rem;
+    font-weight: 500;
+    border: 0 !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ready-active {
-    background: rgba(74, 222, 128, 0.22);
-    background: color-mix(in srgb, #4ade80 20%, var(--dark-color-very-light, #26282e));
-    color: #bbf7d0;
-    border-color: rgba(74, 222, 128, 0.42);
-    border-color: color-mix(in srgb, #4ade80 42%, transparent);
+    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.16) !important;
+    color: var(--completed-color, #67d453) !important;
+    border: 0 !important;
   }
   .inline-bar {
     gap: 1rem;
   }
   .inline-form {
+    gap: 0.35rem;
+    width: 100%;
+    max-width: 44rem;
+  }
+  .inline-form-row {
     gap: 0.6rem;
+    width: 100%;
   }
   .inline-input {
-    width: 24rem;
+    width: min(24rem, 100%);
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+  .inline-submit-btn {
+    width: auto;
+    padding: 0 1.4rem;
+    font-size: 1.3rem;
+    font-weight: 600;
+    flex-shrink: 0;
+    border: 0 !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .inline-submit-btn.is-ready {
+    background: var(--gray-color-light, #3a3d44) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+  }
+  .inline-submit-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   .h-36 { height: 3.6rem; }
   .h-32 { height: 3.2rem; }
 
+  .recessed-input {
+    border-radius: var(--base-border-radius, 0.4rem);
+    background-color: var(--dark-color, #17191c) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    transition: border-color 0.14s ease;
+  }
+  .recessed-input:focus {
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3) !important;
+  }
+  .recessed-input.is-invalid {
+    border-color: var(--danger-color-light, #e53953) !important;
+  }
+
   .frame {
-    background: var(--dark-color, #17191c);
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 0.4rem;
+    background: var(--dark-color-light, #202327);
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .connect {
-    padding: 1.4rem 1.6rem 1.2rem;
+    padding: 1.8rem 2rem 1.6rem;
   }
+  /* Compact card on the centred Watch Together stage, same width and rhythm as the Online lobby card. */
   .embedded-connect {
     overflow: visible;
+    display: flex;
+    flex-direction: column;
+    gap: 1.4rem;
+    padding: 2.4rem;
   }
-  .embedded-head {
-    align-items: center;
-    min-height: 4.6rem;
-    padding-top: 0.6rem;
-    padding-bottom: 0.6rem;
+  .embedded-paste-col {
+    width: 100%;
   }
   .embedded-paste {
-    width: min(26rem, 40%);
-    height: 3.2rem;
+    width: 100%;
   }
   .embedded-paste-input {
-    height: 3.2rem;
+    height: max(var(--input-height, 0px), 4rem);
+    font-size: 1.4rem;
+  }
+  .embedded-or {
+    display: flex;
+    align-items: center;
+    gap: 1.2rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.62));
+    font-size: 1.2rem;
+    font-weight: 600;
+  }
+  .embedded-or::before,
+  .embedded-or::after {
+    content: '';
+    flex: 1;
+    height: 0.1rem;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+  }
+  .connect.embedded-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.4rem;
+    padding: 0;
+  }
+  .connect-row.embedded-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1.2rem;
+  }
+  .connect-btn.embedded-connect-btn {
+    width: 100%;
+    margin-top: 0.2rem;
+  }
+  .embedded-connect .connect-error {
+    margin-top: 0;
+  }
+  .embedded-foot {
+    display: flex;
+    justify-content: center;
+    font-size: 1.25rem;
+    line-height: 1.4;
+    text-align: center;
   }
   .embedded-connect :global(button:hover),
   .embedded-connect :global(input:hover),
@@ -1442,7 +1843,67 @@
     display: grid;
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
     gap: 1rem;
-    align-items: end;
+    align-items: start;
+  }
+  .connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 2.25rem;
+    gap: 0.6rem;
+    padding: 0 2rem;
+  }
+  /* Primary call to action (Connect, Open player, Open video file): Shiru's white button with dark ink, never a blue fill. */
+  .sp-cta {
+    height: max(var(--input-height, 0px), 4rem);
+    border: 0 !important;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    color: var(--dark-color, #17191c) !important;
+    font-size: 1.4rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    box-shadow: none;
+    transition: background-color 0.14s ease, opacity 0.14s ease;
+  }
+  .sp-cta :global(svg) { color: inherit; }
+  .sp-cta:disabled { opacity: 0.5; cursor: default; }
+  @media (hover: hover) {
+    .sp-cta:hover:not(:disabled):not([aria-disabled='true']) {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.86) !important;
+    }
+  }
+  /* Android TV: the white CTA rests in translucent slate and turns solid white only when focused (css.css TV primary rule). */
+  :global(:root.tv) .sp-cta {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tv-primary-rest-border, transparent) !important;
+  }
+  :global(:root.tv) .sp-cta:focus {
+    outline: none !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .sp-cta.embedded-connect-btn:focus {
+    transform: none !important;
+  }
+  .connect-btn[aria-disabled='true'] {
+    opacity: 0.65;
+    cursor: default;
+  }
+  .connect-error {
+    margin-top: 1rem;
+    gap: 0.5rem;
+  }
+  .connect-error-head {
+    gap: 0.7rem;
+  }
+  :global(:root:not(.tv):not(.phone)) .connect-btn:focus-visible,
+  :global(:root:not(.tv):not(.phone)) .episode-primary-btn:focus-visible {
+    box-shadow: 0 0 0 0.2rem var(--dark-color-light, #202327), 0 0 0 0.4rem hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84) !important;
   }
   @media (max-width: 1100px) {
     .connect-row {
@@ -1450,33 +1911,34 @@
     }
     .connect-btn {
       grid-column: 1 / -1;
+      margin-top: 0.4rem;
     }
   }
-  :global(:root.tv) .connect-row {
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-  :global(:root.tv) .connect-btn {
-    grid-column: auto;
+  @media (max-width: 560px) {
+    .connect-row,
+    .connect-row.embedded-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .embedded-connect {
+      padding: 1.8rem;
+    }
   }
   .field-label {
     display: block;
     font-size: 1.2rem;
     font-weight: 600;
-    color: var(--dm-muted-text-color);
-    margin-bottom: 0.4rem;
-  }
-  .connect-btn {
-    gap: 0.6rem;
-    padding: 0 2rem;
+    line-height: 1.5;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
+    margin-bottom: 0.45rem;
   }
   .hint {
-    margin-top: 1rem;
+    margin-top: 1.2rem;
   }
 
-  /* Connected 2-column workspace: chat/log on left, Episode -> In room -> Playlist on right. */
+  /* Connected 2-column workspace: chat/log on left, 35rem Episode -> In room -> Playlist on right (matches Online lobby). */
   .room-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(32rem, 37rem);
+    grid-template-columns: minmax(0, 1fr) 35rem;
     gap: 1.6rem;
     min-height: 0;
   }
@@ -1496,16 +1958,25 @@
     padding: 0.9rem 1.4rem;
     font-size: 1.3rem;
     font-weight: 600;
-    background: hsla(0, 0%, 100%, 0.03);
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.88);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.025);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
     flex-shrink: 0;
   }
+  .chat-pane-head {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
   .pane-head-left {
-    gap: 0.6rem;
+    gap: 0.65rem;
+  }
+  .pane-room-name {
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    max-width: 28rem;
   }
   .head-count {
-    font-size: 1.15rem;
-    opacity: 0.65;
+    font-size: 1.2rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
     font-variant-numeric: tabular-nums;
   }
   .log-filters {
@@ -1514,20 +1985,22 @@
   .filter-btn {
     border: 0;
     background: transparent;
-    color: var(--dm-muted-text-color, hsla(0, 0%, 100%, 0.6));
-    font-size: 1.15rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    font-size: 1.2rem;
     font-weight: 600;
-    padding: 0.3rem 0.75rem;
-    border-radius: 0.4rem;
+    padding: 0.35rem 0.8rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     cursor: pointer;
   }
-  .filter-btn:hover {
-    color: #fff;
-    background: hsla(0, 0%, 100%, 0.06);
+  @media (hover: hover) {
+    .filter-btn:hover {
+      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
+    }
   }
   .filter-btn.active {
-    color: #fff;
-    background: hsla(0, 0%, 100%, 0.12);
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--gray-color-light, #3a3d44);
   }
 
   .log-scroll {
@@ -1550,36 +2023,35 @@
     word-break: break-word;
   }
   .log-time {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
-    opacity: 0.6;
   }
   .log-user {
-    color: #93c5fd;
+    color: var(--tertiary-color-very-light, #b7d7fd);
     flex-shrink: 0;
   }
   .log-row.own-chat .log-user {
-    color: #4ade80;
+    color: var(--completed-color, #67d453);
   }
   .log-text {
-    color: rgba(255, 255, 255, 0.92);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.92);
     white-space: pre-wrap;
   }
   .log-sys-text {
-    color: var(--dm-muted-text-color, hsla(0, 0%, 100%, 0.64));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.64));
     font-size: 1.25rem;
   }
-  .log-sync .log-sys-text { color: rgba(255, 255, 255, 0.84); }
-  .log-ready .log-sys-text { color: #86efac; }
-  .log-unready .log-sys-text { color: #fca5a5; }
-  .log-error .log-sys-text { color: #fca5a5; }
-  .log-motd .log-sys-text { color: #fde68a; }
+  .log-sync .log-sys-text { color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84); }
+  .log-ready .log-sys-text { color: var(--completed-color, #67d453); }
+  .log-unready .log-sys-text { color: var(--danger-ink, hsl(352, 90%, 76%)); }
+  .log-error .log-sys-text { color: var(--danger-ink, hsl(352, 90%, 76%)); }
+  .log-motd .log-sys-text { color: var(--warning-color, #d4b017); }
 
   .chat-bar {
     gap: 0.8rem;
     padding: 1rem 1.2rem;
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
     flex-shrink: 0;
   }
   .chat-input {
@@ -1590,18 +2062,27 @@
     height: 3.6rem;
     padding: 0;
     flex-shrink: 0;
+    border: 0 !important;
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .send-btn.is-ready {
+    background-color: var(--gray-color-light, #3a3d44) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+  }
+  .send-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   /* Episode focal card */
   .frame.drop-active {
-    border-color: var(--primary-color, #2563eb);
-    border-color: color-mix(in srgb, var(--primary-color, #2563eb) 72%, #fff 14%);
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.4);
     border-style: dashed;
-    background: var(--dark-color-light, #1e2024);
-    background: color-mix(in srgb, var(--primary-color, #2563eb) 7%, var(--dark-color-light, #1e2024));
+    background: var(--dark-color-very-light, #26282e);
   }
   .episode-body {
-    padding: 1.3rem 1.4rem 1.4rem;
+    padding: 1.4rem;
     display: flex;
     flex-direction: column;
     gap: 1rem;
@@ -1611,30 +2092,25 @@
     align-items: center;
     gap: 1rem;
     padding: 0.9rem 1rem;
-    border-radius: 0.4rem;
-    background: rgba(37, 99, 235, 0.16);
-    background: color-mix(in srgb, var(--primary-color, #2563eb) 14%, transparent);
-    border: 0.1rem solid rgba(37, 99, 235, 0.36);
-    border: 0.1rem solid color-mix(in srgb, var(--primary-color, #2563eb) 34%, transparent);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light, #26282e);
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
   }
   .match-copy {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.2rem;
   }
   .match-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
     font-size: 1.15rem;
     font-weight: 600;
-    color: #93c5fd;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
   }
   .match-name {
     font-size: 1.25rem;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
   }
   .match-btn {
     display: inline-flex;
@@ -1642,9 +2118,29 @@
     gap: 0.45rem;
     height: 3.2rem;
     padding: 0 1.1rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: var(--gray-color-light, #3a3d44);
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
     font-size: 1.25rem;
     font-weight: 600;
+    cursor: pointer;
     flex-shrink: 0;
+  }
+  @media (hover: hover) {
+    .match-btn:hover:not(:disabled) {
+      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1));
+    }
+  }
+  .tool-btn:disabled,
+  .episode-sec-btn:disabled,
+  .match-btn:disabled,
+  .picker-row:disabled,
+  .picker-add-btn:disabled,
+  .peer-open-btn:disabled,
+  .playlist-select:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   .now-playing-info {
     display: flex;
@@ -1655,11 +2151,11 @@
   .episode-show {
     font-size: 1.45rem;
     font-weight: 600;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
   }
   .episode-filename {
     font-size: 1.28rem;
-    color: rgba(255, 255, 255, 0.86);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.86);
   }
   .episode-empty-copy {
     margin: 0;
@@ -1679,7 +2175,6 @@
     height: 3.6rem;
     padding: 0 1.4rem;
     font-size: 1.35rem;
-    font-weight: 600;
   }
   .episode-sec-btn {
     display: inline-flex;
@@ -1692,10 +2187,12 @@
     font-size: 1.3rem;
     font-weight: 500;
     flex-shrink: 0;
+    border: 0 !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .active-toggle {
-    border-color: hsla(0, 0%, 100%, 0.24) !important;
     background: var(--gray-color-light, #3a3d44) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
   }
 
   /* Inline Library picker */
@@ -1704,7 +2201,7 @@
     flex-direction: column;
     gap: 0.7rem;
     padding-top: 0.9rem;
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
   }
   .picker-search-row {
     display: flex;
@@ -1715,7 +2212,7 @@
   .picker-search-row :global(.picker-search-icon) {
     position: absolute;
     left: 1rem;
-    color: hsla(0, 0%, 100%, 0.45);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.5));
     pointer-events: none;
   }
   .picker-search-input {
@@ -1729,18 +2226,20 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 3rem;
-    height: 3rem;
+    width: 3.2rem;
+    height: 3.2rem;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.65);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
     cursor: pointer;
     flex-shrink: 0;
   }
-  .picker-close-btn:hover {
-    background: hsla(0, 0%, 100%, 0.08);
-    color: #fff;
+  @media (hover: hover) {
+    .picker-close-btn:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    }
   }
   .picker-list {
     max-height: 18rem;
@@ -1761,15 +2260,17 @@
     text-align: left;
     padding: 0.65rem 0.85rem;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
     cursor: pointer;
     flex: 1;
     min-width: 0;
   }
-  .picker-row:hover {
-    background: hsla(0, 0%, 100%, 0.07);
+  @media (hover: hover) {
+    .picker-row:hover:not(:disabled) {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07);
+    }
   }
   .picker-add-btn {
     display: inline-flex;
@@ -1778,22 +2279,24 @@
     width: 2.8rem;
     height: 2.8rem;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.6);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
     cursor: pointer;
     flex-shrink: 0;
   }
-  .picker-add-btn:hover {
-    background: hsla(0, 0%, 100%, 0.09);
-    color: #fff;
+  @media (hover: hover) {
+    .picker-add-btn:hover:not(:disabled) {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.09);
+      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    }
   }
   .picker-row-title {
     font-size: 1.25rem;
     font-weight: 500;
   }
   .picker-row-sub {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
   }
   .picker-empty {
     padding: 0.8rem 0.4rem;
@@ -1806,8 +2309,8 @@
   }
   .person {
     gap: 1rem;
-    padding: 0.85rem 1.4rem;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    padding: 0.9rem 1.4rem;
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
   }
   .person:last-child {
     border-bottom: 0;
@@ -1816,6 +2319,9 @@
     gap: 0.6rem;
     font-size: 1.35rem;
   }
+  .person-name {
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
   .person-file {
     margin-top: 0.15rem;
   }
@@ -1823,59 +2329,61 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 3.1rem;
-    height: 3.1rem;
+    width: 3.2rem;
+    height: 3.2rem;
     border-radius: 50%;
     font-weight: 700;
     font-size: 1.3rem;
-    background: hsla(0, 0%, 100%, 0.08);
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--dark-color-very-light, #26282e);
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
   }
   .meta-quiet {
     font-size: 1.15rem;
-    color: var(--dm-muted-text-color, hsla(0, 0%, 100%, 0.52));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56));
   }
   .status-inline {
     font-size: 1.15rem;
     font-weight: 600;
   }
-  .status-green { color: #86efac; }
-  .status-red { color: #fca5a5; }
-  .status-blue { color: #93c5fd; }
-  .status-amber { color: #fde68a; }
+  .status-green { color: var(--completed-color, #67d453); }
+  .status-red { color: var(--danger-ink, hsl(352, 90%, 76%)); }
+  .status-blue { color: var(--tertiary-color-very-light, #b7d7fd); }
+  .status-amber { color: var(--warning-color, #d4b017); }
   .status-flag {
     display: inline-block;
     padding: 0.2rem 0.55rem;
-    border-radius: 0.4rem;
-    font-size: 1.1rem;
+    border-radius: 0.3rem;
+    font-size: 1.15rem;
     font-weight: 600;
     line-height: 1.2;
-    background: rgba(251, 191, 36, 0.18);
-    background: color-mix(in srgb, #fbbf24 18%, transparent);
-    color: #fde68a;
+    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.18);
+    color: var(--warning-color, #d4b017);
   }
   .peer-open-btn {
-    height: 2.6rem;
-    padding: 0 0.85rem;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.14);
-    border-radius: 0.4rem;
+    height: 2.8rem;
+    padding: 0 0.9rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-very-light, #26282e);
-    color: #fff;
-    font-size: 1.15rem;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    font-size: 1.2rem;
     font-weight: 600;
     cursor: pointer;
   }
-  .peer-open-btn:hover {
-    background: hsla(0, 0%, 100%, 0.12);
+  @media (hover: hover) {
+    .peer-open-btn:hover:not(:disabled) {
+      background: var(--gray-color-light, #3a3d44);
+    }
   }
 
   .error-line {
     gap: 0.8rem;
-    padding: 0.8rem 1rem;
-    background: rgba(248, 113, 113, 0.15);
-    background: color-mix(in srgb, #f87171 15%, transparent);
-    color: #fca5a5;
-    color: color-mix(in srgb, #f87171 55%, #ffffff);
+    padding: 0.85rem 1rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
+    border: 0.1rem solid var(--danger-border, hsla(352, 74%, 58%, 0.36));
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
 
   /* Shared playlist */
@@ -1893,53 +2401,90 @@
   }
   .playlist-row {
     gap: 0.4rem;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.25rem 0.45rem;
   }
   .playlist-row.active {
-    background: hsla(0, 0%, 100%, 0.08);
+    background: var(--dark-color-very-light, #26282e);
+  }
+  .playlist-row.active .playlist-select {
+    font-weight: 600;
   }
   .playlist-select {
     border: 0;
     background: transparent;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
     text-align: left;
     font-size: 1.25rem;
-    padding: 0.2rem 0.3rem;
+    padding: 0.25rem 0.35rem;
     cursor: pointer;
   }
   .playlist-del {
-    width: 2.4rem;
-    height: 2.4rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.8rem;
+    height: 2.8rem;
     padding: 0;
   }
   .playlist-add {
     gap: 0.5rem;
   }
   .playlist-add-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 3.2rem;
     padding: 0;
     flex-shrink: 0;
+    border: 0;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+
+  @media (hover: hover) {
+    .tool-btn:not(.leave-btn):hover:not(:disabled),
+    .episode-sec-btn:not(.ready-active):hover:not(:disabled),
+    .inline-submit-btn:hover:not(:disabled),
+    .send-btn:hover:not(:disabled),
+    .playlist-add-btn:hover:not(:disabled) {
+      background: var(--gray-color-light, #3a3d44) !important;
+      color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    }
+    .inline-submit-btn.is-ready:hover:not(:disabled),
+    .send-btn.is-ready:hover:not(:disabled) {
+      background-color: var(--gray-color-light, #3a3d44) !important;
+      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1)) !important;
+    }
+    .ready-active:hover:not(:disabled) {
+      background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.24) !important;
+    }
+    .leave-btn:hover:not(:disabled) {
+      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72) !important;
+      color: var(--danger-ink, hsl(352, 90%, 76%)) !important;
+    }
+    .playlist-del:hover:not(:disabled) {
+      color: var(--danger-ink, hsl(352, 90%, 76%)) !important;
+    }
+    .playlist-row:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
+    }
   }
 
   @media (max-width: 900px) {
     .room-grid {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: minmax(0, 46%) minmax(18rem, 1fr);
+      grid-template-rows: minmax(0, 46%) minmax(12rem, 1fr);
     }
     .side-col {
       order: -1;
     }
   }
-  .wt-content :global(button:hover),
-  .wt-content :global(input:hover),
-  .wt-content :global(.form-control:hover),
-  .toolbar :global(button:hover),
-  .toolbar :global(input:hover) {
+  .room-shell :global(button:hover),
+  .room-shell :global(input:hover),
+  .room-shell :global(.form-control:hover) {
     scale: 1 !important;
   }
-  .mr-5 { margin-right: 0.4rem; }
-  .px-15 { padding-left: 1.5rem; padding-right: 1.5rem; }
-  .py-12 { padding-top: 1.2rem; padding-bottom: 1.2rem; }
+  .sp-idx-gap { margin-right: 0.4rem; }
+  .sp-empty-pad { padding: 1.2rem 1.5rem; }
   .min-h-0 { min-height: 0; }
 </style>

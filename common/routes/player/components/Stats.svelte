@@ -170,7 +170,7 @@
     backdrop-filter: blur(10px);
   }
   :global(:root.tv) .bg-tp {
-    background: rgba(14, 16, 22, 0.92);
+    background: var(--dark-color, #17191c);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }

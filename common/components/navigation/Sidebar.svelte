@@ -3,15 +3,17 @@
   import NavItem from '@/components/navigation/components/NavItem.svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import NavBar from '@/components/navigation/components/NavBar.svelte'
-  import { page, modal, drawerOpen, homeHeroOverlay } from '@/modules/navigation.js'
+  import QuickSettings from '@/components/navigation/components/QuickSettings.svelte'
+  import { page, modal, drawerOpen, quickSettingsOpen, homeHeroOverlay } from '@/modules/navigation.js'
   import { ELECTRON, COMMON } from '@/modules/bridge.js'
   import { fadeIn, fadeOut } from '@/modules/util.js'
-  import { ChevronLeft, ChevronRight } from 'lucide-svelte'
+  import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { status } from '@/modules/networking.js'
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
+  import { tick, onMount, onDestroy } from 'svelte'
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
@@ -48,19 +50,58 @@
     drawerOpen.set(false)
   }
 
+  /** Closes the quick settings flyout */
+  function closeQuickSettings () {
+    quickSettingsOpen.set(false)
+  }
+
   /** @type {HTMLElement} */
   let drawerEl
+  /** @type {HTMLElement} */
+  let quickEl
+  let wasQuickOpen = false
   // The More menu closes with the focus inside it (Back, or an item picked with a TV remote): the focus goes back to More, not to
   // nothing (TV walk of 3 Dec).
   $: if (!$drawerOpen && drawerEl?.contains(document.activeElement)) /** @type {HTMLElement | null} */ (document.querySelector('.sidebar .more-button .nav-link'))?.focus({ preventScroll: true })
+  $: if ($drawerOpen && $quickSettingsOpen) quickSettingsOpen.set(false)
+  $: if ($quickSettingsOpen !== wasQuickOpen) {
+    wasQuickOpen = $quickSettingsOpen
+    if ($quickSettingsOpen) {
+      if (SUPPORTS.isTV) {
+        tick().then(() => /** @type {HTMLElement | null} */ (quickEl?.querySelector('button:not([disabled])'))?.focus({ preventScroll: true }))
+      }
+    } else if (quickEl?.contains(document.activeElement)) {
+      const target = /** @type {HTMLElement | null} */ (document.querySelector('.sidebar .quick-settings-button .nav-link') || document.querySelector('.sidebar .more-button .nav-link'))
+      target?.focus({ preventScroll: true })
+    }
+  }
+
+  /** @param {PointerEvent} event */
+  function onQuickPointerDown (event) {
+    if (!$quickSettingsOpen) return
+    const target = /** @type {HTMLElement | null} */ (event.target)
+    if (target?.closest?.('.quick-settings-panel') || target?.closest?.('.quick-settings-button')) return
+    closeQuickSettings()
+  }
+
+  onMount(() => {
+    document.addEventListener('pointerdown', onQuickPointerDown)
+  })
+  onDestroy(() => {
+    document.removeEventListener('pointerdown', onQuickPointerDown)
+  })
 
   $: hasModal = !!($modal && Object.keys($modal).length)
-  $: transparentRail = $homeHeroOverlay && $page === page.HOME && !hasModal && !$drawerOpen
+  $: transparentRail = $homeHeroOverlay && $page === page.HOME && !hasModal && !$drawerOpen && !$quickSettingsOpen
 </script>
 
-<!-- Escape closes the More menu, as it closes every other window (a remote or keyboard whose Back sends Escape was kept in it). -->
-<svelte:window on:keydown|capture={(e) => { if ($drawerOpen && e.key === 'Escape') { e.stopImmediatePropagation(); closeDrawer() } }} />
-<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:animated={$settings.expandingSidebar} class:open={$drawerOpen && $settings.expandingSidebar}>
+<!-- Escape closes Quick settings or the More menu, as it closes every other window (a remote or keyboard whose Back sends Escape was kept in it). -->
+<svelte:window on:keydown|capture={(e) => {
+  if (e.key !== 'Escape') return
+  if ($quickSettingsOpen) { e.stopImmediatePropagation(); closeQuickSettings(); return }
+  if ($drawerOpen) { e.stopImmediatePropagation(); closeDrawer() }
+}} />
+<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:animated={$settings.expandingSidebar} class:open={($drawerOpen || $quickSettingsOpen) && $settings.expandingSidebar}>
   <div class='sidebar-solid-bg z--1 pointer-events-none h-full bg-dark position-absolute' style='width: var(--sidebar-width)'/>
   <div class='sidebar-overlay z--1 pointer-events-none h-full position-absolute' class:animated={$settings.expandingSidebar} />
   <div class='sidebar-menu h-full d-flex flex-column m-0 pb-5 animate' class:br-10={!$settings.expandingSidebar && !transparentRail}>
@@ -83,7 +124,7 @@
   </div>
 </div>
 
-{#if $drawerOpen}<div class='drawer-backdrop position-fixed inset-0 z-100 pointer-events-none d-none d-md-block' class:z-79={!$settings.expandingSidebar} in:fadeIn={{ y: 0, startScale: 1, duration: 200 }} out:fadeOut={{ y: 0, endScale: 1, duration: 150 }} />{/if}
+{#if $drawerOpen || $quickSettingsOpen}<div class='drawer-backdrop position-fixed inset-0 z-100 pointer-events-none d-none d-md-block' class:z-79={!$settings.expandingSidebar} in:fadeIn={{ y: 0, startScale: 1, duration: 200 }} out:fadeOut={{ y: 0, endScale: 1, duration: 150 }} />{/if}
 <div bind:this={drawerEl} class='drawer position-fixed left-0 bottom-0 mb-navigation-safe-area z-100 bg-very-dark d-none d-md-block' class:open={$drawerOpen} class:expanding={$settings.expandingSidebar} class:z-79={!$settings.expandingSidebar} class:bt-10={!$settings.expandingSidebar} class:br-10={!$settings.expandingSidebar} role='dialog' aria-label='More'>
   <div class='drawer-handle position-absolute pointer' tabindex='-1' class:d-none={$settings.expandingSidebar} use:click={closeDrawer} on:pointerdown={closeDrawer} />
   <div class='overflow-y-auto vh-60'>
@@ -91,6 +132,18 @@
       <NavItem {item} sidebar={true} size={'2.4rem'} drawer={true} {closeDrawer} />
     {/each}
   </div>
+</div>
+<div bind:this={quickEl} class='quick-settings-panel position-fixed bottom-0 mb-navigation-safe-area z-100 d-none d-md-block' class:open={$quickSettingsOpen} role='dialog' aria-modal={$quickSettingsOpen ? 'true' : undefined} aria-label='Quick settings' aria-hidden={!$quickSettingsOpen}>
+  <div class='quick-panel-head d-flex align-items-center'>
+    <SlidersHorizontal size='1.6rem' class='quick-panel-icon' />
+    <span class='quick-panel-title'>Quick settings</span>
+    {#if !SUPPORTS.isTV}
+      <button type='button' class='quick-panel-close ml-auto' aria-label='Close quick settings' on:click={closeQuickSettings}>
+        <X size='1.5rem' />
+      </button>
+    {/if}
+  </div>
+  <QuickSettings active={$quickSettingsOpen} />
 </div>
 
 <style>
@@ -103,8 +156,13 @@
   .sidebar.animated, .sidebar-overlay.animated {
     transition: width .8s cubic-bezier(.25, .8, .25, 1), left .8s cubic-bezier(.25, .8, .25, 1) !important;
   }
-  .sidebar.animated:not(.open):hover {
-    width: 22rem;
+  @media (hover: hover) {
+    .sidebar.animated:not(.open):hover {
+      width: 22rem;
+    }
+    .sidebar.animated:hover .sidebar-overlay {
+      width: 63rem;
+    }
   }
   .sidebar-solid-bg {
     opacity: 1;
@@ -119,9 +177,15 @@
     backdrop-filter: blur(2px);
     transition: background .24s ease;
   }
-  .sidebar.transparent-rail:not(:hover) .sidebar-overlay {
+  .sidebar.transparent-rail .sidebar-overlay {
     background: linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.64) 0%, hsla(var(--dark-color-hsl), 0.26) 76%, hsla(var(--dark-color-hsl), 0) 100%);
     backdrop-filter: none;
+  }
+  @media (hover: hover) {
+    .sidebar.transparent-rail:hover .sidebar-overlay {
+      background: var(--sidebar-gradient);
+      backdrop-filter: blur(2px);
+    }
   }
   .sidebar.transparent-rail :global(.nav-link-text),
   .sidebar.transparent-rail :global(.nav-link > span:not(.nav-link-text)) {
@@ -134,9 +198,8 @@
   .sidebar :global(.more-icon:not(.active):not(.open) span) {
     background: hsla(var(--white-color-hsl), 0.7);
   }
-  .sidebar.animated:hover .sidebar-overlay,
   .sidebar.animated.open .sidebar-overlay {
-    width: 63rem
+    width: 63rem;
   }
   /* Native Android TV sidebar: compositor-only expansion on D-pad :focus-within (no width layout animation, no blur). */
   :global(:root.tv) .sidebar.animated,
@@ -197,8 +260,77 @@
   }
   /* Closed, the drawer is out of reach too: the arrow keys skip hidden controls, and took the off-screen Settings (TV walk of 3 Dec). */
   .drawer:not(.open) { visibility: hidden; transition: transform .22s cubic-bezier(.4, 0, 1, 1), visibility 0s linear .22s; }
+
+  .quick-settings-panel {
+    left: calc(var(--safe-area-left) + var(--sidebar-width) + 1.2rem);
+    bottom: calc(var(--safe-area-bottom) + 1.4rem) !important;
+    min-width: 26.5rem;
+    padding: 1.3rem 1.5rem 1.5rem;
+    border-radius: .6rem;
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
+    background: var(--dark-color);
+    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, 0.56);
+    opacity: 0;
+    transform: translate3d(-1rem, 0, 0) scale(0.97);
+    transition: opacity .18s ease, transform .2s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .2s;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .quick-settings-panel.open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity .18s ease, transform .22s cubic-bezier(.22, 1, .36, 1), visibility 0s linear 0s;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .quick-panel-head {
+    gap: .8rem;
+    margin-bottom: .9rem;
+    padding-bottom: .8rem;
+    border-bottom: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+  }
+  :global(.quick-panel-icon) {
+    color: hsla(var(--white-color-hsl), 0.65);
+    flex-shrink: 0;
+  }
+  .quick-panel-title {
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: hsl(var(--white-color-hsl));
+  }
+  .quick-panel-close {
+    width: 2.6rem;
+    height: 2.6rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.6);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color .14s ease, color .14s ease;
+  }
+  .quick-panel-close:hover,
+  .quick-panel-close:focus-visible {
+    background: var(--dark-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .quick-settings-panel {
+    min-width: 30rem;
+    padding: 1.6rem 1.8rem 1.8rem;
+    background: hsla(var(--dark-color-very-dim-hsl), 0.96);
+    border-color: hsla(var(--white-color-hsl), 0.14);
+    transition: none !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .quick-panel-title {
+    font-size: 1.55rem;
+  }
   @media (prefers-reduced-motion: reduce) {
-    .drawer, .drawer:not(.open), .sidebar.animated, .sidebar-overlay.animated {
+    .drawer, .drawer:not(.open), .quick-settings-panel, .quick-settings-panel.open, .sidebar.animated, .sidebar-overlay.animated {
       transition: none !important;
     }
   }

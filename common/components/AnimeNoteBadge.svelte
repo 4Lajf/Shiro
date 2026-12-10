@@ -1,8 +1,9 @@
 <script>
-  // A show's note as one small chip: the note's first line, in that label's own colour, the same on every screen. On a card it
-  // is plain text (never a control: a remote crossing 200 cards must not stop on 200 chips); where the note can be changed
-  // (the show's page, the Library's side panel) it is a button that opens the note editor.
-  import { StickyNote } from 'lucide-svelte'
+  // A show's note as a quiet, borderless colored-dot label: the note's first line, in that label's own colour,
+  // the same on every screen. On a card it is plain text (never a control: a remote crossing 200 cards must not
+  // stop on 200 chips); where the note can be changed (the Library's details panel) it is a button that opens
+  // the note editor.
+  import { PencilLine, Plus } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import Helper from '@/modules/providers/helper.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, noteHueFor, openNoteEditor } from '@/modules/animeNotes.js'
@@ -15,7 +16,7 @@
   export let interactive = false
   /** With no note, a quiet "Add note" button in its place (only where the chip is a button). */
   export let showEmptyPrompt = false
-  /** The smaller chip of a card or a list row. */
+  /** The smaller variant for a card or a list row. */
   export let compact = false
   /** @type {(() => void) | null} what a press does; the note editor when not given */
   export let onClick = null
@@ -54,78 +55,127 @@
 {#if parsed.label}
   {#if canEdit}
     <button type='button' class='anime-note is-button' class:compact style:--note-hue={hue.hex} aria-label='Edit note: {parsed.label}' use:hoverTip={tip} on:click={press}>
-      <StickyNote size={compact ? '1.2rem' : '1.4rem'} class='note-icon' />
+      <span class='note-dot' aria-hidden='true'></span>
       <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow>{parsed.label}</span>
+      <PencilLine size={compact ? '1.1rem' : '1.2rem'} class='note-edit-icon' aria-hidden='true' />
     </button>
   {:else}
     <span class='anime-note' class:compact style:--note-hue={hue.hex} use:hoverTip={tip}>
-      <StickyNote size={compact ? '1.2rem' : '1.4rem'} class='note-icon' />
+      <span class='note-dot' aria-hidden='true'></span>
       <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow>{parsed.label}</span>
     </span>
   {/if}
 {:else if showEmptyPrompt && canEdit}
   <button type='button' class='anime-note is-button empty' class:compact on:click={press}>
-    <StickyNote size={compact ? '1.2rem' : '1.4rem'} class='note-icon' />
+    <Plus size={compact ? '1.15rem' : '1.3rem'} strokeWidth='2.2' class='note-plus-icon' aria-hidden='true' />
     <span class='note-label'>Add note</span>
   </button>
 {/if}
 
 <style>
-  /* The app's chip (WeekEntry .chip, the release cards): a soft fill of its colour, a light tint of it as the text. The edge is
-     drawn inside the chip, so it is exactly as tall as its line and never pushes a card's rows apart. */
+  /* Clean, borderless colored-dot label used uniformly across cards, list rows, and details panels. */
   .anime-note {
-    --note-hue: #94a3b8;
+    --note-hue: #919eb0;
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.6rem;
     min-width: 0;
     max-width: 100%;
-    height: 2.8rem;
-    padding: 0 1rem;
+    height: 2rem;
+    padding: 0;
     border: 0;
-    border-radius: 0.5rem;
-    /* Plain fallbacks for Chromium/WebView < 111 before color-mix() support. */
-    background: hsla(var(--white-color-hsl), 0.1);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.16);
-    color: hsla(var(--white-color-hsl), 0.88);
+    border-radius: 0.4rem;
+    background: transparent;
+    box-shadow: none;
+    /* Plain fallback for Chromium/WebView < 111 before color-mix() support. */
+    color: hsla(var(--white-color-hsl), 0.78);
     font-family: inherit;
     font-size: 1.3rem;
-    font-weight: 600;
-    line-height: 1;
+    font-weight: 500;
+    line-height: 1.3;
     white-space: nowrap;
     text-align: left;
     vertical-align: middle;
   }
   @supports (color: color-mix(in srgb, red, blue)) {
     .anime-note {
-      background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+      color: color-mix(in srgb, var(--note-hue) 44%, hsla(var(--white-color-hsl), 0.92));
     }
   }
   .anime-note.compact {
-    gap: 0.4rem;
-    height: 1.9rem;
-    padding: 0 0.6rem;
-    border-radius: 0.4rem;
-    font-size: 1.1rem;
-    font-weight: 700;
+    gap: 0.5rem;
+    height: 1.8rem;
+    font-size: 1.2rem;
+    font-weight: 500;
   }
-  .anime-note :global(.note-icon) {
+  .note-dot {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    background: var(--note-hue);
     flex-shrink: 0;
+  }
+  .anime-note.compact .note-dot {
+    width: 0.55rem;
+    height: 0.55rem;
   }
   .note-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    /* Room for the letters' tails, which a line as tall as its letters would cut off. */
     line-height: 1.3;
   }
+  .anime-note :global(.note-edit-icon) {
+    flex-shrink: 0;
+    opacity: 0.48;
+    transition: opacity 0.14s ease;
+  }
+  .anime-note :global(.note-plus-icon) {
+    flex-shrink: 0;
+    opacity: 0.72;
+  }
   .anime-note.is-button {
+    position: relative;
+    height: 2.6rem;
+    padding: 0 0.6rem;
+    margin-left: -0.6rem;
     cursor: pointer;
     scale: 1 !important;
-    transition: background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+    transition: background-color 0.14s ease, color 0.14s ease, transform 95ms ease;
+  }
+  .anime-note.is-button:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+  .anime-note.is-button:focus-visible :global(.note-edit-icon) {
+    opacity: 0.9;
+  }
+  @media (hover: hover) {
+    .anime-note.is-button:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl));
+    }
+    .anime-note.is-button:hover :global(.note-edit-icon) {
+      opacity: 0.9;
+    }
+  }
+  /* No note yet: quiet inline "+ Add note" trigger. */
+  .anime-note.empty {
+    background: transparent;
+    box-shadow: none;
+    color: hsla(var(--white-color-hsl), 0.54);
+    font-weight: 500;
+  }
+  .anime-note.empty:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  @media (hover: hover) {
+    .anime-note.empty:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsla(var(--white-color-hsl), 0.9);
+    }
   }
   :global(:root.tv) .anime-note.is-button {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
@@ -137,95 +187,67 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
-  .anime-note.is-button:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.18);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.32);
-    color: hsl(var(--white-color-hsl));
+  :global(:root.tv) .anime-note.is-button:focus :global(.note-edit-icon) {
+    opacity: 0.85;
   }
-  @media (hover: hover) {
-    .anime-note.is-button:hover {
-      background: hsla(var(--white-color-hsl), 0.18);
-      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.32);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  @supports (color: color-mix(in srgb, red, blue)) {
-    .anime-note.is-button:focus-visible {
-      background: color-mix(in srgb, var(--note-hue) 32%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
-    }
-    @media (hover: hover) {
-      .anime-note.is-button:hover {
-        background: color-mix(in srgb, var(--note-hue) 32%, transparent);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 60%, transparent);
-        color: color-mix(in srgb, var(--note-hue) 35%, #ffffff);
-      }
-    }
-  }
-  /* No note yet: the same shape, with no colour of its own. */
-  .anime-note.empty {
-    background: transparent;
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
-    color: hsla(var(--white-color-hsl), 0.62);
-    font-weight: 500;
-  }
-  .anime-note.empty:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.26);
-    color: hsl(var(--white-color-hsl));
-  }
-  @media (hover: hover) {
-    .anime-note.empty:hover {
-      background: hsla(var(--white-color-hsl), 0.08);
-      box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.26);
-      color: hsl(var(--white-color-hsl));
-    }
-  }
-  /* A finger: the button as tall as the app's other controls on a phone, and the card's chip at the phone's reading size. */
-  @media (pointer: coarse) {
-    .anime-note.is-button:not(.compact) {
-      height: max(2.8rem, var(--button-height, 3.4rem));
-      font-size: 1.4rem;
-    }
-    .anime-note.compact {
-      font-size: 1.3rem;
-    }
-  }
-  :global(:root.phone) .anime-note:not(.compact) {
+  /* Phone: fixed integer px sizing, flush-left alignment, 44px touch target on interactive button via ::after. */
+  :global(:root.phone) .anime-note {
+    gap: 6px;
+    height: 16px;
     font-size: 12px;
     line-height: 16px;
   }
-  :global(:root.phone) .anime-note.compact {
-    height: 20px;
+  :global(:root.phone) .anime-note .note-dot {
+    width: 6px;
+    height: 6px;
+  }
+  :global(:root.phone) .anime-note.is-button {
+    height: 26px;
     padding: 0 6px;
+    margin-left: -6px;
+    border-radius: 0.4rem;
     font-size: 12px;
     line-height: 16px;
   }
-  :global(:root.phone) .anime-note.is-button:not(.compact) {
-    position: relative;
-    height: 36px;
-    padding: 0 10px;
-    font-size: 13px;
-  }
-  :global(:root.phone) .anime-note.is-button:not(.compact)::after {
+  :global(:root.phone) .anime-note.is-button::after {
     content: '';
     position: absolute;
-    top: -4px;
+    top: -9px;
     right: -4px;
-    bottom: -4px;
+    bottom: -9px;
     left: -4px;
+  }
+  :global(:root.phone) .anime-note.is-button :global(.note-edit-icon) {
+    width: 11px;
+    height: 11px;
+  }
+  :global(:root.phone) .anime-note.is-button :global(.note-plus-icon) {
+    width: 13px;
+    height: 13px;
   }
   :global(:root.phone) .anime-note.is-button:active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
     color: hsl(var(--white-color-hsl));
+    transform: scale(0.96);
   }
-  /* A TV: read from the sofa, at the size of the Schedule's own chips. */
+  @media (prefers-reduced-motion: reduce) {
+    :global(:root.phone) .anime-note.is-button:active {
+      transform: none;
+    }
+  }
+  /* A TV: read from the sofa. */
   :global(:root.tv) .anime-note {
     font-size: 1.45rem;
+    height: 2.2rem;
   }
   :global(:root.tv) .anime-note.compact {
     font-size: 1.35rem;
+    height: 2rem;
+  }
+  :global(:root.tv) .anime-note.is-button {
+    height: 3.2rem;
+    padding: 0 0.8rem;
+    margin-left: -0.8rem;
   }
   @media (hover: none) and (pointer: none) {
     .anime-note {

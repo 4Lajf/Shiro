@@ -18,7 +18,6 @@
     height: calc(var(--spinner-size) * 5 / 6);
     margin: calc(var(--spinner-size) / 12);
     border: max(2px, calc(var(--spinner-size) / 10)) solid rgba(255, 255, 255, 0.25);
-    border: max(2px, calc(var(--spinner-size) / 10)) solid color-mix(in srgb, currentColor 25%, transparent);
     border-top-color: currentColor;
     border-radius: 50%;
     vertical-align: middle;
@@ -27,6 +26,12 @@
   @media (prefers-reduced-motion: reduce) {
     .spinner {
       animation-duration: 2.2s;
+    }
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .spinner {
+      border-color: color-mix(in srgb, currentColor 25%, transparent);
+      border-top-color: currentColor;
     }
   }
   @keyframes spinner-turn {

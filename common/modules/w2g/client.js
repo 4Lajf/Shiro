@@ -230,22 +230,13 @@ export class W2GCoreClient extends EventTarget {
     this.#selfShown = this.self
     this.peers = writable({ [this.self.id]: { user: this.self } })
 
-    if (typeof this.#adapters.onAddMagnet === 'function' && this.#adapters.showLinkQuestion) {
+    if (typeof this.#adapters.onAddMagnet === 'function') {
       this.#downloads = makeLobbyDownloads({
         add: (magnet) => this.#adapters.onAddMagnet(magnet),
         show: this.#adapters.showLinkQuestion,
         onDeclined: (pick) => {
           this.declinedPick.set(pick)
-          if (pick && !this.inPage) {
-            this.#adapters.notify?.(NOT_DOWNLOADED_LINE, {
-              id: 'lobby-not-downloaded',
-              description: pick.name || undefined,
-              duration: 20_000,
-              action: { label: NOT_DOWNLOADED_BUTTON, onClick: () => this.downloadDeclined() }
-            })
-          } else {
-            this.#adapters.dismissNotice?.('lobby-not-downloaded')
-          }
+          this.#adapters.dismissNotice?.('lobby-not-downloaded')
         }
       })
     }
@@ -793,6 +784,7 @@ export class W2GCoreClient extends EventTarget {
       transport?.destroy()
       this.#transport = null
     }
+    const lastHash = this.magnet?.hash || null
     this.#downloads?.close()
     this.removeAllListeners()
     this.magnet = null
@@ -802,5 +794,6 @@ export class W2GCoreClient extends EventTarget {
     this.isHost = false
     this.peers.value = {}
     this.#met.clear()
+    try { this.#adapters.onLeave?.(lastHash) } catch {}
   }
 }

@@ -285,12 +285,20 @@ ok('MAL: filters MediaList by my_list_status.status, pushes node', () => {
   assert.deepEqual(buckets.PLANNING.map(n => n.id), [11])
   assert.deepEqual(buckets.COMPLETED.map(n => n.id), [12])
 })
-ok('MAL: REPEATING mirrors CURRENT (no separate rewatch list on MAL)', () => {
+ok('MAL: REPEATING mirrors CURRENT and promotes completed is_rewatching entries', () => {
   const buckets = flattenUserLists({
-    data: { MediaList: [{ node: { id: 10, my_list_status: { status: 'watching' } } }] }
+    data: {
+      MediaList: [
+        { node: { id: 10, my_list_status: { status: 'watching' } } },
+        { node: { id: 15, my_list_status: { status: 'completed', is_rewatching: true, num_episodes_watched: 3 } } },
+        { node: { id: 16, my_list_status: { status: 'completed', is_rewatching: false, num_episodes_watched: 12 } } }
+      ]
+    }
   })
   assert.deepEqual(buckets.CURRENT.map(n => n.id), [10])
-  assert.deepEqual(buckets.REPEATING.map(n => n.id), [10])
+  assert.deepEqual(buckets.REPEATING.map(n => n.id), [10, 15])
+  assert.deepEqual(buckets.COMPLETED.map(n => n.id), [16])
+  assert.deepEqual(watchingMedia(buckets).map(n => n.id), [10, 15])
 })
 ok('MAL: attaches AniList-shaped mediaListEntry (progress/status/score) from my_list_status', () => {
   const buckets = flattenUserLists({

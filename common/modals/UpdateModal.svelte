@@ -502,7 +502,7 @@
     height: 3.2rem;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: rgba(232, 232, 234, 0.62);
     display: inline-flex;
@@ -671,21 +671,20 @@
     gap: 0.35rem;
     margin-top: 0.8rem;
     padding: 0.35rem 0.75rem;
-    border-radius: 0.45rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.045);
-    color: rgba(232, 232, 234, 0.78);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--white-color-hsl), 0.06);
+    color: hsla(var(--white-color-hsl), 0.78);
     font-size: 1.18rem;
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .notes-more-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl));
   }
   .notes-more-btn:focus:not(:focus-visible) {
     outline: none;
@@ -733,15 +732,15 @@
     justify-content: center;
     height: 3.4rem;
     padding: 0 1.45rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid transparent;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
     font-size: 1.32rem;
     font-weight: 600;
     line-height: 1;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
   }
   .dialog-btn:focus:not(:focus-visible) {
     outline: none;
@@ -757,28 +756,25 @@
     cursor: default;
   }
   .dialog-btn-cancel {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.08);
-    color: rgba(232, 232, 234, 0.9);
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.9);
   }
   .dialog-btn-cancel:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.13);
+    color: hsl(var(--white-color-hsl));
   }
   .dialog-btn-primary {
-    background: hsl(204, 72%, 44%);
-    border-color: hsla(204, 88%, 68%, 0.35);
-    color: #fff;
+    background: hsl(var(--white-color-hsl));
+    color: hsl(var(--dark-color-hsl));
   }
   /* No hover look on the Android progress button while it is off (review of 4 Dec). */
   .dialog-btn-primary:hover:not(:disabled, [aria-disabled='true']) {
-    background: hsl(204, 76%, 50%);
-    border-color: hsla(204, 92%, 74%, 0.5);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.86);
+    color: hsl(var(--dark-color-hsl));
   }
   .dialog-btn-primary.is-progress {
-    background: hsla(204, 58%, 32%, 0.55);
+    background: var(--dark-color-very-light, #26282e);
+    color: hsl(var(--white-color-hsl));
     opacity: 1;
   }
   .dialog-btn-primary.is-progress::before {
@@ -788,16 +784,19 @@
     bottom: 0;
     left: 0;
     width: var(--progress-pct, 0%);
-    background: hsl(204, 74%, 46%);
+    background: var(--gray-color-light, #3a3d44);
     transition: width 0.25s ease;
   }
   /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important). */
   :global(:root.tv) .dialog-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
+  :global(:root.tv) .dialog-btn-primary {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+  }
   :global(:root.tv) .dialog-btn-cancel:focus {
     outline: none !important;
-    border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
@@ -805,8 +804,9 @@
   }
   :global(:root.tv) .dialog-btn-primary:focus {
     outline: none !important;
-    border-color: transparent !important;
     opacity: 1 !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-cta, 1.07)) !important;
   }

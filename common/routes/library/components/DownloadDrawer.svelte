@@ -797,17 +797,17 @@
     height: 3.2rem;
     margin: 0;
     padding: 0 1rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(232, 232, 234, 0.78);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.85);
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, filter 0.12s ease;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
     box-sizing: border-box;
@@ -815,10 +815,10 @@
     height: 3.2rem;
     margin: 0;
     padding: 0 1rem 0 3.1rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(232, 232, 234, 0.88);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.88);
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1.2;
@@ -827,9 +827,8 @@
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:not(:disabled):hover),
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select.open),
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
     box-shadow: none;
     outline: none;
   }
@@ -858,9 +857,8 @@
     user-select: none;
   }
   .advanced-toggle.on {
-    border-color: rgba(255, 255, 255, 0.22);
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .advanced-toggle input {
     position: absolute;
@@ -932,7 +930,7 @@
     transition: background 0.15s ease;
   }
   .advanced-toggle.on .toggle-track {
-    background: rgba(94, 144, 220, 0.45);
+    background: var(--tertiary-color);
   }
   .toggle-thumb {
     position: absolute;
@@ -953,9 +951,8 @@
   }
   .muted-btn:hover:not(:disabled),
   .advanced-toggle:hover {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .muted-btn:disabled {
     opacity: 0.4;
@@ -964,13 +961,12 @@
   .danger-btn {
     gap: 0.45rem;
     background: hsl(352, 68%, 42%);
-    border-color: hsla(352, 85%, 64%, 0.35);
-    color: #fff;
+    border: 0;
+    color: hsl(var(--white-color-hsl));
   }
   .danger-btn:hover:not(:disabled) {
     background: hsl(352, 74%, 48%);
-    border-color: hsla(352, 88%, 70%, 0.5);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .danger-btn:disabled {
     opacity: 0.4;
@@ -983,8 +979,8 @@
   .selection-bar {
     gap: 0.75rem;
     padding: 0.55rem 0.9rem;
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.06);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
   }
   .selection-count {
     font-size: 1.25rem;

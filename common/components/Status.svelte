@@ -47,7 +47,7 @@
       {#if offerAniLogin}
         <!-- Above the window's drag strip, which lies over this bar (Menubar.svelte): the bar lets presses through to the strip
              everywhere but on this button, so the window still drags by its strip and the button can be pressed. -->
-        <button type='button' class='btn btn-sm btn-primary ml-15 d-inline-flex align-items-center py-5 px-10 font-weight-semi-bold sign-in-offer' use:click={openProfiles}>
+        <button type='button' class='btn btn-sm btn-secondary text-dark font-weight-bold border-0 ml-15 d-inline-flex align-items-center py-5 px-10 sign-in-offer' use:click={openProfiles}>
           <LogIn size='1.4rem' strokeWidth='2.5' class='mr-5' />
           Sign in
         </button>

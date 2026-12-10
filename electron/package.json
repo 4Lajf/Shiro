@@ -6,7 +6,7 @@
   "author": "RockinChaos <RockinChaos@users.noreply.github.com>",
   "description": "A personal anime library manager for watching and tracking your collection in real time. Lightweight, powerful, and paws-itively fast. No waiting required!",
   "main": "build/main.js",
-  "homepage": "https://github.com/RockinChaos/Shiru#readme",
+  "homepage": "https://github.com/4Lajf/Shiru#readme",
   "desktopName": "com.github.rockinchaos.shiru.desktop",
   "scripts": {
     "prepare:mpv": "node ./scripts/verifiedMpv.cjs",
@@ -20,7 +20,6 @@
     "publish": "pnpm run web:build && electron-builder -p always"
   },
   "devDependencies": {
-    "@electron/notarize": "^3.1.1",
     "client": "workspace:*",
     "common": "workspace:*",
     "electron": "45.2.3",
@@ -36,15 +35,5 @@
     "jimp": "0.22.12",
     "powertoast": "^3.0.0",
     "utp-native": "^2.5.3"
-  },
-  "standard": {
-    "ignore": [
-      "bundle.js",
-      "bundle.map.js"
-    ],
-    "env": [
-      "browser",
-      "node"
-    ]
   }
 }

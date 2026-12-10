@@ -1,5 +1,4 @@
-// The app's own part of naming a torrent: the index server's hand-off. torrentId.js is shared with the release index server and
-// copied from it byte for byte (scripts/shared-with-server.json); what only the app's downloads use lives here.
+// App-specific torrent hand-off URL validation built on top of `torrentId.js`.
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
 
 /**

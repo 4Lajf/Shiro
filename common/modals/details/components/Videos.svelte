@@ -476,9 +476,9 @@
     display: inline-flex;
     align-items: center;
     padding: .2rem .7rem;
+    border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    background: hsla(var(--dark-color-hsl), 0.72);
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.22);
+    background: hsla(var(--dark-color-hsl), 0.78);
     backdrop-filter: blur(.4rem);
     color: hsl(var(--white-color-hsl));
     font-size: 1.1rem;
@@ -487,7 +487,6 @@
     line-height: 1.2;
   }
   .now-badge.ed {
-    border-color: hsla(var(--white-color-hsl), 0.14);
     color: hsla(var(--white-color-hsl), 0.85);
   }
   .now-meta {

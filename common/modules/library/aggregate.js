@@ -26,7 +26,7 @@ export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [],
 }
 
 export function mediaSortTitle (media) {
-  return (media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || '').toLowerCase()
+  return (media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || media?.title?.native || '').toLowerCase()
 }
 
 const SEASON_LABELS = {

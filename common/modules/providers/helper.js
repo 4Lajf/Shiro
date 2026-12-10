@@ -167,6 +167,12 @@ export default class Helper {
     const client = this.getClient()
     const defaultSort = this.isAniAuth() ? 'UPDATED_TIME_DESC' : this.sortMap('UPDATED_TIME_DESC')
     const useCached = !this.isUserSort(variables) || !variables.sort || variables.sort === 'UPDATED_TIME_DESC'
+    if (useCached && variables?.force) {
+      return this.listRecovery(client, defaultSort).recover({ force: true }).then((forced) => {
+        if (this.hasUserListData(forced) && !forced?.fromStale) client.userLists.value = Promise.resolve(forced)
+        return userListAnswer(forced)
+      })
+    }
     const pending = useCached
       ? (client.userLists.value ?? client.getUserLists({ sort: defaultSort }))
       : client.getUserLists({ sort: (this.isAniAuth() ? variables.sort : this.sortMap(variables.sort)) })
@@ -179,11 +185,6 @@ export default class Helper {
       if (!useCached) return userListAnswer(res)
       // Live store can hold a failed/empty payload after a bad fetch: one recovery for every caller, with a growing pause after a
       // failed one (listRecovery.js). Each caller fetching for itself made 95 to 217 list requests in one to four minutes.
-      if (variables?.force) {
-        const forced = await this.listRecovery(client, defaultSort).recover({ force: true })
-        if (this.hasUserListData(forced) && !forced?.fromStale) client.userLists.value = Promise.resolve(forced)
-        return userListAnswer(forced)
-      }
       const fresh = await this.listRecovery(client, defaultSort).recover()
       if (this.hasUserListData(fresh) && !fresh?.fromStale) client.userLists.value = Promise.resolve(fresh)
       return userListAnswer(fresh)

@@ -63,7 +63,7 @@
   {#if state !== 'empty' && state !== 'loading'}
     <button
       type='button'
-      class='btn btn-secondary d-flex align-items-center'
+      class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center'
       disabled={!unread}
       use:click={onMarkAll}
     >

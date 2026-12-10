@@ -76,10 +76,23 @@ export function tabsKeptInline ({ rowWidth, leftWidth, rightWidth, tabWidths, ga
 }
 
 /**
+ * Whether two boxes of a wrapping flex row sit on the same line: their vertical extents overlap (they are centred on a line, so
+ * a taller box, like the tabs with a TV's padding, still overlaps the shorter ones beside it). In px, as `offsetTop` and
+ * `offsetHeight` read them.
+ * @param {{ top: number, height: number } | null} a
+ * @param {{ top: number, height: number } | null} b
+ */
+export function onSameLine (a, b) {
+  if (!a || !b) return false
+  return a.top < b.top + b.height && b.top < a.top + a.height
+}
+
+/**
  * Svelte action on the toolbar row: puts `own-row` on its `.section-tabs` when they do not fit beside `.toolbar-left` and
  * `.toolbar-right`, and takes it off when they do. On their own row, the tabs that don't fit are named in a `tabsoverflow` event
  * (`detail.hidden`: their `data-tab` ids) for the "More" menu (`.tab-more`). Re-measured when the row resizes or its text
- * changes (a tab count, Autoplay's countdown).
+ * changes (a tab count, Autoplay's countdown). A phone's toolbar wraps (ReleaseSearch.svelte, max-width 575px): only the controls
+ * on the tabs' own line take room from them.
  * @param {HTMLElement} node
  */
 export function tabsRow (node) {
@@ -103,10 +116,12 @@ export function tabsRow (node) {
     tabs.classList.remove('own-row')
     const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
     if (more && !tabs.hasAttribute('data-folded') && !more.hasAttribute('data-folded') && more.offsetWidth > 0) baseMoreWidth = more.offsetWidth
+    const box = (/** @type {HTMLElement} */ el) => ({ top: el.offsetTop, height: el.offsetHeight })
+    const beside = (/** @type {HTMLElement | null} */ el) => el && onSameLine(box(el), box(tabs)) ? el.offsetWidth : 0
     const kept = tabsKeptInline({
       rowWidth: node.clientWidth,
-      leftWidth: left?.offsetWidth || 0,
-      rightWidth: right?.offsetWidth || 0,
+      leftWidth: beside(left),
+      rightWidth: beside(right),
       tabWidths,
       gap,
       margin,

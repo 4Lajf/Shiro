@@ -329,7 +329,7 @@
         <div class="input-group-append">
           <button
             type="button"
-            class="btn btn-primary d-flex align-items-center justify-content-center text-nowrap"
+            class="btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center text-nowrap"
             disabled={addBusy}
             on:click={resolveAddId}
           >
@@ -503,7 +503,7 @@
             {showDetails ? 'Hide details' : 'Edit details'}
           </button>
           <button type="button" class="btn ov-btn" on:click={cancelEdit}>Cancel</button>
-          <button type="button" class="btn btn-primary" on:click={saveRow}>Save</button>
+          <button type="button" class="btn btn-secondary text-dark font-weight-bold border-0" on:click={saveRow}>Save</button>
         </div>
       </div>
     {/if}

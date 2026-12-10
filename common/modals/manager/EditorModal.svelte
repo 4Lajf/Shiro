@@ -16,7 +16,9 @@
     modal.close(modal.FILE_EDITOR)
   }
   // The window's two heading lines, when the caller is not the player's file manager (the Library's "Wrong show…").
-  $: asked = $modal[modal.FILE_EDITOR]?.data
+  // Retain the last non-null search store across SoftModal's 210ms close fade-out so SearchPage never sees search=undefined.
+  let asked = null
+  $: if ($modal[modal.FILE_EDITOR]?.data) asked = $modal[modal.FILE_EDITOR].data
 
   export function fileEdit(_file, files, title) {
     const search = {
@@ -62,5 +64,7 @@
     </div>
     <button type='button' class='btn btn-square ml-auto mr-20 d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
-  <SearchPage {key} search={$modal[modal.FILE_EDITOR]?.data}/>
+  {#if asked}
+    <SearchPage {key} search={asked}/>
+  {/if}
 </SoftModal>

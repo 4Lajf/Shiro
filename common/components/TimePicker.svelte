@@ -124,7 +124,9 @@
     padding: 0 var(--input-horizontal-padding, .8rem);
     border: 0;
     border-radius: var(--input-border-radius, .4rem);
-    background-color: var(--dark-color);
+    /* A window may dress the field as its own fields (WatchPlanModal); every other caller keeps these defaults. */
+    background-color: var(--time-field-bg, var(--dark-color));
+    box-shadow: inset 0 0 0 1px var(--time-field-border, transparent);
     color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
     font-family: inherit;
     font-size: 1.4rem;
@@ -135,10 +137,10 @@
   }
   .time-main:not(:disabled):hover {
     scale: 1;
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+    box-shadow: inset 0 0 0 1px var(--time-field-border-active, hsla(var(--white-color-hsl), 0.14));
   }
   .time-main.open {
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.28);
+    box-shadow: inset 0 0 0 1px var(--time-field-border-active, hsla(var(--white-color-hsl), 0.28));
   }
   .time-main:disabled {
     opacity: 0.45;

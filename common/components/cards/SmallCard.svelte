@@ -8,6 +8,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
@@ -131,6 +132,9 @@
       {#if !_variables?.scheduleList}
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
       {/if}
+      <div class='poster-source-slot'>
+        <MediaSourceBadge mediaId={media?.id} variant='poster' />
+      </div>
     </div>
     <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' class:one-line={hasNote}>
       {#if media.mediaListEntry?.status}
@@ -231,12 +235,11 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
     color: rgba(255, 255, 255, 0.95);
-    background: rgba(0, 0, 0, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.72);
+    border: 0;
   }
   .context-pill.negative {
-    color: hsl(var(--danger-color-light-hsl, 0, 80%, 72%));
-    border-color: hsla(var(--danger-color-light-hsl, 0, 80%, 60%), 0.45);
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   /* A touch screen: the relation ("sequel", "side story") and the votes on a show page's card readable on a phone (11.2 pixels
      instead of 9.9, review of 4 Dec). */
@@ -326,5 +329,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .poster-source-slot {
+    position: absolute;
+    bottom: 0.45rem;
+    left: 0.45rem;
+    max-width: calc(100% - 0.9rem);
+    z-index: 5;
+    pointer-events: none;
   }
 </style>

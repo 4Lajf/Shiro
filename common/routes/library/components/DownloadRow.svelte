@@ -869,7 +869,7 @@
     flex-shrink: 0;
     padding: 0.1rem 0.4rem;
     border-radius: 0.3rem;
-    background: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.22);
+    background: hsla(var(--white-color-hsl), 0.1);
     font-size: 1.15rem;
     font-weight: 700;
   }
@@ -902,11 +902,11 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: #5eb0ef;
+    background: var(--current-color, #3db4f2);
     transition: width 0.2s ease;
   }
   .row-fill.done {
-    background: #4caf7a;
+    background: var(--completed-color, #67d453);
   }
   .row-fill.paused {
     background: #9a9aa3;
@@ -1060,11 +1060,11 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: #5eb0ef;
+    background: var(--current-color, #3db4f2);
     transition: width 0.2s ease;
   }
   .episode-fill.done {
-    background: #4caf7a;
+    background: var(--completed-color, #67d453);
   }
   .episode-play,
   .episode-fix,

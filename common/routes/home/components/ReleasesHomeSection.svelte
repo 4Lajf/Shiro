@@ -1,26 +1,9 @@
 <script context='module'>
-  const STORAGE_KEY = 'shiru:homeReleasesMode'
   const defaultLength = 15
   // Two cards past the screen edge are ready, so a TV remote moving right always finds the next card (review of 4 Dec).
   const overflowLength = 2
   const loadableLength = 50
   const fakecards = Array.from({ length: loadableLength }, () => ({ data: new Promise(() => {}) }))
-
-  /** @param {boolean} preferDubs @returns {'sub' | 'dub'} */
-  function readSavedMode (preferDubs) {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null
-      if (saved === 'sub' || saved === 'dub') return saved
-    } catch {}
-    return preferDubs ? 'dub' : 'sub'
-  }
-
-  /** @param {'sub' | 'dub'} mode */
-  function saveMode (mode) {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, mode)
-    } catch {}
-  }
 </script>
 
 <script>
@@ -40,11 +23,10 @@
   export let dubSection
   export let index = 0
 
-  // A phone has no switch beside the heading: the row follows the Audio choice of More's quick settings (Prefer dubs), and changes
-  // with it at once. Elsewhere the switch beside the heading keeps its own saved pick.
+  // Follows the Audio choice of Quick settings (Prefer dubs) across PC, TV, and phone, updating immediately when switched.
   /** @type {'sub' | 'dub'} */
-  let mode = SUPPORTS.isPhone ? ($settings.preferDubs ? 'dub' : 'sub') : readSavedMode(!!$settings.preferDubs)
-  $: if (SUPPORTS.isPhone) setMode($settings.preferDubs ? 'dub' : 'sub', false)
+  let mode = $settings.preferDubs ? 'dub' : 'sub'
+  $: setMode($settings.preferDubs ? 'dub' : 'sub')
 
   $: activeSection = mode === 'dub' ? dubSection : subSection
   $: preview = activeSection.preview
@@ -74,14 +56,10 @@
     return { destroy () { observer.unobserve(element) } }
   }
 
-  /**
-   * @param {'sub' | 'dub'} next
-   * @param {boolean} [remember] Keep it as this row's own pick.
-   */
-  function setMode (next, remember = true) {
+  /** @param {'sub' | 'dub'} next */
+  function setMode (next) {
     if (mode === next) return
     mode = next
-    if (remember) saveMode(next)
     visibleLength = 0
     if (scrollContainer) scrollContainer.scrollLeft = 0
     if (sectionVisible) ensureLoaded(next === 'dub' ? dubSection : subSection)
@@ -161,26 +139,6 @@
   <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  {#if !SUPPORTS.isPhone}
-    <div class='release-switch d-inline-flex align-items-center ml-15' role='tablist' aria-label='Episode audio'>
-      <button
-        type='button'
-        role='tab'
-        class='switch-opt'
-        class:active={mode === 'sub'}
-        aria-selected={mode === 'sub'}
-        use:click={() => setMode('sub')}
-      >Sub</button>
-      <button
-        type='button'
-        role='tab'
-        class='switch-opt'
-        class:active={mode === 'dub'}
-        aria-selected={mode === 'dub'}
-        use:click={() => setMode('dub')}
-      >Dub</button>
-    </div>
-  {/if}
   <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
   <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
 </span>
@@ -216,47 +174,12 @@
     scale: 1 !important;
     transform: none !important;
   }
-  .release-switch {
-    padding: 0.2rem;
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.05);
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    gap: 0.2rem;
-  }
-  .switch-opt {
-    border: 0;
-    border-radius: 0.4rem;
-    padding: 0.3rem 1rem;
-    background: transparent;
-    color: rgba(232, 232, 234, 0.65);
-    font-size: 1.25rem;
-    font-weight: 600;
-    line-height: 1.2;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .switch-opt:hover {
-    color: #fff;
-  }
-  /* A finger needs more than the 18 pixels the switch is tall with a mouse. */
   @media (pointer: coarse) {
-    .switch-opt {
-      padding: 1rem 1.4rem;
-      /* At least a touch button's height: it was still 30 pixels tall on a phone (review of 3 Dec). */
-      min-height: var(--button-height);
-      /* Readable on a phone: Sub and Dub were 10.8 pixels (review of 4 Dec). */
-      font-size: 1.35rem;
-    }
     /* The "New episodes" heading takes a finger-sized press: it was 19 pixels tall. The extra height is pulled back, so the row
        does not move (review of 4 Dec). */
     .title-btn {
       padding: 0.8rem 0;
       margin: -0.8rem 0;
-    }
-    /* ...and at least a touch button's height: it was still 32 pixels. An unseen press area reaches past it (review of 4 Dec). */
-    .title-btn {
       position: relative;
     }
     .title-btn::after {
@@ -270,18 +193,6 @@
       transform: translateY(-50%);
     }
   }
-  /* Sub and Dub readable from the sofa (review of 4 Dec), with Tier 2 solid-white focus pill. */
-  :global(:root.tv) .switch-opt {
-    font-size: 1.4rem;
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .switch-opt:focus {
-    outline: none !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
   :global(:root.tv) .title-btn {
     border-radius: 0.65rem;
     padding: 0.3rem 0.9rem;
@@ -293,16 +204,6 @@
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
-  }
-  @media (hover: none) and (pointer: none) {
-    .switch-opt {
-      font-size: 1.4rem;
-    }
-  }
-  /* Plain lighter fill, no coloured bar or glow (R6). */
-  .switch-opt.active {
-    background: var(--gray-color-light, rgba(255, 255, 255, 0.14));
-    color: #fff;
   }
   :global(:root.phone) .release-head {
     padding-inline: 14px !important;
@@ -331,7 +232,7 @@
     width: 36px;
   }
   .btn {
-    border-radius: 2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   @media (hover: hover) and (pointer: fine) {
     .glow:hover {

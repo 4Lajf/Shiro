@@ -12,7 +12,7 @@ assert.deepEqual(parseAnimeSiteLink('https://anilist.co/anime/154587/Sousou-no-F
 })
 assert.equal(parseAnimeSiteLink('#154587')?.anilistId, 154587)
 assert.equal(parseAnimeSiteLink('anilist:154587/8')?.episode, 8)
-assert.equal(parseAnimeSiteLink('https://anime.anithing.moe/#/154587/4')?.episode, 4)
+assert.equal(parseAnimeSiteLink('http://localhost/#/154587/4')?.episode, 4)
 
 // MyAnimeList (with and without episode)
 const mal = parseAnimeSiteLink('https://myanimelist.net/anime/52991/Sousou_no_Frieren/episode/8')

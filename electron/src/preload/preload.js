@@ -302,7 +302,6 @@ contextBridge.exposeInMainWorld('common', {
   malTrailers: (idMal) => ipcRenderer.invoke('common:malTrailers', idMal),
   animeThemes: (idAnilist, idMal) => ipcRenderer.invoke('common:animeThemes', idAnilist, idMal),
   malEpisodes: (idMal, page) => ipcRenderer.invoke('common:malEpisodes', idMal, page),
-  syoboiPrograms: (tids, fromMs, toMs) => ipcRenderer.invoke('common:syoboiPrograms', tids, fromMs, toMs),
   extensionFetch: (url, options) => ipcRenderer.invoke('common:extensionFetch', url, options),
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
   pickVideoFile: (title, defaultPath) => ipcRenderer.invoke('common:pickVideoFile', title, defaultPath),
@@ -433,7 +432,6 @@ contextBridge.exposeInMainWorld('syncplay', {
   authenticateController: (password, room) => ipcRenderer.invoke('syncplay:authenticateController', { password, room }),
   setPlaylist: (files) => ipcRenderer.invoke('syncplay:setPlaylist', files),
   setPlaylistIndex: (index) => ipcRenderer.invoke('syncplay:setPlaylistIndex', index),
-  requestList: () => ipcRenderer.send('syncplay:requestList'),
   onEvent: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on('syncplay:event', handler)
@@ -534,8 +532,6 @@ contextBridge.exposeInMainWorld('localIndex', {
   configure: (opts) => ipcRenderer.invoke('localIndex:configure', opts),
   start: () => ipcRenderer.invoke('localIndex:start'),
   stop: () => ipcRenderer.invoke('localIndex:stop'),
-  refreshSeed: (opts) => ipcRenderer.invoke('localIndex:refreshSeed', opts),
-  cancelImport: () => ipcRenderer.invoke('localIndex:cancelImport'),
   sendBuildUpdate: (msg) => ipcRenderer.send('localIndex:buildUpdate', msg),
   sendBuildResult: (msg) => ipcRenderer.send('localIndex:buildResult', msg),
   onStatus: (callback) => {
@@ -568,6 +564,7 @@ contextBridge.exposeInMainWorld('remoteHost', {
   sendCast: (msg) => ipcRenderer.invoke('remoteHost:sendCast', msg),
   runStorageCleanup: (opts) => ipcRenderer.invoke('remoteHost:runStorageCleanup', opts),
   discoverLan: () => ipcRenderer.invoke('remoteHost:discoverLan'),
+  proxyFetch: (url, opts) => ipcRenderer.invoke('remoteHost:proxyFetch', url, opts),
   getWolStatus: () => ipcRenderer.invoke('remoteHost:getWolStatus'),
   autoConfigureWol: () => ipcRenderer.invoke('remoteHost:autoConfigureWol'),
   sendWol: (mac) => ipcRenderer.invoke('remoteHost:sendWol', mac),

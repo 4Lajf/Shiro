@@ -9,11 +9,11 @@
   import { COMMON } from '@/modules/bridge.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
-  import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
-  import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
+  import { Database, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast } from 'lucide-svelte'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
@@ -497,6 +497,12 @@
   export let queue = null
   /** The route a click downloads by (`modalDeliveryRoute`): 'torrent' or 'nzb'. */
   export let defaultRoute = 'torrent'
+  /** @type {((r: any) => void) | null} Cast this release directly onto the connected TV. */
+  export let castToTv = null
+  /** True while the destination toggle is set to cast to TV. */
+  export let castArmed = false
+  /** Display name of the target TV device. */
+  export let tvTargetName = ''
   /** @type {((r: any) => void) | null} Show this release's third-party mirror links. */
   export let openMirrors = null
   /** @type {((r: any, groupName: string) => void) | null} Show all non-batch episodes from this release's group. */
@@ -623,8 +629,9 @@
   $: clickAction = SUPPORTS.isTV ? 'play' : ($settings.torrentClickAction || 'download')
   // A download of several episodes: the row says that only this one is downloaded (packWords.js).
   $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: SUPPORTS.isTV || $settings.torrentStreamedDownload !== false }) : ''
-  $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
-  $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
+  $: isRemote = result?.kind === 'remote' || !!result?.source?.remote
+  $: hasTorrent = !isRemote && result?.kind !== 'nzb' && !!result?.link
+  $: hasNzb = !isRemote && (result?.kind === 'nzb' || !!result?.nzbUrl)
   // Why the row is trusted: a group the user trusts, a curated pick, or a trusted uploader flag from the connected source.
   $: curatedTip = $releaseIndexManifest?.copy?.curatedTip || 'Curated release'
   $: trustedUploaderTip = $releaseIndexManifest?.copy?.trustedUploaderTip || 'Trusted uploader'
@@ -683,6 +690,8 @@
 
   function onCardActivate () {
     if (type === 'error' || result?.privateTracker) return
+    if (castArmed && castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb') return castToTv(result)
+    if (isRemote) return play(result)
     // The click action setting (owner 2026-11-01). On an Android TV a click plays and never downloads (owner rule R528, review of 4 Dec).
     const action = SUPPORTS.isTV ? 'play' : settings.value?.torrentClickAction
     if (action === 'play' && hasTorrent) return play(result)
@@ -735,12 +744,30 @@
   <div class='menu-layer' use:toBody>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+      {#if isRemote}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
+          <span class='menu-item-text'>Stream from {result.source?.serverLabel || $remoteServerLabel || 'server'}</span>
+          <span class='menu-gesture'>default</span>
+        </button>
+        {#if castToTv && !SUPPORTS.isTV}
+          <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => castToTv(result))}>
+            <span class='menu-item-text'>Play on {tvTargetName || 'TV'}</span>
+            <span class='menu-gesture'>TV</span>
+          </button>
+        {/if}
+      {:else}
       {#if hasTorrent}
         <!-- Plays in Shiru's player right away, downloading as it plays. -->
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
           <span class='menu-item-text'>Play now</span>
           {#if clickAction === 'play'}<span class='menu-gesture'>default</span>{/if}
         </button>
+        {#if castToTv && !SUPPORTS.isTV}
+          <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => castToTv(result))}>
+            <span class='menu-item-text'>Play on {tvTargetName || 'TV'}</span>
+            <span class='menu-gesture'>TV</span>
+          </button>
+        {/if}
       {/if}
       <!-- A placeholder, back where it was until 10 Nov: after Play now, before the ways to download (owner 2026-11-13: "this
            would be opening the unoficial streams from other websites but isint implemented yet hence it should be a button
@@ -752,20 +779,20 @@
       <div class='menu-sep' />
       <!-- An Android TV offers no local downloads (owner rule R528, review of 4 Dec); when paired with a PC or custom server (item 2.51),
            the menu offers offloading the download there. -->
-      {#if hasTorrent && (!SUPPORTS.isTV || $remoteServerEnabled)}
+      {#if hasTorrent && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
           <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download (torrent)'}</span>
           {#if !SUPPORTS.isTV && clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb && (!SUPPORTS.isTV || $remoteServerEnabled)}
+      {#if hasNzb && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' disabled={!SUPPORTS.isTV && (!usenetReady || !!blocked)} title={!SUPPORTS.isTV && !usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
           <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel} (Usenet)` : 'Download (Usenet)'}</span>
           {#if !SUPPORTS.isTV}{#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}{/if}
         </button>
       {/if}
       {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
-      {#if openGroupEpisodes && !result.batch && groupName && groupName !== '–' && (!SUPPORTS.isTV || $remoteServerEnabled)}
+      {#if openGroupEpisodes && !result.batch && groupName && groupName !== '–' && (!SUPPORTS.isTV || $remoteServerCanDownload)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openGroupEpisodes?.(result, groupName))}>
           <span class='menu-item-text'>All episodes from {groupName}…</span>
         </button>
@@ -780,6 +807,7 @@
       {#if hasTorrent}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}><span class='menu-item-text'>Copy download link</span></button>
       {/if}
+      {/if}
     </div>
   </div>
 {/if}
@@ -787,7 +815,7 @@
   <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
   <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
-    <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
+    <span class='raw-cell raw-source'>{result.source?.remote ? result.source.name : (releaseHostLabel(result) || '–')}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
     <span class='raw-cell raw-num' title={result.dateKnown !== false && result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{result.dateKnown === false ? '–' : rawDate(result.date) || '–'}</span>
@@ -885,6 +913,8 @@
           {/if}
           {#if result.source?.icon && result.source.icon !== 'none'}
             <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+          {:else if result.source?.remote}
+            <div class='d-flex mr-10 remote-source-icon' title={result.source.serverUrl ? `${result.source.name} (${result.source.serverUrl})` : result.source.name}><Server size='2.3rem'/></div>
           {:else if result.source?.managed}
             <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
           {/if}
@@ -898,6 +928,18 @@
               on:click|stopPropagation={() => openMirrors(result)}
             >
               Direct download
+            </button>
+          {/if}
+          {#if castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb'}
+            <button
+              type='button'
+              class='torrent-button cast-btn ml-10'
+              class:is-armed={castArmed}
+              title='Play on {tvTargetName || "TV"}'
+              aria-label='Cast to TV'
+              on:click|stopPropagation={() => castToTv(result)}
+            >
+              <Cast size='1.8rem' strokeWidth='2.2' />
             </button>
           {/if}
         </div>
@@ -1021,7 +1063,7 @@
   }
   .raw-row:hover,
   .raw-row:focus-visible {
-    background: hsla(210, 80%, 60%, 0.12);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
     outline: none;
   }
   /* Native Android TV Tier 5 raw release rows & Tier 1C release cards (clean elevation & inversion, zero boxy border). */
@@ -1162,7 +1204,7 @@
     border: .1rem solid var(--quaternary-color);
   }
   .seadex-mark {
-    color: var(--primary-color-light, #3db4f2);
+    color: var(--current-color, #3db4f2);
   }
   .trust-mark { color: #9cf2bc; color: color-mix(in srgb, #4ade80 55%, #ffffff); }
   .seadex-badge { --chip: #60a5fa; }
@@ -1173,11 +1215,12 @@
     padding: 0.15rem 0.55rem;
     border-radius: 0.35rem;
   }
-  /* The pill as a control: same look, plus an affordance. */
+  /* The pill as a control: outline-less chip with subtle hover lift. */
   .seed-button {
-    border: 1px dashed currentColor;
+    border: 0;
     cursor: pointer;
     font-family: inherit;
+    transition: filter 0.14s ease;
   }
   .seed-button:hover {
     filter: brightness(1.25);
@@ -1304,4 +1347,29 @@
   .seed-old {
     opacity: 0.55;
   }
+  .remote-source-icon {
+    color: var(--current-color, #3db4f2);
+  }
+  .cast-btn {
+    position: relative;
+    width: 3.4rem;
+    height: 3.4rem;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.78);
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, transform var(--phone-tap, 95ms) ease;
+  }
+  .cast-btn:hover { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
+  .cast-btn:active { transform: scale(0.92); background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
+  .cast-btn.is-armed { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
+  .cast-btn:focus-visible { outline: 2px solid hsla(0, 0%, 100%, 0.9); outline-offset: 2px; }
+  :global(:root.phone) .cast-btn { width: 36px; height: 36px; }
+  :global(:root.phone) .cast-btn::after { content: ''; position: absolute; inset: -4px; }
 </style>

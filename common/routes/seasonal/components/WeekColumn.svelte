@@ -13,11 +13,16 @@
   export let entry = false
   /** Incrementing nonce from the parent (e.g. tapping Today again) to re-center on today's live line. */
   export let placeNonce = 0
+  /** The card each entry is drawn with: an airing slot (`WeekEntry`) or a "My calendar" session (`CalendarEntry`). */
+  export let entryComponent = WeekEntry
 
   $: showNow = column.isToday
-  /** Split entries into before/after now for placing the marker */
-  $: before = showNow ? column.entries.filter((e) => e.airsAtMs <= nowMs) : column.entries
-  $: after = showNow ? column.entries.filter((e) => e.airsAtMs > nowMs) : []
+  // Sessions with no time ("Anytime") lead the day and never sit around the line of now.
+  $: untimed = column.entries.filter((e) => e.airsAtMs == null)
+  $: timed = column.entries.filter((e) => e.airsAtMs != null)
+  /** Split the timed entries into before/after now for placing the marker */
+  $: before = showNow ? timed.filter((e) => e.airsAtMs <= nowMs) : timed
+  $: after = showNow ? timed.filter((e) => e.airsAtMs > nowMs) : []
   // The same clock as every airing time on the page (humanDate.js, the viewer's own; the viewer walk once saw "12:16 AM" beside 13:25).
   $: nowClock = humanTime(nowMs)
 
@@ -28,15 +33,20 @@
   /** @type {HTMLElement} */
   let columnEl
   let placedFor = ''
-  $: if (columnEl) placeDay(column.dayKey, column.isToday, column.entries.length, column.entries[0]?.id ?? '', column.entries[column.entries.length - 1]?.id ?? '', placeNonce)
-  async function placeDay (dayKey, isToday, count, firstId, lastId, nonce) {
-    const key = `${dayKey}:${isToday}:${count}:${firstId}:${lastId}:${nonce}`
+  $: if (columnEl) placeDay(column.dayKey, column.isToday, column.entries.length, column.entries[0]?.id ?? '', column.entries[column.entries.length - 1]?.id ?? '', placeNonce, untimed.length)
+  async function placeDay (dayKey, isToday, count, firstId, lastId, nonce, untimedCount) {
+    const key = `${dayKey}:${isToday}:${count}:${firstId}:${lastId}:${nonce}:${untimedCount}`
     if (key === placedFor) return
     placedFor = key
     await tick()
     const scroller = /** @type {HTMLElement | null} */ (columnEl?.closest('.phone-day-timeline'))
     if (!scroller || placedFor !== key) return
     if (!isToday || !count) {
+      scroller.scrollTop = 0
+      return
+    }
+    // Today with "Anytime" sessions and nothing past yet: they are what is left to do, at the top.
+    if (untimedCount > 0 && before.length === 0) {
       scroller.scrollTop = 0
       return
     }
@@ -70,8 +80,11 @@
   {/if}
 
   <div class='col-body flex-grow-1'>
+    {#each untimed as entry (entry.id)}
+      <svelte:component this={entryComponent} {entry} {nowMs} />
+    {/each}
     {#each before as entry (entry.id)}
-      <WeekEntry {entry} {nowMs} />
+      <svelte:component this={entryComponent} {entry} {nowMs} />
     {/each}
     {#if showNow}
       <div class='now-marker d-flex align-items-center' aria-hidden='true'>
@@ -81,7 +94,7 @@
       </div>
     {/if}
     {#each after as entry (entry.id)}
-      <WeekEntry {entry} {nowMs} />
+      <svelte:component this={entryComponent} {entry} {nowMs} />
     {/each}
   </div>
 </div>

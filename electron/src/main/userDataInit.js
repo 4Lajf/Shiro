@@ -28,7 +28,8 @@ export const noAutoDevTools = isDev && (process.env.SHIRU_NO_DEVTOOLS === '1' ||
 if (isDev) {
   if (emulateMode && !process.env.SHIRU_EMULATE) process.env.SHIRU_EMULATE = emulateMode
 
-  const customUserData = (process.env.SHIRU_USER_DATA_DIR || app.commandLine.getSwitchValue('user-data-dir') || '').trim()
+  const rawUserData = (process.env.SHIRU_USER_DATA_DIR || app.commandLine.getSwitchValue('user-data-dir') || '').trim()
+  const customUserData = rawUserData && rawUserData !== 'undefined' && rawUserData !== 'null' ? rawUserData : ''
   const targetUserData = customUserData || (emulateMode ? join(tmpdir(), `shiru-dev-${emulateMode}`) : '')
   if (targetUserData) app.setPath('userData', targetUserData)
 

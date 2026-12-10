@@ -127,7 +127,7 @@
   .sk-pill {
     width: 7.4rem;
     height: 2.5rem;
-    border-radius: 99rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-very-light);
   }
   .sk-pill.narrow { width: 6rem; }

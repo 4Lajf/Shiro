@@ -91,7 +91,7 @@ youtubeServer?.on?.('error', (error) => {
   serverFailed = true
   console.error('YouTube embed server failed, falling back to the direct embed:', error?.message || error)
 })
-youtubeServer?.listen?.(0, 'localhost', () => console.log(`YouTube server running on http://localhost:${youtubeServer.address().port}`))
+youtubeServer?.listen?.(0, 'localhost')
 ipcMain.handle('electron:getYouTube', () => {
   if (development || serverFailed) return DIRECT
   const address = youtubeServer?.address?.()

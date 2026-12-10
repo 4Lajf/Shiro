@@ -1,0 +1,48 @@
+/**
+ * My calendar: the leaf stores. Depends on nothing but `simple-store-svelte`, so the show menu and other always-mounted
+ * surfaces can ask "does this show have a schedule?" without loading the calendar's shell (`watchCalendar.js`), which
+ * publishes into these.
+ */
+import { writable } from 'simple-store-svelte'
+
+/** Every schedule kept on this device (all accounts), as published by `watchCalendar.js`. */
+export const watchPlans = writable(/** @type {any[]} */ ([]))
+
+/** Bumped whenever something a calendar card reads changes (schedules, list entries, show data, Episode 0 checks). */
+export const watchCalendarVersion = writable(0)
+
+/** The open schedule editor (`WatchPlanModal`), or null. */
+export const watchPlanEditorState = writable(/** @type {any} */ (null))
+
+/** The one schedule each show's menu acts on, for the account signed in now (`selectPrimaryVisiblePlan`). */
+export const visiblePlansByMedia = writable(/** @type {Map<number, any>} */ (new Map()))
+
+/** Whether the signed-in AniList account's lists have loaded (`Helper.hasUserListData`). */
+export const aniListsReady = writable(false)
+
+/** Whether a show has a schedule visible on this device. @param {number | string | null | undefined} mediaId */
+export function hasWatchPlan (mediaId) {
+  const id = Number(mediaId)
+  return Number.isInteger(id) && id > 0 && Boolean(visiblePlansByMedia.value?.has(id))
+}
+
+/**
+ * Open the schedule editor.
+ * @param {{ media?: any, mediaId?: number, planId?: string | null, mode?: 'add' | 'edit' | 'move' | 'add-extra', exKey?: string, fromExKey?: string, slotTime?: string | null, defaultDate?: string }} [opts]
+ *   `planId`: the exact schedule; else the show's visible one, else a new one. `exKey` / `slotTime`: the session being moved.
+ */
+export function openWatchPlanEditor (opts = {}) {
+  const mediaId = Number(opts.media?.id ?? opts.mediaId)
+  const planId = opts.planId ?? (Number.isInteger(mediaId) && mediaId > 0 ? visiblePlansByMedia.value?.get(mediaId)?.id : null) ?? null
+  watchPlanEditorState.set({
+    ...opts,
+    mediaId: Number.isInteger(mediaId) && mediaId > 0 ? mediaId : null,
+    planId,
+    mode: opts.mode || (planId ? 'edit' : 'add'),
+    openedAt: Date.now()
+  })
+}
+
+export function closeWatchPlanEditor () {
+  watchPlanEditorState.set(null)
+}

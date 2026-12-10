@@ -20,6 +20,7 @@
   import { rememberContentFocus } from '@/modules/lib/dpadNavigate.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
@@ -59,7 +60,8 @@
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
   $: seasonLabel = formatMediaSeason(media)
   $: availSet = availableEpisodes(card)
-  $: episodeAvailability = [...availSet]
+  $: localEpisodes = offlineEpisodeSet?.size ? new Set([...availSet, ...offlineEpisodeSet]) : availSet
+  $: episodeAvailability = [...localEpisodes]
   $: progressState = resolveCardProgressState(card, {
     watched,
     offline,
@@ -76,7 +78,7 @@
     ? {
         ...showCardFromMedia(media, { progress: progressState.watched, aired: progressState.aired || null }),
         targetEpisode: progressState.canPlayNext ? progressState.nextEp : null,
-        playDisabledWhy: progressState.isOfflineUnavailable ? 'Offline' : ''
+        playDisabledWhy: progressState.canPlayNext ? '' : (progressState.statusText || 'Completed')
       }
     : null
   $: hasFiles = (card?.files || []).some(f => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
@@ -112,15 +114,18 @@
     onSelect(card, pendingWatched)
   }
 
-  function runSelect () {
+  async function runSelect () {
     closeMenu()
+    await tick()
     openDetails()
   }
 
-  function runRemove () {
+  async function runRemove () {
+    const target = card
     closeMenu()
     if (!hasFiles) return
-    onRemove(card)
+    await tick()
+    onRemove(target)
   }
 
   // Each click on + or - counts on the row at once, and one save goes out when the clicks stop: saving per click, each
@@ -154,14 +159,17 @@
       e.preventDefault()
       openDetails()
     }
-    // A TV remote: Right from the row's last control ("Increase progress") stays in the row; it went up to the Score column's
-    // heading (review of 4 Dec).
+    // A TV remote: in narrow/drawer mode (no split .details-pane beside the list), Right from the row's last control stays in the row
+    // instead of jumping up to the Score column heading (review of 4 Dec). In wide split mode, let Right enter .details-pane.
     if (SUPPORTS.isTV && e.key === 'ArrowRight' && e.target !== e.currentTarget) {
       const row = e.currentTarget
-      const controls = [...row.querySelectorAll(CONTROL_SELECTOR)].filter((el) => row.contains(el.closest('.col')) && el.getClientRects().length)
-      if (controls[controls.length - 1] === e.target) {
-        e.preventDefault()
-        e.stopPropagation()
+      const hasSplitPane = !!row.closest('.library-page')?.querySelector('.details-pane')
+      if (!hasSplitPane) {
+        const controls = [...row.querySelectorAll(CONTROL_SELECTOR)].filter((el) => row.contains(el.closest('.col')) && el.getClientRects().length)
+        if (controls[controls.length - 1] === e.target) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
       }
     }
     // A TV remote: Left from the row goes to the side menu's item for this page; the minus counted as left of the row, and
@@ -224,7 +232,7 @@
 <div
   class='library-row'
   class:selected
-  class:has-downloads={!SUPPORTS.isTV && (card?.onDisk || 0) > 0}
+  class:has-downloads={!SUPPORTS.isTV && ((card?.onDisk || 0) > 0 || !!(offlineEpisodeSet && offlineEpisodeSet.size > 0))}
   role='button'
   tabindex='0'
   on:click={openDetails}
@@ -274,6 +282,7 @@
         <div class='title-line d-flex align-items-center mw-0'>
           <div class='title font-weight-semi-bold text-truncate'>{title}</div>
           <AnimeNoteBadge {media} compact />
+          <MediaSourceBadge mediaId={media?.id} variant='compact' includeLocal={false} class='flex-shrink-0' />
         </div>
         {#if unlinkedNote}
           <div class='meta unlinked-note text-muted'>{unlinkedNote}</div>
@@ -301,6 +310,8 @@
       aired={card?.aired || 0}
       total={card?.total || 0}
       disabled={progressState.locked}
+      canDec={progressState.canDec}
+      canInc={progressState.canInc}
       onEpisodeDelta={bumpEpisode}
     />
   </div>

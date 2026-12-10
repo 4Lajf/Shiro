@@ -14,7 +14,7 @@
     { label: 'App pages', ids: ['library', 'seasonal', 'week', 'settings', 'player'] },
     { label: 'Cards & posters', ids: ['home', 'poster-states', 'reason-posters', 'badges', 'controls'] },
     { label: 'Windows & overlays', ids: ['installation', 'update', 'dialogs', 'torrents', 'downloads', 'notifications'] },
-    { label: 'Copy & reference', ids: ['reasons', 'popups', 'hovers'] }
+    { label: 'Copy & reference', ids: ['design-canvas', 'reasons', 'popups', 'hovers'] }
   ]
 
   const groupedIds = new Set(GROUPS.flatMap((g) => g.ids))
@@ -211,10 +211,10 @@
     display: inline-flex;
     align-items: center;
     padding: 0.22rem 0.6rem;
-    border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.08);
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    color: rgba(232, 232, 234, 0.78);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.78);
     font-size: 1rem;
     font-weight: 700;
     letter-spacing: 0.07em;

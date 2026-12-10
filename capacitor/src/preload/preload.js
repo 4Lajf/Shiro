@@ -380,6 +380,11 @@ window.android = {
     }
   },
   discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
+  mediaServerFetch: (opts) => RemoteDiscovery.mediaServerFetch(opts),
+  startRemoteEvents: (opts) => RemoteDiscovery.startRemoteEvents(opts),
+  stopRemoteEvents: () => RemoteDiscovery.stopRemoteEvents(),
+  onRemoteSseEvent: (callback) => RemoteDiscovery.onRemoteSseEvent(callback),
+  onRemoteSseState: (callback) => RemoteDiscovery.onRemoteSseState(callback),
   wakeOnLan: (mac) => RemoteDiscovery.wakeOnLan(mac),
   startWolRelay: (opts) => RemoteDiscovery.startWolRelay(opts),
   stopWolRelay: () => RemoteDiscovery.stopWolRelay(),
@@ -406,6 +411,55 @@ window.android = {
           smallIcon: 'ic_filled'
         }]
       })
+      return true
+    } catch {
+      return false
+    }
+  },
+  // "My calendar" session reminders (common/modules/seasonal/watchCalendar.js): the ones handed over before are taken back, then
+  // the next ones are scheduled with Android, so they show with Shiru closed. Each session keeps one id across reschedules.
+  scheduleCalendarReminders: async (items = []) => {
+    const IDS_KEY = 'shiru-calendar-reminder-ids'
+    const idOf = (item) => {
+      const text = `${item?.planId}:${item?.exKey}`
+      let hash = 2166136261
+      for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+      }
+      return 700_000_000 + ((hash >>> 0) % 100_000_000)
+    }
+    try {
+      let previous = []
+      try { previous = JSON.parse(localStorage.getItem(IDS_KEY) || '[]') } catch {}
+      previous = Array.isArray(previous) ? previous.filter((id) => Number.isInteger(id)) : []
+      if (previous.length) {
+        await LocalNotifications.cancel({ notifications: previous.map((id) => ({ id })) }).catch(() => {})
+        try { localStorage.setItem(IDS_KEY, '[]') } catch {}
+      }
+      const due = (Array.isArray(items) ? items : []).filter((item) => Number(item?.fireAtMs) > Date.now() && Number(item?.mediaId) > 0)
+      if (!due.length) return true
+      const perm = await LocalNotifications.checkPermissions()
+      if (perm?.display !== 'granted') return false
+      const seen = new Set()
+      const notifications = []
+      for (const item of due) {
+        const id = idOf(item)
+        if (seen.has(id)) continue
+        seen.add(id)
+        const link = `shiru://anime/${Number(item.mediaId)}`
+        notifications.push({
+          id,
+          title: String(item.title || 'My calendar').slice(0, 100),
+          body: String(item.body || '').slice(0, 220),
+          smallIcon: 'ic_filled',
+          schedule: { at: new Date(Number(item.fireAtMs)), allowWhileIdle: true },
+          actionTypeId: 'view_anime',
+          extra: { buttons: [{ text: 'View Anime', activation: link }] }
+        })
+      }
+      await LocalNotifications.schedule({ notifications })
+      try { localStorage.setItem(IDS_KEY, JSON.stringify(notifications.map((n) => n.id))) } catch {}
       return true
     } catch {
       return false

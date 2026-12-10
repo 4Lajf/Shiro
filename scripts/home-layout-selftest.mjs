@@ -1,56 +1,160 @@
-// Adaptive Home row order tests covering active seasonal, light airing, non-airing, empty list, and signed-out viewers.
+// Adaptive Home row order & bidirectional Today/Airing <-> Continue Watching combining tests.
 // Run: node --experimental-default-type=module scripts/home-layout-selftest.mjs
 import assert from 'node:assert/strict'
-import { computeHomeSectionOrder } from '../common/modules/homeLayout.js'
+import { readFileSync } from 'node:fs'
+import { computeHomeRowPlan, computeHomeSectionOrder } from '../common/modules/homeLayout.js'
 
-// 1. Active seasonal watcher: >= 4 airing OR >= 2 airing today -> Today -> Continue Watching -> New episodes.
+// 1. Active seasonal watcher WITH rich Continue Watching -> two separate populated rows: Today -> Continue Watching -> Releases.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 12, todayCount: 0, catchUpCount: 5, loaded: true }),
-  ['today', 'catchUp', 'releases']
+  computeHomeRowPlan({ signedIn: true, airingCount: 12, todayCount: 0, upcomingCount: 12, catchUpCount: 5, loaded: true }),
+  { order: ['today', 'catchUp', 'releases'], combineMode: 'none' }
 )
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 2, todayCount: 2, catchUpCount: 4, loaded: true }),
-  ['today', 'catchUp', 'releases']
-)
-
-// 2. Light airing watcher: 1–3 airing shows & < 2 airing today -> Continue Watching first (or New episodes if no catch-up).
-assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 2, todayCount: 1, catchUpCount: 3, loaded: true }),
-  ['catchUp', 'today', 'releases']
-)
-assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 1, todayCount: 0, catchUpCount: 0, loaded: true }),
-  ['releases', 'today']
+  computeHomeRowPlan({ signedIn: true, airingCount: 5, todayCount: 2, upcomingCount: 3, catchUpCount: 4, loaded: true }),
+  { order: ['today', 'catchUp', 'releases'], combineMode: 'none' }
 )
 
-// 3. No airing shows on list (loaded): hide empty Today strip; Continue Watching -> New episodes.
+// 2. Active seasonal watcher with EMPTY Continue Watching (the reported bug!) -> NEVER emit empty 'catchUp' row.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 6, loaded: true }),
-  ['catchUp', 'releases']
+  computeHomeRowPlan({ signedIn: true, airingCount: 12, todayCount: 2, upcomingCount: 10, catchUpCount: 0, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 6, todayCount: 0, upcomingCount: 6, catchUpCount: 0, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 2, todayCount: 2, upcomingCount: 0, catchUpCount: 0, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'none' }
 )
 
-// 3b. Empty Watching list (signed in, loaded, nothing airing and nothing in Continue Watching): New episodes first.
+// 3. Bidirectional combining — Direction A ('today-with-catchUp'):
+//    a) Sparse Today/Airing (1–3 total airing with >= 1 airing today) + any Continue Watching -> combined Today + Continue Watching row.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: true }),
-  ['releases']
+  computeHomeRowPlan({ signedIn: true, airingCount: 2, todayCount: 1, upcomingCount: 1, catchUpCount: 6, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'today-with-catchUp' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 2, todayCount: 2, upcomingCount: 0, catchUpCount: 4, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'today-with-catchUp' }
+)
+//    b) Compact Today/Airing (<= 4) + sparse Continue Watching (1–2 shows) -> combined Today + Continue Watching row.
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 4, todayCount: 2, upcomingCount: 2, catchUpCount: 2, loaded: true }),
+  { order: ['today', 'releases'], combineMode: 'today-with-catchUp' }
 )
 
-// 3c. While initial list is still loading (not yet loaded, counts still 0): keep canonical order until settled.
+// 4. Bidirectional combining — Direction B ('catchUp-with-airing'):
+//    a) Nothing airing today (today === 0), sparse upcoming (1–3), compact Continue Watching (1–4) -> combined Continue Watching + Airing next row.
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 2, todayCount: 0, upcomingCount: 2, catchUpCount: 3, loaded: true }),
+  { order: ['catchUp', 'releases'], combineMode: 'catchUp-with-airing' }
+)
+//    b) Nothing airing today (today === 0), sparse Continue Watching (1–2), even with many upcoming shows -> Continue Watching leads into Airing next.
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 8, todayCount: 0, upcomingCount: 8, catchUpCount: 2, loaded: true }),
+  { order: ['catchUp', 'releases'], combineMode: 'catchUp-with-airing' }
+)
+//    c) Nothing airing today (today === 0), sparse upcoming (1–3), rich Continue Watching (>= 5) -> separate rows so upcoming isn't buried off-screen.
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 2, todayCount: 0, upcomingCount: 2, catchUpCount: 6, loaded: true }),
+  { order: ['catchUp', 'today', 'releases'], combineMode: 'none' }
+)
+
+// 5. Light airing with 0 Continue Watching -> Releases first, then Today (no empty Continue Watching row).
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 1, todayCount: 0, upcomingCount: 1, catchUpCount: 0, loaded: true }),
+  { order: ['releases', 'today'], combineMode: 'none' }
+)
+
+// 6. No airing shows on list (loaded): hide empty Today strip; Continue Watching -> Releases (or Releases only if both empty).
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 0, todayCount: 0, upcomingCount: 0, catchUpCount: 6, loaded: true }),
+  { order: ['catchUp', 'releases'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 0, todayCount: 0, upcomingCount: 0, catchUpCount: 0, loaded: true }),
+  { order: ['releases'], combineMode: 'none' }
+)
+
+// 7. Loading & partial-load transitions: never flash an empty settled row while the other side is still loading.
 assert.deepEqual(
   computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: false }),
   ['today', 'catchUp', 'releases']
 )
-
-// 4. Signed out: New episodes first, then public Today schedule.
 assert.deepEqual(
-  computeHomeSectionOrder({ signedIn: false, airingCount: 10, todayCount: 5, catchUpCount: 0, loaded: true }),
-  ['releases', 'today']
+  computeHomeRowPlan({ signedIn: true, airingCount: 6, todayCount: 0, catchUpCount: 0, todayLoaded: false, catchUpLoaded: true }),
+  { order: ['today', 'releases'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 4, todayLoaded: true, catchUpLoaded: true }),
+  { order: ['catchUp', 'releases'], combineMode: 'none' }
 )
 
-// 5. Respects hasReleases: false (e.g. if user hid both Subbed & Dubbed release rows in settings).
+// 8. Signed out: Releases -> Today when airing/today exists or loading; hide empty Today when loaded with 0 shows.
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: false, airingCount: 10, todayCount: 5, catchUpCount: 0, loaded: true }),
+  { order: ['releases', 'today'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: false, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: true }),
+  { order: ['releases'], combineMode: 'none' }
+)
+assert.deepEqual(
+  computeHomeRowPlan({ signedIn: false, airingCount: 0, todayCount: 0, catchUpCount: 0, loaded: false }),
+  { order: ['releases', 'today'], combineMode: 'none' }
+)
+
+// 9. Respects hasReleases: false.
 assert.deepEqual(
   computeHomeSectionOrder({ signedIn: true, airingCount: 0, todayCount: 0, catchUpCount: 2, loaded: true, hasReleases: false }),
   ['catchUp']
 )
 
-console.log('home-layout selftest: PASS')
+// 10. Exhaustive invariant sweep over all settled signed-in combinations (today 0..6 x upcoming 0..6 x catchUp 0..6):
+//     - Never emit 'catchUp' when catchUp === 0.
+//     - Never emit 'today' when today + upcoming === 0.
+//     - Combined rows never duplicate 'today' and 'catchUp' as two separate sections.
+//     - Leading segment in any combined row is always <= 4 cards so the divider stays in view.
+for (let today = 0; today <= 6; today++) {
+  for (let upcoming = 0; upcoming <= 6; upcoming++) {
+    for (let catchUp = 0; catchUp <= 6; catchUp++) {
+      const totalAiring = today + upcoming
+      const plan = computeHomeRowPlan({
+        signedIn: true,
+        airingCount: totalAiring,
+        todayCount: today,
+        upcomingCount: upcoming,
+        catchUpCount: catchUp,
+        loaded: true
+      })
+      if (catchUp === 0) {
+        assert.ok(!plan.order.includes('catchUp'), `Empty catchUp must never render (${today}/${upcoming}/${catchUp})`)
+        assert.equal(plan.combineMode, 'none')
+      }
+      if (totalAiring === 0) {
+        assert.ok(!plan.order.includes('today'), `Empty today must never render (${today}/${upcoming}/${catchUp})`)
+        assert.equal(plan.combineMode, 'none')
+      }
+      if (plan.combineMode === 'today-with-catchUp') {
+        assert.ok(plan.order.includes('today') && !plan.order.includes('catchUp'))
+        assert.ok(totalAiring <= 4, `Leading Today/Airing segment must stay <= 4, got ${totalAiring}`)
+      }
+      if (plan.combineMode === 'catchUp-with-airing') {
+        assert.ok(plan.order.includes('catchUp') && !plan.order.includes('today'))
+        assert.ok(catchUp <= 4, `Leading Continue Watching segment must stay <= 4, got ${catchUp}`)
+      }
+    }
+  }
+}
+
+// 11. Static wiring check: SeasonalSections must not render the dead empty Continue Watching placeholder on Home.
+const seasonalSrc = readFileSync(new URL('../common/routes/home/components/SeasonalSections.svelte', import.meta.url), 'utf8')
+assert.doesNotMatch(seasonalSrc, /caught up on finished shows/i, 'SeasonalSections must never render an empty Continue Watching placeholder on Home')
+assert.match(seasonalSrc, /computeHomeRowPlan\s*\(/, 'SeasonalSections must use computeHomeRowPlan')
+
+const timelineSrc = readFileSync(new URL('../common/routes/home/components/TodayTimelineRow.svelte', import.meta.url), 'utf8')
+assert.match(timelineSrc, /combineMode === 'today-with-catchUp'/, 'TodayTimelineRow must support Today + Continue Watching combining')
+assert.match(timelineSrc, /combineMode === 'catchUp-with-airing'/, 'TodayTimelineRow must support Continue Watching + Airing next combining')
+
+console.log('home-layout selftest: PASS (incl. 343-state exhaustive invariant sweep)')

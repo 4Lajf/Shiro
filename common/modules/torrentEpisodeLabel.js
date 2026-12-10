@@ -1,5 +1,4 @@
-// The app's own part of a download card's episode rows. torrentEpisodes.js is shared with the release index server and copied
-// from it byte for byte (scripts/shared-with-server.json); what only the app's cards use lives here.
+// App-specific episode-row label helpers built on top of `torrentEpisodes.js`.
 import { isEpisodeNumber } from './torrentEpisodes.js'
 import { recordSpan } from './anime/joinedFile.js'
 

@@ -91,21 +91,20 @@
   .kit-action-btn {
     height: 2.7rem;
     padding: 0 1rem;
-    border-radius: 0.45rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(232, 232, 234, 0.9);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: 1.2rem;
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .kit-action-btn:hover {
-    background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .kit-action-btn:focus:not(:focus-visible) {
     outline: none;
@@ -140,8 +139,9 @@
     color: hsl(142, 72%, 68%);
   }
   .kind-info {
-    background: hsla(204, 78%, 54%, 0.18);
-    color: #7ccbfa;
+    background: rgba(61, 180, 242, 0.16);
+    background: color-mix(in srgb, var(--current-color, #3db4f2) 16%, transparent);
+    color: var(--current-color, #3db4f2);
   }
   .row-title {
     font-weight: 600;

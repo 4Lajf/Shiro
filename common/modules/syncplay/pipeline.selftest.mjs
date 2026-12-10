@@ -1,7 +1,7 @@
 /**
  * End-to-end selftest for the Shiru-native Syncplay playback pipeline:
  * 1. LocalDiskFile + LocalFileServer: HTTP 200, 206 Range & RFC 9110 suffix range (`bytes=-N`),
- *    416 on invalid range (`bytes=-`), Host/Origin/token guards, matroska-metadata iterator hook, sibling subs.
+ *    416 on invalid range (`bytes=-`), Host/Origin/token guards, sibling subtitle discovery.
  * 2. libraryFs video allowlist: registered roots (including Windows case & drive root) vs picked video files vs disallowed paths.
  * 3. episodeMatch: exact match, fuzzy match, season mismatch rejection (`Oshi no Ko` vs `S2`, `S01E01` vs `S02E01`),
  *    bidirectional token coverage, episode mismatch rejection.
@@ -24,7 +24,7 @@ import {
   decideNextPlaylistStep,
   decideMetadataSync
 } from './episodeMatch.js'
-import { createSyncGuard } from './syncGuard.js'
+import { createSyncGuard, EXPLICIT_REMOTE_SEEK_DELTA_SEC, computeDriftRateNudge } from './syncGuard.js'
 
 const tempDir = mkdtempSync(join(tmpdir(), 'shiru-syncplay-pipe-'))
 try {
@@ -376,9 +376,24 @@ try {
   const guard = createSyncGuard({ now: () => clock })
 
   assert.equal(guard.isBusy(), false)
-  // Gap <= 0.5s does not seek (breaks infinite ping-pong between two Shiru clients)
+  // Default drift gap <= 0.5s does not seek; explicit sub-frame pause/seek threshold (35ms) snaps 42ms frame diffs
   assert.equal(guard.shouldSeek(120.0, 120.3), false)
   assert.equal(guard.shouldSeek(120.0, 121.0), true)
+  assert.equal(guard.shouldSeek(120.0, 120.02, EXPLICIT_REMOTE_SEEK_DELTA_SEC), false)
+  assert.equal(guard.shouldSeek(120.0, 120.042, EXPLICIT_REMOTE_SEEK_DELTA_SEC), true)
+
+  // Smooth playback-rate drift nudging (deadband, hysteresis, ±6% clamp, holdMs bounds)
+  assert.deepEqual(computeDriftRateNudge(0.05, 1, false), { action: 'noop', rate: 1, holdMs: 0 })
+  assert.deepEqual(computeDriftRateNudge(0.10, 1, true), { action: 'noop', rate: 1, holdMs: 0 })
+  assert.deepEqual(computeDriftRateNudge(0.07, 1, true), { action: 'clear', rate: 1, holdMs: 0 })
+  const behindNudge = computeDriftRateNudge(0.25, 1, false)
+  assert.equal(behindNudge.action, 'nudge')
+  assert.ok(behindNudge.rate > 1.0 && behindNudge.rate <= 1.06, `expected gentle speedup, got ${behindNudge.rate}`)
+  assert.ok(behindNudge.holdMs >= 800 && behindNudge.holdMs <= 3200)
+  const aheadNudge = computeDriftRateNudge(-1.8, 1, false)
+  assert.equal(aheadNudge.action, 'nudge')
+  assert.equal(aheadNudge.rate, 0.94, 'large ahead drift clamps smoothly to -6% slowdown')
+  assert.equal(aheadNudge.holdMs, 3200)
 
   // Slow remote seek arriving 6s later (e.g. torrent seek) is STILL suppressed & isBusy() is true while pending
   guard.noteRemoteApply({ willSeek: true, targetTime: 300, paused: false })
@@ -434,6 +449,40 @@ try {
   guard.setScrubbing(false)
   assert.equal(guard.isBusy(), false)
   assert.equal(guard.shouldSuppress({ type: 'seeked', time: 80, paused: false }), false)
+
+  // Rapid incoming seek burst (e.g. peer holding ArrowRight: 15s -> 20s -> 25s -> 30s -> 35s -> 40s):
+  // Intermediate libmpv `seeked` completions (15.05s, 25.02s) MUST be suppressed without clearing newer
+  // pending targets (40s), preventing backward echo bounce!
+  for (const t of [15, 20, 25, 30, 35, 40]) {
+    guard.noteRemoteApply({ willSeek: true, targetTime: t, paused: false })
+    clock += 60
+  }
+  assert.equal(guard.isBusy(), true)
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 15.05, paused: false }), true, 'older in-flight seek 15s suppressed')
+  assert.equal(guard.isBusy(), true, 'newer targets (20..40s) still pending')
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 25.02, paused: false }), true, 'mid-burst seek 25s suppressed')
+  assert.equal(guard.isBusy(), true, 'final target 40s still pending')
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 40.0, paused: false }), true, 'final seek 40s suppressed')
+  assert.equal(guard.isBusy(), false, 'guard unlocks once final burst target completes')
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 40.5, paused: false }), false, 'subsequent user seek reports cleanly')
+
+  // Rapid repeated seekbar clicks while playing: suppressLocal(280) swallows queued mousedown pause/play pairs,
+  // while an explicit user playPause() clears suppressLocal immediately so Space still fires at 0ms latency.
+  for (const t of [12, 34, 58, 22, 75]) {
+    guard.setScrubbing(true)
+    assert.equal(guard.shouldSuppress({ type: 'pause', time: t, paused: true }), true, 'mousedown scrub pause suppressed')
+    guard.setScrubbing(false)
+    guard.noteRemoteApply({ willSeek: true, targetTime: t, paused: false })
+    guard.suppressLocal(280)
+    assert.equal(guard.shouldSuppress({ type: 'pause', time: t, paused: true }), true, 'delayed scrub pause suppressed')
+    assert.equal(guard.shouldSuppress({ type: 'play', time: t, paused: false }), true, 'scrub resume play suppressed')
+    clock += 70
+  }
+  assert.equal(guard.shouldSuppress({ type: 'seeked', time: 75.0, paused: false }), true, 'final scrub seeked consumed')
+  // Explicit user Space pause 50ms after releasing the seekbar clears suppressLocal immediately
+  clock += 50
+  guard.clearSuppressLocal()
+  assert.equal(guard.shouldSuppress({ type: 'pause', time: 75.05, paused: true }), false, 'explicit pause immediately after seekbar click is NOT swallowed')
 
   console.log('Syncplay playback pipeline selftest PASSED')
 } finally {

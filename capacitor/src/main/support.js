@@ -7,7 +7,7 @@ export const TV_AGENT = /Leanback|Android TV|\bAFT[A-Z]|\bTV\b/
 // An Android TV (its browser names itself one, or the screen has neither hover nor a pointer: a remote): episodes are streamed
 // there and nothing played is kept (owner rule R528, review of 4 Dec). The torrent engine reads this file outside the page,
 // where there is no matchMedia (and maybe no navigator), so both are looked for first.
-const isTV = typeof navigator !== 'undefined' && (TV_AGENT.test(navigator.userAgent) || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: none)').matches))
+const isTV = typeof navigator !== 'undefined' && (TV_AGENT.test(navigator.userAgent) || (typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')) || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: none)').matches))
 
 export const SUPPORTS = {
   offscreenRender: false,

@@ -109,6 +109,7 @@
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import { MoreHorizontal, ChevronLeft, ChevronRight, Play, ListVideo, CheckCheck } from 'lucide-svelte'
 
   export let media
@@ -569,6 +570,18 @@
 
 <div bind:this={container} class='episode-list overflow-y-auto overflow-x-hidden {$$restProps.class}'>
   {#await (episodeLoad || mobileWait(() => episodeList?.length > 0 || !episodeList)?.then(() => episodeList))}
+    {#if (episodeCount || 0) >= PAGINATE_THRESHOLD && media?.status !== 'NOT_YET_RELEASED'}
+      <div class='ep-pager top' aria-hidden='true'>
+        <div class='pager-bar'>
+          <div class='pager-pages'>
+            {#each [0, 1, 2, 3, 4] as idx (idx)}
+              <span class='pg skeloader sk-pg' />
+            {/each}
+          </div>
+          <span class='pager-span skeloader sk-pager-span' />
+        </div>
+      </div>
+    {/if}
     {#each Array.from({ length: media?.status !== 'NOT_YET_RELEASED' ? Math.max(Math.min(episodeCount || 0, maxEpisodes), 1) : 1 }) as _}
       <EpisodeListSk />
     {/each}
@@ -625,93 +638,175 @@
                     : (((media.status === 'NOT_YET_RELEASED' || episode <= 1) && media.startDate?.month)
                       ? (windowsDate(new Date(media.startDate.year, media.startDate.month, media.startDate.day), { long: false, day: false }) || monthDay(new Date(media.startDate.year, media.startDate.month, media.startDate.day), true))
                       : (media.status === 'FINISHED' ? 'Released' : '–')))))}
+            {@const largeCard = Boolean(image)}
             {@const thumbImages = [...new Set([image, media?.bannerImage, media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_episode.jpg'].filter(Boolean))]}
-            <div class='ep-item content-visibility-auto' class:is-completed={completed} class:is-target={target} class:is-unreleased={unreleased}>
-              <div
-                role='button'
-                tabindex='0'
-                class='episode-card ep-card {unreleased ? "unreleased not-allowed" : "pointer"}'
-                class:not-reactive={!$reactive}
-                class:has-filler={hasFiller}
-                use:click={() => play(media, episode)}
-                on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
-                data-held-menu
-                on:keydown={stayOnCard}
-                on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
-                on:pointerleave={cancelHoverWarm}
-              >
-                <div class='ep-thumb'>
-                  <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages} />
-                  {#if media?.episodes !== 1}
-                    <span class='ep-num-badge'>EP {episode}</span>
-                  {/if}
-                  {#if length}
-                    <span class='ep-dur-badge' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>{length}m</span>
-                  {/if}
-                  {#if resolvedHash}
-                    <div class='ep-torrent-overlay torrent-button-container'>
-                      <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-30 w-30' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
-                    </div>
-                  {/if}
-                  {#if completed || progress}
-                    <div class='ep-thumb-progress' aria-hidden='true'>
-                      <div class='ep-thumb-progress-fill' style='width: {completed ? 100 : progress}%'></div>
-                    </div>
-                  {/if}
-                </div>
-                <div class='ep-body'>
-                  <div class='ep-head'>
-                    <div class='ep-title'>
-                      {#if SUPPORTS.isPhone && media?.episodes !== 1 && (!resolvedTitle || !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle))}<span class='ep-inline-num'>{episode}.</span> {/if}{resolvedTitle || `Episode ${episode}`}
-                    </div>
-                    {#if hasFiller}
-                      <span class='ep-flag'>{filler?.filler ? 'Filler' : 'Recap'}</span>
-                    {/if}
-                    {#if SUPPORTS.isPhone && !unreleased}
-                      <button
-                        type='button'
-                        class='phone-ep-picker-btn'
-                        aria-label={`More for episode ${episode}`}
-                        aria-haspopup='dialog'
-                        on:click|stopPropagation={() => openEpisodeSheet(episode, zeroEpisode, resolvedTitle)}
-                        on:pointerdown|stopPropagation
-                        on:pointerup|stopPropagation
-                        on:contextmenu|stopPropagation|preventDefault
-                        on:keydown|stopPropagation
-                      >
-                        <MoreHorizontal size='18' />
-                      </button>
+            {#if SUPPORTS.isPhone}
+              <div class='ep-item content-visibility-auto' class:is-completed={completed} class:is-target={target} class:is-unreleased={unreleased}>
+                <div
+                  role='button'
+                  tabindex='0'
+                  class='episode-card ep-card {unreleased ? "unreleased not-allowed" : "pointer"}'
+                  class:not-reactive={!$reactive}
+                  class:has-filler={hasFiller}
+                  use:click={() => play(media, episode)}
+                  on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
+                  data-held-menu
+                  on:keydown={stayOnCard}
+                  on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
+                  on:pointerleave={cancelHoverWarm}
+                >
+                  <div class='ep-thumb'>
+                    <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages} />
+                    {#if resolvedHash}
+                      <div class='ep-torrent-overlay torrent-button-container'>
+                        <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-30 w-30' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
+                      </div>
                     {/if}
                   </div>
-                  {#if SUPPORTS.isPhone}
+                  <div class='ep-body'>
+                    <div class='ep-head'>
+                      <div class='ep-title'>
+                        {#if media?.episodes !== 1 && (!resolvedTitle || !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle))}<span class='ep-inline-num'>{episode}.</span> {/if}{resolvedTitle || `Episode ${episode}`}
+                      </div>
+                      {#if hasFiller}
+                        <span class='ep-flag'>{filler?.filler ? 'Filler' : 'Recap'}</span>
+                      {/if}
+                      {#if !unreleased}
+                        <button
+                          type='button'
+                          class='phone-ep-picker-btn'
+                          aria-label={`More for episode ${episode}`}
+                          aria-haspopup='dialog'
+                          on:click|stopPropagation={() => openEpisodeSheet(episode, zeroEpisode, resolvedTitle)}
+                          on:pointerdown|stopPropagation
+                          on:pointerup|stopPropagation
+                          on:contextmenu|stopPropagation|preventDefault
+                          on:keydown|stopPropagation
+                        >
+                          <MoreHorizontal size='18' />
+                        </button>
+                      {/if}
+                    </div>
                     <div class='ep-track' aria-hidden='true'>
                       <div class='ep-thumb-progress-fill' style='width: {completed ? 100 : (progress || 0)}%'></div>
                     </div>
-                  {/if}
-                  {#if cleanSummary}
-                    <div class='ep-summary' class:text-spoiler={!unreleased && isSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)} class:is-unreleased-msg={unreleased}>
-                      {cleanSummary}
+                    <div class='ep-meta'>
+                      {#if dubAiring}
+                        <span class='ep-chip-sub'>Sub {subDateText}</span>
+                        <span class='ep-chip-dub' class:is-delayed={dubAiring.delayed}>Dub {dubAiring.text}</span>
+                      {:else}
+                        <span class='ep-date-text'>{subDateText}</span>
+                      {/if}
+                      {#if length}
+                        <span class='ep-meta-dur' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>{length}m</span>
+                      {/if}
+                      {#if !unreleased}
+                        <MediaSourceBadge mediaId={media?.id} {episode} variant='inline' localEpisodes={resolvedHash ? [episode] : null} />
+                      {/if}
                     </div>
-                  {/if}
-                  <div class='ep-meta'>
-                    {#if dubAiring}
-                      <span class='ep-chip-sub'>Sub {subDateText}</span>
-                      <span class='ep-chip-dub' class:is-delayed={dubAiring.delayed}>Dub {dubAiring.text}</span>
-                    {:else}
-                      <span class='ep-date-text'>{subDateText}</span>
-                    {/if}
-                    {#if SUPPORTS.isPhone && length}
-                      <span class='ep-meta-dur' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>{length}m</span>
-                    {/if}
-                    {#if dubAiring && !SUPPORTS.isPhone}
-                      <span class='ep-audio-slot'>
-                        <AudioLabel {media} episodeList={true} dubbed={dubAiring?.airdate && (new Date(dubAiring.airdate).getTime() <= new Date().getTime())} subbed={(airdate && (new Date(airdate).getTime() <= new Date().getTime())) || (dubAiring?.airdate && (new Date(dubAiring.airdate).getTime() <= new Date().getTime()))} />
-                      </span>
-                    {/if}
                   </div>
                 </div>
               </div>
-            </div>
+            {:else}
+              <div class='w-full content-visibility-auto scale load-in my-20' class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
+                <div
+                  role='button'
+                  tabindex='0'
+                  class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? "unreleased not-allowed" : "pointer"}'
+                  class:not-reactive={!$reactive}
+                  class:smallCard={!largeCard}
+                  class:android={SUPPORTS.isAndroid}
+                  class:border={hasFiller}
+                  class:bg-black={completed}
+                  class:border-secondary={hasFiller}
+                  class:bg-dark-light={!completed && !target}
+                  class:bg-dark-very-light={!completed && target}
+                  use:click={() => play(media, episode)}
+                  on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
+                  data-held-menu
+                  on:keydown={stayOnCard}
+                  on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
+                  on:pointerleave={cancelHoverWarm}
+                >
+                  <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
+                  {#if image}
+                    <div class='d-flex flex-shrink-0'>
+                      <div class='overflow-hidden w-full'>
+                        <SmartImage class='img-cover {!SUPPORTS.isAndroid ? "h-150" : "h-165"} w-full w-sm-265 {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages}/>
+                      </div>
+                      {#if resolvedHash}
+                        <div class='position-relative torrent-button-container'>
+                          <div class='position-absolute top-0 right-0 text-danger icon-padding icon-shadow'>
+                            <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                          </div>
+                        </div>
+                      {/if}
+                      {#if dubAiring}
+                        <div class='position-relative d-none sm-label'>
+                          <AudioLabel {media} episodeList={true} dubbed={dubAiring?.airdate && (new Date(dubAiring.airdate).getTime() <= new Date().getTime())} subbed={(airdate && (new Date(airdate).getTime() <= new Date().getTime())) || (dubAiring?.airdate && (new Date(dubAiring.airdate).getTime() <= new Date().getTime()))} />
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if hasFiller}
+                    <div class='position-absolute bottom-0 right-0 bg-secondary py-5 px-10 text-dark rounded-top rounded-left font-weight-bold'>
+                      {filler?.filler ? 'Filler' : 'Recap'}
+                    </div>
+                  {/if}
+                  {#if !image && resolvedHash}
+                    <div class='position-absolute bottom-0 right-0 mr-5 mb-5 text-danger icon-shadow torrent-button-container' class:mb-30={hasFiller}>
+                      <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                    </div>
+                  {/if}
+                  <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>
+                    <div class='w-full d-flex flex-row mb-15'>
+                      <div class='text-white font-weight-bold font-size-16 overflow-hidden title'>
+                        {#if resolvedTitle && !new RegExp(`(?<![\\d.])${episode}(?![\\d.])`).test(resolvedTitle) && media?.episodes !== 1}{episode}. {/if}{resolvedTitle || 'Episode ' + episode}
+                      </div>
+                      {#if length}
+                        <div class='ml-auto pl-5 flex-shrink-0' class:text-spoiler={isSpoiler && ['hermit'].includes($settings.spoilers)}>
+                          {length}m
+                        </div>
+                      {/if}
+                    </div>
+                    {#if completed}
+                      <div class='progress mb-10'>
+                        <div class='progress-bar w-full'/>
+                      </div>
+                    {:else if progress}
+                      <div class='progress mb-15'>
+                        <div class='progress-bar' style='width: {progress}%'/>
+                      </div>
+                    {/if}
+                    <div class='ep-summary font-size-12 overflow-hidden {(!completed && !progress) || !dubAiring ? "line-3 line-sm-4" : "line-2 line-sm-3"}' class:text-spoiler={!unreleased && isSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)} class:mb-10={!largeCard} class:summary={unreleased} class:font-weight-bold={unreleased}>
+                      {cleanSummary}
+                    </div>
+                    <div class='ep-date font-size-12 mt-auto' class:mb-5={dubAiring} class:mb-10={!dubAiring}>
+                      {#if dubAiring}
+                        <div class='d-inline-flex flex-row date-row align-items-center' class:lg-label={image}>
+                          <div class='mr-5 py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
+                            Dub: {dubAiring.text}
+                          </div>
+                          <div class='py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
+                            Sub: {subDateText}
+                          </div>
+                        </div>
+                      {:else}
+                        <span>{subDateText}</span>
+                      {/if}
+                      {#if airdate && dubAiring && (new Date(airdate).getTime() > new Date().getTime())}
+                        <span class='d-none' class:sm-label={image}>{since(new Date(airdate))}</span>
+                      {/if}
+                      {#if !unreleased}
+                        <span class='ep-source-slot'>
+                          <MediaSourceBadge mediaId={media?.id} {episode} variant='inline' localEpisodes={resolvedHash ? [episode] : null} />
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
           {/if}
         {/await}
       {/each}
@@ -770,235 +865,191 @@
 {/if}
 
 <style>
-  /* Unified horizontal 16:9 episode rows across PC, TV, and Phone using Shiru's crisp rectangular design tokens. */
-  .ep-item {
-    width: 100%;
-    padding: 0 1.4rem;
-    margin: .9rem 0;
-    transition: opacity .18s ease, transform .18s ease;
+  /* Restored PC & TV full-bleed episode cards (classic horizontal layout). */
+  .icon-padding {
+    padding-top: .25rem;
+    padding-right: .25rem;
   }
-  .ep-item.is-completed {
-    opacity: .56;
+  .unreleased {
+    filter: grayscale(50%);
   }
-  .ep-item.is-completed:hover {
-    opacity: .82;
+  .unreleased:hover, .unreleased:focus {
+    filter: grayscale(20%);
   }
-  .ep-card {
+  .unreleased .summary {
     position: relative;
-    display: flex;
-    flex-direction: row;
-    align-items: stretch;
-    width: 100%;
-    min-height: 11.4rem;
-    overflow: hidden;
-    border-radius: var(--base-border-radius, .4rem);
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-    background: var(--dark-color-light);
-    color: var(--dm-base-text-color);
-    transition: background-color .15s ease, border-color .15s ease;
+    color: var(--accent-color);
   }
-  .ep-item.is-target .ep-card {
-    background: var(--dark-color-very-light);
-    border-color: hsla(var(--white-color-hsl), 0.16);
+  .unreleased-overlay {
+    background: repeating-linear-gradient(-45deg, hsla(var(--black-color-hsl), 0.3), hsla(var(--black-color-hsl), 0.3) 1rem, transparent 1rem, transparent 2rem);
   }
-  .ep-item.is-completed .ep-card {
-    background: hsla(var(--dark-color-dim-hsl, 220deg, 12%, 6%), 0.9);
+  .opacity-half {
+    opacity: 50%;
   }
-  .ep-card.has-filler {
-    border-color: hsla(var(--white-color-hsl), 0.22);
-  }
-  .ep-card.unreleased {
-    opacity: .62;
-    filter: grayscale(45%);
-  }
-  .ep-card:not(.unreleased):hover {
-    background: var(--dark-color-very-light);
-    border-color: hsla(var(--white-color-hsl), 0.14);
-  }
-  .ep-card:focus-visible::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 .35rem var(--tertiary-color);
-    pointer-events: none;
-    z-index: 3;
-  }
-
-  /* Pinned 16:9 thumbnail box so portrait fallback covers never stretch the episode card height. */
-  .ep-thumb {
-    position: relative;
-    flex: none;
-    width: 19rem;
-    height: 10.7rem;
-    align-self: center;
-    margin: .5rem 0 .5rem .5rem;
-    border-radius: var(--base-border-radius, .4rem);
-    overflow: hidden;
-    background: var(--dark-color-very-light);
-  }
-  .ep-thumb :global(.ep-thumb-img) {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: 100% !important;
-    height: 100% !important;
-    object-fit: cover !important;
-    object-position: center 22%;
-    display: block;
-  }
-  .ep-num-badge {
-    position: absolute;
-    top: .45rem;
-    left: .45rem;
-    z-index: 2;
-    padding: .15rem .5rem;
-    border-radius: .3rem;
-    background: rgba(12, 14, 18, 0.78);
-    color: #fff;
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: .03em;
-    line-height: 1.25;
-    font-variant-numeric: tabular-nums;
-  }
-  .ep-dur-badge {
-    position: absolute;
-    right: .45rem;
-    bottom: .5rem;
-    z-index: 2;
-    padding: .12rem .45rem;
-    border-radius: .3rem;
-    background: rgba(12, 14, 18, 0.78);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: 1.05rem;
-    font-weight: 600;
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-  }
-  .ep-thumb-progress {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: .28rem;
-    background: rgba(0, 0, 0, 0.45);
-    z-index: 2;
-  }
-  .ep-thumb-progress-fill {
-    height: 100%;
-    background: var(--tertiary-color, #4e84eb);
-  }
-  .ep-torrent-overlay {
-    position: absolute;
-    top: .3rem;
-    right: .3rem;
-    z-index: 2;
-    opacity: 0;
-    transition: opacity .15s ease;
-  }
-  .ep-card:hover .ep-torrent-overlay {
-    opacity: 1;
-  }
-
-  .ep-body {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 1rem 1.3rem;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: .45rem;
-  }
-  .ep-head {
-    display: flex;
-    align-items: center;
-    gap: .6rem;
-    min-width: 0;
-  }
-  .ep-title {
-    flex: 1 1 0;
-    min-width: 0;
-    font-size: 1.48rem;
-    font-weight: 700;
-    line-height: 1.3;
-    color: hsl(var(--white-color-hsl));
-    display: -webkit-box;
+  .title {
+    display: -webkit-box !important;
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
-    overflow: hidden;
+    word-break: break-all;
   }
-  .ep-inline-num {
-    color: hsla(var(--white-color-hsl), 0.55);
-    font-variant-numeric: tabular-nums;
+  .scale {
+    transition: opacity .2s ease-in-out, transform .2s ease-in-out, padding .1s ease-in-out;
   }
-  .ep-flag {
-    flex-shrink: 0;
-    padding: .15rem .55rem;
-    border-radius: .3rem;
-    background: hsla(var(--white-color-hsl), 0.14);
-    color: #fff;
-    font-size: 1.05rem;
-    font-weight: 700;
-    line-height: 1.2;
+  @media (hover: hover) and (pointer: fine) {
+    .scale:hover {
+      transform: scale(1.035);
+    }
+    .scale-target:hover {
+      transform: scale(1.015) !important;
+    }
   }
-  .ep-summary {
-    font-size: 1.25rem;
-    line-height: 1.4;
-    color: hsla(var(--white-color-hsl), 0.62);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .scale:focus {
+    transform: scale(1.035);
   }
-  .ep-summary.is-unreleased-msg {
-    color: var(--accent-color);
-    font-weight: 600;
+  .scale-target:focus {
+    transform: scale(1.015) !important;
   }
-  .ep-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: .55rem;
-    margin-top: auto;
-    font-size: 1.18rem;
-    line-height: 1.2;
-    color: hsla(var(--white-color-hsl), 0.52);
-    font-variant-numeric: tabular-nums;
+  .episode-card .torrent-button-container {
+    opacity: 0;
+    will-change: opacity;
+    transition: opacity .2s ease;
   }
-  .ep-chip-sub,
-  .ep-chip-dub {
+  .episode-card:hover .torrent-button-container {
+    opacity: 1;
+  }
+  /* The focus ring is drawn above the episode picture, which otherwise covered its left side (review of 4 Dec). */
+  .episode-card:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .border {
+    --dm-border-color: white;
+  }
+  .progress {
+    height: .2rem;
+    min-height: .2rem;
+  }
+  .ep-source-slot {
     display: inline-flex;
     align-items: center;
-    padding: .18rem .55rem;
-    border-radius: .3rem;
-    background: hsla(var(--white-color-hsl), 0.06);
-    border: 1px solid hsla(var(--white-color-hsl), 0.08);
-    color: hsla(var(--white-color-hsl), 0.78);
-    font-size: 1.1rem;
-    font-weight: 600;
-    white-space: nowrap;
+    vertical-align: middle;
+    margin-left: .6rem;
   }
-  .ep-chip-dub.is-delayed {
-    border-color: rgba(229, 57, 83, 0.45);
-    border-color: color-mix(in srgb, var(--danger-color) 45%, transparent);
-    color: #f8b4be;
-    color: color-mix(in srgb, var(--danger-color) 40%, #fff);
+  .ep-source-slot:empty {
+    display: none;
   }
-  .ep-audio-slot {
-    margin-left: auto;
+  @media (max-width: 310px), (min-width: 993px) and (max-width: 1300px) {
+    .lg-label {
+      display: none !important;
+    }
+    .sm-label {
+      display: inline !important;
+    }
+  }
+  /* TV uses the PC 2-column Details layout at 156rem (~1200px PC equivalent), so match the compact side-column labels. */
+  :global(:root.tv) .lg-label {
+    display: none !important;
+  }
+  :global(:root.tv) .sm-label {
+    display: inline !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .lg-label {
+      display: none !important;
+    }
+    .sm-label {
+      display: inline !important;
+    }
+  }
+  @media (max-width: 576px) {
+    .line-sm-3 {
+      -webkit-line-clamp: 3 !important;
+    }
+    .line-sm-4 {
+      -webkit-line-clamp: 4 !important;
+    }
+    .episode-card:not(.ep-card):not(.smallCard) {
+      height: 32.6rem !important;
+    }
+    .episode-card.android:not(.ep-card):not(.smallCard) {
+      height: 33.6rem !important;
+    }
+    .flex-xsm-column {
+      flex-direction: column !important;
+    }
+    .scale {
+      height: auto !important;
+    }
+    .date-row {
+      justify-content: center !important;
+    }
+  }
+  @media (min-width: 1920px) {
+    .scale:hover, .scale:focus {
+      transform: scale(1.04);
+    }
+    .scale-target:hover, .scale-target:focus {
+      transform: scale(1.02) !important;
+    }
+  }
+  @media (min-width: 2400px) {
+    .scale:hover, .scale:focus {
+      transform: scale(1.03);
+    }
+    .scale-target:hover, .scale-target:focus {
+      transform: scale(1.015) !important;
+    }
+  }
+  @media (min-width: 3360px) {
+    .scale:hover, .scale:focus {
+      transform: scale(1.02);
+    }
+    .scale-target:hover, .scale-target:focus {
+      transform: scale(1.01) !important;
+    }
+  }
+  @media (min-width: 4800px) {
+    .scale:hover, .scale:focus {
+      transform: scale(1.01);
+    }
+    .scale-target:hover, .scale-target:focus {
+      transform: scale(1.005) !important;
+    }
+  }
+  @media (pointer: coarse) {
+    .ep-summary { font-size: 1.4rem !important; }
+    .ep-date { font-size: 1.3rem !important; }
+  }
+  :global(:root.tv) .scale {
+    content-visibility: visible;
+  }
+  :global(:root.tv) .scale.opacity-half:focus-within {
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .episode-card:focus::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 .4rem var(--tv-surface-focus, #f4f6fb);
+    pointer-events: none;
+    z-index: 2;
+  }
+  :global(:root.tv) .ep-summary, :global(:root.tv) .ep-date { font-size: 1.4rem !important; }
+  @media (hover: none) and (pointer: none) {
+    .ep-summary, .ep-date { font-size: 1.4rem !important; }
   }
 
   /* Episode pagination bar (15+ episode series). */
   .ep-pager {
     --pg-size: 3.1rem;
     min-width: 0;
-    padding: 0 1.4rem;
+    padding: 0 2rem;
   }
   .ep-pager.top {
     padding-top: 1.2rem;
@@ -1076,51 +1127,16 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-
-  /* Native Android TV: exact same horizontal 16:9 layout as PC with rectangular solid-white inverted focus row. */
-  :global(:root.tv) .ep-item {
-    content-visibility: visible;
+  .sk-pg {
+    background: var(--dark-color-very-light);
   }
-  :global(:root.tv) .ep-item.is-completed:focus-within {
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .ep-card {
-    border-radius: var(--base-border-radius, .4rem) !important;
-    transition: background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .ep-card:focus {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: none !important;
-  }
-  :global(:root.tv) .ep-card:focus::after {
-    display: none !important;
-  }
-  :global(:root.tv) .ep-card:focus .ep-title,
-  :global(:root.tv) .ep-card:focus .ep-inline-num,
-  :global(:root.tv) .ep-card:focus .ep-flag {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  :global(:root.tv) .ep-card:focus .ep-flag {
-    background: rgba(14, 16, 21, 0.12) !important;
-  }
-  :global(:root.tv) .ep-card:focus .ep-summary,
-  :global(:root.tv) .ep-card:focus .ep-meta,
-  :global(:root.tv) .ep-card:focus .ep-date-text {
-    color: rgba(14, 16, 21, 0.72) !important;
-  }
-  :global(:root.tv) .ep-card:focus .ep-chip-sub,
-  :global(:root.tv) .ep-card:focus .ep-chip-dub {
-    background: rgba(14, 16, 21, 0.1) !important;
-    border-color: transparent !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  :global(:root.tv) .ep-summary,
-  :global(:root.tv) .ep-meta {
-    font-size: 1.35rem;
+  .sk-pager-span {
+    width: 6.4rem;
+    height: 1.3rem;
+    padding-right: 0;
+    margin-right: .5rem;
+    border-radius: .3rem;
+    background: var(--dark-color-very-light);
   }
   :global(:root.tv) button.pg:focus {
     outline: none !important;
@@ -1132,6 +1148,146 @@
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 
+  /* Compact Phone episode cards (:root.phone). */
+  .ep-item {
+    width: 100%;
+    padding: 0;
+    margin: 6px 0;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  .ep-item.is-completed {
+    opacity: .56;
+  }
+  .ep-card {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    min-height: 68px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: var(--dm-base-text-color);
+    transition: background-color .15s ease;
+  }
+  .ep-item.is-target .ep-card,
+  .ep-card:not(.unreleased):active {
+    background: var(--dark-color-very-light);
+  }
+  .ep-item.is-completed .ep-card {
+    background: var(--dark-color-light);
+  }
+  .ep-card.unreleased {
+    opacity: .62;
+    filter: grayscale(45%);
+  }
+  .ep-thumb {
+    position: relative;
+    flex: none;
+    width: 120px;
+    min-width: 120px;
+    height: auto;
+    min-height: 68px;
+    align-self: stretch;
+    margin: 0;
+    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
+    overflow: hidden;
+    background: var(--dark-color-very-light);
+  }
+  .ep-thumb :global(.ep-thumb-img) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    object-position: center 22%;
+    display: block;
+  }
+  .ep-torrent-overlay {
+    position: absolute;
+    top: .3rem;
+    right: .3rem;
+    z-index: 2;
+    opacity: 1;
+  }
+  .ep-body {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 8px 8px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+  }
+  .ep-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ep-title {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 17px;
+    color: hsl(var(--white-color-hsl));
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .ep-inline-num {
+    color: hsla(var(--white-color-hsl), 0.55);
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-flag {
+    flex-shrink: 0;
+    padding: .15rem .55rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--gray-color-light);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .ep-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 0;
+    font-size: 11.5px;
+    line-height: 1.2;
+    color: hsla(var(--white-color-hsl), 0.52);
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-chip-sub,
+  .ep-chip-dub {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.78);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .ep-item.is-target .ep-chip-sub,
+  .ep-item.is-target .ep-chip-dub {
+    background: var(--gray-color-light);
+  }
+  .ep-chip-dub.is-delayed {
+    color: #f8b4be;
+    color: color-mix(in srgb, var(--danger-color) 40%, #fff);
+  }
   .phone-ep-picker-btn {
     width: 32px;
     height: 32px;
@@ -1157,6 +1313,10 @@
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.1);
     overflow: hidden;
+  }
+  .ep-thumb-progress-fill {
+    height: 100%;
+    background: var(--tertiary-color, #4e84eb);
   }
   .ep-meta-dur::before {
     content: '·';
@@ -1192,50 +1352,6 @@
   }
 
   @media (max-width: 576px) {
-    .ep-item {
-      padding: 0;
-      margin: 6px 0;
-    }
-    .ep-card {
-      min-height: 70px;
-      border-radius: var(--base-border-radius, 0.4rem);
-    }
-    .ep-thumb {
-      width: 112px;
-      min-width: 112px;
-      height: 63px;
-      margin: 5px 0 5px 5px;
-      border-radius: var(--base-border-radius, 0.4rem);
-    }
-    .ep-num-badge,
-    .ep-dur-badge {
-      font-size: 10px;
-      padding: 1px 4px;
-    }
-    .ep-body {
-      padding: 6px 9px;
-      gap: 3px;
-    }
-    .ep-title {
-      font-size: 13.5px;
-      line-height: 17px;
-      -webkit-line-clamp: 2;
-    }
-    .ep-summary {
-      display: none;
-    }
-    .ep-meta {
-      font-size: 11.5px;
-      gap: 5px;
-    }
-    .ep-chip-sub,
-    .ep-chip-dub {
-      font-size: 10.5px;
-      padding: 1px 5px;
-    }
-    .ep-torrent-overlay {
-      opacity: 1;
-    }
     .ep-pager {
       --pg-size: 28px;
       padding: 0;
@@ -1260,81 +1376,9 @@
       padding-right: 4px;
     }
   }
-
-  :global(:root.phone) .ep-item {
+  :global(:root.phone) .ep-pager {
+    --pg-size: 28px;
     padding: 0;
-    margin: 6px 0;
-  }
-  :global(:root.phone) .ep-card {
-    min-height: 68px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light);
-  }
-  :global(:root.phone) .ep-item.is-target .ep-card,
-  :global(:root.phone) .ep-card:not(.unreleased):active {
-    background: var(--dark-color-very-light);
-  }
-  :global(:root.phone) .ep-item.is-completed .ep-card {
-    background: var(--dark-color-light);
-  }
-  :global(:root.phone) .ep-thumb {
-    position: relative;
-    width: 120px;
-    min-width: 120px;
-    height: auto;
-    min-height: 68px;
-    align-self: stretch;
-    margin: 0;
-    overflow: hidden;
-    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
-  }
-  :global(:root.phone) .ep-num-badge,
-  :global(:root.phone) .ep-dur-badge,
-  :global(:root.phone) .ep-thumb-progress {
-    display: none;
-  }
-  :global(:root.phone) .ep-body {
-    padding: 8px 8px 8px 10px;
-    gap: 6px;
-    justify-content: center;
-  }
-  :global(:root.phone) .ep-head {
-    align-items: flex-start;
-    gap: 6px;
-  }
-  :global(:root.phone) .ep-title {
-    font-size: 13.5px;
-    line-height: 17px;
-    -webkit-line-clamp: 2;
-  }
-  :global(:root.phone) .ep-flag {
-    border-radius: var(--base-border-radius, 0.4rem);
-    font-size: 10.5px;
-    background: var(--gray-color-light);
-  }
-  :global(:root.phone) .ep-summary {
-    display: none;
-  }
-  :global(:root.phone) .ep-meta {
-    margin-top: 0;
-    font-size: 11.5px;
-    gap: 5px;
-  }
-  :global(:root.phone) .ep-chip-sub,
-  :global(:root.phone) .ep-chip-dub {
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    font-size: 10.5px;
-    padding: 1px 5px;
-  }
-  :global(:root.phone) .ep-item.is-target .ep-chip-sub,
-  :global(:root.phone) .ep-item.is-target .ep-chip-dub {
-    background: var(--gray-color-light);
-  }
-  :global(:root.phone) .ep-torrent-overlay {
-    opacity: 1;
   }
   :global(:root.phone) .pager-bar {
     border: 0;

@@ -197,8 +197,7 @@ async function pingWith({ url, options, timeout = 2_000, validate }) {
   trace(`Pinging ${url} to check for connection within ${timeout}ms`)
   try {
     const res = await fetch(url, { ...options, signal: controller.signal })
-    // A `no-cors` ping answered in a browser is opaque (`ok` false, status 0): the host was reached. Electron's renderer reads the
-    // real status; the web search (`web/`) runs this module in a plain browser.
+    // A `no-cors` ping answered in a browser is opaque (`ok` false, status 0): the host was reached.
     if (!res.ok && res.type !== 'opaque') {
       trace(`Ping to ${url} failed, network or host is likely offline...`)
       return false

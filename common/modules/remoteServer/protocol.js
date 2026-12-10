@@ -9,18 +9,47 @@
  * Zero browser/Electron imports so it can be unit-tested directly in plain Node.
  */
 
-export const REMOTE_PROTOCOL_VERSION = 1
-export const DEFAULT_REMOTE_PORT = 8789
+/** Supported remote server protocol modes. */
+export const REMOTE_SERVER_MODES = Object.freeze([
+  'pc',
+  'custom',
+  'jellyfin',
+  'emby',
+  'plex',
+  'webdav',
+  'http-index'
+])
+
+const REMOTE_SERVER_MODE_SET = new Set(REMOTE_SERVER_MODES)
+const VALID_SERVER_KINDS = new Set(['shiru-pc', 'anime-release-index', 'jellyfin', 'emby', 'plex', 'webdav', 'http-index'])
+
+/** True when the mode speaks Shiru's own `/remote/v1/...` companion protocol. */
+export function isShiruCompanionMode (mode) {
+  return mode === 'pc' || mode === 'custom'
+}
+
+/** True when the mode requires an auth token / API key to connect. */
+export function modeRequiresToken (mode) {
+  return mode !== 'webdav' && mode !== 'http-index'
+}
+
+/** True when the mode uses optional HTTP Basic Auth (username + password). */
+export function modeSupportsBasicAuth (mode) {
+  return mode === 'webdav' || mode === 'http-index'
+}
 
 export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   enabled: false,
-  /** @type {'pc' | 'custom'} */
+  /** @type {'pc' | 'custom' | 'jellyfin' | 'emby' | 'plex' | 'webdav' | 'http-index'} */
   mode: 'pc',
   url: '',
   fallbackUrl: '',
   mac: '',
   wakeUrl: '',
   token: '',
+  username: '',
+  password: '',
+  userId: '',
   serverName: '',
   serverKind: '',
   preferRemoteStream: true,
@@ -91,15 +120,18 @@ export function normalizeServerUrl (raw) {
  */
 export function normalizeRemoteServerConfig (raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
-  const mode = src.mode === 'custom' ? 'custom' : 'pc'
+  const mode = REMOTE_SERVER_MODE_SET.has(src.mode) ? src.mode : 'pc'
   const url = normalizeServerUrl(src.url)
   const rawFallback = normalizeServerUrl(src.fallbackUrl)
   const fallbackUrl = rawFallback && rawFallback !== url ? rawFallback : ''
   const mac = normalizeMacAddress(src.mac)
   const wakeUrl = normalizeWakeUrl(src.wakeUrl)
   const token = String(src.token || '').trim()
+  const username = String(src.username || '').trim().slice(0, 120)
+  const password = String(src.password || '').slice(0, 240)
+  const userId = String(src.userId || '').trim().slice(0, 120)
   const serverName = String(src.serverName || '').trim().slice(0, 80)
-  const serverKind = src.serverKind === 'shiru-pc' || src.serverKind === 'anime-release-index' ? src.serverKind : ''
+  const serverKind = VALID_SERVER_KINDS.has(src.serverKind) ? src.serverKind : ''
   const deviceName = String(src.deviceName || '').trim().slice(0, 80)
   return {
     enabled: src.enabled === true,
@@ -109,6 +141,9 @@ export function normalizeRemoteServerConfig (raw) {
     mac,
     wakeUrl,
     token,
+    username,
+    password,
+    userId,
     serverName,
     serverKind,
     deviceName,
@@ -121,17 +156,19 @@ export function normalizeRemoteServerConfig (raw) {
 }
 
 /**
- * Whether a remote server is enabled and has both a valid URL and an auth token.
+ * Whether a remote server is enabled and has the required address and credentials for its mode.
  * @param {unknown} raw
  * @returns {boolean}
  */
 export function remoteServerConfigured (raw) {
   const cfg = normalizeRemoteServerConfig(raw)
-  return cfg.enabled && !!cfg.url && !!cfg.token
+  if (!cfg.enabled || !cfg.url) return false
+  if (modeRequiresToken(cfg.mode)) return !!cfg.token
+  return true
 }
 
 /**
- * Short display label for buttons & toasts ("PC" or the custom server name / "server").
+ * Short display label for buttons & toasts ("PC", "Jellyfin", "Plex", "WebDAV", or the server name).
  * @param {unknown} rawCfg
  * @param {{ serverName?: string, serverKind?: string } | null} [liveState]
  * @returns {string}
@@ -143,7 +180,13 @@ export function remoteServerDisplayLabel (rawCfg, liveState = null) {
   if (kind === 'shiru-pc' || cfg.mode === 'pc') {
     return name && !/^shiru\b/i.test(name) ? name : 'PC'
   }
-  return name || 'server'
+  if (name) return name
+  if (cfg.mode === 'jellyfin' || kind === 'jellyfin') return 'Jellyfin'
+  if (cfg.mode === 'emby' || kind === 'emby') return 'Emby'
+  if (cfg.mode === 'plex' || kind === 'plex') return 'Plex'
+  if (cfg.mode === 'webdav' || kind === 'webdav') return 'WebDAV'
+  if (cfg.mode === 'http-index' || kind === 'http-index') return 'NAS'
+  return 'server'
 }
 
 /**
@@ -391,14 +434,4 @@ export function sanitizeProgressEntry (raw) {
     safeduration,
     updatedAt: Math.max(0, Math.floor(updatedAt))
   }
-}
-
-/**
- * Stable lookup key for a playback progress entry.
- * @param {{ mediaId?: number | null, episode?: number | null, name?: string }} entry
- */
-export function progressEntryKey (entry) {
-  if (entry?.mediaId != null && entry?.episode != null) return `id:${entry.mediaId}:${entry.episode}`
-  if (entry?.name) return `name:${entry.name}`
-  return ''
 }

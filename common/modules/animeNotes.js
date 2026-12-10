@@ -106,6 +106,19 @@ export function closeNoteEditor () {
 }
 
 /**
+ * The shows with a note kept only on this device (shows on no list), by AniList id.
+ * @returns {number[]}
+ */
+export function localNoteIds () {
+  const ids = []
+  for (const [id, entry] of Object.entries(localNotesMap)) {
+    const n = Number(id)
+    if (Number.isInteger(n) && n > 0 && String(entry?.text || '').trim()) ids.push(n)
+  }
+  return ids
+}
+
+/**
  * Gather all distinct note labels currently present in the app's media cache and local-only notes.
  * @param {any[]} [extraMedias]
  * @param {{ limit?: number }} [opts]
@@ -129,7 +142,14 @@ export function getKnownNoteLabels (extraMedias = [], opts = {}) {
  */
 export async function saveAnimeNote (media, nextNoteText) {
   if (!media?.id) return { ok: false, notes: '', addedToPlanning: false }
-  const latest = mediaCache.value?.[media.id] || media
+  const cached = mediaCache.value?.[media.id] || media
+  const localEntry = !Helper.isAuthorized() ? localList.get?.(media.id) : null
+  const effectiveEntry = cached?.mediaListEntry?.status
+    ? cached.mediaListEntry
+    : (media?.mediaListEntry?.status ? media.mediaListEntry : (localEntry?.status ? localEntry : null))
+  const latest = effectiveEntry && !cached?.mediaListEntry?.status
+    ? { ...cached, mediaListEntry: effectiveEntry }
+    : cached
   const wasOnList = Boolean(latest?.mediaListEntry?.status)
   const cleanNote = String(nextNoteText || '').slice(0, MAX_NOTE_LENGTH)
 

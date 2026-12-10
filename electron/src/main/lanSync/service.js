@@ -484,7 +484,11 @@ export function createLanSyncService (opts = {}) {
     const pkt = makePacket('delta', { delta: clean })
     const rawJson = JSON.stringify(pkt)
     if (Buffer.byteLength(rawJson, 'utf8') <= MAX_UDP_PACKET_BYTES) {
-      sendUdpBuffer(Buffer.from(rawJson, 'utf8'))
+      const buf = Buffer.from(rawJson, 'utf8')
+      sendUdpBuffer(buf)
+      for (const peer of peers.values()) {
+        if (peer?.ip) sendUdpBuffer(buf, peer.ip)
+      }
     } else {
       // Large batch update (e.g. list import): broadcast compact `changed` signal and push over HTTP to active peers.
       broadcastAnnounce('changed')

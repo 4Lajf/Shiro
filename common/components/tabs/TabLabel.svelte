@@ -25,7 +25,7 @@
 </script>
 
 <!-- The open tab is marked, so an arrow move into the tab row or entering Settings with no focus lands on it (dpadChoice.js openTabFor, 2.52). -->
-<div data-dpad-active={$selectedTab === tab ? '' : undefined} aria-selected={$selectedTab === tab ? 'true' : 'false'} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' bind:this={el} data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={activate}>
+<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' aria-selected={$selectedTab === tab ? 'true' : 'false'} bind:this={el} data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={activate}>
   <span class='d-flex align-items-center rounded'>
     <slot active={$selectedTab === tab}/>
   </span>

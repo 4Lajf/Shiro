@@ -14,7 +14,7 @@ const open = []
 /** The clicks whose press only closed a panel: the window under the panel must not also act on them. @type {WeakSet<Event>} */
 const closingClicks = new WeakSet()
 
-const CONTROLS = 'button:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])'
+const CONTROLS = 'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled])'
 const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
 /** The bars a phone keeps at the foot of the screen: the bottom navigation and the downloads bar above it. */
 const BOTTOM_BARS = '.navbar-fixed-bottom, .app-bottom-dock'
@@ -81,39 +81,52 @@ export function popover (node, options) {
   const entry = { node, escape: () => (current.escape || current.close)({}) }
   const onTop = () => open[open.length - 1] === entry
 
+  function safeInsetPx (name) {
+    try {
+      const val = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name))
+      return Number.isFinite(val) && val > 0 ? val : 0
+    } catch { return 0 }
+  }
+
   function place () {
     const anchor = current.anchor
     if (!anchor?.isConnected) return
     const gap = current.gap ?? 6
     const margin = current.margin ?? 8
+    const topMargin = Math.max(margin, safeInsetPx('--safe-area-top') + 4)
+    const leftMargin = Math.max(margin, safeInsetPx('--safe-area-left') + 4)
+    const rightMargin = Math.max(margin, safeInsetPx('--safe-area-right') + 4)
+    const bottomSafe = safeInsetPx('--safe-area-bottom')
     const from = anchor.getBoundingClientRect()
     const screenWidth = document.documentElement.clientWidth
-    // On a phone the room ends above the bottom navigation and the downloads bar (review of 4 Dec).
-    const screenHeight = freeBottom(anchor, window.innerHeight)
-    node.style.minWidth = current.matchWidth ? `${Math.min(from.width, screenWidth - 2 * margin)}px` : ''
+    // On a phone the room ends above the bottom navigation and the downloads bar (review of 4 Dec),
+    // and never overlaps the system bottom bar / gesture pill when bars are hidden.
+    const barBottom = freeBottom(anchor, window.innerHeight)
+    const screenHeight = Math.min(barBottom, window.innerHeight - bottomSafe)
+    node.style.minWidth = current.matchWidth ? `${Math.min(from.width, screenWidth - leftMargin - rightMargin)}px` : ''
     node.style.maxHeight = ''
     // The layout size, not the on-screen one: the panel opens slightly scaled.
     const width = node.offsetWidth
     const height = node.offsetHeight
     const below = screenHeight - from.bottom - gap - margin
-    const above = from.top - gap - margin
+    const above = from.top - gap - topMargin
     const up = height > below && above > below
     let top
     if ((current.overlap ?? true) && height > below && height > above) {
       // Neither side has the room (a phone held sideways, a small TV): the panel is moved up over its control as far as it needs,
       // so it is seen whole, and scrolls only when the screen itself is shorter than it (look of 3 Dec).
-      const full = Math.max(0, screenHeight - 2 * margin)
+      const full = Math.max(0, screenHeight - topMargin - margin)
       const shown = Math.min(height, full)
       if (height > full) node.style.maxHeight = `${full}px`
       const wanted = up ? from.top - gap - shown : from.bottom + gap
-      top = Math.max(margin, Math.min(wanted, screenHeight - margin - shown))
+      top = Math.max(topMargin, Math.min(wanted, screenHeight - margin - shown))
     } else {
       const room = Math.max(0, up ? above : below)
       // Neither side has the room (a very short window): the panel takes what there is and scrolls.
       if (height > room) node.style.maxHeight = `${room}px`
       top = up ? from.top - gap - Math.min(height, room) : from.bottom + gap
     }
-    const left = Math.max(margin, Math.min(from.left, screenWidth - width - margin))
+    const left = Math.max(leftMargin, Math.min(from.left, screenWidth - width - rightMargin))
     node.style.left = `${Math.round(left)}px`
     node.style.top = `${Math.round(top)}px`
     node.dataset.side = up ? 'top' : 'bottom'
@@ -162,10 +175,12 @@ export function popover (node, options) {
       const next = at === -1 ? (event.shiftKey ? list.length - 1 : 0) : (at + (event.shiftKey ? -1 : 1) + list.length) % list.length
       focusInSight(list[next])
     } else if (ARROWS[event.key]) {
+      const active = /** @type {HTMLElement} */ (document.activeElement)
+      // Let text inputs inside searchable popovers move the caret left/right normally.
+      if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA')) return
       event.preventDefault()
       event.stopPropagation()
       const list = controls()
-      const active = /** @type {HTMLElement} */ (document.activeElement)
       if (!node.contains(active)) {
         if (list[0]) focusInSight(list[0])
         return

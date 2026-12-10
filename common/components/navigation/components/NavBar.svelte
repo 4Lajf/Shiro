@@ -1,7 +1,7 @@
 <script>
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import NavItem from '@/components/navigation/components/NavItem.svelte'
-  import { page, modal, playPage } from '@/modules/navigation.js'
+  import { page, modal, playPage, quickSettingsOpen } from '@/modules/navigation.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { updateState } from '@/modals/UpdateModal.svelte'
   import { resizeObserver } from '@/modules/util.js'
@@ -26,13 +26,13 @@
    *
    * @type {string[]}
    */
-  const bottomGroup = ['DONATE', modal.NOTIFICATIONS, page.SETTINGS, modal.PROFILE]
+  const bottomGroup = ['DONATE', modal.NOTIFICATIONS, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
   /**
    * Priority map for determining which items get pushed to the drawer first
    *
    * @type {Record<string, number>}
    */
-  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, DONATE: 11, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
+  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, DONATE: 11, QUICK_SETTINGS: 11.5, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
 
   /** @type {number} */
   let navbarSize = 768
@@ -63,8 +63,8 @@
       ...($updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted' ? ['UPDATE_READY'] : []),
     ]
     const tail = sidebar
-      ? [...($settings.donate ? ['DONATE'] : []), modal.NOTIFICATIONS, ...append, page.SETTINGS, modal.PROFILE]
-      : [modal.NOTIFICATIONS, ...append, page.SETTINGS, modal.PROFILE, ...($settings.donate ? ['DONATE'] : [])]
+      ? [...($settings.donate && !SUPPORTS.isTV ? ['DONATE'] : []), modal.NOTIFICATIONS, ...append, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
+      : [modal.NOTIFICATIONS, ...append, page.SETTINGS, modal.PROFILE, ...($settings.donate && !SUPPORTS.isTV ? ['DONATE'] : [])]
     return [...base, ...tail]
   })()
   /**
@@ -131,8 +131,9 @@
     navbarSize = sidebar ? entry.contentRect.height : entry.contentRect.width
     const item = node.querySelector('.navbar-button')
     if (item) itemMinSize = sidebar ? item.getBoundingClientRect().height : item.getBoundingClientRect().width
-    if (!sidebar && window.innerWidth > 768) closeDrawer()
-    if (sidebar && window.innerWidth < 769) closeDrawer()
+    const shortLandscapePhone = SUPPORTS.isPhone && window.innerHeight <= 500 && window.innerWidth > window.innerHeight
+    if (!sidebar && window.innerWidth > 768 && !shortLandscapePhone) closeDrawer()
+    if (sidebar && window.innerWidth < 769) { closeDrawer(); quickSettingsOpen.set(false) }
   })
 
   onMount(() => {
@@ -176,6 +177,11 @@
       {:else}
         <div class='more-icon position-relative d-flex flex-column align-items-center justify-content-center flex-shrink-0 m-5' class:open={drawerOpen} class:active={drawerActive}>
           <span /><span /><span />
+          {#if $unreadCount > 0 && !drawerOpen && drawerItems.includes(modal.NOTIFICATIONS)}
+            <span class='more-notify-badge' aria-label={`${$unreadCount} unread notifications`}>
+              <Bell size='9' strokeWidth='2.6' fill='currentColor' />
+            </span>
+          {/if}
         </div>
       {/if}
     </NavLink>

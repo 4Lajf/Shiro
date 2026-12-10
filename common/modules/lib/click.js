@@ -99,7 +99,8 @@ if (SUPPORTS.isAndroid) {
 } else {
   // don't focus what we can't even tab to, fixes function keys being used to focus.
   document.addEventListener('focusin', (e) => {
-    if (e.target.getAttribute('tabindex') === '-1' && !e.target.draggable) e.target.blur()
+    const role = e.target.getAttribute('role')
+    if (e.target.getAttribute('tabindex') === '-1' && !e.target.draggable && role !== 'tab' && role !== 'dialog') e.target.blur()
   }, true)
 }
 /** @typedef {{element: Element, x: number, y: number, inViewport: boolean}} ElementPosition  */

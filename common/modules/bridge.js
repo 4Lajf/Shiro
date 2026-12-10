@@ -69,8 +69,6 @@ const commonDefaults = {
   animeThemes: async () => [],
   /** MyAnimeList's own episode page in Jikan's shape (`malEpisodePage.js`, read by the main process); none without one. */
   malEpisodes: async () => null,
-  /** Syoboi Calendar's programmes for some titles (`syoboiPrograms.js`, read by the main process); none without one. */
-  syoboiPrograms: async () => null,
   /** Desktop Electron main-process CORS-free fetch proxy for extension workers (null on Android/web). */
   extensionFetch: null,
   pickFile: noopAsyncString,
@@ -108,6 +106,11 @@ const commonDefaults = {
 }
 const androidDefaults = {
   minimize: noopVoid,
+  mediaServerFetch: null,
+  startRemoteEvents: null,
+  stopRemoteEvents: null,
+  onRemoteSseEvent: null,
+  onRemoteSseState: null,
   exit: noopVoid,
   showSplash: noopVoid,
   toast: noopAsyncVoid,
@@ -136,6 +139,8 @@ const androidDefaults = {
   startVoiceSearch: async () => ({ cancelled: true, query: '' }),
   updateResumeShortcut: async () => ({ ok: false }),
   notifyNewRemoteEpisode: async () => false,
+  /** "My calendar" session reminders handed to Android (capacitor preload); nothing elsewhere. */
+  scheduleCalendarReminders: async () => false,
   syncTvWatchNext: async () => ({ ok: false }),
   syncTvPreviewChannel: async () => ({ ok: false })
 }
@@ -177,8 +182,6 @@ const localIndexDefaults = {
   configure: async () => ({ supported: false, running: false, error: 'Desktop only' }),
   start: async () => ({ supported: false, running: false, error: 'Desktop only' }),
   stop: async () => ({ supported: false, running: false }),
-  refreshSeed: async () => ({ supported: false, running: false }),
-  cancelImport: async () => false,
   sendBuildUpdate: noopVoid,
   sendBuildResult: noopVoid,
   onStatus: () => noopVoid,
@@ -198,6 +201,7 @@ const remoteHostDefaults = {
   sendCast: async () => ({ ok: false, error: 'Desktop only' }),
   runStorageCleanup: async () => ({ ok: false, deleted: [], freedBytes: 0 }),
   discoverLan: async () => [],
+  proxyFetch: null,
   getWolStatus: async () => ({ ok: false, mac: '', osReady: false, steps: [] }),
   autoConfigureWol: async () => ({ ok: false, error: 'Desktop only' }),
   sendWol: async () => ({ ok: false, error: 'Desktop only' }),

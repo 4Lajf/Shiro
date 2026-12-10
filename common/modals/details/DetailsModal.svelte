@@ -41,11 +41,11 @@
   import { modal } from '@/modules/navigation.js'
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
-  import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from '@/modules/descriptionHtml.js'
+  import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink, collapseEmptyDescriptionLines } from '@/modules/descriptionHtml.js'
   import { buildFranchiseWatchOrder } from '@/modules/anime/franchiseGraph.js'
   import { grabMissing } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
-  import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { Heart, Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine } from 'lucide-svelte'
@@ -178,7 +178,7 @@
     const showName = anilistClient.title(staticMedia) || 'Anime'
     downloadingRemaining = true
     try {
-      if ((SUPPORTS.isTV || SUPPORTS.isAndroid) && remoteServerEnabled.value) {
+      if ((SUPPORTS.isTV || SUPPORTS.isAndroid) && remoteServerCanDownload.value) {
         const startEp = Math.max(1, watchedForShow + 1)
         const endEp = Math.min(airedMaxForShow, startEp + 23)
         let queued = 0
@@ -344,11 +344,7 @@
 
   function sanitize(body) {
     if (!body) return ''
-    const cleanBody = body.trim()
-      .replace(/\.\.+(?=\s*$)/gm, '.')
-      .replace(/\n/g, '<br>')
-      .replace(/(<br\s*\/?>){2,}/gi, '<br><br>')
-      .replace(/^(<br\s*\/?>\s*)+|(<br\s*\/?>\s*)+$/gi, '')
+    const cleanBody = collapseEmptyDescriptionLines(body)
     marked.setOptions({
       pedantic: false,
       breaks: true,
@@ -509,7 +505,7 @@
   }
   $: resetPhoneMore(Boolean(staticMedia))
 
-  $: moreMenuItems = buildMoreMenuItems(staticMedia, media, foldExtLinks, hasExistingNote, autoDownloadAsked, autoDownloadOffered, remainingUnwatched, downloadingRemaining, $remoteServerEnabled)
+  $: moreMenuItems = buildMoreMenuItems(staticMedia, media, foldExtLinks, hasExistingNote, autoDownloadAsked, autoDownloadOffered, remainingUnwatched, downloadingRemaining, $remoteServerCanDownload)
   function buildMoreMenuItems (show, liveMedia, folded, hasNote, asked, offered, remaining, downloading, remoteEnabled) {
     if (!show) return []
     const primary = []
@@ -690,7 +686,6 @@
                   aria-label='Edit note: {parsedNote.label}'
                   use:click={() => openNoteEditor(staticMedia)}
                 >
-                  <span class='note-bar-accent' aria-hidden='true'></span>
                   <span class='note-bar-icon d-inline-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.55rem' /></span>
                   <span class='note-bar-copy mw-0'>
                     <span class='note-bar-label'>{parsedNote.label}</span>
@@ -711,7 +706,7 @@
               </div>
               <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
               <div
-                class='font-size-16 pt-20 select-all'
+                class='synopsis-body font-size-16 pt-20 select-all'
                 class:phone-synopsis-clamp={SUPPORTS.isPhone && !synopsisExpanded}
                 class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}
                 on:click={openDescriptionLink}
@@ -1054,38 +1049,29 @@
     color: hsl(var(--white-color-hsl));
   }
   .note-tray-btn.has-note {
-    color: var(--note-hue, #94a3b8) !important;
+    color: var(--note-hue, #919eb0) !important;
   }
 
-  /* Integrated Note bar directly above the metadata panel when a note exists (first-class UI, matching .about tokens). */
+  /* Integrated Note bar directly above the metadata panel when a note exists (outline-less, plain hover fill, calm note-hue icon). */
   .details-note-bar {
     position: relative;
     display: flex;
     align-items: center;
     gap: 1rem;
     margin-bottom: 1.2rem;
-    padding: 1rem 1.4rem 1rem 1.6rem;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
+    padding: 1rem 1.4rem;
+    border: 0;
     border-radius: var(--base-border-radius, .4rem);
     color: hsl(var(--white-color-hsl));
     overflow: hidden;
     scale: 1 !important;
-    transition: background-color .15s ease, border-color .15s ease;
+    transition: background-color .15s ease;
   }
   .details-note-bar:hover, .details-note-bar:focus-visible {
     background: var(--dark-color-very-light) !important;
-    border-color: hsla(var(--white-color-hsl), 0.16);
-  }
-  .note-bar-accent {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: .35rem;
-    background: var(--note-hue, #94a3b8);
   }
   .note-bar-icon {
-    color: var(--note-hue, #94a3b8);
+    color: var(--note-hue, #919eb0);
   }
   .note-bar-copy {
     flex: 1 1 auto;
@@ -1217,7 +1203,7 @@
     .details-close {
       top: calc(1.2rem + var(--safe-area-top, 0px)) !important;
       right: 1.4rem !important;
-      background: rgba(16, 18, 24, 0.72) !important;
+      background: hsla(var(--dark-color-hsl), 0.78) !important;
       backdrop-filter: blur(8px);
     }
     .modal-content :global(.anime-details) {
@@ -1685,6 +1671,9 @@
   :global(:root.phone) .hero-footer {
     justify-content: flex-start !important;
     margin-top: 8px !important;
+  }
+  .synopsis-body :global(p) {
+    margin: 0;
   }
   .phone-synopsis-clamp {
     display: -webkit-box;

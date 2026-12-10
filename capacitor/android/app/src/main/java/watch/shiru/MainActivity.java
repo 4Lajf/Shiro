@@ -453,15 +453,15 @@ public class MainActivity extends BridgeActivity {
       Insets cutoutInsets = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
       float density = getResources().getDisplayMetrics().density;
       boolean isGestureNav = navBarInsets.bottom > 0 && navBarInsets.bottom < (int) (40 * density);
-      int bottom = !keyboardVisible ? (int) (systemInsets.bottom / density) : 0;
+      int bottom = !keyboardVisible ? (int) Math.ceil(systemInsets.bottom / density) : 0;
       int gestureBottom = isGestureNav && !keyboardVisible ? bottom : 0;
-      int navBarRight = (int) (navBarInsets.right / density);
-      int cutoutLeft = (int) (cutoutInsets.left / density);
-      int cutoutTop = (int) (cutoutInsets.top / density);
-      int cutoutRight = (int) (cutoutInsets.right / density);
-      int safeTop = (int) (Math.max(statusBarInsets.top, cutoutInsets.top) / density);
-      int safeLeft = (int) (Math.max(systemInsets.left, cutoutInsets.left) / density);
-      int safeRight = (int) (Math.max(systemInsets.right, cutoutInsets.right) / density);
+      int navBarRight = (int) Math.ceil(navBarInsets.right / density);
+      int cutoutLeft = (int) Math.ceil(cutoutInsets.left / density);
+      int cutoutTop = (int) Math.ceil(cutoutInsets.top / density);
+      int cutoutRight = (int) Math.ceil(cutoutInsets.right / density);
+      int safeTop = (int) Math.ceil(Math.max(statusBarInsets.top, cutoutInsets.top) / density);
+      int safeLeft = (int) Math.ceil(Math.max(systemInsets.left, cutoutInsets.left) / density);
+      int safeRight = (int) Math.ceil(Math.max(systemInsets.right, cutoutInsets.right) / density);
       getBridge().getWebView().evaluateJavascript(
           "if (document.documentElement) {" +
               "  document.documentElement.style.setProperty('--notch-inset-left', '" + cutoutLeft + "px');" +

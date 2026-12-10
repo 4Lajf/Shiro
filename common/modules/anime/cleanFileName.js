@@ -1,7 +1,6 @@
 /**
  * A release or file name cleaned for title matching (periods to spaces, known misnamings fixed), as `AnimeResolver.cleanFileName`
- * has always done it. Its own module so code outside the renderer (the web search, `web/`) dedupes rows with the same rule
- * (`dedupe`, `modalList.js`) without importing the resolver and, through it, the whole app.
+ * has always done it. Kept in its own lightweight module so callers can dedupe rows without importing the full resolver.
  * @param {string | string[]} fileName
  */
 export function cleanFileName (fileName) {

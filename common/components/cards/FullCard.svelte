@@ -6,6 +6,7 @@
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { baseFontSize, resizeObserver, minuteClock } from '@/modules/util.js'
@@ -118,6 +119,9 @@
       {#if !_variables?.scheduleList}
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
       {/if}
+      <div class='poster-source-slot'>
+        <MediaSourceBadge mediaId={media?.id} variant='poster' />
+      </div>
     </div>
     <div class='card-body-col'>
       <div class='card-head'>
@@ -177,6 +181,14 @@
 <style>
   .full-card-ct {
     outline: none;
+  }
+  .poster-source-slot {
+    position: absolute;
+    bottom: 0.45rem;
+    left: 0.45rem;
+    max-width: calc(100% - 0.9rem);
+    z-index: 5;
+    pointer-events: none;
   }
   .full-card {
     display: flex;
@@ -248,7 +260,7 @@
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 120ms ease;
     transform: scale(var(--tv-scale-full, 1.04));
     border-color: transparent !important;
-    background: #272b35;
+    background: var(--dark-color-very-light, #272b35);
   }
   :global(:root.tv) .full-card-ct:focus .full-card::before,
   :global(:root.tv) .full-card-ct:focus-within .full-card::before {

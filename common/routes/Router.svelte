@@ -87,7 +87,7 @@
   }
   :global(html.mpv-transparent-surface) .page-shell,
   :global(html.mpv-transparent-surface) .miniplayer-layer,
-  :global(html.mpv-transparent-surface) .miniplayer-container.player-page {
+  :global(html.mpv-transparent-surface .miniplayer-container.player-page) {
     background: transparent !important;
     background-color: transparent !important;
   }

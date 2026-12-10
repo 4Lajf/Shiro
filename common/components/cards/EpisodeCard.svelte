@@ -2,6 +2,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
   import { Play, RefreshCwOff } from 'lucide-svelte'
   import { onDestroy, onMount } from 'svelte'
   import { writable } from 'simple-store-svelte'
@@ -162,6 +163,9 @@
           <RefreshCwOff size='3rem' />
         </div>
       {/if}
+      <div class='ep-source-slot'>
+        <MediaSourceBadge mediaId={media?.id} episode={isValidNumber(data?.episode) ? Number(data.episode) : null} variant='poster' />
+      </div>
       <Play class='mb-5 ml-5 pl-10 pb-10 z-10' fill='currentColor' size='3rem' />
       <div class='pr-15 pb-10 font-size-16 font-weight-medium z-10' class:hidden={isSpoiler && ['hermit'].includes($settings.spoilers)}>
         {#if media?.duration || data.episodeData?.length}
@@ -359,5 +363,13 @@
   }
   :global(:root.phone) .item .image:after {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;
+  }
+  .ep-source-slot {
+    position: absolute;
+    top: 0.65rem;
+    right: 0.65rem;
+    max-width: calc(100% - 1.3rem);
+    z-index: 10;
+    pointer-events: none;
   }
 </style>

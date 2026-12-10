@@ -1,7 +1,7 @@
 <script>
-  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate, SlidersHorizontal } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
-  import { page, modal, playPage } from '@/modules/navigation.js'
+  import { page, modal, playPage, quickSettingsOpen } from '@/modules/navigation.js'
   import { unreadCount } from '@/modules/notification/manager.js'
   import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
@@ -46,17 +46,19 @@
    * @returns {() => void}
    */
   function getClick(item) {
-    if (item === 'DONATE') return () => { closeDrawer(); donatePressed() }
-    else if (item === 'UPDATE_DOWNLOADING') return () => { closeDrawer(); toast('The update will be ready shortly.') }
+    if (item === 'QUICK_SETTINGS') return () => { closeDrawer(); quickSettingsOpen.set(!quickSettingsOpen.value) }
+    const closeAll = () => { closeDrawer(); quickSettingsOpen.set(false) }
+    if (item === 'DONATE') return () => { closeAll(); donatePressed() }
+    else if (item === 'UPDATE_DOWNLOADING') return () => { closeAll(); toast('The update will be ready shortly.') }
     else if (item === 'UPDATE_READY') {
       return () => {
-        closeDrawer()
+        closeAll()
         if ($updateState !== 'ready') updateState.set('ready')
         else modal.open(modal.UPDATE_PROMPT)
       }
     } else if (item === modal.ANIME_DETAILS) {
       return () => {
-        closeDrawer()
+        closeAll()
         if ($nowPlaying?.display) return
         if ($playPage && ($page === page.PLAYER) && !($modal && modal.length)) playPage.set(false)
         if ($playPage) {
@@ -69,7 +71,7 @@
       }
     } else if (item === 'ANIME_DETAILS_ALT') {
       return () => {
-        closeDrawer()
+        closeAll()
         if ($nowPlaying?.display || !$nowPlaying?.media) return
         if ($modal[modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id && modal.focused === modal.ANIME_DETAILS) {
           modal.close(modal.ANIME_DETAILS)
@@ -80,7 +82,7 @@
     } else if (Object.values(page).includes(item)) return () => {
       const clickedNav = document.activeElement
       const wantsSearchFocus = !SUPPORTS.isTV && item === page.SEARCH
-      closeDrawer()
+      closeAll()
       page.navigateTo(item)
       if (wantsSearchFocus) {
         const focusSearch = () => {
@@ -105,7 +107,7 @@
         })
       }
     }
-    return () => { closeDrawer(); modal.toggle(item) }
+    return () => { closeAll(); modal.toggle(item) }
   }
 </script>
 
@@ -139,7 +141,7 @@
   <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Library' class={$$restProps.class} {drawer} {sidebar} let:active>
     {#if downloadActive}
       <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
-        <Library class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--primary-color-light)' />
+        <Library class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--current-color)' />
       </div>
     {:else}
       <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
@@ -166,6 +168,10 @@
     {:else}
       <Bell class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
     {/if}
+  </NavLink>
+{:else if item === 'QUICK_SETTINGS'}
+  <NavLink click={getClick(item)} text={drawer || expandableSidebar ? 'Quick settings' : 'Quick'} class={`${$$restProps.class || ''} quick-settings-button ${$quickSettingsOpen ? 'active' : ''}`} {drawer} {sidebar}>
+    <SlidersHorizontal class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.SETTINGS}
   <NavLink click={getClick(item)} page={page.SETTINGS} text='Settings' class={$$restProps.class} {drawer} {sidebar}>

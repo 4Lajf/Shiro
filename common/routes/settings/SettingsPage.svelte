@@ -56,7 +56,10 @@
 </script>
 
 <script>
+  import { onDestroy, onMount, tick } from 'svelte'
   import { Tabs, TabLabel, Tab } from '@/components/tabs/Tabination.js'
+  import { click } from '@/modules/lib/click.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
   import PlayerTab from '@/routes/settings/tabs/PlayerTab.svelte'
   import ClientTab from '@/routes/settings/tabs/ClientTab.svelte'
   import InterfaceTab from '@/routes/settings/tabs/InterfaceTab.svelte'
@@ -65,6 +68,13 @@
   import ExtensionTab from '@/routes/settings/tabs/ExtensionTab.svelte'
   import SeasonalTab from '@/routes/seasonal/settings/SeasonalTab.svelte'
   import ReleasesTab from '@/routes/seasonal/settings/ReleasesTab.svelte'
+  import SettingsModeBanner from '@/routes/settings/components/SettingsModeBanner.svelte'
+  import {
+    SIMPLE_SECTION_KEYS,
+    resolveInitialAdvancedView,
+    requestedTabToSectionKey,
+    computeActiveSection
+  } from '@/routes/settings/settingsView.js'
   import { status } from '@/modules/networking.js'
   import { modal, requestedSettingsTab } from '@/modules/navigation.js'
   import { waitingQuestions } from '@/modules/extensions/extensionQuestions.js'
@@ -112,19 +122,145 @@
       icon: Logs,
       sidebar: true
     },
-    donate: {
-      name: 'Donate',
-      icon: Heart,
-      action: donatePressed,
-      sidebar: true
-    }
+    ...(!SUPPORTS.isTV ? {
+      donate: {
+        name: 'Donate',
+        icon: Heart,
+        action: donatePressed,
+        sidebar: true
+      }
+    } : {})
   }
 
+  const simpleNavEntries = Object.entries(groups).filter(([key]) => key !== 'changelog')
+  const simpleSections = SIMPLE_SECTION_KEYS.map((key) => ({ key, ...groups[key] }))
+
+  let advancedView = resolveInitialAdvancedView($settings, $requestedSettingsTab)
+  let activeSimpleSection = 'player'
   let activeGroupName = 'Player'
+  let pendingAdvancedTab = ''
+  let pendingSimpleSection = ''
+
+  /** @type {HTMLElement | null} */
+  let simpleScrollEl = null
+  /** @type {Record<string, HTMLElement>} */
+  let sectionEls = {}
+  /** @type {Record<string, HTMLElement>} */
+  let navEls = {}
+  let scrollSpyLockUntil = 0
+  let scrollRaf = 0
+  let mounted = false
 
   $: debounceRPC($settings.enableRPC)
   $: if (SUPPORTS.doh) debounceDoH($settings.enableDoH, $settings.doHURL)
-  $: if ($requestedSettingsTab) setTimeout(() => requestedSettingsTab.set(''), 0)
+
+  function clearPendingAdvancedTab () {
+    if (pendingAdvancedTab) setTimeout(() => { pendingAdvancedTab = '' }, 0)
+  }
+
+  function scheduleScrollToSection (targetKey) {
+    tick().then(() => {
+      requestAnimationFrame(() => {
+        if (!advancedView && simpleScrollEl && sectionEls[targetKey]) {
+          scrollToSection(targetKey, { instant: true })
+        }
+      })
+    })
+  }
+
+  $: if ($requestedSettingsTab) {
+    const requested = $requestedSettingsTab
+    if (resolveInitialAdvancedView($settings, requested) && !advancedView) {
+      pendingAdvancedTab = requested
+      advancedView = true
+      clearPendingAdvancedTab()
+    } else if (!advancedView) {
+      const targetKey = requestedTabToSectionKey(requested, groups)
+      if (targetKey) {
+        if (mounted) scheduleScrollToSection(targetKey)
+        else pendingSimpleSection = targetKey
+      }
+    }
+    setTimeout(() => requestedSettingsTab.set(''), 0)
+  }
+
+  function keepNavPillInView (key) {
+    const navEl = navEls[key]
+    const tabRow = navEl?.parentElement
+    if (!navEl || !tabRow || tabRow.scrollWidth <= tabRow.clientWidth) return
+    const navLeft = navEl.offsetLeft
+    const navRight = navLeft + navEl.offsetWidth
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    if (navLeft < tabRow.scrollLeft) {
+      tabRow.scrollTo({ left: Math.max(0, navLeft - 12), behavior })
+    } else if (navRight > tabRow.scrollLeft + tabRow.clientWidth) {
+      tabRow.scrollTo({ left: navRight - tabRow.clientWidth + 12, behavior })
+    }
+  }
+
+  function scrollToSection (key, { instant = false } = {}) {
+    activeSimpleSection = key
+    activeGroupName = groups[key]?.name || activeGroupName
+    keepNavPillInView(key)
+    const el = sectionEls[key]
+    if (!simpleScrollEl || !el) return
+    const containerRect = simpleScrollEl.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const targetTop = Math.max(0, simpleScrollEl.scrollTop + (elRect.top - containerRect.top) - 16)
+    scrollSpyLockUntil = Date.now() + (instant ? 120 : 650)
+    simpleScrollEl.scrollTo({
+      top: targetTop,
+      behavior: (instant || prefersReducedMotion()) ? 'auto' : 'smooth'
+    })
+  }
+
+  function unlockScrollSpy () {
+    scrollSpyLockUntil = 0
+  }
+
+  function handleSimpleScroll () {
+    if (!simpleScrollEl || Date.now() < scrollSpyLockUntil) return
+    if (scrollRaf) return
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0
+      if (!simpleScrollEl || Date.now() < scrollSpyLockUntil) return
+      const containerRect = simpleScrollEl.getBoundingClientRect()
+      const offsets = SIMPLE_SECTION_KEYS
+        .filter((key) => sectionEls[key])
+        .map((key) => ({
+          key,
+          top: simpleScrollEl.scrollTop + (sectionEls[key].getBoundingClientRect().top - containerRect.top)
+        }))
+      const nextKey = computeActiveSection(
+        simpleScrollEl.scrollTop,
+        simpleScrollEl.clientHeight,
+        simpleScrollEl.scrollHeight,
+        offsets
+      )
+      if (nextKey && nextKey !== activeSimpleSection) {
+        activeSimpleSection = nextKey
+        activeGroupName = groups[nextKey]?.name || activeGroupName
+        keepNavPillInView(nextKey)
+      }
+    })
+  }
+
+  function openAdvancedView (targetSectionKey = '') {
+    pendingAdvancedTab = targetSectionKey && groups[targetSectionKey] ? groups[targetSectionKey].name : 'Player'
+    activeGroupName = pendingAdvancedTab
+    advancedView = true
+    clearPendingAdvancedTab()
+  }
+
+  function openSimpleView () {
+    advancedView = false
+    activeSimpleSection = 'player'
+    activeGroupName = 'Player'
+    tick().then(() => {
+      simpleScrollEl?.scrollTo?.({ top: 0, behavior: 'auto' })
+    })
+  }
+
   /** A mouse wheel scrolls the tab row sideways when it does not fit (a narrow window hides its scrollbar). @param {WheelEvent} event */
   function scrollTabRow (event) {
     const row = /** @type {HTMLElement} */ (event.currentTarget)
@@ -132,9 +268,23 @@
     event.preventDefault()
     row.scrollLeft += event.deltaY
   }
+
+  onMount(() => {
+    mounted = true
+    const targetKey = pendingSimpleSection || (!advancedView ? requestedTabToSectionKey($requestedSettingsTab, groups) : null)
+    pendingSimpleSection = ''
+    if (!advancedView && targetKey) {
+      scheduleScrollToSection(targetKey)
+    }
+  })
+
+  onDestroy(() => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  })
 </script>
 <!-- TODO: Remove usage of tabs in favor of native routing, add top navigation bar with search box for easily finding settings. -->
 
+{#key advancedView}
 <Tabs>
   <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column'>
     <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
@@ -142,25 +292,56 @@
         <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>{SUPPORTS.isPhone ? activeGroupName : 'Settings'}</div>
         <!-- An arrow move into the tab row from the settings lands on the open tab, not the one nearest by place (review of 4 Dec). -->
         <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start tab-row' data-dpad-tabs on:wheel|nonpassive={scrollTabRow}>
-          {#each Object.values(groups) as group}
-            <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={$requestedSettingsTab === group.name} on:active={(e) => { activeGroupName = e.detail }} let:active>
-              {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
-              <!-- A tab that is not open is dimmed by a class instead of a fixed colour, so on a TV the one the remote is on can turn bright
-                   (review of 3 Dec). -->
-              <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
-                <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
-                {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
-                  <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
-                {/if}
-              </span>
-              <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
-                {group.name}
-                {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
-                  <span class='ext-update-dot ml-5' title='Extension update available' />
-                {/if}
+          {#if advancedView}
+            {#each Object.values(groups) as group}
+              <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={($requestedSettingsTab || pendingAdvancedTab) === group.name} on:active={(e) => { activeGroupName = e.detail }} let:active>
+                {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
+                <!-- A tab that is not open is dimmed by a class instead of a fixed colour, so on a TV the one the remote is on can turn bright
+                     (review of 3 Dec). -->
+                <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
+                  <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
+                  {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                    <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
+                  {/if}
+                </span>
+                <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
+                  {group.name}
+                  {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                    <span class='ext-update-dot ml-5' title='Extension update available' />
+                  {/if}
+                </div>
+              </TabLabel>
+            {/each}
+          {:else}
+            {#each simpleNavEntries as [key, group] (key)}
+              {@const isSection = SIMPLE_SECTION_KEYS.includes(key)}
+              {@const isActive = (isSection && (!$modal || !modal.length) && activeSimpleSection === key) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
+              <div
+                data-dpad-active={isActive ? '' : undefined}
+                data-dpad-entry={isActive ? '' : undefined}
+                class='tab-label scroll-nav-label pointer mx-auto pl-lg-20 w-lg-full {group.sidebar ? `d-none d-lg-block` : ``}'
+                aria-selected={isActive ? 'true' : 'false'}
+                aria-label={group.name}
+                bind:this={navEls[key]}
+                use:click={() => { if (group.action) group.action(); else scrollToSection(key) }}
+              >
+                <span class='d-flex align-items-center rounded'>
+                  <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
+                    <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
+                    {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                      <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
+                    {/if}
+                  </span>
+                  <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
+                    {group.name}
+                    {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                      <span class='ext-update-dot ml-5' title='Extension update available' />
+                    {/if}
+                  </div>
+                </span>
               </div>
-            </TabLabel>
-          {/each}
+            {/each}
+          {/if}
         </div>
         <div class='d-none d-lg-block mt-auto settings-foot'>
           <p class='text-muted px-20 py-10 m-0'>Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.</p>
@@ -171,69 +352,176 @@
     <!-- Each tab scrolls by itself at every width, so a tab opened after scrolling another starts at its top with its heading in view
          (on a phone they shared one scroller; review of 3 Dec). -->
     <div class='mt-75 mt-lg-0 w-full overflow-y-hidden pr-notch-safe-area settings-pages' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:scroll-container={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+      {#if advancedView}
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <PlayerTab bind:settings={$settings} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <ClientTab bind:settings={$settings} {requestFileAccess} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <InterfaceTab bind:settings={$settings} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <ExtensionTab bind:settings={$settings} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <ReleasesTab bind:settings={$settings} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <SeasonalTab bind:settings={$settings} {requestFileAccess} />
+            </div>
+          </div>
+        </Tab>
+        <Tab/> <!-- Skip Profile Tab -->
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <AppTab {version} {debugStore} bind:settings={$settings} />
+            </div>
+          </div>
+        </Tab>
+        <Tab>
+          <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
+            <div class='page pb-100'>
+              <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
+              <ChangelogTab {version} />
+            </div>
+          </div>
+        </Tab>
+        {#if !SUPPORTS.isTV}
+          <Tab/> <!-- Skip Donate Tab -->
+        {/if}
+      {:else}
+        <div
+          class='root h-full w-full overflow-y-auto p-20 pt-5 simple-settings-scroll'
+          bind:this={simpleScrollEl}
+          on:scroll={handleSimpleScroll}
+          on:wheel|passive={unlockScrollSpy}
+          on:touchstart|passive={unlockScrollSpy}
+          on:pointerdown|passive={unlockScrollSpy}
+        >
           <div class='page pb-100'>
-            <PlayerTab bind:settings={$settings} />
+            <SettingsModeBanner mode='simple' bind:settings={$settings} onOpenAdvanced={() => openAdvancedView('player')} />
+            {#each simpleSections as sec, idx (sec.key)}
+              <section
+                class='settings-section'
+                class:first-section={idx === 0}
+                data-settings-section={sec.key}
+                bind:this={sectionEls[sec.key]}
+              >
+                <div class='settings-section-bar wm-1200 w-full d-flex align-items-center'>
+                  <span class='settings-section-icon d-inline-flex align-items-center justify-content-center flex-shrink-0'>
+                    <svelte:component this={sec.icon} size='1.8rem' stroke-width='2.2' fill={sec.icon === Play ? 'currentColor' : 'transparent'} />
+                  </span>
+                  <h3 class='settings-section-title m-0 font-weight-bold'>{sec.name}</h3>
+                </div>
+                <div class='settings-section-body'>
+                  {#if sec.key === 'player'}
+                    <PlayerTab bind:settings={$settings} simple={true} />
+                  {:else if sec.key === 'client'}
+                    <ClientTab bind:settings={$settings} {requestFileAccess} simple={true} />
+                  {:else if sec.key === 'interface'}
+                    <InterfaceTab bind:settings={$settings} simple={true} />
+                  {:else if sec.key === 'extensions'}
+                    <ExtensionTab bind:settings={$settings} simple={true} />
+                  {:else if sec.key === 'releases'}
+                    <ReleasesTab bind:settings={$settings} simple={true} />
+                  {:else if sec.key === 'seasonal'}
+                    <SeasonalTab bind:settings={$settings} {requestFileAccess} simple={true} />
+                  {:else if sec.key === 'app'}
+                    <AppTab {version} {debugStore} bind:settings={$settings} simple={true} />
+                  {/if}
+                </div>
+              </section>
+            {/each}
+            <div class='simple-end-banner bg-dark-light rounded px-20 py-15 mt-20 wm-1200 w-full d-flex flex-wrap align-items-center justify-content-between'>
+              <div class='text-muted'>Looking for a more detailed setting?</div>
+              <button
+                type='button'
+                class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap simple-end-btn'
+                use:click={() => openAdvancedView('player')}
+              >
+                <SlidersHorizontal size='1.5rem' />
+                <span>Open advanced settings</span>
+              </button>
+            </div>
           </div>
         </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <ClientTab bind:settings={$settings} {requestFileAccess} />
-          </div>
-        </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <InterfaceTab bind:settings={$settings} />
-          </div>
-        </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <ExtensionTab bind:settings={$settings} />
-          </div>
-        </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <ReleasesTab bind:settings={$settings} />
-          </div>
-        </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <SeasonalTab bind:settings={$settings} {requestFileAccess} />
-          </div>
-        </div>
-      </Tab>
-      <Tab/> <!-- Skip Profile Tab -->
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <AppTab {version} {debugStore} bind:settings={$settings} />
-          </div>
-        </div>
-      </Tab>
-      <Tab>
-        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-          <div class='page pb-100'>
-            <ChangelogTab {version} />
-          </div>
-        </div>
-      </Tab>
-      <Tab/> <!-- Skip Donate Tab -->
+      {/if}
     </div>
   </div>
 </Tabs>
+{/key}
 
 <style>
+  /* Scroll-nav sidebar items in the default single-scroll view match TabLabel styling across desktop, phone and TV.
+     Declared before responsive/phone/TV overrides so those overrides win cleanly in the cascade. */
+  .scroll-nav-label {
+    font-size: 1.4rem;
+    padding: 0.75rem;
+    height: 5.5rem;
+    min-width: 0;
+  }
+  .scroll-nav-label > span {
+    color: var(--highlight-color);
+    border-radius: 0.65rem;
+    transition: background-color 0.16s ease, color 0.16s ease;
+  }
+  .scroll-nav-label[data-dpad-active] > span {
+    background: rgba(255, 255, 255, 0.09);
+  }
+  .scroll-nav-label:active > span {
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--highlight-color);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .scroll-nav-label:hover > span {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--highlight-color);
+    }
+    .scroll-nav-label[data-dpad-active]:hover > span {
+      background: rgba(255, 255, 255, 0.13);
+    }
+  }
+  .scroll-nav-label:focus-visible > span {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--highlight-color);
+    box-shadow: inset 0 0 0 2px var(--tertiary-color);
+  }
+  .scroll-nav-label:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
   .mt-75 {
     margin-top: 7.5rem;
   }
@@ -709,5 +997,75 @@
       min-width: 0 !important;
       height: 100% !important;
     }
+  }
+  /* TV Tier 4 focus for scroll-nav items (matching TabLabel). */
+  :global(:root.tv) .scroll-nav-label > span {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
+  :global(:root.tv) .scroll-nav-label:focus > span {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    outline: none !important;
+    box-shadow: none !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
+  :global(:root.tv) .scroll-nav-label:focus > span :global(svg),
+  :global(:root.tv) .scroll-nav-label:focus > span :global(div) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .scroll-nav-label:focus {
+    outline: none !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+  /* Sections inside the default single-scroll settings view. */
+  .settings-section {
+    scroll-margin-top: 1.6rem;
+  }
+  .settings-section:not(.first-section) {
+    margin-top: 3.4rem;
+    padding-top: 2.6rem;
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
+  }
+  .settings-section-bar {
+    gap: 1rem;
+    margin-bottom: 1.4rem;
+  }
+  .settings-section-icon {
+    width: 3.2rem;
+    height: 3.2rem;
+    border-radius: 0.65rem;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: var(--white-color);
+  }
+  .settings-section-title {
+    font-size: 2rem;
+    line-height: 1.25;
+  }
+  .settings-section-body > :global(h4:first-child) {
+    margin-top: 0.4rem;
+  }
+  .simple-end-banner {
+    gap: 1.2rem;
+    border: 1px solid hsla(var(--white-color-hsl), 0.08);
+  }
+  .simple-end-btn {
+    gap: 0.6rem;
+  }
+  :global(:root.phone) .settings-section:not(.first-section) {
+    margin-top: 22px;
+    padding-top: 18px;
+  }
+  :global(:root.phone) .settings-section-bar {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  :global(:root.phone) .settings-section-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 0.4rem;
+  }
+  :global(:root.phone) .settings-section-title {
+    font-size: 17px;
   }
 </style>

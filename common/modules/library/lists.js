@@ -75,8 +75,8 @@ const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([m
 /**
  * Attaches an AniList-shaped `mediaListEntry` to a raw MAL `node` (`{ id, my_list_status, ... }`),
  * mirroring the normalization `getSeasonalListEntries` does in `../seasonal/listTargets.js` —
- * the same "wrap MAL's `my_list_status` as `mediaListEntry`" shape `Scoring.svelte`,
- * `EpisodePreviewCard.svelte`, etc. already expect from AniList media. Without this, consumers that
+ * the same "wrap MAL's `my_list_status` as `mediaListEntry`" shape `Scoring.svelte` and
+ * card components already expect from AniList media. Without this, consumers that
  * only know the AniList shape (like `aggregate.js#buildLibraryCard`, which reads
  * `media.mediaListEntry?.progress`) see MAL library entries as always-unwatched.
  *
@@ -132,7 +132,14 @@ export function flattenUserLists (res) {
     for (const status of BUCKET_STATUSES) {
       const malStatus = ANILIST_TO_MAL[status]
       buckets[status] = malList
-        .filter(({ node } = {}) => node?.my_list_status?.status === malStatus)
+        .filter(({ node } = {}) => {
+          const st = node?.my_list_status
+          if (!st) return false
+          // Match listTargets.js: any MAL entry with is_rewatching=true belongs to REPEATING exclusively.
+          if (status === 'REPEATING') return st.status === malStatus || !!st.is_rewatching
+          if (st.is_rewatching) return false
+          return st.status === malStatus
+        })
         .map(({ node }) => normalizeMalNode(node, status))
     }
   }
@@ -154,7 +161,7 @@ let cachedAccountKey = null
  */
 export function getCachedLibraryLists (accountKey = null) {
   if (!cachedLists) return null
-  if (accountKey != null && cachedAccountKey != null && accountKey !== cachedAccountKey) return null
+  if (accountKey != null && accountKey !== cachedAccountKey) return null
   return cachedLists
 }
 
@@ -209,14 +216,20 @@ export async function loadLibraryLists ({ force = false } = {}) {
         : buildFallbackMediaFromEntry(entry)
       if (media) bucket.push(media)
     }
-    cachedSourceRes = null
-    cachedAccountKey = accountKey
-    cachedLists = buckets
+    if (!isAuthorized()) {
+      cachedSourceRes = null
+      cachedAccountKey = accountKey
+      cachedLists = buckets
+    }
     return buckets
   }
   const { default: Helper } = await import('@/modules/providers/helper.js')
-  const user = Helper.getUser?.()
-  const accountKey = `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`
+  const activeKey = () => {
+    if (!Helper.isAuthorized()) return 'local'
+    const u = Helper.getUser?.()
+    return `${Helper.isAniAuth() ? 'al' : 'mal'}:${u?.id ?? u?.name ?? ''}`
+  }
+  const accountKey = activeKey()
   const res = await Helper.userLists(force ? { force: true } : {})
   Helper.requireUserListBuckets(res)
   if (!force && cachedLists && cachedSourceRes === res && cachedAccountKey === accountKey) {
@@ -224,9 +237,11 @@ export async function loadLibraryLists ({ force = false } = {}) {
   }
   const flattened = flattenUserLists(res)
   const result = res?.data?.MediaList ? await aniListLibraryLists(flattened) : flattened
-  cachedSourceRes = res
-  cachedAccountKey = accountKey
-  cachedLists = result
+  if (activeKey() === accountKey) {
+    cachedSourceRes = res
+    cachedAccountKey = accountKey
+    cachedLists = result
+  }
   return result
 }
 

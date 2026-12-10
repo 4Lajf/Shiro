@@ -1,6 +1,8 @@
 <script>
   import { onDestroy, tick } from 'svelte'
-  import { registerBackOverlay } from '@/modules/navigation.js'
+  import { modal, registerBackOverlay } from '@/modules/navigation.js'
+  import { openWindow } from '@/modules/lib/dpadNavigate.js'
+  import { isElementShown } from '@/modules/lib/windowFocus.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
@@ -58,7 +60,13 @@
     rendered = true
     if (typeof window !== 'undefined' && !unregBack) {
       openerEl = document.activeElement && document.activeElement !== document.body ? document.activeElement : null
-      unregBack = registerBackOverlay(() => { close(); return true })
+      unregBack = registerBackOverlay(() => {
+        const topWin = openWindow()
+        if (topWin && sheetEl && !sheetEl.contains(topWin)) return false
+        close()
+        return true
+      })
+      window.addEventListener('keydown', onEscapeCapture, true)
       window.addEventListener('keydown', onKeydown)
     }
     if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
@@ -87,10 +95,19 @@
       unregBack()
       unregBack = null
     }
-    if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', onEscapeCapture, true)
+      window.removeEventListener('keydown', onKeydown)
+    }
     const prev = openerEl
     openerEl = null
     dragging = false
+    // Restore focus synchronously before any caller's tick().then(...) modal captures a soon-detached sheet button.
+    let restored = false
+    if (sheetEl?.contains(document.activeElement) && !hasCoveringOverlay(prev) && prev instanceof HTMLElement && prev.isConnected) {
+      prev.focus({ preventScroll: true })
+      restored = true
+    }
     if (dragOffsetY > 0) {
       await tick()
       if (open) return
@@ -98,10 +115,10 @@
       dragOffsetY = 0
     }
     shown = false
-    // Do not yank focus back behind a modal or drawer that this sheet just opened (e.g. Pick random anime).
+    // Do not yank focus back behind a modal or drawer that this sheet just opened (e.g. Pick random anime),
+    // while still restoring focus to an opener inside the details drawer (e.g. EpisodeContextMenu).
     tick().then(() => {
-      const hasOverlay = typeof document !== 'undefined' && !!document.querySelector('.modal.show, .details-drawer-layer')
-      if (!hasOverlay && prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true })
+      if (!restored && !hasCoveringOverlay(prev) && prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true })
     })
     if (closeTimer) clearTimeout(closeTimer)
     const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : 250
@@ -154,17 +171,27 @@
     close()
   }
 
-  function onKeydown (e) {
-    if (!open) return
-    if (e.key === 'Escape') {
-      if (escapePopover()) return
-      e.stopPropagation()
-      close()
+  function onEscapeCapture (e) {
+    if (!open || e.key !== 'Escape' || e.defaultPrevented) return
+    const top = openWindow()
+    if (top && top !== sheetEl && !sheetEl?.contains(top)) return
+    if (escapePopover()) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
       return
     }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    close()
+  }
+
+  function onKeydown (e) {
+    if (!open || e.defaultPrevented) return
+    const top = openWindow()
+    if (top && top !== sheetEl && !sheetEl?.contains(top)) return
     if (e.key === 'Tab' && sheetEl) {
-      const focusables = [...sheetEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
-        .filter((el) => el instanceof HTMLElement && el.offsetParent !== null)
+      const focusables = [...sheetEl.querySelectorAll('button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el instanceof HTMLElement && isElementShown(el))
       if (!focusables.length) {
         e.preventDefault()
         sheetEl.focus()
@@ -172,18 +199,28 @@
       }
       const first = focusables[0]
       const last = focusables[focusables.length - 1]
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheetEl)) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheetEl || !sheetEl.contains(document.activeElement))) {
         e.preventDefault()
         last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && (document.activeElement === last || !sheetEl.contains(document.activeElement))) {
         e.preventDefault()
         first.focus()
       }
     }
   }
 
+  function hasCoveringOverlay (prev) {
+    if (typeof document === 'undefined') return false
+    return [...document.querySelectorAll('.modal.show, .modal-soft.show, .details-drawer-layer:not(.under-window)')]
+      .some((el) => !(prev instanceof Node && el.contains(prev)))
+  }
+
   $: scrimOpacity = dragOffsetY > 0 ? Math.max(0.15, 1 - dragOffsetY / 320) : 1
-  $: maxHeightVh = String(maxHeight).replace(/([0-9.])dvh\b/g, '$1vh')
+  $: maxHeightVh = String(maxHeight || '82vh').replace(/([0-9.])[dsl]vh\b/g, '$1vh')
+
+  $: if (open && ($modal[modal.UPDATE_PROMPT] || $modal[modal.MINIMIZE_PROMPT])) {
+    close()
+  }
 
   $: if (open !== lastOpen) {
     lastOpen = open
@@ -195,12 +232,16 @@
     if (closeTimer) { clearTimeout(closeTimer); closeTimer = null }
     if (openRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(openRaf); openRaf = 0 }
     if (unregBack) { unregBack(); unregBack = null }
-    if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', onEscapeCapture, true)
+      window.removeEventListener('keydown', onKeydown)
+    }
     const prev = openerEl
     openerEl = null
-    if (prev instanceof HTMLElement && prev.isConnected) {
-      const hasOverlay = typeof document !== 'undefined' && !!document.querySelector('.modal.show, .details-drawer-layer')
-      if (!hasOverlay) prev.focus({ preventScroll: true })
+    if (prev instanceof HTMLElement) {
+      tick().then(() => {
+        if (prev.isConnected && !hasCoveringOverlay(prev)) prev.focus({ preventScroll: true })
+      })
     }
   })
 </script>
@@ -211,6 +252,7 @@
       type='button'
       class='bs-scrim not-reactive'
       class:bs-dragging={dragging}
+      tabindex='-1'
       aria-label='Close sheet'
       style:opacity={dragOffsetY > 0 ? scrimOpacity : null}
       on:click={(e) => { if (!closedPopover(e)) close() }}
@@ -220,7 +262,7 @@
       class='bs-sheet'
       class:bs-dragging={dragging}
       role='dialog'
-      aria-modal='true'
+      aria-modal={shown ? 'true' : undefined}
       aria-label={ariaLabel || title || 'Sheet'}
       tabindex='-1'
       style:--bs-max-height-vh={maxHeightVh}
@@ -309,7 +351,6 @@
     max-width: 520px;
     margin: 0 auto;
     max-height: min(var(--bs-max-height-vh, 82vh), calc(100vh - max(var(--safe-area-top, 0px), 24px)));
-    max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
     display: flex;
     flex-direction: column;
     background: var(--phone-sheet, var(--dark-color-light));
@@ -322,6 +363,11 @@
     transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
     overflow: hidden;
     outline: none;
+  }
+  @supports (height: 100dvh) {
+    .bs-sheet {
+      max-height: min(var(--bs-max-height, 82dvh), calc(100dvh - max(var(--safe-area-top, 0px), 24px)));
+    }
   }
   .bs-layer.bs-open .bs-sheet {
     transform: translate3d(0, 0, 0);
@@ -380,6 +426,7 @@
     font-size: 17px;
     line-height: 24px;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.94);
   }
   .bs-body {

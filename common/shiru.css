@@ -22,6 +22,9 @@
   --ctx-menu-font-size: 1.6rem;
   --ctx-menu-hint-size: 1.35rem;
   --ctx-menu-icon-size: 1.8rem;
+  /* High-contrast danger ink and border across Dark, AMOLED, Phone, and TV surfaces (>= 6.8:1 on cards, >= 7.5:1 on page). */
+  --danger-ink: hsl(352, 90%, 76%);
+  --danger-border: hsla(352, 74%, 58%, 0.36);
   /* Native window-controls overlay height (Windows 11 draws caption buttons >=32px tall even when 28 is requested) + breathing room. */
   --titlebar-height: max(env(titlebar-area-height, 28px), 32px);
   --titlebar-clearance: calc(var(--titlebar-height) + 1rem);
@@ -41,6 +44,11 @@
    0.2rem ring on every :focus of .btn and .form-control (a mouse click focuses them), and on :focus-visible links;
    its focus variables are set back to the unfocused look here. */
 :root {
+  --dm-button-border-color: transparent;
+  --dm-button-link-text-color: hsla(var(--white-color-hsl), 0.78);
+  --dm-button-link-text-color-hover: hsl(var(--white-color-hsl));
+  --dm-button-link-text-color-focus: hsl(var(--white-color-hsl));
+  --dm-button-link-box-shadow-focus: none;
   --lm-button-box-shadow-focus: var(--lm-button-box-shadow);
   --dm-button-box-shadow-focus: var(--dm-button-box-shadow);
   --dm-button-border-color-focus: var(--dm-button-border-color);
@@ -58,6 +66,11 @@
   --dm-input-invalid-box-shadow-focus: var(--dm-input-invalid-box-shadow);
   --lm-form-range-slider-thumb-box-shadow-focus: var(--lm-form-range-slider-thumb-box-shadow);
   --dm-form-range-slider-thumb-box-shadow-focus: var(--dm-form-range-slider-thumb-box-shadow);
+  --dm-form-range-slider-thumb-border-color-focus: transparent;
+  --dm-checkbox-bg-color-checked: var(--tertiary-color);
+  --dm-checkbox-border-color-checked: var(--tertiary-color);
+  --dm-checkbox-box-shadow-focus: none;
+  --dm-checkbox-box-shadow-checked-focus: none;
   --lm-modal-close-box-shadow-focus: var(--lm-modal-close-box-shadow);
   --dm-modal-close-box-shadow-focus: var(--dm-modal-close-box-shadow);
   --dm-modal-close-border-color-focus: var(--dm-modal-close-border-color);
@@ -161,7 +174,7 @@
   padding: 0.65rem 1.15rem;
   border: none;
   border-radius: var(--tip-radius, 0.4rem);
-  background: rgba(14, 16, 22, 0.94);
+  background: var(--dark-color, #17191c);
   box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, 0.72);
   animation: none !important;
 }
@@ -171,16 +184,24 @@
   }
 }
 
-/* While a lobby is open on the Watch Together page, pop-ups sit beside its member list (the page's right column, 35rem wide),
-   not over it: one covered the names, the "Host" mark and "Make host" at the moment they changed (seen 2026-11-12). Only where
-   the list is a column of its own (the page puts it above the messages on a narrow window). */
+/* While a lobby or Syncplay room is open on the Watch Together page, pop-ups sit beside its 35rem right column, not over it:
+   one covered the names, the "Host" mark and "Make host" at the moment they changed (seen 2026-11-12). Only where the right
+   column sits beside the main pane (narrow windows stack it into a single column). */
 @media (min-width: 769px) {
-  body:has(.lobby-members) [data-sonner-toaster][data-x-position='right'] {
+  body.has-lobby-members [data-sonner-toaster][data-x-position='right'],
+  :root.tv body.has-lobby-members [data-sonner-toaster][data-x-position='right'] {
     right: 39rem !important;
   }
   /* When the docked Syncplay / Watch Together right panel is open inside the player, keep app toasts clear of it. */
-  body:has(.wt-side-panel) [data-sonner-toaster][data-x-position='right'] {
+  body.has-wt-side-panel [data-sonner-toaster][data-x-position='right'],
+  :root.tv body.has-wt-side-panel [data-sonner-toaster][data-x-position='right'] {
     right: 37rem !important;
+  }
+}
+@media (min-width: 901px) {
+  body.has-sp-room-side [data-sonner-toaster][data-x-position='right'],
+  :root.tv body.has-sp-room-side [data-sonner-toaster][data-x-position='right'] {
+    right: 39rem !important;
   }
 }
 /* A pop-up message with a long text and two buttons (the fork note; an extension's question, extensionQuestions.js): the text
@@ -277,16 +298,18 @@
   scale: 1 !important;
   transition: background 0.12s ease;
 }
-.card-menu-item:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  scale: 1 !important;
-}
 .card-menu-item.danger:not(:disabled) {
-  color: hsl(352, 90%, 76%);
+  color: var(--danger-ink, hsl(352, 90%, 76%));
 }
-.card-menu-item.danger:hover:not(:disabled) {
-  background: hsla(352, 70%, 44%, 0.22);
-  color: #fff;
+@media (hover: hover) {
+  .card-menu-item:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    scale: 1 !important;
+  }
+  .card-menu-item.danger:hover:not(:disabled) {
+    background: hsla(352, 70%, 44%, 0.22);
+    color: hsl(var(--white-color-hsl));
+  }
 }
 .card-menu-item:disabled {
   opacity: 0.45;
@@ -299,7 +322,7 @@
 :root.tv .card-menu {
   padding: 0.9rem;
   border-radius: var(--ctx-menu-radius, 0.8rem);
-  background: #171a21;
+  background: var(--tip-bg, var(--dark-color-light));
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 1.8rem 4.2rem rgba(0, 0, 0, 0.78);
 }
@@ -388,8 +411,10 @@ input[type='search']::-webkit-search-cancel-button {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
   transition: background-color 0.12s ease;
 }
-input[type='search']::-webkit-search-cancel-button:hover {
-  background-color: hsla(var(--white-color-hsl), 0.9);
+@media (hover: hover) {
+  input[type='search']::-webkit-search-cancel-button:hover {
+    background-color: hsla(var(--white-color-hsl), 0.9);
+  }
 }
 input[type='number'] {
   -moz-appearance: textfield;

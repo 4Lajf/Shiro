@@ -1,7 +1,7 @@
-<div class='d-flex p-20 pb-10 position-relative episode-card content-visibility-auto' aria-hidden='true'>
-  <div class='item load-in d-flex flex-column h-full'>
+<div class='d-flex p-20 pb-10 position-relative episode-card' aria-hidden='true'>
+  <div class='item load-in d-flex flex-column h-full content-visibility-auto'>
     <div class='image h-200 w-full rounded skeloader bg-ske' />
-    <div class='row pt-15 flex-nowrap'>
+    <div class='row pt-15 flex-nowrap ep-sk-row'>
       <div class='col pr-10 min-w-0 d-flex flex-column'>
         <div class='skeloader bg-ske rounded sk-show-title' />
         <div class='skeloader bg-ske rounded sk-ep-title' />
@@ -20,6 +20,9 @@
     max-width: 100%;
     margin: 0 auto;
     contain-intrinsic-height: 25.7rem;
+  }
+  .ep-sk-row {
+    min-height: 5.7rem;
   }
   .min-w-0 {
     min-width: 0;
@@ -54,17 +57,20 @@
     border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
 
-  /* Android Phone: matches EpisodeCard.svelte 264x148 landscape rail cards. */
+  /* Android Phone: matches EpisodeCard.svelte 256x144 landscape rail cards and crisp 0.4rem radius. */
   :global(:root.phone) .episode-card {
-    padding: 8px 6px 12px !important;
+    padding: 6px 5px 10px !important;
   }
   :global(:root.phone) .item {
-    width: 264px !important;
-    contain-intrinsic-height: 204px;
+    width: 256px !important;
+    contain-intrinsic-height: 196px;
   }
   :global(:root.phone) .item .image {
-    height: 148px !important;
-    border-radius: 12px !important;
+    height: 144px !important;
+    border-radius: 0.4rem !important;
+  }
+  :global(:root.phone) .ep-sk-row {
+    min-height: 52px;
   }
   :global(:root.phone) .sk-show-title {
     height: 14px;

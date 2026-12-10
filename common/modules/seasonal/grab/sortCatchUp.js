@@ -24,8 +24,9 @@ function isNextEpisodeReady (card, grabQueue, diskMap) {
  */
 function titleKey (card) {
   return card?.media?.title?.userPreferred
-    || card?.media?.title?.romaji
     || card?.media?.title?.english
+    || card?.media?.title?.romaji
+    || card?.media?.title?.native
     || ''
 }
 

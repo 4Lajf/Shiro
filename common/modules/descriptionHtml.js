@@ -59,3 +59,23 @@ export function clickedLink (event) {
   if (!anchor) return null
   return webAddress(typeof anchor.getAttribute === 'function' ? anchor.getAttribute('href') : anchor.href)
 }
+
+/**
+ * Normalizes an anime synopsis so empty/blank lines (`\n\n`, `<br><br>`, whitespace-only lines, empty `<p>`) collapse
+ * into a single line break while preserving intentional single new lines.
+ * @param {string | null | undefined} body
+ * @returns {string}
+ */
+export function collapseEmptyDescriptionLines (body) {
+  if (!body) return ''
+  return String(body)
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .replace(/\.\.+(?=\s*$)/gm, '.')
+    .replace(/\n/g, '<br>')
+    .replace(/<p\b[^>]*>(?:\s|<br\s*\/?>|&nbsp;|\u00a0)*<\/p>/gi, '<br>')
+    .replace(/(?:<br\s*\/?>[\s\u00a0]*(?:&nbsp;[\s\u00a0]*)*){2,}/gi, '<br>')
+    .replace(/(?:<br\s*\/?>\s*)+(?=<\/?p\b)/gi, '')
+    .replace(/(<\/?p\b[^>]*>)(?:\s*<br\s*\/?>)+/gi, '$1')
+    .replace(/^(?:\s|&nbsp;|\u00a0|<br\s*\/?>)+|(?:\s|&nbsp;|\u00a0|<br\s*\/?>)+$/gi, '')
+}

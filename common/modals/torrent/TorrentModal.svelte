@@ -4,15 +4,18 @@
   import { findInCurrent } from '@/components/MediaHandler.svelte'
   import { page, modal } from '@/modules/navigation.js'
   import { tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
+  import { tvCastBrowseMode, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   export function playAnime (media, episode = 1, force = false) {
     episode = Number(episode)
     episode = isNaN(episode) ? 1 : episode
-    if (!force && findInCurrent({ media, episode })) {
+    const castingToTv = !SUPPORTS.isTV && tvCastBrowseMode.value && (onlineTvDevices.value?.length > 0)
+    if (!force && !castingToTv && findInCurrent({ media, episode })) {
       page.navigateTo(page.PLAYER)
       return
     }
-    if (!force && tryPlayRemoteEpisode(media, episode)) {
+    if (!force && !castingToTv && tryPlayRemoteEpisode(media, episode)) {
       return
     }
     modal.open(modal.TORRENT_MENU, { media, episode })
@@ -23,10 +26,15 @@
   function close () {
     modal.close(modal.TORRENT_MENU)
   }
+  // Retain search data across SoftModal's 210ms close fade-out so TorrentResults never reads undefined.data.
+  let activeSearch = null
+  $: if ($modal[modal.TORRENT_MENU]?.data) activeSearch = $modal[modal.TORRENT_MENU].data
 </script>
 
 <SoftModal class='torrent-modal-sheet m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0 mx-20' bind:showModal={$modal[modal.TORRENT_MENU]} {close} id={modal.TORRENT_MENU}>
-  <TorrentResults search={modal.value[modal.TORRENT_MENU].data} {close} />
+  {#if activeSearch}
+    <TorrentResults search={activeSearch} {close} />
+  {/if}
 </SoftModal>
 
 <style>

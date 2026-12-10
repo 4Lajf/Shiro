@@ -21,6 +21,10 @@
   export let todayCards = []
   /** @type {import('@/modules/seasonal/types.js').MissedCard[]} */
   export let airingCards = []
+  /** @type {import('@/modules/seasonal/types.js').MissedCard[]} */
+  export let catchUpCards = []
+  /** @type {'none' | 'today-with-catchUp' | 'catchUp-with-airing'} */
+  export let combineMode = 'none'
   export let dayLabel = 'Today'
   export let isToday = true
   export let todayLoading = false
@@ -32,6 +36,8 @@
   export let onTodayClick = null
   /** @type {(() => void) | null} */
   export let onNextDay = null
+  /** @type {(() => void) | null} */
+  export let onContinueWatchingClick = null
   /** Bindable ref to the previous-day arrow button (for keyboard/TV focus handoff). */
   export let prevDayButton = null
 
@@ -43,7 +49,10 @@
   let scroller = null
   /** @type {HTMLElement | null} */
   let separatorEl = null
+  /** @type {HTMLElement | null} */
+  let catchUpSeparatorEl = null
   let upcomingLimit = 12
+  let catchUpLimit = 12
 
   let nowMs = Date.now()
   onMount(() => {
@@ -63,9 +72,20 @@
     if (!signedIn && isToday && Number.isFinite(c?.airsAtMs) && c.airsAtMs < nowMs - SIGNED_OUT_PAST_KEEP_MS) return false
     return true
   })
+  $: isCatchUpLead = combineMode === 'catchUp-with-airing'
+  $: includeCatchUp = combineMode === 'today-with-catchUp' || isCatchUpLead
+  $: airingIdSet = new Set([...todayIdSet, ...upcomingCards.map((c) => c?.media?.id).filter(Boolean)])
+  $: combinedCatchUpCards = includeCatchUp
+    ? (catchUpCards || []).filter((c) => c?.media?.id && !airingIdSet.has(c.media.id))
+    : []
   $: shownUpcoming = upcomingCards.slice(0, upcomingLimit)
+  $: shownCatchUp = combinedCatchUpCards.slice(0, catchUpLimit)
   $: hasUpcoming = upcomingCards.length > 0
-  $: hasAny = visibleTodayCards.length > 0 || hasUpcoming
+  $: hasCombinedCatchUp = combinedCatchUpCards.length > 0
+  $: catchUpLeadActive = isCatchUpLead && hasCombinedCatchUp
+  $: hasAny = visibleTodayCards.length > 0 || hasUpcoming || hasCombinedCatchUp
+  $: showEmptyTodayChrome = !catchUpLeadActive && !visibleTodayCards.length && !todayLoading && hasUpcoming
+  $: catchUpCaption = `${combinedCatchUpCards.length} show${combinedCatchUpCards.length === 1 ? '' : 's'}`
   function localDayKey (ms) {
     if (!Number.isFinite(ms)) return null
     const d = new Date(ms)
@@ -129,28 +149,39 @@
   function updateScrollState () {
     if (!scroller) return
     const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < scroller.clientWidth
-    if (nearEnd && upcomingLimit < upcomingCards.length) {
-      upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + perView() + EXTRA)
+    if (nearEnd) {
+      if (upcomingLimit < upcomingCards.length) {
+        upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + perView() + EXTRA)
+      }
+      if (catchUpLimit < combinedCatchUpCards.length) {
+        catchUpLimit = Math.min(combinedCatchUpCards.length, catchUpLimit + perView() + EXTRA)
+      }
     }
   }
 
   function fit (node) {
     scroller = node
-    upcomingLimit = Math.max(upcomingLimit, perView() + EXTRA)
+    const initial = perView() + EXTRA
+    upcomingLimit = Math.max(upcomingLimit, initial)
+    catchUpLimit = Math.max(catchUpLimit, initial)
     return { destroy () { scroller = null } }
   }
 
   export function scroll (direction) {
     if (!scroller) return
     const max = scroller.scrollWidth - scroller.clientWidth
-    if (direction === 'right' && scroller.scrollLeft + 2 >= max && upcomingLimit >= upcomingCards.length) {
+    const atLimits = upcomingLimit >= upcomingCards.length && catchUpLimit >= combinedCatchUpCards.length
+    if (direction === 'right' && scroller.scrollLeft + 2 >= max && atLimits) {
       return scroller.scrollTo({ left: 0, behavior: 'smooth' })
     }
     if (direction === 'left' && scroller.scrollLeft <= 0) {
       upcomingLimit = upcomingCards.length
+      catchUpLimit = combinedCatchUpCards.length
       return setTimeout(() => scroller?.scrollTo({ left: scroller.scrollWidth - scroller.clientWidth, behavior: 'smooth' }))
     }
-    upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + perView() + EXTRA)
+    const step = perView() + EXTRA
+    upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + step)
+    catchUpLimit = Math.min(combinedCatchUpCards.length, catchUpLimit + step)
     setTimeout(() => scroller?.scrollBy({ left: direction === 'right' ? scroller.clientWidth : -scroller.clientWidth, behavior: 'smooth' }))
   }
 
@@ -160,50 +191,81 @@
     const target = Math.max(0, separatorEl.offsetLeft - 12)
     scroller.scrollTo({ left: target, behavior: 'smooth' })
   }
+
+  export function scrollToCatchUp () {
+    if (!scroller || !catchUpSeparatorEl) return
+    catchUpLimit = Math.max(catchUpLimit, perView() + EXTRA)
+    const target = Math.max(0, catchUpSeparatorEl.offsetLeft - 12)
+    scroller.scrollTo({ left: target, behavior: 'smooth' })
+  }
 </script>
 
-<section class='today-timeline mb-30'>
+<section class='today-timeline mb-30' data-combine-mode={combineMode}>
   <div class='d-flex align-items-center justify-content-between mb-10 timeline-header'>
     <div class='d-flex align-items-center timeline-header-left'>
-      {#if onPrevDay}
-        <button
-          type='button'
-          class='btn btn-square btn-link text-muted p-5'
-          bind:this={prevDayButton}
-          use:click={onPrevDay}
-          title='Yesterday in Schedule'
-          aria-label='Yesterday in Schedule'
-        >
-          <ChevronLeft size='2rem' />
-        </button>
-      {/if}
-      {#if onTodayClick}
-        <button
-          type='button'
-          class='btn btn-link p-0 mx-5'
-          use:click={onTodayClick}
-          title='Open Schedule'
-        >
-          <h3 class='m-0 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
-        </button>
+      {#if catchUpLeadActive}
+        {#if onContinueWatchingClick}
+          <button
+            type='button'
+            class='btn btn-link p-0 catchup-lead-title-btn'
+            bind:this={prevDayButton}
+            use:click={onContinueWatchingClick}
+          >
+            <h3 class='m-0 font-weight-semi-bold font-size-20 text-white'>Continue Watching</h3>
+          </button>
+        {:else}
+          <h3 class='m-0 font-weight-semi-bold font-size-20 text-white'>Continue Watching</h3>
+        {/if}
       {:else}
-        <h3 class='m-0 mx-5 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
-      {/if}
-      {#if onNextDay}
-        <button
-          type='button'
-          class='btn btn-square btn-link text-muted p-5'
-          use:click={onNextDay}
-          title='Tomorrow in Schedule'
-          aria-label='Tomorrow in Schedule'
-        >
-          <ChevronRight size='2rem' />
-        </button>
+        {#if onPrevDay}
+          <button
+            type='button'
+            class='btn btn-square btn-link text-muted p-5'
+            bind:this={prevDayButton}
+            use:click={onPrevDay}
+            title='Yesterday in Schedule'
+            aria-label='Yesterday in Schedule'
+          >
+            <ChevronLeft size='2rem' />
+          </button>
+        {/if}
+        {#if onTodayClick}
+          <button
+            type='button'
+            class='btn btn-link p-0 mx-5'
+            use:click={onTodayClick}
+            title='Open Schedule'
+          >
+            <h3 class='m-0 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
+          </button>
+        {:else}
+          <h3 class='m-0 mx-5 font-weight-semi-bold font-size-20' class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
+        {/if}
+        {#if onNextDay}
+          <button
+            type='button'
+            class='btn btn-square btn-link text-muted p-5'
+            use:click={onNextDay}
+            title='Tomorrow in Schedule'
+            aria-label='Tomorrow in Schedule'
+          >
+            <ChevronRight size='2rem' />
+          </button>
+        {/if}
       {/if}
     </div>
 
     <div class='d-flex align-items-center timeline-header-right'>
       <slot name='actions' />
+      {#if catchUpLeadActive && onContinueWatchingClick}
+        <button
+          type='button'
+          class='btn btn-sm btn-link text-muted combined-more-btn d-inline-flex align-items-center'
+          use:click={onContinueWatchingClick}
+        >
+          <span>More</span>
+        </button>
+      {/if}
       {#if hasAny}
         <div class='d-flex align-items-center row-arrows'>
           <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
@@ -213,7 +275,7 @@
     </div>
   </div>
 
-  {#if (todayLoading && !visibleTodayCards.length) && (airingLoading && !upcomingCards.length)}
+  {#if (todayLoading && !visibleTodayCards.length) && (airingLoading && !upcomingCards.length) && !hasCombinedCatchUp}
     <div class='position-relative' aria-busy='true'>
       <div class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'>
         {#each Array.from({ length: 8 }) as _, i (i)}
@@ -221,8 +283,8 @@
         {/each}
       </div>
     </div>
-  {:else if hasAny || visibleTodayCards.length === 0 && hasUpcoming}
-    {#if !visibleTodayCards.length && !todayLoading && hasUpcoming}
+  {:else if hasAny || (!catchUpLeadActive && visibleTodayCards.length === 0 && hasUpcoming)}
+    {#if showEmptyTodayChrome}
       <div class='mobile-empty-today-bar'>
         <img class='mobile-sleep-thumb' src='./today_empty_sleep.png' alt='' draggable='false' />
         <div class='mobile-empty-copy'>
@@ -240,75 +302,127 @@
     <div class='position-relative'>
       <div
         class='seasonal-gallery seasonal-row timeline-track d-flex flex-row justify-content-start align-items-start pl-15 pl-sm-10 pl-md-0'
-        class:mobile-today-empty={!visibleTodayCards.length && !todayLoading && hasUpcoming}
+        class:mobile-today-empty={showEmptyTodayChrome}
         use:fit
         use:dragScroll
         on:scroll={updateScrollState}
       >
-        {#if visibleTodayCards.length}
-          {#each visibleTodayCards as card (`today-${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}`)}
+        {#if catchUpLeadActive}
+          {#each shownCatchUp as card (`catchup-${card.media.id}`)}
             <MissedPosterCard {card} previewMode='show' />
           {/each}
-        {:else if todayLoading}
-          {#each [0, 1] as i (i)}
-            <SmallCardSk airingLine />
-          {/each}
-        {:else}
-          <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct empty-today-card' class:clickable={!!onNextDay}>
-            <div class='item small-card empty-today-item d-flex flex-column'>
-              <div class='airing-line-spacer' aria-hidden='true'>&nbsp;</div>
-              <!-- One remote stop for the empty Today card: the "Tomorrow in Schedule" button below takes focus; the illustration stays clickable for mouse/touch (2.52). -->
-              <div
-                class='empty-today-box mb-5'
-                class:pointer={!!onNextDay}
-                aria-hidden='true'
-                use:click={() => onNextDay?.()}
+
+          {#if hasUpcoming}
+            <div class='timeline-divider' bind:this={separatorEl}>
+              <div class='divider-rail' aria-hidden='true'></div>
+              <button
+                type='button'
+                class='divider-arrow-btn'
+                use:click={scrollToUpcoming}
+                title={nextDayTitle}
+                aria-label={`Airing next: ${nextDayCaption}`}
               >
-                <img class='empty-sleep-img' src='./today_empty_sleep.png' alt='' draggable='false' />
-              </div>
-              <div
-                class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
-                class:pointer={!!onNextDay}
-                aria-hidden='true'
-                use:click={() => onNextDay?.()}
-              >
-                Nothing is airing today
-              </div>
-              {#if onNextDay}
-                <button
-                  type='button'
-                  class='empty-schedule-btn d-flex flex-row align-items-center mt-auto w-full font-weight-medium text-muted'
-                  use:click={onNextDay}
-                >
-                  <CalendarDays class='pr-5 flex-shrink-0' size='2.6rem' />
-                  <span class='line-height-1 text-truncate'>Tomorrow in Schedule</span>
-                </button>
-              {/if}
+                <span class='divider-arrow-body'>
+                  <span class='divider-arrow-text'>Airing next</span>
+                </span>
+                <span class='divider-sub'>{nextDayCaption}</span>
+                <span class='divider-mobile-pill' aria-hidden='true'>{mobileNextLabel}</span>
+              </button>
             </div>
-          </div>
-        {/if}
 
-        {#if hasUpcoming}
-          <div class='timeline-divider' bind:this={separatorEl}>
-            <div class='divider-rail' aria-hidden='true'></div>
-            <button
-              type='button'
-              class='divider-arrow-btn'
-              use:click={scrollToUpcoming}
-              title={nextDayTitle}
-              aria-label={`Airing next: ${nextDayCaption}`}
-            >
-              <span class='divider-arrow-body'>
-                <span class='divider-arrow-text'>Airing next</span>
-              </span>
-              <span class='divider-sub'>{nextDayCaption}</span>
-              <span class='divider-mobile-pill' aria-hidden='true'>{mobileNextLabel}</span>
-            </button>
-          </div>
+            {#each shownUpcoming as card (`airing-${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}`)}
+              <MissedPosterCard {card} previewMode='show' />
+            {/each}
+          {/if}
+        {:else}
+          {#if visibleTodayCards.length}
+            {#each visibleTodayCards as card (`today-${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}`)}
+              <MissedPosterCard {card} previewMode='show' />
+            {/each}
+          {:else if todayLoading}
+            {#each [0, 1] as i (i)}
+              <SmallCardSk airingLine />
+            {/each}
+          {:else}
+            <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct empty-today-card' class:clickable={!!onNextDay}>
+              <div class='item small-card empty-today-item d-flex flex-column'>
+                <div class='airing-line-spacer' aria-hidden='true'>&nbsp;</div>
+                <!-- One remote stop for the empty Today card: the "Tomorrow in Schedule" button below takes focus; the illustration stays clickable for mouse/touch (2.52). -->
+                <div
+                  class='empty-today-box mb-5'
+                  class:pointer={!!onNextDay}
+                  aria-hidden='true'
+                  use:click={() => onNextDay?.()}
+                >
+                  <img class='empty-sleep-img' src='./today_empty_sleep.png' alt='' draggable='false' />
+                </div>
+                <div
+                  class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
+                  class:pointer={!!onNextDay}
+                  aria-hidden='true'
+                  use:click={() => onNextDay?.()}
+                >
+                  Nothing is airing today
+                </div>
+                {#if onNextDay}
+                  <button
+                    type='button'
+                    class='empty-schedule-btn d-flex flex-row align-items-center mt-auto w-full font-weight-medium text-muted'
+                    use:click={onNextDay}
+                  >
+                    <CalendarDays class='pr-5 flex-shrink-0' size='2.6rem' />
+                    <span class='line-height-1 text-truncate'>Tomorrow in Schedule</span>
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/if}
 
-          {#each shownUpcoming as card (`airing-${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}`)}
-            <MissedPosterCard {card} previewMode='show' />
-          {/each}
+          {#if hasUpcoming}
+            <div class='timeline-divider' bind:this={separatorEl}>
+              <div class='divider-rail' aria-hidden='true'></div>
+              <button
+                type='button'
+                class='divider-arrow-btn'
+                use:click={scrollToUpcoming}
+                title={nextDayTitle}
+                aria-label={`Airing next: ${nextDayCaption}`}
+              >
+                <span class='divider-arrow-body'>
+                  <span class='divider-arrow-text'>Airing next</span>
+                </span>
+                <span class='divider-sub'>{nextDayCaption}</span>
+                <span class='divider-mobile-pill' aria-hidden='true'>{mobileNextLabel}</span>
+              </button>
+            </div>
+
+            {#each shownUpcoming as card (`airing-${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}`)}
+              <MissedPosterCard {card} previewMode='show' />
+            {/each}
+          {/if}
+
+          {#if combineMode === 'today-with-catchUp' && hasCombinedCatchUp}
+            <div class='timeline-divider' bind:this={catchUpSeparatorEl}>
+              <div class='divider-rail' aria-hidden='true'></div>
+              <button
+                type='button'
+                class='divider-arrow-btn'
+                use:click={scrollToCatchUp}
+                title='Scroll to Continue Watching'
+                aria-label={`Continue Watching: ${catchUpCaption}`}
+              >
+                <span class='divider-arrow-body'>
+                  <span class='divider-arrow-text'>Continue Watching</span>
+                </span>
+                <span class='divider-sub'>{catchUpCaption}</span>
+                <span class='divider-mobile-pill' aria-hidden='true'>Continue</span>
+              </button>
+            </div>
+
+            {#each shownCatchUp as card (`catchup-${card.media.id}`)}
+              <MissedPosterCard {card} previewMode='show' />
+            {/each}
+          {/if}
         {/if}
       </div>
     </div>
@@ -323,6 +437,25 @@
   .mx-5 {
     margin-left: 0.5rem;
     margin-right: 0.5rem;
+  }
+  .catchup-lead-title-btn {
+    color: inherit;
+    text-decoration: none;
+  }
+  .catchup-lead-title-btn:hover {
+    color: #fff;
+  }
+  .combined-more-btn {
+    padding: 0.3rem 0.9rem;
+    border-radius: 0.45rem;
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 1.25rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .combined-more-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff !important;
   }
   .timeline-header {
     min-height: 3.4rem;
@@ -577,7 +710,7 @@
   }
   .divider-sub {
     padding: 0.15rem 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color, #191c20);
     font-size: 1.05rem;
     font-weight: 500;
@@ -619,6 +752,9 @@
     gap: 2px;
     margin-left: -4px;
   }
+  :global(:root.phone) .catchup-lead-title-btn {
+    margin-left: 4px;
+  }
   :global(:root.phone) .timeline-header-left .mx-5 {
     margin-left: 2px !important;
     margin-right: 2px !important;
@@ -645,6 +781,13 @@
   }
   :global(:root.phone) .row-arrows {
     display: none !important;
+  }
+  :global(:root.phone) .combined-more-btn {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding: 0 10px !important;
+    border-radius: 0.4rem !important;
+    font-size: 12px !important;
   }
   :global(:root.phone) .seasonal-gallery {
     margin: 0 -14px;

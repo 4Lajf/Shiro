@@ -20,12 +20,14 @@
   </div>
   <div class='col col-progress'>
     <div class='sk-ep-bar d-flex align-items-center w-full'>
-      <div class='skeloader bg-ske rounded-2 sk-step-btn flex-shrink-0' />
+      <div class='sk-step-spacer flex-shrink-0' aria-hidden='true' />
       <div class='sk-tracks flex-1 mw-0'>
         <div class='skeloader bg-ske sk-lane-main' />
-        <div class='skeloader bg-ske sk-lane-disk' />
+        {#if !SUPPORTS.isTV}
+          <div class='skeloader bg-ske sk-lane-disk' />
+        {/if}
       </div>
-      <div class='skeloader bg-ske rounded-2 sk-step-btn flex-shrink-0' />
+      <div class='sk-step-spacer flex-shrink-0' aria-hidden='true' />
     </div>
   </div>
   <div class='col col-episodes d-flex justify-content-center'>
@@ -72,25 +74,37 @@
   }
   .sk-ep-bar {
     gap: 0.6rem;
+    min-height: 2.6rem;
   }
-  .sk-step-btn {
+  /* Reserves the idle hidden +/- stepper button slots from EpisodeBar.svelte so bars stay aligned. */
+  .sk-step-spacer {
     width: 2.6rem;
     height: 2.6rem;
+  }
+  @media (pointer: coarse) {
+    .sk-step-spacer {
+      width: var(--button-height);
+      height: var(--button-height);
+    }
+  }
+  :global(:root.tv) .sk-step-spacer {
+    width: 3.2rem;
+    height: 3.2rem;
   }
   .sk-tracks {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 0.3rem;
   }
   .sk-lane-main {
     width: 100%;
     height: 1rem;
-    border-radius: 0.25rem;
+    border-radius: 999px;
   }
   .sk-lane-disk {
     width: 100%;
-    height: 0.35rem;
-    border-radius: 0.2rem;
+    height: 0.4rem;
+    border-radius: 999px;
   }
   .sk-ep-num {
     width: 4.8rem;

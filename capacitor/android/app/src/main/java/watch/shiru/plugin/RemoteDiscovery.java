@@ -33,9 +33,11 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -73,6 +75,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -108,6 +111,12 @@ public class RemoteDiscovery extends Plugin {
   private volatile Thread relayThread = null;
   private volatile int relayPort = DEFAULT_WOL_RELAY_PORT;
   private volatile String relayToken = "";
+
+  // Native line-by-line SSE stream for `/remote/v1/events` (bypasses CapacitorHttp fetch buffering).
+  private static final int MAX_SSE_FRAME_CHARS = 2 * 1024 * 1024;
+  private final AtomicLong sseGen = new AtomicLong(0);
+  private volatile HttpURLConnection sseConn = null;
+  private volatile Thread sseThread = null;
   private volatile String relayDefaultMac = "";
 
   // Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`): zero-config UDP multicast/broadcast + private-LAN HTTP snapshot exchange.
@@ -437,6 +446,251 @@ public class RemoteDiscovery extends Plugin {
         }
       }
     });
+  }
+
+  /**
+   * Native CORS-free HTTP(S) fetch for user-configured LAN/NAS media servers
+   * (Jellyfin, Emby, Plex, WebDAV PROPFIND, HTTP Directory).
+   */
+  @PluginMethod
+  public void mediaServerFetch(PluginCall call) {
+    final String rawUrl = call.getString("url", "").trim();
+    final String method = call.getString("method", "GET").trim().toUpperCase(Locale.ROOT);
+    final JSObject reqHeaders = call.getObject("headers");
+    final String body = call.getString("body", "");
+    final int timeoutMs = Math.max(1000, Math.min(30_000, call.getInt("timeoutMs", 12_000)));
+    final int maxBytes = 16 * 1024 * 1024;
+
+    if (!method.equals("GET") && !method.equals("POST") && !method.equals("HEAD") && !method.equals("OPTIONS") && !method.equals("PROPFIND")) {
+      call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", "Unsupported HTTP method"));
+      return;
+    }
+
+    runOnDnsFetchPool(call, () -> {
+      try {
+        URL parsed = new URL(rawUrl);
+        String proto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
+        if (!"http".equals(proto) && !"https".equals(proto)) {
+          call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", "Only http and https URLs are permitted."));
+          return;
+        }
+        if ("PROPFIND".equals(method)) {
+          call.resolve(performRawHttpRequest(parsed, method, reqHeaders, body, timeoutMs, maxBytes));
+          return;
+        }
+        HttpURLConnection conn = null;
+        try {
+          conn = (HttpURLConnection) parsed.openConnection();
+          conn.setInstanceFollowRedirects(true);
+          conn.setRequestMethod(method);
+          conn.setConnectTimeout(Math.min(10_000, timeoutMs));
+          conn.setReadTimeout(timeoutMs);
+          conn.setRequestProperty("Accept-Encoding", "gzip");
+          if (reqHeaders != null) {
+            Iterator<String> keys = reqHeaders.keys();
+            while (keys.hasNext()) {
+              String k = keys.next();
+              if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+              String v = reqHeaders.optString(k, "");
+              if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+              conn.setRequestProperty(k, v);
+            }
+          }
+          if ("POST".equals(method) && body != null && !body.isEmpty()) {
+            conn.setDoOutput(true);
+            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bodyBytes.length);
+            try (OutputStream out = conn.getOutputStream()) {
+              out.write(bodyBytes);
+            }
+          }
+          int status = conn.getResponseCode();
+          JSObject respHeaders = new JSObject();
+          Map<String, List<String>> hdrMap = conn.getHeaderFields();
+          if (hdrMap != null) {
+            for (Map.Entry<String, List<String>> entry : hdrMap.entrySet()) {
+              if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isEmpty()) continue;
+              respHeaders.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue().get(0));
+            }
+          }
+          String text = "";
+          if (!"HEAD".equals(method)) {
+            InputStream rawStream = (status >= 200 && status < 400) ? conn.getInputStream() : conn.getErrorStream();
+            if (rawStream != null) {
+              String ce = conn.getContentEncoding();
+              InputStream in = (ce != null && ce.toLowerCase(Locale.ROOT).contains("gzip")) ? new GZIPInputStream(rawStream) : rawStream;
+              ByteArrayOutputStream baos = new ByteArrayOutputStream();
+              byte[] buf = new byte[8192];
+              int total = 0;
+              int n;
+              while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                  try { in.close(); } catch (Exception ignored) {}
+                  call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "Response body exceeds maximum allowed size."));
+                  return;
+                }
+                baos.write(buf, 0, n);
+              }
+              try { in.close(); } catch (Exception ignored) {}
+              text = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            }
+          }
+          call.resolve(new JSObject()
+              .put("ok", status >= 200 && status < 300)
+              .put("status", status)
+              .put("statusText", conn.getResponseMessage() != null ? conn.getResponseMessage() : "")
+              .put("headers", respHeaders)
+              .put("text", text));
+        } finally {
+          if (conn != null) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+          }
+        }
+      } catch (Exception e) {
+        call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", e.getMessage() != null ? e.getMessage() : "Network request failed"));
+      }
+    });
+  }
+
+  private static JSObject performRawHttpRequest(URL parsed, String method, JSObject reqHeaders, String body, int timeoutMs, int maxBytes) throws Exception {
+    String host = parsed.getHost();
+    boolean isHttps = "https".equalsIgnoreCase(parsed.getProtocol());
+    int port = parsed.getPort() > 0 ? parsed.getPort() : (isHttps ? 443 : 80);
+    String path = parsed.getFile();
+    if (path == null || path.isEmpty()) path = "/";
+    byte[] bodyBytes = (body != null && !body.isEmpty()) ? body.getBytes(StandardCharsets.UTF_8) : new byte[0];
+
+    Socket sock = null;
+    try {
+      Socket rawSock = new Socket();
+      rawSock.connect(new InetSocketAddress(host, port), Math.min(10_000, timeoutMs));
+      rawSock.setSoTimeout(timeoutMs);
+      if (isHttps) {
+        SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(rawSock, host, port, true);
+        ssl.setSoTimeout(timeoutMs);
+        ssl.startHandshake();
+        sock = ssl;
+      } else {
+        sock = rawSock;
+      }
+
+      StringBuilder req = new StringBuilder();
+      req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+      String hostHeader = (port == 80 && !isHttps) || (port == 443 && isHttps) ? host : (host + ":" + port);
+      req.append("Host: ").append(hostHeader).append("\r\n");
+      req.append("Connection: close\r\n");
+      req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+      if (reqHeaders != null) {
+        Iterator<String> keys = reqHeaders.keys();
+        while (keys.hasNext()) {
+          String k = keys.next();
+          if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length") || k.equalsIgnoreCase("connection")) continue;
+          String v = reqHeaders.optString(k, "");
+          if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+          req.append(k).append(": ").append(v).append("\r\n");
+        }
+      }
+      req.append("\r\n");
+      OutputStream out = sock.getOutputStream();
+      out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+      if (bodyBytes.length > 0) out.write(bodyBytes);
+      out.flush();
+
+      InputStream in = new BufferedInputStream(sock.getInputStream());
+      ByteArrayOutputStream raw = new ByteArrayOutputStream();
+      byte[] buf = new byte[8192];
+      int total = 0;
+      int n;
+      while ((n = in.read(buf)) != -1) {
+        total += n;
+        if (total > maxBytes + 65536) {
+          return new JSObject().put("ok", false).put("status", 0).put("error", "Response body exceeds maximum allowed size.");
+        }
+        raw.write(buf, 0, n);
+      }
+      byte[] all = raw.toByteArray();
+      int sep = -1;
+      for (int i = 0; i + 3 < all.length; i++) {
+        if (all[i] == '\r' && all[i + 1] == '\n' && all[i + 2] == '\r' && all[i + 3] == '\n') {
+          sep = i;
+          break;
+        }
+      }
+      if (sep < 0) return new JSObject().put("ok", false).put("status", 0).put("error", "Malformed HTTP response");
+      String headStr = new String(all, 0, sep, StandardCharsets.ISO_8859_1);
+      String[] lines = headStr.split("\r\n");
+      int status = 0;
+      String statusText = "";
+      if (lines.length > 0) {
+        String[] parts = lines[0].split(" ", 3);
+        if (parts.length >= 2) {
+          try { status = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) {}
+        }
+        if (parts.length >= 3) statusText = parts[2].trim();
+      }
+      JSObject respHeaders = new JSObject();
+      boolean chunked = false;
+      boolean gzip = false;
+      for (int i = 1; i < lines.length; i++) {
+        int col = lines[i].indexOf(':');
+        if (col <= 0) continue;
+        String hk = lines[i].substring(0, col).trim().toLowerCase(Locale.ROOT);
+        String hv = lines[i].substring(col + 1).trim();
+        respHeaders.put(hk, hv);
+        if ("transfer-encoding".equals(hk) && hv.toLowerCase(Locale.ROOT).contains("chunked")) chunked = true;
+        if ("content-encoding".equals(hk) && hv.toLowerCase(Locale.ROOT).contains("gzip")) gzip = true;
+      }
+      int bodyStart = sep + 4;
+      byte[] respBody = new byte[Math.max(0, all.length - bodyStart)];
+      if (respBody.length > 0) System.arraycopy(all, bodyStart, respBody, 0, respBody.length);
+      if (chunked) respBody = decodeHttpChunked(respBody, maxBytes);
+      if (gzip && respBody.length > 0) {
+        try (GZIPInputStream gis = new GZIPInputStream(new java.io.ByteArrayInputStream(respBody))) {
+          ByteArrayOutputStream ungzip = new ByteArrayOutputStream();
+          int gn;
+          while ((gn = gis.read(buf)) != -1) {
+            if (ungzip.size() + gn > maxBytes) break;
+            ungzip.write(buf, 0, gn);
+          }
+          respBody = ungzip.toByteArray();
+        }
+      }
+      return new JSObject()
+          .put("ok", status >= 200 && status < 300)
+          .put("status", status)
+          .put("statusText", statusText)
+          .put("headers", respHeaders)
+          .put("text", new String(respBody, StandardCharsets.UTF_8));
+    } finally {
+      if (sock != null) {
+        try { sock.close(); } catch (Exception ignored) {}
+      }
+    }
+  }
+
+  private static byte[] decodeHttpChunked(byte[] src, int maxBytes) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    int pos = 0;
+    while (pos < src.length) {
+      int eol = -1;
+      for (int i = pos; i + 1 < src.length; i++) {
+        if (src[i] == '\r' && src[i + 1] == '\n') { eol = i; break; }
+      }
+      if (eol < 0) break;
+      String sizeStr = new String(src, pos, eol - pos, StandardCharsets.ISO_8859_1).trim();
+      int semi = sizeStr.indexOf(';');
+      if (semi >= 0) sizeStr = sizeStr.substring(0, semi).trim();
+      int chunkLen;
+      try { chunkLen = Integer.parseInt(sizeStr, 16); } catch (Exception e) { break; }
+      if (chunkLen <= 0) break;
+      pos = eol + 2;
+      int take = Math.min(chunkLen, src.length - pos);
+      if (out.size() + take > maxBytes) take = Math.max(0, maxBytes - out.size());
+      if (take > 0) out.write(src, pos, take);
+      pos += chunkLen + 2;
+    }
+    return out.toByteArray();
   }
 
   @PluginMethod
@@ -1609,6 +1863,11 @@ public class RemoteDiscovery extends Plugin {
         byte[] bytes = pkt.toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length <= LAN_SYNC_MAX_UDP_BYTES) {
           sendLanSyncUdpBytes(bytes, null);
+          for (LanPeer peer : lanSyncPeers.values()) {
+            if (peer != null && peer.ip != null && !peer.ip.isEmpty()) {
+              sendLanSyncUdpBytes(bytes, peer.ip);
+            }
+          }
         } else {
           sendLanSyncControlPacket("changed", null);
           for (LanPeer peer : lanSyncPeers.values()) {
@@ -1646,8 +1905,132 @@ public class RemoteDiscovery extends Plugin {
     call.resolve(res);
   }
 
+  private void stopRemoteEventsInternal() {
+    sseGen.incrementAndGet();
+    HttpURLConnection conn = sseConn;
+    sseConn = null;
+    if (conn != null) {
+      try { conn.disconnect(); } catch (Exception ignored) {}
+    }
+    Thread t = sseThread;
+    sseThread = null;
+    if (t != null && t != Thread.currentThread()) {
+      try { t.interrupt(); } catch (Exception ignored) {}
+    }
+  }
+
+  private void emitSseState(String sessionId, String state, int status, String error) {
+    JSObject ev = new JSObject();
+    ev.put("sessionId", sessionId);
+    ev.put("state", state);
+    if (status > 0) ev.put("status", status);
+    if (error != null && !error.isEmpty()) ev.put("error", error);
+    notifyListeners("remoteSseState", ev);
+  }
+
+  @PluginMethod
+  public void startRemoteEvents(PluginCall call) {
+    final String rawUrl = call.getString("url", "").trim();
+    final String token = call.getString("token", "").trim();
+    final String sessionId = call.getString("sessionId", "").trim();
+    if (rawUrl.isEmpty() || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) {
+      call.resolve(new JSObject().put("ok", false).put("error", "Invalid SSE URL"));
+      return;
+    }
+    stopRemoteEventsInternal();
+    final long myGen = sseGen.incrementAndGet();
+    Thread t = new Thread(() -> {
+      HttpURLConnection conn = null;
+      try {
+        URL parsed = new URL(rawUrl);
+        conn = (HttpURLConnection) parsed.openConnection();
+        conn.setRequestMethod("GET");
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(65000);
+        conn.setUseCaches(false);
+        conn.setRequestProperty("Accept", "text/event-stream");
+        conn.setRequestProperty("Cache-Control", "no-cache");
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        if (!token.isEmpty()) {
+          conn.setRequestProperty("Authorization", "Bearer " + token);
+        }
+        sseConn = conn;
+        int code = conn.getResponseCode();
+        if (sseGen.get() != myGen) return;
+        if (code == 401 || code == 403) {
+          emitSseState(sessionId, "auth_error", code, "HTTP " + code);
+          return;
+        }
+        if (code < 200 || code >= 300) {
+          emitSseState(sessionId, "closed", code, "HTTP " + code);
+          return;
+        }
+        emitSseState(sessionId, "open", code, "");
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8), 4096)) {
+          String eventName = "message";
+          StringBuilder dataBuf = new StringBuilder();
+          boolean hasData = false;
+          String line;
+          while (sseGen.get() == myGen && (line = reader.readLine()) != null) {
+            if (line.isEmpty()) {
+              if (hasData) {
+                JSObject ev = new JSObject();
+                ev.put("sessionId", sessionId);
+                ev.put("event", eventName);
+                ev.put("data", dataBuf.toString());
+                notifyListeners("remoteSseEvent", ev);
+              }
+              eventName = "message";
+              dataBuf.setLength(0);
+              hasData = false;
+              continue;
+            }
+            if (line.startsWith(":")) continue;
+            if (line.startsWith("event:")) {
+              eventName = line.substring(6).trim();
+            } else if (line.startsWith("data:")) {
+              String piece = line.substring(5);
+              if (piece.startsWith(" ")) piece = piece.substring(1);
+              if (hasData) dataBuf.append('\n');
+              if (dataBuf.length() + piece.length() > MAX_SSE_FRAME_CHARS) {
+                throw new IOException("SSE frame buffer exceeded limit");
+              }
+              dataBuf.append(piece);
+              hasData = true;
+            }
+          }
+        }
+        if (sseGen.get() == myGen) {
+          emitSseState(sessionId, "closed", 0, "eof");
+        }
+      } catch (Exception e) {
+        if (sseGen.get() == myGen) {
+          emitSseState(sessionId, "closed", 0, e.getMessage() != null ? e.getMessage() : "disconnected");
+        }
+      } finally {
+        if (conn != null) {
+          try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+        if (sseConn == conn) sseConn = null;
+      }
+    }, "ShiruRemoteSse");
+    t.setDaemon(true);
+    sseThread = t;
+    t.start();
+    call.resolve(new JSObject().put("ok", true));
+  }
+
+  @PluginMethod
+  public void stopRemoteEvents(PluginCall call) {
+    stopRemoteEventsInternal();
+    call.resolve(new JSObject().put("ok", true));
+  }
+
   @Override
   protected void handleOnDestroy() {
+    stopRemoteEventsInternal();
     stopLanSyncInternal();
     stopRelayInternal();
     lanSyncScheduler.shutdownNow();

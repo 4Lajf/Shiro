@@ -34,7 +34,7 @@
   const scrollThreshold = 500
 
   $: if ($key) $items = []
-  $: $clearNow = $search.clearNow
+  $: $clearNow = $search?.clearNow
   $: loadTillFull($key)
 
   /** Recalculates and applies first-in-row / last-in-row classes to all loaded cards */
@@ -92,7 +92,7 @@
    */
   function loadSearchData() {
     if (!$hasNextPage) return null
-    const load = $search.load || SectionsManager.createFallbackLoad()
+    const load = $search?.load || SectionsManager.createFallbackLoad()
     const nextData = load(++page, undefined, searchCleanup($search))
     $items = [...$items, ...nextData]
     return nextData[nextData.length - 1].data
@@ -162,11 +162,11 @@
   $: gridCardType = $items?.length ? ($items[0]?.type || $settings.cards || 'small') : null
   /** Resets search state if search was file-edit mode */
   onDestroy(() => {
-    if ($search.disableSearch) $search = { format: [], format_not: [], status: [], status_not: [] }
+    if ($search?.disableSearch) $search = { format: [], format_not: [], status: [], status_not: [] }
   })
 </script>
 
-<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
+<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search?.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search?.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
   <div
     bind:this={keyContainer}
@@ -236,6 +236,9 @@
     padding-right: 14px !important;
     padding-top: 10px !important;
     gap: 12px 10px !important;
+  }
+  :global(:root.phone) .d-grid.small-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
   :global(:root.phone) .d-grid:has(.item.small-card) {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;

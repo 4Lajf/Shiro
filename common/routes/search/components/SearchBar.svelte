@@ -390,7 +390,7 @@
         {/if}
         {#if !search.disableSearch}
           <button type='button' class='phone-search-inline-btn' aria-label='Voice search' disabled={voiceSearching} on:click={handleVoiceSearch}>
-            <Mic size='18' class={voiceSearching ? 'text-primary' : ''} />
+            <Mic size='18' class={voiceSearching ? 'voice-active' : ''} />
           </button>
         {/if}
       </div>
@@ -483,6 +483,8 @@
               class='phone-fs-menu'
               label='Year'
               placeholder='Any'
+              searchable
+              searchPlaceholder='Search years…'
               options={YEAR_OPTIONS}
               value={search.year ? String(search.year) : ''}
               disabled={search.disableSearch}
@@ -648,7 +650,7 @@
               disabled={voiceSearching}
               on:click={handleVoiceSearch}
             >
-              <Mic size='1.8rem' class={voiceSearching ? 'text-primary' : ''} />
+              <Mic size='1.8rem' class={voiceSearching ? 'voice-active' : ''} />
             </button>
           </div>
         {/if}
@@ -696,6 +698,8 @@
           class='bg-dark-light'
           label='Year'
           placeholder='Any year'
+          searchable
+          searchPlaceholder='Search years…'
           options={YEAR_OPTIONS}
           value={search.year ? String(search.year) : ''}
           disabled={search.disableSearch}
@@ -747,7 +751,7 @@
     </div>
     <div class='col-auto p-10 d-flex align-items-end search-action-group'>
       <div class='d-none d-advanced-search-toggle'>
-        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:text-primary={!advancedSearch?.length}>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:search-toggle-on={!advancedSearch?.length}>
           <label for='d-advanced-search-toggle' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <SlidersHorizontal size='1.625rem' />
           </label>
@@ -761,7 +765,7 @@
           use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
           on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
           disabled={search.disableHide || search.disableSearch || !Helper.hasList()}
-          class:text-primary={search.hideMyAnime}
+          class:search-toggle-on={search.hideMyAnime}
           class:text-octonary={search.showMyAnime}
           class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
         >
@@ -769,7 +773,7 @@
             <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
           </label>
         </button>
-        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:text-primary={search.hideSubs}>
+        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:search-toggle-on={search.hideSubs}>
           <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <AudioLines size='1.625rem' />
           </label>
@@ -1215,6 +1219,13 @@
   }
   .search-tags-row {
     min-height: 4rem;
+  }
+  .search-toggle-on:not(:focus) {
+    background-color: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
+  :global(.voice-active) {
+    color: var(--current-color, #3db4f2);
   }
   /* The tag and card-size icons sit in the same square as the icon buttons above, centred on the row (owner 2026-11-03).
      Not d-flex: that utility is !important and would beat the d-none toggles on the card-size icons. */

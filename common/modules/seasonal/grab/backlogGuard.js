@@ -164,10 +164,3 @@ export async function checkAndPauseBacklog (entries, { taken = () => false, sett
 export function resumeBacklogLatestOnly () {
   return save(resumeLatestOnly(getBacklogState()))
 }
-
-/**
- * Reset backlog state (used by selftests).
- */
-export function resetBacklogState () {
-  return save(normalizeBacklogState(null))
-}

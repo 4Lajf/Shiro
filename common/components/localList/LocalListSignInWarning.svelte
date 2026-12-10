@@ -27,8 +27,8 @@
     <div id='local-list-warning-title' class='font-size-18 font-weight-bold mb-10'>{WARNING_TITLE}</div>
     <div id='local-list-warning-text' class='text-muted pre-wrap mb-20'>{warningText(active.service)}</div>
     <div class='d-flex justify-content-end'>
-      <button type='button' class='btn btn-secondary mr-10' use:click={() => choose(false)}>{WARNING_STOP}</button>
-      <button type='button' class='btn btn-primary' use:click={() => choose(true)}>{WARNING_GO}</button>
+      <button type='button' class='btn bg-dark-very-light border-0 text-white mr-10' use:click={() => choose(false)}>{WARNING_STOP}</button>
+      <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={() => choose(true)}>{WARNING_GO}</button>
     </div>
   </div>
 {/if}

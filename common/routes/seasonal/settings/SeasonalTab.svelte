@@ -26,6 +26,7 @@
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
   export let requestFileAccess = () => {}
+  export let simple = false
 
   $: if (!settings.seasonal) settings.seasonal = { ...DEFAULT_SEASONAL }
   $: if (!settings.seasonal.usenet) settings.seasonal.usenet = { ...DEFAULT_SEASONAL.usenet }
@@ -186,6 +187,7 @@
 
 {/if}
 
+{#if !simple}
 <SettingCard
   title="Fix the search"
   description={KEEPS_DOWNLOAD_RECORDS ? "Turn automatic downloads on or off, choose the group or correct the episode numbers, for one show. Also opens from a show's menu." : "Choose the group or correct the episode numbers, for one show. Also opens from a show's menu."}
@@ -196,6 +198,7 @@
     <PerShowOverridesPanel mode="embedded" forceOpen={true} />
   </div>
 </SettingCard>
+{/if}
 
 <!-- Usenet shows with Seasonal mode on or off: the release list's "Set up Usenet" opens this page for everyone, and a release
      list download needs no Seasonal mode. Hidden behind the switch, the button led to a page with nothing to set up. -->

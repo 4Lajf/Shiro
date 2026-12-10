@@ -116,8 +116,6 @@
   --undenary-color-dim: hsl(var(--undenary-color-dim-hsl)) !important;
   --duodenary-color: #FFFFF0 !important;
   --quattuordenary-color: #FA68B6 !important;
-  --nonary-color: #F7931E !important;
-  --quindenary-color: #FFB088 !important;
 
   --dark-color-glass: hsla(var(--dark-color-hsl), .8);
   --border-color-sp: hsla(var(--gray-color-dim-hsl), 0.2);
@@ -126,15 +124,11 @@
   --dm-link-text-color-hover: var(--dm-text-color) !important;
   --skeleton-swipe-background: var(--dark-color-light);
   --sidebar-gradient: linear-gradient(90deg, var(--dark-color) 15.62%, hsla(var(--dark-color-hsl), 0.92) 36.46%, hsla(var(--dark-color-hsl), 0.62) 70.83%, hsla(var(--black-color-hsl), 0) 100%);
-  --banner-gradient-bottom: linear-gradient(0deg, var(--dark-color) 0%, hsla(var(--dark-color-hsl), 0) 15%, hsla(var(--dark-color-hsl), 0) 100%);
-  --banner-gradient-left: linear-gradient(90deg, var(--dark-color) 0%, rgba(23, 25, 29, 0.5) 75%, rgba(25, 28, 32, 0) 100%);
   --torrent-card-gradient: linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.98) 25%, hsla(var(--dark-color-light-hsl), 0.85) 100%);
   --torrent-banner-gradient: linear-gradient(0, var(--dark-color-dim) 15%, hsla(var(--dark-color-very-dim-hsl), 0.64) 85%), linear-gradient(to left, var(--dark-color-dim) 0, transparent 1%);
   --notification-card-gradient: linear-gradient(90deg, hsla(var(--dark-color-light-hsl), 0.98) 32%, hsla(var(--dark-color-hsl), 0.85) 100%);
   --episode-card-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 77.08%, hsla(var(--dark-color-light-hsl), 0.7) 100%);
   --episode-preview-card-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 0%, hsla(var(--black-color-hsl), 0) 80%, var(--dark-color-light) 100%);
-  --preview-card-end-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 0%, hsla(var(--black-color-hsl), 0) 85%, hsla(var(--dark-color-light-hsl), 0.85) 95%, var(--dark-color-light) 98%);
-  --preview-card-trailer-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 0%, hsla(var(--black-color-hsl), 0) 85%, hsla(var(--dark-color-light-hsl), 0.85) 95%, var(--dark-color-light) 98%, var(--dark-color-light) 100%);
   --section-end-gradient: linear-gradient(270deg, hsla(var(--dark-color-hsl), 1) 0%, hsla(var(--dark-color-light-hsl), 0) 100%);
 
   --theme-color: var(--dark-color) !important;
@@ -371,21 +365,16 @@
 
   --tv-radius-card: var(--base-border-radius, 0.4rem);
   --tv-scale-poster: 1.1;
-  --tv-scale-wide: 1.08;
   --tv-scale-full: 1.04;
   --tv-scale-cta: 1.065;
   --tv-scale-btn: 1.05;
   --tv-scale-icon: 1.14;
 
-  --tv-frame: 0rem;
-  --tv-hairline: 0rem;
-  --tv-rim: rgba(255, 255, 255, 0.28);
   --tv-surface-focus: #f4f6fb;
   --tv-ink-focus: #0e1015;
   --tv-primary-rest-bg: rgba(255, 255, 255, 0.2);
   --tv-primary-rest-border: transparent;
   --tv-fill-row: rgba(255, 255, 255, 0.2);
-  --tv-fill-row-active: rgba(255, 255, 255, 0.11);
   --tv-dim-text: rgba(255, 255, 255, 0.68);
   --tv-lit-text: #ffffff;
 
@@ -444,7 +433,7 @@
 :root.tv .bg-blur {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  background: rgba(14, 16, 22, 0.92);
+  background: hsla(var(--dark-color-hsl), 0.94);
 }
 /* Keep toasts comfortably inside TV overscan safe area. */
 :root.tv [data-sonner-toaster][data-x-position='right'] {
@@ -532,11 +521,24 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-toast] > button), fieldset:not([disabled]):active, optgroup:not([disabled]):active, option:not([disabled]):active, select:not([disabled]):active, details:active, [tabindex]:not([disabled], [tabindex="-1"], [aria-hidden="true"], .seekbar, .dropdown, .scoring, .not-reactive, input, textarea):active, [controls]:active {
+:root:not(.phone) a[href]:active,
+:root:not(.phone) button:not([disabled]):not(.not-reactive):active,
+:root:not(.phone) fieldset:not([disabled]):active,
+:root:not(.phone) optgroup:not([disabled]):active,
+:root:not(.phone) option:not([disabled]):active,
+:root:not(.phone) select:not([disabled]):active,
+:root:not(.phone) details:active,
+:root:not(.phone) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(input):not(textarea):active,
+:root:not(.phone) [controls]:active {
   transition: transform 0.09s ease, box-shadow 0.1s ease, filter 0.1s ease !important;
   filter: brightness(0.95) contrast(1.05) !important;
   box-shadow: 0 0 2rem hsla(var(--black-color-hsl), 0.1), 0 .4rem .6rem hsla(var(--black-color-hsl), 0.05) !important;
   transform: translateY(0.15rem) !important;
+}
+:root:not(.phone) [data-sonner-toast] > button:active {
+  filter: none !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
 .btn-secondary {
@@ -550,14 +552,8 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
   --normal-bg: var(--dark-color) !important;
   --normal-border: none !important;
   --normal-text: var(--dm-base-text-color) !important;
-
-  /* --success-bg: var(--success-color) !important; */
   --success-border: none !important;
-  /* --success-text: var(--lm-base-text-color) !important; */
-
-  /* --error-bg: hsl(358, 76%, 10%); */
   --error-border: none !important;
-  /* --error-text: hsl(358, 100%, 81%); */
 }
 
 /* The close button only. A pop-up's own buttons (Copy; Add / Don't add) are direct children too, and this rule squeezed them into
@@ -965,13 +961,17 @@ body {
     min-height: 20rem;
 }
 
-:not(.svelte-keybinds *).transparent {
+.transparent {
   opacity: 0;
   pointer-events: none;
 }
 :root.tv .transparent {
   opacity: 0;
   pointer-events: none;
+}
+.svelte-keybinds .transparent {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .opacity-55 {
@@ -1022,19 +1022,25 @@ img[src=''], img[src=' '] {
 *:focus-visible {
   outline: none;
 }
+:root.phone:not(.tv) *:focus {
+  outline: none;
+}
 /* Keyboard focus shows a clear ring, so the focused item can be found; a mouse click shows none (owner
    2026-11-03: "it still has a weird outline when clicked"). tabindex -1 targets (modals, the seekbar) are focused by
-   code, not moved to, and stay plain. :where() preserves exact original specificity on PC and Phone. */
-:where(:root:not(.tv)) *:focus-visible:not(input, textarea, select, [tabindex='-1']) {
+   code, not moved to, and stay plain. */
+:root:not(.tv):not(.phone) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
   border-radius: .5rem;
   box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
+:root.phone:not(.tv) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
+  box-shadow: inset 0 0 0 2px hsla(var(--white-color-hsl), 0.42);
+}
 /* A text field or list counts as keyboard-focused even when it was clicked, so with a mouse it shows only its caret.
-   On a phone, where there is no mouse, it gets the ring too. */
+   On non-phone coarse pointers it gets the ring too; phones rely on subtle surface/border focus rather than a heavy blue ring on touch. */
 @media (hover: none), (pointer: coarse) {
-  :where(:root:not(.tv)) input:focus-visible,
-  :where(:root:not(.tv)) textarea:focus-visible,
-  :where(:root:not(.tv)) select:focus-visible {
+  :root:not(.tv):not(.phone) input:focus-visible,
+  :root:not(.tv):not(.phone) textarea:focus-visible,
+  :root:not(.tv):not(.phone) select:focus-visible {
     border-radius: .5rem;
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
   }
@@ -1055,7 +1061,7 @@ img[src=''], img[src=' '] {
   color: rgba(255, 255, 255, 0.72) !important;
   opacity: 1 !important;
 }
-:where(:root:not(.tv)) .btn-secondary:focus-visible {
+:root:not(.tv):not(.phone) .btn-secondary:focus-visible {
   box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
 }
 @media (hover: none) and (pointer: none) {
@@ -1734,21 +1740,23 @@ body.window-minimized *::after {
   box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.25);
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
-.custom-switch input[type='checkbox']:hover + label::before,
-.dark-mode .custom-switch input[type='checkbox']:hover + label::before {
-  background-color: hsla(var(--white-color-hsl), 0.15);
-  border-color: hsla(var(--white-color-hsl), 0.24);
-}
 .custom-switch input[type='checkbox']:checked + label::before,
 .dark-mode .custom-switch input[type='checkbox']:checked + label::before {
   background-color: var(--tertiary-color);
   border-color: transparent;
   box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.18);
 }
-.custom-switch input[type='checkbox']:checked:hover + label::before,
-.dark-mode .custom-switch input[type='checkbox']:checked:hover + label::before {
-  background-color: var(--tertiary-color-light);
-  border-color: transparent;
+@media (hover: hover) {
+  .custom-switch input[type='checkbox']:hover + label::before,
+  .dark-mode .custom-switch input[type='checkbox']:hover + label::before {
+    background-color: hsla(var(--white-color-hsl), 0.15);
+    border-color: hsla(var(--white-color-hsl), 0.24);
+  }
+  .custom-switch input[type='checkbox']:checked:hover + label::before,
+  .dark-mode .custom-switch input[type='checkbox']:checked:hover + label::before {
+    background-color: var(--tertiary-color-light);
+    border-color: transparent;
+  }
 }
 .custom-switch label::after,
 .dark-mode .custom-switch label::after {
@@ -1838,7 +1846,12 @@ input[type='range']:not(.custom-range)::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
-input[type='range']:not(.custom-range):hover::-webkit-slider-thumb,
+@media (hover: hover) {
+  input[type='range']:not(.custom-range):hover::-webkit-slider-thumb {
+    background: #ffffff;
+    box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px rgba(0, 0, 0, 0.6);
+  }
+}
 input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
   background: #ffffff;
   box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px rgba(0, 0, 0, 0.6);
@@ -1908,23 +1921,31 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   --input-height: 34px;
   --nav-button-size: 20px;
 }
+/* Wide Capacitor tablets / unfolded foldables (>= 769px wide) hide the bottom bar via .d-md-none and render the desktop .sidebar,
+   so zero out --bottombar-height and restore desktop --nav-button-size for sidebar icons. */
+@media (min-width: 769px) {
+  :root.phone:not(.tv) {
+    --bottombar-height: 0px;
+    --nav-button-size: 3.6rem;
+  }
+}
 
 /* Crisp compositor-only touch press feedback on Android Phone (replaces desktop translateY + box-shadow + filter jump). */
-:root.phone a[href]:active,
-:root.phone button:not([disabled]):not(.not-reactive):not(.bs-scrim):not(.drawer-backdrop):not(.menu-backdrop):active,
-:root.phone [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.week-entry):not(input):not(textarea):active {
+:root.phone:not(.tv) a[href]:active,
+:root.phone:not(.tv) button:not([disabled]):not(.not-reactive):not(.bs-scrim):not(.drawer-backdrop):not(.menu-backdrop):active,
+:root.phone:not(.tv) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.week-entry):not(input):not(textarea):active {
   transition: transform var(--phone-tap, 95ms) ease, opacity var(--phone-tap, 95ms) ease !important;
   filter: none !important;
   box-shadow: none !important;
   transform: scale(0.97) !important;
   opacity: 0.88;
 }
-:root.phone .small-card-ct:active,
-:root.phone .seasonal-card-ct:active,
-:root.phone .episode-card:active,
-:root.phone .full-card-ct:active,
-:root.phone .library-row:active,
-:root.phone .week-entry:active {
+:root.phone:not(.tv) .small-card-ct:active,
+:root.phone:not(.tv) .seasonal-card-ct:active,
+:root.phone:not(.tv) .episode-card:active,
+:root.phone:not(.tv) .full-card-ct:active,
+:root.phone:not(.tv) .library-row:active,
+:root.phone:not(.tv) .week-entry:active {
   transition: none !important;
   filter: none !important;
   box-shadow: none !important;
@@ -1932,74 +1953,91 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
 }
 
 /* Hide Bottombar immediately when IME keyboard opens; slide it away smoothly when a full-screen phone sheet or Player opens. */
-:root.phone.ime-open,
-:root.phone.phone-hide-bottombar {
+:root.phone:not(.tv).ime-open,
+:root.phone:not(.tv).phone-hide-bottombar {
   --bottombar-height: 0px !important;
 }
-:root.phone .navbar.navbar-fixed-bottom {
+:root.phone:not(.tv) .navbar.navbar-fixed-bottom {
   transition: transform var(--phone-in, 240ms) var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--phone-out, 190ms) ease;
 }
-:root.phone.phone-hide-bottombar .navbar.navbar-fixed-bottom {
+:root.phone:not(.tv).phone-hide-bottombar .navbar.navbar-fixed-bottom {
   transform: translate3d(0, 100%, 0);
   opacity: 0;
   pointer-events: none;
 }
-:root.phone.ime-open .navbar.navbar-fixed-bottom {
+:root.phone:not(.tv).ime-open .navbar.navbar-fixed-bottom {
   display: none !important;
 }
 
 /* Crisp PC-style rounded-rectangle controls on phones (compact proportions matching desktop) */
-:root.phone .btn:not(.btn-sm):not(.phone-compact-btn) {
+:root.phone:not(.tv) .btn:not(.btn-sm):not(.phone-compact-btn) {
   min-height: 32px;
   border-radius: 0.4rem;
 }
-:root.phone .form-control:not(textarea) {
+:root.phone:not(.tv) .form-control:not(textarea) {
   min-height: 34px;
   border-radius: 0.4rem;
   font-size: 13px !important;
 }
 /* A phone scrolls by touch: no scrollbar track, thumb or arrows anywhere (lists, sheets, the Schedule's day). */
-:root.phone,
-:root.phone * {
+:root.phone:not(.tv),
+:root.phone:not(.tv) * {
   scrollbar-width: none;
 }
-:root.phone *::-webkit-scrollbar {
+:root.phone:not(.tv) *::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
 }
 /* Sleek custom toggle switch sizing on phone (compact pill, no bloated Quartermoon stretch) */
-:root.phone .custom-switch label::before {
+:root.phone:not(.tv) .custom-switch label::before {
   width: 36px !important;
   height: 20px !important;
   border-radius: 999px !important;
 }
-:root.phone .custom-switch label::after {
+:root.phone:not(.tv) .custom-switch label::after {
   width: 14px !important;
   height: 14px !important;
   left: 3px !important;
 }
-:root.phone .custom-switch input[type='checkbox']:checked + label::after {
+:root.phone:not(.tv) .custom-switch input[type='checkbox']:checked + label::after {
   left: 3px !important;
   transform: translate3d(16px, -50%, 0) !important;
 }
 
 /* Full-bleed edge-to-edge safe-area helper for phone pages */
-:root.phone .phone-safe-top {
+:root.phone:not(.tv) .phone-safe-top {
   padding-top: max(12px, var(--safe-area-top, 0px)) !important;
 }
 
 /* Short-height landscape phones: convert bottom nav to a compact left rail so video/browsing keeps vertical height. */
 @media (max-height: 500px) and (orientation: landscape) {
-  :root.phone {
+  :root.phone:not(.tv) {
     --bottombar-height: 0px !important;
     --sidebar-minimised: 0px;
+    --sidebar-width: 0px;
+    --nav-button-size: 20px;
   }
-  :root.phone:not(.phone-hide-bottombar):not(.ime-open) .page-wrapper > .content-wrapper {
-    margin-left: calc(64px + var(--safe-area-left, 0px)) !important;
-    width: calc(100% - 64px - var(--safe-area-left, 0px)) !important;
+  :root.phone:not(.tv) .sidebar,
+  :root.phone:not(.tv) .sidebar ~ .drawer:not(.phone-more-sheet),
+  :root.phone:not(.tv) .sidebar ~ .drawer-backdrop:not(.d-md-none) {
+    display: none !important;
   }
-  :root.phone .navbar.navbar-fixed-bottom {
+  :root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open) .navbar.navbar-fixed-bottom,
+  :root.phone:not(.tv) .drawer.phone-more-sheet,
+  :root.phone:not(.tv) .navbar.phone-bottombar ~ .drawer-backdrop {
+    display: block !important;
+  }
+  /* .page-wrapper already applies .pl-safe-area (--safe-area-left), so offset only the 64px rail width here,
+     keep full height for gesture nav so bottom gesture inset isn't double-counted, and preserve any non-gesture bottom nav bar. */
+  :root.phone:not(.tv) .page-wrapper {
+    height: calc(100% - max(0px, calc(var(--safe-area-navigation-bottom, 0px) - var(--safe-area-gesture-bottom, 0px)))) !important;
+  }
+  :root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open) .page-wrapper > .content-wrapper {
+    margin-left: 64px !important;
+    width: calc(100% - 64px) !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom {
     top: 0 !important;
     bottom: 0 !important;
     left: 0 !important;
@@ -2010,14 +2048,19 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
     margin-bottom: 0 !important;
     border-top: 0 !important;
     border-right: 0 !important;
+    box-shadow: 1px 0 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.08)) !important;
   }
-  :root.phone .navbar.navbar-fixed-bottom::after {
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom::after {
     display: none !important;
   }
-  :root.phone .navbar.navbar-fixed-bottom .navbar-menu,
-  :root.phone .navbar.navbar-fixed-bottom .nav-items {
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom .navbar-menu {
     flex-direction: column !important;
     justify-content: space-around !important;
-    padding: 8px 0 !important;
+    padding: max(8px, var(--safe-area-top, 0px)) 0 max(8px, var(--safe-area-bottom, 0px)) !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom .nav-items {
+    flex-direction: column !important;
+    justify-content: space-around !important;
+    padding: 0 !important;
   }
 }

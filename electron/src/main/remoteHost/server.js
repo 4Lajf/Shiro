@@ -265,7 +265,8 @@ export function createRemoteHostServer (opts = {}) {
   let lastHandoff = null
   const ALLOWED_CAST_COMMANDS = new Set([
     'play', 'pause', 'toggle', 'seek', 'seekRelative', 'volume', 'mute',
-    'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode'
+    'next', 'prev', 'stop', 'search', 'openShow', 'playEpisode',
+    'playRelease', 'dpad', 'subtitles', 'audioTrack', 'menu'
   ])
 
   const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -1378,7 +1379,7 @@ export function createRemoteHostServer (opts = {}) {
       }
 
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'cast') {
-        const body = await readJsonBody(req, 64 * 1024)
+        const body = await readJsonBody(req, 2 * 1024 * 1024)
         const command = String(body?.command || '').trim()
         if (!ALLOWED_CAST_COMMANDS.has(command)) {
           return sendJson(req, res, 400, { ok: false, error: 'Unsupported cast command' })

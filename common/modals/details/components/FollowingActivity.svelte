@@ -296,12 +296,12 @@
   }
   .fold.quiet {
     flex: none;
-    padding: 0;
+    padding: 0 .6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .fold.quiet:hover, .fold.quiet:focus-visible {
-    background: transparent;
-    text-decoration: underline;
-    text-underline-offset: .3rem;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   /* A row a person. Alone in a wide column the rows stand two or three abreast (never more, so six rows always end on a full
      line); beside the videos they form one unified hairline-divided panel matching the video shell beside it.
@@ -387,7 +387,8 @@
     text-align: left;
   }
   .person:hover, .person:focus-visible {
-    text-decoration: underline;
+    color: hsl(var(--white-color-hsl));
+    opacity: 0.82;
   }
   .person.inline {
     display: inline;
@@ -420,7 +421,7 @@
     font-variant-numeric: tabular-nums;
   }
   /* Skeleton rows matching the exact height and tracks of loaded status rows so nothing shifts when friends arrive. */
-  .sk-line:hover {
+  .social.paired .sk-line:hover {
     background: transparent !important;
   }
   .sk-fill {
@@ -561,7 +562,8 @@
     .numbers .figure, .numbers .when {
       min-width: 0;
     }
-    .numbers .when {
+    .numbers .when,
+    .numbers .sk-when {
       margin-left: auto;
     }
   }

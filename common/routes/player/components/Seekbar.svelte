@@ -396,7 +396,7 @@
     bottom: 3rem;
   }
   :global(:root.tv) .tooltip-inner div {
-    background: rgba(14, 16, 22, 0.92);
+    background: var(--dark-color, #17191c);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     padding: 0.25rem 0.9rem;

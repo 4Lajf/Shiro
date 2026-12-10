@@ -120,6 +120,11 @@
   /** Beside the score's name: the score in the viewer's own words. */
   $: scoreNote = scoreFormat === 'POINT_5' ? (stars ? `${stars} of 5` : 'Not Rated') : scoreFormat === 'POINT_3' ? (face ? FACES[face - 1].name : 'Not Rated') : scoreWord
   $: listCount = customLists.filter((list) => list.enabled).length
+  /** Differentiate the list-entry notes field from the quick in-app Note button based on active list provider. */
+  $: notesProvider = (open, target, Helper.isAniAuth() ? 'anilist' : Helper.isMalAuth() ? 'mal' : 'local')
+  $: notesLabel = notesProvider === 'anilist' ? 'AniList Notes' : notesProvider === 'mal' ? 'MyAnimeList Notes' : 'List Entry Notes'
+  $: notesHint = notesProvider === 'anilist' ? 'Synced to AniList' : notesProvider === 'mal' ? 'Synced to MyAnimeList' : 'Saved with list entry'
+  $: notesPlaceholder = notesProvider === 'anilist' ? 'Add an AniList note...' : notesProvider === 'mal' ? 'Add a MyAnimeList note...' : 'Add a list entry note...'
 
   /** The score as the viewer scores: "85", "8.5", "8", "4 stars", a face's words. @param {number} raw */
   function scoreWords (raw) {
@@ -537,7 +542,10 @@
     </div>
 
     <div class='editor-section split'>
-      <label class='label' for='le-notes'>Notes</label>
+      <div class='label d-flex align-items-center'>
+        <label for='le-notes'>{notesLabel}</label>
+        <span class='label-note ml-auto text-truncate'>{notesHint}</span>
+      </div>
       {#if noteChips.length}
         <div class='note-chips d-flex flex-wrap' role='group' aria-label='Notes used before'>
           {#each noteChips as item (item.key)}
@@ -547,7 +555,7 @@
           {/each}
         </div>
       {/if}
-      <textarea class='control notes' id='le-notes' rows='2' placeholder='Add a note...' bind:value={notes} on:input={() => touch('notes')}></textarea>
+      <textarea class='control notes' id='le-notes' rows='2' placeholder={notesPlaceholder} bind:value={notes} on:input={() => touch('notes')}></textarea>
     </div>
 
     {#if Helper.isAniAuth()}
@@ -595,7 +603,7 @@
     height: 4.4rem;
     padding: 0 1.6rem;
     gap: 0.7rem;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.14);
+    border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.1);
     color: hsl(var(--white-color-hsl));
@@ -603,16 +611,14 @@
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease;
   }
   .scoring-labeled:not([disabled]):hover,
   .scoring-labeled:focus-visible {
     background: hsla(var(--white-color-hsl), 0.18);
-    border-color: hsla(var(--white-color-hsl), 0.24);
   }
   .scoring-labeled.is-open {
     background: hsla(var(--white-color-hsl), 0.2);
-    border-color: hsla(var(--white-color-hsl), 0.34);
   }
   .list-status-dot {
     width: 0.7rem;
@@ -621,9 +627,9 @@
     background: hsla(var(--white-color-hsl), 0.5);
     flex-shrink: 0;
   }
-  .list-status-dot.dot-watching { background: #4e84eb; }
-  .list-status-dot.dot-done { background: var(--success-color, #4ade80); }
-  .list-status-dot.dot-plan { background: #f5b942; }
+  .list-status-dot.dot-watching { background: var(--current-color, #3db4f2); }
+  .list-status-dot.dot-done { background: var(--completed-color, #67d453); }
+  .list-status-dot.dot-plan { background: var(--planning-color, #f79a63); }
   :global(:root.phone) .scoring-labeled {
     height: 36px;
     min-height: 36px;
@@ -635,8 +641,7 @@
     font-size: 13px;
   }
   :global(:root.phone) .scoring-labeled.is-open {
-    background: var(--dark-color-very-light);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+    background: var(--gray-color-light);
   }
   :global(:root.tv) .scoring-labeled {
     border-radius: var(--base-border-radius, 0.4rem) !important;
@@ -911,7 +916,7 @@
     margin: .2rem 0 .65rem;
   }
   .note-chip {
-    --note-hue: #94a3b8;
+    --note-hue: #919eb0;
     display: inline-flex;
     align-items: center;
     min-width: 0;
@@ -1006,8 +1011,8 @@
     border-color: hsla(var(--white-color-hsl), 0.48);
   }
   .list-box.on .tick {
-    border-color: var(--dm-checkbox-bg-color-checked, var(--primary-color));
-    background: var(--dm-checkbox-bg-color-checked, var(--primary-color));
+    border-color: var(--tertiary-color);
+    background: var(--tertiary-color);
   }
 
   .private {
@@ -1058,7 +1063,7 @@
     transition: translate .16s ease, background-color .16s ease;
   }
   .private.on .switch {
-    background: var(--dm-switch-bg-color-checked, var(--primary-color));
+    background: var(--tertiary-color);
     box-shadow: none;
   }
   .private.on .switch::after {

@@ -1037,4 +1037,75 @@ await check('PC Remote Host serves authenticated /remote/v1/accounts for TV pair
   assert.match(profilesSrc, /isTvPairingAuth/, 'ProfilesModal must render pairing-only sign-in UI on TV')
 })
 
+await check('Full-screen TV remote commands (dpad, subtitles, audioTrack, menu) and large playRelease drops deliver over SSE', async () => {
+  const srv = createRemoteHostServer({
+    port: 18793,
+    exposeMode: 'local',
+    serverName: 'CastReleaseHost',
+    token: 'tok-cast-release',
+    enableDiscovery: false
+  })
+  const st = await srv.start()
+  const base = st.localUrl
+  const ac = new AbortController()
+  try {
+    const sseRes = await fetch(`${base}/remote/v1/events?deviceId=tv-cast-1&deviceName=MiTV&deviceKind=tv`, {
+      headers: { authorization: 'Bearer tok-cast-release', accept: 'text/event-stream' },
+      signal: ac.signal
+    })
+    assert.equal(sseRes.status, 200)
+    const received = []
+    const reader = sseRes.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buf += dec.decode(value, { stream: true })
+          const blocks = buf.split('\n\n')
+          buf = blocks.pop() || ''
+          for (const blk of blocks) {
+            const evLine = blk.split('\n').find((l) => l.startsWith('event:'))
+            const dataLine = blk.split('\n').find((l) => l.startsWith('data:'))
+            if (evLine?.includes('cast') && dataLine) {
+              received.push(JSON.parse(dataLine.slice(5).trim()))
+            }
+          }
+        }
+      } catch {}
+    })()
+
+    for (const [command, payload] of [
+      ['dpad', { key: 'down' }],
+      ['dpad', { key: 'ok' }],
+      ['subtitles', {}],
+      ['audioTrack', {}],
+      ['menu', {}],
+      ['playRelease', { anilistId: 154587, episode: 1, title: 'Sousou no Frieren', torrentBase64: 'A'.repeat(90_000) }]
+    ]) {
+      const r = await fetch(`${st.localUrl}/remote/v1/cast`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok-cast-release', 'content-type': 'application/json' },
+        body: JSON.stringify({ targetDeviceId: 'tv-cast-1', command, payload, fromDeviceName: 'Phone' })
+      })
+      assert.equal(r.status, 200, `Cast command ${command} failed with ${r.status}`)
+    }
+
+    const deadline = Date.now() + 3000
+    while (received.length < 6 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    assert.equal(received.length, 6, `Expected 6 cast SSE events, got ${received.length}`)
+    assert.deepEqual(received.map((e) => e.command), ['dpad', 'dpad', 'subtitles', 'audioTrack', 'menu', 'playRelease'])
+    assert.equal(received[5].payload.torrentBase64.length, 90_000)
+    ac.abort()
+    await pump.catch(() => {})
+  } finally {
+    ac.abort()
+    await srv.destroy()
+  }
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

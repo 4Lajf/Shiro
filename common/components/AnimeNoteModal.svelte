@@ -350,14 +350,13 @@
     width: 3.4rem;
     height: 3.4rem;
     padding: 0;
-    border: var(--base-border-width, 1px) solid transparent;
-    border-radius: .5rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+    transition: background-color .15s ease, color .15s ease;
   }
   .note-close:hover, .note-close:focus-visible {
-    border-color: hsla(var(--white-color-hsl), 0.16);
     background: hsla(var(--white-color-hsl), 0.08);
     color: hsl(var(--white-color-hsl));
   }
@@ -424,7 +423,7 @@
     gap: .8rem;
   }
   .suggestion {
-    --note-hue: #94a3b8;
+    --note-hue: #919eb0;
     display: inline-flex;
     align-items: center;
     min-width: 0;
@@ -432,26 +431,21 @@
     height: 3.2rem;
     padding: 0 1.2rem;
     border: 0;
-    border-radius: .5rem;
-    background: rgba(148, 163, 184, 0.22);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.12);
     background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.4);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 34%, transparent);
-    color: #e2e8f0;
+    color: hsl(var(--white-color-hsl));
     color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.3;
-    transition: background-color .15s ease, box-shadow .15s ease, color .15s ease;
+    transition: background-color .15s ease, color .15s ease;
   }
   .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
-    background: rgba(148, 163, 184, 0.35);
-    background: color-mix(in srgb, var(--note-hue) 34%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.68);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 66%, transparent);
-    color: #f8fafc;
-    color: color-mix(in srgb, var(--note-hue) 30%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.24);
+    background: color-mix(in srgb, var(--note-hue) 36%, transparent);
+    color: #fff;
   }
   .suggestion[disabled] {
     opacity: .5;
@@ -496,14 +490,14 @@
     justify-content: center;
     height: 3.8rem;
     padding: 0 1.8rem;
-    border: var(--base-border-width, 1px) solid transparent;
-    border-radius: .5rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-family: inherit;
     font-size: 1.4rem;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
-    transition: background-color .15s ease, border-color .15s ease, color .15s ease, opacity .15s ease;
+    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
   }
   .note-btn[disabled] {
     opacity: .4;
@@ -518,12 +512,10 @@
     background: hsla(var(--white-color-hsl), 0.86);
   }
   .note-btn.quiet {
-    border-color: hsla(var(--white-color-hsl), 0.08);
     background: hsla(var(--white-color-hsl), 0.07);
     color: hsla(var(--white-color-hsl), 0.9);
   }
   .note-btn.quiet:not([disabled]):hover, .note-btn.quiet:not([disabled]):focus-visible {
-    border-color: hsla(var(--white-color-hsl), 0.15);
     background: hsla(var(--white-color-hsl), 0.13);
     color: hsl(var(--white-color-hsl));
   }

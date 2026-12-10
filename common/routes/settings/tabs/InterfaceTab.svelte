@@ -12,6 +12,7 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   export let settings
+  export let simple = false
   const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING']]
 
   const THEME_OPTIONS = [
@@ -60,7 +61,9 @@
     { value: 'metal', label: 'Metal' }
   ]
 </script>
-<h4 class='mb-10 font-weight-bold'>Interface</h4>
+{#if !simple}
+  <h4 class='mb-10 font-weight-bold'>Interface</h4>
+{/if}
 
 <SettingCard title='Theme' description='How the app looks.'>
   <SelectMenu variant='control' class='bg-dark w-160 mw-full' label='Theme' options={THEME_OPTIONS} bind:value={settings.presetTheme} on:change={() => setStyle()} />
@@ -80,12 +83,14 @@
   <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Card type' options={CARD_OPTIONS} bind:value={settings.cards} />
 </SettingCard>
 
+{#if !simple}
 <SettingCard title='Card icons' description='Show sub, dub and age-rating icons on cards.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='card-audio' bind:checked={settings.cardAudio} />
     <label for='card-audio'>{settings.cardAudio ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 
 {#if !Helper.isAniAuth()}
   <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
@@ -100,7 +105,7 @@
   </div>
 </SettingCard>
 
-{#if !SUPPORTS.isTV}
+{#if !simple && !SUPPORTS.isTV}
   <SettingCard title='Donate button' description='Show the Donate button in the sidebar.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='donate' bind:checked={settings.donate} />
@@ -139,6 +144,7 @@
   </SettingCard>
 {/if}
 
+{#if !simple}
 <h4 class='mb-10 font-weight-bold'>Accessibility</h4>
 
 <SettingCard title='Show labels' description='Show text names under icons and buttons across the app.'>
@@ -163,6 +169,7 @@
       <label for='toggle-list'>{settings.toggleList ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+{/if}
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Notifications</h4>
@@ -189,6 +196,7 @@
   <ChoiceChips label='New Episode Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.releasesNotify} on:change={(e) => { settings.releasesNotify = e.detail }} />
 </SettingCard>
 
+{#if !simple}
 <SettingCard title='Feed notifications' description='Notify when one of your feeds lists a new episode of a show in these lists.'>
   <ChoiceChips label='Feed Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.rssNotify} on:change={(e) => { settings.rssNotify = e.detail }} />
 </SettingCard>
@@ -200,8 +208,11 @@
     </SettingCard>
   {/if}
 {/each}
+{/if}
 
+{#if !simple || SUPPORTS.isTV || Helper.hasList()}
 <h4 class='mb-10 font-weight-bold'>Home screen</h4>
+{/if}
 
 {#if SUPPORTS.isTV}
   <SettingCard title="Ask who's watching on startup" description='Shows a TV profile picker when Shiru opens if two or more profiles are signed in.'>
@@ -221,6 +232,7 @@
   </SettingCard>
 {/if}
 
+{#if !simple}
 <SettingCard title='Feeds' description='Lists of newly uploaded episodes from a site, shown as rows on the home screen. More than 5 can get blocked for asking too often.' stacked={true}>
   <div>
     {#each settings.rssFeedsNew as _, i}
@@ -258,7 +270,7 @@
           />
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
-          <CustomDropdown id={`genre-is-${i}`} label='Genres' options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
+          <CustomDropdown id={`genre-is-${i}`} label='Genres' searchable options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
           <CustomDropdown id={`tag-is-${i}`} label='Tags' searchable options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
@@ -277,6 +289,7 @@
     <HomeSections bind:homeSections={settings.homeSections} />
   </div>
 </SettingCard>
+{/if}
 
 {#if SUPPORTS.discord}
   <h4 class='mb-10 font-weight-bold'>Discord</h4>
@@ -285,6 +298,7 @@
   </SettingCard>
 {/if}
 
+{#if !simple}
 <h4 class='mb-10 font-weight-bold'>Advanced</h4>
 
 {#if SUPPORTS.angle}
@@ -299,6 +313,7 @@
     <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
   </div>
 </SettingCard>
+{/if}
 
 <style>
   .scale-slider {

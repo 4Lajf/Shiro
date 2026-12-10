@@ -75,9 +75,9 @@ export function parseAnimeSiteLink (raw) {
   const path = url.pathname
   const ep = parseOptionalEpisode(path + url.search)
 
-  // Anime Release Index self-link (anime.anithing.moe/#/154587/8 or localhost/#/154587/8)
+  // Local self-link (localhost/#/154587/8 or 127.0.0.1/#/154587/8)
   const selfHash = /^#\/(\d{1,8})(?:\/(\d{1,5}))?/.exec(url.hash || '')
-  if (selfHash && (host === 'anime.anithing.moe' || host === 'localhost' || host === '127.0.0.1')) {
+  if (selfHash && (host === 'localhost' || host === '127.0.0.1')) {
     const id = posInt(selfHash[1])
     if (id) return { site: 'anilist', label: 'AniList', id: String(id), anizipParam: 'anilist_id', anilistId: id, episode: selfHash[2] ? posInt(selfHash[2]) : null }
   }

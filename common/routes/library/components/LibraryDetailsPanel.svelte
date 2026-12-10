@@ -8,8 +8,8 @@
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { status } from '@/modules/networking.js'
-  import { remoteServerEnabled, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
-  import { isOfflineCacheSupported, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
+  import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, playRemoteEpisode, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { isOfflineCacheSupported, offlineDownloads, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
   import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -38,6 +38,7 @@
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
   export let drawer = false
+  export let scoreFormat = undefined
   /** @type {Set<number> | null} */
   export let offlineEpisodeSet = null
   export let onPlay = () => {}
@@ -52,45 +53,80 @@
   let epMeta = null
   /** TVmaze's titles for the selected show, by ani.zip key (`tvmazeTitles.js`). */
   let tvmazeTitles = null
+  let destroyed = false
   let metaForId = null
+  let metaSeq = 0
   let metaFetchTimer = null
   let metaRetry = null
+  /** @type {Set<string>} active manual grabs keyed as `${mediaId}:${ep}` so switching shows preserves status */
+  let grabbingKeys = new Set()
   /** @type {Set<number>} */
-  let grabbingEps = new Set()
-  let savingOfflineShow = false
+  let savingOfflineMediaIds = new Set()
 
+  function grabbingForMedia (keys, mediaId) {
+    /** @type {Set<number>} */
+    const set = new Set()
+    if (!mediaId) return set
+    const prefix = `${mediaId}:`
+    for (const key of keys) {
+      if (key.startsWith(prefix)) set.add(Number(key.slice(prefix.length)))
+    }
+    return set
+  }
+
+  $: grabbingEps = grabbingForMedia(grabbingKeys, media?.id)
   $: remoteShowEps = media?.id ? ($remoteEpisodesByMedia.get(media.id) || []) : []
-  $: canSaveShowOffline = isOfflineCacheSupported() && $remoteServerEnabled && remoteShowEps.length > 0
+  $: savingOfflineThisShow = !!(media?.id && (
+    savingOfflineMediaIds.has(media.id) ||
+    Object.values($offlineDownloads || {}).some((d) => Number(d?.anilistId) === Number(media.id))
+  ))
+  $: canSaveShowOffline = isOfflineCacheSupported() && $remoteServerEnabled && !offline && remoteShowEps.length > 0
 
   async function saveNextEpisodesOffline () {
-    if (savingOfflineShow || !media?.id) return
+    const targetId = media?.id
+    if (!targetId || savingOfflineThisShow || offline) return
     const watched = Number(card?.watched) || 0
     const candidates = remoteShowEps
-      .filter((e) => Number(e.episode) > watched && !getOfflineEpisode(media.id, Number(e.episode)))
+      .filter((e) => Number(e.episode) > watched && !getOfflineEpisode(targetId, Number(e.episode)))
       .sort((a, b) => Number(a.episode) - Number(b.episode))
       .slice(0, 3)
     const picks = candidates.length
       ? candidates
-      : remoteShowEps.filter((e) => !getOfflineEpisode(media.id, Number(e.episode))).slice(0, 3)
+      : remoteShowEps
+          .filter((e) => !getOfflineEpisode(targetId, Number(e.episode)))
+          .sort((a, b) => Number(a.episode) - Number(b.episode))
+          .slice(0, 3)
     if (!picks.length) {
       toast.info('All available episodes are already saved offline')
       return
     }
-    savingOfflineShow = true
+    const targetTitle = title
+    savingOfflineMediaIds = new Set([...savingOfflineMediaIds, targetId])
     try {
       let saved = 0
+      let cancelled = false
       for (const ep of picks) {
-        const res = await saveRemoteEpisodeOffline(ep, { mediaTitle: title })
+        const res = await saveRemoteEpisodeOffline(ep, { title: targetTitle })
         if (res?.ok) saved++
+        else if (res?.cancelled) {
+          cancelled = true
+          break
+        }
       }
-      if (saved) toast.success(`Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing`, { description: title })
-      else toast.error('Could not save episodes offline')
+      if (saved) toast.success(`Saved ${saved} episode${saved === 1 ? '' : 's'} for offline viewing`, { description: targetTitle })
+      else if (!cancelled) toast.error('Could not save episodes offline')
     } finally {
-      savingOfflineShow = false
+      if (!destroyed) {
+        const next = new Set(savingOfflineMediaIds)
+        next.delete(targetId)
+        savingOfflineMediaIds = next
+      }
     }
   }
 
   onDestroy(() => {
+    destroyed = true
+    metaForId = null
     clearTimeout(metaFetchTimer)
     clearTimeout(metaRetry)
   })
@@ -99,8 +135,8 @@
   $: title = media ? anilistClient.title(media) : ''
   // A MyAnimeList show with no single AniList entry (lists.js unlinkedMalMedia): the note, no actions, no episode list.
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
-  $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
-  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
+  $: effectiveScoreFormat = scoreFormat ?? Helper.getUser()?.mediaListOptions?.scoreFormat
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, effectiveScoreFormat)
   $: synopsis = media?.description
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
@@ -147,6 +183,7 @@
   // A newly selected show opens on the hundred the viewer is at, with the last episode they watched at the top.
   $: if ((media?.id ?? null) !== shownForId) {
     shownForId = media?.id ?? null
+    episodeMenu?.close?.()
     const next = nextEpisodeRange(card?.watched || 0, slotCount)
     rangeIndex = next.index
     scrollToEpisode(shownForId, next.episode - 1)
@@ -219,49 +256,55 @@
   $: if (media?.id && !media.unlinked && media.id !== metaForId) {
     const forId = media.id
     const forMedia = media
+    const seq = ++metaSeq
     metaForId = forId
     epMeta = null
-    grabbingEps = new Set()
     tvmazeTitles = null
     clearTimeout(metaFetchTimer)
     clearTimeout(metaRetry)
     metaFetchTimer = setTimeout(() => {
-      if (metaForId !== forId) return
+      if (destroyed || seq !== metaSeq || metaForId !== forId) return
       getAniMappings(forId)
         .then(mappings => mappings && loadTvmazeEpisodeTitles(forId, mappings))
-        .then(titles => { if (metaForId === forId) tvmazeTitles = titles || null })
+        .then(titles => { if (!destroyed && seq === metaSeq && metaForId === forId) tvmazeTitles = titles || null })
         .catch(() => {})
       getEpisodeMetadataForMedia(forMedia)
-        .then(meta => { if (metaForId === forId) epMeta = meta || null })
-        .catch(() => { if (metaForId === forId) epMeta = null })
+        .then(meta => { if (!destroyed && seq === metaSeq && metaForId === forId) epMeta = meta || null })
+        .catch(() => { if (!destroyed && seq === metaSeq && metaForId === forId) epMeta = null })
         // Nothing came (the lookup failed, or the site has nothing yet): asked again after a minute while this show stays open.
         .finally(() => {
-          clearTimeout(metaRetry)
-          if (metaForId === forId) metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId)
+          if (!destroyed && seq === metaSeq && metaForId === forId) {
+            clearTimeout(metaRetry)
+            if (!epMeta) metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId, seq, 1)
+          }
         })
     }, 80)
+  } else if ((!media?.id || media.unlinked) && metaForId !== null) {
+    metaSeq++
+    metaForId = null
+    epMeta = null
+    tvmazeTitles = null
+    clearTimeout(metaFetchTimer)
+    clearTimeout(metaRetry)
   }
   /** Asks for the open show's episode data again when the first ask brought nothing; only that, nothing else is reset. */
-  function retryEpisodeMeta (forId) {
-    if (metaForId !== forId || epMeta || media?.id !== forId) return
+  function retryEpisodeMeta (forId, seq, attempt = 1) {
+    if (destroyed || seq !== metaSeq || metaForId !== forId || epMeta || media?.id !== forId) return
     getEpisodeMetadataForMedia(media)
-      .then(meta => { if (metaForId === forId) epMeta = meta || null })
+      .then(meta => { if (!destroyed && seq === metaSeq && metaForId === forId) epMeta = meta || null })
       .catch(() => {})
-      .finally(() => { if (metaForId === forId && !epMeta) metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId) })
+      .finally(() => {
+        if (!destroyed && seq === metaSeq && metaForId === forId) {
+          clearTimeout(metaRetry)
+          if (!epMeta && attempt < 5) {
+            metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId, seq, attempt + 1)
+          }
+        }
+      })
   }
 
   $: epRows = aniListEpisodeRows(media, withTvmazeTitles(epMeta, tvmazeTitles))
   $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
-
-  function isAired (ep) {
-    if (available.has(ep) || offlineEpisodeSet?.has(ep)) return true
-    if (airedCount > 0) return ep <= airedCount
-    return finished
-  }
-
-  function isBlank (ep) {
-    return !isAired(ep)
-  }
 
   /** The downloads still being fetched: the queue, and the open one while it is incomplete. */
   function fetchingTorrents (staging, loaded) {
@@ -331,12 +374,29 @@
     return map
   }
 
-  $: remoteShowEpisodes = $remoteServerEnabled && media?.id ? ($remoteEpisodesByMedia.get(media.id) || []) : []
+  $: remoteShowEpisodes = !offline && $remoteServerEnabled && media?.id ? ($remoteEpisodesByMedia.get(media.id) || []) : []
   $: isRemoteAvailable = (ep) => remoteShowEpisodes.some((entry) => remoteEpisodeMatches(entry, ep))
+  $: isAired = (ep) => {
+    if (available.has(ep) || offlineEpisodeSet?.has(ep) || isRemoteAvailable(ep)) return true
+    if (airedCount > 0) return ep <= airedCount
+    if (finished) return true
+    // Align with resolveNextPlayEpisode for RELEASING/HIATUS shows lacking an AniList schedule so Episode 1 (or watched + 1) stays playable.
+    if (media?.status !== 'NOT_YET_RELEASED') return ep <= (card?.watched || 0) + 1
+    return false
+  }
+  $: isBlank = (ep) => !isAired(ep)
 
   /** Single click / configured action: open torrent search for this episode */
   function openTorrentSearch (ep) {
     if (!media || isBlank(ep)) return
+    if (offline && (offlineEpisodeSet?.has(ep) || available.has(ep))) {
+      onPlay(card, ep)
+      return
+    }
+    if (offline) {
+      toast.message(showName(), { description: 'Not saved on this device' })
+      return
+    }
     playAnime(media, ep, true)
   }
 
@@ -355,21 +415,37 @@
   /** Double click: AutoGrab best match when missing (or send to remote server on TV) */
   async function autoGrabEpisode (ep) {
     if (!media || isBlank(ep)) return
-    if (SUPPORTS.isTV && remoteServerEnabled.value) {
-      if (isRemoteAvailable(ep)) {
+    if (SUPPORTS.isTV) {
+      if (remoteServerCanDownload.value) {
+        if (isRemoteAvailable(ep)) {
+          tryPlayRemoteEpisode(media, ep)
+          return
+        }
+        await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
+      } else if (isRemoteAvailable(ep)) {
         tryPlayRemoteEpisode(media, ep)
-        return
       }
-      await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
       return
     }
-    if (available.has(ep) && !grabbingEps.has(ep)) {
+    if ((available.has(ep) || !!offlineEpisodeSet?.has(ep)) && !grabbingEps.has(ep)) {
+      if (offlineEpisodeSet?.has(ep) && !available.has(ep)) {
+        const offlineRec = getOfflineEpisode(media.id, ep)
+        if (offlineRec) {
+          playRemoteEpisode(offlineRec, { media, episode: ep, navigate: true })
+          return
+        }
+      }
       playAnime(media, ep, false)
       return
     }
-    if (grabbingEps.has(ep)) return
+    if (offline) {
+      toast.message(showName(), { description: 'Not saved on this device' })
+      return
+    }
+    const grabKey = `${media.id}:${ep}`
+    if (grabbingKeys.has(grabKey)) return
 
-    grabbingEps = new Set([...grabbingEps, ep])
+    grabbingKeys = new Set([...grabbingKeys, grabKey])
     const asked = media
     try {
       // Asked for by hand, so search the way the torrent modal does — every host, waited
@@ -380,7 +456,7 @@
         // Nothing was taken (the group it waits for is absent, or no release would do): the
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
         toast.message(`${showName(asked)} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
-        playAnime(media, res.picker.episode, true)
+        if (!destroyed) playAnime(asked, res.picker.episode, true)
       } else if (res?.ok) {
         toast.success(showName(asked), { description: `Episode ${ep} queued` })
       } else {
@@ -391,9 +467,11 @@
       console.error('grab failed', err)
       toast.error(showName(asked), { description: 'Could not download this episode. Try again, or choose a download yourself.', raw: err })
     } finally {
-      const next = new Set(grabbingEps)
-      next.delete(ep)
-      grabbingEps = next
+      if (!destroyed) {
+        const next = new Set(grabbingKeys)
+        next.delete(grabKey)
+        grabbingKeys = next
+      }
     }
   }
 
@@ -502,7 +580,7 @@
 {:else}
   <div class='details' class:drawer>
     {#if drawer}
-      <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center close-btn' aria-label='Close' on:click={onClose}>
+      <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center close-btn' aria-label='Close' on:click={onClose}>
         <X size='1.8rem' />
       </button>
     {/if}
@@ -552,39 +630,39 @@
         <div class='actions d-flex align-items-center'>
           <button
             type='button'
-            class='btn btn-primary d-flex align-items-center justify-content-center action-main'
+            class='btn btn-secondary text-dark font-weight-bold border-0 shadow-none d-flex align-items-center justify-content-center action-main action-primary'
             disabled={primaryPlayDisabled}
-            data-dpad-entry={drawer ? '' : undefined}
+            data-dpad-entry={drawer && !primaryPlayDisabled ? '' : undefined}
             on:click={() => { if (!primaryPlayDisabled) onPlay(card, progressState?.canPlayNext ? progressState.nextEp : undefined) }}
           >
-            <Play size='1.6rem' />
+            <Play size='1.6rem' fill='currentColor' />
             <span>{primaryPlayLabel}</span>
           </button>
           <!-- A TV streams and keeps nothing locally (owner rule R528); when paired with a PC or custom server (item 2.51),
                this button sends the next missing episode there. -->
-          {#if !SUPPORTS.isTV || $remoteServerEnabled}
-          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' on:click={() => onDownload(card)}>
+          {#if !SUPPORTS.isTV || $remoteServerCanDownload}
+          <button type='button' class='btn border-0 shadow-none pointer d-flex align-items-center justify-content-center action-main action-secondary' disabled={offline} data-dpad-entry={drawer && primaryPlayDisabled && !offline ? '' : undefined} on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
             <span>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
           </button>
           {/if}
           {#if canSaveShowOffline}
-          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' disabled={savingOfflineShow} on:click={saveNextEpisodesOffline}>
+          <button type='button' class='btn border-0 shadow-none pointer d-flex align-items-center justify-content-center action-main action-secondary' disabled={savingOfflineThisShow} on:click={saveNextEpisodesOffline}>
             <Download size='1.5rem' />
-            <span>{savingOfflineShow ? 'Saving offline…' : 'Save next 3 offline'}</span>
+            <span>{savingOfflineThisShow ? 'Saving offline…' : 'Save next 3 offline'}</span>
           </button>
           {/if}
           <div class='action-icons d-flex align-items-center flex-shrink-0'>
-            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
-              <Info size='1.8rem' />
+            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon' data-dpad-entry={drawer && primaryPlayDisabled && (offline || (SUPPORTS.isTV && !$remoteServerCanDownload)) ? '' : undefined} title='Details' aria-label='Details' on:click={viewDetails}>
+              <Info size='1.8rem' /><span class='action-icon-label'>Details</span>
             </button>
-            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
-              <Wrench size='1.8rem' />
+            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
+              <Wrench size='1.8rem' /><span class='action-icon-label'>Fix search</span>
             </button>
             <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
             {#if !SUPPORTS.isTV}
-            <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
-              <Trash2 size='1.8rem' />
+            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+              <Trash2 size='1.8rem' /><span class='action-icon-label'>Delete</span>
             </button>
             {/if}
           </div>
@@ -606,7 +684,7 @@
             {#if ranges.length > 1}
               <SelectMenu
                 variant='control'
-                class='bg-dark-very-light range-select'
+                class='bg-dark-light range-select'
                 label='Episodes shown'
                 options={ranges.map((r, i) => ({ value: i, label: `${r.start}–${r.end}` }))}
                 bind:value={rangeIndex}
@@ -628,8 +706,9 @@
             {/if}
           </div>
         </div>
+        {#key `${media?.id ?? ''}:${rangeIndex}`}
         <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto' style='--ep-num-width: {numWidth}' bind:this={listEl}>
-          {#each episodes as ep (ep)}
+          {#each episodes as ep (`${media?.id ?? ''}:${ep}`)}
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard
               episode={ep}
@@ -652,7 +731,8 @@
             />
           {/each}
         </div>
-        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={!SUPPORTS.isTV && menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
+        {/key}
+        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} {offline} isLocal={menuEpisode != null && (available.has(menuEpisode) || !!offlineEpisodeSet?.has(menuEpisode))} canDelete={!SUPPORTS.isTV && menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
           canCorrect={menuCanCorrect} byViewer={menuByViewer} canReport={menuCanReport}
           onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode, isListed }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : action === 'wrongEpisode' ? reportWrongEpisode({ mediaId: media?.id, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
       </div>
@@ -692,6 +772,16 @@
     top: var(--titlebar-clearance, calc(32px + 1rem));
     right: 1rem;
     z-index: 5;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--dark-color-hsl), 0.78);
+    color: hsla(var(--white-color-hsl), 0.9);
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .close-btn:hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .banner {
     height: 12rem;
@@ -775,11 +865,25 @@
     height: 3.6rem;
     min-height: 3.6rem;
     margin: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .actions button.btn-square {
     width: 3.6rem;
     min-width: 3.6rem;
     padding: 0;
+  }
+  .action-secondary,
+  .action-icon {
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  @media (hover: hover) {
+    .action-secondary:not(:disabled):hover,
+    .action-icon:not(.action-danger):not(:disabled):hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   /* A finger: every action the app's touch height, still one size for all (31 pixels on a phone). */
   @media (pointer: coarse) {
@@ -796,7 +900,9 @@
     flex: 1 1 0;
     min-width: 0;
     gap: 0.5rem;
+    padding: 0 1.2rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .action-main span {
@@ -815,14 +921,22 @@
     }
   }
   .action-danger:not(:disabled) {
-    background: hsla(352, 68%, 34%, 0.28) !important;
-    color: hsl(352, 92%, 76%);
+    background: hsla(352, 68%, 34%, 0.24);
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   @media (hover: hover) {
     .action-danger:not(:disabled):hover {
-      background: hsl(352, 68%, 42%) !important;
-      color: #fff;
+      background: hsl(352, 68%, 42%);
+      color: hsl(var(--white-color-hsl));
     }
+  }
+  :global(:root.tv) .action-danger:not(:disabled):focus {
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+  }
+  :global(:root.tv) .action-danger:not(:disabled):focus :global(svg) {
+    color: #ffffff !important;
   }
   .action-danger:disabled {
     opacity: 0.4;
@@ -834,7 +948,7 @@
     font-size: 1.25rem;
   }
   .group-pref-name {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-weight: 600;
     max-width: 14rem;
   }
@@ -1006,8 +1120,6 @@
   :global(:root.phone) .details.drawer {
     border-left: 0;
     background: var(--phone-bg, var(--dark-color));
-    padding-left: var(--safe-area-left, 0px);
-    padding-right: max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px));
     padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
   }
   :global(:root.phone) .close-btn {
@@ -1015,7 +1127,7 @@
     right: calc(12px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)));
     width: 36px;
     height: 36px;
-    border-radius: 0.4rem;
+    border-radius: 0.4rem !important;
     background: var(--phone-glass, hsla(var(--dark-color-hsl), 0.84)) !important;
     transition: background-color 0.12s ease;
   }
@@ -1038,7 +1150,7 @@
     height: calc(108px + var(--safe-area-top, 0px));
   }
   :global(:root.phone) .body {
-    padding: 0 var(--phone-gutter, 14px) 12px;
+    padding: 0 calc(var(--phone-gutter, 14px) + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) 12px calc(var(--phone-gutter, 14px) + var(--safe-area-left, 0px));
     margin-top: -52px;
   }
   :global(:root.phone) .hero {
@@ -1059,32 +1171,67 @@
     font-size: 12px !important;
     line-height: 16px !important;
   }
+  .action-icon-label {
+    display: none;
+  }
   :global(:root.phone) .actions {
     gap: 8px;
     flex-wrap: wrap;
   }
   :global(:root.phone) .action-icons {
+    flex: 1 0 100%;
+    width: 100%;
     gap: 8px;
-    margin-left: auto;
+    margin-left: 0;
   }
   :global(:root.phone) .action-main {
     flex: 1 1 110px;
     min-width: max-content;
+    max-width: 100%;
   }
   :global(:root.phone) .actions button {
     position: relative;
     height: 40px;
     min-height: 40px;
-    border-radius: 0.4rem;
+    border-radius: 0.4rem !important;
     font-size: 13px;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.12s ease, transform 95ms ease;
   }
-  :global(:root.phone) .actions button:not(.btn-primary):not(:disabled):active {
+  :global(:root.phone) .actions button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  :global(:root.phone) .close-btn:active {
+    transform: scale(0.92);
+  }
+  .ep-list {
+    animation: lib-ep-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes lib-ep-in {
+    from { opacity: 0; transform: translate3d(0, 6px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  :global(:root.tv) .ep-list {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ep-list {
+      animation: none;
+    }
+    :global(:root.phone) .actions button:not(:disabled):active,
+    :global(:root.phone) .close-btn:active {
+      transform: none;
+    }
+  }
+  :global(:root.phone) .actions button:not(.action-primary):not(:disabled):active {
     background: var(--gray-color-light) !important;
   }
-  :global(:root.phone) .actions button.action-danger:not(:disabled):active {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%)) !important;
-    color: hsl(var(--white-color-hsl));
+  :global(:root.phone) .close-btn :global(svg) {
+    width: 18px;
+    height: 18px;
+  }
+  :global(:root.phone) .actions button :global(svg) {
+    width: 16px;
+    height: 16px;
   }
   :global(:root.phone) .actions button::after {
     content: '';
@@ -1094,19 +1241,53 @@
     bottom: -2px;
     left: -2px;
   }
-  :global(:root.phone) .actions button.btn-square {
-    width: 40px;
-    min-width: 40px;
+  :global(:root.phone) .action-icons button.btn-square {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    gap: 6px;
+    background: hsla(var(--white-color-hsl), 0.055) !important;
+    color: hsla(var(--white-color-hsl), 0.78);
+    font-size: 12px;
+    font-weight: 600;
   }
-  :global(:root.phone) .actions > .btn-primary {
+  :global(:root.phone) .action-icons button.btn-square::after {
+    top: -5px;
+    right: -2px;
+    bottom: -5px;
+    left: -2px;
+  }
+  :global(:root.phone) .action-icons button.btn-square :global(svg) {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  :global(:root.phone) .action-icons .action-icon-label {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(:root.phone) .actions button.action-danger:not(:disabled) {
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  :global(:root.phone) .actions button.action-danger:not(:disabled):active {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%)) !important;
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .actions > .action-primary {
     background: var(--gray-color-light) !important;
     border-color: transparent !important;
     color: hsl(var(--white-color-hsl)) !important;
   }
-  :global(:root.phone) .actions > .btn-primary:not(:disabled):active {
+  :global(:root.phone) .actions > .action-primary:not(:disabled):active {
     background: var(--phone-press-filled, hsl(212, 8%, 36%)) !important;
   }
-  :global(:root.phone) .actions > .btn-primary:disabled {
+  :global(:root.phone) .actions > .action-primary:disabled {
     opacity: 0.45;
   }
   :global(:root.phone) .episodes {
@@ -1148,10 +1329,16 @@
     height: 36px;
     min-height: 36px;
     border-radius: 0.4rem;
+    color: hsla(var(--white-color-hsl), 0.6) !important;
     transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .group-pref-reset :global(svg) {
+    width: 14px;
+    height: 14px;
   }
   :global(:root.phone) .group-pref-reset:active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.9) !important;
   }
   :global(:root.phone) .group-pref-reset::after {
     content: '';
@@ -1161,11 +1348,16 @@
     bottom: -4px;
     left: -4px;
   }
+  @media (min-width: 769px) {
+    :global(:root.phone) .body {
+      padding-left: calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 560px))));
+    }
+  }
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone) .details.drawer {
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
-      padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 560px)));
+      padding-bottom: 0;
     }
     :global(:root.phone) .close-btn {
       position: fixed;
@@ -1173,6 +1365,8 @@
     :global(:root.phone) .body {
       flex: 0 0 auto;
       overflow: visible;
+      padding-left: calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 560px))));
+      padding-bottom: max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     }
     :global(:root.phone) .static {
       flex: 0 0 auto;

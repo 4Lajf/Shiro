@@ -1,7 +1,6 @@
 /**
  * What a release card in the modal says about its row: the group name, the ladder section, the size per episode, the seeder badge,
- * and the labels in their fixed order. TorrentCard.svelte (the app) and the web search's card (`web/`) both render this, so the
- * two cannot label a row differently (owner 2026-11-02: "shared code that the shiru app can use and the website can use").
+ * and the labels in their fixed order for `TorrentCard.svelte`.
  */
 import { ladderSectionLabel, packEpisodeSize, releasePageUrl } from './modalView.js'
 import { seederTier } from './seedTier.js'

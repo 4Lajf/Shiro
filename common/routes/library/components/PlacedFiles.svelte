@@ -37,11 +37,16 @@
     display: inline-flex;
     align-items: center;
     height: auto;
+    padding: 0 0.45rem;
     font-size: inherit;
     line-height: inherit;
     border: 0;
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
+    border-radius: var(--base-border-radius, 0.4rem);
+    text-decoration: none;
+  }
+  .placed-link:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .placed-list {
     flex-basis: 100%;

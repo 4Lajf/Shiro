@@ -31,6 +31,7 @@
   import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
   import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
   import TvRemoteModal from '@/modals/TvRemoteModal.svelte'
+  import TvCastModeBar from '@/components/TvCastModeBar.svelte'
   import TvRemoteHint from '@/components/TvRemoteHint.svelte'
   import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
@@ -45,6 +46,8 @@
   import { settings as appSettings } from '@/modules/settings.js'
   import '@/modules/themes.js'
 
+  /** My calendar's schedule editor, loaded once the app has started (it brings the calendar's module with it). */
+  let WatchPlanModal = null
   // The release-picker bench is a developer tool: only a development build loads it.
   let PickerBench = null
   if (process.env.NODE_ENV === 'development') import('@/components/PickerBench.svelte').then((module) => { PickerBench = module.default })
@@ -93,8 +96,13 @@
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
+    // My calendar: its watchers and reminders start before the first LAN merge, so a schedule that arrives is seen by them.
+    const calendarReady = import('@/modules/seasonal/watchCalendar.js')
+      .then(({ initWatchCalendar }) => initWatchCalendar())
+      .catch((err) => console.warn('[watchCalendar] could not start', err?.message || err))
+    import('@/routes/seasonal/components/WatchPlanModal.svelte').then((m) => { WatchPlanModal = m.default }).catch(() => {})
     // Automatic local-network library sync (offline library, notes, episode progress in episodes & minutes/seconds — never app settings)
-    import('@/modules/lanSync/client.js').then(({ initLanLibrarySync }) => initLanLibrarySync())
+    calendarReady.then(() => import('@/modules/lanSync/client.js')).then(({ initLanLibrarySync }) => initLanLibrarySync())
     import('@/modules/remoteServer/tvCast.js').then(({ initTvCastReceiver }) => initTvCastReceiver())
     import('@/modules/remoteServer/tvWatchNext.js').then(({ initTvWatchNext }) => initTvWatchNext())
     import('@/modules/storageCleanup.js').then(({ initSmartStorageCleanup }) => initSmartStorageCleanup())
@@ -112,9 +120,16 @@
       let alreadyPicked = false
       try { alreadyPicked = sessionStorage.getItem('tvProfilePicked') === '1' } catch {}
       if (!alreadyPicked) {
-        import('@/modules/settings.js').then(({ settings: appSettings, profiles: savedProfiles, alToken, malToken }) => {
+        Promise.all([
+          import('@/modules/settings.js'),
+          import('@/modules/firstLaunchSetup.js')
+        ]).then(([{ settings: appSettings, profiles: savedProfiles, alToken, malToken }, { shouldShowFirstLaunchSetup }]) => {
           const total = (alToken || malToken ? 1 : 0) + (savedProfiles.value?.length || 0)
-          if (appSettings.value?.tvProfilePicker !== false && total >= 2 && !modal.length) {
+          const onboardingPending = shouldShowFirstLaunchSetup(appSettings.value, {
+            keepsDownloadRecords: !SUPPORTS.isTV,
+            isAndroid: SUPPORTS.isAndroid
+          })
+          if (!onboardingPending && appSettings.value?.tvProfilePicker !== false && total >= 2 && !modal.length) {
             modal.open(modal.PROFILE, { tvPicker: true })
           }
         }).catch(() => {})
@@ -143,8 +158,10 @@
   <ConfirmDialog />
   <ForkNoticeModal />
   <AnimeNoteModal />
+  {#if WatchPlanModal}<svelte:component this={WatchPlanModal} />{/if}
   <BulkGrabConfirmDialog />
   <TvRemoteModal />
+  <TvCastModeBar />
   <TvRemoteHint />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
     <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS && !SUPPORTS.isTV ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />

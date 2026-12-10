@@ -32,6 +32,7 @@
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
+  export let simple = false
 
   $: if (!settings.seasonal) settings.seasonal = { ...DEFAULT_SEASONAL }
 
@@ -63,7 +64,9 @@
   }
 </script>
 
-<h4 class="mb-10 font-weight-bold">Download choice</h4>
+{#if !simple}
+  <h4 class="mb-10 font-weight-bold">Download choice</h4>
+{/if}
 <p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
 <SettingCard title="Preferred resolution" description="The resolution automatic downloads look for first.">
   <SelectMenu
@@ -116,6 +119,7 @@
   />
 </SettingCard>
 
+{#if !simple}
 <SettingCard title="Last group" description="Wait for the group you used last, or prefer it and take another good download after a while.">
   <!-- Owner R334 / R495; "Group Order: One after another" folded in (R426): "Always wait" is the group ladder (only your groups),
        "Prefer" waits `lastGroupWaitMins` (default 1 hour) for the last group, then takes any good download. -->
@@ -216,6 +220,7 @@
     }}
   />
 </SettingCard>
+{/if}
 
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
@@ -252,6 +257,7 @@
   </div>
 </SettingCard>
 
+{#if !simple}
 <!-- Shown, never changeable (owner 2026-07-20: "expose this as an option in the settings but make it always on and you cant turn
      it off it is htere purerly for information purposes"). The check itself is the download engine's and the Usenet
      downloader's (torrentSafety.js); nothing here can reach it. -->
@@ -276,6 +282,7 @@
     <label for="seasonal-remake">{settings.seasonal.allowRemake !== false ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 
 <style>
   /* The Last group row: the space between the choice and "Wait" on one line, and between the lines when it wraps

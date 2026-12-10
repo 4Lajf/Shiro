@@ -1118,7 +1118,7 @@
     min-width: 19.2rem;
   }
   .hero-btn-secondary:hover {
-    background: #2f333a;
+    background: var(--gray-color-light, #2f333a);
   }
 
   .hero-btn:focus:not(:focus-visible),

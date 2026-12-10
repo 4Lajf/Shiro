@@ -1,6 +1,6 @@
 /**
- * The AniList media fields the app asks for (`anilist.js` searches), and the title it shows for a media. Their own module so the
- * web search (`web/`) asks AniList for the same media object and names it the same way, without importing the app's client.
+ * The AniList media fields the app asks for (`anilist.js` searches), and the title it shows for a media.
+ * Kept in a pure module without client/DOM imports so it can be reused cleanly in tests and helpers.
  */
 export const queryObjects = /* js */`
 id,
@@ -55,6 +55,7 @@ stats {
     }
 },
 nextAiringEpisode {
+  airingAt,
   timeUntilAiring,
   episode
 },

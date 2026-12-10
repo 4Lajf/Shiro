@@ -2,7 +2,8 @@
   import { onDestroy, onMount } from 'svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { bulkGrabPrompt, registerBulkConfirmUi, resolveBulkGrab } from '@/modules/seasonal/grab/bulkConfirm.js'
-  import { scrimFade, modalPop } from '@/modules/motion.js'
+  import { focusFirst } from '@/modules/lib/dialogActions.js'
+  import DialogShell from '@/components/DialogShell.svelte'
 
   /** @type {Set<string>} */
   let selectedKeys = new Set()
@@ -44,24 +45,6 @@
     resolveBulkGrab([])
   }
 
-  // The dialog remembers what had the focus when it opened and hands the focus back to it when it closes (left on the page's
-  // body, a remote's next press had nothing to start from; review of 3 Dec).
-  function portal (node) {
-    const active = document.activeElement
-    const previousFocus = active instanceof HTMLElement && active !== document.body && !node.contains(active) ? active : null
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        const focused = document.activeElement
-        const lost = !focused || focused === document.body || node.contains(focused)
-        node.parentNode?.removeChild(node)
-        if (lost && previousFocus?.isConnected) {
-          try { previousFocus.focus({ preventScroll: true }) } catch (_) {}
-        }
-      }
-    }
-  }
-
   let unregBack = null
   $: if ($bulkGrabPrompt) {
     if (!unregBack) unregBack = registerBackOverlay(() => { cancel(); return true })
@@ -77,37 +60,19 @@
       cancel()
     }
   }
-
-  // The question opens with its Download button focused: on the next frame, once the portal has moved the dialog to the page's
-  // body (focused before that, the focus was lost and a remote's first press had nothing to start from; review of 3 Dec).
-  function focusFirst (node) {
-    requestAnimationFrame(() => {
-      if (node.isConnected) node.focus()
-    })
-  }
 </script>
 
 <svelte:window on:keydown|capture={onKey} />
 
 {#if $bulkGrabPrompt}
-  <div class='dialog-layer' use:portal>
-    <button
-      type='button'
-      class='dialog-scrim'
-      tabindex='-1'
-      aria-label='Close'
-      in:scrimFade|global={{ duration: 180 }}
-      out:scrimFade|global={{ duration: 150 }}
-      on:click={cancel}
-    ></button>
-    <div
-      class='dialog'
-      role='dialog'
-      aria-modal='true'
-      aria-label='Confirm multiple downloads'
-      in:modalPop|global={{ duration: 210, sheetOnPhone: true }}
-      out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}
-    >
+  <DialogShell
+    maxWidth='50rem'
+    flexColumn={true}
+    sheetOnPhone={true}
+    ariaLabel='Confirm multiple downloads'
+    scrimLabel='Close'
+    onScrimClick={cancel}
+  >
       <div class='font-size-18 font-weight-semi-bold mb-10'>
         Download {totalCount} episode{totalCount === 1 ? '' : 's'}?
       </div>
@@ -166,101 +131,10 @@
           Download {selectedCount} episode{selectedCount === 1 ? '' : 's'}
         </button>
       </div>
-    </div>
-  </div>
+  </DialogShell>
 {/if}
 
 <style>
-  .dialog-layer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 100000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .dialog-scrim {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    border: none;
-    padding: 0;
-    background: hsla(0, 0%, 0%, 0.62);
-  }
-  .dialog {
-    position: relative;
-    width: min(50rem, calc(100vw - 4rem));
-    max-height: calc(100vh - 8rem);
-    display: flex;
-    flex-direction: column;
-    padding: 2rem 2.2rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    border-radius: 0.75rem;
-    box-shadow: 0 1.4rem 4rem rgba(0, 0, 0, 0.62);
-  }
-  .dialog-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: max(3.4rem, var(--button-height, 3.4rem));
-    padding: 0 1.4rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid transparent;
-    font-size: 1.35rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  }
-  .dialog-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
-  }
-  .dialog-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .dialog-btn-cancel {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.08);
-    color: rgba(232, 232, 234, 0.9);
-  }
-  .dialog-btn-cancel:hover {
-    background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
-  }
-  .dialog-btn-primary {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
-  }
-  .dialog-btn-primary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.21);
-    border-color: rgba(255, 255, 255, 0.26);
-    color: #fff;
-  }
-  /* Native Android TV Tier 2 dialog buttons: override transform:none and invert dark translucent buttons to solid white pills. */
-  :global(:root.tv) .dialog-btn {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease, color 120ms ease;
-  }
-  :global(:root.tv) .dialog-btn:focus,
-  :global(:root.tv) .dialog-btn.dialog-btn-primary:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
   .episode-list {
     margin: 0;
     padding: 0.35rem 0;
@@ -307,8 +181,8 @@
     border-color: hsla(var(--white-color-hsl), 0.5);
   }
   .episode-label input[type='checkbox']:checked {
-    background: var(--primary-color, #3db4f2);
-    border-color: var(--primary-color, #3db4f2);
+    background: var(--tertiary-color);
+    border-color: var(--tertiary-color);
   }
   .episode-label input[type='checkbox']:checked::after {
     content: '';
@@ -368,17 +242,17 @@
     .episode-num { font-size: 1.3rem; }
     .toggle-all { font-size: 1.3rem !important; }
     /* The waiting and selected counts at the phone's reading size, over their small-text class (review of 4 Dec). */
-    .dialog .text-muted.font-size-12 { font-size: 1.3rem !important; }
+    .list-head .text-muted.font-size-12 { font-size: 1.3rem !important; }
   }
   /* A TV: the show and episode lines read from a sofa (12.5 and 11 pixels at 960). */
   :global(:root.tv) .episode-title { font-size: 1.45rem; }
   /* The grey lines (the episode number, the waiting and selected counts, Select all) at the TV's reading size, also on a TV
      the app knows only by its remote (review of 4 Dec). */
   :global(:root.tv) .episode-num { font-size: 1.35rem; }
-  :global(:root.tv) .dialog .text-muted.font-size-12, :global(:root.tv) .toggle-all { font-size: 1.35rem !important; }
+  :global(:root.tv) .list-head .text-muted.font-size-12, :global(:root.tv) .toggle-all { font-size: 1.35rem !important; }
   @media (hover: none) and (pointer: none) {
     .episode-title { font-size: 1.45rem; }
     .episode-num { font-size: 1.35rem; }
-    .dialog .text-muted.font-size-12, .toggle-all { font-size: 1.35rem !important; }
+    .list-head .text-muted.font-size-12, .toggle-all { font-size: 1.35rem !important; }
   }
 </style>

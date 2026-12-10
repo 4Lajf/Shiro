@@ -1,0 +1,153 @@
+<script>
+  import { click } from '@/modules/lib/click.js'
+  import { SlidersHorizontal, ChevronRight, ArrowLeft } from 'lucide-svelte'
+
+  /** @type {'simple' | 'advanced'} */
+  export let mode = 'simple'
+  export let settings
+  export let onOpenAdvanced = () => {}
+  export let onOpenSimple = () => {}
+</script>
+
+{#if mode === 'simple'}
+  <div class='mode-banner bg-dark-light rounded px-20 py-15 mb-20 wm-1200 w-full'>
+    <div class='mode-banner-copy'>
+      <div class='font-size-16 font-weight-semi-bold'>Looking for advanced settings?</div>
+      <div class='text-muted'>
+        This view shows the settings most people configure. Open the full settings page for detailed player, torrent, home screen, and troubleshooting controls.
+      </div>
+    </div>
+    <div class='mode-banner-actions'>
+      <button
+        type='button'
+        class='btn btn-primary d-flex align-items-center justify-content-center text-nowrap mode-banner-btn'
+        use:click={onOpenAdvanced}
+      >
+        <SlidersHorizontal size='1.6rem' />
+        <span>Open advanced settings</span>
+        <ChevronRight size='1.6rem' />
+      </button>
+    </div>
+  </div>
+{:else}
+  <div class='mode-banner mode-banner-advanced bg-dark-light rounded px-20 py-15 mb-20 wm-1200 w-full'>
+    <div class='mode-banner-copy'>
+      <div class='font-size-16 font-weight-semi-bold'>Advanced settings</div>
+      <div class='text-muted'>Showing every setting across all sections.</div>
+    </div>
+    <div class='mode-banner-actions mode-banner-actions-advanced'>
+      <div class='custom-switch fit-content mode-default-switch'>
+        <input
+          type='checkbox'
+          id='advanced-settings-default'
+          bind:checked={settings.advancedSettingsDefault}
+        />
+        <label for='advanced-settings-default'>Make advanced settings view the default</label>
+      </div>
+      <button
+        type='button'
+        class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap mode-banner-btn'
+        use:click={onOpenSimple}
+      >
+        <ArrowLeft size='1.6rem' />
+        <span>Back to standard settings</span>
+      </button>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .mode-banner {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 1.2rem;
+    min-width: 0;
+  }
+  .mode-banner-copy {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mode-banner-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.9rem;
+    flex-shrink: 0;
+  }
+  .mode-banner-btn {
+    gap: 0.6rem;
+    padding-left: 1.4rem;
+    padding-right: 1.4rem;
+  }
+  .mode-default-switch {
+    display: flex;
+    align-items: center;
+  }
+  .mode-default-switch :global(label) {
+    font-size: 1.35rem;
+    line-height: 1.8rem;
+    color: var(--dm-base-text-color);
+    margin-bottom: 0;
+  }
+
+  @container (min-width: 680px) {
+    .mode-banner:not(.mode-banner-advanced) {
+      flex-direction: row;
+      align-items: center;
+      gap: 2.4rem;
+    }
+    .mode-banner-actions:not(.mode-banner-actions-advanced) {
+      flex-direction: row;
+      align-items: center;
+    }
+    .mode-banner-actions-advanced {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.2rem;
+    }
+  }
+  @container (min-width: 960px) {
+    .mode-banner-advanced {
+      flex-direction: row;
+      align-items: center;
+      gap: 2.4rem;
+    }
+    .mode-banner-actions-advanced {
+      justify-content: flex-end;
+      gap: 1.6rem;
+    }
+  }
+
+  :global(:root.tv) .mode-banner {
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    transition: background-color 120ms ease;
+  }
+  :global(:root.tv) .mode-banner:focus-within {
+    background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.phone) .mode-banner {
+    padding: 12px 14px !important;
+    margin-bottom: 12px !important;
+    border-radius: 0.4rem !important;
+  }
+  :global(:root.phone) .mode-banner-copy > .font-size-16 {
+    font-size: 14px !important;
+    line-height: 19px !important;
+    font-weight: 600 !important;
+  }
+  :global(:root.phone) .mode-banner-copy > .text-muted {
+    font-size: 12px !important;
+    line-height: 16.5px !important;
+    margin-top: 2px;
+  }
+  :global(:root.phone) .mode-default-switch :global(label) {
+    font-size: 13px !important;
+    line-height: 20px !important;
+    padding-left: 44px !important;
+  }
+</style>

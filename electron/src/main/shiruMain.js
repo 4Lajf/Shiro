@@ -1,11 +1,10 @@
 // Shiru's own main-process pieces, loaded by util.js (upstream's) with one import line: the wait for the development server, and the
-// readers of MyAnimeList's trailer and episode pages and of Syoboi Calendar's programmes (common:malTrailers, common:malEpisodes,
-// common:syoboiPrograms). Moved here as they were in util.js; their handlers register when util.js loads, as before.
+// readers of MyAnimeList's trailer and episode pages (common:malTrailers, common:malEpisodes).
+// Moved here as they were in util.js; their handlers register when util.js loads, as before.
 import { ipcMain, net as electronNet } from 'electron'
 import { parseMalTrailers } from '@/modules/anime/showVideos.js'
 import { ANIMETHEMES_GRAPHQL_URL, ANIMETHEMES_GRAPHQL_QUERY, parseAnimeThemes } from '@/modules/anime/animeThemes.js'
 import { parseMalEpisodePage, MAL_EPISODES_PER_PAGE } from '@/modules/anime/malEpisodePage.js'
-import { parseSyoboiPrograms, syoboiProgramsUrl } from '@/modules/seasonal/syoboiPrograms.js'
 import net from 'node:net'
 
 const development = process.env.NODE_ENV?.trim() === 'development'
@@ -190,43 +189,4 @@ ipcMain.handle('common:malEpisodes', async (event, idMal, page) => {
   } catch {
     return null
   }
-})
-/**
- * Syoboi Calendar's programmes for some titles (`syoboiPrograms.js`), for the seasonal poster's broadcast-break banner. The renderer
- * cannot read cal.syoboi.jp (no CORS), so this does; kept 3 hours per request. Null on any failure.
- */
-const syoboiCache = new Map()
-const syoboiInFlight = new Map()
-// Syoboi answers 429 with a retry-after (2026-11-07: 55,417 s) when an address asks too often; nothing is asked before it passes.
-let syoboiBlockedUntil = 0
-ipcMain.handle('common:syoboiPrograms', async (event, tids, fromMs, toMs) => {
-  const url = syoboiProgramsUrl(tids, Number(fromMs), Number(toMs))
-  if (!url) return null
-  const hit = syoboiCache.get(url)
-  if (hit && Date.now() - hit.at < 3 * 60 * 60 * 1000) return hit.programs
-  if (Date.now() < syoboiBlockedUntil) return null
-  if (syoboiInFlight.has(url)) return syoboiInFlight.get(url)
-  const job = (async () => {
-    try {
-      const res = await electronNet.fetch(url, { headers: { accept: 'text/xml' }, signal: AbortSignal.timeout(10_000) })
-      if (res.status === 429 || res.status === 503) {
-        const after = Number(res.headers.get('retry-after'))
-        syoboiBlockedUntil = Date.now() + (Number.isFinite(after) && after > 0 ? Math.min(after, 24 * 3600) : 3600) * 1000
-        return null
-      }
-      if (!res.ok) return null
-      const programs = parseSyoboiPrograms(await res.text())
-      if (programs) {
-        setCapped(syoboiCache, url, { at: Date.now(), programs })
-        for (const [k, v] of syoboiCache) if (Date.now() - v.at > 3 * 60 * 60 * 1000) syoboiCache.delete(k)
-      }
-      return programs
-    } catch {
-      return null
-    } finally {
-      syoboiInFlight.delete(url)
-    }
-  })()
-  syoboiInFlight.set(url, job)
-  return job
 })

@@ -482,14 +482,13 @@
     width: 3rem;
     height: 3rem;
     padding: 0;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: .45rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.7);
-    transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+    transition: background-color .12s ease, color .12s ease;
   }
   .cal-nav:not([disabled]):hover {
-    border-color: hsla(var(--white-color-hsl), 0.18);
     background: hsla(var(--white-color-hsl), 0.09);
     color: hsl(var(--white-color-hsl));
   }
@@ -610,23 +609,21 @@
   .cal-quick {
     height: 2.8rem;
     padding: 0 1.1rem;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
-    border-radius: .45rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.07);
     color: hsla(var(--white-color-hsl), 0.9);
     font-family: inherit;
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1;
-    transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+    transition: background-color .12s ease, color .12s ease;
   }
   .cal-quick.quiet {
-    border-color: transparent;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.6);
   }
   .cal-quick:not([disabled]):hover {
-    border-color: hsla(var(--white-color-hsl), 0.15);
     background: hsla(var(--white-color-hsl), 0.13);
     color: hsl(var(--white-color-hsl));
   }

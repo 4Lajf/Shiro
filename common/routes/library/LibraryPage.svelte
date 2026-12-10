@@ -15,13 +15,18 @@
   import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
   import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/index.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
+  import { isElementShown } from '@/modules/lib/windowFocus.js'
+  import { closedPopover } from '@/modules/lib/popover.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { remoteServerEnabled, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { scrimFade, drawerSlide, smoothSlide } from '@/modules/motion.js'
+  import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
+  import NoteFilterChips from '@/components/NoteFilterChips.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Spinner from '@/components/Spinner.svelte'
+  import LibraryRowSk from '@/components/skeletons/LibraryRowSk.svelte'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
@@ -144,10 +149,10 @@
       }
     })
   }
-  /** Remembers the status before an inline `+` auto-completed a show so an immediate `-` restores it cleanly. @type {Map<number | string, string>} */
-  const preCompletedStatusByMedia = new Map()
 </script>
 <script>
+  /** Remembers the status before an inline `+` auto-completed a show so an immediate `-` restores it cleanly within this instance. @type {Map<number | string, string>} */
+  const preCompletedStatusByMedia = new Map()
   /**
    * Where the lists come from: unset in the app (the signed-in account's lists). The UI Kit's Library scene gives made-up ones
    * (showcase/libraryLists.js), so the kit shows this page itself (R339).
@@ -162,13 +167,16 @@
     return `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`
   }
 
-  // Hydrate immediately from the in-memory list cache on re-entry so Library opens with zero loading flash.
-  const initialCached = !listSource && canAccessLibrary() ? getCachedLibraryLists(currentAccountKey()) : null
+  const mountAccountKey = currentAccountKey()
+
+  // Hydrate immediately from the in-memory list cache on re-entry when it holds shows so Library opens with zero loading flash.
+  const rawInitialCached = !listSource && canAccessLibrary() ? getCachedLibraryLists(mountAccountKey) : null
+  const initialCached = rawInitialCached && Object.values(rawInitialCached).some((arr) => arr?.length > 0) ? rawInitialCached : null
   let lists = initialCached || {}
   let loadingLists = !initialCached
   let listsError = null
-  // Restore view state (including Continue Watching scope, open show, and scroll) when returning from the Player if no fresh handoff arrived.
-  const restoredView = !listSource && !libraryRequest.value ? savedReturnView : null
+  // Restore view state (including Continue Watching scope, open show, and scroll) when returning from the Player for the same account if no fresh handoff arrived.
+  const restoredView = !listSource && !libraryRequest.value && savedReturnView?.accountKey === mountAccountKey ? savedReturnView : null
   if (!listSource) armReturnView(null)
 
   let activeStatus = restoredView?.activeStatus || 'CURRENT'
@@ -196,21 +204,26 @@
   let sortCustomized = !!restoredView?.sortCustomized
   /** @type {HTMLInputElement | null} */
   let searchInputEl = null
-  /** Optimistic watched override passed when opening the drawer immediately after tapping +/-. @type {number | null} */
-  let selectedOptimisticWatched = null
+  /** Optimistic watched override scoped to a specific show when opening details immediately after tapping +/-. @type {{ mediaId: number | string, watched: number } | null} */
+  let selectedOptimistic = null
   /** True when an inline +/- auto-completed or un-completed a show while order is frozen; re-buckets on thaw. */
   let pendingRebucket = false
   /** True when a local-list change fired while order is frozen; refreshes once order thaws so `-` undo stays reachable. */
   let pendingLocalRefresh = false
   /** Freeze card order & membership after inline +/- bumps until the user changes tab/search/filter/sort, refreshes, or leaves the page. @type {Array<number | string> | null} */
   let frozenOrderIds = null
-  function thawOrder () {
+  function thawOrder ({ deferRebucket = false } = {}) {
     frozenOrderIds = null
     if (pendingRebucket) {
-      pendingRebucket = false
-      const rebalanced = rebalanceLibraryListsByStatus(lists)
-      lists = rebalanced
-      if (!listSource) setCachedLibraryLists(rebalanced)
+      if (deferRebucket) {
+        // Defer lists reassignment out of Svelte's reactive $$.update() pass so upstream derived blocks (buckets/cards/tabCards) flush cleanly.
+        tick().then(() => { if (!destroyed && pendingRebucket) thawOrder() })
+      } else {
+        pendingRebucket = false
+        const rebalanced = rebalanceLibraryListsByStatus(lists)
+        lists = rebalanced
+        if (!listSource && !destroyed && !hasLeftPage && currentAccountKey() === mountAccountKey) setCachedLibraryLists(rebalanced, mountAccountKey)
+      }
     }
     if (pendingLocalRefresh && !destroyed) {
       pendingLocalRefresh = false
@@ -224,6 +237,10 @@
   let phoneRenderLimit = Math.max(PHONE_PAGE_SIZE, Number(restoredView?.phoneRenderLimit) || PHONE_PAGE_SIZE)
   /** @type {HTMLElement | null} */
   let filterBtnEl = null
+  /** @type {HTMLElement | null} */
+  let tryAgainBtnEl = null
+  /** @type {HTMLElement | null} */
+  let onboardingPrimaryEl = null
   /** @type {number | null} */
   let selectedMediaId = restoredView?.selectedMediaId ?? null
   let pendingRestoreScrollTop = Number(restoredView?.scrollTop) || 0
@@ -231,13 +248,18 @@
   // Page identity captured at mount so a fading-out instance never steals a navigation handoff or overlay.
   const ownPage = $page
   let hasLeftPage = false
+  let permanentlyLeft = false
   let destroyed = false
   function handlePageLeave (nextPage) {
+    if (nextPage !== page.PLAYER) permanentlyLeft = true
     if (hasLeftPage) return
     hasLeftPage = true
+    filterSheetOpen = false
+    moreSheetOpen = false
     // Snapshot the current view (including Continue Watching scope, scroll, and open show) only when leaving directly to the Player.
     armReturnView(!listSource && nextPage === page.PLAYER
       ? {
+          accountKey: currentAccountKey(),
           activeStatus,
           behindOnly,
           finishedOnly,
@@ -258,6 +280,11 @@
       : null)
   }
   $: if ($page !== ownPage) handlePageLeave($page)
+  $: if ($page === ownPage && hasLeftPage && !permanentlyLeft) {
+    // If the user bounced back from Player within the 220 ms fade-out and Svelte reused this instance, re-arm it live.
+    hasLeftPage = false
+    armReturnView(null)
+  }
 
   function consumeLibraryRequest (req) {
     const nextState = applyLibraryRequest(
@@ -268,6 +295,8 @@
     activeStatus = nextState.activeStatus
     activeInitialized = true
     selectedMediaId = null
+    selectedOptimistic = null
+    pendingRestoreScrollTop = 0
     thawOrder()
     phoneRenderLimit = PHONE_PAGE_SIZE
     if (selectMode) endSelect()
@@ -286,7 +315,7 @@
     libraryRequest.value = null
   }
 
-  $: if ($libraryRequest && !hasLeftPage && $page === ownPage) {
+  $: if ($libraryRequest && !listSource && !hasLeftPage && $page === ownPage) {
     consumeLibraryRequest($libraryRequest)
   }
 
@@ -300,13 +329,15 @@
     narrow = isNarrowNow()
   }
 
+  let refreshSeq = 0
   async function refreshLists (force = false, { quiet = false } = {}) {
     if (!canAccessLibrary()) {
       loadingLists = false
       return
     }
+    const seq = ++refreshSeq
     const hadLists = Object.keys(lists).length > 0
-    if (!quiet && (force || !hadLists)) loadingLists = true
+    if (!hadLists || (!quiet && force)) loadingLists = true
     listsError = null
     try {
       if (listSource) lists = await listSource.loadLists()
@@ -316,10 +347,13 @@
           ensureAniListScoreFormat(),
           loadLibraryLists({ force })
         ])
+        if (destroyed || seq !== refreshSeq) return
         scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
+        preCompletedStatusByMedia.clear()
         lists = loaded
       }
     } catch (err) {
+      if (destroyed || seq !== refreshSeq) return
       if (quiet && hadLists) {
         toast.error('Could not refresh your library', { description: 'Check your connection and try again.', duration: 5000 })
       } else if (!hadLists || force) {
@@ -327,7 +361,17 @@
         lists = {}
       }
     } finally {
-      loadingLists = false
+      if (seq === refreshSeq) {
+        loadingLists = false
+        if (SUPPORTS.isTV && (listsError || (force && !quiet))) {
+          tick().then(() => {
+            if (destroyed) return
+            if (listsError && tryAgainBtnEl?.isConnected) tryAgainBtnEl.focus()
+            else if (force && !quiet && filterBtnEl?.isConnected) filterBtnEl.focus()
+            else if (force && !quiet && onboardingPrimaryEl?.isConnected) onboardingPrimaryEl.focus()
+          })
+        }
+      }
     }
   }
 
@@ -375,7 +419,7 @@
       }
     }
   }
-  $: if (!activeInitialized && !loadingLists) {
+  $: if (!activeInitialized && !loadingLists && !listsError) {
     ensureInitialTab()
   }
 
@@ -388,6 +432,7 @@
   function selectStatus (statusKey) {
     activeStatus = statusKey
     selectedMediaId = null
+    selectedOptimistic = null
     thawOrder()
     phoneRenderLimit = PHONE_PAGE_SIZE
     // Reset tab-scoped facet filters so switching tabs never lands on a surprise empty view.
@@ -419,7 +464,7 @@
     thawOrder()
     try {
       await Promise.all([
-        refreshLists(true, { quiet: true }),
+        refreshLists(true, { quiet: Object.keys(lists).length > 0 }),
         !listSource ? scanLibraryNow().catch(() => {}) : Promise.resolve()
       ])
       await refreshDrives()
@@ -524,7 +569,9 @@
     })]))
     if (changed) {
       lists = next
-      if (!listSource) setCachedLibraryLists(lists)
+      if (!listSource && !destroyed && !hasLeftPage && currentAccountKey() === mountAccountKey) {
+        setCachedLibraryLists(pendingRebucket ? rebalanceLibraryListsByStatus(lists) : lists, mountAccountKey)
+      }
     }
   }
   $: cardIndex = buildCardIndex(allMedia, $libraryDiskMap, torrentSet, $notesVersion)
@@ -595,11 +642,14 @@
   function selectSortKey (key) {
     thawOrder()
     const savedAsWatchingDefault = activeStatus === 'CURRENT' && !listSource && !!mapLibrarySortToCatchUp(key)
-    if (savedAsWatchingDefault) syncWatchingSortPref(key)
     if (sortKey === key) {
-      if (savedAsWatchingDefault && sortAsc === defaultSortAsc(key)) sortCustomized = false
+      if (savedAsWatchingDefault && sortAsc === defaultSortAsc(key)) {
+        syncWatchingSortPref(key)
+        sortCustomized = false
+      }
       return
     }
+    if (savedAsWatchingDefault) syncWatchingSortPref(key)
     sortKey = key
     sortAsc = defaultSortAsc(key)
     // A Watching sort saved as the Home/Watching default or returning to the tab's own default should not stay marked custom.
@@ -683,12 +733,17 @@
       const wasInitial = lastViewKey === ''
       lastViewKey = nextViewKey
       if (!wasInitial) {
-        thawOrder()
+        thawOrder({ deferRebucket: true })
         phoneRenderLimit = PHONE_PAGE_SIZE
+        pendingRestoreScrollTop = 0
         scrollTop = 0
         if (scrollEl) scrollEl.scrollTop = 0
       }
     }
+  }
+  // Clear a pending Player-return scroll restore if the restored view now renders empty.
+  $: if (pendingRestoreScrollTop > 0 && !loadingLists && filteredCards.length === 0) {
+    pendingRestoreScrollTop = 0
   }
   // Restore scroll offset once after returning from the Player.
   $: if (pendingRestoreScrollTop > 0 && scrollEl && !loadingLists && filteredCards.length > 0) {
@@ -696,8 +751,11 @@
     pendingRestoreScrollTop = 0
     tick().then(() => {
       if (scrollEl) {
-        scrollEl.scrollTop = targetTop
-        scrollTop = targetTop
+        const clamped = SUPPORTS.isPhone
+          ? targetTop
+          : Math.min(targetTop, Math.max(0, filteredCards.length * rowHeight - viewportHeight))
+        scrollEl.scrollTop = clamped
+        scrollTop = SUPPORTS.isPhone ? scrollEl.scrollTop : clamped
       }
     })
   }
@@ -722,6 +780,7 @@
   /** @type {Array<{ drive: string, free: number, total: number, library: number }>} */
   let drives = []
   async function refreshDrives () {
+    if (SUPPORTS.isTV || SUPPORTS.isPhone) return
     try { drives = driveUsage(await COMMON.diskSpace(), allCards) } catch { drives = [] }
   }
   $: if (allCards.length) refreshDrives()
@@ -749,6 +808,7 @@
   let lastChecked = null
   $: checkedCards = allCards.filter((c) => checked.has(c.media.id))
   $: checkedBytes = checkedCards.reduce((sum, c) => sum + showBytes(c), 0)
+  $: watchedFinishedCount = watchedAndFinished(SUPPORTS.isPhone ? filteredCards : allCards).length
   function onCheck (card, on, e) {
     const next = new Set(checked)
     const ids = filteredCards.map((c) => c.media.id)
@@ -773,6 +833,7 @@
   }
   let unregSelectBack = null
   function startSelect (e) {
+    if (SUPPORTS.isTV) return
     selectMode = true
     if (e?.detail === 0) focusBar()
   }
@@ -804,6 +865,7 @@
   let deleteAsk = null
   let deleting = false
   function askDelete () {
+    if (SUPPORTS.isTV) return
     const plans = checkedCards.map((card) => ({ card, plan: removalPlanFor(card) }))
     const sizeOf = (card, paths) => paths.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
     deleteAsk = {
@@ -811,17 +873,13 @@
       shows: plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), bytes: sizeOf(card, plan.paths) })).filter((s) => s.bytes > 0),
       keptBytes: plans.reduce((sum, { card, plan }) => sum + sizeOf(card, plan.keptPaths), 0)
     }
-    modal.open(modal.DELETE_FILES, { shows: deleteAsk.shows.length })
   }
   function cancelDelete () {
+    if (deleting) return
     deleteAsk = null
-    modal.close(modal.DELETE_FILES)
   }
-  // Back (Android, a mouse's back button) closes the question through the modal store: the page lets it go, unless the delete is
-  // already running, which then finishes and closes it itself.
-  $: if (deleteAsk && !deleting && !$modal[modal.DELETE_FILES]) deleteAsk = null
   async function confirmDelete () {
-    if (!deleteAsk) return
+    if (SUPPORTS.isTV || !deleteAsk) return
     deleting = true
     let freed = 0
     let failedCount = 0
@@ -859,7 +917,6 @@
     } finally {
       deleting = false
       deleteAsk = null
-      modal.close(modal.DELETE_FILES)
       endSelect()
     }
     await refreshDrives()
@@ -888,14 +945,14 @@
   // Always scoped to the active status tab so tab counts, header counts, and hidden-row recovery reconcile cleanly.
   $: tabCards = cards
   $: facetOptions = collectLibraryFilterOptions(tabCards)
-  $: if (formatFilter && !facetOptions.formats.includes(formatFilter)) formatFilter = ''
-  $: if (genreFilter && !facetOptions.genres.includes(genreFilter)) genreFilter = ''
-  $: if (yearFilter && !facetOptions.years.includes(Number(yearFilter))) yearFilter = ''
+  $: if (!loadingLists && formatFilter && !facetOptions.formats.includes(formatFilter)) formatFilter = ''
+  $: if (!loadingLists && genreFilter && !facetOptions.genres.includes(genreFilter)) genreFilter = ''
+  $: if (!loadingLists && yearFilter && !facetOptions.years.includes(Number(yearFilter))) yearFilter = ''
   // The tab's notes, the most used first, each with the number of shows that carry it.
   $: tabNotes = collectKnownNoteLabels(tabCards.map((c) => ({ id: c.media.id, mediaListEntry: { notes: cardMeta.get(c.media.id)?.note || '' } })), { limit: tabCards.length || 1 })
   $: tabHasNotes = tabNotes.length > 0
   // A filter that names a note the tab does not hold (another tab was chosen, or the note was changed) goes back to All.
-  $: if (noteFilter !== 'all' && !(noteFilter.startsWith('label:') ? tabNotes.some((n) => `label:${n.key}` === noteFilter) : tabHasNotes)) noteFilter = 'all'
+  $: if (!loadingLists && noteFilter !== 'all' && !(noteFilter.startsWith('label:') ? tabNotes.some((n) => `label:${n.key}` === noteFilter) : tabHasNotes)) noteFilter = 'all'
   // The most used notes, and the chosen one when it is not among them, so the chosen filter is always on screen.
   $: noteChips = [...tabNotes.slice(0, NOTE_CHIPS_SHOWN), ...tabNotes.slice(NOTE_CHIPS_SHOWN).filter((n) => `label:${n.key}` === noteFilter)]
   $: sortChoices = tabHasNotes || sortKey === 'note' ? [...BASE_SORT_CHOICES, { value: 'note', label: 'Note' }] : BASE_SORT_CHOICES
@@ -911,6 +968,7 @@
   )
   /** A press on the chosen chip goes back to All. @param {string} value */
   function chooseNoteFilter (value) {
+    thawOrder()
     noteFilter = noteFilter === value ? 'all' : value
   }
   $: activeNoteLabel = noteFilter === 'has_note'
@@ -919,20 +977,46 @@
       ? 'No note'
       : (noteFilter.startsWith('label:') ? (tabNotes.find((n) => `label:${n.key}` === noteFilter)?.label || 'Note') : '')
 
+  $: isContinueWatchingActive = activeStatus === 'CURRENT' && behindOnly && finishedOnly
   $: activeFacetCount = (!SUPPORTS.isTV && availability !== 'all' ? 1 : 0)
-    + (behindOnly && finishedOnly ? 1 : ((behindOnly ? 1 : 0) + (finishedOnly ? 1 : 0)))
+    + (isContinueWatchingActive ? 1 : ((behindOnly ? 1 : 0) + (finishedOnly ? 1 : 0)))
     + (formatFilter ? 1 : 0)
     + (genreFilter ? 1 : 0)
     + (yearFilter ? 1 : 0)
-    + (offlineOnly ? 1 : 0)
+    + (SUPPORTS.isPhone && offlineOnly ? 1 : 0)
     + (SUPPORTS.isPhone && noteFilter !== 'all' ? 1 : 0)
   $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
-  $: isContinueWatchingOnlyFilter = behindOnly && finishedOnly && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && !offlineOnly
+  $: isContinueWatchingOnlyFilter = isContinueWatchingActive && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && !offlineOnly
   function clearBehindOnly () { behindOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearFinishedOnly () { finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearContinueWatchingScope () { behindOnly = false; finishedOnly = false; thawOrder(); restoreFilterFocusIfTV() }
   function clearAvailability () { availability = 'all'; thawOrder(); restoreFilterFocusIfTV() }
   function clearOfflineOnly () { offlineOnly = false; thawOrder(); restoreFilterFocusIfTV() }
+  function chooseAvailability (/** @type {'all' | 'downloaded' | 'not_downloaded'} */ next) {
+    thawOrder()
+    availability = next
+    if (next === 'not_downloaded' && offlineOnly) offlineOnly = false
+  }
+  function toggleOfflineOnly () {
+    thawOrder()
+    const next = !offlineOnly
+    offlineOnly = next
+    if (next && availability === 'not_downloaded') availability = 'all'
+  }
+  function toggleContinueWatching () {
+    thawOrder()
+    const next = !isContinueWatchingActive
+    behindOnly = next
+    finishedOnly = next
+  }
+  function toggleBehindOnly () {
+    thawOrder()
+    behindOnly = !behindOnly
+  }
+  function toggleFinishedOnly () {
+    thawOrder()
+    finishedOnly = !finishedOnly
+  }
   function clearFormatFilter () { formatFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
   function clearGenreFilter () { genreFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
   function clearYearFilter () { yearFilter = ''; thawOrder(); restoreFilterFocusIfTV() }
@@ -946,18 +1030,36 @@
   })()
   // On desktop/TV skip the Sort chip for column sorts so clicking a column header never spawns a chip row that shifts the table.
   $: showSortChip = !isDefaultSort && (SUPPORTS.isPhone || !isColumnSort)
-  $: sortAppliesToHome = activeStatus === 'CURRENT' && !listSource
+  $: savedCatchUpSort = ($seasonalSettings?.catchUpSort === 'ready' ? 'recent' : $seasonalSettings?.catchUpSort) || 'recent'
+  $: mappedCatchUpSort = mapLibrarySortToCatchUp(sortKey)
+  $: sortAppliesToHome = activeStatus === 'CURRENT' && !listSource && !!mappedCatchUpSort && sortAsc === defaultSortAsc(sortKey) && mappedCatchUpSort === savedCatchUpSort
+  $: canSyncSortToHome = activeStatus === 'CURRENT' && !listSource && !!mappedCatchUpSort && sortAsc === defaultSortAsc(sortKey) && mappedCatchUpSort !== savedCatchUpSort
+  function applyCurrentSortToHome (e) {
+    if (!canSyncSortToHome) return
+    const fallbackTarget = e?.currentTarget?.closest?.('.facet-sort-group, .m-sheet-head-actions')?.querySelector?.('.facet-dir-btn, .m-dir-btn') || filterBtnEl
+    let matchesFocusVisible = false
+    try { matchesFocusVisible = !!e?.currentTarget?.matches?.(':focus-visible') } catch {}
+    const moveFocus = SUPPORTS.isTV || e?.detail === 0 || matchesFocusVisible
+    syncWatchingSortPref(sortKey)
+    sortCustomized = false
+    if (moveFocus) {
+      tick().then(() => {
+        if (fallbackTarget instanceof HTMLElement && fallbackTarget.isConnected) fallbackTarget.focus()
+        else restoreFilterFocusIfTV()
+      })
+    }
+  }
 
   $: activeFilterChips = [
     ...(showSortChip ? [{ id: 'sort', label: sortChipLabel, clear: resetSortToTabDefault }] : []),
-    ...(behindOnly && finishedOnly
+    ...(isContinueWatchingActive
       ? [{ id: 'continue_watching', label: 'Continue Watching', clear: clearContinueWatchingScope }]
       : [
           ...(behindOnly ? [{ id: 'behind', label: 'Episodes left', clear: clearBehindOnly }] : []),
           ...(finishedOnly ? [{ id: 'finished', label: 'Not airing', clear: clearFinishedOnly }] : [])
         ]),
     ...(!SUPPORTS.isTV && availability !== 'all' ? [{ id: 'availability', label: availability === 'downloaded' ? 'Downloaded' : 'Not downloaded', clear: clearAvailability }] : []),
-    ...(offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
+    ...(SUPPORTS.isPhone && offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
     ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
     ...(genreFilter ? [{ id: 'genre', label: genreFilter, clear: clearGenreFilter }] : []),
     ...(yearFilter ? [{ id: 'year', label: yearFilter, clear: clearYearFilter }] : []),
@@ -982,14 +1084,31 @@
     return applyFrozenOrder(sorted, freezePool, frozenOrderIds)
   })()
   $: filteredCards = sortedFilteredCards
+  // In phone Select mode, drop any tick that falls out of the filtered view so hidden shows are never deleted unexpectedly.
+  $: if (SUPPORTS.isPhone && selectMode && checked.size > 0) {
+    const visibleIds = new Set(filteredCards.map((c) => c.media.id))
+    let pruned = false
+    const nextChecked = new Set()
+    for (const id of checked) {
+      if (visibleIds.has(id)) nextChecked.add(id)
+      else pruned = true
+    }
+    if (pruned) checked = nextChecked
+  }
   $: phoneVisibleCards = SUPPORTS.isPhone ? filteredCards.slice(0, phoneRenderLimit) : filteredCards
   // Compute hidden-by-filters before phone Select-mode narrowing and without counting cards currently held on screen by frozenOrderIds.
   $: hiddenByFiltersCount = hasAnyFilter && !(SUPPORTS.isPhone && selectMode)
     ? Math.max(0, tabCards.length - Math.max(baseSearchedCards.length, filteredCards.length))
     : 0
 
-  $: startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - VIRTUAL_OVERSCAN)
-  $: endIndex = Math.min(filteredCards.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN + 1)
+  $: maxScrollTop = Math.max(0, filteredCards.length * rowHeight - viewportHeight)
+  $: clampedScrollTop = !SUPPORTS.isPhone ? Math.min(scrollTop, maxScrollTop) : scrollTop
+  $: if (!SUPPORTS.isPhone && scrollTop > maxScrollTop) {
+    scrollTop = maxScrollTop
+    if (scrollEl && scrollEl.scrollTop > maxScrollTop) scrollEl.scrollTop = maxScrollTop
+  }
+  $: endIndex = Math.min(filteredCards.length, Math.ceil((clampedScrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN + 1)
+  $: startIndex = Math.min(endIndex, Math.max(0, Math.floor(clampedScrollTop / rowHeight) - VIRTUAL_OVERSCAN))
   $: visibleCards = filteredCards.slice(startIndex, endIndex)
   $: topPad = startIndex * rowHeight
   $: bottomPad = Math.max(0, (filteredCards.length - endIndex) * rowHeight)
@@ -1000,16 +1119,20 @@
       // Wide: keep a selected show for the side panel. Narrow: wait for an explicit click
       // so the drawer doesn't open on every tab load.
       selectedMediaId = narrow ? null : filteredCards[0].media.id
+      selectedOptimistic = null
     }
-  } else {
+  } else if (!loadingLists) {
     selectedMediaId = null
+    selectedOptimistic = null
   }
 
   $: selectedBaseCard = filteredCards.find(c => c.media.id === selectedMediaId) || null
   $: selectedCard = selectedBaseCard
-    ? (selectedOptimisticWatched != null ? { ...selectedBaseCard, watched: selectedOptimisticWatched } : selectedBaseCard)
+    ? (selectedOptimistic && selectedOptimistic.mediaId === selectedBaseCard.media.id
+        ? { ...selectedBaseCard, watched: selectedOptimistic.watched }
+        : selectedBaseCard)
     : null
-  $: isEmptyOnboarding = !loadingLists && !hasAnyFilter && !allCards.length && !listSource && !Helper.isAuthorized()
+  $: isEmptyOnboarding = !loadingLists && !listsError && !hasAnyFilter && !allCards.length && !listSource && !Helper.isAuthorized()
   // The page this Library is on: the side panel, drawn over the whole app, goes the moment another page is chosen, not at the end of
   // the page's fade, where it stayed over the next page for 220 ms and kept the arrows (review of 4 Dec).
   $: showDrawer = narrow && !!selectedCard && !hasLeftPage && $page === ownPage
@@ -1018,17 +1141,39 @@
   let panelOpener = null
   /** @type {HTMLElement | null} */
   let drawerLayerEl = null
+  /** @type {HTMLElement | null} */
+  let drawerDialogEl = null
+  let drawerFocusArmed = false
+  $: if (showDrawer && !drawerFocusArmed) {
+    drawerFocusArmed = true
+    tick().then(() => {
+      if (!showDrawer || windowOver || !drawerDialogEl) return
+      if (drawerDialogEl.contains(document.activeElement)) return
+      if (SUPPORTS.isPhone) {
+        drawerDialogEl.focus({ preventScroll: true })
+        return
+      }
+      const entry = drawerDialogEl.querySelector('[data-dpad-entry]:not([disabled])')
+        || drawerDialogEl.querySelector('.close-btn:not([disabled])')
+        || drawerDialogEl.querySelector('button:not([disabled])')
+      if (entry instanceof HTMLElement) entry.focus({ preventScroll: true })
+      else drawerDialogEl.focus({ preventScroll: true })
+    })
+  } else if (!showDrawer && drawerFocusArmed) {
+    drawerFocusArmed = false
+  }
 
   function selectCard (card, optimisticWatched = null) {
     if (narrow) panelOpener = document.activeElement !== document.body ? document.activeElement : null
-    selectedMediaId = card?.media?.id ?? null
-    selectedOptimisticWatched = optimisticWatched
+    const id = card?.media?.id ?? null
+    selectedMediaId = id
+    selectedOptimistic = id != null && optimisticWatched != null ? { mediaId: id, watched: optimisticWatched } : null
   }
 
   async function closeDetails () {
     const focusWasInside = !!drawerLayerEl?.contains(document.activeElement)
     selectedMediaId = null
-    selectedOptimisticWatched = null
+    selectedOptimistic = null
     // Back to the row the panel was opened from, when the focus was in the panel (it would fall to nothing when the panel goes).
     if (!focusWasInside) return
     await tick()
@@ -1044,13 +1189,35 @@
     return { destroy () { node.parentNode?.removeChild(node) } }
   }
 
-  // Escape closes the side panel, unless a window, menu, or sheet is open over it: that one closes first.
+  // Escape closes the side panel, and Tab stays trapped inside the modal drawer while no window/menu/sheet is above it.
   function onPanelKey (/** @type {KeyboardEvent} */ e) {
-    if (e.key !== 'Escape' || !showDrawer || deleteAsk || modal.length || e.defaultPrevented) return
-    if (document.querySelector('.menu-layer, .bs-layer')) return
+    if (!showDrawer || deleteAsk || modal.length || e.defaultPrevented) return
+    if (document.querySelector('.menu-layer, .bs-layer:not(.is-closing)')) return
     const top = openWindow()
-    if (top && top !== drawerLayerEl) return
-    closeDetails()
+    if (top && top !== drawerLayerEl && !drawerLayerEl?.contains(top)) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeDetails()
+      return
+    }
+    if (e.key === 'Tab' && drawerDialogEl) {
+      const focusables = [...drawerDialogEl.querySelectorAll('button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el instanceof HTMLElement && isElementShown(el))
+      if (!focusables.length) {
+        e.preventDefault()
+        drawerDialogEl.focus()
+        return
+      }
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && (document.activeElement === first || !drawerDialogEl.contains(document.activeElement) || document.activeElement === drawerDialogEl)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && (document.activeElement === last || !drawerDialogEl.contains(document.activeElement))) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
   }
 
   // Android's Back closes the side panel first (navigation.js), as it closes the More menu (look of 3 Dec); a "Fix the search" window
@@ -1073,13 +1240,13 @@
     if (!card?.media || card.media.unlinked) return
     const avail = availableEpisodes(card)
     const offlineSet = offlineEpisodesByMedia.get(Number(card.media.id)) || null
+    const offlineNow = !!status.value?.match(/offline/i)
     const parsedExplicit = explicitEpisode != null ? Number(explicitEpisode) : NaN
     let episode
     if (Number.isFinite(parsedExplicit) && parsedExplicit > 0) {
       episode = parsedExplicit
     } else {
-      const offline = !!status.value?.match(/offline/i)
-      const resolved = resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet, offline })
+      const resolved = resolveNextPlayEpisode(card, { available: avail, offlineEpisodes: offlineSet, offline: offlineNow })
       if (!resolved.playable) return
       episode = resolved.nextEp
     }
@@ -1090,18 +1257,24 @@
       playAnime(card.media, episode, false)
       return
     }
+    if (offlineNow) {
+      toast.message(anilistClient.title(card.media) || 'Offline', { description: 'Not saved on this device' })
+      return
+    }
     modal.open(modal.TORRENT_MENU, { media: card.media, episode, autoplayBest: true })
   }
 
   function handleDownload (card) {
     if (!card?.media || card.media.unlinked) return
-    const episode = nextDownloadEpisode(card)
+    const episode = nextDownloadEpisode(card, offlineEpisodesByMedia.get(Number(card.media.id)))
     if (!episode) {
       toast.info('No missing episodes', { duration: 5000 })
       return
     }
-    if (SUPPORTS.isTV && remoteServerEnabled.value) {
-      sendDownloadToRemote(buildRemoteDownloadPayload({ media: card.media, episode }))
+    if (SUPPORTS.isTV) {
+      if (remoteServerCanDownload.value) {
+        sendDownloadToRemote(buildRemoteDownloadPayload({ media: card.media, episode }))
+      }
       return
     }
     playAnime(card.media, episode, true)
@@ -1234,19 +1407,23 @@
   }
 
   async function handleEpisodeChange (card, nextEpisode) {
-    const media = card?.media
+    const liveCard = (card?.media?.id != null ? cardById.get(card.media.id) : null) || card
+    const media = liveCard?.media
     if (!media?.mediaListEntry || media.unlinked || !Number.isFinite(nextEpisode)) return false
-    const total = card.total || media.episodes || 0
+    const total = liveCard.total || media.episodes || 0
     const prevStatus = media.mediaListEntry.status || 'CURRENT'
     let status = prevStatus
+    let nextPreCompleted = null
+    let clearPreCompleted = false
     if (total > 0 && nextEpisode >= total && status !== 'REPEATING') {
-      if (status !== 'COMPLETED') preCompletedStatusByMedia.set(media.id, status)
+      if (status !== 'COMPLETED') nextPreCompleted = status
       status = 'COMPLETED'
     } else if (total > 0 && nextEpisode < total && status === 'COMPLETED' && preCompletedStatusByMedia.has(media.id)) {
       status = preCompletedStatusByMedia.get(media.id)
-      preCompletedStatusByMedia.delete(media.id)
+      clearPreCompleted = true
     }
     const saveStatus = activeStatus
+    const saveAccountKey = currentAccountKey()
     try {
       const fuzzyDate = Helper.getFuzzyDate(media, status)
       const rawScore = media.mediaListEntry.score || 0
@@ -1268,13 +1445,15 @@
           description: anilistClient.title(media),
           duration: 5000
         })
-        if (selectedMediaId === media.id) selectedOptimisticWatched = null
+        if (selectedOptimistic?.mediaId === media.id) selectedOptimistic = null
         return false
       }
+      if (nextPreCompleted) preCompletedStatusByMedia.set(media.id, nextPreCompleted)
+      else if (clearPreCompleted) preCompletedStatusByMedia.delete(media.id)
       // Patch the latest shared cache if this page already left or unmounted so a stale instance never overwrites newer entries.
       const mediaId = media.id
-      const statusChanged = (entry.status || status) !== prevStatus
-      const baseLists = (destroyed || hasLeftPage) && !listSource ? (getCachedLibraryLists(currentAccountKey()) || lists) : lists
+      const sameAccount = currentAccountKey() === saveAccountKey
+      const baseLists = (destroyed || hasLeftPage) && !listSource && sameAccount ? (getCachedLibraryLists(saveAccountKey) || lists) : lists
       const patchedLists = Object.fromEntries(
         Object.entries(baseLists).map(([key, mediaList]) => [
           key,
@@ -1285,9 +1464,15 @@
           )
         ])
       )
-      const cacheLists = statusChanged ? rebalanceLibraryListsByStatus(patchedLists) : patchedLists
-      if (!listSource) setCachedLibraryLists(cacheLists)
-      if (destroyed) return true
+      const cacheLists = rebalanceLibraryListsByStatus(patchedLists)
+      const effectiveStatus = entry.status || status
+      const statusChanged = effectiveStatus !== prevStatus
+        || Object.entries(patchedLists).some(([k, list]) => k !== effectiveStatus && (list || []).some((item) => item.id === mediaId))
+      if (!listSource && sameAccount) setCachedLibraryLists(cacheLists, saveAccountKey)
+      if (destroyed || !sameAccount) return true
+      // Invalidate any earlier in-flight refreshLists() so background hydration never overwrites this inline progress save.
+      refreshSeq++
+      loadingLists = false
       // Keep the active list row in place while bumping +/- so cards do not jump or vanish under the finger.
       const canPin = saveStatus === activeStatus && filteredCards.some((c) => c.media.id === mediaId)
       if (canPin) {
@@ -1297,7 +1482,7 @@
       } else {
         lists = cacheLists
       }
-      if (selectedMediaId === mediaId) selectedOptimisticWatched = null
+      if (selectedOptimistic?.mediaId === mediaId && selectedOptimistic.watched === nextEpisode) selectedOptimistic = null
       return true
     } catch (err) {
       console.error('progress update failed', err)
@@ -1306,7 +1491,7 @@
         description: 'Try again in a moment.',
         duration: 5000
       })
-      if (selectedMediaId === media.id) selectedOptimisticWatched = null
+      if (selectedOptimistic?.mediaId === media.id) selectedOptimistic = null
       return false
     }
   }
@@ -1316,7 +1501,7 @@
 
   let lastRandomMediaId = null
   function pickRandomAnime () {
-    const pool = filteredCards
+    const pool = filteredCards.filter((c) => !c.media?.unlinked)
     if (!pool.length) {
       toast.message('No anime in this tab to pick from.')
       return
@@ -1327,7 +1512,10 @@
     const picked = candidates[Math.floor(Math.random() * candidates.length)] || pool[0]
     if (!picked?.media) return
     lastRandomMediaId = picked.media.id
-    selectedMediaId = picked.media.id
+    if (!narrow) {
+      selectedMediaId = picked.media.id
+      selectedOptimistic = null
+    }
     modal.open(modal.ANIME_DETAILS, picked.media)
     toast.success(`Random pick: ${anilistClient.title(picked.media)}`, { duration: 4_000 })
   }
@@ -1342,7 +1530,7 @@
       <div class='m-top-row'>
         <div class='m-title-wrap'>
           <h2 class='m-heading'>Library</h2>
-          {#if canAccessLibrary() && !loadingLists && !listsError && hasAnyFilter}
+          {#if canAccessLibrary() && !loadingLists && !listsError && hasAnyFilter && !selectMode}
             <span class='m-count'>{filteredCards.length} / {tabCards.length}</span>
           {/if}
         </div>
@@ -1364,7 +1552,7 @@
               type='button'
               class='m-head-btn'
               aria-label='Downloads'
-              on:click={() => { drawerRequest.value = { sort: 'size' } }}
+              on:click={() => { drawerRequest.value = {} }}
             >
               <Download size='17' strokeWidth='2.1' />
             </button>
@@ -1395,9 +1583,10 @@
               disabled={loadingLists || !!listsError}
               placeholder='Filter by title or note'
               bind:value={searchText}
+              on:input={() => thawOrder()}
             />
             {#if searchText && !loadingLists && !listsError}
-              <button type='button' class='m-search-clear' aria-label='Clear search' on:click|stopPropagation={() => { searchText = '' }}>
+              <button type='button' class='m-search-clear' aria-label='Clear search' on:click|stopPropagation={() => { thawOrder(); searchText = '' }}>
                 <X size='15' strokeWidth='2.4' />
               </button>
             {/if}
@@ -1413,78 +1602,81 @@
     <!-- Desktop and TV toolbar: title, status tabs, filters toggle, random, search, refresh (Sort lives in Filters bar + table headers so tabs never clip at 1280px). -->
     <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && $status.match(/offline/i)}>
       <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
-      <div class='tabs-slot flex-1 mw-0'>
-        {#if canAccessLibrary() && !loadingLists && !listsError}
-          <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
-        {/if}
-      </div>
-      <div class='d-flex align-items-center flex-shrink-0 toolbar-actions' style='gap: 0.65rem;'>
-        {#if canAccessLibrary() && !loadingLists && !listsError}
+      {#if canAccessLibrary() && !isEmptyOnboarding}
+        <div class='tabs-slot flex-1 mw-0'>
+          {#if canAccessLibrary() && !loadingLists && !listsError}
+            <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
+          {/if}
+        </div>
+        <div class='d-flex align-items-center flex-shrink-0 toolbar-actions' style='gap: 0.65rem;'>
+          {#if canAccessLibrary() && !loadingLists && !listsError}
+            <button
+              type='button'
+              bind:this={filterBtnEl}
+              class='btn d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-filter-btn'
+              class:is-open={filtersBarOpen || activeFacetCount > 0 || showSortChip}
+              aria-expanded={filtersBarOpen}
+              title='Sort and filter'
+              on:click={() => { filtersBarOpen = !filtersBarOpen }}
+            >
+              <SlidersHorizontal size='1.5rem' />
+              <span>Filters</span>
+              {#if !filtersBarOpen && !isColumnSort}
+                <span class='lib-filter-sort'>· {activeSortLabel}</span>
+              {/if}
+              {#if activeFacetCount > 0}
+                <span class='lib-filter-count'>{activeFacetCount}</span>
+              {/if}
+            </button>
+          {/if}
           <button
             type='button'
-            bind:this={filterBtnEl}
-            class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-filter-btn'
-            class:is-open={filtersBarOpen || activeFacetCount > 0 || !isDefaultSort}
-            aria-expanded={filtersBarOpen}
-            title='Sort and filter'
-            on:click={() => { filtersBarOpen = !filtersBarOpen }}
+            class='btn d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-random-btn'
+            title='Pick a random anime from this tab'
+            disabled={!filteredCards.length}
+            on:click={pickRandomAnime}
           >
-            <SlidersHorizontal size='1.55rem' />
-            <span>Filters</span>
-            {#if !filtersBarOpen && !isColumnSort}
-              <span class='lib-filter-sort'>· {activeSortLabel}</span>
-            {/if}
-            {#if activeFacetCount > 0}
-              <span class='lib-filter-count'>{activeFacetCount}</span>
+            <Shuffle size='1.5rem' />
+            <span>Random</span>
+          </button>
+          <div class='input-group filter-input flex-shrink-0'>
+            <Search size='1.6rem' strokeWidth='2.3' class='position-absolute z-10 lib-search-icon pointer-events-none' />
+            <input
+              type='search'
+              class='form-control lib-search-input text-truncate'
+              autocomplete='off'
+              spellcheck='false'
+              data-option='search'
+              disabled={loadingLists || !!listsError}
+              placeholder='Filter by title or note'
+              bind:value={searchText}
+              on:input={() => thawOrder()} />
+          </div>
+          <button
+            type='button'
+            class='btn btn-square d-flex align-items-center justify-content-center shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-refresh-btn'
+            aria-label='Refresh library'
+            title='Refresh library'
+            disabled={!SUPPORTS.isTV && (refreshing || loadingLists)}
+            aria-disabled={refreshing || loadingLists}
+            on:click={handleRefresh}
+          >
+            {#if refreshing}
+              <Spinner size='1.55rem' />
+            {:else}
+              <RefreshCw size='1.55rem' />
             {/if}
           </button>
-        {/if}
-        <button
-          type='button'
-          class='btn bg-dark-very-light h-40 d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0'
-          style='gap: 0.55rem; padding: 0 1.2rem;'
-          title='Pick a random anime from this tab'
-          disabled={!filteredCards.length}
-          on:click={pickRandomAnime}
-        >
-          <Shuffle size='1.6rem' />
-          <span>Random</span>
-        </button>
-        <div class='input-group filter-input h-40 flex-shrink-0'>
-          <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-          <input
-            type='search'
-            class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
-            autocomplete='off'
-            spellcheck='false'
-            data-option='search'
-            disabled={loadingLists || !!listsError}
-            placeholder='Filter by title or note'
-            bind:value={searchText} />
         </div>
-        <button
-          type='button'
-          class='btn btn-square bg-dark-very-light h-40 d-flex align-items-center justify-content-center shadow-none border-0 flex-shrink-0 lib-refresh-btn'
-          aria-label='Refresh library'
-          title='Refresh library'
-          disabled={refreshing || loadingLists}
-          on:click={handleRefresh}
-        >
-          {#if refreshing}
-            <Spinner size='1.6rem' />
-          {:else}
-            <RefreshCw size='1.6rem' />
-          {/if}
-        </button>
-      </div>
+      {/if}
     </div>
 
-    {#if filtersBarOpen && canAccessLibrary() && !loadingLists && !listsError}
-      <div class='desktop-facets px-20 pb-10 flex-shrink-0 d-flex align-items-center flex-wrap'>
+    {#if filtersBarOpen && !isEmptyOnboarding && canAccessLibrary() && !loadingLists && !listsError}
+      <div class='desktop-facets px-20 pb-10 flex-shrink-0 d-flex align-items-center flex-wrap' transition:smoothSlide|local={{ duration: 190 }}>
         <div class='d-flex align-items-center facet-sort-group'>
           <SelectMenu
             variant='control'
-            class='control bg-dark-very-light facet-select'
+            class='control bg-dark-light facet-select'
             label='Sort'
             options={sortChoices}
             value={sortKey}
@@ -1492,7 +1684,7 @@
           />
           <button
             type='button'
-            class='form-control control pointer bg-dark-very-light text-nowrap avail-tab d-inline-flex align-items-center facet-dir-btn'
+            class='form-control control pointer text-nowrap avail-tab d-inline-flex align-items-center facet-dir-btn'
             title='Reverse sort direction'
             on:click={toggleSortDir}
           >
@@ -1501,34 +1693,35 @@
           </button>
           {#if sortAppliesToHome}
             <span class='facet-home-hint'>Also sets Continue Watching order on Home</span>
+          {:else if canSyncSortToHome}
+            <button type='button' class='btn btn-sm btn-link text-muted facet-home-sync' on:click={applyCurrentSortToHome}>Use on Home</button>
           {/if}
         </div>
 
-        <button
-          type='button'
-          class='form-control control pointer text-nowrap avail-tab'
-          class:bg-dark-very-light={!(behindOnly && finishedOnly)}
-          class:active={behindOnly && finishedOnly}
-          aria-pressed={behindOnly && finishedOnly}
-          on:click={() => { const next = !(behindOnly && finishedOnly); behindOnly = next; finishedOnly = next }}
-        >Continue Watching</button>
+        {#if activeStatus === 'CURRENT'}
+          <button
+            type='button'
+            class='form-control control pointer text-nowrap avail-tab'
+            class:active={isContinueWatchingActive}
+            aria-pressed={isContinueWatchingActive}
+            on:click={toggleContinueWatching}
+          >Continue Watching</button>
+        {/if}
 
         <button
           type='button'
           class='form-control control pointer text-nowrap avail-tab'
-          class:bg-dark-very-light={!behindOnly}
           class:active={behindOnly}
           aria-pressed={behindOnly}
-          on:click={() => { behindOnly = !behindOnly }}
+          on:click={toggleBehindOnly}
         >Episodes left</button>
 
         <button
           type='button'
           class='form-control control pointer text-nowrap avail-tab'
-          class:bg-dark-very-light={!finishedOnly}
           class:active={finishedOnly}
           aria-pressed={finishedOnly}
-          on:click={() => { finishedOnly = !finishedOnly }}
+          on:click={toggleFinishedOnly}
         >Not airing</button>
 
         {#if !SUPPORTS.isTV}
@@ -1537,10 +1730,9 @@
               <button
                 type='button'
                 class='form-control control pointer text-nowrap avail-tab'
-                class:bg-dark-very-light={availability !== tab.id}
                 class:active={availability === tab.id}
                 aria-pressed={availability === tab.id}
-                on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
+                on:click={() => chooseAvailability(/** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id))}
               >{tab.label}</button>
             {/each}
           </div>
@@ -1550,31 +1742,38 @@
           {#if facetOptions.formats.length > 1}
             <SelectMenu
               variant='control'
-              class='control bg-dark-very-light facet-select'
+              class='control bg-dark-light facet-select'
               label='Format'
               placeholder='All formats'
               options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
               bind:value={formatFilter}
+              on:change={() => thawOrder()}
             />
           {/if}
           {#if facetOptions.genres.length}
             <SelectMenu
               variant='control'
-              class='control bg-dark-very-light facet-select'
+              class='control bg-dark-light facet-select'
               label='Genre'
               placeholder='All genres'
+              searchable
+              searchPlaceholder='Search genres…'
               options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
               bind:value={genreFilter}
+              on:change={() => thawOrder()}
             />
           {/if}
           {#if facetOptions.years.length > 1}
             <SelectMenu
               variant='control'
-              class='control bg-dark-very-light facet-select'
+              class='control bg-dark-light facet-select'
               label='Year'
               placeholder='All years'
+              searchable
+              searchPlaceholder='Search years…'
               options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
               bind:value={yearFilter}
+              on:change={() => thawOrder()}
             />
           {/if}
           {#if hasAnyFilter || !isDefaultSort}
@@ -1590,12 +1789,14 @@
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     <RemoteStatusBanner />
-    {#if !SUPPORTS.isPhone && isOfflineCacheSupported() && offlineMediaIds.size > 0}
+    {#if !SUPPORTS.isPhone && canAccessLibrary() && !loadingLists && !listsError && !isEmptyOnboarding && isOfflineCacheSupported() && offlineMediaIds.size > 0}
       <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
         <button
           type='button'
-          class='btn btn-sm {offlineOnly ? "btn-primary" : "bg-dark-light text-muted"} shadow-none border-0'
-          on:click={() => { offlineOnly = !offlineOnly }}
+          class='btn btn-sm shadow-none border-0 lib-offline-btn'
+          class:active={offlineOnly}
+          aria-pressed={offlineOnly}
+          on:click={toggleOfflineOnly}
         >
           Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
         </button>
@@ -1604,7 +1805,7 @@
         {/if}
       </div>
     {/if}
-    {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isPhone && usesTemporaryFolder($appSettings)}
+    {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isPhone && !SUPPORTS.isTV && usesTemporaryFolder($appSettings)}
       <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
       <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
         <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
@@ -1612,7 +1813,7 @@
       </div>
     {/if}
     {#if !canAccessLibrary()}
-      <div class='lib-empty-onboarding text-muted py-40 text-center'>
+      <div class='lib-empty-onboarding flex-1 d-flex flex-column align-items-center justify-content-center text-muted py-40 text-center'>
         <div class='lib-empty-onboarding-title'>Your on-device library</div>
         <div class='lib-empty-onboarding-sub'>Add anime from Home or Search to track shows and progress locally, or sign in with AniList or MyAnimeList.</div>
         <div class='lib-empty-onboarding-actions'>
@@ -1623,30 +1824,75 @@
     {:else if loadingLists}
       {#if SUPPORTS.isPhone}
         <div class='m-card-list' aria-busy='true' aria-label='Loading your library'>
-          {#each [1, 2, 3, 4] as n (n)}
-            <div class='m-skeleton-card'>
-              <div class='m-skel-poster'></div>
+          {#each [0, 1, 2, 3, 4] as idx (idx)}
+            <div class='m-skeleton-card' aria-hidden='true'>
+              <div class='m-skel-poster skeloader'></div>
               <div class='m-skel-body'>
-                <div class='m-skel-line m-skel-w70'></div>
-                <div class='m-skel-line m-skel-w45'></div>
-                <div class='m-skel-bar'></div>
-                <div class='m-skel-btn'></div>
+                <div class='m-skel-head'>
+                  <div class='m-skel-title skeloader' style='width: {[74, 58, 82, 66, 70][idx]}%'></div>
+                  <div class='m-skel-more skeloader'></div>
+                </div>
+                <div class='m-skel-meta skeloader' style='width: {[52, 44, 58, 48, 46][idx]}%'></div>
+                <div class='m-skel-progress'>
+                  <div class='m-skel-bars'>
+                    <div class='m-skel-lane-main skeloader'></div>
+                    <div class='m-skel-lane-disk skeloader'></div>
+                  </div>
+                  <div class='m-skel-ep-num skeloader'></div>
+                </div>
+                <div class='m-skel-actions'>
+                  <div class='m-skel-btn skeloader'></div>
+                  <div class='m-skel-stepper'>
+                    <div class='m-skel-step skeloader'></div>
+                    <div class='m-skel-step skeloader'></div>
+                  </div>
+                </div>
               </div>
             </div>
           {/each}
         </div>
       {:else}
-        <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
+        <div class='library-split flex-1 min-h-0 d-flex' aria-busy='true' aria-label='Loading your library'>
+          <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
+            <div class='list-scroll overflow-y-auto flex-1 min-h-0'>
+              <div class='library-list w-full'>
+                <div class='library-head' role='row'>
+                  {#each VISIBLE_COLUMNS as column (column.key)}
+                    <div class='head-cell col-{column.key}'>
+                      <span class='sort-btn sk-sort-head sort-{column.align}'>{column.label}</span>
+                    </div>
+                  {/each}
+                </div>
+                {#each Array.from({ length: 10 }) as _, idx (idx)}
+                  <LibraryRowSk index={idx} />
+                {/each}
+              </div>
+            </div>
+          </div>
+        </div>
       {/if}
     {:else if listsError}
       <div class='lib-empty-filter text-muted py-40 text-center'>
         <div class='mb-15'>Couldn’t load your anime list. Check your connection and try again.</div>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={() => refreshLists(true)}>Try again</button>
+        <button
+          type='button'
+          bind:this={tryAgainBtnEl}
+          class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn'
+          on:click={() => refreshLists(true)}>Try again</button>
+      </div>
+    {:else if isEmptyOnboarding}
+      <div class='lib-empty-onboarding text-muted py-40 text-center flex-1 d-flex flex-column align-items-center justify-content-center'>
+        <div class='lib-empty-onboarding-title'>Your on-device library is empty</div>
+        <div class='lib-empty-onboarding-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
+        <div class='lib-empty-onboarding-actions'>
+          <button type='button' bind:this={onboardingPrimaryEl} class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        </div>
       </div>
     {:else}
       <!-- Active filter chips on desktop/TV when facet bar is collapsed (and on phone above empty/list states so chips remain removable even at zero results). -->
       {#if ((!SUPPORTS.isPhone && !filtersBarOpen) || SUPPORTS.isPhone) && activeFilterChips.length > 0}
-        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!SUPPORTS.isPhone} class:m-top-chips={SUPPORTS.isPhone} role='region' aria-label='Active filters'>
+        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!SUPPORTS.isPhone} class:m-top-chips={SUPPORTS.isPhone} role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
           {#each activeFilterChips as chip (chip.id)}
             <button type='button' class='active-chip' on:click={chip.clear}>
               <span>{chip.label}</span>
@@ -1661,10 +1907,10 @@
 
       <!-- Phone select-mode bar (replaces desktop storage line on phone; Downloads & Select live in header/More sheet outside select mode). -->
       {#if SUPPORTS.isPhone && selectMode}
-        <div class='m-select-bar flex-shrink-0' bind:this={storageLine}>
+        <div class='m-select-bar flex-shrink-0' bind:this={storageLine} transition:smoothSlide|local={{ duration: 170 }}>
           <span class='m-select-summary'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <div class='m-select-actions'>
-            <button type='button' class='m-select-btn' on:click={selectWatchedFinished}>Watched &amp; finished</button>
+            <button type='button' class='m-select-btn' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Watched &amp; finished</button>
             <button type='button' class='m-select-btn is-danger' disabled={!checked.size} on:click={askDelete}>Delete…</button>
             <button type='button' class='m-select-btn is-quiet' on:click={endSelect}>Cancel</button>
           </div>
@@ -1677,7 +1923,7 @@
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <span class='storage-hint'>Hold Shift and click to select everything in between.</span>
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={selectWatchedFinished}>Select watched and finished</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Select watched and finished</button>
           <button type='button' class='btn btn-sm delete-action-btn shadow-none' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
           <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
         {:else}
@@ -1703,31 +1949,20 @@
       </div>
       {/if}
       {#if !SUPPORTS.isPhone && tabHasNotes}
-        <div class='note-filters d-flex align-items-center flex-shrink-0 mb-10' role='group' aria-label='Filter by note'>
-          <button type='button' class='note-chip' class:on={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
-          <button type='button' class='note-chip' class:on={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
-          {#each noteChips as item (item.key)}
-            <button type='button' class='note-chip tinted' class:on={noteFilter === `label:${item.key}`} style:--note-hue={item.hue.hex} aria-pressed={noteFilter === `label:${item.key}`} on:click={() => chooseNoteFilter(`label:${item.key}`)}>
-              <span class='note-chip-label text-truncate'>{item.label}</span><span class='note-chip-count'>{item.count}</span>
-            </button>
-          {/each}
-          <button type='button' class='note-chip' class:on={noteFilter === 'no_note'} aria-pressed={noteFilter === 'no_note'} on:click={() => chooseNoteFilter('no_note')}>No note</button>
-        </div>
+        <NoteFilterChips
+          items={noteChips}
+          showHasNote={true}
+          showNoNote={true}
+          activeFilter={noteFilter}
+          className='mb-10'
+          onSelect={(f) => { if (f === 'all') { thawOrder(); noteFilter = 'all' } else chooseNoteFilter(f) }}
+        />
       {/if}
       <div class='library-split flex-1 min-h-0 d-flex'>
         <!-- The torrent modal's Raw list table on desktop/TV; dedicated mobile card stream on phone. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
-            {#if !hasAnyFilter && !allCards.length && !listSource && !Helper.isAuthorized()}
-              <div class='lib-empty-onboarding text-muted py-40 text-center'>
-                <div class='lib-empty-onboarding-title'>Your on-device library is empty</div>
-                <div class='lib-empty-onboarding-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
-                <div class='lib-empty-onboarding-actions'>
-                  <button type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-                  <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
-                </div>
-              </div>
-            {:else if SUPPORTS.isPhone && selectMode}
+            {#if SUPPORTS.isPhone && selectMode}
               <div class='lib-empty-filter text-muted py-40 text-center'>
                 {#if hasAnyFilter}
                   <div class='mb-10'>No downloaded shows match your filters.</div>
@@ -1763,8 +1998,8 @@
                 </div>
               {/if}
               <div class='lib-empty-filter text-muted py-40 text-center'>
-                <div class='mb-10'>{isContinueWatchingOnlyFilter ? 'You’re caught up on finished shows.' : 'No shows match your filters.'}</div>
-                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
+                <div class='mb-10'>{isContinueWatchingOnlyFilter ? 'You’re caught up on finished shows.' : (searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'No shows match your search.' : 'No shows match your filters.')}</div>
+                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>{searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'Clear search' : 'Reset filters'}</button>
               </div>
             {:else}
               <div class='lib-empty-status text-muted py-40 text-center'>
@@ -1776,6 +2011,7 @@
             {/if}
           {:else if SUPPORTS.isPhone}
             <div class='m-card-scroll flex-1 min-h-0 overflow-y-auto' bind:this={scrollEl}>
+              {#key activeStatus}
               <div class='m-card-list'>
                 {#each phoneVisibleCards as card (card.media.id)}
                   <LibraryMobileCard
@@ -1796,13 +2032,14 @@
                 {#if phoneVisibleCards.length < filteredCards.length}
                   <div class='m-load-sentinel' use:observePhoneSentinel aria-hidden='true'></div>
                 {/if}
-                {#if hiddenByFiltersCount > 0}
+                {#if hiddenByFiltersCount > 0 && phoneVisibleCards.length >= filteredCards.length}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
                     <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
+              {/key}
             </div>
           {:else}
             <div class='list-scroll overflow-y-auto flex-1 min-h-0' use:observeList on:scroll={onListScroll}>
@@ -1866,6 +2103,7 @@
           <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden'>
             <LibraryDetailsPanel
               card={selectedCard}
+              {scoreFormat}
               offlineEpisodeSet={selectedCard ? (offlineEpisodesByMedia.get(Number(selectedCard.media.id)) || null) : null}
               onPlay={handlePlay}
               onDownload={handleDownload}
@@ -1883,14 +2121,19 @@
     <BottomSheet open={filterSheetOpen && !hasLeftPage && $page === ownPage} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
       <div class='m-sheet-section'>
         <div class='m-sheet-section-head'>
-          <span class='m-sheet-label'>{sortAppliesToHome ? 'Sort by · sets Home' : 'Sort by'}</span>
-          <button type='button' class='m-dir-btn' on:click={toggleSortDir}>
-            <ArrowUpDown size='13' strokeWidth='2.2' />
-            <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
-          </button>
+          <span class='m-sheet-label'>{sortAppliesToHome ? 'Sort by (also sets Home)' : 'Sort by'}</span>
+          <div class='m-sheet-head-actions'>
+            {#if canSyncSortToHome}
+              <button type='button' class='m-dir-btn' on:click={applyCurrentSortToHome}>Use on Home</button>
+            {/if}
+            <button type='button' class='m-dir-btn' on:click={toggleSortDir}>
+              <ArrowUpDown size='13' strokeWidth='2.2' />
+              <span>{sortDirectionLabel(sortKey, sortAsc)}</span>
+            </button>
+          </div>
         </div>
         <div class='m-chip-grid-2'>
-          {#each sortChoices as opt (opt.value)}
+          {#each BASE_SORT_CHOICES as opt (opt.value)}
             <button
               type='button'
               class='m-sheet-chip'
@@ -1898,7 +2141,7 @@
               aria-pressed={sortKey === opt.value}
               on:click={() => selectSortKey(opt.value)}
             >
-              {opt.label}
+              <span class='m-sheet-chip-label'>{opt.label}</span>
             </button>
           {/each}
         </div>
@@ -1909,32 +2152,34 @@
           <span class='m-sheet-label'>Progress</span>
         </div>
         <div class='m-chip-grid-2'>
-          <button
-            type='button'
-            class='m-sheet-chip m-sheet-span-2'
-            class:active={behindOnly && finishedOnly}
-            aria-pressed={behindOnly && finishedOnly}
-            on:click={() => { const next = !(behindOnly && finishedOnly); behindOnly = next; finishedOnly = next }}
-          >
-            Continue Watching
-          </button>
+          {#if activeStatus === 'CURRENT'}
+            <button
+              type='button'
+              class='m-sheet-chip m-sheet-span-2'
+              class:active={isContinueWatchingActive}
+              aria-pressed={isContinueWatchingActive}
+              on:click={toggleContinueWatching}
+            >
+              <span class='m-sheet-chip-label'>Continue Watching</span>
+            </button>
+          {/if}
           <button
             type='button'
             class='m-sheet-chip'
             class:active={behindOnly}
             aria-pressed={behindOnly}
-            on:click={() => { behindOnly = !behindOnly }}
+            on:click={toggleBehindOnly}
           >
-            Episodes left
+            <span class='m-sheet-chip-label'>Episodes left</span>
           </button>
           <button
             type='button'
             class='m-sheet-chip'
             class:active={finishedOnly}
             aria-pressed={finishedOnly}
-            on:click={() => { finishedOnly = !finishedOnly }}
+            on:click={toggleFinishedOnly}
           >
-            Not airing
+            <span class='m-sheet-chip-label'>Not airing</span>
           </button>
         </div>
       </div>
@@ -1951,9 +2196,9 @@
               class:m-sheet-span-2={tab.id === 'all'}
               class:active={availability === tab.id}
               aria-pressed={availability === tab.id}
-              on:click={() => { availability = /** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id) }}
+              on:click={() => chooseAvailability(/** @type {'all' | 'downloaded' | 'not_downloaded'} */ (tab.id))}
             >
-              {tab.label}
+              <span class='m-sheet-chip-label'>{tab.label}</span>
             </button>
           {/each}
         </div>
@@ -1963,9 +2208,9 @@
             class='m-sheet-chip m-sheet-full mt-8'
             class:active={offlineOnly}
             aria-pressed={offlineOnly}
-            on:click={() => { offlineOnly = !offlineOnly }}
+            on:click={toggleOfflineOnly}
           >
-            Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
+            <span class='m-sheet-chip-label'>Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})</span>
           </button>
         {/if}
       </div>
@@ -1975,17 +2220,15 @@
           <div class='m-sheet-section-head'>
             <span class='m-sheet-label'>Notes</span>
           </div>
-          <div class='m-sheet-notes'>
-            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'all'} aria-pressed={noteFilter === 'all'} on:click={() => { noteFilter = 'all' }}>All</button>
-            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'has_note'} aria-pressed={noteFilter === 'has_note'} on:click={() => chooseNoteFilter('has_note')}>Has note</button>
-            <button type='button' class='m-sheet-chip' class:active={noteFilter === 'no_note'} aria-pressed={noteFilter === 'no_note'} on:click={() => chooseNoteFilter('no_note')}>No note</button>
-            {#each noteChips as item (item.key)}
-              <button type='button' class='m-sheet-chip' class:active={noteFilter === `label:${item.key}`} aria-pressed={noteFilter === `label:${item.key}`} on:click={() => chooseNoteFilter(`label:${item.key}`)}>
-                <span class='m-sheet-chip-label'>{item.label}</span>
-                <span class='m-sheet-chip-count'>{item.count}</span>
-              </button>
-            {/each}
-          </div>
+          <NoteFilterChips
+            variant='sheet'
+            items={noteChips}
+            showHasNote={true}
+            showNoNote={true}
+            noNoteBeforeItems={true}
+            activeFilter={noteFilter}
+            onSelect={(f) => { if (f === 'all') { thawOrder(); noteFilter = 'all' } else chooseNoteFilter(f) }}
+          />
         </div>
       {/if}
 
@@ -2003,6 +2246,7 @@
                 placeholder='All formats'
                 options={[{ value: '', label: 'All formats', empty: true }, ...facetOptions.formats.map((f) => ({ value: f, label: formatMap[f] || f }))]}
                 bind:value={formatFilter}
+                on:change={() => thawOrder()}
               />
             {/if}
             {#if facetOptions.genres.length > 0}
@@ -2011,8 +2255,11 @@
                 class='bg-dark w-full'
                 label='Genre'
                 placeholder='All genres'
+                searchable
+                searchPlaceholder='Search genres…'
                 options={[{ value: '', label: 'All genres', empty: true }, ...facetOptions.genres.map((g) => ({ value: g, label: g }))]}
                 bind:value={genreFilter}
+                on:change={() => thawOrder()}
               />
             {/if}
             {#if facetOptions.years.length > 1}
@@ -2021,8 +2268,11 @@
                 class='bg-dark w-full'
                 label='Year'
                 placeholder='All years'
+                searchable
+                searchPlaceholder='Search years…'
                 options={[{ value: '', label: 'All years', empty: true }, ...facetOptions.years.map((y) => ({ value: String(y), label: String(y) }))]}
                 bind:value={yearFilter}
+                on:change={() => thawOrder()}
               />
             {/if}
           </div>
@@ -2050,7 +2300,7 @@
           type='button'
           class='m-action-row'
           disabled={!filteredCards.length}
-          on:click={() => { moreSheetOpen = false; pickRandomAnime() }}
+          on:click={() => { moreSheetOpen = false; tick().then(pickRandomAnime) }}
         >
           <Shuffle size='18' strokeWidth='2' />
           <span class='m-action-row-label'>Pick random anime</span>
@@ -2064,7 +2314,7 @@
         >
           <CheckSquare size='18' strokeWidth='2' />
           <span class='m-action-row-label'>Select files to delete</span>
-          <span class='m-action-row-meta'>{usedBytes ? formatBytes(usedBytes) : 'No local files'}</span>
+          <span class='m-action-row-meta'>{usedBytes ? formatBytes(usedBytes) : (offlineMediaIds.size > 0 ? ($remoteServerEnabled ? `Manage in ${$remoteServerLabel} bar` : 'Saved offline copies') : 'No local files')}</span>
         </button>
         <button
           type='button'
@@ -2082,11 +2332,35 @@
 
   {#if showDrawer}
     <div class='details-drawer-layer' class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
-      <button type='button' class='drawer-scrim not-reactive' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
-      <div class='details-drawer' role='dialog' aria-modal='true' aria-label={selectedCard ? `${anilistClient.title(selectedCard.media)} episodes` : 'Show episodes'}>
+      <button
+        type='button'
+        class='drawer-scrim not-reactive'
+        tabindex='-1'
+        aria-label='Close details'
+        in:scrimFade|global={{ duration: 200 }}
+        out:scrimFade|global={{ duration: 160 }}
+        on:click={(e) => { if (!closedPopover(e)) closeDetails() }}
+      ></button>
+      <div
+        class='details-drawer'
+        bind:this={drawerDialogEl}
+        tabindex='-1'
+        role='dialog'
+        aria-modal='true'
+        aria-label={selectedCard ? `${anilistClient.title(selectedCard.media)} episodes` : 'Show episodes'}
+        in:drawerSlide|global={{ duration: 260, side: 'right' }}
+        out:drawerSlide|global={{ duration: 200, side: 'right', out: true }}
+        on:outrostart={(e) => {
+          if (!showDrawer) {
+            e.currentTarget.removeAttribute('aria-modal')
+            e.currentTarget.closest('.details-drawer-layer')?.classList.add('is-closing')
+          }
+        }}
+      >
         <LibraryDetailsPanel
           card={selectedCard}
           drawer
+          {scoreFormat}
           offlineEpisodeSet={selectedCard ? (offlineEpisodesByMedia.get(Number(selectedCard.media.id)) || null) : null}
           onPlay={handlePlay}
           onDownload={handleDownload}
@@ -2116,7 +2390,31 @@
     gap: 1.6rem;
   }
   .filter-input {
-    width: min(30rem, 30vw);
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: clamp(18rem, 19vw, 28rem);
+    height: var(--input-height, 3.2rem);
+  }
+  .filter-input :global(.lib-search-icon) {
+    left: 1rem;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .lib-search-input {
+    height: var(--input-height, 3.2rem);
+    padding-left: 3.3rem !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--dark-color-light) !important;
+    color: hsla(var(--white-color-hsl), 0.94);
+    transition: background-color 0.14s ease;
+  }
+  .lib-search-input:focus {
+    background: var(--dark-color-very-light) !important;
+  }
+  @media (max-width: 1360px) {
+    .lib-filter-sort {
+      display: none;
+    }
   }
   .library-split {
     gap: 1.5rem;
@@ -2141,6 +2439,9 @@
   .details-drawer-layer.under-window {
     z-index: 40;
   }
+  .details-drawer-layer:global(.is-closing) {
+    pointer-events: none;
+  }
   .details-drawer-layer {
     position: fixed;
     top: 0;
@@ -2154,7 +2455,7 @@
   /* A computer with a mouse: the panel stays under the sidebar and the mini player, as before it was drawn over the whole app
      (review of 4 Dec). */
   @media (hover: hover) and (pointer: fine) {
-    :global(:root:not(.tv)) .details-drawer-layer:not(.under-window) {
+    :global(:root:not(.tv):not(.phone)) .details-drawer-layer:not(.under-window) {
       z-index: 54;
     }
   }
@@ -2166,7 +2467,7 @@
     bottom: 0;
     left: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.5);
     padding: 0;
     scale: 1 !important;
   }
@@ -2176,16 +2477,7 @@
     width: min(42rem, 92vw);
     height: 100%;
     box-shadow: -1.2rem 0 3.2rem rgba(0, 0, 0, 0.45);
-    animation: drawer-slide-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  @keyframes drawer-slide-in {
-    from { transform: translateX(28px); opacity: 0.75; }
-    to { transform: translateX(0); opacity: 1; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .details-drawer {
-      animation: none;
-    }
+    will-change: transform;
   }
   /* A phone: the panel takes the whole width, so its buttons keep their whole labels (360-pixel phone look of 3 Dec). */
   @media (max-width: 575px) {
@@ -2245,6 +2537,10 @@
   .sort-btn:hover {
     color: #fff;
   }
+  .sk-sort-head {
+    cursor: default;
+    pointer-events: none;
+  }
   /* The Title heading with the notes' order button at its end. */
   .head-cell.with-note {
     display: flex;
@@ -2264,88 +2560,6 @@
   .sort-note.active {
     color: #fff;
   }
-  /* The notes of the tab's shows, each a filter: one row that scrolls sideways where it has no room. */
-  .note-filters {
-    gap: 0.6rem;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    white-space: nowrap;
-  }
-  .note-filters::-webkit-scrollbar {
-    display: none;
-  }
-  .note-chip {
-    --note-hue: #94a3b8;
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 0.6rem;
-    max-width: 24rem;
-    height: 2.8rem;
-    padding: 0 1rem;
-    border: 0;
-    border-radius: 0.5rem;
-    background: hsla(0, 0%, 100%, 0.05);
-    box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.08);
-    color: rgba(255, 255, 255, 0.72);
-    font: inherit;
-    font-size: 1.3rem;
-    font-weight: 600;
-    line-height: 1.3;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease, box-shadow 0.12s ease, color 0.12s ease;
-  }
-  .note-chip:hover,
-  .note-chip:focus-visible {
-    background: hsla(0, 0%, 100%, 0.1);
-    color: #fff;
-  }
-  .note-chip.on {
-    background: hsla(0, 0%, 100%, 0.16);
-    box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.3);
-    color: #fff;
-  }
-  /* A note's own chip, in the colour it has on the rows (plain fallbacks for WebView < 111 before color-mix). */
-  .note-chip.tinted {
-    background: hsla(var(--white-color-hsl), 0.08);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.16);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .note-chip.tinted:hover,
-  .note-chip.tinted:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.14);
-  }
-  .note-chip.tinted.on {
-    background: hsla(var(--white-color-hsl), 0.22);
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.4);
-    color: #fff;
-  }
-  @supports (color: color-mix(in srgb, red, blue)) {
-    .note-chip.tinted {
-      background: color-mix(in srgb, var(--note-hue) 14%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 26%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
-    }
-    .note-chip.tinted:hover,
-    .note-chip.tinted:focus-visible {
-      background: color-mix(in srgb, var(--note-hue) 26%, transparent);
-    }
-    .note-chip.tinted.on {
-      background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-hue) 80%, transparent);
-      color: #fff;
-    }
-  }
-  .note-chip-label {
-    min-width: 0;
-  }
-  .note-chip-count {
-    flex: none;
-    font-variant-numeric: tabular-nums;
-    opacity: 0.7;
-  }
   .sort-center {
     justify-content: center;
   }
@@ -2361,25 +2575,14 @@
     .sort-btn {
       min-height: 4.2rem;
     }
-    .note-chip {
-      height: 3.8rem;
-      padding: 0 1.3rem;
-      font-size: 1.4rem;
-    }
   }
   /* A TV: column names big enough to read from the sofa (review of 4 Dec). */
   :global(:root.tv) .head-cell {
     font-size: 1.4rem;
   }
-  :global(:root.tv) .note-chip {
-    font-size: 1.45rem;
-  }
   @media (hover: none) and (pointer: none) {
     .head-cell {
       font-size: 1.4rem;
-    }
-    .note-chip {
-      font-size: 1.45rem;
     }
   }
   @media (max-width: 1100px) {
@@ -2475,13 +2678,34 @@
     }
   }
   /* Desktop / TV Library sort, filter, refresh, and active-chip controls. */
+  .lib-toolbar-btn {
+    height: var(--input-height, 3.2rem);
+    min-height: var(--input-height, 3.2rem);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.88);
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .lib-toolbar-btn:not(:disabled):not(.is-open):hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
+    .lib-filter-btn.is-open:not(:disabled):hover {
+      background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    }
+  }
   .lib-filter-btn {
     gap: 0.55rem;
     padding: 0 1.2rem;
   }
+  .lib-random-btn {
+    gap: 0.55rem;
+    padding: 0 1.2rem;
+  }
   .lib-filter-btn.is-open {
-    background: var(--gray-color-light) !important;
-    color: #fff !important;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .lib-filter-sort {
     font-weight: 500;
@@ -2495,16 +2719,36 @@
     min-width: 1.8rem;
     height: 1.8rem;
     padding: 0 0.45rem;
-    border-radius: 999px;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.16);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-size: 1.15rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
   .lib-refresh-btn {
-    width: 4rem;
+    width: var(--input-height, 3.2rem);
     padding: 0;
+  }
+  .lib-offline-btn {
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.78);
+    font-weight: 600;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .lib-offline-btn:not(.active):hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
+    .lib-offline-btn.active:hover {
+      background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    }
+  }
+  .lib-offline-btn.active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .desktop-facets {
     gap: 0.8rem 1.2rem;
@@ -2529,6 +2773,19 @@
     white-space: nowrap;
     margin-left: 0.4rem;
   }
+  .facet-home-sync,
+  .clear-facet-btn {
+    border-radius: var(--base-border-radius, 0.4rem);
+    text-decoration: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .facet-home-sync:hover,
+    .clear-facet-btn:hover {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl)) !important;
+    }
+  }
   :global(:root.tv) .facet-home-hint {
     font-size: 1.35rem;
   }
@@ -2546,10 +2803,30 @@
     width: auto;
     flex-shrink: 0;
     padding: 0 1.2rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.82);
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .avail-tab:not(.active):not(:disabled):hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   .avail-tab.active {
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .avail-tab:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .avail-tab:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .select-filters {
     gap: 0.5rem;
@@ -2585,16 +2862,17 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     scale: 1 !important;
     transition: background-color 0.12s ease;
   }
   @media (hover: hover) {
     .active-chip:hover {
-      background: var(--dark-color-very-light);
+      background: var(--phone-press-filled, hsl(212, 8%, 36%));
     }
   }
   .active-chip-clear {
@@ -2608,6 +2886,7 @@
     color: hsla(var(--white-color-hsl), 0.72);
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     scale: 1 !important;
     transition: background-color 0.12s ease, color 0.12s ease;
@@ -2633,19 +2912,26 @@
     position: relative;
     border: 0;
     padding: 0.5rem 1rem;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     scale: 1 !important;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.14s ease;
   }
   @media (hover: hover) {
     .hidden-recovery-btn:hover {
-      background: var(--gray-color-light);
+      background: var(--dark-color-very-light);
     }
+  }
+  :global(:root.tv) .hidden-recovery-btn:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .active-chip,
   :global(:root.tv) .active-chip-clear,
@@ -2719,17 +3005,17 @@
     height: 3.8rem;
     padding: 0 1.6rem;
     border: 0;
-    border-radius: 0.4rem;
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsl(var(--white-color-hsl));
+    color: var(--dark-color);
     font-size: 1.35rem;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   @media (hover: hover) {
     .lib-empty-onboarding-primary:hover {
-      background: var(--dark-color-very-light);
+      background: var(--white-color-dim);
     }
   }
   .lib-empty-onboarding-secondary {
@@ -2738,18 +3024,30 @@
     height: 3.8rem;
     padding: 0 1.4rem;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 1.35rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   @media (hover: hover) {
     .lib-empty-onboarding-secondary:hover {
       background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
     }
+  }
+  :global(:root.tv) .lib-empty-onboarding-primary {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    color: #ffffff !important;
+  }
+  :global(:root.tv) .lib-empty-onboarding-primary:focus,
+  :global(:root.tv) .lib-empty-onboarding-secondary:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.phone) .lib-empty-onboarding {
     max-width: 320px;
@@ -2777,6 +3075,9 @@
   :global(:root.phone) .lib-empty-onboarding-primary {
     min-width: 112px;
     padding: 0 16px;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+    font-weight: 600;
   }
   :global(:root.phone) .lib-empty-onboarding-secondary {
     min-width: 96px;
@@ -2801,7 +3102,7 @@
   .m-header {
     padding-top: max(10px, var(--safe-area-top, 0px));
     padding-left: var(--phone-gutter, 14px);
-    padding-right: var(--phone-gutter, 14px);
+    padding-right: calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-right, 0px) - var(--safe-area-navigation-right, 0px))));
     padding-bottom: 8px;
     display: flex;
     flex-direction: column;
@@ -2882,7 +3183,7 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 999px;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsl(var(--white-color-hsl));
     color: var(--phone-bg, var(--dark-color));
     font-size: 10px;
@@ -2938,6 +3239,10 @@
     font-size: 16px;
     line-height: 20px;
     outline: none;
+  }
+  .m-search-input:focus-visible {
+    border-radius: 0.4rem;
+    box-shadow: none !important;
   }
   .m-search-input::-webkit-search-cancel-button,
   .m-search-input::-webkit-search-decoration {
@@ -3001,6 +3306,7 @@
   }
   .m-select-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
@@ -3022,6 +3328,7 @@
     white-space: nowrap;
     cursor: pointer;
     scale: 1 !important;
+    transition: background-color 0.12s ease;
   }
   .m-select-btn::after {
     content: '';
@@ -3059,52 +3366,146 @@
     flex-direction: column;
     gap: 8px;
     padding-bottom: 16px;
+    animation: lib-list-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes lib-list-in {
+    from { opacity: 0; transform: translate3d(0, 8px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  .lib-empty-filter,
+  .lib-empty-status,
+  .lib-empty-onboarding {
+    animation: lib-list-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .m-load-sentinel {
+    grid-column: 1 / -1;
     height: 1px;
     width: 100%;
   }
+  /* Mirrors LibraryMobileCard.svelte (.m-card-main / .m-poster / .m-body / .m-progress / .m-actions). */
   .m-skeleton-card {
     display: flex;
+    align-items: stretch;
     gap: 12px;
     padding: 10px 12px;
     border-radius: 0.4rem;
     background: var(--phone-surface-1, var(--dark-color-light));
   }
+  @media (prefers-reduced-motion: reduce) {
+    .m-card-list,
+    .lib-empty-filter,
+    .lib-empty-status,
+    .lib-empty-onboarding {
+      animation: none !important;
+    }
+  }
+  :global(:root.tv) .lib-empty-filter,
+  :global(:root.tv) .lib-empty-status,
+  :global(:root.tv) .lib-empty-onboarding {
+    animation: none !important;
+  }
   .m-skel-poster {
     width: 60px;
     height: 87px;
     flex-shrink: 0;
+    align-self: flex-start;
     border-radius: 0.4rem;
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   .m-skel-body {
     flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-top: 2px;
   }
-  .m-skel-line {
-    height: 16px;
-    border-radius: 0.4rem;
+  .m-skel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 19px;
+  }
+  .m-skel-title {
+    height: 15px;
+    border-radius: 0.35rem;
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
-  .m-skel-w70 { width: 70%; }
-  .m-skel-w45 { width: 45%; height: 14px; }
-  .m-skel-bar {
-    height: 6px;
+  .m-skel-more {
+    width: 16px;
+    height: 16px;
+    border-radius: 0.35rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    flex-shrink: 0;
+  }
+  .m-skel-meta {
+    height: 13px;
+    margin: 1.5px 0;
+    border-radius: 0.3rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-skel-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 16px;
+  }
+  .m-skel-bars {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .m-skel-lane-main {
+    height: 7px;
     width: 100%;
     border-radius: 999px;
     background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-skel-lane-disk {
+    height: 4px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .m-skel-ep-num {
+    width: 44px;
+    height: 12px;
+    border-radius: 0.3rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    flex-shrink: 0;
+  }
+  .m-skel-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin-top: 2px;
   }
   .m-skel-btn {
-    width: 96px;
+    width: 104px;
     height: 36px;
     border-radius: 0.4rem;
     background: var(--phone-surface-2, var(--dark-color-very-light));
-    margin-top: 2px;
+  }
+  .m-skel-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .m-skel-step {
+    width: 36px;
+    height: 36px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  @media (max-width: 359px) {
+    .m-skeleton-card {
+      gap: 10px;
+      padding: 10px;
+    }
   }
 
   /* Native mobile BottomSheet sections for Sort & Filter and More actions. */
@@ -3120,6 +3521,23 @@
     justify-content: space-between;
     gap: 8px;
     margin-bottom: 8px;
+  }
+  .m-sheet-head-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .facet-home-sync {
+    font-size: 1.2rem;
+    padding: 0 0.5rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    text-decoration: none;
+  }
+  .facet-home-sync:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .m-sheet-label {
     font-size: 13px;
@@ -3169,6 +3587,9 @@
     flex-wrap: wrap;
     gap: 8px;
   }
+  .m-sheet-notes .m-sheet-chip {
+    min-width: 44px;
+  }
   .m-sheet-chip {
     position: relative;
     display: inline-flex;
@@ -3190,11 +3611,17 @@
     scale: 1 !important;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
+  @media (max-width: 359px) {
+    .m-sheet-chip {
+      padding: 0 8px;
+    }
+  }
   .m-sheet-chip-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .m-sheet-chip::after {
     content: '';
@@ -3320,6 +3747,10 @@
   }
   .m-action-row-meta {
     flex-shrink: 0;
+    max-width: 48%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
@@ -3342,7 +3773,7 @@
     left: -4px;
   }
   :global(:root.phone) .active-chip:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
+    background: var(--phone-press-filled, hsl(212, 8%, 36%));
   }
   :global(:root.phone) .active-chip-clear {
     height: 32px;
@@ -3378,7 +3809,7 @@
     margin: 0 !important;
     padding-top: 2px !important;
     padding-left: var(--phone-gutter, 14px) !important;
-    padding-right: var(--phone-gutter, 14px) !important;
+    padding-right: calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-right, 0px) - var(--safe-area-navigation-right, 0px)))) !important;
     padding-bottom: 0 !important;
   }
   :global(:root.phone) .list-pane {
@@ -3429,8 +3860,20 @@
     }
     :global(:root.phone) .m-card-list {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
       gap: 8px;
+      padding-bottom: calc(16px + var(--safe-area-gesture-bottom, 0px));
+    }
+    :global(:root.phone) .details-drawer {
+      max-width: 560px;
+    }
+  }
+  @media (min-width: 769px) {
+    :global(:root.phone) .m-card-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+      gap: 8px;
+      padding-bottom: calc(16px + var(--safe-area-gesture-bottom, 0px));
     }
     :global(:root.phone) .details-drawer {
       max-width: 560px;
@@ -3484,18 +3927,24 @@
     font-size: inherit;
     line-height: inherit;
     border: 0;
-    text-decoration: underline dotted;
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 0 0.4rem;
+    text-decoration: none;
+  }
+  .other-link:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .delete-action-btn {
+    border-radius: var(--base-border-radius, 0.4rem);
     background: hsl(352, 68%, 42%);
-    border: 0.1rem solid hsla(352, 85%, 64%, 0.35);
-    color: #fff;
+    border: 0;
+    color: hsl(var(--white-color-hsl));
     font-weight: 600;
   }
   .delete-action-btn:hover:not(:disabled) {
     background: hsl(352, 74%, 48%);
-    border-color: hsla(352, 88%, 70%, 0.5);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   @media (pointer: coarse) {
     .storage-line .btn:not(.other-link) { height: 3.8rem; line-height: 3.8rem; }
@@ -3544,12 +3993,6 @@
       min-height: 0;
       margin-bottom: 0.6rem !important;
     }
-    .note-filters {
-      margin-bottom: 0.6rem !important;
-    }
-    .note-chip {
-      height: 3.2rem;
-    }
     .temp-folder {
       margin-bottom: 0.6rem !important;
     }
@@ -3575,14 +4018,12 @@
     transition: none !important;
     opacity: 1 !important;
   }
-  :global(:root.tv) .note-filters {
-    padding-top: 0.35rem;
-    padding-bottom: 0.35rem;
+  :global(:root.tv) .lib-filter-btn:focus .lib-filter-count {
+    background: rgba(14, 16, 21, 0.14) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .note-chip {
-    transition: background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .note-chip:focus,
+  :global(:root.tv) .active-chip:focus,
+  :global(:root.tv) .active-chip-clear:focus,
   :global(:root.tv) .sort-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -3593,9 +4034,51 @@
   :global(:root.tv) .sort-btn:focus {
     border-radius: 0.5rem;
   }
-  :global(:root.tv) .note-chip:focus .note-chip-count,
   :global(:root.tv) .sort-btn:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 0.8;
+  }
+  .m-head-btn,
+  .m-select-btn,
+  .m-sheet-chip,
+  .m-action-row,
+  .m-sheet-primary,
+  .m-sheet-secondary,
+  .active-chip,
+  .hidden-recovery-btn,
+  .lib-empty-btn {
+    transition: background-color 0.12s ease, color 0.12s ease, transform 95ms ease;
+  }
+  .m-head-btn:active {
+    transform: scale(0.92);
+  }
+  .active-chip:active {
+    transform: scale(0.95);
+  }
+  .m-select-btn:not(:disabled):active,
+  .m-sheet-chip:active,
+  .hidden-recovery-btn:active,
+  .lib-empty-btn:active {
+    transform: scale(0.96);
+  }
+  .m-sheet-primary:active,
+  .m-sheet-secondary:active {
+    transform: scale(0.97);
+  }
+  .m-action-row:not(:disabled):active {
+    transform: scale(0.985);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .m-head-btn:active,
+    .active-chip:active,
+    .m-select-btn:not(:disabled):active,
+    .m-sheet-chip:active,
+    .hidden-recovery-btn:active,
+    .lib-empty-btn:active,
+    .m-sheet-primary:active,
+    .m-sheet-secondary:active,
+    .m-action-row:not(:disabled):active {
+      transform: none;
+    }
   }
 </style>

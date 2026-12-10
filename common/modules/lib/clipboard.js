@@ -2,7 +2,7 @@ import { toast } from 'svelte-sonner'
 
 export function copyToClipboard(text, detail) {
   if (!text) return
-  navigator.clipboard.writeText(text)
+  navigator.clipboard?.writeText?.(text)?.catch?.(() => {})
   toast(detail ? `Copied ${detail}` : 'Copied', { duration: 5_000 })
 }
 

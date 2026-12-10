@@ -331,7 +331,20 @@ function ensureListener () {
           paused: payload.paused,
           doSeek: !!payload.doSeek,
           driftOnly: !!payload.driftOnly,
-          setBy: payload.setBy
+          setBy: payload.setBy,
+          sentAt: payload.sentAt
+        }
+      }))
+      return
+    }
+    if (event === 'syncHeartbeat' && payload) {
+      syncplayEmitter.dispatchEvent(new CustomEvent('syncheartbeat', {
+        detail: {
+          time: payload.position,
+          paused: !!payload.paused,
+          setBy: payload.setBy,
+          sentAt: payload.sentAt,
+          rttMs: payload.rttMs
         }
       }))
       return
@@ -549,17 +562,18 @@ export async function playEpisodeInShiru (candidate, { navigate = true, noPicker
 /**
  * Local player explicit play/pause/seek -> Syncplay (suppressed when matching a remote apply, scrub, or internal audio seek).
  * Also forwards play/pause while reconnecting so the client re-asserts it once reconnected.
- * @param {{ type?: string, time: number, paused: boolean, doSeek?: boolean }} detail
+ * @param {{ type?: string, time: number, paused: boolean, doSeek?: boolean, skipGuard?: boolean }} detail
  * @returns {boolean} true if actually reported to Syncplay (false if suppressed or inactive)
  */
 export function reportLocalPlayer (detail) {
   if (!syncplayState.value?.connected && !syncplayState.value?.reconnecting) return false
   if (!isViewingSyncplayPlayer()) return false
   const type = detail.type || (detail.doSeek ? 'seeked' : (detail.paused ? 'pause' : 'play'))
-  if (syncplayGuard.shouldSuppress({ type, time: detail.time, paused: detail.paused })) return false
+  if (!detail.skipGuard && syncplayGuard.shouldSuppress({ type, time: detail.time, paused: detail.paused })) return false
+  const exactPos = Math.round(Math.max(0, Number(detail.time) || 0) * 1000) / 1000
   SYNCPLAY.setPlaystate({
     paused: !!detail.paused,
-    position: Number(detail.time) || 0,
+    position: exactPos,
     doSeek: !!detail.doSeek
   })
   return true
@@ -572,25 +586,29 @@ export function reportLocalPlayer (detail) {
  */
 export function forceReportPlaystate (detail) {
   if (!syncplayState.value?.connected && !syncplayState.value?.reconnecting) return
+  const exactPos = Math.round(Math.max(0, Number(detail.time) || 0) * 1000) / 1000
   SYNCPLAY.setPlaystate({
     paused: !!detail.paused,
-    position: Number(detail.time) || 0,
+    position: exactPos,
     doSeek: !!detail.doSeek
   })
 }
 
 /**
- * Continuous playback position heartbeat (throttled ~500ms) so Syncplay pings carry the true live position.
- * @param {{ time: number, paused: boolean }} detail
+ * Continuous playback position heartbeat (throttled ~250ms) so Syncplay pings carry the true live position.
+ * @param {{ time: number, paused: boolean, rate?: number }} detail
  */
 export function reportPlayerPosition (detail) {
   if (!syncplayState.value?.connected) return
   if (!isViewingSyncplayPlayer()) return
   const now = Date.now()
-  if (now - lastPositionTickAt < 500) return
+  if (now - lastPositionTickAt < 250) return
   lastPositionTickAt = now
+  const exactPos = Math.round(Math.max(0, Number(detail.time) || 0) * 1000) / 1000
+  const rate = Number(detail.rate)
   SYNCPLAY.updatePosition({
-    position: Number(detail.time) || 0
+    position: exactPos,
+    ...(Number.isFinite(rate) && rate > 0 ? { rate } : {})
   })
 }
 

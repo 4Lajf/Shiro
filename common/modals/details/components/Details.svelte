@@ -6,22 +6,20 @@
   import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
   import { click } from '@/modules/lib/click.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { SUPPORTS } from '@/modules/support.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
 
   /** The show's facts, genres and tags in one panel under the hero: the facts as equal cells across its whole width (a small
-   * label over the value: season, status, studio, source, start date, short romaji synonym), then the genres and the tags in
-   * one wrapping line (genres first and filled, tags after them and only outlined). No scrollbars; a long tag list folds behind
-   * "N more". Under them, "More details" opens the remaining non-duplicate AniList facts: episode duration, end date, country,
-   * distinct mean score, favourites, hashtag, producers, other synonyms, rankings and official links. */
+   * label over the value: season, studio, source, start date), then a single non-wrapping row of filled genre chips, recessed
+   * preview tags and a "+N" expander that reveals the full ranked tag grid with share bars. Under them, "More details" opens
+   * the remaining non-duplicate AniList facts: episode duration, end date, country, distinct mean score, favourites, hashtag,
+   * producers, synonyms, rankings and official links. */
   export let media = null
   export let alt = null
   export let hasSpoiler = false
   /** The show's extra details (anilistClient.detailsExtra), still loading or loaded. */
   export let extra = null
 
-  const TAGS_SHOWN = 12
   const countryMap = {
     JP: 'Japan',
     KR: 'South Korea',
@@ -67,32 +65,26 @@
   let allTags = false
   let revealedSpoilers = new Set()
   let tagsFor = null
-  /** How many tags fit on the single collapsed row beside the genres; null until measured. */
-  let tagRowLimit = null
-  /** On phone: how many genres + preview tags fit on the single collapsed row alongside "+N". */
-  let phoneGenreFit = null
-  let phoneTagFit = 0
+  /** How many genres + preview tags fit on the single collapsed row alongside "+N". */
+  let genreFit = null
+  let tagFit = 0
   $: if (media?.id !== tagsFor) {
     tagsFor = media?.id
     allTags = false
     revealedSpoilers = new Set()
-    tagRowLimit = null
-    phoneGenreFit = null
-    phoneTagFit = 0
+    genreFit = null
+    tagFit = 0
   }
-  $: effectiveTagLimit = tagRowLimit ?? TAGS_SHOWN
-  $: shownTags = allTags ? tags : tags.slice(0, effectiveTagLimit)
-  $: hiddenTagCount = Math.max(0, tags.length - effectiveTagLimit)
-  $: phonePreviewableTags = tags.filter((t) => completed || !(t.isGeneralSpoiler || t.isMediaSpoiler))
-  $: phoneShownGenres = allTags || phoneGenreFit == null ? genres : genres.slice(0, phoneGenreFit)
-  $: phoneShownInlineTags = allTags ? [] : phonePreviewableTags.slice(0, phoneTagFit)
-  $: phoneHiddenCount = Math.max(0, (genres.length - phoneShownGenres.length) + (tags.length - phoneShownInlineTags.length))
+  $: previewableTags = tags.filter((t) => completed || !(t.isGeneralSpoiler || t.isMediaSpoiler))
+  $: shownGenres = allTags || genreFit == null ? genres : genres.slice(0, genreFit)
+  $: shownInlineTags = allTags ? [] : previewableTags.slice(0, tagFit)
+  $: hiddenChipCount = Math.max(0, (genres.length - shownGenres.length) + (tags.length - shownInlineTags.length))
 
   /**
-   * Measures the single collapsed Genres + Tags row on phone so genres, a few preview tags (in a distinct style),
-   * and the "+N" expander always fit strictly on ONE line without wrapping.
+   * Measures the single collapsed Genres + Tags row so genres, preview tags (in a recessed style),
+   * and the "+N" expander always fit strictly on ONE line without wrapping across PC, TV, and phone.
    */
-  function watchPhoneChips (row, params) {
+  function watchMetaChips (row, params) {
     let current = params
     let stopped = false
 
@@ -104,11 +96,12 @@
       const width = Math.floor(row.getBoundingClientRect().width || row.clientWidth)
       if (width <= 0) return
 
-      const gap = 5
-      const scope = [...row.classList].filter((c) => c !== 'phone-chip-row')
+      const style = getComputedStyle(row)
+      const gap = parseFloat(style.columnGap) || 6
+      const scope = [...row.classList].filter((c) => c !== 'meta-chip-row' && c !== 'expanded' && c !== 'position-relative')
       const probe = document.createElement('div')
       probe.setAttribute('aria-hidden', 'true')
-      probe.style.cssText = 'position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap;display:flex;gap:5px'
+      probe.style.cssText = `position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap;display:flex;gap:${gap}px`
 
       const makeChip = (cls, text) => {
         const el = document.createElement('span')
@@ -119,18 +112,20 @@
       }
 
       const genreEls = genreList.map((g) => makeChip(['genre-chip'], g))
-      const tagEls = previewTags.slice(0, 6).map((t) => makeChip(['inline-tag-chip'], t.name))
-      const moreEl = makeChip(['phone-chip-more'], `+${Math.max(1, allCount)}`)
+      const tagEls = previewTags.slice(0, 12).map((t) => makeChip(['inline-tag-chip'], t.name))
+      const moreEl = makeChip(['chip-more'], `+${Math.max(1, allCount)}`)
+      const chevProbe = document.createElement('span')
+      chevProbe.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
+      moreEl.append(chevProbe)
 
       let gFit = 0
       let tFit = 0
       try {
         row.append(probe)
-        const moreW = Math.ceil(moreEl.getBoundingClientRect().width) + 16
+        const moreW = Math.ceil(moreEl.getBoundingClientRect().width) + 2
         const gWidths = genreEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
         const tWidths = tagEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
 
-        // First try fitting genres + tags without "+N" if everything fits on one line.
         const totalAllTags = current?.totalTags || 0
         let used = 0
         let count = 0
@@ -143,7 +138,7 @@
           count += 1
           gFit += 1
         }
-        // Only add inline tags if all genres fit on the row.
+        // Only add inline preview tags if all genres fit on the row.
         if (gFit === gWidths.length) {
           for (let i = 0; i < tWidths.length; i += 1) {
             const next = used + (count > 0 ? gap : 0) + tWidths[i]
@@ -158,8 +153,8 @@
       } finally {
         probe.remove()
       }
-      if (gFit !== phoneGenreFit) phoneGenreFit = gFit
-      if (tFit !== phoneTagFit) phoneTagFit = tFit
+      if (gFit !== genreFit) genreFit = gFit
+      if (tFit !== tagFit) tagFit = tFit
     }
 
     const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure())
@@ -182,117 +177,6 @@
 
   function revealSpoiler (name) {
     revealedSpoilers = new Set([...revealedSpoilers, name])
-  }
-
-  /**
-   * Watches the genres & tags row and computes how many tags fit on the first row alongside the genres,
-   * reserving room for the "N more" button whenever tags remain hidden (ported from lycoris-cafe-v2).
-   */
-  function watchChips (list, params) {
-    let current = params
-    let stopped = false
-
-    const measure = () => {
-      if (stopped || !list?.isConnected) return
-      const allOfThem = current?.tags || []
-      const genreList = current?.genres || []
-      const style = getComputedStyle(list)
-      const rectWidth = list.getBoundingClientRect().width
-      const width = Math.min(list.clientWidth, rectWidth || list.clientWidth)
-      if (width <= 0) {
-        tagRowLimit = null
-        return
-      }
-      if (allOfThem.length === 0) {
-        tagRowLimit = 0
-        return
-      }
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
-      const available = width - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
-      const gap = parseFloat(style.columnGap) || 0.6 * rem
-
-      let used = 0
-      let onRow = 0
-      if (genreList.length > 0) {
-        for (const item of list.querySelectorAll(':scope > .chip.genre')) {
-          const itemWidth = item.getBoundingClientRect().width
-          if (itemWidth <= 0) continue
-          used += (onRow > 0 ? gap : 0) + itemWidth
-          onRow += 1
-        }
-      }
-
-      const scope = [...list.classList].filter((name) => name !== 'chips' && name !== 'split')
-      const probe = document.createElement('div')
-      probe.setAttribute('aria-hidden', 'true')
-      probe.style.cssText = 'position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap'
-      const copies = []
-      const isDone = !!current?.completed
-      for (const tag of allOfThem) {
-        const isSpoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler) && !isDone
-        const chip = document.createElement(isSpoiler ? 'button' : 'span')
-        chip.className = ['chip', 'tag', ...(isSpoiler ? ['spoiler'] : []), ...scope].join(' ')
-        if (isSpoiler) {
-          chip.tabIndex = -1
-          const icon = document.createElement('span')
-          icon.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
-          chip.append(icon)
-        }
-        const inner = document.createElement('span')
-        inner.className = ['tag-inner', ...scope].join(' ')
-        inner.append(tag.name)
-        if (tag.rank != null) {
-          const rank = document.createElement('span')
-          rank.className = ['tag-rank', ...scope].join(' ')
-          rank.textContent = `${tag.rank}%`
-          inner.append(rank)
-        }
-        chip.append(inner)
-        probe.append(chip)
-        copies.push(chip)
-      }
-      const moreCopy = document.createElement('button')
-      moreCopy.tabIndex = -1
-      moreCopy.className = ['chip', 'more', ...scope].join(' ')
-      moreCopy.textContent = `${allOfThem.length} more`
-      probe.append(moreCopy)
-
-      let fit = 0
-      try {
-        list.append(probe)
-        const moreWidth = Math.ceil(moreCopy.getBoundingClientRect().width)
-        for (let i = 0; i < copies.length; i += 1) {
-          const chipWidth = Math.ceil(copies[i].getBoundingClientRect().width)
-          const next = used + (onRow > 0 ? gap : 0) + chipWidth
-          const withMore = i < copies.length - 1 ? next + gap + moreWidth : next
-          if (withMore > available) break
-          used = next
-          onRow += 1
-          fit += 1
-        }
-      } finally {
-        probe.remove()
-      }
-      if (fit !== tagRowLimit) tagRowLimit = fit
-    }
-
-    const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure())
-    resizes?.observe(list)
-    requestAnimationFrame(measure)
-    if (typeof document !== 'undefined' && document.fonts) {
-      document.fonts.ready.then(() => { if (!stopped) measure() })
-    }
-
-    return {
-      update (nextParams) {
-        current = nextParams
-        requestAnimationFrame(measure)
-      },
-      destroy () {
-        stopped = true
-        resizes?.disconnect()
-      }
-    }
   }
 
   // The rest of AniList's facts, behind "More details". What the page's copy of the show has is shown at once; the rest (mean
@@ -429,29 +313,29 @@
         </dl>
       </div>
     {/if}
-    {#if SUPPORTS.isPhone && (genres.length || tags.length)}
-      <!-- A phone: genres and top tags share ONE single row (genres filled, tags recessed), with "+N" expanding all tags below. -->
-      <div class='phone-meta' class:split={stats.length || facts.length}>
+    {#if genres.length || tags.length}
+      <!-- Genres and preview tags share ONE single row (genres filled, tags recessed), with "+N" expanding the ranked tag grid below. -->
+      <div class='meta-chips-wrap' class:split={stats.length || facts.length}>
         <div
-          class='phone-chip-row position-relative'
+          class='meta-chip-row position-relative'
           class:expanded={allTags}
-          use:watchPhoneChips={{ id: media?.id, genres, previewTags: phonePreviewableTags, totalTags: tags.length }}
+          use:watchMetaChips={{ id: media?.id, genres, previewTags: previewableTags, totalTags: tags.length }}
         >
-          {#each phoneShownGenres as genre (genre)}
+          {#each shownGenres as genre (genre)}
             <span class='genre-chip select-all'>{genre}</span>
           {/each}
-          {#each phoneShownInlineTags as tag (tag.name)}
+          {#each shownInlineTags as tag (tag.name)}
             <span class='inline-tag-chip select-all'>{tag.name}</span>
           {/each}
-          {#if allTags || phoneHiddenCount > 0}
+          {#if allTags || hiddenChipCount > 0}
             <button
               type='button'
-              class='phone-chip-more not-reactive'
+              class='chip-more not-reactive pointer'
               aria-expanded={allTags}
               on:click={() => { allTags = !allTags }}
             >
-              <span>{allTags ? 'Less' : `+${phoneHiddenCount}`}</span>
-              <ChevronDown size='12' class={allTags ? 'phone-chip-chev up' : 'phone-chip-chev'} />
+              <span>{allTags ? 'Less' : `+${hiddenChipCount}`}</span>
+              <ChevronDown size='1.3rem' class={allTags ? 'chip-chev up' : 'chip-chev'} />
             </button>
           {/if}
         </div>
@@ -461,41 +345,18 @@
               {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
               {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
               {#if blurred}
-                <button type='button' class='tag-row spoiler' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
-                  <EyeOff size='12' class='spoiler-icon' />
+                <button type='button' class='tag-row spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+                  <EyeOff size='1.25rem' class='spoiler-icon' />
                   <span class='tag-name text-spoiler'>{tag.name}</span>
                 </button>
               {:else}
-                <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%'>
+                <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%' title={spoiler ? 'Spoiler tag' : undefined}>
                   <span class='tag-name'>{tag.name}</span>
                   {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
                 </div>
               {/if}
             {/each}
           </div>
-        {/if}
-      </div>
-    {:else if genres.length || tags.length}
-      <div class='chips position-relative' class:split={stats.length || facts.length} use:watchChips={{ id: media?.id, genres, tags, completed }}>
-        {#each genres as genre (genre)}
-          <span class='chip genre select-all'>{genre}</span>
-        {/each}
-        {#each shownTags as tag (tag.name)}
-          {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
-          {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
-          {#if blurred}
-            <button type='button' class='chip tag spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
-              <EyeOff size='1.3rem' class='spoiler-icon' />
-              <span class='text-spoiler'>{tag.name}{#if tag.rank != null} {tag.rank}%{/if}</span>
-            </button>
-          {:else}
-            <span class='chip tag select-all' title={spoiler ? 'Spoiler tag' : undefined}><span class='tag-inner'>{tag.name}{#if tag.rank != null}<span class='tag-rank'>{tag.rank}%</span>{/if}</span></span>
-          {/if}
-        {/each}
-        {#if hiddenTagCount > 0}
-          <button type='button' class='chip more pointer' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
-            {allTags ? 'Fewer' : `${hiddenTagCount} more`}
-          </button>
         {/if}
       </div>
     {/if}
@@ -641,67 +502,145 @@
   .split {
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Genres and tags share one tight row (collapsed to 1 line via watchChips). */
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: .5rem;
+  /* Single-row genres + recessed preview tags with "+N" expanding the ranked tag grid below. */
+  .meta-chips-wrap {
     padding: 1rem 1.4rem;
   }
-  .chip {
+  .meta-chip-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .6rem;
+    overflow: hidden;
+  }
+  .meta-chip-row.expanded {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .genre-chip {
     display: inline-flex;
     align-items: center;
-    gap: .45rem;
-    height: 2.6rem;
-    padding: 0 1rem;
-    border: var(--base-border-width, 1px) solid transparent;
-    border-radius: 99rem;
+    flex-shrink: 0;
+    height: 2.7rem;
+    padding: 0 1.05rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--gray-color-light);
+    color: #ffffff;
     font-size: 1.25rem;
+    font-weight: 600;
     line-height: 1;
     white-space: nowrap;
-    background: transparent;
   }
-  .chip.genre {
-    padding: 0 1.3rem;
-    color: hsl(var(--white-color-hsl));
-    font-weight: 600;
-    background: hsla(var(--white-color-hsl), 0.1);
-  }
-  .chip.tag {
-    color: hsla(var(--white-color-hsl), 0.7);
-    border-color: hsla(var(--white-color-hsl), 0.1);
-  }
-  .tag-inner {
+  .inline-tag-chip {
     display: inline-flex;
-    align-items: baseline;
-    gap: .5rem;
-  }
-  .tag-rank {
-    font-size: 1.15rem;
+    align-items: center;
+    flex-shrink: 0;
+    height: 2.7rem;
+    padding: 0 .95rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.25rem;
     font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .chip-more {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    flex-shrink: 0;
+    height: 2.7rem;
+    padding: 0 .95rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.86);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.42);
+    white-space: nowrap;
+    outline: none;
+    scale: 1 !important;
+    transition: background-color .14s ease, color .14s ease;
   }
-  /* A spoiler tag keeps its place and its length, unreadable until it is clicked. */
-  .chip.spoiler {
-    border-style: dashed;
-    border-color: hsla(var(--white-color-hsl), 0.16);
+  .chip-more:hover,
+  .chip-more:focus-visible {
+    background: var(--gray-color-light);
+    color: #ffffff;
   }
-  .chip.spoiler :global(.spoiler-icon) {
+  .chip-more:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .chip-more :global(.chip-chev) {
+    opacity: 0.72;
+    transition: rotate 0.16s ease;
+  }
+  .chip-more :global(.chip-chev.up) {
+    rotate: 180deg;
+  }
+  .tag-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+    gap: .6rem;
+    margin-top: 1rem;
+  }
+  @media (max-width: 576px) {
+    .tag-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .tag-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    min-width: 0;
+    height: 3.1rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.84);
+    font-size: 1.25rem;
+    text-align: left;
+    overflow: hidden;
+    scale: 1 !important;
+    transition: background-color .14s ease, color .14s ease;
+  }
+  /* How much of the show the tag is, as a thin bar along the row's foot. */
+  .tag-row::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: var(--share, 0%);
+    height: 2px;
+    background: hsla(var(--white-color-hsl), 0.24);
+  }
+  .tag-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-share {
+    flex-shrink: 0;
+    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.48);
+  }
+  .tag-row.spoiler:hover,
+  .tag-row.spoiler:focus-visible {
+    background: var(--gray-color-light);
+    color: #ffffff;
+  }
+  .tag-row.spoiler :global(.spoiler-icon) {
     flex: none;
-    opacity: .55;
-  }
-  .chip.spoiler:hover, .chip.spoiler:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.07);
-  }
-  .chip.more {
-    padding: 0 .9rem;
-    font-weight: 500;
-    color: hsla(var(--white-color-hsl), 0.6);
-  }
-  .chip.more:hover, .chip.more:focus-visible {
-    color: hsl(var(--white-color-hsl));
-    background: hsla(var(--white-color-hsl), 0.07);
+    opacity: .6;
   }
   /* The rest of the show's facts: the same small label over its value as the top line, in as many columns as fit; the longer
      ones (studios, producers, other names, rankings, links) each on a line of their own. */
@@ -799,8 +738,8 @@
     .fact { min-width: auto; }
     .fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-    .tag-rank { font-size: 1.3rem; }
-    button.chip { min-height: 3.8rem; }
+    .tag-share { font-size: 1.25rem; }
+    .chip-more { min-height: 3.4rem; }
     /* The rankings, the site links and the "More details" switch readable on a phone, the links and the switch big enough for a thumb (review of 4 Dec). */
     .rank, .link, .more-toggle { font-size: 1.3rem; }
     .link, .more-toggle { height: auto; min-height: var(--button-height); }
@@ -808,28 +747,36 @@
   :global(:root.tv) .fact { min-width: auto; }
   :global(:root.tv) .fact dt { white-space: nowrap; }
   :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-  :global(:root.tv) .tag-rank { font-size: 1.3rem; }
+  :global(:root.tv) .tag-share { font-size: 1.25rem; }
   @media (hover: none) and (pointer: none) {
     .fact dt, .more-fact dt, .row-label { font-size: 1.3rem; }
     .fact { min-width: auto; }
     .fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-    .tag-rank { font-size: 1.3rem; }
+    .tag-share { font-size: 1.25rem; }
   }
   /* A TV: the labels over the facts, the genre and tag chips and a tag's share at the TV's text size (13 pixels at 960), each
      label still on one line ("Episode Duration" keeps a column wide enough; review of 4 Dec). The rankings, the site links and
      the "More details" switch too (review of 4 Dec). */
-  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .chip, :global(:root.tv) .tag-rank, :global(:root.tv) .rank, :global(:root.tv) .link, :global(:root.tv) .more-toggle { font-size: 1.35rem; }
+  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .genre-chip, :global(:root.tv) .inline-tag-chip, :global(:root.tv) .chip-more, :global(:root.tv) .tag-row, :global(:root.tv) .tag-share, :global(:root.tv) .rank, :global(:root.tv) .link, :global(:root.tv) .more-toggle { font-size: 1.35rem; }
   :global(:root.tv) .more-fact dt { white-space: nowrap; }
   :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
-  :global(:root.tv) .chip.more,
-  :global(:root.tv) .chip.spoiler,
+  :global(:root.tv) .genre-chip,
+  :global(:root.tv) .inline-tag-chip,
+  :global(:root.tv) .chip-more {
+    height: 3.1rem;
+  }
+  :global(:root.tv) .tag-row {
+    height: 3.5rem;
+  }
+  :global(:root.tv) .chip-more,
+  :global(:root.tv) .tag-row.spoiler,
   :global(:root.tv) .link,
   :global(:root.tv) .more-toggle {
     transition: background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .chip.more:focus,
-  :global(:root.tv) .chip.spoiler:focus,
+  :global(:root.tv) .chip-more:focus,
+  :global(:root.tv) .tag-row.spoiler:focus,
   :global(:root.tv) .link:focus,
   :global(:root.tv) .more-toggle:focus {
     outline: none !important;
@@ -838,15 +785,15 @@
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .chip.more:focus :global(svg),
-  :global(:root.tv) .chip.spoiler:focus :global(svg),
+  :global(:root.tv) .chip-more:focus :global(svg),
+  :global(:root.tv) .tag-row.spoiler:focus :global(svg),
   :global(:root.tv) .link:focus :global(svg),
   :global(:root.tv) .more-toggle:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 1;
   }
   @media (hover: none) and (pointer: none) {
-    .fact dt, .more-fact dt, .row-label, .chip, .tag-rank, .rank, .link, .more-toggle { font-size: 1.35rem; }
+    .fact dt, .more-fact dt, .row-label, .genre-chip, .inline-tag-chip, .chip-more, .tag-row, .tag-share, .rank, .link, .more-toggle { font-size: 1.35rem; }
     .more-fact dt { white-space: nowrap; }
     .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
   }
@@ -882,122 +829,46 @@
     font-size: 12.5px;
     margin-top: 1px;
   }
-  .phone-meta {
+  :global(:root.phone) .meta-chips-wrap {
     padding: 9px 11px;
   }
-  .phone-chip-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
+  :global(:root.phone) .meta-chip-row {
     gap: 5px;
-    overflow: hidden;
   }
-  .phone-chip-row.expanded {
-    flex-wrap: wrap;
-    overflow: visible;
-  }
-  .genre-chip {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
+  :global(:root.phone) .genre-chip {
     height: 25px;
     padding: 0 9px;
     border-radius: 0.4rem;
-    background: var(--gray-color-light);
-    color: #ffffff;
     font-size: 11.5px;
-    font-weight: 600;
-    white-space: nowrap;
   }
-  .inline-tag-chip {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
+  :global(:root.phone) .inline-tag-chip {
     height: 25px;
     padding: 0 8px;
     border-radius: 0.4rem;
-    background: var(--dark-color);
-    color: hsla(var(--white-color-hsl), 0.72);
     font-size: 11.5px;
-    font-weight: 500;
-    white-space: nowrap;
   }
-  .phone-chip-more {
-    display: inline-flex;
-    align-items: center;
+  :global(:root.phone) .chip-more {
     gap: 3px;
-    flex-shrink: 0;
     height: 25px;
+    min-height: 25px;
     padding: 0 8px;
-    border: 0;
     border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.84);
     font-size: 11.5px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    outline: none;
   }
-  .phone-chip-more:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none;
-  }
-  .phone-chip-more :global(.phone-chip-chev) {
-    opacity: 0.7;
-    transition: rotate 0.16s ease;
-  }
-  .phone-chip-more :global(.phone-chip-chev.up) {
-    rotate: 180deg;
-  }
-  .tag-grid {
-    display: grid;
+  :global(:root.phone) .tag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
     margin-top: 8px;
   }
-  .tag-row {
-    position: relative;
-    display: flex;
-    align-items: center;
+  :global(:root.phone) .tag-row {
     gap: 6px;
-    min-width: 0;
     height: 28px;
     padding: 0 8px;
-    border: 0;
     border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.82);
     font-size: 11.5px;
-    text-align: left;
-    overflow: hidden;
   }
-  /* How much of the show the tag is, as a thin bar along the row's foot. */
-  .tag-row::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: var(--share, 0%);
-    height: 2px;
-    background: hsla(var(--white-color-hsl), 0.22);
-  }
-  .tag-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tag-share {
-    flex-shrink: 0;
+  :global(:root.phone) .tag-share {
     font-size: 10.5px;
-    font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.45);
-  }
-  .tag-row.spoiler :global(.spoiler-icon) {
-    flex: none;
-    opacity: .55;
   }
   :global(:root.phone) .more-panel {
     padding: 10px 11px;

@@ -1,13 +1,18 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-svelte'
+  import { ChevronLeft, ChevronRight, RefreshCw, Copy, Plus, SlidersHorizontal } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import Spinner from '@/components/Spinner.svelte'
+  import BottomSheet from '@/components/BottomSheet.svelte'
   import { status } from '@/modules/networking.js'
   import { modal } from '@/modules/navigation.js'
-  import { humanDayRange } from '@/modules/humanDate.js'
+  import { humanDayRange, humanMonthDay, humanWeekday } from '@/modules/humanDate.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
+  import WeekEntry from './components/WeekEntry.svelte'
+  import CalendarEntry, { calendarDelayOf } from './components/CalendarEntry.svelte'
+  import CalendarNoteFilters from './components/CalendarNoteFilters.svelte'
+  import WeekEntrySk from '@/components/skeletons/WeekEntrySk.svelte'
   import {
     weekColumns,
     weekStart,
@@ -16,11 +21,23 @@
     selectedScheduleDay,
     refreshWeekSchedule,
     shiftWeek,
-    goToThisWeek
+    goToThisWeek,
+    scheduleView,
+    setScheduleView,
+    getAiringLoadedWeekMs,
+    resetAiringLoadedWeek,
+    restoreScheduleViewIfOverridden
   } from '@/modules/seasonal/scheduleStores.js'
   import { startOfLocalDay, startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
-  import { requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
+  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { animeSchedule } from '@/modules/anime/animeschedule.js'
+  import { settings } from '@/modules/settings.js'
+  import { watchPlans, watchCalendarVersion, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
+  import { activeOwner, cursorInfoFor, getZeroOffsetForMedia, resolveCalendarMedia } from '@/modules/seasonal/watchCalendar.js'
+  import { formatCalendarWeekText, localDateKey, projectCalendarWeek } from '@/modules/seasonal/watchCalendarCore.js'
+  import { notesVersion, liveNoteOf, parseAnimeNote, noteHueFor, matchesNoteFilter } from '@/modules/animeNotes.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
 
@@ -30,22 +47,49 @@
     { id: 'hide', label: 'Not on my list' },
     { id: 'all', label: 'All' }
   ]
+  /** What the week shows: what airs, or the viewer's own sessions. */
+  const VIEWS = [
+    { id: 'airing', label: 'Airing' },
+    { id: 'calendar', label: 'My calendar' }
+  ]
+
+  const dubAiring = animeSchedule.dubAiring
+  const subAiring = animeSchedule.subAiring
 
   let refreshing = false
   let nowMs = Date.now()
   let nowTimer
   /** @type {HTMLElement} */
   let frame
+  let mounted = false
+  /** The Airing list tabs were set for this visit (the page opened on Airing, or switched to it). */
+  let airingModeInitialized = false
+  let calendarDelaysRequested = false
 
   onMount(() => {
-    // AnimeSchedule.net's delays for the entries' Delayed chips (one list for every show).
-    requestScheduleDelays()
-    weekListMode.value = Helper.hasList() ? 'show' : 'all'
-    refreshWeekSchedule({ force: true })
+    resetAiringLoadedWeek()
+    calendarDelaysRequested = false
+    airingModeInitialized = false
+    mounted = true
     nowTimer = setInterval(() => { nowMs = Date.now() }, 30_000)
     nowTimer.unref?.()
   })
-  onDestroy(() => clearInterval(nowTimer))
+  onDestroy(() => {
+    clearInterval(nowTimer)
+    restoreScheduleViewIfOverridden()
+  })
+
+  // Airing loads only when it is shown: on opening the page on it, or on switching to it (and then only for a week it lacks).
+  $: if (mounted && $scheduleView === 'airing') showAiring()
+  function showAiring () {
+    if (!airingModeInitialized) {
+      airingModeInitialized = true
+      weekListMode.value = Helper.hasList() ? 'show' : 'all'
+    }
+    // AnimeSchedule.net's delays for the entries' Delayed chips (one list for every show).
+    requestScheduleDelays()
+    if (getAiringLoadedWeekMs() !== weekStart.value?.getTime() && weekStatus.value !== 'loading') refreshWeekSchedule({ force: true })
+  }
 
   async function refresh () {
     refreshing = true
@@ -61,9 +105,112 @@
     refreshWeekSchedule({ force: true, listMode: mode })
   }
 
-  // A narrow window scrolls the week sideways: bring the selected day (or today) into view when the week loads.
-  $: if (frame && $weekColumns.length) revealFocus($selectedScheduleDay)
-  async function revealFocus (_selected) {
+  /** @param {'airing' | 'calendar'} view */
+  function selectView (view) {
+    if (view === $scheduleView) return
+    setScheduleView(view)
+  }
+
+  // ---- My calendar --------------------------------------------------------------------------------------------------------
+
+  let activeNoteFilter = 'all'
+  let filterSheetOpen = false
+  /** @param {any} plan @param {any} media */
+  const noteKeyOf = (plan, media) => parseAnimeNote(liveNoteOf(media)).key
+
+  $: calendarProjection = $scheduleView === 'calendar'
+    ? ($watchPlans, $watchCalendarVersion, $notesVersion, projectCalendarWeek({
+        plans: $watchPlans,
+        weekStart: $weekStart,
+        nowMs,
+        activeOwner: activeOwner(),
+        mediaOf: (plan) => resolveCalendarMedia(plan),
+        cursorOf: cursorInfoFor,
+        zeroOffsetOf: getZeroOffsetForMedia,
+        noteKeyOf
+      }))
+    : null
+
+  $: todayKey = localDateKey(nowMs)
+  $: calendarColumns = (calendarProjection?.columns || []).map((col) => ({
+    date: col.date,
+    dayKey: col.dateKey,
+    label: humanWeekday(col.date),
+    dateLabel: humanMonthDay(col.date),
+    isToday: col.dateKey === todayKey,
+    // The note filter picks from the whole week's cards (the notes' counts come from the same, unfiltered week).
+    entries: col.entries.filter((e) => matchesNoteFilter(e, activeNoteFilter)).map((e) => ({ ...e, id: e.key }))
+  }))
+  $: hasActivePlans = !!calendarProjection?.hasActivePlans
+
+  // The notes of the shows on the calendar now (a schedule that ended and has nothing this week is not counted).
+  $: noteSummary = (() => {
+    const out = { items: /** @type {any[]} */ ([]), noNote: 0 }
+    if (!calendarProjection) return out
+    /** @type {Map<string, { key: string, label: string, count: number, hue: any }>} */
+    const byKey = new Map()
+    for (const plan of $watchPlans) {
+      const st = calendarProjection.planStates.get(plan.id)
+      if (!st || !(st.active || st.entriesInRange > 0)) continue
+      const parsed = parseAnimeNote(liveNoteOf(resolveCalendarMedia(plan)))
+      if (!parsed.key) {
+        out.noNote++
+        continue
+      }
+      const item = byKey.get(parsed.key)
+      if (item) item.count++
+      else byKey.set(parsed.key, { key: parsed.key, label: parsed.label, count: 1, hue: noteHueFor(parsed.label) })
+    }
+    out.items = [...byKey.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    return out
+  })()
+  $: hasNotedShows = noteSummary.items.length > 0
+  // A filter whose note is gone goes back to All.
+  $: if (calendarProjection && activeNoteFilter !== 'all' && !(activeNoteFilter.startsWith('label:')
+    ? noteSummary.items.some((i) => `label:${i.key}` === activeNoteFilter)
+    : (activeNoteFilter === 'no_note' && hasNotedShows && noteSummary.noNote > 0))) activeNoteFilter = 'all'
+  $: filterLabel = activeNoteFilter === 'no_note'
+    ? 'No note'
+    : activeNoteFilter.startsWith('label:') ? (noteSummary.items.find((i) => `label:${i.key}` === activeNoteFilter)?.label || '') : ''
+
+  /** @param {string} filter */
+  function chooseNoteFilter (filter) {
+    activeNoteFilter = filter
+    filterSheetOpen = false
+  }
+
+  $: visibleSessions = calendarColumns.reduce((n, c) => n + c.entries.filter((e) => e.state !== 'superseded' && e.state !== 'completed').length, 0)
+  $: hasReleasingPlan = calendarColumns.some((c) => c.entries.some((e) => {
+    const st = e.media?.status || e.plan?.meta?.status
+    return st === 'RELEASING' || st === 'NOT_YET_RELEASED'
+  }))
+  // The airing slots' delay list serves the calendar's Delayed chips too: read once a visit, only when a show still airs.
+  $: if (mounted && $scheduleView === 'calendar' && hasReleasingPlan && !calendarDelaysRequested) {
+    calendarDelaysRequested = true
+    requestScheduleDelays()
+  }
+  $: calendarShowsDelayed = $scheduleView === 'calendar' && ($scheduleDelaysByMedia, $dubAiring, $subAiring, calendarColumns.some((c) => c.entries.some((e) => calendarDelayOf(e, { dub: !!$settings.preferDubs })?.via === 'animeschedule')))
+  $: showCredit = Object.keys($scheduleCredited).length > 0 && ($scheduleView === 'airing' || calendarShowsDelayed)
+
+  function addToCalendar () {
+    const day = $selectedScheduleDay != null ? localDateKey($selectedScheduleDay) : localDateKey(nowMs)
+    openWatchPlanEditor({ mode: 'add', defaultDate: day })
+  }
+
+  function copyWeek () {
+    if (!visibleSessions) return
+    copyToClipboard(formatCalendarWeekText({ columns: calendarColumns, weekStart: $weekStart, filterLabel }), 'this week')
+  }
+
+  // ---- Both views ---------------------------------------------------------------------------------------------------------
+
+  $: displayColumns = $scheduleView === 'calendar' ? calendarColumns : $weekColumns
+  $: entryComponent = $scheduleView === 'calendar' ? CalendarEntry : WeekEntry
+
+  // A narrow window scrolls the week sideways: bring the selected day (or today) into view when the week changes.
+  $: revealKey = `${$scheduleView}:${displayColumns[0]?.dayKey ?? ''}:${displayColumns.length}`
+  $: if (frame && displayColumns.length) revealFocus(revealKey, $selectedScheduleDay)
+  async function revealFocus (_key, _selected) {
     await tick()
     const target = frame?.querySelector('.week-col.selected') || frame?.querySelector('.week-col.today')
     if (target && frame.scrollWidth > frame.clientWidth) target.scrollIntoView({ block: 'nearest', inline: 'center' })
@@ -96,10 +243,10 @@
   }
 
   $: phoneActiveColumn = (() => {
-    if (!SUPPORTS.isPhone || !$weekColumns.length) return null
-    return $weekColumns.find(c => isColumnSelected(c, $selectedScheduleDay))
-      || $weekColumns.find(c => c.isToday)
-      || $weekColumns[0]
+    if (!SUPPORTS.isPhone || !displayColumns.length) return null
+    return displayColumns.find(c => isColumnSelected(c, $selectedScheduleDay))
+      || displayColumns.find(c => c.isToday)
+      || displayColumns[0]
   })()
 
   const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -115,12 +262,18 @@
   // On a TV the remote's first press lands on the day the page brings into view (the chosen day, else today), not on the
   // previous-week arrow; Down from there went to Saturday instead of today (review of 4 Dec). A PC keeps its first press as it was.
   $: entryDayKey = SUPPORTS.isTV
-    ? ($weekColumns.find(column => isColumnSelected(column, $selectedScheduleDay)) ?? $weekColumns.find(column => column.isToday))?.dayKey ?? null
+    ? (displayColumns.find(column => isColumnSelected(column, $selectedScheduleDay)) ?? displayColumns.find(column => column.isToday))?.dayKey ?? null
     : null
 
-  $: loading = refreshing || $weekStatus === 'loading'
+  $: airing = $scheduleView === 'airing'
+  $: loading = airing && (refreshing || $weekStatus === 'loading')
   $: isThisWeek = $weekStart && startOfWeekMonday(nowMs).getTime() === $weekStart.getTime()
-  $: emptyWeek = $weekStatus === 'ready' && $weekColumns.every(column => !column.entries.length)
+  $: emptyWeek = airing
+    ? ($weekStatus === 'ready' && $weekColumns.every(column => !column.entries.length))
+    : calendarColumns.every(column => !column.entries.length)
+  /** "My calendar" with nothing on it at all: one way in, the centred button. */
+  $: emptyCalendar = !airing && !hasActivePlans && emptyWeek
+  $: filtered = !airing && activeNoteFilter !== 'all'
 
   $: weekLabel = (() => {
     const start = $weekStart
@@ -133,12 +286,25 @@
 </script>
 
 <div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
-  <!-- One toolbar row, as on the Library: title, list tabs, then the week and its arrows. -->
+  <!-- One toolbar row, as on the Library: title, the two views, the list tabs, then the week and its arrows. -->
   <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
-    <div class='tabs-slot flex-1 mw-0'>
-      {#if Helper.hasList()}
-        <div class='mode-tabs d-flex flex-nowrap align-items-center' role='tablist'>
+    <div class='view-tabs d-flex flex-nowrap align-items-center flex-shrink-0' role='tablist' aria-label='Schedule view'>
+      {#each VIEWS as view (view.id)}
+        <button
+          type='button'
+          role='tab'
+          class='form-control control pointer text-nowrap mode-tab'
+          class:bg-dark-very-light={$scheduleView !== view.id}
+          class:active={$scheduleView === view.id}
+          aria-selected={$scheduleView === view.id}
+          on:click={() => selectView(view.id)}
+        >{view.label}</button>
+      {/each}
+    </div>
+    <div class='tabs-slot flex-1 mw-0' class:has-tabs={airing && Helper.hasList()}>
+      {#if airing && Helper.hasList()}
+        <div class='mode-tabs d-flex flex-nowrap align-items-center' role='tablist' aria-label='Which shows'>
           {#each LIST_MODES as mode (mode.id)}
             <button
               type='button'
@@ -153,6 +319,21 @@
         </div>
       {/if}
     </div>
+    {#if SUPPORTS.isPhone && !airing && !emptyCalendar}
+      <div class='cal-actions d-flex align-items-center'>
+        {#if hasNotedShows}
+          <button type='button' class='form-control control pointer text-nowrap cal-action' class:filter-on={filtered} aria-label={filtered ? `Filter: ${filterLabel}` : 'Filter'} on:click={() => { filterSheetOpen = true }}>
+            <SlidersHorizontal size='1.6rem' /><span class='cal-action-text text-truncate'>{filtered ? filterLabel : 'Filter'}</span>
+          </button>
+        {/if}
+        <button type='button' class='form-control control pointer text-nowrap cal-action' disabled={!visibleSessions} on:click={copyWeek}>
+          <Copy size='1.6rem' /><span class='cal-action-text'>Copy</span>
+        </button>
+        <button type='button' class='form-control control pointer text-nowrap cal-action cal-add' on:click={addToCalendar}>
+          <Plus size='1.6rem' /><span class='cal-action-text'>Add</span>
+        </button>
+      </div>
+    {/if}
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
@@ -162,98 +343,162 @@
         <ChevronRight size='1.8rem' />
       </button>
       <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={handleTodayClick}>Today</button>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
-        {#if loading}
-          <Spinner size='1.6rem' />
-        {:else}
-          <RefreshCw size='1.6rem' />
+      {#if airing}
+        <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
+          {#if loading}
+            <Spinner size='1.6rem' />
+          {:else}
+            <RefreshCw size='1.6rem' />
+          {/if}
+        </button>
+      {:else if !SUPPORTS.isPhone && !emptyCalendar}
+        {#if !SUPPORTS.isTV}
+          <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
+            <Copy size='1.5rem' /><span>Copy</span>
+          </button>
         {/if}
-      </button>
+        <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn cal-add' on:click={addToCalendar}>
+          <Plus size='1.6rem' /><span>Add</span>
+        </button>
+      {/if}
     </div>
   </div>
 
-  {#if SUPPORTS.isPhone && $weekColumns.length}
-    <div class='phone-day-strip' role='tablist' aria-label='Day of week'>
-      {#each $weekColumns as column (column.dayKey)}
-        {@const isActive = phoneActiveColumn?.dayKey === column.dayKey}
-        <button
-          type='button'
-          role='tab'
-          class='phone-day-pill'
-          class:active={isActive}
-          class:is-today={column.isToday}
-          aria-selected={isActive}
-          on:click={() => selectDay(column)}
-        >
-          <span class='phone-day-dow'>{dayShortName(column)}</span>
-          <span class='phone-day-num'>{dayNum(column)}</span>
-          <span class='phone-day-dot' class:has-shows={column.entries?.length > 0}></span>
-        </button>
-      {/each}
+  {#if !airing && !SUPPORTS.isPhone && hasNotedShows && !emptyCalendar}
+    <div class='note-bar px-20 pb-10 flex-shrink-0'>
+      <CalendarNoteFilters variant='bar' items={noteSummary.items} noNoteCount={noteSummary.noNote} activeFilter={activeNoteFilter} onSelect={chooseNoteFilter} />
     </div>
   {/if}
 
+  {#if SUPPORTS.isPhone && !emptyCalendar}
+    {#if displayColumns.length}
+      <div class='phone-day-strip' role='tablist' aria-label='Day of week'>
+        {#each displayColumns as column (column.dayKey)}
+          {@const isActive = phoneActiveColumn?.dayKey === column.dayKey}
+          <button
+            type='button'
+            role='tab'
+            class='phone-day-pill'
+            class:active={isActive}
+            class:is-today={column.isToday}
+            aria-selected={isActive}
+            on:click={() => selectDay(column)}
+          >
+            <span class='phone-day-dow'>{dayShortName(column)}</span>
+            <span class='phone-day-num'>{dayNum(column)}</span>
+            <span class='phone-day-dot' class:has-shows={column.entries?.length > 0}></span>
+          </button>
+        {/each}
+      </div>
+    {:else if airing && $weekStatus === 'loading'}
+      <div class='phone-day-strip' aria-hidden='true'>
+        {#each [0, 1, 2, 3, 4, 5, 6] as idx (idx)}
+          <div class='phone-day-pill sk-day-pill'>
+            <span class='skeloader bg-ske rounded sk-day-dow'></span>
+            <span class='skeloader bg-ske rounded sk-day-num'></span>
+            <span class='phone-day-dot'></span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {/if}
+
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
-    {#if $weekStatus === 'loading' && !$weekColumns.length}
+    {#if emptyCalendar}
+      <div class='cal-empty d-flex flex-column align-items-center text-center'>
+        <div class='cal-empty-title'>Nothing on your calendar yet</div>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
+      </div>
+    {:else if airing && $weekStatus === 'loading' && !$weekColumns.length}
       {#if SUPPORTS.isPhone}
-        <div class='phone-sched-skeletons'>
-          {#each Array(5) as _}
-            <div class='phone-sched-sk-row'>
-              <div class='phone-sched-sk-thumb'></div>
-              <div class='phone-sched-sk-lines'>
-                <div class='phone-sched-sk-line lg'></div>
-                <div class='phone-sched-sk-line sm'></div>
-              </div>
-            </div>
+        <div class='phone-sched-skeletons' aria-busy='true' aria-label='Loading the week'>
+          {#each [0, 1, 2, 3, 4] as idx (idx)}
+            <WeekEntrySk index={idx} />
           {/each}
         </div>
       {:else}
-        <div class='text-muted py-40 text-center'>Loading the week&hellip;</div>
+        <div class='week-frame flex-1 min-h-0' aria-busy='true' aria-label='Loading the week'>
+          <div class='week-grid'>
+            {#each [3, 4, 3, 5, 4, 4, 3] as count, dayIdx (dayIdx)}
+              <div class='sk-week-col d-flex flex-column' aria-hidden='true'>
+                <div class='sk-col-head'>
+                  <span class='skeloader bg-ske rounded sk-col-label'></span>
+                  <span class='skeloader bg-ske rounded sk-col-date'></span>
+                </div>
+                <div class='sk-col-body flex-grow-1'>
+                  {#each Array.from({ length: count }) as _, rowIdx (rowIdx)}
+                    <WeekEntrySk index={dayIdx + rowIdx} />
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
       {/if}
-    {:else if $weekStatus === 'error'}
+    {:else if airing && $weekStatus === 'error'}
       <div class='py-40 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
         <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
-        <button type='button' class='btn btn-primary' use:click={refresh} disabled={loading}>Try again</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' use:click={refresh} disabled={loading}>Try again</button>
       </div>
-    {:else if $weekListMode === 'show' && !Helper.hasList()}
+    {:else if airing && $weekListMode === 'show' && !Helper.hasList()}
       <div class='text-muted py-40 text-center'>
         <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
-        <button type='button' class='btn btn-primary' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if SUPPORTS.isPhone && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
-        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} placeNonce={phonePlaceNonce} />
+        <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} placeNonce={phonePlaceNonce} {entryComponent} />
         {#if !phoneActiveColumn.entries?.length}
-          <div class='week-empty text-muted'>Nothing airing on this day.</div>
+          <div class='week-empty text-muted'>
+            <div>{airing ? 'Nothing airing on this day.' : 'Nothing scheduled on this day.'}</div>
+            {#if filtered}
+              <button type='button' class='btn btn-link show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
+            {/if}
+          </div>
         {/if}
       </div>
-      {#if Object.keys($scheduleCredited).length}
+      {#if showCredit}
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {:else}
       <!-- The Library's framed table: one border, a sticky shaded head, the days as columns down to the bottom. -->
       <div class='week-frame flex-1 min-h-0' class:loading bind:this={frame}>
         <div class='week-grid'>
-          {#each $weekColumns as column (column.dayKey)}
-            <WeekColumn {column} {nowMs} selected={isColumnSelected(column, $selectedScheduleDay)} onSelect={selectDay} entry={entryDayKey != null && column.dayKey === entryDayKey} />
+          {#each displayColumns as column (column.dayKey)}
+            <WeekColumn {column} {nowMs} selected={isColumnSelected(column, $selectedScheduleDay)} onSelect={selectDay} entry={entryDayKey != null && column.dayKey === entryDayKey} {entryComponent} />
           {/each}
         </div>
         {#if emptyWeek}
-          <div class='week-empty text-muted'>Nothing airing this week.</div>
+          <div class='week-empty text-muted'>
+            {#if airing}
+              Nothing airing this week.
+            {:else if filtered}
+              <div>No sessions this week · {filterLabel}</div>
+              <button type='button' class='btn btn-link show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
+            {:else}
+              Nothing scheduled this week.
+            {/if}
+          </div>
         {/if}
       </div>
-      {#if Object.keys($scheduleCredited).length}
+      {#if showCredit}
         <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some Delayed chips above). -->
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {/if}
   </div>
 </div>
+
+{#if SUPPORTS.isPhone}
+  <BottomSheet open={filterSheetOpen} title='Filter by note' onClose={() => { filterSheetOpen = false }}>
+    <CalendarNoteFilters variant='sheet' items={noteSummary.items} noNoteCount={noteSummary.noNote} activeFilter={activeNoteFilter} onSelect={chooseNoteFilter} />
+  </BottomSheet>
+{/if}
 
 <style>
   .toolbar {
@@ -542,35 +787,55 @@
     flex-direction: column;
     gap: 6px;
   }
-  .phone-sched-sk-row {
-    height: 76px;
-    padding: 8px;
-    border-radius: 0.4rem;
-    background: var(--dark-color-light);
+  .sk-day-pill {
+    pointer-events: none;
+  }
+  .sk-day-dow {
+    width: 22px;
+    height: 10px;
+    margin: 1.5px 0;
+  }
+  .sk-day-num {
+    width: 18px;
+    height: 13px;
+    margin: 2px 0;
+  }
+  .sk-week-col {
+    min-width: 0;
+    border-right: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+  }
+  .sk-week-col:last-child {
+    border-right: none;
+  }
+  .sk-col-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 0.7rem;
+    padding: 1rem 1.2rem;
+    min-height: 4.1rem;
+    background: var(--dark-color-light);
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
   }
-  .phone-sched-sk-thumb {
-    width: 42px;
-    height: 60px;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    flex-shrink: 0;
+  .sk-col-label {
+    width: 5.2rem;
+    height: 1.5rem;
   }
-  .phone-sched-sk-lines {
-    flex: 1 1 auto;
+  .sk-col-date {
+    width: 4.4rem;
+    height: 1.25rem;
+  }
+  .sk-col-body {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0.5rem;
+    padding: 0.6rem;
+    min-width: 0;
+    container-type: inline-size;
+    container-name: daycol;
   }
-  .phone-sched-sk-line {
-    height: 12px;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-  }
-  .phone-sched-sk-line.lg { width: 72%; }
-  .phone-sched-sk-line.sm { width: 42%; }
   :global(:root.tv) .mode-tabs {
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
@@ -596,5 +861,180 @@
   }
   :global(:root.tv) .icon-control:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
+  }
+
+  /* The two views: always in view, before the list tabs. */
+  .view-tabs {
+    gap: 0.4rem;
+  }
+  .tabs-slot.has-tabs {
+    padding-left: 1.2rem;
+    border-left: 0.1rem solid hsla(0, 0%, 100%, 0.1);
+  }
+  .cal-copy,
+  .cal-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .cal-copy:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .note-bar {
+    min-width: 0;
+  }
+  /* An empty "My calendar": one line and its one button, centred, nothing else. */
+  .cal-empty {
+    gap: 1.6rem;
+    padding: 8rem 1rem 2rem;
+  }
+  .cal-empty-title {
+    font-size: 1.6rem;
+    font-weight: 600;
+    color: hsla(0, 0%, 100%, 0.8);
+  }
+  .cal-empty-btn {
+    min-height: 3.8rem;
+    padding: 0 2rem;
+  }
+  .show-all {
+    pointer-events: auto;
+    margin-top: 0.4rem;
+    padding: 0.45rem 1.1rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-size: 1.4rem;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .show-all:hover,
+  .show-all:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+  /* A narrow PC window: the week's controls go under the title row rather than squeezing the tabs. */
+  @media (max-width: 899px) {
+    :global(:root:not(.phone)) .toolbar {
+      flex-wrap: wrap;
+      row-gap: 0.8rem;
+    }
+    :global(:root:not(.phone)) .week-nav {
+      margin-left: auto;
+    }
+    /* The list tabs keep room to be read: the week goes to the next row before they shrink away. */
+    :global(:root:not(.phone):not(.tv)) .tabs-slot.has-tabs {
+      flex: 1 1 26rem;
+    }
+  }
+  /* A TV at 960 x 540: everything stays on one row; the list tabs scroll inside their slot if they must. */
+  :global(:root.tv) .toolbar {
+    gap: 1rem;
+    flex-wrap: nowrap;
+  }
+  :global(:root.tv) .tabs-slot.has-tabs {
+    padding-left: 0.8rem;
+  }
+  :global(:root.tv) .view-tabs {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+  :global(:root.tv) .cal-add:focus {
+    outline: none !important;
+    opacity: 1 !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .cal-empty-btn {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    color: #ffffff !important;
+  }
+  :global(:root.tv) .cal-empty-btn:focus,
+  :global(:root.tv) .show-all:focus {
+    outline: none !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  /* A phone: row one the title and the two views; row two the list tabs (Airing) or the calendar's actions; row three the week. */
+  :global(:root.phone) .view-tabs {
+    margin-left: auto;
+  }
+  :global(:root.phone) .tabs-slot {
+    order: 2;
+    flex: 1 1 100%;
+  }
+  :global(:root.phone) .tabs-slot:not(.has-tabs) {
+    display: none;
+  }
+  :global(:root.phone) .tabs-slot.has-tabs {
+    padding-left: 0;
+    border-left: 0;
+  }
+  :global(:root.phone) .cal-actions {
+    order: 2;
+    flex: 1 1 100%;
+    gap: 6px;
+    min-width: 0;
+  }
+  :global(:root.phone) .week-nav {
+    order: 3;
+  }
+  :global(:root.phone) .cal-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    min-width: 44px;
+    height: 44px !important;
+    min-height: 44px !important;
+    padding: 0 12px !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light) !important;
+    box-shadow: none !important;
+    font-size: 13px !important;
+    font-weight: 600;
+  }
+  :global(:root.phone) .cal-action:first-child {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  :global(:root.phone) .cal-action.filter-on {
+    background: var(--gray-color-light) !important;
+    color: #fff;
+  }
+  :global(:root.phone) .cal-action:disabled {
+    opacity: 0.45;
+  }
+  :global(:root.phone) .cal-action.cal-add {
+    margin-left: auto;
+  }
+  :global(:root.phone) .cal-action-text {
+    min-width: 0;
+  }
+  /* Tabs keep a finger-sized area (44 pixels) without growing their row. */
+  :global(:root.phone) .mode-tab {
+    position: relative;
+  }
+  :global(:root.phone) .mode-tab::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: 0;
+    bottom: -8px;
+    left: 0;
+  }
+  :global(:root.phone) .view-tabs .mode-tab {
+    height: 32px !important;
+    min-height: 32px !important;
+  }
+  :global(:root.phone) .view-tabs .mode-tab::after {
+    top: -6px;
+    bottom: -6px;
+  }
+  :global(:root.phone) .cal-empty {
+    padding-top: 5rem;
   }
 </style>

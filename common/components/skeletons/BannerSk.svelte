@@ -28,9 +28,6 @@
         <span class='skeloader bg-ske sk-fact sk-fact-format' />
         <span class='skeloader bg-ske sk-fact sk-fact-status' />
       </div>
-      <div class='hero-kicker'>
-        <span class='skeloader bg-ske sk-kicker' />
-      </div>
     </div>
 
     <div class='hero-desc'>
@@ -170,15 +167,6 @@
   .sk-fact-studio { width: 9.8rem; }
   .sk-fact-format { width: 6.8rem; }
   .sk-fact-status { width: 6.2rem; }
-  .hero-kicker {
-    margin-top: 0.8rem;
-  }
-  .sk-kicker {
-    display: block;
-    width: min(24rem, 66%);
-    height: 1.2rem;
-    border-radius: 0.3rem;
-  }
 
   .hero-desc {
     flex-shrink: 0;
@@ -346,41 +334,116 @@
     }
   }
 
+  /* Mirrors FullBanner.svelte :root.phone hero (224px top artwork + left-aligned title, 1-line facts, 2-line desc, equal 36px buttons). */
+  :global(:root.phone) .hero-picture {
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: 224px !important;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :global(:root.phone) .hero-art {
+    right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :global(:root.phone) .hero-spines {
+    display: none;
+  }
   :global(:root.phone) .hero-mobile-scrim {
+    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    pointer-events: none;
     background: linear-gradient(
-      0deg,
-      var(--phone-bg, hsl(220, 12%, 7%)) 0%,
-      hsla(220, 12%, 7%, 0.94) 36%,
-      hsla(220, 12%, 7%, 0.45) 64%,
-      hsla(220, 12%, 7%, 0.12) 100%
+      180deg,
+      hsla(var(--dark-color-hsl), 0) 0%,
+      hsla(var(--dark-color-hsl), 0) 34%,
+      hsla(var(--dark-color-hsl), 0.52) 48%,
+      var(--dark-color) 59%,
+      var(--dark-color) 100%
     ) !important;
   }
   :global(:root.phone) .hero-stagecol {
-    top: max(18px, var(--safe-area-top, 0px)) !important;
-    left: 16px !important;
-    right: 16px !important;
-    bottom: 14px !important;
+    top: max(12px, var(--safe-area-top, 0px)) !important;
+    left: 14px !important;
+    right: 14px !important;
+    bottom: 8px !important;
+    width: auto !important;
+    align-items: flex-start !important;
   }
   :global(:root.phone) .hero-logo-slot {
-    margin-bottom: 10px !important;
+    flex: 0 0 auto !important;
+    max-width: 100%;
+    align-items: flex-start !important;
+    margin-bottom: 6px !important;
+  }
+  :global(:root.phone) .sk-logo {
+    width: 72%;
+    height: 24px;
+    border-radius: 0.4rem;
   }
   :global(:root.phone) .hero-meta {
-    margin-bottom: 14px !important;
+    max-width: 100%;
+    margin-bottom: 6px !important;
   }
+  :global(:root.phone) .hero-facts {
+    min-height: 18px;
+    max-height: 20px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    gap: 8px;
+  }
+  :global(:root.phone) .sk-fact {
+    height: 12px;
+    border-radius: 0.3rem;
+  }
+  :global(:root.phone) .sk-fact-score { width: 34px; }
+  :global(:root.phone) .sk-fact-studio { width: 62px; }
+  :global(:root.phone) .sk-fact-format { width: 52px; }
+  :global(:root.phone) .sk-fact-status { width: 44px; }
   :global(:root.phone) .hero-desc {
-    display: none !important;
+    display: flex !important;
+    margin-bottom: 12px !important;
+    gap: 5px;
+  }
+  :global(:root.phone) .sk-desc-line {
+    height: 11px;
+    border-radius: 0.3rem;
+  }
+  :global(:root.phone) .sk-desc-mid { width: 82%; }
+  :global(:root.phone) .sk-desc-short {
+    display: none;
   }
   :global(:root.phone) .hero-actions {
-    gap: 10px !important;
+    width: 100%;
+    gap: 8px !important;
   }
-  :global(:root.phone) .hero-btn {
-    height: 42px !important;
-    border-radius: 8px !important;
-  }
-  :global(:root.phone) .hero-btn-primary {
-    flex: 1.65 1 0 !important;
-  }
+  :global(:root.phone) .hero-btn,
+  :global(:root.phone) .hero-btn-primary,
   :global(:root.phone) .hero-btn-secondary {
     flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    border-radius: 0.4rem !important;
+  }
+  :global(:root.phone) .hero-mobile-dashes {
+    display: flex;
+    width: 100%;
+    margin-top: 8px !important;
+    margin-bottom: 0 !important;
+    gap: 5px !important;
+  }
+  :global(:root.phone) .mobile-dash {
+    flex: 1;
+    height: 2.5px;
+    margin: 5.75px 0;
+    border-radius: 0.2rem;
   }
 </style>

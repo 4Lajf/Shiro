@@ -1,5 +1,7 @@
 <script>
+  import { tick } from 'svelte'
   import { Plus, Minus } from 'lucide-svelte'
+  import { SUPPORTS } from '@/modules/support.js'
   import { barWidths, episodeBarDiskRuns, episodeBarSlots, pixelCells, resolveBarTotal } from '@/modules/library/episodeMath.js'
 
   // Past this many episodes a cell per episode gets too thin to read; the strip then draws merged on-disk runs.
@@ -17,6 +19,10 @@
   /** @type {(delta: number) => void} */
   export let onEpisodeDelta = () => {}
   export let disabled = false
+  /** Optional explicit overrides from resolveCardProgressState so unknown-total shows never render dead-click buttons. @type {boolean | null} */
+  export let canDec = null
+  /** @type {boolean | null} */
+  export let canInc = null
 
   $: barTotal = resolveBarTotal({ total, aired, watched })
   $: widths = barWidths({ watched, onDisk: 0, aired, total: barTotal })
@@ -60,24 +66,43 @@
   $: stripWidth = barWidth > 0 ? barWidth : measuredWidth
   $: cellLayout = segmented ? pixelCells(slots.length, stripWidth, typeof window !== 'undefined' ? window.devicePixelRatio : 1, CELL_GAP) : null
   $: maxEp = barTotal
-  $: canDec = !disabled && watched > 0
-  $: canInc = !disabled && watched < maxEp
+  $: decAllowed = !disabled && (canDec != null ? canDec : watched > 0)
+  $: incAllowed = !disabled && (canInc != null ? canInc : watched < maxEp)
   // What the bar's colours stand for; the watched count is already in the Episodes column.
   $: barTip = diskRuns.length
     ? `Downloaded: ${diskRuns.map(r => r.start === r.end ? `${r.start}` : `${r.start}–${r.end}`).join(', ')}`
     : 'Nothing downloaded'
 
-  function bump (e, delta) {
+  /** @type {HTMLButtonElement | null} */
+  let decBtnEl = null
+  /** @type {HTMLButtonElement | null} */
+  let incBtnEl = null
+
+  async function bump (e, delta) {
     e?.stopPropagation?.()
+    const targetEl = e?.currentTarget
+    let isKeyFocused = SUPPORTS.isTV
+    if (!isKeyFocused && targetEl instanceof HTMLElement) {
+      try { isKeyFocused = targetEl.matches(':focus-visible') } catch {}
+    }
+    const hadFocus = typeof document !== 'undefined' && document.activeElement === targetEl && isKeyFocused
     onEpisodeDelta(delta)
+    if (!hadFocus) return
+    await tick()
+    if (targetEl?.disabled) {
+      const sibling = delta > 0 ? decBtnEl : incBtnEl
+      const fallback = (sibling && !sibling.disabled) ? sibling : targetEl.closest?.('.library-row')
+      if (fallback instanceof HTMLElement) fallback.focus({ preventScroll: true })
+    }
   }
 </script>
 
 <div class='episode-bar d-flex align-items-center w-full'>
   <button
     type='button'
-    class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
-    disabled={!canDec}
+    bind:this={decBtnEl}
+    class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
+    disabled={!decAllowed}
     aria-label='Decrease progress'
     on:click={(e) => bump(e, -1)}
   >
@@ -88,46 +113,49 @@
     <!-- Two lanes (owner 2026-11-02: "track what was watched and what is on disk"): one tall watched bar, and under it a thin
          strip with one cell per episode, filled where that episode is on disk, so missing episodes show as gaps
          (owner 2026-11-03: "one progress bar but tall ... the second progress bar smaller but visible"). -->
-    <div class='bar-track w-full' role='img' aria-label='Episode progress' title={barTip}>
+    <div class='bar-track w-full' role='img' aria-label='Episode progress' title={SUPPORTS.isTV ? undefined : barTip}>
       <div class='lane lane-main position-relative w-full overflow-hidden'>
         <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
         <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
       </div>
-      {#if segmented}
-        <!-- One drawing scaled to the width, so every cell is the same width: boxes laid out in whole pixels came out a pixel
-             apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
-        <!-- Laid out in whole screen pixels once the strip is measured (equal gaps, flush with the bar's ends); until then, the
-             old even split. -->
-        <div class='lane-cells-wrap w-full' use:observeWidth={!(barWidth > 0)}>
-          {#if cellLayout}
-            <svg class='lane-disk lane-cells w-full' viewBox='0 0 {cellLayout.width} 1' preserveAspectRatio='none' shape-rendering='crispEdges' aria-hidden='true'>
-              {#each slots as slot, i (slot.episode)}
-                <rect x={cellLayout.cells[i].x} y='0' width={cellLayout.cells[i].w} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
-              {/each}
-            </svg>
-          {:else}
-            <svg class='lane-disk lane-cells w-full' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
-              {#each slots as slot, i (slot.episode)}
-                <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
-              {/each}
-            </svg>
-          {/if}
-        </div>
-      {:else}
-        <div class='lane-disk position-relative w-full overflow-hidden'>
-          <div class='bar-fill disk-aired position-absolute top-0 left-0 h-full' style='width: {airedPct || 100}%'></div>
-          {#each diskRuns as run (`${run.start}-${run.end}`)}
-            <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
-          {/each}
-        </div>
+      {#if !SUPPORTS.isTV}
+        {#if segmented}
+          <!-- One drawing scaled to the width, so every cell is the same width: boxes laid out in whole pixels came out a pixel
+               apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
+          <!-- Laid out in whole screen pixels once the strip is measured (equal gaps, flush with the bar's ends); until then, the
+               old even split. -->
+          <div class='lane-cells-wrap w-full' use:observeWidth={!(barWidth > 0)}>
+            {#if cellLayout}
+              <svg class='lane-disk lane-cells w-full' viewBox='0 0 {cellLayout.width} 1' preserveAspectRatio='none' shape-rendering='crispEdges' aria-hidden='true'>
+                {#each slots as slot, i (slot.episode)}
+                  <rect x={cellLayout.cells[i].x} y='0' width={cellLayout.cells[i].w} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+                {/each}
+              </svg>
+            {:else}
+              <svg class='lane-disk lane-cells w-full' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
+                {#each slots as slot, i (slot.episode)}
+                  <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+                {/each}
+              </svg>
+            {/if}
+          </div>
+        {:else}
+          <div class='lane-disk position-relative w-full overflow-hidden'>
+            <div class='bar-fill disk-aired position-absolute top-0 left-0 h-full' style='width: {airedPct || 100}%'></div>
+            {#each diskRuns as run (`${run.start}-${run.end}`)}
+              <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
   </div>
 
   <button
     type='button'
-    class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
-    disabled={!canInc}
+    bind:this={incBtnEl}
+    class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
+    disabled={!incAllowed}
     aria-label='Increase progress'
     on:click={(e) => bump(e, 1)}
   >
@@ -147,7 +175,17 @@
     height: 2.6rem;
     min-height: 0;
     padding: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.85);
+    transition: background-color 0.14s ease, color 0.14s ease;
     visibility: hidden;
+  }
+  @media (hover: hover) {
+    .ep-btn:not(:disabled):hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   :global(.library-row:hover) .ep-btn,
   :global(.library-row.selected) .ep-btn,
@@ -215,7 +253,7 @@
     fill: rgba(255, 255, 255, 0.07);
   }
   .bar-watched {
-    background: #3db4f2;
+    background: var(--current-color, #3db4f2);
   }
   .bar-disk {
     background: #f2c12e;

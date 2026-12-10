@@ -40,12 +40,22 @@
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
+  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock, Server, Tv, MonitorSmartphone } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { tabsRow, openingTab } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
+  import { readable } from 'svelte/store'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
+
+  // A phone-wide window (the stylesheet's own `max-width: 575px`): the toolbar's wide first slot goes to the server chooser, and
+  // Autoplay shrinks to an icon (as Miniplayer.svelte's media-query stores).
+  const phoneQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 575px)') : null
+  const phoneWidth = readable(!!phoneQuery?.matches, set => {
+    const check = ({ matches }) => set(matches)
+    phoneQuery?.addEventListener('change', check)
+    return () => phoneQuery?.removeEventListener('change', check)
+  })
   /** How long a hand queue waits for the episode's served answer (the files it proved) before it reads the files by name. */
   const SERVED_ANSWER_WAIT_MS = 3000
 
@@ -118,13 +128,33 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { onDestroy, tick } from 'svelte'
-  import { readable } from 'svelte/store'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
-  import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
+  import {
+    remoteServerEnabled,
+    remoteServerCanDownload,
+    remoteServerLabel,
+    remoteServerState,
+    remoteServerActiveUrl,
+    remoteEpisodesByMedia,
+    playRemoteEpisode,
+    refreshRemoteLibrary,
+    sendDownloadToRemote
+  } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload, findRemoteEpisode } from '@/modules/remoteServer/protocol.js'
+  import { onlineTvDevices, tvCastBrowseMode, tvCastTargetId, castReleaseToTv, getTargetTvName } from '@/modules/remoteServer/tvCast.js'
+  import { localIndexStatus } from '@/modules/extensions/localIndex.js'
+  import {
+    MODAL_SOURCES_STORAGE_KEY,
+    buildModalServerOptions,
+    resolveSelectedSourceIds,
+    toggleSourceId,
+    formatSourceTriggerLabel,
+    formatFetchingServers,
+    remoteEpisodeToModalRow
+  } from '@/modules/mediaSources.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
@@ -169,7 +199,7 @@
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
     value: wantRes === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-weight-very-bold',
+    valueCSS: 'text-white font-weight-very-bold',
     close: true,
     onSelect: () => chooseResolution(o.value)
   }))
@@ -277,14 +307,14 @@
     return cachedTorrents
   }
 
-  async function queryExtensions (request) {
+  async function queryExtensions (request, { allowedKeys = null } = {}) {
     $results = {}
     const cachedTorrents = await localRowsFor(request)
     if (cachedTorrents.length) results.update(result => ({ ...result, torrents: [...(result?.torrents ?? []), ...cachedTorrents] }))
     debug(`Querying extensions for torrent sources for ${search?.media?.id}`)
     let promises
     try {
-      promises = await getTorrentResults({ ...request, batch, movie, resolution: '' })
+      promises = await getTorrentResults({ ...request, batch, movie, resolution: '', allowedKeys })
     } catch (error) {
       if (search != null && search.media?.id === request?.media?.id && search.episode === request?.episode) {
         errors = Promise.resolve({ errors: [error] })
@@ -467,7 +497,7 @@
     const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
     return view.deadResults?.length && !others.some((k) => view[k]?.length) ? 'unshared' : null
   }
-  $: emptyEnding = rankMode && $results?.resolved ? endingOf(ranked) : null
+  $: emptyEnding = rankMode && internetSelected && $results?.resolved ? endingOf(ranked) : null
   // What the app will do for this episode, so the window says only that (waitingEpisodes.js `waitPromise`; audit 2026-11-11): it
   // arrives by itself only for a show on a list AutoGrab downloads for, with automatic downloads on; any other show gets a note in
   // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
@@ -531,7 +561,132 @@
     return payload.localRows?.length ? { ...got, view: withLocalRows(got.view, payload.localRows) } : got
   }
 
-  async function loadExtensionSearch (request, { fresh = false } = {}) {
+  // Server / source selection inside the modal: lets the user pick which server(s) to use
+  // (connected PC/NAS, release index, and/or individual extensions) and shows clearly which server is fetching.
+  let storedModalSources = null
+  try {
+    const rawSources = localStorage.getItem(MODAL_SOURCES_STORAGE_KEY)
+    if (rawSources) storedModalSources = JSON.parse(rawSources)
+  } catch {}
+
+  $: matchingRemoteEpisode = ($remoteServerEnabled && search?.media?.id != null)
+    ? findRemoteEpisode($remoteEpisodesByMedia.get(search.media.id) || [], search.media.id, Number(search.episode) || 1)
+    : null
+
+  $: enabledExtList = (() => {
+    if (rankMode) return []
+    const extSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const extSettings = $settings.extensionsNew || {}
+    const li = $localIndexStatus
+    return Object.entries(extSources)
+      .filter(([key, src]) => (src?.type ?? 'torrent') === 'torrent' && (!src?.nsfw || $settings.adult !== 'none') && extSettings?.[key]?.enabled)
+      .map(([key, src]) => ({
+        key,
+        name: src?.name || src?.id || key,
+        enabled: true,
+        isLocalIndex: Boolean(li?.running && (!li?.config?.extensionKey || li.config.extensionKey === key)),
+        localIndexUrl: li?.running ? (li.localUrl || '') : ''
+      }))
+  })()
+
+  $: serverOptions = buildModalServerOptions({
+    remote: $remoteServerEnabled
+      ? {
+          enabled: true,
+          label: $remoteServerLabel || 'PC',
+          url: $remoteServerActiveUrl?.url || $settings.remoteServer?.url || '',
+          hasEpisode: Boolean(matchingRemoteEpisode),
+          status: $remoteServerState?.status || ''
+        }
+      : null,
+    shiru: rankMode
+      ? {
+          enabled: true,
+          url: $settings.releaseIndexUrl || '',
+          label: indexClient ? 'Shiru Index' : ''
+        }
+      : null,
+    extensions: enabledExtList
+  })
+
+  $: selectedSourceIds = resolveSelectedSourceIds(serverOptions, storedModalSources)
+  $: remoteSourceSelected = selectedSourceIds.includes('remote')
+  $: shiruSourceSelected = selectedSourceIds.includes('shiru')
+  $: selectedExtKeys = serverOptions
+    .filter((o) => o.kind === 'extension' && selectedSourceIds.includes(o.id))
+    .map((o) => o.key)
+  $: internetSelected = rankMode ? shiruSourceSelected : selectedExtKeys.length > 0
+  $: internetSourceKey = rankMode ? (shiruSourceSelected ? 'shiru' : '') : selectedExtKeys.join('|')
+
+  $: activeFetchingIds = $results?.resolved
+    ? []
+    : (rankMode
+        ? (shiruSourceSelected ? ['shiru'] : [])
+        : selectedExtKeys.map((k) => `ext:${k}`))
+  $: fetchingBannerText = formatFetchingServers(serverOptions, activeFetchingIds)
+  $: sourceTriggerLabel = formatSourceTriggerLabel(serverOptions, selectedSourceIds)
+  $: activeSourceNames = serverOptions.filter((o) => selectedSourceIds.includes(o.id)).map((o) => o.label)
+  $: sourceTriggerTip = activeFetchingIds.length
+    ? fetchingBannerText
+    : (activeSourceNames.length ? `Using: ${activeSourceNames.join(', ')}` : 'No sources configured')
+
+  function saveSelectedSources (ids) {
+    storedModalSources = ids
+    try { localStorage.setItem(MODAL_SOURCES_STORAGE_KEY, JSON.stringify(ids)) } catch {}
+  }
+
+  function toggleModalServer (id) {
+    const res = toggleSourceId(serverOptions, selectedSourceIds, id)
+    if (res.blockedLast) {
+      toast.message('Keep at least one server selected')
+      return
+    }
+    saveSelectedSources(res.selectedIds)
+  }
+
+  function selectAllModalServers () {
+    saveSelectedSources(serverOptions.map((o) => o.id))
+  }
+
+  $: sourceMenuItems = [
+    ...serverOptions.map((opt) => {
+      const on = selectedSourceIds.includes(opt.id)
+      const fetching = activeFetchingIds.includes(opt.id)
+      const rightVal = !on
+        ? 'Off'
+        : fetching
+          ? 'Fetching…'
+          : (opt.kind === 'remote' && opt.hasEpisode ? '✓ Saved' : '✓')
+      return {
+        label: opt.detail ? `${opt.label} · ${opt.detail}` : opt.label,
+        labelCSS: on ? 'font-weight-semi-bold text-white' : 'text-muted',
+        value: rightVal,
+        valueCSS: !on ? 'text-muted' : (fetching ? 'text-warning font-weight-semi-bold' : 'text-white font-weight-very-bold'),
+        close: false,
+        onSelect: () => toggleModalServer(opt.id)
+      }
+    }),
+    ...(serverOptions.length > 1 && selectedSourceIds.length < serverOptions.length
+      ? [
+          { type: 'separator' },
+          {
+            label: 'Use all servers',
+            close: true,
+            onSelect: selectAllModalServers
+          }
+        ]
+      : [])
+  ]
+
+  $: remoteModalRow = (remoteSourceSelected && matchingRemoteEpisode)
+    ? remoteEpisodeToModalRow(matchingRemoteEpisode, {
+        serverLabel: $remoteServerLabel || 'PC',
+        serverUrl: $remoteServerActiveUrl?.url || $settings.remoteServer?.url || '',
+        episode: Number(search?.episode) || 1
+      })
+    : null
+
+  async function loadExtensionSearch (request, { fresh = false, allowedKeys = null } = {}) {
     const run = ++extListRun
     const reqRes = wantRes
     extLastResolution = reqRes
@@ -554,6 +709,7 @@
         ...request,
         resolution: reqRes,
         fresh,
+        allowedKeys,
         onProgress: (evt) => {
           if (run !== extListRun || search == null || hadSwrStale) return
           const prev = extProgress?.progress ?? 0
@@ -611,21 +767,58 @@
         return
       }
     }
-    extQueries = queryExtensions(request)
+    extQueries = queryExtensions(request, { allowedKeys })
   }
 
-  $: if (!rankMode && search) loadExtensionSearch({ ...search })
+  let lastModalFetchKey = ''
+  function triggerModalFetch (req, sourceKey, resolution) {
+    if (!req) return
+    const key = `${req.media?.id ?? ''}:${req.episode ?? ''}:${rankMode ? resolution : ''}:${sourceKey}`
+    if (key === lastModalFetchKey) return
+    lastModalFetchKey = key
+    if (rankMode) {
+      if (shiruSourceSelected) {
+        rankList({ ...req }, resolution)
+      } else {
+        rankRun++
+        ranked = null
+        stillLooking = false
+        queueLine = null
+        results.set({ resolved: true })
+      }
+      return
+    }
+    if (selectedExtKeys.length > 0 || !remoteSourceSelected) {
+      loadExtensionSearch({ ...req }, { allowedKeys: selectedExtKeys.length > 0 ? selectedExtKeys : null })
+    } else {
+      extListRun++
+      extRanked = null
+      extListPayload = null
+      extQueries = null
+      extProgress = null
+      extStreaming = false
+      results.set({ resolved: true })
+    }
+  }
+
+  $: triggerModalFetch(search, internetSourceKey, wantRes)
   $: if (!rankMode && extListPayload) {
     if (extRanked?.rawList) {
       extRanked = buildExtRanked(extListPayload, wantRes)
-    } else if (search && extLastResolution !== wantRes && $results?.resolved) {
-      loadExtensionSearch({ ...search })
+    } else if (search && extLastResolution !== wantRes && $results?.resolved && selectedExtKeys.length > 0) {
+      loadExtensionSearch({ ...search }, { allowedKeys: selectedExtKeys })
     }
   }
   $: queries = rankMode ? null : extQueries
-  $: if (rankMode && search) rankList({ ...search }, wantRes)
   // (`promised` is read by rankErrors: the card is worked out again once it is known.)
-  $: errors = rankMode ? (promised, rankErrors(ranked)) : (extRanked ? (promised, rankErrors(extRanked)) : getErrors({ ...search }, queries))
+  $: errors = !internetSelected
+    ? (remoteModalRow
+        ? Promise.resolve(null)
+        : Promise.resolve({
+            errors: [{ message: `Episode ${search?.episode ?? 1} isn't saved on ${$remoteServerLabel || 'your server'}. Turn on another server above to search.` }],
+            errorCardOnly: true
+          }))
+    : (rankMode ? (promised, rankErrors(ranked)) : (extRanked ? (promised, rankErrors(extRanked)) : getErrors({ ...search }, queries)))
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
@@ -635,14 +828,14 @@
   let rowsTouched = 0
   $: activeRanked = rankMode ? ranked : extRanked
   $: queryResults = (rowsTouched, activeRanked ? (activeRanked.view || null) : (rankMode ? null : extensionModalView($results?.torrents)))
-  $: lookup = queryResults?.results
+  $: lookup = remoteModalRow ? [remoteModalRow, ...(queryResults?.results || [])] : queryResults?.results
   // Private-tracker copies AutoGrab recorded for this episode. Never offered for download; the row only says they exist.
   $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
   $: privateNote = privatelyAvailableNote(privateCopies)
   $: resolutionView = queryResults?.resolution
 
   // The row the player starts on: the server's `autoplay` row (its audio language and providers first); an extension's first row.
-  $: best = queryResults?.autoplay || null
+  $: best = !internetSelected ? remoteModalRow : (queryResults?.autoplay || remoteModalRow || null)
 
   $: lookupUsenet = queryResults?.usenetResults
   $: lookupDead = queryResults?.deadResults
@@ -672,7 +865,7 @@
     onSelect: () => selectTab(t.id, null)
   }))
   // Every row once (the server's Raw list); its columns sort here, on the viewer's click.
-  $: rawRows = queryResults?.rawResults || []
+  $: rawRows = remoteModalRow ? [remoteModalRow, ...(queryResults?.rawResults || [])] : (queryResults?.rawResults || [])
   $: sectionTabs = [
     { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
     { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
@@ -898,8 +1091,12 @@
   }
 
   function refreshSearch () {
+    if (remoteSourceSelected && $remoteServerEnabled) {
+      refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    }
+    if (!internetSelected) return
     if (rankMode) rankList({ ...search }, wantRes, { fresh: true })
-    else loadExtensionSearch({ ...search }, { fresh: true })
+    else loadExtensionSearch({ ...search }, { fresh: true, allowedKeys: selectedExtKeys.length > 0 ? selectedExtKeys : null })
   }
 
   // What the list is currently pinning to the top, and why. Recomputed on every write to
@@ -954,8 +1151,65 @@
     toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })
   }
 
+  $: tvAvailable = !SUPPORTS.isTV && $onlineTvDevices.length > 0
+  $: tvTargetName = ($onlineTvDevices, getTargetTvName($tvCastTargetId))
+
+  async function castResultToTv (result) {
+    if (starting || !tvAvailable) return
+    if (result?.kind === 'remote' && result?.remoteEpisode) {
+      starting = true
+      try {
+        const res = await castReleaseToTv({ result, media: search?.media, episode: search?.episode })
+        if (res?.ok) close()
+      } finally {
+        starting = false
+      }
+      return
+    }
+    if (result?.kind === 'nzb') {
+      toast.message('Usenet releases download on PC', { description: 'Pick a torrent or saved PC episode to stream directly on TV.' })
+      return
+    }
+    starting = true
+    try {
+      const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
+      const payload = await clickedRowPayload(result)
+      if (!payload?.id) {
+        startError = `${payload?.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`
+        return rowNotStarted()
+      }
+      linkAnsweredWrong(payload)
+      const isBytes = payload.id instanceof Uint8Array
+      const res = await castReleaseToTv({
+        result,
+        media: search?.media,
+        episode: search?.episode,
+        payloadId: isBytes ? '' : payload.id,
+        payloadBase64: isBytes ? bytesToBase64(payload.id) : '',
+        served
+      })
+      if (res?.ok) close()
+    } finally {
+      starting = false
+    }
+  }
+
   async function play (result) {
     if (starting) return
+    if (tvAvailable && $tvCastBrowseMode) {
+      return castResultToTv(result)
+    }
+    if (result?.kind === 'remote' && result?.remoteEpisode) {
+      starting = true
+      try {
+        const res = await playRemoteEpisode(result.remoteEpisode, { media: search?.media, episode: search?.episode, navigate: true })
+        if (res?.ok) close()
+        else toast.error('Could not stream from server', { description: res?.error || 'Server unreachable' })
+      } finally {
+        starting = false
+      }
+      return
+    }
     const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
     if (blocked) {
       nzbRefused(blocked, result)
@@ -1002,7 +1256,7 @@
     if (starting) return
     // On Android TV with a configured remote server (Shiru PC or custom anime-release-index server),
     // offload the download to the remote server instead of keeping files on the TV (R528 / item 2.51).
-    if (SUPPORTS.isTV && $remoteServerEnabled) {
+    if (SUPPORTS.isTV && $remoteServerCanDownload) {
       if (result?.privateTracker) return
       let served = null
       starting = true
@@ -1435,7 +1689,7 @@
         const res = item.result
         const ep = item.episode
         if (!res) continue
-        if (SUPPORTS.isTV && $remoteServerEnabled) {
+        if (SUPPORTS.isTV && $remoteServerCanDownload) {
           if (res.privateTracker) continue
           const route = routeOf(res)
           let payloadId = res.link || null
@@ -1535,6 +1789,10 @@
   }
   $: { searchFoldKey; directFailure = null }
 
+  // Never a TV, whatever its window's width: the remote's toolbar keeps the full Autoplay button.
+  $: mobileToolbar = $phoneWidth && !SUPPORTS.isTV
+  $: serverSlot = mobileToolbar && serverOptions.length > 1
+
   function episodeInput ({ target }) {
     const episode = Math.floor(Number(target.value))
     const episodeValue = episode > maxEpisode ? maxEpisode : episode
@@ -1606,27 +1864,53 @@
         data-option='search'
         placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste} bind:value={searchText} />
     </div>
-    <div class='toolbar-row d-flex flex-nowrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
+    <!-- A phone (max-width 575px) wraps the toolbar to two rows. Several servers: the server chooser takes the wide first slot that
+         Autoplay has on a wider window, beside Episode and an icon-sized Autoplay; the tabs share the second row with the right-hand
+         controls. One server: Episode, Autoplay and the right-hand controls share the first row, and the tabs get the whole second. -->
+    <div class='toolbar-row d-flex flex-nowrap align-items-center mt-10' class:server-slot={serverSlot} use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
-        <div class='d-flex align-items-center mr-5 autoplay-wrap'>
-          <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
-          <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
-            {#if $settings.rssAutoplay}
-              Autoplay in {countdown}
-            {:else}
-              Autoplay: off
-            {/if}
-          </span>
-          </button>
-        </div>
+        {#if serverSlot}
+          <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap source-picker-wide' use:hoverTip={sourceTriggerTip}>
+            <NestedDropdown direction='bottom' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
+              <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-15 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
+                <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
+                <span class='source-picker-label'>{sourceTriggerLabel}</span>
+                {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
+                <ChevronDown class='flex-shrink-0' size='1.6rem' />
+              </button>
+            </NestedDropdown>
+          </div>
+        {/if}
+        {#if !mobileToolbar}
+          <div class='d-flex align-items-center mr-5 autoplay-wrap'>
+            <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
+            <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
+            <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
+              {#if $settings.rssAutoplay}
+                Autoplay in {countdown}
+              {:else}
+                Autoplay: off
+              {/if}
+            </span>
+            </button>
+          </div>
+        {/if}
         <div class='d-flex align-items-center mr-5 episode-num-wrap' style='width: calc(5.2rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important'>
           <Clapperboard size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <input type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
+        {#if mobileToolbar}
+          <!-- Lit like the open tab (a plain lighter fill) while on, with the seconds left beside the icon; a held press shows its words. -->
+          <div class='d-flex align-items-center' use:hoverTip={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'}>
+            <button type='button' class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} aria-label={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
+              <Timer class='flex-shrink-0' size='1.8rem' />{#if $settings.rssAutoplay}<span class='autoplay-countdown'>{countdown}</span>{/if}
+            </button>
+          </div>
+        {/if}
       </div>
       <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"; 14 Nov, R8: the
-           filter box is the first row, so the tabs never take a row of their own): the ones that don't fit go into "More" (tabsRow.js). -->
+           filter box is the first row, so the tabs never take a row of their own): the ones that don't fit go into "More" (tabsRow.js).
+           A phone with one server is the exception above: its second row is the tabs'. -->
       {#if sectionTabs.length > 1}
         <div class='section-tabs d-flex flex-nowrap align-items-center' class:tab-folded={allTabsFolded} data-folded={allTabsFolded ? 'true' : undefined} role='tablist'>
           {#each sectionTabs as t (t.id)}
@@ -1637,7 +1921,7 @@
           <!-- Always rendered so it can be measured; shown only while some tabs are in it. At narrow widths when even one tab + More
                would overflow, all tabs fold into this single dropdown showing the active tab name (11.34). -->
           <div class='tab-more' class:tab-overflowed={!moreItems.length}>
-            <NestedDropdown direction={allTabsFolded ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
+            <NestedDropdown direction={allTabsFolded || mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
               <button type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
                 <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
               </button>
@@ -1662,12 +1946,35 @@
             </button>
           </div>
         {/if}
+        {#if tvAvailable}
+          <div class='dest-toggle mr-5' role='radiogroup' aria-label='Play on'>
+            <button type='button' role='radio' aria-checked={!$tvCastBrowseMode} class='dest-seg' class:active={!$tvCastBrowseMode}
+              title='This device' aria-label='This device' on:click={() => tvCastBrowseMode.set(false)}>
+              <MonitorSmartphone size='1.6rem' /><span class='dest-label'>This device</span>
+            </button>
+            <button type='button' role='radio' aria-checked={$tvCastBrowseMode} class='dest-seg' class:active={$tvCastBrowseMode}
+              title={`Play on ${tvTargetName || 'TV'}`} aria-label={tvTargetName || 'Shiru TV'} on:click={() => tvCastBrowseMode.set(true)}>
+              <Tv size='1.6rem' /><span class='dest-label'>{tvTargetName || 'Shiru TV'}</span>
+            </button>
+          </div>
+        {/if}
         <div class='d-flex align-items-center mr-5' title='Refresh'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
         </div>
+        {#if serverOptions.length > 1 && !mobileToolbar}
+          <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap' use:hoverTip={sourceTriggerTip}>
+            <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
+              <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
+                <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
+                <span class='source-picker-label'>{sourceTriggerLabel}</span>
+                {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
+              </button>
+            </NestedDropdown>
+          </div>
+        {/if}
         <div class='d-flex align-items-center position-relative'>
-          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
-            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer d-flex align-items-center position-relative'>
+          <NestedDropdown direction={mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
+            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn'>
               <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
               {qualityLabel}
             </button>
@@ -1694,10 +2001,10 @@
         <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
         <div class='d-flex flex-wrap flex-shrink-0'>
           {#if directFailure.nzb}
-            <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
+            <button type='button' class='btn btn-sm btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
           {:else if CLIENT_HELPS.has(directFailure.reason) && !SUPPORTS.isTV}
             <a
-              class='btn btn-sm bg-primary text-white d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
+              class='btn btn-sm btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
               href='https://sabnzbd.org/downloads'
               target='_blank'
               rel='noreferrer noopener'
@@ -1711,7 +2018,7 @@
       </div>
     {/if}
     {#await errors then errorResult}
-      {#if errorResult?.errorCardOnly && $results?.resolved && !$results?.torrents?.length}
+      {#if errorResult?.errorCardOnly && $results?.resolved && !$results?.torrents?.length && !remoteModalRow}
         <div class='mt-80'>
           {hideErrors()}
           {#if errorResult.notAired}
@@ -1743,17 +2050,29 @@
     {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
     {/if}
+    {#if fetchingBannerText && !extProgress && !$results?.resolved}
+      <!-- The extensions' progress card's own look, with only its first line. -->
+      <div class='ext-progress-banner d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13 text-white-80' role='status' aria-live='polite'>
+        <Spinner size='1.4rem' class='mr-8 flex-shrink-0' />
+        <span class='text-truncate'>{fetchingBannerText}</span>
+      </div>
+    {/if}
     {#if stillLooking && !$results?.resolved}
       <p class='section-note text-muted font-size-12 px-20 mb-10' role='status'>{RANK_LOOKING_LINE}{#if queueLine}<br />{queueLine}{/if}</p>
     {/if}
     {#if extProgress && !$results?.resolved}
       {@const pct = Math.max(5, Math.min(99, Math.round((extProgress.progress || 0) * 100)))}
       {@const shownCount = rawRows?.length || 0}
-      <div class='ext-progress-banner mb-10 px-15 py-10 rounded-3' role='progressbar' aria-valuemin='0' aria-valuemax='100' aria-valuenow={pct} aria-label={extProgress.stage || 'Searching sources'}>
+      {@const stageLabel = extProgress.sourceName
+        ? (!String(extProgress.stage || '').toLowerCase().includes(String(extProgress.sourceName).toLowerCase())
+            ? `${extProgress.sourceName} · ${extProgress.stage || 'Searching…'}`
+            : extProgress.stage)
+        : (fetchingBannerText || extProgress.stage || 'Searching…')}
+      <div class='ext-progress-banner mb-10 px-15 py-10 rounded-3' role='progressbar' aria-valuemin='0' aria-valuemax='100' aria-valuenow={pct} aria-label={stageLabel}>
         <div class='d-flex align-items-center justify-content-between font-size-13 mb-5'>
           <span class='d-flex align-items-center text-white-80 text-truncate mr-10'>
             <Spinner size='1.4rem' class='mr-8 flex-shrink-0' />
-            <span class='text-truncate'>{extProgress.stage || 'Searching sources…'}</span>
+            <span class='text-truncate'>{stageLabel}</span>
           </span>
           <span class='text-muted flex-shrink-0 ext-progress-meta'>
             {#if shownCount > 0}
@@ -1812,7 +2131,7 @@
       autoplay would take, in its place, never as a separate first card.
     -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
     {/if}
     {#if queries}
@@ -1839,7 +2158,7 @@
     {#if tab === 'main' && lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {#if result.seedersCheckedAt}
             <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
               <span>Checked {humanDayTime(result.seedersCheckedAt)}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
@@ -1859,7 +2178,7 @@
       <!-- Every Usenet release is listed (owner 2026-11-06); one this app cannot download is dimmed and its card says why. -->
       {#each filterResults(lookupUsenet, searchText) as result}
         {#if !nzbRowBlocked(result, $settings.seasonal?.usenet)}
-          <TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {:else}
           <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
         {/if}
@@ -1874,7 +2193,7 @@
         <p class='section-note text-muted font-size-12 px-20 mb-10'>Nothing in English was found.</p>
       {/if}
       {#each filterResults(lookupForeign, searchText) as result}
-        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
@@ -1882,7 +2201,7 @@
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->
-        <TorrentCard {result} {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        <TorrentCard {result} {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'dead'}
       {#each filterResults(lookupDead, searchText) as result}
@@ -1903,7 +2222,7 @@
           {/each}
         </div>
         {#each sortedRaw as result}
-          <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} type='raw' {play} {queue} castToTv={tvAvailable ? castResultToTv : null} castArmed={$tvCastBrowseMode} {tvTargetName} {openMirrors} {openGroupEpisodes} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
         {#if !$results?.resolved && !sortedRaw.length}
           {#each Array.from({ length: 12 }) as _}
@@ -1971,7 +2290,7 @@
         </div>
       {/if}
       {#if mirrorViewPage && !mirrorsLoading}
-        <button type='button' class='btn btn-link p-0 mt-10 font-size-13 d-flex align-items-center' use:click={() => openExternal(mirrorViewPage)}>
+        <button type='button' class='btn btn-link text-muted p-0 mt-10 font-size-13 d-flex align-items-center' use:click={() => openExternal(mirrorViewPage)}>
           <ExternalLink size='1.4rem' class='mr-5' />
           View on Anime Tosho
         </button>
@@ -1984,12 +2303,12 @@
           Offered whether or not any mirror was published; not for an upload Nyaa removed.
         -->
         {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
-          <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
+          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />
             Open its page on the site
           </button>
         {/if}
-        <button type='button' class='btn btn-secondary' use:click={() => { mirrorFor = null }}>Close</button>
+        <button type='button' class='btn bg-dark-very-light border-0 text-white' use:click={() => { mirrorFor = null }}>Close</button>
       </div>
     </div>
   </div>
@@ -2001,7 +2320,7 @@
     <div class='mirror-box group-eps-box bg-very-dark rounded-3 p-20 d-flex flex-column'>
       <div class='d-flex align-items-center justify-content-between mb-5'>
         <h4 class='font-weight-bold mb-0'>All episodes from {groupModalName}</h4>
-        <button type='button' class='btn btn-secondary btn-sm btn-square' aria-label='Close' on:click={closeGroupModal}>
+        <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square' aria-label='Close' on:click={closeGroupModal}>
           <X size='1.5rem' />
         </button>
       </div>
@@ -2014,8 +2333,8 @@
           {/if}
         </span>
         <div class='d-flex align-items-center' style='gap: 0.5rem;'>
-          <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
-          <button type='button' class='btn btn-secondary btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
+          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
+          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
         </div>
       </div>
       <div class='group-eps-list d-flex flex-column overflow-y-auto mb-15' style='gap: 0.4rem;'>
@@ -2030,7 +2349,7 @@
                 on:change={() => toggleGroupEpisode(item.episode)}
               />
               <label for='group-ep-{item.episode}' class='d-flex align-items-center mw-0 mb-0 pointer flex-grow-1' style='gap: 0.65rem;'>
-                <span class='badge badge-primary font-size-11 flex-shrink-0'>Ep {item.episode}</span>
+                <span class='badge bg-dark-very-light text-white border-0 font-size-11 flex-shrink-0'>Ep {item.episode}</span>
                 <span class='font-size-12 text-white text-truncate' title={item.result?.title || ''}>{item.result?.title || `Episode ${item.episode}`}</span>
               </label>
             </div>
@@ -2046,10 +2365,10 @@
         {/each}
       </div>
       <div class='d-flex align-items-center justify-content-end' style='gap: 0.6rem;'>
-        <button type='button' class='btn btn-secondary' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
+        <button type='button' class='btn bg-dark-very-light border-0 text-white' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
         <button
           type='button'
-          class='btn btn-primary font-weight-bold'
+          class='btn btn-secondary text-dark font-weight-bold border-0'
           disabled={groupModalQueueing || !groupSelectedEps.size}
           on:click={downloadSelectedGroupEpisodes}
         >
@@ -2108,12 +2427,12 @@
     max-height: 52vh;
   }
   .group-ep-row {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--dark-color-very-light);
+    border: 0;
+    transition: background-color 0.14s ease;
   }
   .group-ep-row:hover {
-    background: rgba(78, 132, 235, 0.16);
-    border-color: rgba(120, 175, 255, 0.4);
+    background: var(--gray-color-light);
   }
   /* Amber, not red: this is a caution about where the link goes, not an error. */
   .mirror-warn {
@@ -2132,8 +2451,8 @@
     gap: 0.15rem;
     width: 100%;
     text-align: left;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
-    background: hsla(0, 0%, 100%, 0.04);
+    border: 0;
+    background: var(--dark-color-very-light);
     color: inherit;
     cursor: pointer;
     min-width: 0;
@@ -2210,8 +2529,9 @@
     flex-shrink: 0;
     padding: 0 1.4rem;
   }
-  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"). */
-  .section-tab.active {
+  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"); a phone's Autoplay while on too. */
+  .section-tab.active,
+  .autoplay-compact.active {
     background: var(--gray-color-light);
     color: #fff;
   }
@@ -2353,8 +2673,8 @@
   }
 
   .extended-cta {
-    background: hsla(210, 70%, 45%, 0.18);
-    border: 1px solid hsla(210, 70%, 60%, 0.4);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
+    border: 0;
   }
 
   /* Information, not a warning: the list is complete, just wider than asked. */
@@ -2394,14 +2714,13 @@
     width: 100%;
     height: 0.45rem;
     border-radius: 999px;
-    background: hsla(213, 94%, 78%, 0.14);
+    background: hsla(var(--white-color-hsl), 0.12);
     overflow: hidden;
   }
   .ext-progress-fill {
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, #93c5fd, #bfdbfe);
-    box-shadow: 0 0 8px rgba(147, 197, 253, 0.25);
+    background: var(--tertiary-color);
     transition: width 280ms ease-out;
   }
 
@@ -2444,32 +2763,42 @@
     }
     .toolbar-row {
       flex-wrap: wrap !important;
-      gap: 0.7rem;
+      gap: 0.6rem;
       margin-top: 0.9rem !important;
     }
-    .toolbar-left {
-      display: flex;
-      align-items: center;
-      gap: 0.6rem;
-      flex: 1 1 auto;
-      min-width: 0;
-    }
-    .toolbar-left > div {
-      margin-right: 0 !important;
-    }
-    .autoplay-wrap {
-      flex: 1 1 auto;
-      min-width: 0;
-    }
+    .toolbar-left,
     .toolbar-right {
       display: flex;
       align-items: center;
       gap: 0.6rem;
-      margin-left: 0 !important;
-      flex: 0 1 auto;
+      min-width: 0;
     }
+    .toolbar-left > div,
     .toolbar-right > div {
       margin-right: 0 !important;
+    }
+    .toolbar-right {
+      margin-left: auto !important;
+    }
+    .section-tabs {
+      margin: 0;
+    }
+    /* Several servers: the chooser, Episode and Autoplay fill the first row; the tabs and the right-hand controls share the second. */
+    .toolbar-row.server-slot .toolbar-left {
+      flex: 1 0 100%;
+    }
+    /* One server: the tabs take the whole second row. */
+    .toolbar-row:not(.server-slot) .section-tabs {
+      order: 1;
+      flex: 1 0 100%;
+    }
+    /* A phone's buttons are 2px shorter than its fields (css.css :root.phone): the toolbar's square buttons match the fields. */
+    .toolbar-right .btn-square {
+      width: var(--input-height);
+      height: var(--input-height);
+    }
+    .quality-picker-btn {
+      padding-right: 1.2rem !important;
     }
     .release-body {
       padding-left: 1.4rem !important;
@@ -2496,6 +2825,89 @@
     .mt-80 { margin-top: 2rem; }
     .mt-80 :global(.h-410) { height: auto; }
     .when-available { margin-top: 1rem; }
+  }
+  .source-picker-btn {
+    gap: 0.6rem;
+  }
+  .dest-toggle {
+    display: inline-flex;
+    align-items: stretch;
+    flex-shrink: 0;
+    height: var(--input-height, 3.2rem);
+    padding: 0.3rem;
+    gap: 0.2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+  }
+  .dest-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0 1.1rem;
+    border: 0;
+    border-radius: calc(var(--base-border-radius, 0.4rem) - 0.1rem);
+    background: transparent;
+    color: hsla(0, 0%, 100%, 0.66);
+    font-size: 1.3rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .dest-label {
+    max-width: 11rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dest-seg.active { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
+  .dest-seg:not(.active):hover { background: hsla(0, 0%, 100%, 0.06); color: hsl(var(--white-color-hsl)); }
+  .dest-seg:focus-visible { outline: 2px solid hsla(0, 0%, 100%, 0.9); outline-offset: 1px; }
+  @container (max-width: 480px) {
+    .dest-label { display: none; }
+    .dest-seg { padding: 0 0.9rem; }
+  }
+  :global(:root.phone) .dest-toggle { height: var(--input-height); padding: 3px; }
+  .source-picker-label {
+    max-width: 15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Fetching, in the server menu's own "Fetching…" colour (text-warning). */
+  .source-fetching-dot {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    background: var(--warning-color);
+    flex-shrink: 0;
+  }
+  /* A phone with several servers: the chooser stretches over what Episode and Autoplay leave of the first row. */
+  .source-picker-wide {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .source-picker-wide :global(.nd-trigger-wrap) {
+    width: 100%;
+    min-width: 0;
+  }
+  .source-picker-wide .source-picker-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  /* A phone's Autoplay: a field-height square with only the timer while off, the seconds beside it while on. */
+  .autoplay-compact {
+    width: auto;
+    min-width: var(--input-height);
+    padding: 0 1rem;
+    gap: 0.5rem;
+  }
+  .autoplay-compact:not(.active) {
+    width: var(--input-height);
+    padding: 0;
+  }
+  .autoplay-countdown {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .px-25 {
     padding-left: 2.5rem;

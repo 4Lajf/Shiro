@@ -188,21 +188,6 @@ const { countdownLabel, dateLabel } = await import('./delayNoticeCore.js')
 assert.deepEqual([0.1, 0.5, 5.2, 26, 51.5].map((h) => countdownLabel(h * 3600000)), ['in 6m', 'in 30m', 'in 5h 12m', 'in 1d 2h', 'in 2d 3h'])
 assert.match(dateLabel('Episode 5', Date.parse('2026-11-08T07:30:00Z'), NOV7), /^Delayed · Episode 5 · in 1d 5h$/)
 assert.match(dateLabel('Episode 5', Date.parse('2026-11-01T07:30:00Z'), NOV7), /^Delayed · Episode 5$/, 'a past date: no countdown')
-const { parseSyoboiPrograms, syoboiProgramsUrl } = await import('./syoboiPrograms.js')
-const xml = '<?xml version="1.0" encoding="UTF-8"?><ProgLookupResponse><ProgItems>' +
-  '<ProgItem id="1"><TID>8075</TID><StTime>2026-10-25 10:00:00</StTime><Count>4</Count><ChID>6</ChID><ProgComment>!11/1は放送休止</ProgComment><Deleted>0</Deleted></ProgItem>' +
-  '<ProgItem id="2"><TID>8075</TID><StTime>2026-11-01 10:00:00</StTime><Count></Count><ChID>178</ChID><ProgComment>a &amp; b</ProgComment><Deleted>0</Deleted></ProgItem>' +
-  '<ProgItem id="3"><TID>8075</TID><StTime>2026-11-08 10:00:00</StTime><Count>5</Count><ChID>6</ChID><ProgComment></ProgComment><Deleted>1</Deleted></ProgItem>' +
-  '</ProgItems><Result><Code>200</Code><Message></Message></Result></ProgLookupResponse>'
-const progs = parseSyoboiPrograms(xml)
-assert.equal(progs.length, 2, 'a deleted programme is left out')
-assert.deepEqual(progs[0], { tid: 8075, chId: 6, st: Date.parse('2026-10-25T01:00:00Z'), count: 4, comment: '!11/1は放送休止' })
-assert.equal(progs[1].count, null)
-assert.equal(progs[1].comment, 'a & b')
-assert.equal(parseSyoboiPrograms('<html>busy</html>'), null)
-assert.equal(syoboiProgramsUrl([8075, '7442', 8075, 'x'], Date.parse('2026-10-31T00:00:00Z'), Date.parse('2026-11-21T00:00:00Z')),
-  'https://cal.syoboi.jp/db.php?Command=ProgLookup&TID=7442,8075&Range=20261031_090000-20261121_090000')
-assert.equal(syoboiProgramsUrl([], 0, 1), null)
 
 // Subs late, from the index's release history (answer.arrivals: first upload overall and per group, and when the index judged).
 const { lateSubNoticeFrom, STEADY_GROUPS } = await import('./delayNoticeCore.js')

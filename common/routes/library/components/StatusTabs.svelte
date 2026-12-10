@@ -35,6 +35,10 @@
     tick().then(revealActive)
   }
 
+  $: if (listEl && (disabled || !disabled) && buckets) {
+    tick().then(updateFade)
+  }
+
   onMount(() => {
     updateFade()
     if (typeof ResizeObserver !== 'undefined' && listEl) {
@@ -46,7 +50,7 @@
   onDestroy(() => {
     ro?.disconnect()
   })
-  function onTabKeydown (e, index) {
+  async function onTabKeydown (e, index) {
     if (disabled || SUPPORTS.isTV) return
     let next = -1
     if (e.key === 'ArrowRight') next = (index + 1) % STATUSES.length
@@ -55,8 +59,10 @@
     else if (e.key === 'End') next = STATUSES.length - 1
     if (next < 0) return
     e.preventDefault()
+    e.stopPropagation()
     const targetStatus = STATUSES[next]
     onSelect(targetStatus)
+    await tick()
     const btn = listEl?.querySelector(`[data-status="${targetStatus}"]`)
     if (btn instanceof HTMLElement) btn.focus()
   }
@@ -68,6 +74,7 @@
   <div
     class='status-tabs d-flex flex-nowrap align-items-center'
     role='tablist'
+    aria-label='Library status'
     data-dpad-tabs
     bind:this={listEl}
     on:scroll={updateFade}
@@ -80,12 +87,12 @@
         role='tab'
         data-status={statusKey}
         class='form-control control pointer text-nowrap status-tab'
-        class:bg-dark-very-light={active !== statusKey}
         class:active={active === statusKey}
         class:empty={!disabled && !count}
         {disabled}
         aria-selected={active === statusKey}
         aria-label={disabled ? name : `${name}, ${count}`}
+        tabindex={SUPPORTS.isTV || active === statusKey ? 0 : -1}
         data-dpad-active={active === statusKey ? '' : undefined}
         on:keydown={(e) => onTabKeydown(e, i)}
         on:click={(e) => { onSelect(statusKey); e.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' }) }}
@@ -119,11 +126,32 @@
     width: auto;
     flex-shrink: 0;
     padding: 0 1.4rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.82);
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  @media (hover: hover) {
+    .status-tab:not(.active):not(:disabled):hover {
+      background: var(--dark-color-very-light);
+      color: hsl(var(--white-color-hsl));
+    }
   }
   /* A plain lighter fill, as the modal's active tab: no underline (owner 2026-11-02: plain highlights only). */
   .status-tab.active {
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .status-tab:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .status-tab:focus .tab-count {
+    color: var(--tv-ink-focus, #0e1015) !important;
+    opacity: 0.8;
   }
   .status-tab.empty:not(.active) {
     opacity: 0.55;
@@ -142,7 +170,7 @@
       font-size: 1.3rem;
     }
   }
-  :global(:root.phone) .status-tabs-wrap.fade-left::before {
+  .status-tabs-wrap.fade-left::before {
     content: '';
     position: absolute;
     top: 0;
@@ -153,7 +181,7 @@
     pointer-events: none;
     z-index: 2;
   }
-  :global(:root.phone) .status-tabs-wrap.fade-right::after {
+  .status-tabs-wrap.fade-right::after {
     content: '';
     position: absolute;
     top: 0;
@@ -180,7 +208,15 @@
     font-size: 13px !important;
     font-weight: 600;
     scale: 1 !important;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 95ms ease;
+  }
+  :global(:root.phone) .status-tab:not(:disabled):active {
+    transform: scale(0.95);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(:root.phone) .status-tab:not(:disabled):active {
+      transform: none;
+    }
   }
   :global(:root.phone) .status-tab::after {
     content: '';
@@ -198,6 +234,7 @@
     opacity: 0.74;
   }
   :global(:root.phone) .status-tab.active {
+    background: var(--gray-color-light) !important;
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .status-tab.active:not(:disabled):active {

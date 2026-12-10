@@ -75,10 +75,11 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
  *   onPartial?: ((event: { list: any, sourceKey: string, sourceName: string }) => void) | null }} opts
  * @returns {Promise<{ hasListSource: boolean, list: any, scrapedChecks: Record<string, { seeders: number, at: number }>, sourceKey: string | null, sourceName: string | null, errors: Array<{ message: string }> }>}
  */
-export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, onProgress = null, onPartial = null }) {
+export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, allowedKeys = null, onProgress = null, onPartial = null }) {
   await extensionManager.whenReady.promise
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-  const allKeys = !installedExtensionsMayRun() ? [] : Object.keys(extensionSources)
+  const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
+  const allKeys = !installedExtensionsMayRun() ? [] : Object.keys(extensionSources).filter((key) => !allowedSet || allowedSet.has(key))
   const listWorkers = []
   for (const key of allKeys) {
     const source = extensionSources[key]
@@ -155,7 +156,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
  * @returns {Promise<Map<string, { name: string, icon?: string, promise: Promise<any> }>>}
  * Returns a Map of extension results keyed by extension id, each containing metadata and a result promise.
  */
-export async function getTorrentResults({ media, episode, batch, movie, resolution }) {
+export async function getTorrentResults({ media, episode, batch, movie, resolution, allowedKeys = null }) {
   debug(`Fetching sources for ${media?.id}:${media?.title?.userPreferred} ${episode} ${batch} ${movie} ${resolution}`)
   const options = await buildTorrentQueryOptions({ media, episode, resolution })
 
@@ -171,7 +172,7 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
       return deduped
     }
     return updatePeerCounts(deduped, false)
-  })
+  }, allowedKeys)
 }
 
 /**
@@ -179,17 +180,19 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
  * @param {object} options
  * @param {object} queryTypes
  * @param {function} processResults
+ * @param {string[] | null} [allowedKeys]
  */
 /** A source that failed its check is checked again when a search needs it: at most once in five minutes per source (notFinal.js). */
 const recheckSource = atMostEvery({ everyMs: 5 * 60_000 })
 
-async function queryExtensions(type, options, queryTypes, processResults) {
+async function queryExtensions(type, options, queryTypes, processResults, allowedKeys = null) {
   await extensionManager.whenReady.promise
   const promises = new Map()
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
   // Never beside the built-in source (owner: "don't let any other extensions run while the default one is on"), whatever
   // their saved switches say (sourceConflict.js).
-  const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun() ? [] : Object.keys(extensionSources)
+  const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun() ? [] : Object.keys(extensionSources).filter((key) => !allowedSet || allowedSet.has(key))
 
   for (const key of allExtensionKeys) {
     const source = extensionSources[key]

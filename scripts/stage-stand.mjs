@@ -14,7 +14,7 @@ const stubs = {
   '/common/modules/cache.js': stub('export const cache = {}; export const caches = {}'),
   '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: false }'),
   '/common/modules/networking.js': stub(store + "export const status = store('online')"),
-  '/common/modules/linkDownload.js': stub('export const askLinkDownload = async () => {}; export const ownDownload = () => false'),
+  '/common/modules/linkDownload.js': stub('export const askLinkDownload = async () => {}; export const ownDownload = () => false; export const linkedMagnet = (t) => { const m = typeof t === "string" ? t.match(/xt=urn:btih:([a-f0-9]{40})/i) : null; return m ? { magnet: t.trim(), hash: m[1].toLowerCase(), name: "" } : null }'),
   '/common/modules/linkQuestion.js': stub('export const showLinkQuestion = async () => {}'),
   '/common/modules/errorDetails.js': stub('export const errorDetailsOn = () => false'),
   '/common/modules/lib/clipboard.js': stub('export default { addEventListener () {} }'),

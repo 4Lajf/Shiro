@@ -22,6 +22,7 @@ import PlayerScene from './scenes/PlayerScene.svelte'
 import UpdateWindowScene from './scenes/UpdateWindowScene.svelte'
 import ControlsScene from './scenes/ControlsScene.svelte'
 import InstallationScene from './scenes/InstallationScene.svelte'
+import DesignCanvasScene from './scenes/DesignCanvasScene.svelte'
 
 /** @type {Array<{ id: string, label: string, component: any }>} */
 export const SCENES = [
@@ -43,5 +44,6 @@ export const SCENES = [
   { id: 'dialogs', label: 'Questions', component: DialogsScene },
   { id: 'installation', label: 'Installation screens', component: InstallationScene },
   { id: 'update', label: 'Update window', component: UpdateWindowScene },
-  { id: 'player', label: 'Player', component: PlayerScene }
+  { id: 'player', label: 'Player', component: PlayerScene },
+  { id: 'design-canvas', label: 'Design canvas', component: DesignCanvasScene }
 ]

@@ -350,6 +350,7 @@
   }
 
   export let settings
+  export let simple = false
 
   const supportsLocalFonts = 'queryLocalFonts' in self
   const fontFamilies = writable({})
@@ -617,14 +618,16 @@
 </script>
 
 {#if !SUPPORTS.isTV}
-  <h4 class='mb-10 font-weight-bold'>Player</h4>
+  {#if !simple}
+    <h4 class='mb-10 font-weight-bold'>Player</h4>
+  {/if}
   <SettingCard title='Use the miniplayer' description='Off opens the full player instead of the miniplayer.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
       <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
     </div>
   </SettingCard>
-  {#if !$playPage}
+  {#if !simple && !$playPage}
     <SettingCard title='Auto-hide miniplayer' description={SUPPORTS.isAndroid ? 'Tuck the miniplayer away while paused. It comes back when playback resumes.' : 'Tuck the miniplayer away while paused. It comes back on hover or when playback resumes.'}>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='autohide-miniplayer' bind:checked={settings.autoHideMiniplayer} />
@@ -643,6 +646,7 @@
     bind:value={settings.subtitleLanguage}
   />
 </SettingCard>
+{#if !simple}
 {#if supportsLocalFonts}
   <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Uses the fonts installed on this computer.">
     <div class='input-group font-picker w-400 mw-full'>
@@ -710,6 +714,7 @@
     <label for='player-sub-blur'>{settings.disableSubtitleBlur ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 <SettingCard title='Subtitle size' description='Default subtitle scale factor (also adjustable live in the player Subtitles menu).'>
   <SelectMenu
     variant='control'
@@ -728,6 +733,7 @@
     bind:value={settings.subtitleBgOpacity}
   />
 </SettingCard>
+{#if !simple}
 <SettingCard title='ASS subtitle styling' description='Keep fansub fonts/colors, scale them with your subtitle size, or force plain high-contrast subtitles.'>
   <SelectMenu
     variant='control'
@@ -799,6 +805,7 @@
     bind:value={settings.secondarySubAssOverride}
   />
 </SettingCard>
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
 <SettingCard title='Night Mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
@@ -810,6 +817,7 @@
     bind:value={settings.audioNormMode}
   />
 </SettingCard>
+{#if !simple}
 <SettingCard title='Dialogue boost' description='Boosts vocal clarity for 5.1 surround tracks played through TV or phone speakers.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-dialogue-boost' bind:checked={settings.audioDialogueBoost} />
@@ -900,19 +908,22 @@
     </div>
   </SettingCard>
 {/if}
+{/if}
 <SettingCard title='Autoplay next episode' description='Play the next episode when one ends.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-autoplay' bind:checked={settings.playerAutoplay} />
     <label for='player-autoplay'>{settings.playerAutoplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-{#if !SUPPORTS.isAndroid}
+{#if !simple && !SUPPORTS.isAndroid}
   <SettingCard title='Pause when minimized' description='Pause when you minimize or hide the window, and resume when you bring it back. Switching to another window does not pause playback.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-pause' bind:checked={settings.playerPause} />
       <label for='player-pause'>{settings.playerPause ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+{/if}
+{#if !SUPPORTS.isAndroid}
   <SettingCard title='Keep playing in a small window' description='When you switch to another window, the episode keeps playing in a small window on top. It closes when you come back.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-auto-pip' bind:checked={settings.playerAutoPiP} />
@@ -926,6 +937,7 @@
     <label for='player-autocomplete'>{settings.playerAutocomplete ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{#if !simple}
 {#if settings.playerAutocomplete}
   <SettingCard title='Auto-complete threshold' description='How much of an episode you must watch before it is marked watched.'>
     <div class='input-group w-100 mw-full'>
@@ -942,6 +954,7 @@
     <label for='player-deband'>{settings.playerDeband ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 <SettingCard title='Picture enhancement' description='Make anime look sharper. Anime4K uses your graphics card; on TVs and phones, stick to Off or Light Sharpen. Saved per device.'>
   <div class='d-flex flex-column gap-10 mw-full w-450'>
     <SelectMenu
@@ -975,13 +988,15 @@
         <div class='font-size-12 text-warning mt-5'>Not recommended on most TV chips. Shiru will fall back to Light Sharpen if frames drop.</div>
       {/if}
     </div>
-    <div class='custom-switch fit-content shader-adv-switch'>
-      <input type='checkbox' id='player-shader-advanced' bind:checked={settings.playerShaderAdvanced} />
-      <label for='player-shader-advanced' class='font-size-12 text-muted'>Show individual Anime4K modes &amp; custom shaders</label>
-    </div>
+    {#if !simple}
+      <div class='custom-switch fit-content shader-adv-switch'>
+        <input type='checkbox' id='player-shader-advanced' bind:checked={settings.playerShaderAdvanced} />
+        <label for='player-shader-advanced' class='font-size-12 text-muted'>Show individual Anime4K modes &amp; custom shaders</label>
+      </div>
+    {/if}
   </div>
 </SettingCard>
-{#if shaderInventory.supported && showAdvancedShaders && !SUPPORTS.isTV}
+{#if !simple && shaderInventory.supported && showAdvancedShaders && !SUPPORTS.isTV}
   <SettingCard title='Custom .glsl shaders' description='Import any mpv .glsl shader file (like FSRCNNX or KrigBilateral) and arrange your shader order.'>
     <div class='d-flex flex-column gap-10 mw-full w-450'>
       <div class='d-flex flex-wrap align-items-center gap-10'>
@@ -1011,7 +1026,7 @@
                 <input type='checkbox' id='custom-shader-{sh.name}' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
                 <label for='custom-shader-{sh.name}' class='mb-0 mw-0 flex-grow-1 pointer'>
                   <span class='font-size-12 font-weight-semi-bold text-truncate d-block'>
-                    {#if enabled}<span class='text-primary mr-5'>#{orderIdx + 1}</span>{/if}{sh.name}
+                    {#if enabled}<span class='text-muted mr-5'>#{orderIdx + 1}</span>{/if}{sh.name}
                   </span>
                   {#if sh.desc}
                     <span class='font-size-11 text-muted text-truncate d-block'>{sh.desc}</span>
@@ -1046,6 +1061,7 @@
     </div>
   </SettingCard>
 {/if}
+{#if !simple}
 <SettingCard title='Seek duration' description='How far the skip buttons, arrow keys, and double-tap gestures jump (default 5 sec). Long jumps can make the video buffer.'>
   <div class='input-group w-100 mw-full'>
     <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>
@@ -1063,18 +1079,21 @@
     bind:value={settings.playerChapterSkip}
   />
 </SettingCard>
+{/if}
 <SettingCard title='Auto-skip intro/outro' description='Skip intros and outros by themselves. Sometimes skips the wrong part, since some chapter data is made by fans.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-skip' bind:checked={settings.playerSkip} />
     <label for='player-skip'>{settings.playerSkip ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{#if !simple}
 <SettingCard title='Title position' description='Where the show title sits in the player.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-title-position' bind:checked={settings.playerTitleTop} />
     <label for='player-title-position'>{settings.playerTitleTop ? 'Top Left' : 'Bottom Left'}</label>
   </div>
 </SettingCard>
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>External player</h4>
 <SettingCard title='Enable external player' description='Play videos in another player app instead of the built-in one.'>
@@ -1109,13 +1128,13 @@
     <div class='d-flex flex-column align-items-end' style='gap: 0.55rem;'>
       <div class='d-flex align-items-center flex-wrap' style='gap: 0.7rem;'>
         {#if clipEngineBusy || clipEngineStatus.installing || clipEngineProgress.state === 'downloading' || clipEngineProgress.state === 'installing'}
-          <span class='badge badge-primary font-size-12'>
+          <span class='badge bg-dark-very-light text-white border-0 font-size-12'>
             {clipEngineProgress.state === 'installing' ? 'Verifying...' : `Downloading ${clipEngineProgress.percent || 0}%`}
           </span>
         {:else if settings.clipRecorderEnabled && clipEngineStatus.installed}
-          <span class='badge badge-success font-size-12'>Clip Maker Ready</span>
+          <span class='clip-status-chip is-ready'>Clip Maker Ready</span>
         {:else if settings.clipRecorderEnabled}
-          <span class='badge badge-warning font-size-12'>Not downloaded</span>
+          <span class='clip-status-chip is-warn'>Not downloaded</span>
         {/if}
         <div class='custom-switch fit-content'>
           <input
@@ -1149,7 +1168,7 @@
       {/if}
     </div>
   </SettingCard>
-  {#if settings.clipRecorderEnabled}
+  {#if !simple && settings.clipRecorderEnabled}
     <SettingCard title='Default clip format' description='Format selected by default when opening the Clip & GIF Recorder. MP4 works everywhere (Discord, phones, browsers).'>
       <SelectMenu
         variant='control'
@@ -1168,6 +1187,7 @@
   {/if}
 {/if}
 
+{#if !simple}
 {#if SUPPORTS.keybinds && !SUPPORTS.isTV}
   <h4 class='mb-10 mt-20 font-weight-bold d-flex align-items-center' style='gap: 0.6rem;'>
     <Keyboard size='1.9rem' />
@@ -1237,6 +1257,7 @@
     {/if}
   </div>
 {/if}
+{/if}
 
 <style>
   .font-picker,
@@ -1285,6 +1306,24 @@
     font-family: system-ui, -apple-system, sans-serif;
     letter-spacing: 0.01em;
   }
+  .clip-status-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.7rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .clip-status-chip.is-ready {
+    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.16);
+    color: var(--completed-color, #67d453);
+  }
+  .clip-status-chip.is-warn {
+    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.18);
+    color: var(--warning-color, #d4b017);
+  }
   .clip-dl-bar {
     height: 0.55rem;
     border-radius: 999px;
@@ -1314,30 +1353,26 @@
     font-size: 1.15rem;
     font-weight: 600;
     letter-spacing: 0.01em;
-    border: 1px solid transparent;
+    border: 0;
   }
   .gpu-pill.gpu-none {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.76);
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.76);
   }
   .gpu-pill.gpu-light {
-    background: rgba(74, 222, 128, 0.12);
-    border-color: rgba(74, 222, 128, 0.24);
-    color: #86efac;
+    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.16);
+    color: var(--completed-color, #67d453);
   }
   .gpu-pill.gpu-medium {
-    background: rgba(96, 165, 250, 0.14);
-    border-color: rgba(96, 165, 250, 0.28);
-    color: #93c5fd;
+    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.16);
+    color: var(--warning-color, #f7cf78);
   }
   .gpu-pill.gpu-heavy {
-    background: rgba(248, 113, 113, 0.14);
-    border-color: rgba(248, 113, 113, 0.28);
-    color: #fca5a5;
+    background: hsla(352, 68%, 42%, 0.18);
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   .keybinds-settings-card {
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 0;
   }
   .keybinds-search-wrap {
     width: min(32rem, 100%);
@@ -1349,31 +1384,32 @@
     gap: 0.55rem 1.2rem;
   }
   .kb-row {
-    background: rgba(15, 18, 25, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 0.55rem;
+    background: var(--dark-color);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.55rem 0.85rem;
   }
   .kb-key-btn {
     min-width: 5.4rem;
     padding: 0.3rem 0.75rem;
-    border-radius: 0.45rem;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 700;
     cursor: pointer;
     text-align: center;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .kb-key-btn:hover, .kb-key-btn:focus-visible {
-    border-color: rgba(120, 175, 255, 0.9);
-    background: rgba(78, 132, 235, 0.28);
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
     outline: none;
   }
   .kb-key-btn.kb-custom {
-    border-color: rgba(120, 175, 255, 0.65);
-    color: #a9cbff;
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
   }
   .sub-pos-row {
     gap: 10px;
@@ -1444,9 +1480,8 @@
     background: var(--dark-color);
   }
   .kb-key-btn.kb-listening {
-    border-color: #f5b942;
-    background: rgba(245, 185, 66, 0.22);
-    color: #ffd166;
+    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.22);
+    color: var(--warning-color, #ffd166);
   }
   /* Native Android TV Tier 2 keybind button focus (replaces desktop blue border/fill per R6). */
   :global(:root.tv) .kb-key-btn {

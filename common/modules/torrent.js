@@ -8,7 +8,8 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { capitalize, equalsIgnoreCase } from '@/modules/util.js'
 import { plainTorrentNotice } from '@/modules/plainWords.js'
-import { askLinkDownload, ownDownload } from '@/modules/linkDownload.js'
+import { askLinkDownload, ownDownload, linkedMagnet } from '@/modules/linkDownload.js'
+import { startEphemeralW2GCleanup, trackEphemeralW2G, touchEphemeralW2G, promoteEphemeralW2G, sweepEphemeralW2G } from '@/modules/w2g/ephemeralDownloads.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { errorDetailsOn } from '@/modules/errorDetails.js'
 import clipboard from '@/modules/lib/clipboard.js'
@@ -491,6 +492,7 @@ export function ensureTorrentEngineStarted () {
         return Array.from(byHash.values())
       })
       loadingSession.set(false)
+      sweepEphemeralW2G()
     })
 
     TORRENT.onNotify(notify)
@@ -509,8 +511,48 @@ if (SUPPORTS.isTV) {
   ensureTorrentEngineStarted()
 }
 
-export async function add(torrentID, search, hash, magnet, base64 = false) {
+function isTorrentOwnedInLibrary (hash) {
+  if (!hash) return false
+  if (equalsIgnoreCase(loadedTorrent.value?.infoHash, hash)) return true
+  for (const list of [stagingTorrents.value, seedingTorrents.value, completedTorrents.value]) {
+    if (Array.isArray(list) && list.some((t) => equalsIgnoreCase(t?.infoHash, hash))) return true
+  }
+  for (const key of ['stagingTorrents', 'seedingTorrents', 'completedTorrents']) {
+    const cached = cache.getEntry(caches.GENERAL, key)
+    if (Array.isArray(cached) && cached.some((entry) => equalsIgnoreCase(typeof entry === 'string' ? entry : entry?.infoHash, hash))) return true
+  }
+  const cachedLoaded = cache.getEntry(caches.GENERAL, 'loadedTorrent')
+  if (equalsIgnoreCase(typeof cachedLoaded === 'string' ? cachedLoaded : cachedLoaded?.infoHash, hash)) return true
+  return false
+}
+
+startEphemeralW2GCleanup({
+  isOwned: isTorrentOwnedInLibrary,
+  isActive: (hash) => equalsIgnoreCase(loadedTorrent.value?.infoHash, hash),
+  isReady: () => torrentPortReady.value,
+  onExpire: (hash) => {
+    debug('Auto-deleting expired ephemeral Watch Together download:', hash)
+    untrack(hash, { destroyStore: true })
+  }
+})
+
+/**
+ * Add a Watch Together host-picked magnet link as an ephemeral download:
+ * starts streaming immediately with no trust prompt and deletes itself from WebTorrent
+ * and disk automatically after the viewer finishes watching, unless the user already
+ * owned this torrent permanently before Watch Together picked it.
+ */
+export async function addEphemeralW2G (magnet) {
+  const link = linkedMagnet(magnet)
+  if (!link) return
+  trackEphemeralW2G(link.hash)
+  return add(link.magnet, null, link.hash, undefined, false, { ephemeral: true })
+}
+
+export async function add(torrentID, search, hash, magnet, base64 = false, { ephemeral = false } = {}) {
   if (torrentID) {
+    const prevHash = loadedTorrent.value?.infoHash
+    if (prevHash && !equalsIgnoreCase(prevHash, hash)) touchEphemeralW2G(prevHash)
     ensureTorrentEngineStarted()
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV) {
       const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
@@ -529,8 +571,9 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
       const fileHash = provenFileHash(hash, search.media.id, search.episode)
       if (fileHash) search = { ...search, fileHash }
     }
-    // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js).
-    await askDownloadFolderOnce()
+    // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js),
+    // except for ephemeral Watch Together streams which auto-delete after watching.
+    if (!ephemeral) await askDownloadFolderOnce()
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     if (search?.clearFiles !== false) files.set([])
     if (search?.navigate !== false) page.navigateTo(page.PLAYER)
@@ -577,6 +620,8 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     return
   }
   if (torrentID) {
+    const explicitHash = hash || (typeof torrentID === 'string' ? linkedMagnet(torrentID)?.hash : '')
+    if (explicitHash) promoteEphemeralW2G(explicitHash)
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV && !opts?.unattended && !opts?.askedAgain) {
       const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
       if (!(await confirmCellularStream())) return

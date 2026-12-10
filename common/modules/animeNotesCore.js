@@ -11,14 +11,14 @@
 export const MAX_NOTE_LENGTH = 2000
 export const MAX_LABEL_LENGTH = 80
 
-/** Six calm, distinct accent hues for deterministic per-label note chips. */
+/** Six calm, distinct accent hues aligned with Shiru's dark-UI palette for deterministic per-label note chips. */
 export const NOTE_HUES = Object.freeze([
-  Object.freeze({ name: 'violet', hex: '#a78bfa' }),
-  Object.freeze({ name: 'pink', hex: '#f472b6' }),
-  Object.freeze({ name: 'teal', hex: '#2dd4bf' }),
-  Object.freeze({ name: 'orange', hex: '#fb923c' }),
-  Object.freeze({ name: 'lime', hex: '#a3e635' }),
-  Object.freeze({ name: 'slate', hex: '#94a3b8' })
+  Object.freeze({ name: 'violet', hex: '#9d8be0' }),
+  Object.freeze({ name: 'rose', hex: '#d67a90' }),
+  Object.freeze({ name: 'sky', hex: '#5ea9d6' }),
+  Object.freeze({ name: 'amber', hex: '#d99a6c' }),
+  Object.freeze({ name: 'sage', hex: '#7ab38a' }),
+  Object.freeze({ name: 'slate', hex: '#919eb0' })
 ])
 
 const WITH_PREFIX_RX = /^\s*with\s*[:\-]?\s+(.+)$/i

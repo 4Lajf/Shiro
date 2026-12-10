@@ -24,26 +24,57 @@
   import { page } from '@/modules/navigation.js'
   import { onDestroy, tick } from 'svelte'
   import { status } from '@/modules/networking.js'
+  import { ArrowRightLeft, Shield, Link2, DoorOpen } from 'lucide-svelte'
 
-  $: activeOnline = !!$lobbyState
   $: activeSyncplay = !!$syncplayState?.connected || !!$syncplayState?.reconnecting
-  $: viewingActiveSession = ($lobbyKind === 'online' && activeOnline) || ($lobbyKind === 'syncplay' && activeSyncplay)
+  $: managedSyncplayRoom = String($syncplayState?.room || '').startsWith('+')
+
+  let syncplayRef = null
+  let showRoomSwitch = false
+  let showControllerAuth = false
+  let roomSwitchBtnEl = null
+  let controllerBtnEl = null
+
+  $: if ($lobbyKind !== 'syncplay' || !activeSyncplay) {
+    showRoomSwitch = false
+    showControllerAuth = false
+  }
+  $: if (!managedSyncplayRoom) showControllerAuth = false
 
   function openProfile (user) {
     if (!user?.name) return
     COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(user.saidName ?? user.name))
   }
 
-  // Create Lobby and Join swap the landing cards for the lobby and take the pressed button with them: keyboard and remote focus goes
-  // to the lobby's first button instead of being lost (TV-remote audit 2026-11-10).
+  // Opening or leaving a session swaps the controls and removes the pressed button: move keyboard and TV-remote focus to the
+  // next primary control instead of dropping it to <body> (TV-remote audit 2026-11-10).
   let pageRoot
   let hadLobby = !!lobbyState.value
-  onDestroy(lobbyState.subscribe(async (value) => {
-    const opened = !!value && !hadLobby
-    hadLobby = !!value
-    if (!opened) return
+  let hadSyncplay = !!(syncplayState.value?.connected || syncplayState.value?.reconnecting)
+
+  async function recoverFocus (primarySelector, fallbackSelector = '') {
     await tick()
-    if (!document.activeElement || document.activeElement === document.body) pageRoot?.querySelector('button:not([disabled])')?.focus()
+    if (!document.activeElement || document.activeElement === document.body) {
+      const target = pageRoot?.querySelector(primarySelector)
+        || (fallbackSelector ? pageRoot?.querySelector(fallbackSelector) : null)
+      target?.focus()
+    }
+  }
+
+  onDestroy(lobbyState.subscribe((value) => {
+    const isOpen = !!value
+    const opened = isOpen && !hadLobby
+    const closed = !isOpen && hadLobby
+    hadLobby = isOpen
+    if (opened) recoverFocus('.wt-primary-btn:not([disabled])', 'button:not([disabled])')
+    else if (closed) recoverFocus('[data-initial-focus]', 'button:not([disabled])')
+  }))
+
+  onDestroy(syncplayState.subscribe((value) => {
+    const isLive = !!(value?.connected || value?.reconnecting)
+    const closed = !isLive && hadSyncplay
+    hadSyncplay = isLive
+    if (closed) recoverFocus('[data-initial-focus]', 'button:not([disabled])')
   }))
 </script>
 
@@ -62,6 +93,56 @@
     onOpenPlayer={() => page.navigateTo(page.PLAYER)}
     onOpenProfile={openProfile}
   >
-    <SyncplayPage slot='syncplay' bare={true} embedded={!viewingActiveSession} />
+    <svelte:fragment slot='syncplay-actions'>
+      <button
+        type='button'
+        bind:this={roomSwitchBtnEl}
+        class='form-control control pointer bg-dark-very-light wt-tool-btn'
+        class:is-active={showRoomSwitch}
+        aria-expanded={showRoomSwitch}
+        disabled={!$syncplayState?.connected}
+        on:click={() => syncplayRef?.toggleRoomSwitch?.()}
+      >
+        <ArrowRightLeft size='1.15em' /><span>Switch room</span>
+      </button>
+      {#if managedSyncplayRoom}
+        <button
+          type='button'
+          bind:this={controllerBtnEl}
+          class='form-control control pointer bg-dark-very-light wt-tool-btn'
+          class:is-active={showControllerAuth}
+          aria-expanded={showControllerAuth}
+          disabled={!$syncplayState?.connected}
+          on:click={() => syncplayRef?.toggleControllerAuth?.()}
+        >
+          <Shield size='1.15em' /><span>Operator</span>
+        </button>
+      {/if}
+      <button
+        type='button'
+        class='form-control control pointer bg-dark-very-light wt-tool-btn'
+        disabled={!$syncplayState?.connected}
+        on:click={() => syncplayRef?.copyInvite?.()}
+      >
+        <Link2 size='1.15em' /><span>Copy invite</span>
+      </button>
+      <button
+        type='button'
+        class='form-control control pointer bg-dark-very-light wt-tool-btn wt-leave-btn'
+        on:click={() => syncplayRef?.disconnect?.()}
+      >
+        <DoorOpen size='1.15em' /><span>Leave</span>
+      </button>
+    </svelte:fragment>
+    <SyncplayPage
+      slot='syncplay'
+      bind:this={syncplayRef}
+      bare={true}
+      embedded={!activeSyncplay}
+      bind:showRoomSwitch
+      bind:showControllerAuth
+      {roomSwitchBtnEl}
+      {controllerBtnEl}
+    />
   </WatchTogetherLobby>
 </div>

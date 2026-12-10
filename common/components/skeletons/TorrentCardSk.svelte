@@ -34,7 +34,7 @@
       <div class='py-5 d-flex align-items-center'>
         <div class='skeloader bg-ske rounded sk-filename' />
       </div>
-      <div class='metadata-container d-flex w-full align-items-center'>
+      <div class='metadata-container d-flex w-full align-items-start'>
         <div class='primary-metadata py-5 d-flex flex-row align-items-center'>
           <div class='skeloader bg-ske rounded sk-size' />
           <div class='skeloader bg-ske sk-seeders' />
@@ -56,6 +56,9 @@
     min-height: 10rem;
     min-width: 0;
     container-type: inline-size;
+  }
+  :global(:root.tv) .card {
+    border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
   .sk-badge {
     width: 2.2rem;

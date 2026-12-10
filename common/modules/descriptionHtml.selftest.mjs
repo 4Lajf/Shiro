@@ -4,7 +4,7 @@
 // and is not run here.
 // Run: node --experimental-default-type=module common/modules/descriptionHtml.selftest.mjs
 import assert from 'node:assert/strict'
-import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from './descriptionHtml.js'
+import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink, collapseEmptyDescriptionLines } from './descriptionHtml.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -55,6 +55,19 @@ ok('a click is read as its link\'s web address, or as nothing', () => {
   assert.equal(clickedLink({ composedPath: () => [element('B'), element('DIV')] }), null, 'not on a link')
   assert.equal(clickedLink({ composedPath: () => [element('A', { href: 'javascript:alert(1)' })] }) || '', '', 'a link with no web address opens nothing')
   assert.equal(clickedLink({}), null)
+})
+
+ok('empty new lines in a synopsis collapse to a single line break while preserving single new lines', () => {
+  assert.equal(collapseEmptyDescriptionLines(''), '')
+  assert.equal(collapseEmptyDescriptionLines(null), '')
+  assert.equal(collapseEmptyDescriptionLines('Line one.\nLine two.'), 'Line one.<br>Line two.', 'single newline preserved')
+  assert.equal(collapseEmptyDescriptionLines('Line one.<br>Line two.'), 'Line one.<br>Line two.', 'single <br> preserved')
+  assert.equal(collapseEmptyDescriptionLines('Para one.\n\nPara two.\n\n\n(Source: AniList)'), 'Para one.<br>Para two.<br>(Source: AniList)', 'blank lines collapse to single <br>')
+  assert.equal(collapseEmptyDescriptionLines('Para one.\r\n\r\nPara two.\r\n  \t \r\nPara three.'), 'Para one.<br>Para two.<br>Para three.', 'CRLF and whitespace-only blank lines collapse')
+  assert.equal(collapseEmptyDescriptionLines('A<br><br>B<br />\n<br />C<br>&nbsp;<br>D'), 'A<br>B<br>C<br>D', 'multiple <br> and &nbsp; blank lines collapse')
+  assert.equal(collapseEmptyDescriptionLines('<p>First.</p>\n\n<p>Second.</p><p>&nbsp;</p><p>Third.</p>'), '<p>First.</p><p>Second.</p><p>Third.</p>', 'empty paragraphs and <br> between <p> collapse')
+  assert.equal(collapseEmptyDescriptionLines('\n<br><br>Hello world.<br>\n'), 'Hello world.', 'leading and trailing breaks stripped')
+  assert.equal(collapseEmptyDescriptionLines('&nbsp;<br>Hello world.<br>&nbsp;'), 'Hello world.', 'leading and trailing &nbsp; blank lines stripped')
 })
 
 console.log(`descriptionHtml selftest: ${passed} passed`)

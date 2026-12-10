@@ -2,23 +2,20 @@
   /**
    * Shared Watch Together UI (used by both Shiru desktop/Android and `anithing.moe`).
    *
-   * In a session it is laid out like the app's other pages (Library, Schedule): one toolbar row with the title, the kind tabs and
-   * the open room, framed panels filling the page under it. Not in a session, one centred stage holds the title, the two kind cards
-   * (Online lobby or Syncplay) and the picked kind's panels on the same grid, so a wide monitor shows it in the middle, not a corner. Controls wear the app's own classes (form-control, btn-primary, bg-dark-very-light); sizes use `--u`, which is 0.1rem in
-   * the app and 1px on the web, and `.wt-web` gives the controls their look where the app's stylesheet is not loaded.
+   * Idle: one centred stage (title, Online lobby / Syncplay switch on desktop, one card) so a wide window shows it in the middle.
+   * In a session: Shiru's page toolbar (title, mode tabs, session actions) over full-width framed panes, as on Library and Schedule.
+   * Colors are the app's theme tokens; the primary action is the app's white button. Sizes use `--u` (0.1rem in the app, 1px on the web).
    */
-  import { onDestroy } from 'svelte'
+  import { onDestroy, afterUpdate } from 'svelte'
   import {
-    Plus,
-    UserPlus,
+    Link2,
     SendHorizontal,
     DoorOpen,
     ExternalLink,
     Download,
-    Globe,
-    HardDrive,
     TriangleAlert,
-    Play
+    Play,
+    Plus
   } from 'lucide-svelte'
   import { typedLobbyCode } from '@/modules/lobbyAsks.js'
   import { humanTime } from '@/modules/humanDate.js'
@@ -34,9 +31,9 @@
   export let client = null
   /** `'app'` in Shiru desktop/Android; `'web'` on anithing.moe. @type {'app' | 'web'} */
   export let mode = 'app'
-  /** Show the desktop-only Syncplay mode card / tab (Shiru desktop only). */
+  /** Show the desktop-only Syncplay tab (Shiru desktop only). */
   export let showSyncplayTab = false
-  /** Active mode on the landing page / top bar. @type {'online' | 'syncplay'} */
+  /** Active mode in the top toolbar. @type {'online' | 'syncplay'} */
   export let activeKind = 'online'
   /** Whether a Syncplay room is currently connected (desktop only). */
   export let syncplayActive = false
@@ -65,34 +62,46 @@
   export let onNicknameChange = null
 
   const KINDS = [
-    {
-      id: 'online',
-      label: 'Online lobby',
-      icon: Globe,
-      lead: 'Works with both streamed and downloaded episodes.',
-      summary: 'Share a code or link to watch in sync inside Shiru, no extra software needed.'
-    },
-    {
-      id: 'syncplay',
-      label: 'Syncplay',
-      icon: HardDrive,
-      lead: 'Plays pre-downloaded files directly inside Shiru.',
-      summary: 'Join a Syncplay.pl server to watch in sync with friends on Shiru, mpv, VLC, or MPC.'
-    }
+    { id: 'online', label: 'Online lobby' },
+    { id: 'syncplay', label: 'Syncplay' }
   ]
 
   function isLive (id, online, syncplay) {
     return (id === 'online' && online) || (id === 'syncplay' && syncplay)
   }
 
-  /** Arrow keys move between the kind tabs, as in any tab list. */
+  function isTVMode () {
+    return typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv')
+  }
+
+  /** Horizontal tablist keyboard navigation matching Library StatusTabs (Left/Right/Home/End; skipped on TV). */
   function onKindKey (e, index) {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-    if (!step) return
+    if (isTVMode()) return
+    let nextIndex = -1
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % visibleKinds.length
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + visibleKinds.length) % visibleKinds.length
+    else if (e.key === 'Home') nextIndex = 0
+    else if (e.key === 'End') nextIndex = visibleKinds.length - 1
+    if (nextIndex < 0) return
     e.preventDefault()
-    const nextIndex = (index + step + visibleKinds.length) % visibleKinds.length
+    e.stopPropagation()
     activeKind = visibleKinds[nextIndex].id
     e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')?.[nextIndex]?.focus()
+  }
+
+  function markLobbyMembers () {
+    if (typeof document === 'undefined' || mode !== 'app') return {}
+    const rootClasses = document.documentElement?.classList
+    // On Android Phone the active lobby stacks into a single column at all widths, so never shift toasts left.
+    if (rootClasses?.contains('phone') && !rootClasses?.contains('tv')) return {}
+    document.body.classList.add('has-lobby-members')
+    return {
+      destroy () {
+        if (!document.querySelector('.wt-active-members-pane, .lobby-members')) {
+          document.body.classList.remove('has-lobby-members')
+        }
+      }
+    }
   }
 
   $: visibleKinds = showSyncplayTab ? KINDS : [KINDS[0]]
@@ -103,21 +112,39 @@
 
   // --- Join input ---
   let joinText = ''
-  function checkInvite (value) {
+  let joinError = ''
+  /** @type {HTMLInputElement | null} */
+  let joinInputEl = null
+
+  function onJoinTextChange (value) {
+    joinError = ''
     if (!value) return
     const match = typedLobbyCode(value)
     if (!match) return
     joinText = ''
     onJoinLobby(match)
   }
+
   function submitJoin () {
     const raw = String(joinText || '').trim()
-    if (!raw) return
-    const match = typedLobbyCode(raw) || raw
+    if (!raw) {
+      joinError = 'Enter a lobby code or invite link.'
+      joinInputEl?.focus()
+      return
+    }
+    const match = typedLobbyCode(raw)
+    if (!match) {
+      joinError = 'That does not look like a valid lobby code or invite link.'
+      joinInputEl?.focus()
+      return
+    }
+    joinError = ''
     joinText = ''
     onJoinLobby(match)
   }
-  $: checkInvite(joinText)
+
+  // Track only `joinText` (never `joinError`) so setting an inline error on a non-empty invalid submit never clears itself.
+  $: onJoinTextChange(joinText)
 
   // --- Active lobby subscriptions ---
   $: peersStore = client?.peers
@@ -128,21 +155,31 @@
   $: messages = messagesStore ? $messagesStore : []
   $: declined = declinedStore ? $declinedStore : null
   $: transportMode = transportStore ? $transportStore : 'connecting'
-
+  $: peerEntries = Object.entries(peers)
+  $: peerCount = peerEntries.length
+  $: transportLabel = transportMode === 'p2p'
+    ? 'Peer-to-peer fallback'
+    : transportMode === 'connecting'
+      ? 'Connecting…'
+      : 'Connected'
   let hostChanges = 0
+  $: sessionHeading = (hostChanges >= 0 && client?.isHost)
+    ? (transportMode === 'connecting' ? 'Starting lobby…' : 'You are hosting this lobby')
+    : (transportMode === 'connecting' ? 'Joining lobby…' : 'Connected to Watch Together')
   /** @type {any} */
   let listening = null
   const hostChanged = () => { hostChanges++ }
   function listenTo (nextClient) {
     if (nextClient === listening) return
     for (const type of ['host', 'members', 'reach']) listening?.removeEventListener?.(type, hostChanged)
-    listening?.shownInPage?.(false)
+    if (mode === 'web') listening?.shownInPage?.(false)
     listening = nextClient
-    listening?.shownInPage?.(true)
     for (const type of ['host', 'members', 'reach']) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
   }
   $: listenTo(client)
+  // Only suppress toast notices when this page actually renders the chat/notice stream (web mode).
+  $: if (mode === 'web') listening?.shownInPage?.(viewingActiveOnline)
   onDestroy(() => listenTo(null))
 
   function isHost (peerId, _changes) {
@@ -212,11 +249,37 @@
   }
 
   let draft = ''
+  /** @type {HTMLDivElement | null} */
+  let chatLogEl = null
+  /** @type {HTMLTextAreaElement | null} */
+  let chatInputEl = null
+  let lastScrolledCount = 0
+
+  function onClientChange (nextClient) {
+    lastScrolledCount = 0
+    if (nextClient) joinError = ''
+  }
+  $: onClientChange(client)
+
+  afterUpdate(() => {
+    if (chatLogEl && messages.length !== lastScrolledCount) {
+      lastScrolledCount = messages.length
+      chatLogEl.scrollTop = chatLogEl.scrollHeight
+    }
+  })
+
+  function resizeDraft () {
+    if (!chatInputEl) return
+    chatInputEl.style.height = 'auto'
+    chatInputEl.style.height = `${Math.min(chatInputEl.scrollHeight, 96)}px`
+  }
+
   function sendMessage () {
     const text = draft.trim()
     if (!text || !client) return
     client.message(text)
     draft = ''
+    if (chatInputEl) chatInputEl.style.height = ''
   }
   function onDraftKey (e) {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -227,199 +290,203 @@
 </script>
 
 <div class='wt-root' class:wt-web={mode === 'web'} style={topInset ? `padding-top: ${topInset}px;` : ''}>
-  <!-- In a session: one toolbar row, as on the Library and the Schedule: title, the two kinds as tabs, then the open lobby and its buttons. -->
+  <!-- In a session: one page toolbar matching Library and Schedule (title, mode tabs, session actions). Idle: a centred stage below. -->
   {#if viewingActiveSession}
   <div class='wt-toolbar'>
     <h2 class='wt-title'>Watch Together</h2>
-    {#if showSyncplayTab && viewingActiveSession}
-      <div class='wt-tabs' role='tablist' aria-label='Watch Together kind'>
+    {#if showSyncplayTab}
+      <div class='wt-tabs' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
         {#each visibleKinds as item, index (item.id)}
+          {@const live = isLive(item.id, activeOnline, syncplayActive)}
           <button
             type='button'
+            id='wt-tab-{item.id}'
             role='tab'
             class='form-control control pointer text-nowrap wt-tab'
             class:bg-dark-very-light={activeKind !== item.id}
             class:active={activeKind === item.id}
             aria-selected={activeKind === item.id}
-            tabindex={activeKind === item.id ? 0 : -1}
+            aria-controls={activeKind === item.id ? `wt-panel-${item.id}` : undefined}
+            aria-label={live ? `${item.label}, active session` : undefined}
+            title={live ? 'Active session' : undefined}
+            data-dpad-active={activeKind === item.id ? '' : undefined}
+            tabindex={isTVMode() || activeKind === item.id ? 0 : -1}
             on:click={() => { activeKind = item.id }}
             on:keydown={(e) => onKindKey(e, index)}
           >
-            {#if isLive(item.id, activeOnline, syncplayActive)}
-              <span class='wt-live-dot' title='Open now' aria-hidden='true'></span>
+            {#if live}
+              <span class='wt-live-dot' aria-hidden='true'></span>
             {/if}
             <span>{item.label}</span>
           </button>
         {/each}
       </div>
     {/if}
+
     {#if viewingActiveOnline}
-      <div class='wt-room-meta'>
-        {#if !showSyncplayTab}<span class='wt-live-dot' aria-hidden='true'></span>{/if}
-        <span class='wt-muted wt-nowrap'>{Object.keys(peers).length} {Object.keys(peers).length === 1 ? 'member' : 'members'}</span>
-      </div>
-      <div class='wt-tool-group'>
-        {#if mode === 'app' && typeof onOpenPlayer === 'function'}
-          <button type='button' class='btn btn-primary wt-tool-btn wt-tool-primary' on:click={onOpenPlayer}>
-            <Play size='1.5em' /><span>Open player</span>
-          </button>
-        {/if}
+      {#if mode === 'web'}
+        <div class='wt-room-meta'>
+          <span
+            class='wt-status-inline'
+            class:is-connected={transportMode === 'server'}
+            class:is-warn={transportMode !== 'server'}
+          >
+            <span class='wt-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
+            <span>{transportLabel}</span>
+          </span>
+          <span class='wt-muted wt-nowrap wt-tabular'>{peerCount} {peerCount === 1 ? 'member' : 'members'}</span>
+        </div>
+      {/if}
+      <div class='wt-tool-group' class:wt-tool-right={mode === 'app'}>
         <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn' on:click={onCopyInvite}>
-          <UserPlus size='1.6em' /><span>Copy invite</span>
+          <Link2 size='1.15em' /><span>Copy invite</span>
         </button>
         {#if mode === 'web' && openInShiruUrl}
           <a class='form-control control pointer bg-dark-very-light wt-tool-btn' href={openInShiruUrl}>
-            <ExternalLink size='1.6em' /><span>Open in Shiru</span>
+            <ExternalLink size='1.15em' /><span>Open in Shiru</span>
           </a>
         {/if}
-        <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn' on:click={onLeaveLobby}>
-          <DoorOpen size='1.6em' /><span>Leave</span>
+        <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
+          <DoorOpen size='1.15em' /><span>Leave</span>
         </button>
+      </div>
+    {:else if viewingActiveSyncplay && $$slots['syncplay-actions']}
+      <div class='wt-tool-group wt-tool-right'>
+        <slot name='syncplay-actions' />
       </div>
     {/if}
   </div>
   {/if}
 
   {#if viewingActiveOnline}
-    {#if mode === 'app'}
-      <div class='wt-landing'>
-        <div class='wt-active-stage'>
-          <section class='wt-frame wt-active-card' aria-label='Active lobby'>
-            <div class='wt-active-hero'>
-              <div class='wt-active-badge'>
-                <span class='wt-live-dot' aria-hidden='true'></span>
-                <span>{transportMode === 'p2p' ? 'Online lobby active · Peer-to-peer fallback' : 'Online lobby active'}</span>
-              </div>
-              <h3 class='wt-active-title'>
-                {client?.isHost ? 'You are hosting this lobby' : 'Connected to Watch Together'}
-              </h3>
-              <p class='wt-active-sub wt-muted'>
-                Chat, members, and playback controls live in the side panel right inside the video player.
-              </p>
-              <div class='wt-active-actions'>
-                {#if typeof onOpenPlayer === 'function'}
-                  <button type='button' class='btn btn-primary wt-primary-btn' on:click={onOpenPlayer}>
-                    <Play size='1.6em' /><span>Open player</span>
-                  </button>
-                {/if}
-                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-tool-lg' on:click={onCopyInvite}>
-                  <UserPlus size='1.6em' /><span>Copy invite</span>
-                </button>
-                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-tool-lg wt-leave-btn' on:click={onLeaveLobby}>
-                  <DoorOpen size='1.6em' /><span>Leave</span>
-                </button>
-              </div>
-            </div>
-
-            <div class='wt-pane-head'>Members<span class='wt-count'>{Object.keys(peers).length}</span></div>
-            {#if noHostKnown(hostChanges)}
-              <div class='wt-members-status wt-muted' role='status'>{FINDING_HOST}</div>
-            {/if}
-            <div class='wt-active-members'>
-              {#each Object.entries(peers) as [peerId, { user }] (peerId)}
-                <div class='wt-member'>
-                  {#if avatarUrl(user)}
-                    <img class='wt-avatar' src={avatarUrl(user)} alt='' />
-                  {:else}
-                    <span class='wt-avatar wt-avatar-fallback'>{initials(user)}</span>
-                  {/if}
-                  <div class='wt-member-info'>
-                    <span class='wt-member-name'>{user?.name || 'Anonymous'}</span>
-                    {#if isHost(peerId, hostChanges)}
-                      <span class='wt-chip'>{HOST_MARK}</span>
-                    {/if}
-                  </div>
-                  <div class='wt-member-actions'>
-                    {#if canMakeHost(peerId, hostChanges)}
-                      <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
-                    {/if}
-                    {#if user?.name && (user?.avatar?.medium || user?.picture)}
-                      <button type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
-                        <ExternalLink size='1.5em' />
-                      </button>
-                    {/if}
-                  </div>
-                </div>
-              {/each}
-            </div>
-            {#if declined}
-              <div class='wt-declined' role='status'>
-                <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
-              </div>
-            {/if}
-          </section>
-        </div>
-      </div>
-    {:else}
-    <div class='wt-content wt-room'>
-      {#if $$slots['web-stage']}
+    <div
+      id={showSyncplayTab ? 'wt-panel-online' : undefined}
+      role={showSyncplayTab ? 'tabpanel' : undefined}
+      aria-labelledby={showSyncplayTab ? 'wt-tab-online' : undefined}
+      class='wt-content'
+      class:wt-active-content={mode === 'app'}
+      class:wt-room={mode === 'web'}
+    >
+      {#if mode === 'web' && $$slots['web-stage']}
         <div class='wt-web-stage'>
           <slot name='web-stage' />
         </div>
       {/if}
 
-      <div class='wt-room-split'>
-        <section class='wt-frame wt-chat-pane' aria-label='Lobby chat'>
-          <div class='wt-pane-head'>Chat</div>
-          <div class='wt-chat-log'>
-            {#if !messages.length}
-              <div class='wt-chat-empty wt-muted'>No messages yet. Copy the invite and send it to friends so they can join.</div>
-            {/if}
-            {#each groupMessages(messages) as group, groupIndex (groupIndex)}
-              {#if group.type === 'notice'}
-                {#each group.messages as line, lineIndex (lineIndex)}
-                  <div class='wt-notice wt-muted' role='status'>{line}</div>
-                {/each}
-              {:else}
-                <div class='wt-msg' class:outgoing={group.type === 'outgoing'}>
-                  {#if avatarUrl(group.user)}
-                    <img class='wt-avatar' src={avatarUrl(group.user)} alt='' />
-                  {:else}
-                    <span class='wt-avatar wt-avatar-fallback'>{initials(group.user)}</span>
-                  {/if}
-                  <div class='wt-msg-col'>
-                    <div class='wt-msg-head'>
-                      <span class='wt-msg-author'>{group.user?.name || 'Anonymous'}</span>
-                      <span class='wt-msg-time wt-muted'>{humanTime(group.date)}</span>
-                    </div>
-                    {#each group.messages as text, textIndex (textIndex)}
-                      <div class='wt-msg-bubble'>{text}</div>
-                    {/each}
-                  </div>
+      <div class={mode === 'app' ? 'wt-active-grid' : 'wt-room-split'}>
+        {#if mode === 'app'}
+          <section class='wt-frame wt-session-pane' aria-label='Active lobby'>
+            <div class='wt-pane-head wt-pane-head-split'>
+              <span>Session</span>
+              <span
+                class='wt-status-inline'
+                class:is-connected={transportMode === 'server'}
+                class:is-warn={transportMode !== 'server'}
+              >
+                <span class='wt-live-dot' class:is-connecting={transportMode !== 'server'} aria-hidden='true'></span>
+                <span>{transportLabel}</span>
+              </span>
+            </div>
+            <div class='wt-session-body'>
+              <h3 class='wt-session-title'>{sessionHeading}</h3>
+              <p class='wt-session-sub wt-muted'>Chat and playback controls are in the player.</p>
+              {#if typeof onOpenPlayer === 'function'}
+                <div class='wt-session-cta'>
+                  <button type='button' class='btn btn-secondary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
+                    <Play size='1.1em' /><span>Open player</span>
+                  </button>
                 </div>
               {/if}
-            {/each}
-            {#if declined}
-              <div class='wt-declined' role='status'>
-                <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
-              </div>
-            {/if}
-          </div>
-          <div class='wt-chat-bar'>
-            <textarea
-              bind:value={draft}
-              class='form-control bg-dark-very-light wt-chat-input'
-              rows='1'
-              maxlength='2048'
-              autocomplete='off'
-              placeholder='Send a message…'
-              on:keydown={onDraftKey}
-            />
-            <button type='button' class='btn btn-primary wt-send-btn' title='Send' aria-label='Send' disabled={!draft.trim()} on:click={sendMessage}>
-              <SendHorizontal size='1.7em' />
-            </button>
-          </div>
-        </section>
+              {#if declined}
+                <div class='wt-declined' role='status'>
+                  <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
+                  <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+                </div>
+              {/if}
+            </div>
+          </section>
+        {:else}
+          <section class='wt-frame wt-chat-pane' aria-label='Lobby chat'>
+            <div class='wt-pane-head'><span>Chat</span></div>
+            <div class='wt-chat-log' bind:this={chatLogEl}>
+              {#if !messages.length}
+                <div class='wt-chat-empty wt-muted'>No messages yet.</div>
+              {/if}
+              {#each groupMessages(messages) as group, groupIndex (groupIndex)}
+                {#if group.type === 'notice'}
+                  {#each group.messages as line, lineIndex (lineIndex)}
+                    <div class='wt-notice wt-muted' role='status'>{line}</div>
+                  {/each}
+                {:else}
+                  <div class='wt-msg' class:outgoing={group.type === 'outgoing'}>
+                    {#if avatarUrl(group.user)}
+                      <img class='wt-avatar' src={avatarUrl(group.user)} alt='' />
+                    {:else}
+                      <span class='wt-avatar wt-avatar-fallback'>{initials(group.user)}</span>
+                    {/if}
+                    <div class='wt-msg-col'>
+                      <div class='wt-msg-head'>
+                        <span class='wt-msg-author'>{group.user?.name || 'Anonymous'}</span>
+                        <span class='wt-msg-time wt-muted wt-tabular'>{humanTime(group.date)}</span>
+                      </div>
+                      {#each group.messages as text, textIndex (textIndex)}
+                        <div class='wt-msg-bubble'>{text}</div>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+              {/each}
+              {#if declined}
+                <div class='wt-declined' role='status'>
+                  <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
+                  <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+                </div>
+              {/if}
+            </div>
+            <div class='wt-chat-bar'>
+              <textarea
+                bind:this={chatInputEl}
+                bind:value={draft}
+                class='form-control wt-chat-input'
+                aria-label='Message lobby'
+                rows='1'
+                maxlength='2048'
+                autocomplete='off'
+                placeholder='Send a message…'
+                on:input={resizeDraft}
+                on:keydown={onDraftKey}
+              />
+              <button
+                type='button'
+                class='form-control control pointer bg-dark-very-light wt-send-btn'
+                class:is-ready={!!draft.trim()}
+                title='Send'
+                aria-label='Send'
+                disabled={!draft.trim()}
+                on:click={sendMessage}
+              >
+                <SendHorizontal size='1.1em' />
+              </button>
+            </div>
+          </section>
+        {/if}
 
-        <aside class='wt-frame wt-members-pane' aria-label='Lobby members'>
-          <div class='wt-pane-head'>Members<span class='wt-count'>{Object.keys(peers).length}</span></div>
+        <aside
+          use:markLobbyMembers
+          class='wt-frame wt-members-pane'
+          class:lobby-members={mode === 'app'}
+          class:wt-active-members-pane={mode === 'app'}
+          aria-label='Lobby members'
+        >
+          <div class='wt-pane-head'>
+            <span>Members</span>
+            <span class='wt-count wt-tabular'>{peerCount}</span>
+          </div>
           {#if noHostKnown(hostChanges)}
             <div class='wt-members-status wt-muted' role='status'>{FINDING_HOST}</div>
           {/if}
           <div class='wt-members-list'>
-            {#each Object.entries(peers) as [peerId, { user }] (peerId)}
+            {#each peerEntries as [peerId, { user }] (peerId)}
               <div class='wt-member'>
                 {#if avatarUrl(user)}
                   <img class='wt-avatar' src={avatarUrl(user)} alt='' />
@@ -438,7 +505,7 @@
                   {/if}
                   {#if user?.name && (user?.avatar?.medium || user?.picture)}
                     <button type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
-                      <ExternalLink size='1.5em' />
+                      <ExternalLink size='1.05em' />
                     </button>
                   {/if}
                 </div>
@@ -448,76 +515,64 @@
         </aside>
       </div>
     </div>
-    {/if}
   {:else if viewingActiveSyncplay}
-    <div class='wt-syncplay-full'>
+    <div
+      id='wt-panel-syncplay'
+      role='tabpanel'
+      aria-labelledby='wt-tab-syncplay'
+      class='wt-syncplay-full'
+    >
       <slot name='syncplay' />
     </div>
   {:else}
     <div class='wt-landing'>
       <div class='wt-stage'>
-      <header class='wt-stage-head'>
-        <h2 class='wt-title wt-stage-title'>Watch anime together, in sync</h2>
-        <p class='wt-stage-sub wt-muted'>Join a friend's lobby with their code, or start your own.</p>
-      </header>
-
-      {#if !showSyncplayTab && mode === 'web'}
-        <div class='wt-frame wt-web-banner'>
-          <div class='wt-web-banner-copy'>
-            <div class='wt-strong'>Want streaming and shared downloads?</div>
-            <div class='wt-muted'>In the browser everyone picks their own video file, and play, pause and seek stay in sync. In <strong>Shiru</strong> the lobby streams and downloads episodes for everyone in one click.</div>
-          </div>
-          <a class='btn btn-primary wt-primary-btn' href={shiruDownloadUrl} target='_blank' rel='noopener noreferrer'>
-            <Download size='1.6em' /><span>Download Shiru</span>
-          </a>
-        </div>
-      {/if}
-
-      {#if showSyncplayTab}
-        <!-- The two kinds side by side; the picked one's panels sit underneath on the same grid. -->
-        <div class='wt-kinds' role='tablist' aria-label='Watch Together kind'>
-          {#each visibleKinds as item, index (item.id)}
-            <button
-              type='button'
-              role='tab'
-              class='wt-kind'
-              class:selected={activeKind === item.id}
-              aria-selected={activeKind === item.id}
-              tabindex={activeKind === item.id ? 0 : -1}
-              on:click={() => { activeKind = item.id }}
-              on:keydown={(e) => onKindKey(e, index)}
-            >
-              <span class='wt-kind-head'>
-                <span class='wt-kind-icon' aria-hidden='true'><svelte:component this={item.icon} size='1.55em' strokeWidth='2' /></span>
-                <span class='wt-kind-title'>{item.label}</span>
-                {#if isLive(item.id, activeOnline, syncplayActive)}
-                  <span class='wt-live-dot' title='Open now' aria-hidden='true'></span>
-                {/if}
-              </span>
-              <span class='wt-kind-lead'>{item.lead}</span>
-              <span class='wt-kind-text wt-muted'>{item.summary}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-
-      {#if !showSyncplayTab || activeKind === 'online'}
-        <div class='wt-actions'>
-          <section class='wt-frame wt-action' aria-labelledby='wt-join-head'>
-            <div class='wt-action-head'>
-              <div class='wt-action-icon' aria-hidden='true'>
-                <UserPlus size='2.6em' strokeWidth='1.9' />
-              </div>
-              <h3 class='wt-action-title' id='wt-join-head'>Join Lobby</h3>
+        <header class='wt-stage-head'>
+          <h2 class='wt-title wt-stage-title'>Watch Together</h2>
+          {#if showSyncplayTab}
+            <div class='wt-segment' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
+              {#each visibleKinds as item, index (item.id)}
+                {@const live = isLive(item.id, activeOnline, syncplayActive)}
+                <button
+                  type='button'
+                  id='wt-tab-{item.id}'
+                  role='tab'
+                  class='wt-segment-btn'
+                  class:active={activeKind === item.id}
+                  aria-selected={activeKind === item.id}
+                  aria-controls={activeKind === item.id ? `wt-panel-${item.id}` : undefined}
+                  aria-label={live ? `${item.label}, active session` : undefined}
+                  title={live ? 'Active session' : undefined}
+                  data-dpad-active={activeKind === item.id ? '' : undefined}
+                  tabindex={isTVMode() || activeKind === item.id ? 0 : -1}
+                  on:click={() => { activeKind = item.id }}
+                  on:keydown={(e) => onKindKey(e, index)}
+                >
+                  {#if live}
+                    <span class='wt-live-dot' aria-hidden='true'></span>
+                  {/if}
+                  <span>{item.label}</span>
+                </button>
+              {/each}
             </div>
-            <div class='wt-action-controls'>
+          {/if}
+        </header>
+
+        <div
+          id={showSyncplayTab ? `wt-panel-${activeKind}` : undefined}
+          role={showSyncplayTab ? 'tabpanel' : undefined}
+          aria-labelledby={showSyncplayTab ? `wt-tab-${activeKind}` : undefined}
+          class='wt-panel'
+        >
+          {#if !showSyncplayTab || activeKind === 'online'}
+            <section class='wt-frame wt-card' aria-label='Online lobby'>
               {#if mode === 'web' && !nicknameLocked}
                 <div class='wt-field'>
                   <label class='wt-field-label' for='wt-web-nick'>Display name</label>
                   <input
                     id='wt-web-nick'
                     type='text'
-                    class='form-control bg-dark-very-light h-40 wt-input wt-input-centered'
+                    class='form-control wt-input'
                     maxlength='32'
                     placeholder='Optional'
                     value={nickname}
@@ -525,120 +580,214 @@
                   />
                 </div>
               {/if}
-              <div class='wt-join-row'>
-                <input
-                  id='wt-join'
-                  type='text'
-                  class='form-control bg-dark-very-light h-40 wt-input wt-input-centered'
-                  autocomplete='off'
-                  spellcheck='false'
-                  aria-label='Lobby code or invite link'
-                  bind:value={joinText}
-                  data-option='search'
-                  placeholder='Lobby Code or Link'
-                  on:keydown={(e) => { if (e.key === 'Enter') submitJoin() }}
-                />
-                <button
-                  type='button'
-                  class='wt-join-submit'
-                  disabled={!joinText.trim()}
-                  on:click={submitJoin}
-                >Join</button>
-              </div>
-            </div>
-          </section>
 
-          <section class='wt-frame wt-action' aria-labelledby='wt-create-head'>
-            <div class='wt-action-head'>
-              <div class='wt-action-icon' aria-hidden='true'>
-                <Plus size='2.6em' strokeWidth='1.9' />
-              </div>
-              <h3 class='wt-action-title' id='wt-create-head'>Create Lobby</h3>
-            </div>
-            <p class='wt-action-text wt-muted'>
-              {#if mode === 'web'}
-                Start a synced room and share an invite link with friends.
-              {:else}
-                Start a synced room and copy the invite link automatically.
-              {/if}
-            </p>
-            <div class='wt-action-controls'>
-              <button type='button' class='btn btn-primary wt-primary-btn' on:click={onCreateLobby}>
-                <span>Create Lobby</span>
+              <button type='button' data-initial-focus class='btn btn-secondary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
+                <Plus size='1.2em' strokeWidth='2.4' /><span>Create lobby</span>
               </button>
+
+              <div class='wt-or' aria-hidden='true'><span>or</span></div>
+
+              <form class='wt-join' on:submit|preventDefault={submitJoin} novalidate>
+                <div class='wt-join-row'>
+                  <input
+                    id='wt-join'
+                    bind:this={joinInputEl}
+                    type='text'
+                    class='form-control wt-input'
+                    class:is-invalid={!!joinError}
+                    autocomplete='off'
+                    spellcheck='false'
+                    aria-label='Lobby code or invite link'
+                    aria-invalid={joinError ? 'true' : undefined}
+                    aria-describedby={joinError ? 'wt-join-error' : undefined}
+                    bind:value={joinText}
+                    placeholder='Lobby code or invite link'
+                  />
+                  <button
+                    type='submit'
+                    class='form-control control pointer bg-dark-very-light wt-join-submit'
+                    class:is-ready={!!joinText.trim()}
+                  >Join</button>
+                </div>
+                {#if joinError}
+                  <div id='wt-join-error' class='wt-field-error' role='alert'>{joinError}</div>
+                {/if}
+              </form>
+            </section>
+
+            <div class='wt-foot'>
+              <span class='wt-foot-note wt-muted'>
+                <TriangleAlert size='1.15em' strokeWidth='2' class='wt-warn-icon' aria-hidden='true' />
+                <span>Online lobbies are experimental.</span>
+              </span>
+              {#if mode === 'web' && !showSyncplayTab}
+                <a class='wt-foot-link' href={shiruDownloadUrl} target='_blank' rel='noopener noreferrer'>
+                  <Download size='1.1em' /><span>Stream and download together in Shiru</span>
+                </a>
+              {/if}
             </div>
-          </section>
+          {:else}
+            <slot name='syncplay' />
+          {/if}
         </div>
-        <div class='wt-hint wt-muted'>
-          <TriangleAlert size='1.25em' strokeWidth='2' class='wt-warn-icon' aria-hidden='true' />
-          <span>
-            {#if mode === 'web'}
-              Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta. Only playback state and chat pass through the server — no account needed.
-            {:else}
-              Online lobbies sync via watch.anithing.moe (with peer-to-peer fallback if unreachable) and are still in beta. Only playback state and chat pass through the server.
-            {/if}
-          </span>
-        </div>
-      {:else}
-        <slot name='syncplay' />
-      {/if}
       </div>
     </div>
   {/if}
 </div>
 
 <style>
-  /* `--u` is one design unit: 0.1rem in the app (its rem follows the window size), 1px on the web. */
+  /* `--u` is one design unit: 0.1rem in the app, 1px on the web (`anithing.moe`). Colors are Shiru's theme tokens (Dark and AMOLED),
+     with literal fallbacks for the standalone web page where the app stylesheet is not loaded. */
   .wt-root {
     --u: 0.1rem;
-    --wt-line: hsla(0, 0%, 100%, 0.08);
-    --wt-line-soft: hsla(0, 0%, 100%, 0.05);
-    --wt-muted: var(--dm-muted-text-color, hsla(0, 0%, 100%, 0.6));
-    --wt-frame-bg: var(--dark-color, #17191c);
+    --wt-canvas: var(--dark-color, #17191c);
+    --wt-surface: var(--dark-color-light, #202327);
     --wt-control-bg: var(--dark-color-very-light, #26282e);
     --wt-control-active: var(--gray-color-light, #3a3d44);
-    --wt-primary: var(--primary-color, #2563eb);
+    --wt-line: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    --wt-line-strong: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    --wt-line-focus: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3);
+    --wt-line-soft: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
+    --wt-ink: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    --wt-ink-soft: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84);
+    --wt-muted: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.62));
+    /* Shiru's primary call to action: the theme's white with dark ink (FullBanner, setup modals), never a blue fill. */
+    --wt-cta-bg: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    --wt-cta-bg-hover: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.86);
+    --wt-cta-ink: var(--dark-color, #17191c);
+    --wt-live: var(--completed-color, #67d453);
+    --wt-warn: var(--warning-color, #d4b017);
+    --wt-danger-ink: var(--danger-ink, hsl(352, 90%, 76%));
+    --wt-radius: var(--base-border-radius, 0.4rem);
+    --wt-control-h: max(var(--input-height, 0px), calc(var(--u) * 40));
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
     min-height: 0;
-    color: #fff;
+    color: var(--wt-ink);
     font-size: calc(var(--u) * 14);
     white-space: normal;
   }
   .wt-root.wt-web {
     --u: 1px;
+    --wt-radius: 4px;
+    --wt-control-h: 40px;
     height: auto;
     min-height: 60vh;
   }
   .wt-muted { color: var(--wt-muted); }
-  .wt-strong { font-weight: 600; color: #fff; }
   .wt-nowrap { white-space: nowrap; }
+  .wt-tabular { font-variant-numeric: tabular-nums; }
 
-  /* Centered workspace rail (`1120u` = 112rem): keeps active Watch Together & Syncplay sessions focused on large monitors. */
+  /* Standalone web base fallbacks wrapped in :where() so component classes always win by cascade. */
+  .wt-web :global(:where(input.form-control, textarea.form-control)) {
+    padding: 0 12px;
+    border: 1px solid var(--wt-line-strong);
+    border-radius: var(--wt-radius);
+    background: var(--wt-canvas);
+    color: var(--wt-ink);
+    font: inherit;
+    font-size: 14px;
+    outline: none;
+  }
+  .wt-web :global(:where(input.form-control)) {
+    height: 40px;
+  }
+  .wt-web :global(:where(input.form-control, textarea.form-control):focus) {
+    border-color: var(--wt-line-focus);
+  }
+  .wt-web :global(:where(button.form-control, a.form-control)) {
+    border: 1px solid transparent;
+    border-radius: var(--wt-radius);
+    background: var(--wt-control-bg);
+    color: var(--wt-ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    outline: none;
+  }
+  .wt-web :global(:where(button.form-control, a.form-control):hover:not(:disabled)) {
+    background: var(--wt-control-active);
+  }
+  .wt-web :global(:where(button.form-control):disabled) {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .wt-web :global(:where(.btn)) {
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+    outline: none;
+  }
+  .wt-web :global(:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1'])) {
+    box-shadow: inset 0 0 0 2px var(--wt-line-focus);
+  }
+
+  /* Primary call to action (Create lobby, Open player): white surface, dark ink. */
+  .wt-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--u) * 7);
+    width: auto;
+    height: var(--wt-control-h);
+    padding: 0 calc(var(--u) * 20);
+    border: 0 !important;
+    border-radius: var(--wt-radius);
+    background: var(--wt-cta-bg) !important;
+    color: var(--wt-cta-ink) !important;
+    font-size: calc(var(--u) * 14);
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none;
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color 0.14s ease, opacity 0.14s ease;
+  }
+  .wt-cta :global(svg) { color: inherit; }
+  .wt-cta:disabled { opacity: 0.5; cursor: default; }
+  @media (hover: hover) {
+    .wt-cta:hover:not(:disabled) {
+      background: var(--wt-cta-bg-hover) !important;
+    }
+  }
+  :global(:root:not(.tv):not(.phone)) .wt-cta:focus-visible,
+  .wt-web .wt-cta:focus-visible {
+    box-shadow: 0 0 0 calc(var(--u) * 2) var(--wt-surface), 0 0 0 calc(var(--u) * 4) var(--wt-ink-soft) !important;
+  }
+  .wt-full-btn { width: 100%; }
+
+  /* Session toolbar matching LibraryPage and WeekSchedulePage. */
   .wt-toolbar {
     display: flex;
     align-items: center;
-    gap: calc(var(--u) * 16);
+    flex-wrap: wrap;
+    gap: calc(var(--u) * 8) calc(var(--u) * 16);
     width: 100%;
-    max-width: calc(var(--u) * 1120);
-    margin: 0 auto;
-    padding: 0 calc(var(--u) * 20) calc(var(--u) * 12);
+    padding: 0 calc(var(--u) * 20) calc(var(--u) * 10);
     flex-shrink: 0;
     min-width: 0;
   }
-  .wt-web .wt-toolbar { padding-left: 0; padding-right: 0; }
+  .wt-web .wt-toolbar {
+    max-width: calc(var(--u) * 1120);
+    margin: 0 auto;
+    padding-left: 0;
+    padding-right: 0;
+  }
   .wt-title {
     margin: 0;
     font-size: calc(var(--u) * 24);
     font-weight: 600;
     line-height: 1.2;
-    color: #fff;
+    color: var(--wt-ink);
     flex-shrink: 0;
     white-space: nowrap;
   }
-  /* The Library's status tabs (StatusTabs .status-tab): a narrow window scrolls them rather than adding a row. */
+
+  /* Toolbar mode tabs matching Library StatusTabs (.status-tab) and WeekSchedulePage (.mode-tab). */
   .wt-tabs {
     display: flex;
     flex-wrap: nowrap;
@@ -654,23 +803,29 @@
     align-items: center;
     gap: calc(var(--u) * 7);
     width: auto;
+    height: var(--button-height, calc(var(--u) * 32));
     flex-shrink: 0;
     padding: 0 calc(var(--u) * 14);
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .wt-tab.active {
-    background: var(--wt-control-active);
-    color: #fff;
+    background: var(--wt-control-active) !important;
+    color: var(--wt-ink);
   }
   .wt-live-dot {
     display: inline-block;
     width: calc(var(--u) * 7);
     height: calc(var(--u) * 7);
     border-radius: 50%;
-    background: #4ade80;
+    background: var(--wt-live);
     flex-shrink: 0;
   }
+  .wt-live-dot.is-connecting {
+    background: var(--wt-warn);
+  }
+
   .wt-room-meta {
-    flex: 1;
+    margin-left: auto;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -679,87 +834,38 @@
   .wt-tool-group {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    max-width: 100%;
     gap: calc(var(--u) * 8);
     flex-shrink: 0;
   }
-  /* SyncplayPage .tool-btn: the toolbar's plain control-coloured buttons. */
-  .wt-tool-btn {
+  .wt-tool-right {
+    margin-left: auto;
+  }
+  .wt-tool-btn,
+  .wt-toolbar :global(.wt-tool-btn) {
     display: inline-flex;
-    align-items: center;
-    gap: calc(var(--u) * 6);
-    width: auto;
-    flex-shrink: 0;
-    padding: 0 calc(var(--u) * 14);
-    white-space: nowrap;
-    text-decoration: none;
-  }
-  .wt-tool-btn.wt-tool-primary {
-    height: calc(var(--u) * 34);
-    font-weight: 600;
-  }
-  .wt-tool-btn.wt-tool-lg {
-    height: calc(var(--u) * 40);
-    padding: 0 calc(var(--u) * 16);
-    font-weight: 600;
-  }
-  .wt-tool-btn.wt-leave-btn:hover {
-    color: #fca5a5;
-  }
-  .wt-active-stage {
-    margin: auto;
-    width: 100%;
-    max-width: calc(var(--u) * 620);
-    flex-shrink: 0;
-  }
-  .wt-active-card {
-    overflow: hidden;
-  }
-  .wt-active-hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: calc(var(--u) * 10);
-    padding: calc(var(--u) * 32) calc(var(--u) * 28) calc(var(--u) * 26);
-    border-bottom: 0.1rem solid var(--wt-line);
-  }
-  .wt-active-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(var(--u) * 7);
-    padding: calc(var(--u) * 4) calc(var(--u) * 10);
-    border-radius: calc(var(--u) * 999);
-    background: rgba(74, 222, 128, 0.12);
-    border: 0.1rem solid rgba(74, 222, 128, 0.28);
-    color: #86efac;
-    font-size: calc(var(--u) * 12);
-    font-weight: 700;
-  }
-  .wt-active-title {
-    margin: 0;
-    font-size: calc(var(--u) * 22);
-    font-weight: 700;
-    color: #fff;
-  }
-  .wt-active-sub {
-    margin: 0;
-    max-width: calc(var(--u) * 420);
-    font-size: calc(var(--u) * 13.5);
-    line-height: 1.45;
-  }
-  .wt-active-actions {
-    display: flex;
     align-items: center;
     justify-content: center;
-    flex-wrap: wrap;
-    gap: calc(var(--u) * 10);
-    margin-top: calc(var(--u) * 10);
+    gap: calc(var(--u) * 6);
+    width: auto;
+    height: var(--button-height, calc(var(--u) * 32));
+    flex-shrink: 0;
+    padding: 0 calc(var(--u) * 14);
+    font-size: calc(var(--u) * 13);
+    font-weight: 500;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
-  .wt-active-members {
-    max-height: calc(var(--u) * 260);
-    overflow-y: auto;
+  .wt-toolbar :global(.wt-tool-btn.is-active) {
+    background: var(--wt-control-active) !important;
+    color: var(--wt-ink) !important;
   }
-
+  .wt-toolbar :global(.wt-tool-btn:disabled) {
+    opacity: 0.45;
+    cursor: default;
+  }
   .wt-tool-btn.wt-sm {
     height: calc(var(--u) * 28);
     padding: 0 calc(var(--u) * 10);
@@ -773,8 +879,275 @@
     height: calc(var(--u) * 28);
     padding: 0;
     flex-shrink: 0;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  /* Outline-less secondary buttons matching Shiru's global button style (Dark and AMOLED). */
+  .wt-frame .wt-tool-btn,
+  .wt-frame .wt-icon-btn,
+  .wt-join-submit,
+  .wt-send-btn {
+    border: 0 !important;
   }
 
+  /* Shared content frame and pane header matching LibraryPage / SyncplayPage. */
+  .wt-frame {
+    background: var(--wt-surface);
+    border: calc(var(--u) * 1) solid var(--wt-line);
+    border-radius: var(--wt-radius);
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  .wt-pane-head {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 8);
+    padding: calc(var(--u) * 10) calc(var(--u) * 16);
+    font-size: calc(var(--u) * 13);
+    font-weight: 600;
+    color: var(--wt-ink-soft);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.025);
+    border-bottom: calc(var(--u) * 1) solid var(--wt-line);
+    min-width: 0;
+  }
+  .wt-pane-head-split {
+    justify-content: space-between;
+  }
+  .wt-count {
+    font-size: calc(var(--u) * 12);
+    color: var(--wt-muted);
+  }
+  .wt-status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--u) * 6);
+    font-size: calc(var(--u) * 12);
+    font-weight: 600;
+    color: var(--wt-muted);
+    white-space: nowrap;
+  }
+  .wt-status-inline.is-connected {
+    color: var(--wt-live);
+  }
+  .wt-status-inline.is-warn {
+    color: var(--wt-warn);
+  }
+
+  /* Idle stage: title, mode switch and one card, centred horizontally and set a fixed share down the page, so the title and the
+     switch stay put when the two modes' cards differ in height; a short window scrolls from the top. */
+  .wt-landing {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: clamp(calc(var(--u) * 24), 18vh, calc(var(--u) * 220)) calc(var(--u) * 20) calc(var(--u) * 64);
+  }
+  .wt-stage {
+    margin: 0 auto;
+    width: 100%;
+    max-width: calc(var(--u) * 540);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 20);
+    flex-shrink: 0;
+  }
+  .wt-web .wt-landing {
+    flex: none;
+    overflow: visible;
+    padding: calc(var(--u) * 40) 0 calc(var(--u) * 32);
+  }
+  .wt-web .wt-stage { margin: 0 auto; }
+  .wt-stage-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--u) * 16);
+    text-align: center;
+  }
+  .wt-stage-title {
+    font-size: calc(var(--u) * 30);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .wt-panel {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 12);
+    min-width: 0;
+  }
+  .wt-panel > :global(*) { width: 100%; }
+
+  /* Mode switch: one recessed track, two equal segments; the picked one is lifted to Shiru's gray control surface. */
+  .wt-segment {
+    display: inline-grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: calc(var(--u) * 3);
+    padding: calc(var(--u) * 3);
+    border-radius: calc(var(--wt-radius) + var(--u) * 3);
+    background: var(--wt-surface);
+    border: 0;
+  }
+  .wt-segment-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--u) * 7);
+    min-width: calc(var(--u) * 150);
+    height: calc(var(--u) * 34);
+    margin: 0;
+    padding: 0 calc(var(--u) * 16);
+    border: 0;
+    border-radius: var(--wt-radius);
+    background: transparent;
+    color: var(--wt-muted);
+    font: inherit;
+    font-size: calc(var(--u) * 13.5);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    outline: none;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .wt-segment-btn.active {
+    background: var(--wt-control-active);
+    color: var(--wt-ink);
+  }
+  @media (hover: hover) {
+    .wt-segment-btn:not(.active):hover {
+      background: var(--wt-control-bg);
+      color: var(--wt-ink);
+    }
+  }
+  .wt-segment-btn:focus-visible {
+    box-shadow: inset 0 0 0 calc(var(--u) * 2) var(--wt-line-focus);
+  }
+
+  /* The Online lobby card: white Create, a quiet "or", then the code field and Join. */
+  .wt-card {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 14);
+    padding: calc(var(--u) * 24);
+  }
+  .wt-field {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 6);
+  }
+  .wt-field-label {
+    font-size: calc(var(--u) * 12);
+    font-weight: 600;
+    color: var(--wt-muted);
+  }
+  .wt-or {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 12);
+    color: var(--wt-muted);
+    font-size: calc(var(--u) * 12);
+    font-weight: 600;
+  }
+  .wt-or::before,
+  .wt-or::after {
+    content: '';
+    flex: 1;
+    height: calc(var(--u) * 1);
+    background: var(--wt-line);
+  }
+  .wt-join {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 8);
+    margin: 0;
+  }
+  .wt-join-row {
+    display: flex;
+    align-items: stretch;
+    gap: calc(var(--u) * 8);
+    width: 100%;
+  }
+  .wt-input {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    height: var(--wt-control-h);
+    padding: 0 calc(var(--u) * 12);
+    font-size: calc(var(--u) * 14);
+    border-radius: var(--wt-radius);
+  }
+  /* Recessed input set into the card surface (same contrast schema as Settings cards). */
+  .wt-root:not(.wt-web) .wt-input {
+    background-color: var(--wt-canvas) !important;
+    border: calc(var(--u) * 1) solid var(--wt-line-strong) !important;
+    color: var(--wt-ink);
+    transition: border-color 0.14s ease;
+  }
+  .wt-root:not(.wt-web) .wt-input:focus {
+    border-color: var(--wt-line-focus) !important;
+  }
+  .wt-root:not(.wt-web) .wt-input.is-invalid,
+  .wt-web .wt-input.is-invalid {
+    border-color: var(--danger-color-light, #e53953) !important;
+  }
+  .wt-join-submit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: calc(var(--u) * 76);
+    height: var(--wt-control-h);
+    padding: 0 calc(var(--u) * 18);
+    font-size: calc(var(--u) * 13.5);
+    font-weight: 600;
+    border-radius: var(--wt-radius);
+    flex-shrink: 0;
+    color: var(--wt-ink-soft);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .wt-join-submit.is-ready {
+    background: var(--wt-control-active) !important;
+    color: var(--wt-ink);
+  }
+  .wt-field-error {
+    font-size: calc(var(--u) * 12);
+    line-height: 1.35;
+    color: var(--wt-danger-ink);
+  }
+  .wt-primary-btn {
+    text-decoration: none;
+  }
+
+  /* One short line under the card. */
+  .wt-foot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: calc(var(--u) * 6) calc(var(--u) * 18);
+    font-size: calc(var(--u) * 12.5);
+    line-height: 1.4;
+  }
+  .wt-foot-note,
+  .wt-foot-link {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--u) * 7);
+  }
+  .wt-foot :global(.wt-warn-icon) {
+    color: var(--wt-warn);
+    flex-shrink: 0;
+  }
+  .wt-foot-link {
+    color: var(--wt-ink-soft);
+    font-weight: 600;
+    text-decoration: none;
+    border-radius: var(--wt-radius);
+  }
+  .wt-foot-link:hover { color: var(--wt-ink); }
+
+  /* Active Online Lobby workspace: full-width in app mode so the 35rem right member column matches shiru.css's `right: 39rem` toast offset; 1120px centered on web. */
   .wt-content {
     flex: 1;
     min-height: 0;
@@ -783,302 +1156,66 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: calc(var(--u) * 15);
-    padding: 0 calc(var(--u) * 20) calc(var(--u) * 52);
+    gap: calc(var(--u) * 16);
+    padding: 0 calc(var(--u) * 20) calc(var(--u) * 24);
     overflow-x: hidden;
+  }
+  .wt-active-content {
+    max-width: none;
+    margin: 0;
+    overflow-y: auto;
   }
   .wt-room { overflow: hidden; }
-  .wt-web .wt-content { padding: 0 0 calc(var(--u) * 24); overflow: visible; }
+  .wt-web .wt-content { padding: calc(var(--u) * 8) 0 calc(var(--u) * 24); overflow: visible; }
 
-  /* The Library list's frame and shaded header (LibraryPage .list-pane, SyncplayPage .pane-head). */
-  .wt-frame {
-    background: var(--wt-frame-bg);
-    border: 0.1rem solid var(--wt-line);
-    border-radius: 0.4rem;
-    min-width: 0;
-    flex-shrink: 0;
-  }
-  .wt-web .wt-frame { border-width: 1px; border-radius: 4px; }
-  .wt-pane-head {
-    display: flex;
-    align-items: baseline;
-    gap: calc(var(--u) * 6);
-    padding: calc(var(--u) * 8) calc(var(--u) * 15);
-    font-size: calc(var(--u) * 13);
-    font-weight: 600;
-    background: hsla(0, 0%, 100%, 0.03);
-    border-bottom: 0.1rem solid var(--wt-line);
-    min-width: 0;
-  }
-  .wt-count {
-    font-size: calc(var(--u) * 11.5);
-    opacity: 0.75;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Not in a session: the stage sits in the middle of the page (margin: auto centres it both ways when there is room, and a short
-     or narrow window scrolls it from the top with nothing cut off). The Syncplay panel (slot) takes the same width as the cards. */
-  .wt-landing {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding: calc(var(--u) * 24) calc(var(--u) * 20) calc(var(--u) * 52);
-  }
-  .wt-stage {
-    margin: auto;
-    width: 100%;
-    max-width: calc(var(--u) * 1080);
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 20);
-    flex-shrink: 0;
-  }
-  .wt-stage > :global(*) { width: 100%; }
-  .wt-web .wt-landing { flex: none; overflow: visible; padding: calc(var(--u) * 24) 0; }
-  .wt-stage-head {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: calc(var(--u) * 8);
-    margin-bottom: calc(var(--u) * 10);
-    text-align: center;
-  }
-  /* A phone's line under the heading; a wide page says the same in its cards. */
-  .wt-stage-sub {
-    display: none;
-    margin: 0;
-  }
-  .wt-stage-title {
-    font-size: calc(var(--u) * 44);
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.015em;
-    white-space: normal;
-  }
-
-  /* The two kinds: Shiru hairline surfaces (`--dark-color-light`, 0.4rem corners, subtle active fill/border). */
-  .wt-kinds {
+  .wt-active-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: calc(var(--u) * 18);
-    flex-shrink: 0;
+    grid-template-columns: minmax(0, 1fr) calc(var(--u) * 350);
+    gap: calc(var(--u) * 16);
+    align-items: start;
   }
-  .wt-kind {
+  .wt-session-pane {
+    overflow: hidden;
+  }
+  .wt-session-body {
     display: flex;
     flex-direction: column;
     gap: calc(var(--u) * 10);
-    min-width: 0;
+    padding: calc(var(--u) * 22) calc(var(--u) * 20);
+  }
+  .wt-session-title {
     margin: 0;
-    padding: calc(var(--u) * 24) calc(var(--u) * 26);
-    text-align: left;
-    color: #fff;
-    font: inherit;
-    background: var(--dark-color-light, hsla(0, 0%, 100%, 0.03));
-    border: 0.1rem solid var(--wt-line);
-    border-radius: 0.4rem;
-    cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease;
-  }
-  .wt-kind:hover {
-    background: hsla(0, 0%, 100%, 0.05);
-    border-color: hsla(0, 0%, 100%, 0.14);
-  }
-  .wt-kind.selected {
-    background: hsla(0, 0%, 100%, 0.06);
-    border-color: hsla(0, 0%, 100%, 0.24);
-  }
-  .wt-kind:focus-visible { outline: none; border-color: hsla(0, 0%, 100%, 0.5); }
-  /* Native Android TV focus treatments for Watch Together cards, tabs & icon buttons. */
-  :global(:root.tv) .wt-kind {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;
-  }
-  :global(:root.tv) .wt-kind:focus {
-    outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-card) !important;
-    transform: scale(1.03);
-  }
-  :global(:root.tv) .wt-tab:focus,
-  :global(:root.tv) .wt-tool-btn:focus,
-  :global(:root.tv) .wt-icon-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    border-color: transparent !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-  }
-  :global(:root.tv) .wt-tab:focus :global(svg),
-  :global(:root.tv) .wt-tool-btn:focus :global(svg),
-  :global(:root.tv) .wt-icon-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  .wt-web .wt-kind { border-width: 1px; border-radius: 4px; }
-  .wt-kind-head {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 12);
-    min-width: 0;
-    margin-bottom: calc(var(--u) * 4);
-  }
-  .wt-kind-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(var(--u) * 40);
-    height: calc(var(--u) * 40);
-    border-radius: 0.4rem;
-    background: var(--wt-control-bg);
-    border: 0.1rem solid var(--wt-line);
-    color: var(--wt-muted);
-    flex-shrink: 0;
-  }
-  .wt-web .wt-kind-icon { border-width: 1px; border-radius: 4px; }
-  .wt-kind.selected .wt-kind-icon { color: #fff; }
-  .wt-kind-title {
-    font-size: calc(var(--u) * 18.5);
+    font-size: calc(var(--u) * 18);
     font-weight: 600;
-    white-space: nowrap;
+    line-height: 1.25;
+    color: var(--wt-ink);
   }
-  .wt-kind-lead {
-    font-size: calc(var(--u) * 14.5);
-    font-weight: 600;
-    line-height: 1.4;
-    color: rgba(255, 255, 255, 0.92);
-  }
-  .wt-kind-text {
+  .wt-session-sub {
+    margin: 0;
     font-size: calc(var(--u) * 13.5);
     line-height: 1.45;
   }
+  .wt-session-cta {
+    display: flex;
+    align-items: center;
+    padding-top: calc(var(--u) * 8);
+  }
+  .wt-session-cta .wt-cta {
+    min-width: calc(var(--u) * 180);
+  }
+  .wt-active-members-pane {
+    width: auto !important;
+    min-width: 0 !important;
+    max-height: calc(var(--u) * 480);
+  }
 
-  /* Join and Create: centered action cards in Shiru's surface, hairline, and 0.4rem corner style. */
-  .wt-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: calc(var(--u) * 18);
-    flex-shrink: 0;
-  }
-  .wt-action {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    background: var(--dark-color-light, hsla(0, 0%, 100%, 0.03));
-    padding: calc(var(--u) * 38) calc(var(--u) * 32) calc(var(--u) * 34);
-    gap: calc(var(--u) * 10);
-  }
-  .wt-action-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(var(--u) * 64);
-    height: calc(var(--u) * 64);
-    margin-bottom: calc(var(--u) * 8);
-    border-radius: 0.4rem;
-    background: var(--wt-control-bg);
-    border: 0.1rem solid var(--wt-line);
-    color: rgba(255, 255, 255, 0.9);
-    flex-shrink: 0;
-  }
-  .wt-web .wt-action-icon { border-width: 1px; border-radius: 4px; }
-  .wt-action-title {
-    margin: 0;
-    font-size: calc(var(--u) * 22);
-    font-weight: 600;
-    line-height: 1.25;
-    color: #fff;
-  }
-  .wt-action-text {
-    margin: 0;
-    max-width: calc(var(--u) * 440);
-    font-size: calc(var(--u) * 14);
-    line-height: 1.45;
-  }
-  .wt-action-controls {
-    margin-top: auto;
-    padding-top: calc(var(--u) * 18);
-    width: 100%;
-    max-width: calc(var(--u) * 360);
-    display: flex;
-    flex-direction: column;
-    gap: calc(var(--u) * 10);
-  }
-  .wt-action-controls .wt-input,
-  .wt-action-controls .wt-primary-btn {
-    width: 100%;
-    height: calc(var(--u) * 46);
-    font-size: calc(var(--u) * 15);
-  }
-  .wt-input-centered { text-align: center; }
-  @media (max-width: 680px) {
-    .wt-kinds,
-    .wt-actions { grid-template-columns: minmax(0, 1fr); }
-  }
-  /* A phone held sideways (390 px tall): tighter cards, so Join, Create and the note under them fit on the screen at once (review of
-     3 Dec). */
-  @media (max-height: 450px) {
-    .wt-landing { padding-top: calc(var(--u) * 10); padding-bottom: calc(var(--u) * 16); }
-    .wt-stage { gap: calc(var(--u) * 10); }
-    .wt-action { padding: calc(var(--u) * 16) calc(var(--u) * 24); gap: calc(var(--u) * 6); }
-    .wt-action-icon { width: calc(var(--u) * 40); height: calc(var(--u) * 40); margin-bottom: 0; }
-    .wt-action-controls { padding-top: calc(var(--u) * 8); }
-  }
-  .wt-field { min-width: 0; text-align: left; }
-  .wt-field-label {
-    display: block;
-    font-size: calc(var(--u) * 12);
-    font-weight: 600;
-    color: var(--wt-muted);
-    margin-bottom: calc(var(--u) * 4);
-  }
-  .wt-input { width: 100%; }
-  .wt-primary-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--u) * 6);
-    height: calc(var(--u) * 40);
-    padding: 0 calc(var(--u) * 20);
-    font-weight: 600;
-    white-space: nowrap;
-    text-decoration: none;
-  }
-  .wt-hint {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--u) * 8);
-    margin-top: calc(var(--u) * 4);
-    font-size: calc(var(--u) * 14);
-    text-align: center;
-    flex-shrink: 0;
-  }
-  .wt-hint :global(.wt-warn-icon) {
-    color: #f2c12e;
-    flex-shrink: 0;
-  }
-  .wt-web-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: calc(var(--u) * 16);
-    flex-wrap: wrap;
-    padding: calc(var(--u) * 12) calc(var(--u) * 16);
-    font-size: calc(var(--u) * 13);
-    line-height: 1.45;
-  }
-  .wt-web-banner-copy { flex: 1 1 320px; min-width: 0; }
-
-  /* Open lobby: chat and members side by side, as the Library list and its details panel. */
+  /* Open lobby split (web mode): chat and members side by side. */
   .wt-web-stage { flex-shrink: 0; }
   .wt-room-split {
     flex: 1;
     min-height: 0;
     display: flex;
-    gap: calc(var(--u) * 15);
+    gap: calc(var(--u) * 16);
   }
   .wt-web .wt-room-split { min-height: 420px; }
   .wt-chat-pane,
@@ -1090,16 +1227,13 @@
     flex-shrink: 1;
   }
   .wt-chat-pane { flex: 1; }
-  .wt-members-pane { width: min(40%, calc(var(--u) * 320)); min-width: calc(var(--u) * 220); }
-  @media (max-width: 800px) {
-    .wt-room-split { flex-direction: column; }
-    .wt-members-pane { width: auto; min-width: 0; max-height: 40%; }
-  }
+  .wt-members-pane { width: min(38%, calc(var(--u) * 340)); min-width: calc(var(--u) * 240); }
+
   .wt-chat-log {
     flex: 1;
     min-height: calc(var(--u) * 180);
     overflow-y: auto;
-    padding: calc(var(--u) * 12) calc(var(--u) * 15);
+    padding: calc(var(--u) * 14) calc(var(--u) * 16);
     display: flex;
     flex-direction: column;
     gap: calc(var(--u) * 10);
@@ -1136,11 +1270,11 @@
     gap: calc(var(--u) * 8);
     padding: 0 calc(var(--u) * 2);
   }
-  .wt-msg-author { font-size: calc(var(--u) * 13); font-weight: 600; }
-  .wt-msg-time { font-size: calc(var(--u) * 11); }
+  .wt-msg-author { font-size: calc(var(--u) * 13); font-weight: 600; color: var(--wt-ink); }
+  .wt-msg-time { font-size: calc(var(--u) * 11.5); }
   .wt-msg-bubble {
     padding: calc(var(--u) * 7) calc(var(--u) * 11);
-    border-radius: 0.4rem;
+    border-radius: var(--wt-radius);
     background: var(--wt-control-bg);
     font-size: calc(var(--u) * 13.5);
     line-height: 1.45;
@@ -1148,33 +1282,46 @@
     word-break: break-word;
     user-select: text;
   }
-  .wt-web .wt-msg-bubble { border-radius: 4px; }
-  .wt-msg.outgoing .wt-msg-bubble { background: var(--wt-primary); }
+  .wt-msg.outgoing .wt-msg-bubble {
+    background: var(--wt-control-active);
+    color: var(--wt-ink);
+  }
   .wt-declined {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: space-between;
     gap: calc(var(--u) * 10);
     flex-wrap: wrap;
-    padding: calc(var(--u) * 8) calc(var(--u) * 12);
+    padding: calc(var(--u) * 10) calc(var(--u) * 12);
+    border-radius: var(--wt-radius);
     font-size: calc(var(--u) * 13);
-    color: var(--wt-muted);
-    background: hsla(0, 0%, 100%, 0.03);
+    color: var(--wt-ink-soft);
+    background: var(--wt-control-bg);
+    border: calc(var(--u) * 1) solid var(--wt-line);
   }
   .wt-chat-bar {
     display: flex;
     align-items: center;
     gap: calc(var(--u) * 8);
     padding: calc(var(--u) * 10) calc(var(--u) * 12);
-    border-top: 0.1rem solid var(--wt-line);
+    border-top: calc(var(--u) * 1) solid var(--wt-line);
   }
   .wt-chat-input {
     flex: 1;
     min-width: 0;
     resize: none;
     height: calc(var(--u) * 36);
-    padding: calc(var(--u) * 8) calc(var(--u) * 12);
+    min-height: calc(var(--u) * 36);
+    max-height: calc(var(--u) * 96);
+    overflow-y: auto;
+    padding: calc(var(--u) * 7) calc(var(--u) * 12);
     line-height: 1.35;
+    background-color: var(--wt-canvas) !important;
+    border: calc(var(--u) * 1) solid var(--wt-line-strong) !important;
+    transition: border-color 0.14s ease;
+  }
+  .wt-chat-input:focus {
+    border-color: var(--wt-line-focus) !important;
   }
   .wt-send-btn {
     display: inline-flex;
@@ -1184,22 +1331,33 @@
     height: calc(var(--u) * 36);
     padding: 0;
     flex-shrink: 0;
+    color: var(--wt-ink-soft);
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
+  .wt-send-btn.is-ready {
+    background: var(--wt-cta-bg) !important;
+    border-color: transparent !important;
+    color: var(--wt-cta-ink) !important;
+  }
+  .wt-send-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   .wt-members-status {
-    padding: calc(var(--u) * 8) calc(var(--u) * 15) 0;
+    padding: calc(var(--u) * 10) calc(var(--u) * 16) 0;
     font-size: calc(var(--u) * 12);
   }
   .wt-members-list {
     flex: 1;
     overflow-y: auto;
   }
-  /* SyncplayPage .person: dense rows split by a faint line. */
   .wt-member {
     display: flex;
     align-items: center;
     gap: calc(var(--u) * 10);
-    padding: calc(var(--u) * 8) calc(var(--u) * 15);
-    border-bottom: 0.1rem solid var(--wt-line-soft);
+    padding: calc(var(--u) * 10) calc(var(--u) * 16);
+    border-bottom: calc(var(--u) * 1) solid var(--wt-line-soft);
   }
   .wt-member:last-child { border-bottom: 0; }
   .wt-avatar {
@@ -1213,7 +1371,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: hsla(0, 0%, 100%, 0.08);
+    background: var(--wt-control-bg);
+    border: calc(var(--u) * 1) solid var(--wt-line);
+    color: var(--wt-ink);
     font-size: calc(var(--u) * 13);
     font-weight: 700;
   }
@@ -1231,19 +1391,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* The torrent modal's label chip (TorrentCard .chip). */
   .wt-chip {
     display: inline-block;
-    padding: calc(var(--u) * 3.5) calc(var(--u) * 6.5);
-    border-radius: calc(var(--u) * 2);
+    padding: calc(var(--u) * 3) calc(var(--u) * 6);
+    border-radius: calc(var(--u) * 3);
     font-size: calc(var(--u) * 11.5);
-    font-weight: 700;
-    line-height: 1;
+    font-weight: 600;
+    line-height: 1.1;
     white-space: nowrap;
-    background: rgba(96, 165, 250, 0.2);
-    background: color-mix(in srgb, #60a5fa 20%, transparent);
-    color: #b7d7fd;
-    color: color-mix(in srgb, #60a5fa 55%, #ffffff);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    color: var(--wt-ink-soft);
   }
   .wt-member-actions {
     display: flex;
@@ -1258,7 +1415,33 @@
     flex-direction: column;
   }
 
-  /* The app's press zoom stays off inside panels and on the toolbar, as on the other pages. */
+  /* Crisp desktop hover feedback (Quartermoon's .bg-dark-very-light uses !important and scale is disabled here). */
+  @media (hover: hover) {
+    .wt-tab:not(.active):hover:not(:disabled),
+    .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
+    .wt-toolbar :global(.wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled)),
+    .wt-icon-btn:hover:not(:disabled),
+    .wt-join-submit:hover:not(:disabled),
+    .wt-send-btn:not(.is-ready):hover:not(:disabled) {
+      background: var(--wt-control-active) !important;
+      color: var(--wt-ink) !important;
+    }
+    .wt-join-submit.is-ready:hover:not(:disabled) {
+      background-color: var(--wt-control-active) !important;
+      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1)) !important;
+      color: var(--wt-ink) !important;
+    }
+    .wt-send-btn.is-ready:hover:not(:disabled) {
+      background: var(--wt-cta-bg-hover) !important;
+    }
+    .wt-tool-btn.wt-leave-btn:hover:not(:disabled),
+    .wt-toolbar :global(.wt-tool-btn.wt-leave-btn:hover:not(:disabled)) {
+      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72) !important;
+      color: var(--wt-danger-ink) !important;
+    }
+  }
+
+  /* Opt out of Quartermoon's hover scale inside panels and toolbars, matching Library and Schedule. */
   .wt-root :global(button:hover),
   .wt-root :global(input:hover),
   .wt-root :global(textarea:hover),
@@ -1266,231 +1449,277 @@
     scale: 1 !important;
   }
 
-  /* A narrow window: the open lobby's buttons take their own row under the title and tabs (as the Library's filter). */
+  @media (max-width: 768px) {
+    .wt-active-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .wt-room-split { flex-direction: column; }
+    .wt-room-split .wt-members-pane { width: auto; min-width: 0; max-height: 40%; }
+    .wt-web .wt-room-split .wt-members-pane { max-height: 240px; }
+  }
   @media (max-width: 640px) {
-    .wt-toolbar { flex-wrap: wrap; row-gap: calc(var(--u) * 10); }
-    .wt-room-meta { flex: 1 1 100%; order: 3; }
-    .wt-tool-group { order: 4; }
+    .wt-toolbar {
+      flex-wrap: wrap;
+      row-gap: calc(var(--u) * 8);
+    }
+    .wt-room-meta { margin-left: 0; flex: 1 1 auto; }
+    .wt-tool-group { flex-wrap: wrap; max-width: 100%; }
+  }
+  @media (max-width: 560px) {
+    .wt-tool-right {
+      margin-left: 0;
+      flex: 1 1 100%;
+    }
+    .wt-segment { width: 100%; }
+    .wt-segment-btn { min-width: 0; }
+    .wt-card { padding: calc(var(--u) * 18); }
+  }
+  @media (max-height: 520px) {
+    .wt-landing { padding-top: calc(var(--u) * 8); padding-bottom: calc(var(--u) * 16); }
+    .wt-stage { gap: calc(var(--u) * 14); }
+    .wt-stage-head { gap: calc(var(--u) * 10); }
+    .wt-card { padding: calc(var(--u) * 16) calc(var(--u) * 18); gap: calc(var(--u) * 10); }
   }
 
-  /* The web page has no app stylesheet: give the app's control classes their look here. */
-  .wt-web :global(.form-control) {
-    height: 40px;
-    padding: 0 12px;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    background: var(--wt-control-bg);
-    color: #fff;
-    font: inherit;
-    font-size: 14px;
-    outline: none;
-  }
-  .wt-web :global(.form-control:focus) { border-color: hsla(0, 0%, 100%, 0.24); }
-  .wt-web .wt-tab,
-  .wt-web .wt-tool-btn { height: 32px; cursor: pointer; font-weight: 600; }
-  .wt-web .wt-tab.active { background: var(--wt-control-active); }
-  .wt-web .wt-chat-input { height: 36px; padding: 8px 12px; }
-  .wt-web .wt-icon-btn { width: 28px; height: 28px; padding: 0; }
-  .wt-web .wt-tool-btn.wt-sm { height: 28px; }
-  .wt-web :global(.btn-primary) {
-    border: 0;
-    border-radius: 4px;
-    background: var(--wt-primary);
-    color: #fff;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .wt-web :global(.btn-primary:disabled) { opacity: 0.5; cursor: default; }
-
-  .wt-action-head {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: calc(var(--u) * 10);
-  }
-  .wt-join-row {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--u) * 8);
-    width: 100%;
-  }
-  .wt-join-row .wt-input {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .wt-join-submit {
-    display: none;
-    height: 34px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 5px;
-    background: var(--gray-color-light, #3a3d44);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 700;
-    flex-shrink: 0;
-    cursor: pointer;
-  }
-  .wt-join-submit:disabled {
-    opacity: 0.45;
-    cursor: default;
+  /* Mobile standalone web touch ergonomics and anti-zoom (`16px` inputs, `>= 40-44px` tap targets). */
+  @media (pointer: coarse), (max-width: 640px) {
+    .wt-web :global(:where(input.form-control, textarea.form-control)) {
+      font-size: 16px;
+      min-height: 44px;
+    }
+    .wt-web .wt-input,
+    .wt-web .wt-chat-input {
+      font-size: 16px;
+    }
+    .wt-web .wt-input,
+    .wt-web .wt-join-submit,
+    .wt-web .wt-cta,
+    .wt-web .wt-send-btn {
+      min-height: 44px;
+      height: 44px;
+    }
+    .wt-web .wt-send-btn {
+      width: 44px;
+    }
+    .wt-web .wt-tool-btn,
+    .wt-web .wt-tab,
+    .wt-web .wt-segment-btn,
+    .wt-web .wt-icon-btn {
+      min-height: 40px;
+      min-width: 40px;
+    }
+    .wt-web .wt-chat-bar {
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    }
   }
 
-  /* The Join card's field is set into its card as the fields on Settings' cards are (the page's own dark, bg-dark), with a thin
-     light edge round it: a step lighter than the card it read as a disabled box. A keyboard or TV remote on it still draws the
-     app's ring over the edge (review of 4 Dec). */
-  .wt-root:not(.wt-web) .wt-action-controls .wt-input {
-    background-color: var(--dark-color) !important;
-    box-shadow: inset 0 0 0 0.1rem hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+  /* Native Android TV: secondary controls light up as the solid white pill; the white CTA rests in translucent slate so only the
+     focused control is white (the app's TV rule for primary buttons in css.css). Destructive Leave focuses red. */
+  :global(:root.tv) .wt-tab:focus,
+  :global(:root.tv) .wt-segment-btn:focus,
+  :global(:root.tv) .wt-tool-btn:not(.wt-leave-btn):focus,
+  :global(:root.tv) .wt-icon-btn:focus,
+  :global(:root.tv) .wt-join-submit:focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .wt-root:not(.wt-web) .wt-action-controls .wt-input:focus {
-    background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+  :global(:root.tv) .wt-members-pane .wt-tool-btn:focus,
+  :global(:root.tv) .wt-members-pane .wt-icon-btn:focus {
     box-shadow: none !important;
   }
+  :global(:root.tv) .wt-tab:focus :global(svg),
+  :global(:root.tv) .wt-tool-btn:not(.wt-leave-btn):focus :global(svg),
+  :global(:root.tv) .wt-icon-btn:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .wt-tool-btn.wt-leave-btn:focus {
+    outline: none !important;
+    background: var(--danger-color-light, #e53953) !important;
+    color: #ffffff !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+  }
+  :global(:root.tv) .wt-tool-btn.wt-leave-btn:focus :global(svg) {
+    color: #ffffff !important;
+  }
+  :global(:root.tv) .wt-cta {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tv-primary-rest-border, transparent) !important;
+    transition: transform var(--tv-out, 120ms) var(--tv-ease-out, ease), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .wt-cta:focus {
+    outline: none !important;
+    background: #ffffff !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
+  }
+  :global(:root.tv) .wt-cta:not(.wt-full-btn):focus {
+    transform: scale(var(--tv-scale-cta, 1.065)) !important;
+  }
+  :global(:root.tv) .wt-cta.wt-full-btn:focus {
+    transform: none !important;
+  }
+  /* Match Shiru's global TV text-input focus spec (common/css.css) while preserving invalid cues. */
+  :global(:root.tv) .wt-root:not(.wt-web) .wt-input:focus {
+    background-color: rgba(255, 255, 255, 0.28) !important;
+    border-color: transparent !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .wt-root:not(.wt-web) .wt-input.is-invalid:focus {
+    box-shadow: inset 0 0 0 2px var(--danger-color-light, #e53953) !important;
+  }
 
-  /* A phone's Watch Together: the stage in the middle of the screen, the heading and one line under it, then Join and Create as
-     the app's borderless cards (Settings' cards: the lighter surface, controls set into it in the page's own dark). */
-  :global(:root.phone) .wt-landing {
-    padding: max(12px, var(--safe-area-top, 0px)) 14px 16px !important;
+  /* Android Phone (:root.phone:not(.tv)): page header left-aligned like other phone pages, borderless surfaces, 44px targets. */
+  :global(:root.phone:not(.tv)) .wt-toolbar {
+    padding: max(10px, var(--safe-area-top, 0px)) max(var(--phone-gutter, 14px), var(--safe-area-right, 0px)) 8px max(var(--phone-gutter, 14px), var(--safe-area-left, 0px)) !important;
+    gap: 8px !important;
   }
-  :global(:root.phone) .wt-stage {
-    margin: auto 0 !important;
-    gap: 10px !important;
-  }
-  :global(:root.phone) .wt-stage-head {
-    align-items: center;
-    text-align: center;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
-  :global(:root.phone) .wt-stage-title {
-    font-size: 21px !important;
+  :global(:root.phone:not(.tv)) .wt-title {
+    font-size: 19px !important;
     font-weight: 700 !important;
-    line-height: 1.25 !important;
-    letter-spacing: 0;
+    line-height: 26px !important;
+    letter-spacing: 0 !important;
   }
-  :global(:root.phone) .wt-stage-sub {
-    display: block;
-    max-width: 100%;
-    font-size: clamp(11px, 3.35vw, 13px);
-    line-height: 1.4;
-    white-space: nowrap;
+  :global(:root.phone:not(.tv)) .wt-landing {
+    padding: max(10px, var(--safe-area-top, 0px)) max(var(--phone-gutter, 14px), var(--safe-area-right, 0px)) calc(16px + var(--safe-area-gesture-bottom, 0px)) max(var(--phone-gutter, 14px), var(--safe-area-left, 0px)) !important;
   }
-  :global(:root.phone) .wt-frame {
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    background: var(--dark-color-light);
+  :global(:root.phone:not(.tv)) .wt-content {
+    padding: 8px max(var(--phone-gutter, 14px), var(--safe-area-right, 0px)) calc(16px + var(--safe-area-gesture-bottom, 0px)) max(var(--phone-gutter, 14px), var(--safe-area-left, 0px)) !important;
   }
-  :global(:root.phone) .wt-actions {
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 8px !important;
+  :global(:root.phone:not(.tv)) .wt-stage {
+    margin: 0 !important;
+    max-width: none !important;
+    gap: 12px !important;
   }
-  :global(:root.phone) .wt-action {
-    align-items: stretch !important;
+  :global(:root.phone:not(.tv)) .wt-stage-head {
+    align-items: flex-start !important;
     text-align: left !important;
-    padding: 14px !important;
-    gap: 8px !important;
   }
-  :global(:root.phone) .wt-action-head {
-    flex-direction: row !important;
-    align-items: center !important;
+  :global(:root.phone:not(.tv)) .wt-frame {
+    border: 0 !important;
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-active-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
     gap: 10px !important;
   }
-  :global(:root.phone) .wt-action-icon {
+  :global(:root.phone:not(.tv)) .wt-card {
+    padding: 14px !important;
+    gap: 12px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-or {
+    font-size: 12px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-or::before,
+  :global(:root.phone:not(.tv)) .wt-or::after {
+    background: var(--phone-hairline, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input {
+    height: 44px !important;
+    min-height: 44px !important;
+    font-size: 16px !important;
+    padding: 0 12px !important;
+    background-color: var(--phone-bg, var(--dark-color)) !important;
+    border: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input:focus {
+    border-color: var(--wt-line-focus) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-root:not(.wt-web) .wt-input.is-invalid {
+    border-color: var(--danger-color-light, #e53953) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-join-submit {
+    height: 44px !important;
+    min-height: 44px !important;
+    min-width: 72px;
+    padding: 0 16px !important;
+    border: 0 !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-join-submit.is-ready {
+    background: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-cta {
+    height: 44px !important;
+    min-height: 44px !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-tool-btn {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 12px !important;
+    border: 0 !important;
+    font-size: 13px !important;
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-frame .wt-tool-btn,
+  :global(:root.phone:not(.tv)) .wt-frame .wt-icon-btn {
+    border: 0 !important;
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-tool-btn.wt-sm,
+  :global(:root.phone:not(.tv)) .wt-icon-btn {
+    min-height: 36px !important;
+    min-width: 36px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-pane-head {
+    padding: 10px 14px !important;
+    font-size: 13px !important;
+    border-bottom: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07)) !important;
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-session-body {
+    padding: 14px !important;
+    gap: 10px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-session-title {
+    font-size: 16px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-session-sub {
+    font-size: 13px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-session-cta .wt-cta {
+    width: 100%;
+  }
+  :global(:root.phone:not(.tv)) .wt-member {
+    padding: 10px 14px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-avatar {
     width: 32px !important;
     height: 32px !important;
-    margin-bottom: 0 !important;
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    background: var(--dark-color-very-light) !important;
-  }
-  :global(:root.phone) .wt-action-icon :global(svg) {
-    width: 17px !important;
-    height: 17px !important;
-  }
-  :global(:root.phone) .wt-action-title {
-    font-size: 15px !important;
-    font-weight: 700 !important;
-  }
-  :global(:root.phone) .wt-action-text {
-    font-size: 12.5px !important;
-    line-height: 1.4 !important;
-  }
-  :global(:root.phone) .wt-action-controls {
-    padding-top: 4px !important;
-    max-width: none !important;
-  }
-  :global(:root.phone) .wt-root:not(.wt-web) .wt-action-controls .wt-input {
-    height: 36px !important;
-    min-height: 36px !important;
     font-size: 13px !important;
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    background-color: var(--dark-color) !important;
-    box-shadow: none;
-    text-align: left !important;
-    padding: 0 10px !important;
   }
-  :global(:root.phone) .wt-join-submit {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 36px;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
+  :global(:root.phone:not(.tv)) .wt-member-name,
+  :global(:root.phone:not(.tv)) .wt-declined {
+    font-size: 13.5px !important;
   }
-  :global(:root.phone) .wt-join-submit:not(:disabled) {
-    background: var(--gray-color-light);
+  :global(:root.phone:not(.tv)) .wt-chip,
+  :global(:root.phone:not(.tv)) .wt-field-error,
+  :global(:root.phone:not(.tv)) .wt-status-inline,
+  :global(:root.phone:not(.tv)) .wt-count,
+  :global(:root.phone:not(.tv)) .wt-members-status,
+  :global(:root.phone:not(.tv)) .wt-room-meta,
+  :global(:root.phone:not(.tv)) .wt-foot {
+    font-size: 12px !important;
   }
-  :global(:root.phone) .wt-action-controls .wt-primary-btn,
-  :global(:root.phone) .wt-active-actions .wt-primary-btn {
-    height: 36px !important;
-    min-height: 36px !important;
-    font-size: 13px !important;
-    font-weight: 700 !important;
-    border-radius: 0.4rem !important;
-    background: #ffffff !important;
-    color: var(--dark-color) !important;
-    border: 0 !important;
+  :global(:root.phone:not(.tv)) .wt-foot {
+    justify-content: flex-start !important;
   }
-  :global(:root.phone) .wt-hint {
-    justify-content: center;
-    text-align: center;
-    font-size: 11.5px !important;
-    gap: 6px !important;
-    margin-top: 6px !important;
-  }
-  :global(:root.phone) .wt-toolbar {
-    padding: max(8px, var(--safe-area-top, 0px)) 14px 8px !important;
-    gap: 8px !important;
-  }
-  :global(:root.phone) .wt-title {
-    font-size: 19px !important;
-  }
-  :global(:root.phone) .wt-tool-btn,
-  :global(:root.phone) .wt-tool-btn.wt-tool-lg {
-    height: 32px !important;
-    min-height: 32px !important;
-    padding: 0 10px !important;
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    font-size: 12.5px !important;
-  }
-  :global(:root.phone) .wt-active-hero {
-    padding: 16px 14px !important;
-    gap: 8px !important;
-    border-bottom: 0;
-  }
-  :global(:root.phone) .wt-active-badge {
-    border: 0;
-    border-radius: 0.4rem;
-  }
-  :global(:root.phone) .wt-pane-head {
-    border-bottom: 0;
-    background: var(--dark-color-very-light);
-  }
-  :global(:root.phone) .wt-active-title {
-    font-size: 17px !important;
+  @media (prefers-reduced-motion: reduce) {
+    .wt-root * {
+      transition: none !important;
+    }
   }
 </style>

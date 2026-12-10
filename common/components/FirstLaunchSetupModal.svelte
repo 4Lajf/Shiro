@@ -48,12 +48,16 @@
     refreshRemoteLibrary,
     discoverRemoteServers,
     handlePairingLink,
-    deriveWolRelayToken
+    deriveWolRelayToken,
+    autoDetectRemoteServer,
+    signInJellyfinServer
   } from '@/modules/remoteServer/client.js'
   import {
     DEFAULT_REMOTE_SERVER_SETTINGS,
+    REMOTE_SERVER_MODES,
     normalizeServerUrl,
-    buildPairingUri
+    buildPairingUri,
+    modeSupportsBasicAuth
   } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -106,7 +110,12 @@
 
   const SERVER_MODE_OPTIONS = [
     { value: 'pc', label: 'Shiru on PC' },
-    { value: 'custom', label: 'External server / NAS' }
+    { value: 'custom', label: 'Shiru Server / anime-release-index' },
+    { value: 'jellyfin', label: 'Jellyfin' },
+    { value: 'emby', label: 'Emby' },
+    { value: 'plex', label: 'Plex' },
+    { value: 'webdav', label: 'WebDAV (Synology / QNAP / Nextcloud)' },
+    { value: 'http-index', label: 'HTTP Directory (Nginx / Caddy / rclone)' }
   ]
 
   const STREAM_QUALITY_OPTIONS = [
@@ -364,11 +373,14 @@
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
     chosenClipRecorder = !!s.clipRecorderEnabled
 
-    clientMode = rs.mode === 'custom' ? 'custom' : 'pc'
+    clientMode = REMOTE_SERVER_MODES.includes(rs.mode) ? rs.mode : 'pc'
     clientUrl = String(rs.url || '')
     clientFallbackUrl = String(rs.fallbackUrl || '')
     clientMac = String(rs.mac || '')
     clientToken = String(rs.token || '')
+    clientUsername = String(rs.username || '')
+    clientPassword = String(rs.password || '')
+    clientUserId = String(rs.userId || '')
     clientDeviceName = String(rs.deviceName || '')
     chosenSyncProfile = rs.syncProfile !== false
     chosenSyncSettings = rs.syncSettings === true
@@ -716,6 +728,62 @@
     }
   }
 
+  let clientUsername = ''
+  let clientPassword = ''
+  let clientUserId = ''
+  let detectingServerBusy = false
+  let signingInServerBusy = false
+
+  async function handleAutoDetectServer () {
+    if (detectingServerBusy || kit || preview) return
+    const url = normalizeServerUrl(clientUrl)
+    if (!url) {
+      toast.message('Enter a valid server URL first')
+      return
+    }
+    clientUrl = url
+    detectingServerBusy = true
+    try {
+      const res = await autoDetectRemoteServer(url)
+      if (res?.ok && res.mode) {
+        clientMode = res.mode
+        toast.success(`Detected ${res.serverName || res.mode}`, { description: res.detail || undefined })
+      } else {
+        toast.warning('Could not detect server type', { description: res?.error || 'Pick a server type manually.' })
+      }
+    } finally {
+      detectingServerBusy = false
+    }
+  }
+
+  async function handleWizardJellyfinSignIn () {
+    if (signingInServerBusy || kit || preview) return
+    const url = normalizeServerUrl(clientUrl)
+    if (!url || !clientUsername.trim()) {
+      toast.message('Enter server URL and username')
+      return
+    }
+    signingInServerBusy = true
+    try {
+      const res = await signInJellyfinServer({
+        url,
+        mode: clientMode === 'emby' ? 'emby' : 'jellyfin',
+        username: clientUsername,
+        password: clientPassword
+      })
+      if (res?.ok) {
+        clientToken = res.token
+        clientUserId = res.userId || ''
+        clientPassword = ''
+        toast.success(`Signed in to ${res.serverName || 'server'}`)
+      } else {
+        toast.error('Sign-in failed', { description: res?.error || '' })
+      }
+    } finally {
+      signingInServerBusy = false
+    }
+  }
+
   async function handlePairServer () {
     if (pairingBusy || kit || preview) return
     const url = normalizeServerUrl(clientUrl)
@@ -745,17 +813,25 @@
   async function handleTestServer () {
     if (testingBusy || kit || preview) return
     const url = normalizeServerUrl(clientUrl)
-    if (!url || !clientToken) {
-      toast.error('Pair with a server first')
+    const isBasic = modeSupportsBasicAuth(clientMode)
+    if (!url || (!isBasic && !clientToken)) {
+      toast.error(clientMode === 'pc' ? 'Pair with a server first' : 'Enter server address and credentials first')
       return
     }
     testingBusy = true
     try {
-      const res = await testRemoteServerConnection(url, clientToken)
+      const res = await testRemoteServerConnection(url, clientToken, {
+        mode: clientMode,
+        username: clientUsername,
+        password: clientPassword
+      })
       if (res?.ok) {
-        await refreshRemoteLibrary({ quiet: true })
-        const count = res.data?.counts?.episodes ?? 0
-        toast.success('Connected', { description: `${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}` })
+        const count = res.data?.counts?.episodes
+        toast.success('Connected', {
+          description: count != null
+            ? `${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}`
+            : (res.data?.serverName || 'Connected to server')
+        })
       } else {
         toast.error('Connection failed', { description: res?.error || '' })
       }
@@ -806,6 +882,7 @@
       }
     }
 
+    const isBasicMode = modeSupportsBasicAuth(clientMode)
     const remoteServerPatch = advancedExpanded && action === 'save'
       ? {
           ...(clientUrl ? { url: normalizeServerUrl(clientUrl) || clientUrl } : {}),
@@ -813,7 +890,8 @@
           ...(clientMac ? { mac: clientMac } : {}),
           ...(clientDeviceName.trim() ? { deviceName: clientDeviceName.trim() } : {}),
           mode: clientMode,
-          ...(clientToken ? { enabled: true, token: clientToken } : {}),
+          ...(isBasicMode && clientUrl ? { enabled: true, username: clientUsername.trim(), password: clientPassword } : {}),
+          ...(clientToken ? { enabled: true, token: clientToken, ...(clientUserId ? { userId: clientUserId } : {}) } : {}),
           preferRemoteStream: chosenPreferRemoteStream,
           syncProfile: chosenSyncProfile,
           syncSettings: chosenSyncSettings,
@@ -1597,7 +1675,7 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Server type</div>
-                    <div class='setup-row-desc'>Pair with Shiru running on your PC or an external NAS / anime-release-index server.</div>
+                    <div class='setup-row-desc'>Connect Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, HTTP directory, or anime-release-index.</div>
                   </div>
                   <div class='setup-inline-control'>
                     <SelectMenu
@@ -1612,21 +1690,43 @@
 
                 <div class='setup-card-group-row setup-subrow setup-connect-panel'>
                   <div class='setup-connect-fields'>
-                    <input type='url' class='setup-input' placeholder='http://192.168.1.50:8789' bind:value={clientUrl} />
-                    <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
-                    <button type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
-                      <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                    <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
+                    <button type='button' class='setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
+                      <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
                     </button>
+                    {#if clientMode === 'pc'}
+                      <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
+                      <button type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
+                        <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                      </button>
+                    {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
+                      <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
+                      <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
+                      <button type='button' class='setup-folder-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
+                        <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
+                      </button>
+                    {:else if modeSupportsBasicAuth(clientMode)}
+                      <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
+                      <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
+                    {:else}
+                      <input type='password' class='setup-input' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
+                    {/if}
                   </div>
                   <div class='setup-connect-status'>
                     <span class='setup-row-desc'>
-                      {#if clientToken}
-                        Paired{clientState?.connected ? ` · Connected to ${clientState.serverName || 'server'}` : ' · Ready to connect'}.
-                      {:else}
+                      {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
+                        Ready{clientState?.connected ? ` · Connected to ${clientState.serverName || 'server'}` : ' · Ready to connect'}.
+                      {:else if clientMode === 'pc'}
                         Enter the 6-digit pairing code shown on your PC or server.
+                      {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
+                        Sign in above to save a token automatically, or paste an API key later in Settings.
+                      {:else if clientMode === 'plex'}
+                        Enter your X-Plex-Token to connect your Plex library.
+                      {:else}
+                        Enter your server address and credentials to connect.
                       {/if}
                     </span>
-                    {#if clientToken}
+                    {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
                       <button type='button' class='setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
                         <RefreshCw size='1.35rem' />
                         <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
@@ -1812,7 +1912,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 2rem;
+    --su: 1rem;
+    padding: calc(2 * var(--su));
     --setup-scrim-bg: rgba(10, 12, 16, 0.58);
     --setup-bg: var(--dark-color-light, #202327);
     --setup-rail-bg: var(--dark-color, #17191c);
@@ -1823,6 +1924,14 @@
     --setup-divider: rgba(255, 255, 255, 0.07);
     --setup-subrow-bg: rgba(0, 0, 0, 0.16);
     --setup-foot-bg: rgba(0, 0, 0, 0.12);
+  }
+  /* Quartermoon drops root font-size from 62% (>=1920px) to 48-50% on narrower desktop windows,
+     shrinking rem-sized dialogs by ~20-23% when non-fullscreen. Floor the setup scale unit to the
+     full desktop rem (respecting --ui-scale) while leaving TV and Phone untouched. */
+  @media (hover: hover), (pointer: fine) {
+    :global(:root:not(.tv):not(.phone)) .setup-layer {
+      --su: max(1rem, calc(9.92px * var(--ui-scale, 1)));
+    }
   }
   .setup-layer[data-theme-preview='default-dark'] {
     --dark-color: #17191c;
@@ -1876,64 +1985,78 @@
   /* Wide two-pane landscape wizard: fixed dimensions so switching steps never shifts the frame. */
   .setup-dialog {
     position: relative;
-    width: min(96rem, 100%);
-    height: min(56rem, 100%);
+    width: min(calc(96 * var(--su)), 100%);
+    height: min(calc(56 * var(--su)), 100%);
     max-height: 100%;
     display: grid;
-    grid-template-columns: 28.6rem minmax(0, 1fr);
+    grid-template-columns: min(calc(28.6 * var(--su)), 34%) minmax(0, 1fr);
     overflow: hidden;
     background: var(--setup-bg);
-    border: 0.1rem solid var(--setup-dialog-border);
-    border-radius: 1.1rem;
-    box-shadow: 0 2.4rem 6rem rgba(0, 0, 0, 0.72);
+    border: calc(0.1 * var(--su)) solid var(--setup-dialog-border);
+    border-radius: calc(1.1 * var(--su));
+    box-shadow: 0 calc(2.4 * var(--su)) calc(6 * var(--su)) rgba(0, 0, 0, 0.72);
     transition: background-color 0.18s ease, border-color 0.18s ease;
+  }
+  :global(:root:not(.tv):not(.phone)) .setup-dialog :global(.menu-main.menu-control) {
+    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    padding: 0 calc(1.1 * var(--su));
+    border-radius: calc(0.5 * var(--su));
+    font-size: calc(1.32 * var(--su));
+  }
+  :global(:root:not(.tv):not(.phone)) .setup-dialog :global(.menu-main.menu-control .menu-chevron svg) {
+    width: calc(1.5 * var(--su));
+    height: calc(1.5 * var(--su));
   }
 
   .setup-rail {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 2.2rem 1.8rem 1.8rem;
+    padding: calc(2.2 * var(--su)) calc(1.8 * var(--su)) calc(1.8 * var(--su));
     background: var(--setup-rail-bg);
-    border-right: 0.1rem solid var(--setup-divider);
+    border-right: calc(0.1 * var(--su)) solid var(--setup-divider);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   .setup-brand {
     display: flex;
     align-items: center;
-    gap: 1.15rem;
-    padding: 0 0.25rem;
+    gap: calc(1.15 * var(--su));
+    padding: 0 calc(0.25 * var(--su));
     flex-shrink: 0;
   }
   .setup-brand-text {
     min-width: 0;
   }
   .setup-icon {
-    width: 3.6rem;
-    height: 3.6rem;
+    width: calc(3.6 * var(--su));
+    height: calc(3.6 * var(--su));
     flex: none;
   }
   .setup-title {
     margin: 0;
-    font-size: 1.75rem;
+    font-size: calc(1.75 * var(--su));
     font-weight: 800;
     line-height: 1.2;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: #fff;
   }
   .setup-sub {
-    margin: 0.3rem 0 0;
-    font-size: 1.22rem;
+    margin: calc(0.3 * var(--su)) 0 0;
+    font-size: calc(1.22 * var(--su));
     line-height: 1.35;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: #9da0a6;
   }
 
   .setup-steps {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
-    margin-top: 1.8rem;
+    gap: calc(0.4 * var(--su));
+    margin-top: calc(1.8 * var(--su));
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -1943,10 +2066,10 @@
     display: none;
   }
   .setup-steps-divider {
-    margin: 0.65rem 0.6rem 0.2rem;
-    padding-top: 0.65rem;
-    border-top: 0.1rem solid var(--setup-divider);
-    font-size: 1.05rem;
+    margin: calc(0.65 * var(--su)) calc(0.6 * var(--su)) calc(0.2 * var(--su));
+    padding-top: calc(0.65 * var(--su));
+    border-top: calc(0.1 * var(--su)) solid var(--setup-divider);
+    font-size: calc(1.05 * var(--su));
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -1955,11 +2078,11 @@
   .setup-step-btn {
     display: flex;
     align-items: center;
-    gap: 1.05rem;
+    gap: calc(1.05 * var(--su));
     width: 100%;
-    padding: 0.8rem 1rem;
-    border: 0.1rem solid transparent;
-    border-radius: 0.7rem;
+    padding: calc(0.8 * var(--su)) calc(1 * var(--su));
+    border: 0;
+    border-radius: calc(0.6 * var(--su));
     background: transparent;
     color: inherit;
     text-align: left;
@@ -1967,33 +2090,36 @@
     scale: 1 !important;
     transform: none !important;
     flex-shrink: 0;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
   }
   .setup-step-btn:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.05);
   }
   .setup-step-btn.active {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.1);
   }
   .setup-step-btn:disabled {
     opacity: 0.5;
     cursor: default;
   }
   .setup-step-badge {
-    width: 2.4rem;
-    height: 2.4rem;
+    width: calc(2.4 * var(--su));
+    height: calc(2.4 * var(--su));
     border-radius: 999px;
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.18rem;
+    font-size: calc(1.18 * var(--su));
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     background: rgba(255, 255, 255, 0.08);
     color: #a7a8ac;
     transition: background 0.15s ease, color 0.15s ease;
+  }
+  .setup-step-badge :global(svg) {
+    width: calc(1.3 * var(--su));
+    height: calc(1.3 * var(--su));
   }
   .setup-step-btn.active .setup-step-badge {
     background: #fff;
@@ -2009,7 +2135,7 @@
     min-width: 0;
   }
   .setup-step-name {
-    font-size: 1.32rem;
+    font-size: calc(1.32 * var(--su));
     font-weight: 700;
     line-height: 1.2;
     color: #c7c9ce;
@@ -2019,8 +2145,8 @@
     color: #fff;
   }
   .setup-step-rail-sub {
-    margin-top: 0.18rem;
-    font-size: 1.12rem;
+    margin-top: calc(0.18 * var(--su));
+    font-size: calc(1.12 * var(--su));
     line-height: 1.25;
     color: #868990;
     white-space: nowrap;
@@ -2032,13 +2158,13 @@
   }
 
   .setup-rail-foot {
-    margin-top: 1.2rem;
-    padding: 1.2rem 0.25rem 0;
-    border-top: 0.1rem solid var(--setup-divider);
+    margin-top: calc(1.2 * var(--su));
+    padding: calc(1.2 * var(--su)) calc(0.25 * var(--su)) 0;
+    border-top: calc(0.1 * var(--su)) solid var(--setup-divider);
     flex-shrink: 0;
   }
   .setup-hint {
-    font-size: 1.18rem;
+    font-size: calc(1.18 * var(--su));
     line-height: 1.4;
     text-wrap: pretty;
     color: #8e9198;
@@ -2052,17 +2178,17 @@
   }
   .setup-step-head {
     flex-shrink: 0;
-    padding: 2.2rem 2.6rem 1.4rem;
+    padding: calc(2.2 * var(--su)) calc(2.6 * var(--su)) calc(1.4 * var(--su));
   }
   .setup-step-kicker-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1.2rem;
-    margin-bottom: 0.65rem;
+    gap: calc(1.2 * var(--su));
+    margin-bottom: calc(0.65 * var(--su));
   }
   .setup-step-kicker {
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--su));
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -2070,8 +2196,8 @@
     color: #8e9198;
   }
   .setup-progress-track {
-    width: 9rem;
-    height: 0.35rem;
+    width: calc(9 * var(--su));
+    height: calc(0.35 * var(--su));
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.09);
     overflow: hidden;
@@ -2084,14 +2210,14 @@
   }
   .setup-step-title {
     margin: 0;
-    font-size: 1.85rem;
+    font-size: calc(1.85 * var(--su));
     font-weight: 800;
     line-height: 1.2;
     color: #fff;
   }
   .setup-step-sub {
-    margin: 0.4rem 0 0;
-    font-size: 1.26rem;
+    margin: calc(0.4 * var(--su)) 0 0;
+    font-size: calc(1.26 * var(--su));
     line-height: 1.4;
     text-wrap: pretty;
     color: #a7a8ac;
@@ -2102,23 +2228,23 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0.4rem 2.6rem 2rem;
+    padding: calc(0.4 * var(--su)) calc(2.6 * var(--su)) calc(2 * var(--su));
   }
 
   .setup-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.2rem;
+    gap: calc(1.2 * var(--su));
   }
   .setup-tile {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 1.25rem;
-    padding: 1.4rem 1.55rem;
-    border-radius: 0.75rem;
+    gap: calc(1.25 * var(--su));
+    padding: calc(1.4 * var(--su)) calc(1.55 * var(--su));
+    border-radius: calc(0.75 * var(--su));
     background: var(--setup-card-bg);
-    border: 0.1rem solid var(--setup-card-border);
+    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   .setup-tile-span {
@@ -2131,28 +2257,28 @@
   }
   .setup-tile-span .setup-seg-fill .seg-opt {
     flex: 0 0 auto;
-    min-width: 6.2rem;
-    padding: 0 1.2rem;
+    min-width: calc(6.2 * var(--su));
+    padding: 0 calc(1.2 * var(--su));
   }
 
   .setup-stack {
     display: flex;
     flex-direction: column;
-    gap: 1.15rem;
+    gap: calc(1.15 * var(--su));
   }
   .setup-choice-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.2rem;
+    gap: calc(1.2 * var(--su));
   }
   .setup-choice-card {
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
-    padding: 1.6rem 1.7rem;
-    border-radius: 0.75rem;
+    gap: calc(0.7 * var(--su));
+    padding: calc(1.6 * var(--su)) calc(1.7 * var(--su));
+    border-radius: calc(0.75 * var(--su));
     background: var(--setup-card-bg);
-    border: 0.1rem solid var(--setup-card-border);
+    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
     color: inherit;
     text-align: left;
     cursor: pointer;
@@ -2170,24 +2296,28 @@
   .setup-choice-head {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: calc(0.75 * var(--su));
     color: #fff;
   }
+  .setup-choice-head :global(svg) {
+    width: calc(1.7 * var(--su));
+    height: calc(1.7 * var(--su));
+  }
   .setup-choice-title {
-    font-size: 1.45rem;
+    font-size: calc(1.45 * var(--su));
     font-weight: 700;
   }
   .setup-choice-desc {
-    font-size: 1.24rem;
+    font-size: calc(1.24 * var(--su));
     line-height: 1.45;
     color: #a7a8ac;
   }
   .setup-inline-note {
-    padding: 1rem 1.4rem;
-    border-radius: 0.6rem;
+    padding: calc(1 * var(--su)) calc(1.4 * var(--su));
+    border-radius: calc(0.6 * var(--su));
     background: rgba(255, 255, 255, 0.05);
-    border: 0.1rem solid var(--setup-card-border);
-    font-size: 1.24rem;
+    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
+    font-size: calc(1.24 * var(--su));
     color: #d5d6da;
   }
 
@@ -2195,17 +2325,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1.6rem;
-    padding: 1.4rem 1.65rem;
-    border-radius: 0.75rem;
+    gap: calc(1.6 * var(--su));
+    padding: calc(1.4 * var(--su)) calc(1.65 * var(--su));
+    border-radius: calc(0.75 * var(--su));
     background: var(--setup-card-bg);
-    border: 0.1rem solid var(--setup-card-border);
+    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   .setup-card-group {
-    border-radius: 0.75rem;
+    border-radius: calc(0.75 * var(--su));
     background: var(--setup-card-bg);
-    border: 0.1rem solid var(--setup-card-border);
+    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
     overflow: hidden;
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
@@ -2213,76 +2343,77 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1.6rem;
-    padding: 1.35rem 1.65rem;
+    gap: calc(1.6 * var(--su));
+    padding: calc(1.35 * var(--su)) calc(1.65 * var(--su));
   }
   .setup-subrow {
     background: var(--setup-subrow-bg);
-    border-top: 0.1rem solid var(--setup-divider);
+    border-top: calc(0.1 * var(--su)) solid var(--setup-divider);
   }
   .setup-inline-control {
     flex: none;
-    width: 22rem;
+    width: calc(22 * var(--su));
     max-width: 100%;
   }
   .setup-inline-inputs {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.65rem;
+    gap: calc(0.65 * var(--su));
   }
   .setup-inline-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.65rem;
+    gap: calc(0.65 * var(--su));
     flex-shrink: 0;
   }
   .setup-input {
-    height: max(3.4rem, var(--button-height, 3.4rem));
-    padding: 0 1.1rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.5rem;
+    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    padding: 0 calc(1.1 * var(--su));
+    border: calc(0.1 * var(--su)) solid rgba(255, 255, 255, 0.12);
+    border-radius: calc(0.5 * var(--su));
     background: var(--setup-seg-bg);
     color: #fff;
-    font-size: 1.3rem;
-    flex: 1 1 18rem;
+    font-size: calc(1.3 * var(--su));
+    flex: 1 1 calc(18 * var(--su));
     min-width: 0;
   }
   .setup-input-name {
-    flex: 0 1 15rem;
-    width: 15rem;
+    flex: 0 1 calc(15 * var(--su));
+    width: calc(15 * var(--su));
   }
   .setup-input-code {
-    flex: 0 0 11rem;
-    width: 11rem;
+    flex: 0 0 calc(11 * var(--su));
+    width: calc(11 * var(--su));
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.08em;
     text-align: center;
   }
   .setup-inline-inputs :global(.setup-port-input) {
-    width: 8.5rem;
-    height: max(3.4rem, var(--button-height, 3.4rem));
+    width: calc(8.5 * var(--su));
+    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    font-size: calc(1.3 * var(--su));
   }
   .setup-addr-list {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
-    margin-top: 0.65rem;
+    gap: calc(0.6 * var(--su));
+    margin-top: calc(0.65 * var(--su));
   }
   .setup-addr-row {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
+    gap: calc(0.7 * var(--su));
     min-width: 0;
   }
   .setup-pill {
     flex: none;
-    padding: 0.25rem 0.65rem;
-    border-radius: 0.4rem;
+    padding: calc(0.25 * var(--su)) calc(0.65 * var(--su));
+    border-radius: calc(0.4 * var(--su));
     background: rgba(255, 255, 255, 0.1);
     color: #e5e6ea;
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--su));
     font-weight: 700;
   }
   .setup-code {
@@ -2291,7 +2422,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 1.22rem;
+    font-size: calc(1.22 * var(--su));
     color: #d5d6da;
   }
   .setup-mini-btn {
@@ -2299,47 +2430,51 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 3rem;
-    height: 3rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
+    width: calc(3 * var(--su));
+    height: calc(3 * var(--su));
+    border: 0;
+    border-radius: calc(0.4 * var(--su));
+    background: rgba(255, 255, 255, 0.07);
     color: #fff;
     cursor: pointer;
     scale: 1 !important;
   }
+  .setup-mini-btn :global(svg) {
+    width: calc(1.3 * var(--su));
+    height: calc(1.3 * var(--su));
+  }
   .setup-pair-display {
     align-items: center;
-    gap: 1.6rem;
+    gap: calc(1.6 * var(--su));
   }
   .setup-qr-img {
-    width: 11.2rem;
-    height: 11.2rem;
-    border-radius: 0.6rem;
+    width: calc(11.2 * var(--su));
+    height: calc(11.2 * var(--su));
+    border-radius: calc(0.6 * var(--su));
     background: #fff;
-    padding: 0.45rem;
+    padding: calc(0.45 * var(--su));
     flex-shrink: 0;
   }
   .setup-code-row {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 0.9rem;
+    gap: calc(0.9 * var(--su));
   }
   .setup-pair-code {
-    font-size: 2.2rem;
+    font-size: calc(2.2 * var(--su));
     font-weight: 800;
     letter-spacing: 0.16em;
     font-variant-numeric: tabular-nums;
     color: #fff;
   }
   .mt-8 {
-    margin-top: 0.8rem;
+    margin-top: calc(0.8 * var(--su));
   }
   .setup-connect-panel {
     flex-direction: column;
     align-items: stretch;
-    gap: 1rem;
+    gap: calc(1 * var(--su));
   }
   .setup-connect-actions,
   .setup-connect-fields,
@@ -2348,7 +2483,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.7rem;
+    gap: calc(0.7 * var(--su));
   }
   .setup-connect-status {
     justify-content: space-between;
@@ -2356,20 +2491,19 @@
   .setup-disc-chip {
     display: inline-flex;
     align-items: center;
-    height: 3.2rem;
-    padding: 0 1.1rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
+    height: calc(3.2 * var(--su));
+    padding: 0 calc(1.1 * var(--su));
+    border: 0;
+    border-radius: calc(0.4 * var(--su));
+    background: rgba(255, 255, 255, 0.07);
     color: #fff;
-    font-size: 1.22rem;
+    font-size: calc(1.22 * var(--su));
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
   }
   .setup-disc-chip.active {
     background: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.3);
   }
 
   .setup-row-text {
@@ -2377,21 +2511,21 @@
     min-width: 0;
   }
   .setup-row-title {
-    font-size: 1.42rem;
+    font-size: calc(1.42 * var(--su));
     font-weight: 700;
     line-height: 1.25;
     color: #fff;
   }
   .setup-row-desc {
-    margin-top: 0.35rem;
-    font-size: 1.22rem;
+    margin-top: calc(0.35 * var(--su));
+    font-size: calc(1.22 * var(--su));
     line-height: 1.42;
     text-wrap: pretty;
     color: #a7a8ac;
   }
   .setup-path {
-    margin-top: 0.45rem;
-    font-size: 1.24rem;
+    margin-top: calc(0.45 * var(--su));
+    font-size: calc(1.24 * var(--su));
     font-weight: 600;
     line-height: 1.35;
     color: #d5d6da;
@@ -2404,26 +2538,29 @@
 
   .setup-folder-btn {
     flex: none;
-    height: max(3.4rem, var(--button-height, 3.4rem));
-    padding: 0 1.25rem;
+    height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
+    padding: 0 calc(1.25 * var(--su));
     display: inline-flex;
     align-items: center;
-    gap: 0.65rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.06);
+    gap: calc(0.65 * var(--su));
+    border: 0;
+    border-radius: calc(0.45 * var(--su));
+    background: rgba(255, 255, 255, 0.07);
     color: #fff;
-    font-size: 1.25rem;
+    font-size: calc(1.25 * var(--su));
     font-weight: 700;
     white-space: nowrap;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease;
+  }
+  .setup-folder-btn :global(svg) {
+    width: calc(1.45 * var(--su));
+    height: calc(1.45 * var(--su));
   }
   .setup-folder-btn:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.22);
   }
 
   /* Plain-fill segmented toggle (matches Sub/Dub switch per R6) */
@@ -2431,12 +2568,12 @@
     flex: none;
     display: inline-flex;
     align-items: center;
-    padding: 0.25rem;
-    gap: 0.25rem;
-    border-radius: 0.55rem;
+    padding: calc(0.25 * var(--su));
+    gap: calc(0.25 * var(--su));
+    border-radius: calc(0.5 * var(--su));
     background: var(--setup-seg-bg);
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    transition: background-color 0.18s ease, border-color 0.18s ease;
+    border: 0;
+    transition: background-color 0.18s ease;
   }
   .setup-seg-fill {
     display: flex;
@@ -2450,14 +2587,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 4.8rem;
-    height: 3rem;
-    padding: 0 1rem;
+    min-width: calc(4.8 * var(--su));
+    height: calc(3 * var(--su));
+    padding: 0 calc(1 * var(--su));
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: calc(0.4 * var(--su));
     background: transparent;
     color: #a7a8ac;
-    font-size: 1.25rem;
+    font-size: calc(1.25 * var(--su));
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
@@ -2467,18 +2604,18 @@
     transition: background 0.15s ease, color 0.15s ease;
   }
   .seg-opt-compact {
-    min-width: 5.4rem;
-    padding: 0 0.75rem;
+    min-width: calc(5.4 * var(--su));
+    padding: 0 calc(0.75 * var(--su));
   }
   .seg-opt-theme {
-    gap: 0.55rem;
+    gap: calc(0.55 * var(--su));
   }
   .theme-dot {
-    width: 1rem;
-    height: 1rem;
+    width: calc(1 * var(--su));
+    height: calc(1 * var(--su));
     border-radius: 999px;
     flex: none;
-    border: 0.1rem solid rgba(255, 255, 255, 0.25);
+    border: calc(0.1 * var(--su)) solid rgba(255, 255, 255, 0.25);
   }
   .theme-dot-dark {
     background: #24282f;
@@ -2503,27 +2640,27 @@
     align-items: center;
     justify-content: space-between;
     flex-shrink: 0;
-    gap: 1.2rem;
-    padding: 1.4rem 2.6rem 1.8rem;
-    border-top: 0.1rem solid var(--setup-divider);
+    gap: calc(1.2 * var(--su));
+    padding: calc(1.4 * var(--su)) calc(2.6 * var(--su)) calc(1.8 * var(--su));
+    border-top: calc(0.1 * var(--su)) solid var(--setup-divider);
     background: var(--setup-foot-bg);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   .setup-actions {
     display: flex;
     align-items: center;
-    gap: 0.8rem;
+    gap: calc(0.8 * var(--su));
   }
   .setup-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.45rem;
-    height: max(3.6rem, var(--button-height, 3.6rem));
-    padding: 0 1.6rem;
+    gap: calc(0.45 * var(--su));
+    height: max(calc(3.6 * var(--su)), var(--button-height, calc(3.6 * var(--su))));
+    padding: 0 calc(1.6 * var(--su));
     border: 0;
-    border-radius: 0.55rem;
-    font-size: 1.3rem;
+    border-radius: calc(0.55 * var(--su));
+    font-size: calc(1.3 * var(--su));
     font-weight: 800;
     line-height: 1;
     white-space: nowrap;
@@ -2531,6 +2668,10 @@
     scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .setup-btn :global(svg) {
+    width: calc(1.55 * var(--su));
+    height: calc(1.55 * var(--su));
   }
   .setup-btn:disabled,
   .setup-folder-btn:disabled {
@@ -2548,7 +2689,7 @@
   .setup-btn-secondary {
     background: rgba(255, 255, 255, 0.07);
     color: #e5e6ea;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
+    border: 0;
   }
   .setup-btn-secondary:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.13);
@@ -2623,13 +2764,33 @@
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 
+  /* Narrow non-fullscreen desktop windows: collapse 2-column option grids before segmented controls clip. */
+  @media (max-width: 880px) {
+    :global(:root:not(.tv):not(.phone)) .setup-grid,
+    :global(:root:not(.tv):not(.phone)) .setup-choice-grid {
+      grid-template-columns: 1fr;
+    }
+    :global(:root:not(.tv):not(.phone)) .setup-tile-span {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    :global(:root:not(.tv):not(.phone)) .setup-tile-span .setup-seg-fill {
+      width: 100%;
+    }
+    :global(:root:not(.tv):not(.phone)) .setup-tile-span .setup-seg-fill .seg-opt {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 0 calc(0.75 * var(--su));
+    }
+  }
+
   /* Compact / portrait screens: stack rail into a slim horizontal header + step pills. */
   @media (max-width: 720px) {
     .setup-layer {
-      padding: 1.2rem;
+      padding: calc(1.2 * var(--su));
     }
     .setup-dialog {
-      width: min(56rem, 100%);
+      width: min(calc(56 * var(--su)), 100%);
       height: auto;
       min-height: 0;
       max-height: 100%;
@@ -2637,9 +2798,9 @@
       flex-direction: column;
     }
     .setup-rail {
-      padding: 1.5rem 1.6rem 1.25rem;
+      padding: calc(1.5 * var(--su)) calc(1.6 * var(--su)) calc(1.25 * var(--su));
       border-right: 0;
-      border-bottom: 0.1rem solid var(--setup-divider);
+      border-bottom: calc(0.1 * var(--su)) solid var(--setup-divider);
     }
     .setup-title,
     .setup-sub {
@@ -2647,8 +2808,8 @@
     }
     .setup-steps {
       flex-direction: row;
-      margin-top: 1.2rem;
-      gap: 0.45rem;
+      margin-top: calc(1.2 * var(--su));
+      gap: calc(0.45 * var(--su));
       overflow-x: auto;
     }
     .setup-steps-divider {
@@ -2657,18 +2818,18 @@
     .setup-step-btn {
       flex: 0 0 auto;
       width: auto;
-      padding: 0.65rem 0.9rem;
-      gap: 0.7rem;
+      padding: calc(0.65 * var(--su)) calc(0.9 * var(--su));
+      gap: calc(0.7 * var(--su));
     }
     .setup-step-rail-sub,
     .setup-rail-foot {
       display: none;
     }
     .setup-step-head {
-      padding: 1.5rem 1.8rem 1rem;
+      padding: calc(1.5 * var(--su)) calc(1.8 * var(--su)) calc(1 * var(--su));
     }
     .setup-step-body {
-      padding: 0.2rem 1.8rem 1.5rem;
+      padding: calc(0.2 * var(--su)) calc(1.8 * var(--su)) calc(1.5 * var(--su));
     }
     .setup-grid,
     .setup-choice-grid {
@@ -2684,7 +2845,7 @@
     .setup-tile-span .setup-seg-fill .seg-opt {
       flex: 1 1 0;
       min-width: 0;
-      padding: 0 0.75rem;
+      padding: 0 calc(0.75 * var(--su));
     }
     .setup-card-row,
     .setup-card-group-row {
@@ -2695,7 +2856,7 @@
       width: 100%;
     }
     .setup-foot {
-      padding: 1.2rem 1.8rem 1.4rem;
+      padding: calc(1.2 * var(--su)) calc(1.8 * var(--su)) calc(1.4 * var(--su));
     }
   }
 

@@ -78,10 +78,10 @@
     align-items: center;
     justify-content: center;
     height: 2.8rem;
-    border: 0.1rem solid transparent;
+    border: 0;
     background: transparent;
-    color: rgba(232, 232, 234, 0.72);
-    border-radius: 0.45rem;
+    color: hsla(var(--white-color-hsl), 0.72);
+    border-radius: var(--base-border-radius, 0.4rem);
     padding: 0 0.95rem;
     font-size: 1.2rem;
     font-weight: 600;
@@ -89,16 +89,15 @@
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .state-chip:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .state-chip.active {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .state-chip:focus:not(:focus-visible) {
     outline: none;

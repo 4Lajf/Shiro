@@ -1,0 +1,155 @@
+/**
+ * Selftest for `common/modules/mediaSources.js`:
+ * - Server option building for connected NAS/PC, Shiru index, and installed extensions
+ * - Multi-select toggle rules (never allows deselecting the last source)
+ * - Compact toolbar labels and explicit "Fetching from <server>…" wording
+ * - Remote episode modal row conversion
+ * - Show-level and episode-level media source indicator summaries
+ *
+ * Run: node --experimental-default-type=module common/modules/mediaSources.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import {
+  hostLabelFromUrl,
+  buildModalServerOptions,
+  resolveSelectedSourceIds,
+  toggleSourceId,
+  formatSourceTriggerLabel,
+  formatFetchingServers,
+  remoteEpisodeToModalRow,
+  summarizeMediaAvailability
+} from './mediaSources.js'
+
+// 1. URL host extraction strips credentials, paths, and rejects non-HTTP schemes
+assert.equal(hostLabelFromUrl('https://user:pass@nas.home.lan:8789/remote/v1?x=1'), 'nas.home.lan:8789')
+assert.equal(hostLabelFromUrl('http://192.168.1.50:8789/'), '192.168.1.50:8789')
+assert.equal(hostLabelFromUrl('ftp://nas.local'), '')
+assert.equal(hostLabelFromUrl(''), '')
+
+// 2. Building server options across remote NAS/PC, Shiru index, and extensions
+const options = buildModalServerOptions({
+  remote: { enabled: true, label: 'My NAS', url: 'http://192.168.1.50:8789', hasEpisode: true, status: 'connected' },
+  shiru: { enabled: false },
+  extensions: [
+    { key: 'gh:repo/anime-index', name: 'Anime Index', enabled: true, isLocalIndex: true, localIndexUrl: 'http://127.0.0.1:8787' },
+    { key: 'gh:repo/nyaa', name: 'Nyaa', enabled: true },
+    { key: 'gh:repo/off', name: 'Disabled Ext', enabled: false }
+  ]
+})
+assert.equal(options.length, 3)
+assert.deepEqual(options.map((o) => o.id), ['remote', 'ext:gh:repo/anime-index', 'ext:gh:repo/nyaa'])
+assert.equal(options[0].detail, 'Saved here')
+assert.equal(options[1].detail, 'Local index · 127.0.0.1:8787')
+assert.equal(options[2].detail, 'Extension')
+
+// 3. Default selection selects all; toggling never empties the selection
+const allIds = resolveSelectedSourceIds(options, null)
+assert.deepEqual(allIds, ['remote', 'ext:gh:repo/anime-index', 'ext:gh:repo/nyaa'])
+
+const onlyRemoteStored = resolveSelectedSourceIds(options, ['remote', 'ext:stale-removed'])
+assert.deepEqual(onlyRemoteStored, ['remote'])
+
+const fallbackIfNoneMatch = resolveSelectedSourceIds(options, ['ext:gone'])
+assert.deepEqual(fallbackIfNoneMatch, allIds)
+
+let sel = toggleSourceId(options, allIds, 'ext:gh:repo/nyaa')
+assert.equal(sel.blockedLast, false)
+assert.deepEqual(sel.selectedIds, ['remote', 'ext:gh:repo/anime-index'])
+
+sel = toggleSourceId(options, sel.selectedIds, 'ext:gh:repo/anime-index')
+assert.equal(sel.blockedLast, false)
+assert.deepEqual(sel.selectedIds, ['remote'])
+
+// Cannot turn off the last remaining server
+const blocked = toggleSourceId(options, sel.selectedIds, 'remote')
+assert.equal(blocked.blockedLast, true)
+assert.deepEqual(blocked.selectedIds, ['remote'])
+
+// 4. Toolbar trigger labels and fetching wording
+assert.equal(formatSourceTriggerLabel(options, allIds), 'All (3)')
+assert.equal(formatSourceTriggerLabel(options, ['remote', 'ext:gh:repo/nyaa']), '2 / 3 sources')
+assert.equal(formatSourceTriggerLabel(options, ['remote']), 'My NAS')
+assert.equal(formatSourceTriggerLabel([], []), 'No sources')
+
+assert.equal(formatFetchingServers(options, ['ext:gh:repo/anime-index']), 'Fetching from Anime Index…')
+assert.equal(formatFetchingServers(options, ['ext:gh:repo/anime-index', 'ext:gh:repo/nyaa']), 'Fetching from Anime Index and Nyaa…')
+assert.equal(formatFetchingServers(options, allIds), 'Fetching from My NAS, Anime Index + 1 more…')
+assert.equal(formatFetchingServers(options, []), '')
+
+// 5. Remote episode modal row
+const row = remoteEpisodeToModalRow(
+  { id: 'ep-abc', name: '[SubsPlease] Frieren - 01.mkv', size: 1_500_000_000, mtime: 1730000000000 },
+  { serverLabel: 'My NAS', serverUrl: 'http://192.168.1.50:8789', episode: 1 }
+)
+assert.equal(row.kind, 'remote')
+assert.equal(row.key, 'remote:ep-abc')
+assert.equal(row.source.remote, true)
+assert.equal(row.source.managed, true)
+assert.equal(row.served.groupName, 'My NAS')
+assert.equal(row.served.displayName, '[SubsPlease] Frieren - 01.mkv')
+assert.equal(row.served.labels[0].text, 'Saved')
+assert.equal(row.remoteEpisode.id, 'ep-abc')
+
+// 6. Media availability indicators — show level & episode level (including multi-ep spans)
+const remoteEps = [
+  { id: '1', episode: 1 },
+  { id: '2', episode: 2, span: { first: 2, last: 4 } }
+]
+const showRemote = summarizeMediaAvailability({
+  remoteEnabled: true,
+  remoteLabel: 'My NAS',
+  remoteEpisodes: remoteEps,
+  offlineEpisodes: new Set([1]),
+  localEpisodes: new Set()
+})
+assert.equal(showRemote.kind, 'remote')
+assert.equal(showRemote.remoteCount, 4)
+assert.equal(showRemote.label, 'My NAS · 4')
+assert.match(showRemote.tooltip, /4 episodes on My NAS/)
+assert.match(showRemote.tooltip, /1 saved offline/)
+
+// Episode 3 covered by span 2..4 on remote NAS
+const ep3 = summarizeMediaAvailability({
+  remoteEnabled: true,
+  remoteLabel: 'My NAS',
+  remoteEpisodes: remoteEps,
+  episode: 3
+})
+assert.equal(ep3.kind, 'remote')
+assert.equal(ep3.label, 'My NAS')
+assert.equal(ep3.hasRemote, true)
+
+// Episode 1 saved offline takes priority over remote
+const ep1 = summarizeMediaAvailability({
+  remoteEnabled: true,
+  remoteLabel: 'My NAS',
+  remoteEpisodes: remoteEps,
+  offlineEpisodes: new Set([1]),
+  episode: 1
+})
+assert.equal(ep1.kind, 'offline')
+assert.equal(ep1.label, 'Offline')
+assert.match(ep1.tooltip, /Saved offline on this device/)
+assert.match(ep1.tooltip, /Saved on My NAS/)
+
+// Episode 5 only on local disk
+const ep5 = summarizeMediaAvailability({
+  remoteEnabled: true,
+  remoteLabel: 'My NAS',
+  remoteEpisodes: remoteEps,
+  localEpisodes: new Set([5]),
+  episode: 5
+})
+assert.equal(ep5.kind, 'local')
+assert.equal(ep5.label, 'Local')
+
+// Remote disabled ignores stale remoteEpisodes
+const remoteOff = summarizeMediaAvailability({
+  remoteEnabled: false,
+  remoteLabel: 'My NAS',
+  remoteEpisodes: remoteEps,
+  episode: 3
+})
+assert.equal(remoteOff.kind, null)
+
+console.log('mediaSources selftest: ok')

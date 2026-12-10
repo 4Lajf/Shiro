@@ -7,12 +7,17 @@
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
   import { formatMediaSeason, availableEpisodes, barWidths, resolveBarTotal, resolveCardProgressState, createProgressSaveQueue } from '@/modules/library/index.js'
-  import { episodeBarDiskRuns } from '@/modules/library/episodeMath.js'
+  import { episodeBarDiskRuns, episodeBarSlots, pixelCells } from '@/modules/library/episodeMath.js'
   import { formatBytes, showBytes } from '@/modules/library/storage.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
+  import MediaSourceBadge from '@/components/MediaSourceBadge.svelte'
+
+  // Match PC EpisodeBar: per-episode cells up to 52 episodes, merged on-disk runs beyond that.
+  const SEGMENT_MAX = 52
+  const CELL_GAP = 0.12
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
   export let card
@@ -36,7 +41,6 @@
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
   $: offline = !!$status.match(/offline/i)
-  $: isAuthorized = Helper.isAuthorized()
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
@@ -56,7 +60,7 @@
   $: progressState = resolveCardProgressState(card, {
     watched,
     offline,
-    isAuthorized,
+    isAuthorized: Helper.isAuthorized(),
     available,
     offlineEpisodes: offlineEpisodeSet
   })
@@ -64,10 +68,34 @@
   $: widths = barWidths({ watched: progressState.watched, onDisk: card?.onDisk || 0, aired: progressState.aired, total: barTotal })
   $: watchedPct = widths.watched * 100
   $: airedPct = widths.aired * 100
-  $: diskRuns = available.size
-    ? episodeBarDiskRuns({ availableEpisodes: available, aired: progressState.aired, total: progressState.total, watched: progressState.watched }).runs
+  $: localEpisodes = offlineEpisodeSet?.size ? new Set([...available, ...offlineEpisodeSet]) : available
+  $: diskRuns = localEpisodes.size
+    ? episodeBarDiskRuns({ availableEpisodes: localEpisodes, aired: progressState.aired, total: progressState.total, watched: progressState.watched }).runs
     : []
+  $: segmented = barTotal <= SEGMENT_MAX
+  $: slots = segmented
+    ? episodeBarSlots({ watched: progressState.watched, availableEpisodes: localEpisodes, aired: progressState.aired, total: progressState.total }).slots
+    : []
+  let stripWidth = 0
+  function observeStripWidth (node) {
+    if (typeof ResizeObserver === 'undefined') return {}
+    stripWidth = node.clientWidth
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width ?? node.clientWidth
+      if (Math.abs(w - stripWidth) >= 0.5) stripWidth = w
+    })
+    ro.observe(node)
+    return { destroy () { ro.disconnect() } }
+  }
+  $: cellLayout = segmented
+    ? pixelCells(slots.length, stripWidth, typeof window !== 'undefined' ? window.devicePixelRatio : 1, CELL_GAP)
+    : null
+  $: downloadedAria = diskRuns.length
+    ? `, downloaded ${diskRuns.map((r) => (r.start === r.end ? `${r.start}` : `${r.start}-${r.end}`)).join(', ')}`
+    : ''
   $: episodeLabel = `${progressState.watched} / ${progressState.total || '-'}`
+
+  let hasNote = false
 
   $: formatLabel = formatMap[media?.format] || ''
   $: sizeLabel = bytes ? formatBytes(bytes) : ''
@@ -79,7 +107,7 @@
     ? {
         ...showCardFromMedia(media, { progress: progressState.watched, aired: progressState.aired || null }),
         targetEpisode: progressState.canPlayNext ? progressState.nextEp : null,
-        playDisabledWhy: progressState.isOfflineUnavailable ? 'Offline' : ''
+        playDisabledWhy: progressState.canPlayNext ? '' : (progressState.statusText || 'Completed')
       }
     : null
   $: hasFiles = (card?.files || []).some((f) => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
@@ -105,12 +133,32 @@
     showMenu?.close()
   }
 
-  function bumpEpisode (e, delta) {
+  /** @type {HTMLButtonElement | null} */
+  let cardHitEl = null
+  /** @type {HTMLButtonElement | null} */
+  let decBtnEl = null
+  /** @type {HTMLButtonElement | null} */
+  let incBtnEl = null
+
+  async function bumpEpisode (e, delta) {
     e?.stopPropagation?.()
     if (progressState.locked || !media) return
     const next = Math.max(0, Math.min(progressState.maxEpisode, progressState.watched + delta))
     if (next === progressState.watched) return
+    const targetEl = e?.currentTarget
+    let isKeyFocused = false
+    if (targetEl instanceof HTMLElement) {
+      try { isKeyFocused = targetEl.matches(':focus-visible') } catch {}
+    }
+    const hadFocus = typeof document !== 'undefined' && document.activeElement === targetEl && isKeyFocused
     progressQueue.schedule(next)
+    if (!hadFocus) return
+    await tick()
+    if (targetEl?.disabled) {
+      const sibling = delta > 0 ? decBtnEl : incBtnEl
+      const fallback = (sibling && !sibling.disabled) ? sibling : cardHitEl
+      if (fallback instanceof HTMLElement) fallback.focus({ preventScroll: true })
+    }
   }
 
   onDestroy(() => {
@@ -148,11 +196,11 @@
   {#if menuCard && menuMounted}
     <ShowContextMenu bind:this={showMenu} card={menuCard}>
       <svelte:fragment slot='extra'>
-        <button type='button' class='card-menu-item' on:click={() => { closeMenu(); progressQueue.flush(); onSelect(card, pendingWatched) }}>
+        <button type='button' class='card-menu-item' on:click={async () => { const target = card; closeMenu(); await tick(); progressQueue.flush(); onSelect(target, pendingWatched) }}>
           <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>
         </button>
         {#if hasFiles}
-          <button type='button' class='card-menu-item danger' on:click={() => { closeMenu(); onRemove(card) }}>
+          <button type='button' class='card-menu-item danger' on:click={async () => { const target = card; closeMenu(); await tick(); onRemove(target) }}>
             <Trash2 size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Delete all files</span>
           </button>
         {/if}
@@ -164,6 +212,7 @@
     <!-- Flat sibling hit-surface button so inner action buttons are never nested inside role="button" and pressing +/- never flashes the card. -->
     <button
       type='button'
+      bind:this={cardHitEl}
       class='m-card-hit not-reactive'
       role={selectable ? 'checkbox' : undefined}
       aria-checked={selectable ? checked : undefined}
@@ -213,18 +262,38 @@
             </span>
           {/if}
           {#if sizeLabel}<span class='m-meta-item m-meta-size'>{sizeLabel}</span>{/if}
-          <AnimeNoteBadge {media} compact />
+          <MediaSourceBadge mediaId={media?.id} variant='compact' includeLocal={false} />
+        </div>
+        <div class='m-note-row' class:is-hidden={!hasNote}>
+          <AnimeNoteBadge {media} compact bind:present={hasNote} />
         </div>
       {/if}
 
       <div class='m-progress'>
-        <div class='m-bars' role='img' aria-label='Episode progress {episodeLabel}'>
+        <div class='m-bars' role='img' aria-label='Episode progress {episodeLabel}{downloadedAria}'>
           <div class='m-lane-main'>
             <div class='m-fill-aired' style='width: {airedPct}%'></div>
             <div class='m-fill-watched' style='width: {watchedPct}%'></div>
           </div>
-          {#if diskRuns.length}
+          {#if segmented}
+            <div class='m-lane-cells-wrap' use:observeStripWidth>
+              {#if cellLayout}
+                <svg class='m-lane-cells' viewBox='0 0 {cellLayout.width} 1' preserveAspectRatio='none' shape-rendering='crispEdges' aria-hidden='true'>
+                  {#each slots as slot, i (slot.episode)}
+                    <rect x={cellLayout.cells[i].x} y='0' width={cellLayout.cells[i].w} height='1' class='m-disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+                  {/each}
+                </svg>
+              {:else}
+                <svg class='m-lane-cells' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
+                  {#each slots as slot, i (slot.episode)}
+                    <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='m-disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+                  {/each}
+                </svg>
+              {/if}
+            </div>
+          {:else}
             <div class='m-lane-disk'>
+              <div class='m-disk-aired' style='width: {airedPct || 100}%'></div>
               {#each diskRuns as run (`${run.start}-${run.end}`)}
                 <div class='m-fill-disk' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
               {/each}
@@ -265,6 +334,7 @@
           <div class='m-stepper' role='group' aria-label='Adjust watched episodes'>
             <button
               type='button'
+              bind:this={decBtnEl}
               class='m-icon-btn'
               disabled={!progressState.canDec}
               aria-label='Decrease progress'
@@ -274,6 +344,7 @@
             </button>
             <button
               type='button'
+              bind:this={incBtnEl}
               class='m-icon-btn'
               disabled={!progressState.canInc}
               aria-label='Increase progress'
@@ -329,8 +400,12 @@
   .m-card-hit:active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
+  .m-card.is-checked .m-card-hit:active,
+  .m-card.selected .m-card-hit:active {
+    background: var(--gray-color-light);
+  }
   .m-card-hit:focus-visible {
-    box-shadow: inset 0 0 0 2px hsla(var(--white-color-hsl), 0.42);
+    box-shadow: inset 0 0 0 2px hsla(var(--white-color-hsl), 0.42) !important;
   }
   .m-check-wrap {
     position: relative;
@@ -339,6 +414,11 @@
     display: flex;
     align-items: center;
     flex-shrink: 0;
+    animation: m-check-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes m-check-in {
+    from { opacity: 0; transform: scale(0.78); }
+    to { opacity: 1; transform: scale(1); }
   }
   .m-check {
     position: relative;
@@ -349,10 +429,12 @@
     border-radius: 0.4rem;
     background: var(--phone-bg, var(--dark-color));
     flex-shrink: 0;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .m-check.is-checked {
     background: var(--tertiary-color);
     border-color: var(--tertiary-color);
+    transform: scale(1.04);
   }
   .m-check.is-checked::after {
     content: '';
@@ -440,6 +522,15 @@
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.72);
   }
+  .m-note-row {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    margin-top: -1px;
+  }
+  .m-note-row.is-hidden {
+    display: none;
+  }
   .m-unlinked {
     font-size: 12px;
     line-height: 16px;
@@ -464,9 +555,9 @@
   }
   .m-lane-main {
     position: relative;
-    height: 6px;
+    height: 7px;
     border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.1);
+    background: rgba(255, 255, 255, 0.1);
     overflow: hidden;
   }
   .m-fill-aired {
@@ -474,7 +565,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    background: hsla(var(--white-color-hsl), 0.22);
+    background: rgba(255, 255, 255, 0.24);
     transition: width 0.2s ease;
   }
   .m-fill-watched {
@@ -485,12 +576,40 @@
     background: var(--current-color, #3db4f2);
     transition: width 0.2s ease;
   }
+  .m-lane-cells-wrap {
+    width: 100%;
+    line-height: 0;
+  }
+  .m-lane-cells {
+    display: block;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: transparent;
+  }
+  .m-disk-cell {
+    fill: rgba(255, 255, 255, 0.24);
+  }
+  .m-disk-cell.unaired {
+    fill: rgba(255, 255, 255, 0.07);
+  }
+  .m-disk-cell.on-disk {
+    fill: var(--disk-color, #f2c12e);
+  }
   .m-lane-disk {
     position: relative;
-    height: 3px;
+    height: 4px;
     border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.07);
+    background: rgba(255, 255, 255, 0.07);
     overflow: hidden;
+  }
+  .m-disk-aired {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    background: rgba(255, 255, 255, 0.24);
   }
   .m-fill-disk {
     position: absolute;
@@ -551,7 +670,10 @@
     white-space: nowrap;
     cursor: pointer;
     scale: 1 !important;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.12s ease, transform 95ms ease;
+  }
+  .m-play-btn:active {
+    transform: scale(0.96);
   }
   .m-play-btn :global(svg) {
     flex-shrink: 0;
@@ -583,7 +705,8 @@
   .m-card.selected .m-play-btn:not(.is-ready) {
     background: var(--phone-surface-1, var(--dark-color-light));
   }
-  .m-play-btn:active {
+  .m-play-btn:active,
+  .m-card.selected .m-play-btn:not(.is-ready):active {
     background: var(--gray-color-light);
   }
   .m-play-btn.is-ready {
@@ -618,11 +741,22 @@
     color: hsla(var(--white-color-hsl), 0.72);
     cursor: pointer;
     scale: 1 !important;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease, transform 95ms ease;
   }
   .m-icon-btn:not(:disabled):active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
     color: hsla(var(--white-color-hsl), 0.94);
+    transform: scale(0.9);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .m-check-wrap {
+      animation: none;
+    }
+    .m-play-btn:active,
+    .m-icon-btn:not(:disabled):active,
+    .m-check.is-checked {
+      transform: none;
+    }
   }
   .m-icon-btn:disabled {
     opacity: 0.3;

@@ -40,7 +40,7 @@ const bySpecifier = {
   // The pop-ups, in the shape of the real library where the lobby keys on it (svelte-sonner 0.3.28, dist/state.js): one shown
   // under an id that is on the screen takes its place; dismiss(id) takes it off.
   'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { if (o?.id != null) x.shown = x.shown.filter((s) => s.id !== o.id); x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id); x.shown = x.shown.filter((s) => s.id !== id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
-  '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }'),
+  '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }; export const addEphemeralW2G = add'),
   '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return globalThis.__lobby.user || { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
 }
@@ -208,7 +208,8 @@ await ok('two members that reach each other over more than one channel still lea
     assert.equal(host.client.memberIdOf(viewer.client.memberId), viewer.client.memberId, 'the host\'s list can offer "Make host"')
     assert.deepEqual(Object.keys(host.client.peers.value).sort(), [viewer.client.memberId, 'viewer'].sort(), 'two connections of one member are one row')
     host.client.magnetLink(A)
-    await until('the viewer is asked', () => viewer.asked('Do you trust this lobby\'s host?'))
+    await until('the host pick is auto-added', () => x.added.includes(built(A)))
+    assert.deepEqual(viewer.questions(), [], 'no trust prompt is shown')
     // The hand-over works over it too.
     assert.equal(await host.client.makeHost(viewer.client.memberId), true)
     await until('both follow the new host', () => [host, viewer].every((m) => m.client.hostId === viewer.client.memberId))
@@ -220,19 +221,15 @@ await ok('two members that reach each other over more than one channel still lea
   }
 })
 
-await ok('the host\'s first pick asks the viewer once whether they trust the host; after a yes its later picks are added by themselves', async () => {
+await ok('the host\'s picks are added automatically with no trust prompt', async () => {
   reset()
   const host = await member()
   const viewer = await member(host.client.code)
   connect(host, viewer)
   host.client.magnetLink(A)
-  await until('the viewer is asked', () => x.shown.some((s) => s.action))
-  const asked = theQuestion(viewer, 'one question')
-  assert.equal(asked.title, 'Do you trust this lobby\'s host?')
-  assert.deepEqual(namedBy(asked), ['Show - 01.mkv', A.hash])
-  assert.deepEqual(x.added, [], 'nothing is added before the answer')
-  asked.action.onClick()
+  await until('the first pick is added automatically', () => x.added.length === 1)
   assert.deepEqual(x.added, [built(A)])
+  assert.deepEqual(viewer.questions(), [], 'no trust prompt is shown')
   host.client.magnetLink(B)
   await until('the next pick is added by itself', () => x.added.length === 2)
   host.client.magnetLink(C)
@@ -243,14 +240,13 @@ await ok('the host\'s first pick asks the viewer once whether they trust the hos
   host.client.destroy(); viewer.client.destroy()
 })
 
-await ok('a member cannot be the host by saying so, by naming a download, or by signing with its own key: also after the viewer trusted the host', async () => {
+await ok('a member cannot be the host by saying so, by naming a download, or by signing with its own key', async () => {
   reset()
   const host = await member()
   const viewer = await member(host.client.code)
   connect(host, viewer)
   host.client.magnetLink(A)
-  await until('the viewer is asked', () => x.shown.some((s) => s.action))
-  theQuestion(viewer).action.onClick()
+  await until('the host pick is added', () => x.added.length === 1)
   x.added.length = 0
   const evil = stranger(viewer)
   const key = await makeMemberKey()
@@ -287,16 +283,14 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   host.client.destroy(); viewer.client.destroy()
 })
 
-await ok('the host hands the role on: the viewer\'s yes does not pass to the new host, whose first pick asks again and says the host is new', async () => {
+await ok('the host hands the role on: the old host can no longer pick and the new host\'s picks are added automatically', async () => {
   reset()
   const host = await member()
   const viewer = await member(host.client.code)
   const next = await member(host.client.code)
   connect(host, viewer); connect(host, next); connect(viewer, next)
   host.client.magnetLink(A)
-  await until('the viewer is asked', () => viewer.questions.length >= 0 && x.shown.filter((s) => s.action).length >= 2)
-  theQuestion(viewer).action.onClick()
-  next.questions()
+  await until('both peers auto-added the first pick', () => x.added.length >= 2)
   x.added.length = 0
   assert.equal(await viewer.client.makeHost(next.client.memberId), false, 'a member cannot hand over a role it does not have')
   await until('the host knows its members', () => host.client.memberOrder.length === 3)
@@ -314,16 +308,8 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   await quiet()
   assert.deepEqual(x.added, [])
   next.client.magnetLink(B)
-  // Wait for the VIEWER's own question: every member's questions land in the same list, and another member's can come first
-  // (2026-11-12: the whole test failed here once under load with "asked again", and passed three times alone).
-  // The new host did not create the lobby: the question says so (lobbyHostWords.js).
-  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. They did not create it. Do you trust them?'))
-  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. They did not create it. Do you trust them?')
-  assert.ok(asked, 'asked again')
-  assert.deepEqual(namedBy(asked), ['Show - 02.mkv', B.hash])
-  assert.deepEqual(x.added, [], 'nothing is added on the yes given to the host before')
-  asked.action.onClick()
-  assert.deepEqual(x.added, [built(B)])
+  await until('the new host pick is auto-added by both peers with no trust prompt', () => x.added.filter((m) => m === built(B)).length >= 2)
+  assert.deepEqual(viewer.questions(), [], 'no trust prompt is shown')
   for (const m of [host, viewer, next]) m.client.destroy()
 })
 
@@ -348,30 +334,16 @@ await ok('on the lobby page the lobby says its lines in the page\'s own message 
   viewer.client.message('hello')
   assert.deepEqual(viewer.client.messages.value.map((entry) => entry.type), ['notice', 'outgoing'])
 
-  // The new host picks. The QUESTION is a pop-up for everyone (it must be answered wherever the viewer is).
-  const question = 'This lobby has a new host. They did not create it. Do you trust them?'
+  // The new host picks: auto-added for both peers with zero trust prompts and no declined banner.
   next.client.magnetLink(A)
-  await until('both are asked', () => viewer.asked(question) && host.asked(question))
-  const linesBefore = x.lines.length
-  // "No" on the lobby page: the page's own line with its Download (declinedPick), and no pop-up over the list.
-  theQuestion(viewer, 'the viewer is asked once').cancel.onClick()
-  assert.deepEqual(viewer.client.declinedPick.value, { name: 'Show - 01.mkv', hash: A.hash })
-  assert.deepEqual(x.lines.slice(linesBefore), [], 'no pop-up for a viewer who is looking at the lobby page')
-  // "No" elsewhere in the app: the pop-up, with the same words and the pick's name.
-  theQuestion(host, 'the old host is asked once').cancel.onClick()
-  assert.deepEqual(host.client.declinedPick.value, { name: 'Show - 01.mkv', hash: A.hash })
-  const raised = x.lines.slice(linesBefore)
-  assert.deepEqual(raised.map((l) => [l.id, l.title, l.description, l.action?.label]), [['lobby-not-downloaded', 'The host is playing something you have not downloaded.', 'Show - 01.mkv', 'Download']])
-  // That member opens the lobby page: the pop-up goes away (the page says it), and the pick is still one press away.
-  x.dismissed.length = 0
-  host.client.shownInPage(true)
-  assert.ok(x.dismissed.includes('lobby-not-downloaded'))
-  assert.equal(host.client.downloadDeclined(), true)
-  assert.deepEqual(x.added, [built(A)])
+  await until('both auto-added the pick', () => x.added.filter((m) => m === built(A)).length >= 2)
+  assert.deepEqual(viewer.questions(), [])
+  assert.equal(viewer.client.declinedPick.value, null)
+  assert.equal(host.client.declinedPick.value, null)
   for (const m of [host, viewer, next]) m.client.destroy()
 })
 
-await ok('the host leaves the lobby: the next person in line is the host, and is asked about like any new host', async () => {
+await ok('the host leaves the lobby: the next person in line is the host, and its picks auto-add with no trust prompt', async () => {
   reset()
   const host = await member()
   const second = await member(host.client.code)
@@ -381,18 +353,14 @@ await ok('the host leaves the lobby: the next person in line is the host, and is
   connect(host, third); connect(second, third)
   await until('third is on the list', () => third.client.memberOrder.length === 3)
   host.client.magnetLink(A)
-  await until('both are asked', () => x.shown.filter((s) => s.action).length >= 2)
-  theQuestion(third).action.onClick()
-  second.questions()
+  await until('both auto-added the first pick', () => x.added.length >= 2)
   x.added.length = 0
   host.client.destroy()
   await until('the next in line is the host', () => second.client.isHost && third.client.hostId === second.client.memberId)
   assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'left', creator: false })
   second.client.magnetLink(B)
-  await until('third is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
-  assert.deepEqual(x.added, [])
-  theQuestion(third).action.onClick()
-  assert.deepEqual(x.added, [built(B)])
+  await until('third auto-adds the new host pick with no trust prompt', () => x.added.includes(built(B)))
+  assert.deepEqual(third.questions(), [])
   second.client.destroy(); third.client.destroy()
 })
 
@@ -457,11 +425,8 @@ await ok('a viewer who has just joined hears a member\'s take-over before the ho
   await until('the host answered the take-over the viewer handed it', () => host.client.hostId === host.client.memberId && viewer.hosts.at(-1)?.term === 2)
   assert.deepEqual(viewer.hosts.at(-1), { id: host.client.memberId, mine: false, term: 2, why: 'handover', creator: true })
   host.client.magnetLink(A)
-  await until('the viewer is asked about the host', () => viewer.asked('Do you trust this lobby\'s host?'))
-  const asked = theQuestion(viewer, 'one question, the ordinary first one')
-  assert.deepEqual(namedBy(asked), ['Show - 01.mkv', A.hash])
-  assert.equal(asked.hostIsCreator, true, 'the question is told the host is the lobby\'s creator')
-  asked.action.onClick()
+  await until('the host pick is auto-added', () => x.added.includes(built(A)))
+  assert.deepEqual(viewer.questions(), [], 'no trust prompt is shown')
   assert.deepEqual(x.added, [built(A)])
   // The attacker's download, numbered above anything the host will ever sign, does not make the viewer deaf to the host.
   host.client.magnetLink(B)
@@ -482,7 +447,7 @@ await ok('the host\'s network id stated by another connection first does not kee
   connect(host, viewer)
   await until('the viewer learns who the host is, over the host\'s own connection', () => viewer.client.hostId === host.client.memberId)
   host.client.magnetLink(A)
-  await until('and is asked about the host\'s pick', () => viewer.asked('Do you trust this lobby\'s host?'))
+  await until('and auto-adds the host\'s pick', () => x.added.includes(built(A)))
   host.client.destroy(); viewer.client.destroy()
 })
 
@@ -564,7 +529,7 @@ await ok('"turned away" from a member that is not the host does not make the app
   assert.equal(turnedAway, 0, 'the page is not told the viewer was turned away')
   assert.equal(viewer.client.hostId, host.client.memberId, 'the viewer is still in the lobby, with its host')
   host.client.magnetLink(A)
-  await until('and the host\'s pick still reaches it', () => viewer.asked('Do you trust this lobby\'s host?'))
+  await until('and the host\'s pick still reaches it', () => x.added.includes(built(A)))
   host.client.destroy(); viewer.client.destroy()
 })
 
@@ -712,7 +677,7 @@ await ok('a "turned away" the host said to another member does not turn this vie
   assert.equal(turnedAway, 0, 'the viewer is not turned away by a line the host said to someone else')
   assert.equal(viewer.client.hostId, host.client.memberId, 'and is still in the lobby')
   host.client.magnetLink(A)
-  await until('where the host\'s next pick reaches it', () => viewer.asked('Do you trust this lobby\'s host?'))
+  await until('where the host\'s next pick reaches it', () => x.added.includes(built(A)))
   host.client.destroy(); viewer.client.destroy()
 })
 
@@ -929,30 +894,25 @@ await ok('a member that has just joined is told of no host change from before it
   assert.deepEqual(third.hosts.map((host) => [host.id, host.why, host.creator]), [[second.client.memberId, 'start', false]])
   assert.deepEqual(third.client.messages.value.filter((line) => line.type === 'notice'), [], 'no line about a host it never had')
   assert.deepEqual(x.lines, [], 'and no pop-up')
-  // (2) Its question: one, and it names the host as the member list does (the download reached it before the host's name).
-  await until('it is asked, by name', () => third.asked('Mirrors is now this lobby\'s host. They did not create it. Do you trust them?'))
-  const asked = third.questions()
-  assert.equal(asked.length, 1, 'one question on the screen, not a nameless one beside it')
-  assert.equal(asked[0].componentProps?.lead, 'Mirrors is playing Show - 01.mkv.')
+  // (2) The current host's pick is auto-added immediately for the late joiner with no trust prompt.
+  await until('late joiner auto-adds the host pick', () => x.added.includes(built(A)))
   assert.equal(third.client.peers.value[second.client.memberId].user.name, 'Mirrors')
-  // Said yes to, it is that host's question: the download is added.
-  asked[0].action.onClick()
+  assert.deepEqual(third.questions(), [])
   assert.deepEqual(x.added, [built(A)])
   second.client.destroy(); third.client.destroy()
 })
 
-await ok('a trust question that is open goes off the screen when the viewer itself becomes the host', async () => {
+await ok('when the host leaves, the viewer becomes the host cleanly with no stale prompt', async () => {
   reset()
   const host = await member()
   const viewer = await member(host.client.code)
   connect(host, viewer)
   await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
   host.client.magnetLink(A)
-  await until('the viewer is asked', () => viewer.asked('Do you trust this lobby\'s host?'))
+  await until('the viewer auto-adds the host pick', () => x.added.includes(built(A)))
   await host.client.leave()
   await until('the viewer is the host', () => viewer.client.isHost)
   assert.equal(x.shown.filter((s) => s.action).length, 0, 'no question is left on the screen')
-  assert.deepEqual(x.added, [], 'and nothing was added')
   viewer.client.destroy()
 })
 

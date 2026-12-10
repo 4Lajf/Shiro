@@ -654,7 +654,7 @@
       <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
         {#if headerDepth !== 0}
           <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
-          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
+          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
             <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
@@ -872,7 +872,7 @@
     border-radius: 0.65rem;
   }
   :global(:root.tv) .nd-item:focus .text-dropdown,
-  :global(:root.tv) .nd-item:focus :global(.text-primary),
+  :global(:root.tv) .nd-item:focus :global(.text-white),
   :global(:root.tv) .nd-item:focus .nd-icon,
   :global(:root.tv) .nd-item:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;

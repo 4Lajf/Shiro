@@ -20,14 +20,36 @@
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, listFilePath, LIST_FILE_CACHE_TTL_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { loadRankedModal } from '../common/modules/seasonal/grab/rankedModal.js'
-import { orderedList, chosenDownload, viewerOf } from '../common/modules/seasonal/grab/episodeList.js'
-import { downloadFromChoice } from '../common/modules/seasonal/grab/orderedList.js'
+import { listInOrder, downloadFromChoice } from '../common/modules/seasonal/grab/orderedList.js'
 import { orderListFile, chooseListFileDownload, hasSearchOverrides } from '../common/modules/seasonal/grab/listOrderRules.js'
 import { rankedDeliveryFor, foreignOnlyMatches } from '../common/modules/seasonal/grab/servedDelivery.js'
 import { servedChoiceFor } from '../common/modules/seasonal/grab/servedChoiceCore.js'
 import { rankPrefsFor } from '../common/modules/seasonal/grab/rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 import { defaults as appDefaults } from '../common/modules/util.js'
+
+function viewerOf ({ anilistId, seasonal = {}, app = {}, resolution = null, lastUsed = null, lastSelected = null, excludeHashes = [], userInitiated = false, checks = {}, now = Date.now() }) {
+  const { lastUsed: used, lastSelected: selected, excludeHashes: left, userInitiated: byHand, ...settings } = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected, excludeHashes, userInitiated })
+  return {
+    settings,
+    lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}) } : null,
+    lastSelected: selected?.hash ?? null,
+    excludeHashes: left || [],
+    seederChecks: checks && typeof checks === 'object' ? checks : {},
+    userInitiated: byHand === true,
+    now
+  }
+}
+function orderedList (file, viewer, order = orderListFile) {
+  let made = null
+  try { made = order(file, viewer) } catch { made = null }
+  return made ? listInOrder(file, made) : null
+}
+function chosenDownload (file, viewer, choose = chooseListFileDownload) {
+  let made = null
+  try { made = choose(file, viewer) } catch { made = null }
+  return made ? downloadFromChoice(file, made) : null
+}
 
 const hex = (c) => c.repeat(40)
 const PROFILE = rankPrefsFor({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults })

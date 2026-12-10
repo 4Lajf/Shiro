@@ -56,12 +56,6 @@ function write (data, rebuild = true) {
 
 const animeProgressStore = writable(read())
 
-export function refreshAnimeProgress () {
-  const next = read()
-  rebuildIndex(next)
-  animeProgressStore.set(next)
-}
-
 function bindHistoryStore () {
   if (!cache?.history?.subscribe) return
   cache.history.subscribe((hist) => {

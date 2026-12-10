@@ -5,6 +5,8 @@
  * - Offline / local library entries (shows, status, episode count progress, score, repeat, dates, custom lists, notes, deletions, clears, compact display metadata)
  * - Per-episode playback timestamps in seconds/minutes (`animeEpisodeProgress`)
  * - Per-show progress resets (`animeEpisodeProgressResets`)
+ * - "My calendar" watch schedules (`watchCalendar`: `{ version: 1, plans, deleted }`, merged per schedule with
+ *   last-write-wins core fields, independent per-exception / `nextEpisode` / `group` registers, and delete tombstones)
  *
  * App settings, themes, player configs, folders, and OAuth tokens are NEVER included or accepted.
  *
@@ -18,6 +20,9 @@ export const MAX_UDP_PACKET_BYTES = 1200
 export const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 export const MAX_PROGRESS_ENTRIES = 5000
 export const MAX_PROGRESS_RESETS = 2000
+export const MAX_CALENDAR_PLANS = 200
+export const MAX_CALENDAR_EXCEPTIONS = 60
+export const MAX_CALENDAR_DELETED = 500
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const VALID_STATUSES = new Set(['CURRENT', 'REPEATING', 'COMPLETED', 'PAUSED', 'DROPPED', 'PLANNING'])
@@ -228,10 +233,12 @@ export function sanitizeLibrarySyncPayload (raw) {
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_PROGRESS_ENTRIES)
   const progressResets = sanitizeProgressResets(raw.progressResets)
+  const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar)
   return {
     localList,
     progress,
-    progressResets
+    progressResets,
+    watchCalendar
   }
 }
 
@@ -239,7 +246,8 @@ export function emptyLibrarySyncSnapshot () {
   return {
     localList: null,
     progress: [],
-    progressResets: {}
+    progressResets: {},
+    watchCalendar: null
   }
 }
 
@@ -369,14 +377,322 @@ export function mergeLibrarySyncPayloads (base, rawIncoming) {
     Object.entries(resets).sort((a, b) => b[1] - a[1]).slice(0, MAX_PROGRESS_RESETS)
   )
 
+  // 4. Merge "My calendar" watch schedules
+  const calRes = mergeWatchCalendars(safeBase.watchCalendar, incoming.watchCalendar)
+  if (calRes.changed) changed = true
+
   return {
     snapshot: {
       localList: listRes.localList,
       progress,
-      progressResets: trimmedResets
+      progressResets: trimmedResets,
+      watchCalendar: calRes.watchCalendar
     },
     changed
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// "My calendar" watch schedules (`watchCalendar`)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Permanent schedule id: `${owner}:${mediaId}` as first created (the owner part never changes on a rebind). */
+const CAL_ID_RX = /^(?:ani:\d+|mal:\d+|local):(\d+)$/
+const CAL_OWNER_RX = /^(?:ani:\d+|mal:\d+|local)$/
+const CAL_DATE_RX = /^(\d{4})-(\d{2})-(\d{2})$/
+const CAL_EX_KEY_RX = /^(add:)?(\d{4}-\d{2}-\d{2})$/
+const CAL_TIME_RX = /^([01]\d|2[0-3]):([0-5]\d)$/
+const CAL_ACTIONS = new Set(['skip', 'move', 'add', 'partial', 'done', 'cleared'])
+
+/** Key-sorted JSON, so equal values always compare equal. */
+function stableStringify (value) {
+  if (value === undefined) return 'undefined'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
+  return `{${Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`
+}
+
+function calDate (v) {
+  const m = CAL_DATE_RX.exec(typeof v === 'string' ? v : '')
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const t = new Date(Date.UTC(y, mo - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? v : null
+}
+const calTs = (v) => {
+  const n = Math.floor(Number(v))
+  return Number.isSafeInteger(n) && n > 0 ? n : 0
+}
+const calEp = (v) => {
+  const n = Number(v)
+  return Number.isSafeInteger(n) && n >= 1 && n <= 100000 ? n : null
+}
+const calSpan = (v) => {
+  const n = Math.floor(Number(v))
+  return Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 1
+}
+
+function sanitizeCalendarException (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const action = typeof raw.action === 'string' ? raw.action : ''
+  const updatedAt = calTs(raw.updatedAt)
+  if (!CAL_ACTIONS.has(action) || !updatedAt) return null
+  const out = { action }
+  const toDate = calDate(raw.toDate)
+  if (toDate) out.toDate = toDate
+  if (raw.toTime === null) out.toTime = null
+  else if (typeof raw.toTime === 'string' && CAL_TIME_RX.test(raw.toTime)) out.toTime = raw.toTime
+  if (raw.episodes != null && Number.isFinite(Number(raw.episodes))) out.episodes = calSpan(raw.episodes)
+  const epStart = calEp(raw.epStart)
+  const epEnd = calEp(raw.epEnd)
+  if (epStart != null && epEnd != null && epEnd >= epStart) {
+    out.epStart = epStart
+    out.epEnd = epEnd
+  }
+  out.updatedAt = updatedAt
+  return out
+}
+
+/** Keep at most `MAX_CALENDAR_EXCEPTIONS`, newest effective day first, then key (deterministic on every device). */
+function pruneCalendarExceptions (map) {
+  const list = Object.entries(map)
+  if (list.length <= MAX_CALENDAR_EXCEPTIONS) return map
+  const dayOf = ([key, ex]) => ex.toDate || key.replace(/^add:/, '')
+  list.sort((a, b) => {
+    const da = dayOf(a)
+    const db = dayOf(b)
+    if (da !== db) return da < db ? 1 : -1
+    return a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0
+  })
+  return Object.fromEntries(list.slice(0, MAX_CALENDAR_EXCEPTIONS))
+}
+
+/**
+ * Sanitize one watch schedule. Null when a required core field is missing or wrong, including the permanent id
+ * (`ani:<n>:<mediaId>`, `mal:<n>:<mediaId>` or `local:<mediaId>`, whose trailing number must be the show; its owner part
+ * may differ from `owner` after a signed-out schedule moved to an account).
+ * @param {any} raw
+ */
+export function sanitizeWatchPlan (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const id = typeof raw.id === 'string' ? raw.id : ''
+  const idMatch = CAL_ID_RX.exec(id)
+  if (!idMatch) return null
+  const mediaId = Number(idMatch[1])
+  if (!Number.isSafeInteger(mediaId) || mediaId <= 0 || Number(raw.mediaId) !== mediaId) return null
+  const owner = typeof raw.owner === 'string' ? raw.owner : ''
+  if (!CAL_OWNER_RX.test(owner)) return null
+  const kind = raw.kind === 'weekly' || raw.kind === 'once' ? raw.kind : null
+  if (!kind) return null
+  const progressMode = raw.progressMode === 'list' || raw.progressMode === 'plan' ? raw.progressMode : null
+  if (!progressMode) return null
+  const startDate = calDate(raw.startDate)
+  const createdAt = calTs(raw.createdAt)
+  const updatedAt = calTs(raw.updatedAt)
+  if (!startDate || !createdAt || !updatedAt) return null
+  let time = null
+  if (raw.time != null) {
+    if (typeof raw.time !== 'string' || !CAL_TIME_RX.test(raw.time)) return null
+    time = raw.time
+  }
+  const out = { id, mediaId, owner, kind }
+  if (kind === 'weekly') {
+    const days = Array.isArray(raw.weekdays) ? [...new Set(raw.weekdays.map(Number).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b) : []
+    if (!days.length) return null
+    out.weekdays = days
+  } else {
+    const date = calDate(raw.date)
+    if (!date) return null
+    out.date = date
+  }
+  out.time = time
+  out.episodesPerSession = calSpan(raw.episodesPerSession)
+  out.progressMode = progressMode
+  if (typeof raw.group === 'boolean') {
+    out.group = raw.group
+    out.groupUpdatedAt = calTs(raw.groupUpdatedAt)
+  }
+  if (progressMode === 'plan') {
+    const next = calEp(raw.nextEpisode)
+    if (next != null) {
+      out.nextEpisode = next
+      out.nextEpisodeUpdatedAt = calTs(raw.nextEpisodeUpdatedAt)
+    }
+  }
+  out.startDate = startDate
+  const exceptions = {}
+  if (raw.exceptions && typeof raw.exceptions === 'object' && !Array.isArray(raw.exceptions)) {
+    for (const [key, ex] of Object.entries(raw.exceptions)) {
+      if (UNSAFE_KEYS.has(key)) continue
+      const km = CAL_EX_KEY_RX.exec(key)
+      if (!km || !calDate(km[2])) continue
+      const clean = sanitizeCalendarException(ex)
+      if (clean) exceptions[key] = clean
+    }
+  }
+  out.exceptions = pruneCalendarExceptions(exceptions)
+  if ('meta' in raw) out.meta = sanitizeMeta(raw.meta)
+  out.createdAt = createdAt
+  out.updatedAt = updatedAt
+  return out
+}
+
+/**
+ * Sanitize a whole `watchCalendar` (`{ version: 1, plans, deleted }`). Null when it holds nothing; kept (with no plans)
+ * whenever it carries tombstones, so a delete-only delta still travels.
+ * @param {any} raw
+ */
+export function sanitizeWatchCalendar (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const deletedList = []
+  if (raw.deleted && typeof raw.deleted === 'object' && !Array.isArray(raw.deleted)) {
+    for (const [id, ts] of Object.entries(raw.deleted)) {
+      if (UNSAFE_KEYS.has(id) || !CAL_ID_RX.test(id)) continue
+      const t = calTs(ts)
+      if (t) deletedList.push([id, t])
+    }
+  }
+  deletedList.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  const deleted = Object.fromEntries(deletedList.slice(0, MAX_CALENDAR_DELETED))
+  const byId = new Map()
+  const rawPlans = Array.isArray(raw.plans) ? raw.plans : (raw.plans && typeof raw.plans === 'object' ? Object.values(raw.plans) : [])
+  for (const item of rawPlans) {
+    const plan = sanitizeWatchPlan(item)
+    if (!plan) continue
+    if ((deleted[plan.id] || 0) >= plan.updatedAt) continue
+    const prev = byId.get(plan.id)
+    if (!prev || plan.updatedAt > prev.updatedAt) byId.set(plan.id, plan)
+  }
+  const planList = [...byId.values()]
+    .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .slice(0, MAX_CALENDAR_PLANS)
+  if (!planList.length && !Object.keys(deleted).length) return null
+  return { version: 1, plans: Object.fromEntries(planList.map((p) => [p.id, p])), deleted }
+}
+
+const CORE_FIELDS = ['id', 'mediaId', 'owner', 'kind', 'weekdays', 'date', 'time', 'episodesPerSession', 'progressMode', 'startDate', 'updatedAt']
+const coreOf = (plan) => Object.fromEntries(CORE_FIELDS.filter((k) => plan[k] !== undefined).map((k) => [k, plan[k]]))
+
+/** The newer of two values of one register (`[value, ts]`), ties broken by content so every device agrees. */
+function pickRegister (a, b) {
+  if (!a) return b
+  if (!b) return a
+  if (a.ts !== b.ts) return a.ts > b.ts ? a : b
+  return stableStringify(a.value) >= stableStringify(b.value) ? a : b
+}
+
+/** Merge two live copies of one schedule. */
+function mergeWatchPlanPair (a, b) {
+  const coreWinner = a.updatedAt !== b.updatedAt
+    ? (a.updatedAt > b.updatedAt ? a : b)
+    : (stableStringify(coreOf(a)) >= stableStringify(coreOf(b)) ? a : b)
+  const loser = coreWinner === a ? b : a
+  const winningCreatedAt = Math.max(a.createdAt, b.createdAt)
+  const out = { ...coreOf(coreWinner) }
+  if (out.kind === 'weekly') delete out.date
+  else delete out.weekdays
+
+  const group = pickRegister(
+    typeof a.group === 'boolean' && a.groupUpdatedAt >= winningCreatedAt ? { value: a.group, ts: a.groupUpdatedAt } : null,
+    typeof b.group === 'boolean' && b.groupUpdatedAt >= winningCreatedAt ? { value: b.group, ts: b.groupUpdatedAt } : null
+  )
+  if (group) {
+    out.group = group.value
+    out.groupUpdatedAt = group.ts
+  }
+  if (out.progressMode === 'plan') {
+    const next = pickRegister(
+      a.nextEpisode != null && a.nextEpisodeUpdatedAt >= winningCreatedAt ? { value: a.nextEpisode, ts: a.nextEpisodeUpdatedAt } : null,
+      b.nextEpisode != null && b.nextEpisodeUpdatedAt >= winningCreatedAt ? { value: b.nextEpisode, ts: b.nextEpisodeUpdatedAt } : null
+    )
+    if (next) {
+      out.nextEpisode = next.value
+      out.nextEpisodeUpdatedAt = next.ts
+    }
+  }
+
+  const exceptions = {}
+  for (const key of new Set([...Object.keys(a.exceptions || {}), ...Object.keys(b.exceptions || {})])) {
+    const ea = a.exceptions?.[key]
+    const eb = b.exceptions?.[key]
+    const win = pickRegister(ea ? { value: ea, ts: ea.updatedAt } : null, eb ? { value: eb, ts: eb.updatedAt } : null)
+    if (win && win.ts >= winningCreatedAt) exceptions[key] = win.value
+  }
+  out.exceptions = pruneCalendarExceptions(exceptions)
+  const meta = coreWinner.meta || loser.meta || null
+  if (meta || 'meta' in a || 'meta' in b) out.meta = meta
+  out.createdAt = winningCreatedAt
+  out.updatedAt = coreWinner.updatedAt
+  return out
+}
+
+/**
+ * Merge two `watchCalendar` snapshots: per-schedule core last-write-wins (`updatedAt`), independent registers per
+ * exception, `nextEpisode` and `group`. A tombstone removes a schedule only when it is at least as new as that schedule's
+ * own `updatedAt`; a schedule newer than its tombstone clears it (and drops exceptions no newer than it).
+ * @param {any} prevRaw
+ * @param {any} incomingRaw
+ * @returns {{ watchCalendar: ReturnType<typeof sanitizeWatchCalendar>, changed: boolean }}
+ */
+export function mergeWatchCalendars (prevRaw, incomingRaw) {
+  const prev = sanitizeWatchCalendar(prevRaw)
+  const incoming = sanitizeWatchCalendar(incomingRaw)
+  if (!incoming) return { watchCalendar: prev, changed: false }
+  const base = prev || { version: 1, plans: {}, deleted: {} }
+
+  const deleted = { ...base.deleted }
+  for (const [id, ts] of Object.entries(incoming.deleted)) {
+    if (ts > (deleted[id] || 0)) deleted[id] = ts
+  }
+  const plans = {}
+  for (const id of new Set([...Object.keys(base.plans), ...Object.keys(incoming.plans)])) {
+    const del = deleted[id] || 0
+    const p = base.plans[id] && base.plans[id].updatedAt > del ? base.plans[id] : null
+    const i = incoming.plans[id] && incoming.plans[id].updatedAt > del ? incoming.plans[id] : null
+    let plan = p && i ? mergeWatchPlanPair(p, i) : (p || i)
+    if (!plan) continue
+    if (del > 0) {
+      delete deleted[id]
+      const kept = Object.fromEntries(Object.entries(plan.exceptions || {}).filter(([, ex]) => ex.updatedAt > del))
+      plan = { ...plan, exceptions: kept }
+    }
+    plans[id] = plan
+  }
+  const merged = sanitizeWatchCalendar({ plans, deleted })
+  return { watchCalendar: merged, changed: !prev ? Boolean(merged) : stableStringify(merged) !== stableStringify(prev) }
+}
+
+/**
+ * The part of `next` that `prev` lacks, small enough for one LAN datagram: changed tombstones, and for each changed
+ * schedule its core fields with only the exceptions that changed (`meta` left out when unchanged). Null when nothing
+ * changed.
+ * @param {any} prevRaw
+ * @param {any} nextRaw
+ */
+export function diffWatchCalendarSnapshots (prevRaw, nextRaw) {
+  const prev = sanitizeWatchCalendar(prevRaw) || { version: 1, plans: {}, deleted: {} }
+  const next = sanitizeWatchCalendar(nextRaw)
+  if (!next) return null
+  const deleted = {}
+  for (const [id, ts] of Object.entries(next.deleted)) {
+    if (prev.deleted[id] !== ts) deleted[id] = ts
+  }
+  const plans = {}
+  for (const [id, plan] of Object.entries(next.plans)) {
+    const old = prev.plans[id]
+    if (old && stableStringify(old) === stableStringify(plan)) continue
+    const compact = { ...plan }
+    if (old) {
+      if (stableStringify(old.meta ?? null) === stableStringify(plan.meta ?? null)) delete compact.meta
+      compact.exceptions = Object.fromEntries(Object.entries(plan.exceptions || {})
+        .filter(([key, ex]) => stableStringify(old.exceptions?.[key]) !== stableStringify(ex)))
+    }
+    plans[id] = compact
+  }
+  if (!Object.keys(plans).length && !Object.keys(deleted).length) return null
+  return { version: 1, plans, deleted }
 }
 
 /**

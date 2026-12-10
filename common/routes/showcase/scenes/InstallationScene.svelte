@@ -379,7 +379,7 @@
     align-items: center;
     gap: 1.6rem;
     padding: 3.4rem 0 2rem;
-    background: #131518;
+    background: var(--dark-color-dim, #131518);
     border-right: 0.1rem solid rgba(255, 255, 255, 0.05);
   }
   .app-backdrop.android-frame .backdrop-rail {
@@ -544,8 +544,9 @@
     gap: 1.2rem;
     padding: 0.7rem 1rem;
     border-radius: 0.7rem;
-    background: rgba(20, 22, 26, 0.86);
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
+    background: var(--dark-color, #17191c);
+    background: color-mix(in srgb, var(--dark-color, #17191c) 88%, transparent);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
     backdrop-filter: blur(10px);
     box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.45);
   }
@@ -597,10 +598,11 @@
     gap: 0.7rem;
     max-width: min(52rem, calc(100% - 3.2rem));
     padding: 0.65rem 1.15rem;
-    border-radius: 0.55rem;
-    background: rgba(23, 25, 28, 0.94);
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    color: #e8e8ea;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color, #17191c);
+    background: color-mix(in srgb, var(--dark-color, #17191c) 94%, transparent);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 600;
     box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
@@ -614,7 +616,7 @@
     width: 0.7rem;
     height: 0.7rem;
     border-radius: 50%;
-    background: #84d0ff;
+    background: var(--current-color, #7ab38a);
     flex-shrink: 0;
   }
 
@@ -632,8 +634,9 @@
     gap: 1.4rem;
     padding: 0.85rem 1.2rem;
     border-radius: 0.8rem;
-    background: rgba(20, 22, 26, 0.9);
-    border: 0.1rem solid rgba(255, 255, 255, 0.13);
+    background: var(--dark-color, #17191c);
+    background: color-mix(in srgb, var(--dark-color, #17191c) 90%, transparent);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.13);
     backdrop-filter: blur(12px);
     box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.65);
   }
@@ -686,10 +689,10 @@
     gap: 0.6rem;
     height: 3.2rem;
     padding: 0 1.1rem;
-    border-radius: 0.55rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    background: rgba(20, 22, 26, 0.85);
-    color: rgba(232, 232, 234, 0.88);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: var(--dark-color-light, #1e2024);
+    color: hsla(var(--white-color-hsl), 0.88);
     font-size: 1.2rem;
     font-weight: 600;
     cursor: pointer;
@@ -697,8 +700,8 @@
     transform: none !important;
   }
   .hud-reveal-btn:hover {
-    background: rgba(32, 35, 39, 0.96);
-    color: #fff;
+    background: var(--dark-color-very-light, #282b30);
+    color: hsl(var(--white-color-hsl));
   }
 
   .hud-btn {
@@ -708,10 +711,10 @@
     gap: 0.5rem;
     height: 3rem;
     padding: 0 0.95rem;
-    border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(232, 232, 234, 0.88);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.88);
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1;
@@ -719,23 +722,20 @@
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+    transition: background-color 0.13s ease, color 0.13s ease;
   }
   .hud-btn:hover {
-    background: rgba(255, 255, 255, 0.13);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
   }
   .hud-btn-primary {
-    background: #fff;
-    border-color: #fff;
-    color: #17191c;
+    background: hsl(var(--white-color-hsl));
+    color: hsl(var(--dark-color-hsl));
     font-weight: 700;
   }
   .hud-btn-primary:hover {
-    background: #e6e7ea;
-    border-color: #e6e7ea;
-    color: #17191c;
+    background: hsla(var(--white-color-hsl), 0.86);
+    color: hsl(var(--dark-color-hsl));
   }
   .hud-btn:focus:not(:focus-visible),
   .hud-reveal-btn:focus:not(:focus-visible) {

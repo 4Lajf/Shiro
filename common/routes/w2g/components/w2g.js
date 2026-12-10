@@ -1,6 +1,6 @@
 import { W2GCoreClient } from '@/modules/w2g/client.js'
 import Helper from '@/modules/providers/helper.js'
-import { add } from '@/modules/torrent.js'
+import { addEphemeralW2G } from '@/modules/torrent.js'
 import { generateRandomHexCode } from '@/modules/util.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { toast } from 'svelte-sonner'
@@ -18,7 +18,7 @@ export class W2GClient extends W2GCoreClient {
       getUser: () => Helper.getUser(),
       generateHex: generateRandomHexCode,
       inviteBaseUrl: 'shiru://w2g/',
-      onAddMagnet: (magnet) => add(magnet),
+      onAddMagnet: (magnet) => addEphemeralW2G(magnet),
       showLinkQuestion,
       notify: (line, opts) => toast.message(line, opts),
       dismissNotice: (id) => toast.dismiss(id),

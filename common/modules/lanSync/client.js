@@ -5,6 +5,7 @@
  * - Offline / local library entries (shows, status, episode progress, score, repeat, dates, custom lists, notes, deletions, clears)
  * - Per-episode playback timestamps in seconds/minutes (`animeEpisodeProgress`)
  * - Per-show progress resets (`animeEpisodeProgressResets`)
+ * - "My calendar" watch schedules (`watchCalendar`)
  *
  * App settings are NEVER synced between devices.
  */
@@ -21,7 +22,13 @@ import {
   onAnimeProgressSaved,
   onAnimeProgressReset
 } from '@/modules/anime/animeprogress.js'
-import { sanitizeLibrarySyncPayload, sanitizeProgressEntry } from './protocol.js'
+import {
+  getWatchCalendarSnapshot,
+  applyRemoteWatchCalendar,
+  onWatchCalendarChange,
+  clearSeenEpisodeRatiosForResets
+} from '@/modules/seasonal/watchCalendar.js'
+import { sanitizeLibrarySyncPayload, sanitizeProgressEntry, diffWatchCalendarSnapshots } from './protocol.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:lan-sync')
@@ -70,10 +77,15 @@ export function buildFullLibrarySnapshot () {
   try {
     progressResets = getAnimeProgressResets()
   } catch {}
+  let watchCalendar = null
+  try {
+    watchCalendar = getWatchCalendarSnapshot()
+  } catch {}
   return {
     localList: localListSnap,
     progress,
-    progressResets
+    progressResets,
+    watchCalendar
   }
 }
 
@@ -112,18 +124,42 @@ function diffLocalListSnapshots (prev, next) {
   }
 }
 
-function applyIncomingLanPayload (rawPayload) {
+/**
+ * Merge one payload from a peer, in this order: progress resets (also forgetting the calendar's seen playback shares
+ * for those shows), the list, "My calendar", then playback progress.
+ * @returns {boolean} whether anything here changed
+ */
+export function applyIncomingLanPayload (rawPayload) {
   const clean = sanitizeLibrarySyncPayload(rawPayload)
   if (!clean) return false
   let changed = false
   if (clean.progressResets && Object.keys(clean.progressResets).length > 0) {
+    let newlyReset = null
+    try {
+      const prevResets = getAnimeProgressResets() || {}
+      const fresh = {}
+      for (const [id, ts] of Object.entries(clean.progressResets)) {
+        if (Number(ts) > (Number(prevResets[id]) || 0)) fresh[id] = ts
+      }
+      if (Object.keys(fresh).length > 0) newlyReset = fresh
+    } catch {}
     try {
       if (mergeRemoteAnimeProgressResets(clean.progressResets) > 0) changed = true
     } catch {}
+    if (newlyReset) {
+      try {
+        clearSeenEpisodeRatiosForResets(newlyReset)
+      } catch {}
+    }
   }
   if (clean.localList) {
     try {
       if (localList.merge(clean.localList)) changed = true
+    } catch {}
+  }
+  if (clean.watchCalendar) {
+    try {
+      if (applyRemoteWatchCalendar(clean.watchCalendar)) changed = true
     } catch {}
   }
   if (Array.isArray(clean.progress) && clean.progress.length > 0) {
@@ -154,7 +190,9 @@ export function initLanLibrarySync () {
 
   let lastEnabled = null
   let lastLocalSnap = localList.snapshot()
+  let lastWatchCalendarSnap = getWatchCalendarSnapshot()
   let listBroadcastTimer = null
+  let calendarBroadcastTimer = null
   let progressBroadcastTimer = null
   const pendingProgress = new Map()
 
@@ -188,6 +226,7 @@ export function initLanLibrarySync () {
     if (changed) {
       debug('Merged LAN library update from', msg?.peer?.deviceName || msg?.peer?.ip || 'peer')
       lastLocalSnap = localList.snapshot()
+      lastWatchCalendarSnap = getWatchCalendarSnapshot()
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
     }
   })
@@ -200,6 +239,7 @@ export function initLanLibrarySync () {
     }
     if (settings.value?.lanLibrarySync === false) {
       lastLocalSnap = localList.snapshot()
+      lastWatchCalendarSnap = getWatchCalendarSnapshot()
       return
     }
     if (listBroadcastTimer) clearTimeout(listBroadcastTimer)
@@ -215,6 +255,32 @@ export function initLanLibrarySync () {
       }
     }, 250)
     listBroadcastTimer.unref?.()
+  })
+
+  // Broadcast "My calendar" changes made on this device (schedules added, edited, moved, skipped, removed, undone)
+  onWatchCalendarChange(({ source }) => {
+    if (source !== 'local') {
+      lastWatchCalendarSnap = getWatchCalendarSnapshot()
+      return
+    }
+    if (settings.value?.lanLibrarySync === false) {
+      lastWatchCalendarSnap = getWatchCalendarSnapshot()
+      return
+    }
+    if (calendarBroadcastTimer) clearTimeout(calendarBroadcastTimer)
+    calendarBroadcastTimer = setTimeout(() => {
+      calendarBroadcastTimer = null
+      const currentSnap = getWatchCalendarSnapshot()
+      const deltaCalendar = diffWatchCalendarSnapshots(lastWatchCalendarSnap, currentSnap)
+      lastWatchCalendarSnap = currentSnap
+      if (settings.value?.lanLibrarySync === false || bgPaused) return
+      // The full snapshot first, so a peer pulling over HTTP after this delta sees the same state.
+      LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
+      if (deltaCalendar) {
+        LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: deltaCalendar }).catch(() => {})
+      }
+    }, 250)
+    calendarBroadcastTimer.unref?.()
   })
 
   // Broadcast per-episode playback timestamps (minutes/seconds) as you watch/pause/seek

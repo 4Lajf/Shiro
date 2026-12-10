@@ -228,25 +228,6 @@ export function attachLocalIndex (appCtx) {
     return fullStatus()
   })
 
-  ipcMain.handle('localIndex:refreshSeed', async (event, opts = {}) => {
-    if (!fromApp(event)) return null
-    try {
-      await server.downloadAndImportSeed({
-        force: opts?.force === true,
-        onProgress: (p) => sendToRenderer('localIndex:progress', p)
-      })
-    } catch (err) {
-      return { ...fullStatus(), error: String(err?.message || err) }
-    }
-    return fullStatus()
-  })
-
-  ipcMain.handle('localIndex:cancelImport', (event) => {
-    if (!fromApp(event)) return false
-    server.cancelSeedImport()
-    return true
-  })
-
   ipcMain.on('localIndex:buildUpdate', (event, msg) => {
     if (!fromApp(event) || !msg?.jobId) return
     const job = pendingBuilds.get(msg.jobId)

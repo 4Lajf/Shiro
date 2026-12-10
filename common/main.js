@@ -13,8 +13,16 @@ import { installTitleTips } from '@/modules/lib/hoverTip.js'
 import { ignoreInterruptedPlay } from '@/modules/lib/playInterrupted.js'
 import '@/modules/humanDateSetup.js' // dates and the clock by the viewer's hand-set Windows patterns, before anything is drawn
 
-// Match capacitor/src/main/main.js sofa scaling (`:root.tv`) when emulating Android TV in development.
-if (SUPPORTS.isTV && typeof document !== 'undefined') document.documentElement.classList.add('tv')
+// Match capacitor/src/main/main.js platform classes (`:root.tv` / `:root.phone`) before first paint in dev emulation.
+if (typeof document !== 'undefined') {
+  if (SUPPORTS.isTV) {
+    document.documentElement.classList.add('tv')
+    document.documentElement.classList.remove('phone')
+  } else if (SUPPORTS.isPhone) {
+    document.documentElement.classList.add('phone')
+    document.documentElement.classList.remove('tv')
+  }
+}
 
 // Native title tooltips are drawn as the app's styled tip instead (owner 2026-11-01).
 installTitleTips()

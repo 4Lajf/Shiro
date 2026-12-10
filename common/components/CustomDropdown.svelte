@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte'
-  import { Check, ChevronDown, X } from 'lucide-svelte'
+  import { Check, ChevronDown, Search, X } from 'lucide-svelte'
   import { popover } from '@/modules/lib/popover.js'
   import { hasNoHover } from '@/modules/lib/noHover.js'
   import { popoverPop } from '@/modules/motion.js'
@@ -342,6 +342,7 @@
     <div bind:this={panel} class='menu-panel custom-menu-{id}' out:popoverPop|global={{ duration: 110, out: true }} use:popover={{ anchor: field, close, matchWidth: true, overlap: false }} on:focusout={focusLeft}>
       {#if searchable}
         <div class='menu-search-wrap'>
+          <Search size='1.4rem' class='menu-search-icon' aria-hidden='true' />
           <input
             bind:this={searchEl}
             type='search'
@@ -353,6 +354,11 @@
             on:keydown={onSearchKeyDown}
             on:input={onSearchInput}
           />
+          {#if searchTextInput}
+            <button type='button' class='menu-search-clear not-reactive' aria-label='Clear filter' on:click={() => { searchTextInput = ''; onSearchInput(); searchEl?.focus({ preventScroll: true }) }}>
+              <X size='1.4rem' strokeWidth='2.4' />
+            </button>
+          {/if}
         </div>
       {/if}
       <div bind:this={listEl} class='menu-list not-reactive' role='listbox' aria-multiselectable={arrayValue} tabindex='0' on:keydown={onListKeyDown} on:mousedown|preventDefault>
@@ -480,13 +486,22 @@
     to { opacity: 1; transform: none; }
   }
   .menu-search-wrap {
+    position: relative;
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
     padding: .15rem .15rem .45rem;
+  }
+  .menu-search-wrap :global(.menu-search-icon) {
+    position: absolute;
+    left: 1rem;
+    color: hsla(var(--white-color-hsl), 0.45);
+    pointer-events: none;
   }
   .menu-search {
     width: 100%;
     height: 3.1rem;
-    padding: 0 .9rem;
+    padding: 0 3rem 0 3rem;
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: .45rem;
     background: hsla(var(--white-color-hsl), 0.05);
@@ -495,12 +510,85 @@
     font-size: 1.35rem;
     outline: none;
   }
+  .menu-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+  }
   .menu-search::placeholder {
     color: hsla(var(--white-color-hsl), 0.45);
   }
   .menu-search:focus {
     border-color: hsla(var(--white-color-hsl), 0.25);
     background: hsla(var(--white-color-hsl), 0.08);
+  }
+  .menu-search-clear {
+    position: absolute;
+    right: .45rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    padding: 0;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.56);
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .menu-search-clear:active {
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .menu-panel {
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px rgba(0, 0, 0, 0.55);
+  }
+  :global(:root.phone) .menu-list {
+    scrollbar-width: none;
+  }
+  :global(:root.phone) .menu-list::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.phone) .menu-search-wrap {
+    padding: 2px 2px 6px;
+  }
+  :global(:root.phone) .menu-search-wrap :global(.menu-search-icon) {
+    left: 12px;
+    width: 15px;
+    height: 15px;
+  }
+  :global(:root.phone) .menu-search {
+    height: 36px;
+    padding: 0 36px 0 34px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    border-color: hsla(var(--white-color-hsl), 0.1);
+    font-size: 13px;
+  }
+  :global(:root.phone) .menu-search-clear {
+    right: 4px;
+    width: 32px;
+    height: 32px;
+  }
+  :global(:root.phone) .menu-search-clear :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  :global(:root.phone) .menu-item {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 0.4rem;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  :global(:root.phone) .menu-empty {
+    padding: 12px;
+    font-size: 13px;
   }
   .menu-list {
     flex: 1 1 auto;

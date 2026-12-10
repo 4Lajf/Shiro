@@ -1,10 +1,15 @@
 <script>
+  import { onDestroy, tick } from 'svelte'
   import { ChevronUp, ChevronDown, RefreshCw, Play, Pause, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { smoothSlide } from '@/modules/motion.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
+  import { registerBackOverlay } from '@/modules/navigation.js'
+  import { openWindow } from '@/modules/lib/dpadNavigate.js'
+  import { escapePopover } from '@/modules/lib/popover.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import {
     remoteServerEnabled,
     remoteServerLabel,
@@ -29,6 +34,58 @@
 
   let expanded = false
   let refreshing = false
+  /** @type {HTMLElement | null} */
+  let drawerEl = null
+  /** @type {HTMLButtonElement | null} */
+  let toggleBtnEl = null
+  let unregBack = null
+
+  function hasOverlayAbove () {
+    const topWin = openWindow()
+    return !!(topWin && (!drawerEl || !drawerEl.contains(topWin)))
+  }
+
+  function collapse () {
+    const hadFocus = !!(drawerEl && document.activeElement && drawerEl.contains(document.activeElement) && document.activeElement !== toggleBtnEl)
+    expanded = false
+    if (hadFocus) {
+      tick().then(() => {
+        if (toggleBtnEl?.isConnected) toggleBtnEl.focus({ preventScroll: true })
+      })
+    }
+  }
+
+  function onWindowKey (/** @type {KeyboardEvent} */ e) {
+    if (!expanded || e.key !== 'Escape' || e.defaultPrevented) return
+    if (escapePopover()) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    if (hasOverlayAbove()) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    collapse()
+  }
+
+  $: if (!$remoteServerEnabled && expanded) {
+    collapse()
+  }
+  $: if (expanded && !unregBack) {
+    unregBack = registerBackOverlay(() => {
+      if (hasOverlayAbove()) return false
+      collapse()
+      return true
+    })
+  } else if (!expanded && unregBack) {
+    unregBack()
+    unregBack = null
+  }
+
+  onDestroy(() => {
+    unregBack?.()
+    unregBack = null
+  })
 
   $: activeList = $remoteActiveDownloads || []
   $: offlineQueueList = Object.values($offlineDownloads || {})
@@ -99,19 +156,21 @@
   function displayTitle (ep) {
     const cached = ep?.anilistId ? $mediaCache?.[ep.anilistId] : null
     const show = cached?.title?.userPreferred || cached?.title?.english || cached?.title?.romaji || ''
-    if (show) return `${show} · Ep ${ep.episode}`
+    if (show) return `${show} · Episode ${ep.episode}`
     return ep?.name || `Episode ${ep?.episode ?? ''}`
   }
 </script>
 
+<svelte:window on:keydown|capture={onWindowKey} />
 {#if $remoteServerEnabled}
-  <section class='remote-drawer' class:expanded aria-label='Downloads on {label}'>
+  <section class='remote-drawer' class:expanded bind:this={drawerEl} aria-label='Downloads on {label}'>
     <div class='remote-bar'>
       <button
         type='button'
+        bind:this={toggleBtnEl}
         class='remote-bar-toggle'
         aria-expanded={expanded}
-        on:click={() => { expanded = !expanded }}
+        on:click={() => { if (expanded) collapse(); else expanded = true }}
       >
         <Server size='1.7rem' class='flex-shrink-0' />
         <span class='remote-bar-title text-truncate'>
@@ -135,7 +194,8 @@
         type='button'
         class='remote-bar-refresh'
         aria-label='Refresh remote downloads'
-        disabled={refreshing}
+        disabled={!SUPPORTS.isTV && refreshing}
+        aria-disabled={refreshing}
         on:click={refresh}
       >
         <RefreshCw size='1.6rem' class={refreshing ? 'spin' : ''} />
@@ -149,15 +209,15 @@
             <div class='remote-group-head justify-content-between'>
               <div class='d-flex align-items-center' style='gap: 0.45rem;'>
                 <HardDriveDownload size='1.4rem' />
-                <span>Phone offline cache: {fastPrettyBytes(offlineUsedBytes)} / {offlineCapGb} GB ({offlineSavedList.length} ep{offlineSavedList.length === 1 ? '' : 's'})</span>
+                <span>Offline cache: {fastPrettyBytes(offlineUsedBytes)} / {offlineCapGb} GB ({offlineSavedList.length} episode{offlineSavedList.length === 1 ? '' : 's'})</span>
               </div>
-              <div class='d-flex align-items-center' style='gap: 0.4rem;'>
+              <div class='remote-head-actions'>
                 {#if offlineQueueList.length > 1}
-                  <button type='button' class='btn btn-sm btn-secondary py-2 px-8' on:click={cancelAllOfflineDownloads}>Cancel all</button>
+                  <button type='button' class='remote-head-btn' on:click={cancelAllOfflineDownloads}>Cancel all</button>
                 {/if}
                 {#if offlineSavedList.length > 0}
-                  <button type='button' class='btn btn-sm btn-danger py-2 px-8' on:click={async () => {
-                    const ok = await askConfirm({ title: 'Clear offline cache?', message: `Delete all ${offlineSavedList.length} offline episodes from this phone?`, confirmLabel: 'Clear', cancelLabel: 'Cancel', danger: true })
+                  <button type='button' class='remote-head-btn is-danger' on:click={async () => {
+                    const ok = await askConfirm({ title: 'Clear offline cache?', message: `Delete all ${offlineSavedList.length} offline episodes from this device?`, confirmLabel: 'Clear', cancelLabel: 'Cancel', danger: true })
                     if (ok) await clearAllOfflineEpisodes()
                   }}>Clear</button>
                 {/if}
@@ -206,7 +266,7 @@
                   <button
                     type='button'
                     class='remote-action-btn'
-                    title={isPaused ? 'Resume download on PC' : 'Pause download on PC'}
+                    title={isPaused ? `Resume download on ${label}` : `Pause download on ${label}`}
                     aria-label={isPaused ? 'Resume download' : 'Pause download'}
                     on:click={() => handleRemoteDownloadAction(dl, isPaused ? 'resume' : 'pause')}
                   >
@@ -215,7 +275,7 @@
                   <button
                     type='button'
                     class='remote-action-btn remote-action-danger'
-                    title='Cancel download on PC'
+                    title={`Cancel download on ${label}`}
                     aria-label='Cancel download'
                     on:click={() => handleRemoteDownloadAction(dl, 'cancel')}
                   >
@@ -248,12 +308,13 @@
                   <button
                     type='button'
                     class='remote-action-btn'
-                    title={isSavedOffline ? 'Remove offline copy' : 'Save to phone for offline viewing'}
+                    title={isSavedOffline ? 'Remove offline copy' : 'Save to this device for offline viewing'}
+                    aria-label={isSavedOffline ? 'Remove offline copy' : 'Save to this device for offline viewing'}
                     disabled={!!offlineDl}
                     on:click={() => toggleOffline(ep)}
                   >
                     {#if offlineDl}
-                      <span class='font-size-12'>{Math.round((offlineDl.progress || 0) * 100)}%</span>
+                      <span class='remote-row-pct'>{Math.round((offlineDl.progress || 0) * 100)}%</span>
                     {:else if isSavedOffline}
                       <Check size='1.5rem' class='text-success' />
                     {:else}
@@ -274,10 +335,17 @@
                 {/if}
               </div>
             {/each}
+            {#if $remoteLibraryEpisodes.length > savedList.length}
+              <div class='remote-more-note'>Showing {savedList.length} most recent of {$remoteLibraryEpisodes.length}</div>
+            {/if}
           </div>
         {:else if !activeList.length}
           <div class='remote-empty text-muted'>
-            No active downloads or saved episodes on {label} yet. Pick any episode and choose "Download on {label}".
+            {#if SUPPORTS.isTV}
+              No active downloads or saved episodes on {label} yet. Pick any episode and choose "Download on {label}".
+            {:else}
+              No active downloads or saved episodes on {label} yet. Episodes downloaded on {label} will appear here ready to stream.
+            {/if}
           </div>
         {/if}
       </div>
@@ -288,8 +356,8 @@
 <style>
   .remote-drawer {
     background: var(--dark-color, #17191c);
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.12);
-    color: rgba(255, 255, 255, 0.92);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.92);
     width: 100%;
   }
   .remote-bar {
@@ -307,7 +375,7 @@
     gap: 0.8rem;
     padding: 0.6rem 0.8rem;
     border: 0;
-    border-radius: 0.5rem;
+    border-radius: 0.4rem;
     background: transparent;
     color: inherit;
     font-size: 1.4rem;
@@ -322,33 +390,41 @@
   .remote-chev-wrap.rotated {
     transform: rotate(180deg);
   }
-  .remote-bar-toggle:hover,
+  .remote-bar-title {
+    font-variant-numeric: tabular-nums;
+  }
+  .remote-bar-toggle:active {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+  }
   .remote-bar-toggle:focus-visible {
-    background: hsla(0, 0%, 100%, 0.08);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
   }
   .remote-bar-refresh {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 3.6rem;
     height: 3.6rem;
     border: 0;
-    border-radius: 0.5rem;
-    background: hsla(0, 0%, 100%, 0.06);
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
     color: inherit;
     cursor: pointer;
     flex-shrink: 0;
     transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
-  .remote-bar-refresh:hover,
+  .remote-bar-refresh:active {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+  }
   .remote-bar-refresh:focus-visible {
-    background: hsla(0, 0%, 100%, 0.14);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
   }
   .remote-panel {
     max-height: 38vh;
     overflow-y: auto;
     padding: 0.8rem 1.6rem 1.4rem;
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
     display: flex;
     flex-direction: column;
     gap: 1.2rem;
@@ -361,20 +437,62 @@
   .remote-group-head {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.6rem;
     font-size: 1.25rem;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: rgba(255, 255, 255, 0.65);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65);
+    font-variant-numeric: tabular-nums;
+  }
+  .remote-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .remote-head-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.4rem 0.9rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.9);
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .remote-head-btn:active {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.18);
+  }
+  .remote-head-btn:focus-visible {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.18);
+  }
+  .remote-head-btn.is-danger {
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    background: hsla(352, 68%, 42%, 0.22);
+  }
+  .remote-head-btn.is-danger:active {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
+  .remote-head-btn.is-danger:focus-visible {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
   }
   .remote-row {
     display: flex;
     align-items: center;
     gap: 1rem;
     padding: 0.7rem 1rem;
-    border-radius: 0.5rem;
-    background: hsla(0, 0%, 100%, 0.04);
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.04);
     font-size: 1.35rem;
   }
   .remote-row-btn {
@@ -384,9 +502,11 @@
     cursor: pointer;
     text-align: left;
   }
-  .remote-row-btn:hover,
+  .remote-row-btn:active {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+  }
   .remote-row-btn:focus-visible {
-    background: hsla(0, 0%, 100%, 0.12);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
   }
   .remote-row-wrap {
     display: flex;
@@ -394,39 +514,78 @@
     gap: 0.4rem;
   }
   .remote-action-btn {
+    position: relative;
     width: 3.4rem;
     height: 3.4rem;
     flex-shrink: 0;
     border: 0;
-    border-radius: 0.5rem;
-    background: hsla(0, 0%, 100%, 0.06);
-    color: rgba(255, 255, 255, 0.85);
+    border-radius: 0.4rem;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.85);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
   }
-  .remote-action-btn:hover,
-  .remote-action-btn:focus-visible {
-    background: hsla(0, 0%, 100%, 0.14);
+  .remote-action-btn:not(:disabled):active {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
   }
-  .remote-action-danger:hover,
+  .remote-action-btn:focus-visible {
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+  }
+  .remote-action-danger:not(:disabled):active {
+    background: var(--phone-danger-bg, hsla(352, 68%, 42%, 0.4));
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
   .remote-action-danger:focus-visible {
-    background: hsla(0, 75%, 52%, 0.25);
-    color: #ff8080;
+    background: var(--phone-danger-bg, hsla(352, 68%, 42%, 0.4));
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
+  @media (hover: hover) {
+    .remote-head-btn:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.16);
+    }
+    .remote-head-btn.is-danger:hover {
+      background: hsla(352, 68%, 42%, 0.36);
+      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    }
+    .remote-bar-toggle:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    }
+    .remote-bar-refresh:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    }
+    .remote-row-btn:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    }
+    .remote-action-btn:hover {
+      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    }
+    .remote-action-danger:hover {
+      background: hsla(352, 68%, 42%, 0.35);
+      color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    }
   }
   .remote-row-name {
     font-weight: 500;
   }
-  .remote-row-meta {
+  .remote-row-meta,
+  .remote-row-pct {
     font-size: 1.25rem;
-    color: rgba(255, 255, 255, 0.68);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.68);
+    font-variant-numeric: tabular-nums;
+  }
+  .remote-more-note {
+    font-size: 1.2rem;
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56);
+    padding: 0.2rem 0.2rem 0;
+    font-variant-numeric: tabular-nums;
   }
   .remote-progress-track {
     margin-top: 0.45rem;
     height: 0.45rem;
     border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.12);
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
     overflow: hidden;
   }
   .remote-progress-fill {
@@ -437,6 +596,194 @@
   .remote-empty {
     font-size: 1.35rem;
     padding: 0.6rem 0.2rem;
+  }
+  /* Phone adaptation: Shiru Dark/AMOLED tokens, >=44px hit areas, integer px typography, tabular numerals, reverse-landscape safe area. */
+  :global(:root.phone) .remote-drawer {
+    background: var(--phone-bg, var(--dark-color));
+    border-top: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08));
+    color: hsla(var(--white-color-hsl), 0.94);
+  }
+  :global(:root.phone) .remote-bar {
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-right, 0px) - var(--safe-area-navigation-right, 0px)))) 4px var(--phone-gutter, 14px);
+  }
+  :global(:root.phone) .remote-bar-toggle {
+    min-height: 44px;
+    padding: 8px 6px;
+    border-radius: 0.4rem;
+    font-size: 13px;
+    line-height: 18px;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .remote-bar-toggle:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-bar-toggle :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  :global(:root.phone) .remote-bar-refresh {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .remote-bar-refresh::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .remote-bar-refresh:not(:disabled):active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-bar-refresh :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  :global(:root.phone) .remote-panel {
+    max-height: 44vh;
+    padding: 10px calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-right, 0px) - var(--safe-area-navigation-right, 0px)))) 14px var(--phone-gutter, 14px);
+    border-top: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08));
+    gap: 12px;
+  }
+  @supports (height: 100dvh) {
+    :global(:root.phone) .remote-panel {
+      max-height: 44dvh;
+    }
+  }
+  :global(:root.phone) .remote-group {
+    gap: 8px;
+  }
+  :global(:root.phone) .remote-group-head {
+    gap: 8px;
+    font-size: 11px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.6);
+  }
+  :global(:root.phone) .remote-group-head :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  :global(:root.phone) .remote-head-actions {
+    gap: 8px;
+  }
+  :global(:root.phone) .remote-head-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  :global(:root.phone) .remote-head-btn:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-head-btn.is-danger {
+    background: var(--phone-surface-1, var(--dark-color-light));
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  :global(:root.phone) .remote-head-btn.is-danger:active {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .remote-head-btn.is-danger:focus-visible {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .remote-head-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .remote-row {
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    font-size: 13px;
+    line-height: 18px;
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .remote-row-btn:active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-row-btn :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  :global(:root.phone) .remote-row-wrap {
+    gap: 8px;
+  }
+  :global(:root.phone) .remote-action-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border-radius: 0.4rem;
+    background: var(--phone-surface-1, var(--dark-color-light));
+    color: hsla(var(--white-color-hsl), 0.88);
+    transition: background-color 0.12s ease;
+  }
+  :global(:root.phone) .remote-action-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .remote-action-btn:not(:disabled):active {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-row .remote-action-btn {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  :global(:root.phone) .remote-row .remote-action-btn:not(:disabled):active {
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone) .remote-action-danger {
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+  }
+  :global(:root.phone) .remote-action-danger:not(:disabled):active {
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .remote-action-btn :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  :global(:root.phone) .remote-row-meta,
+  :global(:root.phone) .remote-row-pct {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.64);
+  }
+  :global(:root.phone) .remote-more-note {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  :global(:root.phone) .remote-empty {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  @media (min-width: 769px), (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .remote-drawer:not(.expanded) .remote-bar {
+      padding-bottom: calc(4px + var(--safe-area-gesture-bottom, 0px));
+    }
+    :global(:root.phone) .remote-panel {
+      padding-bottom: calc(14px + var(--safe-area-gesture-bottom, 0px));
+    }
   }
   :global(.spin) {
     animation: remote-spin 0.9s linear infinite;

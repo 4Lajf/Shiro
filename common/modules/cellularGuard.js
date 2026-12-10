@@ -65,7 +65,3 @@ export async function confirmCellularStream () {
   if (ok) cellularApprovedThisSession = true
   return !!ok
 }
-
-export function resetCellularSessionApproval () {
-  cellularApprovedThisSession = false
-}

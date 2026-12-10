@@ -92,6 +92,8 @@ export class SyncplayClient {
   #serverIgnoring = 0
   #lastLatencyCalculation = null
   #clientRtt = 0
+  #avrRtt = 0
+  #playbackRate = 1
   #logSeq = 0
   /** @type {(event: string, payload: any) => void} */
   #emit
@@ -222,6 +224,9 @@ export class SyncplayClient {
     this.#clientIgnoring = 0
     this.#clientIgnoringAt = 0
     this.#serverIgnoring = 0
+    this.#clientRtt = 0
+    this.#avrRtt = 0
+    this.#playbackRate = 1
     this.#tlsActive = false
 
     return new Promise((resolve) => {
@@ -492,28 +497,34 @@ export class SyncplayClient {
     this.#tlsActive = false
     this.#clientIgnoring = 0
     this.#serverIgnoring = 0
+    this.#clientRtt = 0
+    this.#avrRtt = 0
+    this.#playbackRate = 1
     this.#stopPing()
   }
 
   /**
    * Estimate the player's current playback position by advancing from the last observed sample while playing.
-   * Prevents 500ms heartbeat cadence from making the local clock look stale against real Syncplay servers.
+   * Accounts for active smooth drift playback-rate nudging so pings stay ms-accurate between ticks.
    */
   #estimatedPosition () {
     const base = Math.max(0, Number(this.playstate.position) || 0)
     if (this.playstate.paused || !this.#lastPositionAt) return base
     const elapsedSec = Math.max(0, Math.min(3, (Date.now() - this.#lastPositionAt) / 1000))
-    return base + elapsedSec
+    return Math.round((base + (elapsedSec * this.#playbackRate)) * 1000) / 1000
   }
 
   /**
    * Silent continuous position update from the local player during playback.
    * Keeps the heartbeat ping accurate without triggering `ignoringOnTheFly` state changes.
-   * @param {{ position: number, paused?: boolean }} state
+   * @param {{ position: number, paused?: boolean, rate?: number }} state
    */
   updatePosition (state) {
     if (!state) return
-    const pos = Math.max(0, Number(state.position) || 0)
+    const pos = Math.round(Math.max(0, Number(state.position) || 0) * 1000) / 1000
+    if (typeof state.rate === 'number' && Number.isFinite(state.rate) && state.rate > 0) {
+      this.#playbackRate = Math.max(0.5, Math.min(2, state.rate))
+    }
     const prevSec = Math.floor(this.playstate.position)
     this.playstate.position = pos
     this.#lastPositionAt = Date.now()
@@ -529,12 +540,13 @@ export class SyncplayClient {
    */
   setPlaystate (state) {
     const paused = !!state.paused
-    const position = Math.max(0, Number(state.position) || 0)
+    const position = Math.round(Math.max(0, Number(state.position) || 0) * 1000) / 1000
     const doSeek = !!state.doSeek
     const pausedChanged = this.playstate.paused !== paused
-    const posChanged = Math.abs(this.playstate.position - position) > 0.35
+    const posChanged = Math.abs(this.playstate.position - position) > 0.035
     const changed = pausedChanged || posChanged || doSeek
 
+    if (paused) this.#playbackRate = 1
     this.playstate = { paused, position, doSeek, setBy: this.username }
     this.#lastPositionAt = Date.now()
     if (!this.connected) {
@@ -731,7 +743,7 @@ export class SyncplayClient {
       username: this.username,
       motd: this.motd,
       lastError: this.lastError,
-      rttMs: Math.round(this.#clientRtt * 1000),
+      rttMs: Math.round((this.#avrRtt || this.#clientRtt) * 1000),
       isReady: this.isReady,
       serverVersion: this.serverVersion,
       serverFeatures: { ...this.serverFeatures },
@@ -777,7 +789,7 @@ export class SyncplayClient {
   #sendState (opts = {}) {
     /** @type {Record<string, any>} */
     const ping = {
-      clientRtt: this.#clientRtt,
+      clientRtt: this.#avrRtt || this.#clientRtt,
       clientLatencyCalculation: Date.now() / 1000
     }
     if (this.#lastLatencyCalculation != null) {
@@ -1102,8 +1114,15 @@ export class SyncplayClient {
       this.#lastLatencyCalculation = ping.latencyCalculation
     }
     if (typeof ping.clientLatencyCalculation === 'number') {
-      this.#clientRtt = Math.max(0, (Date.now() / 1000) - ping.clientLatencyCalculation)
+      const sampleRtt = Math.max(0, Math.min(10, (Date.now() / 1000) - ping.clientLatencyCalculation))
+      this.#clientRtt = sampleRtt
+      this.#avrRtt = this.#avrRtt > 0
+        ? (this.#avrRtt * 0.85 + sampleRtt * 0.15)
+        : sampleRtt
     }
+    const serverRtt = (typeof ping.serverRtt === 'number' && Number.isFinite(ping.serverRtt) && ping.serverRtt >= 0)
+      ? Math.min(10, ping.serverRtt)
+      : 0
 
     const iotf = state.ignoringOnTheFly || {}
     let shouldAckServer = false
@@ -1142,9 +1161,20 @@ export class SyncplayClient {
     const doSeek = !!ps.doSeek
     const paused = !!ps.paused
     const rawPosition = Math.max(0, Number(ps.position) || 0)
-    // Compensate for half RTT when playing so everyone stays tightly aligned.
-    const latencyBoost = !paused ? Math.min(2, this.#clientRtt / 2) : 0
-    const position = rawPosition + latencyBoost
+    // Compensate for one-way forward transit delay while playing using smoothed client RTT + serverRtt
+    // (matching official Syncplay's forwardDelay; zero boost while paused so paused frames match exactly).
+    let forwardDelay = 0
+    if (this.#avrRtt > 0 && serverRtt > 0) {
+      forwardDelay = (this.#avrRtt + serverRtt) / 4
+    } else if (this.#avrRtt > 0) {
+      forwardDelay = this.#avrRtt / 2
+    } else if (serverRtt > 0) {
+      forwardDelay = serverRtt / 2
+    } else if (this.#clientRtt > 0) {
+      forwardDelay = this.#clientRtt / 2
+    }
+    const latencyBoost = !paused ? Math.min(2, forwardDelay) : 0
+    const position = Math.round((rawPosition + latencyBoost) * 1000) / 1000
 
     const isInitial = !this.#receivedInitialState
     this.#receivedInitialState = true
@@ -1167,7 +1197,8 @@ export class SyncplayClient {
     const behindBy = position - localEst
     const drift = Math.abs(localEst - position)
     // Official Syncplay hard-seek thresholds while playing (4s ahead rewind / 5s behind fast-forward)
-    // prevent repetitive hard jumps from normal 1-2s slowest-viewer / RTT jitter with mpv/VLC peers.
+    // prevent repetitive hard jumps from normal 1-2s slowest-viewer / RTT jitter with mpv/VLC peers;
+    // smaller playing drift (0.12s-4s) is smoothly closed via `syncHeartbeat` playback-rate nudging.
     const driftExceeded = paused ? (drift > 1.5) : (aheadBy > 4.0 || behindBy > 5.0)
     const explicitRemote = fromOther && (doSeek || pausedChanged)
     const isDriftOnly = !shouldAckServer && !isInitial && !explicitRemote && !!this.file && driftExceeded
@@ -1182,15 +1213,18 @@ export class SyncplayClient {
 
     if (shouldApply) {
       const prevPaused = this.playstate.paused
+      const nowMs = Date.now()
+      if (paused) this.#playbackRate = 1
       this.playstate = { paused, position, doSeek: false, setBy }
-      this.#lastPositionAt = Date.now()
-      if (isDriftOnly) this.#lastDriftSeekAt = this.#lastPositionAt
+      this.#lastPositionAt = nowMs
+      if (isDriftOnly) this.#lastDriftSeekAt = nowMs
       this.#emit('remotePlaystate', {
         paused,
         position,
         doSeek: doSeek || isInitial || driftExceeded,
         driftOnly: isDriftOnly,
-        setBy
+        setBy,
+        sentAt: nowMs
       })
       if (fromOther) {
         if (doSeek) {
@@ -1203,11 +1237,31 @@ export class SyncplayClient {
       }
       this.#emit('state', this.snapshot())
     } else if (!this.file) {
-      // No local video open yet: keep the room's live clock fresh so the UI and late-join sync see the exact timestamp.
+      // No announced file yet (browsing or streaming an incomplete torrent): keep the room's live clock fresh
+      // and still emit syncHeartbeat while playing so an open streaming player smoothly closes drift too.
       const secChanged = Math.floor(this.playstate.position) !== Math.floor(position) || this.playstate.paused !== paused
       this.playstate = { paused, position, doSeek: false, setBy }
       this.#lastPositionAt = Date.now()
       if (secChanged) this.#emit('position', { position, paused })
+      if (!paused) {
+        this.#emit('syncHeartbeat', {
+          position,
+          paused: false,
+          setBy,
+          sentAt: Date.now(),
+          rttMs: Math.round((this.#avrRtt || this.#clientRtt) * 1000)
+        })
+      }
+    } else if (!paused && !this.playstate.paused) {
+      // Playing with a local file open and within hard-seek bounds: emit lightweight heartbeat
+      // so the renderer can gently nudge playback rate (±6%) to hold continuous sub-100ms sync.
+      this.#emit('syncHeartbeat', {
+        position,
+        paused: false,
+        setBy,
+        sentAt: Date.now(),
+        rttMs: Math.round((this.#avrRtt || this.#clientRtt) * 1000)
+      })
     }
 
     if (shouldAckServer) {

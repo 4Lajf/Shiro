@@ -4,7 +4,7 @@
 // Run: node --experimental-default-type=module scripts/tabs-row-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tabsFitInline, tabsThatFit, tabsKeptInline, openingTab } from '../common/modules/lib/tabsRow.js'
+import { tabsFitInline, tabsThatFit, tabsKeptInline, openingTab, onSameLine } from '../common/modules/lib/tabsRow.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -98,6 +98,40 @@ try {
     const action = readFileSync(new URL('../common/modules/lib/tabsRow.js', import.meta.url), 'utf8')
     assert.match(modal, /class='section-tabs [^']*'[^>]*data-folded=\{allTabsFolded \? 'true' : undefined\}/)
     assert.match(action, /!tabs\.hasAttribute\('data-folded'\)/)
+  })
+
+  ok('a phone\'s wrapped toolbar: only the controls on the tabs\' own line take room from them (onSameLine)', () => {
+    // Several servers at 360 px: chooser + Episode + Autoplay fill line 1 (top 0); the tabs (top 40) share line 2 with Refresh + Quality.
+    const tabs = { top: 40, height: 34 }
+    assert.equal(onSameLine({ top: 0, height: 34 }, tabs), false, 'the first line is not the tabs\'')
+    assert.equal(onSameLine({ top: 40, height: 34 }, tabs), true)
+    assert.equal(onSameLine({ top: 41, height: 32 }, tabs), true, 'a 32 px button centred on the 34 px line')
+    assert.equal(onSameLine({ top: 0, height: 42 }, { top: -3, height: 48 }), true, 'TV: the padded tabs overlap the controls beside them')
+    assert.equal(onSameLine({ top: 0, height: 34 }, { top: 34, height: 34 }), false, 'touching lines are two lines')
+    assert.equal(onSameLine(null, tabs), false)
+    // One server: Episode, Autoplay and the right-hand controls on line 1, the tabs alone on line 2 get the whole 336 px row.
+    assert.deepEqual(tabsKeptInline({ rowWidth: 336, leftWidth: 0, rightWidth: 0, tabWidths: [120, 62, 70], gap: 3.5, moreWidth: 63 }), [0, 1, 2])
+  })
+
+  ok('mobile toolbar wiring: the server chooser takes the wide slot with several servers, Autoplay shrinks to an icon, one server gives the tabs line 2', () => {
+    const modal = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
+    const action = readFileSync(new URL('../common/modules/lib/tabsRow.js', import.meta.url), 'utf8')
+    assert.match(modal, /matchMedia\('\(max-width: 575px\)'\)/)
+    assert.match(modal, /\$: mobileToolbar = \$phoneWidth && !SUPPORTS\.isTV/)
+    assert.match(modal, /\$: serverSlot = mobileToolbar && serverOptions\.length > 1/)
+    assert.match(modal, /class='toolbar-row [^']*' class:server-slot=\{serverSlot\}/)
+    assert.match(modal, /source-picker-wide' use:hoverTip=\{sourceTriggerTip\}/)
+    // The kit has `text-left`, not `text-start`: without it the stretched chooser centres its label.
+    assert.doesNotMatch(modal, /text-start[^']*source-picker-btn/)
+    // Icon only, so its words come by hover or a held press (R152).
+    assert.match(modal, /use:hoverTip=\{\$settings\.rssAutoplay \? `Autoplay in \$\{countdown\}` : 'Autoplay: off'\}/)
+    assert.match(modal, /class='form-control control [^']*autoplay-compact' class:bg-dark-very-light=\{!\$settings\.rssAutoplay\} class:active=\{\$settings\.rssAutoplay\}/)
+    assert.match(modal, /\.toolbar-row:not\(\.server-slot\) \.section-tabs \{\s*order: 1;\s*flex: 1 0 100%;/)
+    // Theme tokens only: the controls' own surfaces and the app's colours, never a raw hex or rgba of their own.
+    const css = modal.slice(modal.indexOf('.source-picker-btn {'), modal.indexOf('.px-25 {'))
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i)
+    assert.match(action, /beside\(left\)/)
+    assert.match(action, /beside\(right\)/)
   })
 
   console.log(`tabs-row-selftest: ${passed} passed`)

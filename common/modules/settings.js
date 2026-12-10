@@ -419,6 +419,19 @@ export async function swapProfiles(profile, newProfile) {
     alToken = null
     malToken = null
   }
+  if (profile != null || profiles.value.length > 0) {
+    // Switching profiles reloads into another per-user IndexedDB database. Carry over
+    // any active remoteServer pairing once if the destination profile has none configured yet.
+    try {
+      const rs = settings.value?.remoteServer
+      if (typeof sessionStorage !== 'undefined' && rs?.enabled && rs?.url) {
+        sessionStorage.setItem('shiru:remoteServerCarryover', JSON.stringify({
+          remoteServer: rs,
+          savedAt: Date.now()
+        }))
+      }
+    } catch {}
+  }
   location.reload()
 }
 

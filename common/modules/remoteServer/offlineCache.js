@@ -178,7 +178,13 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   } catch {}
 
   const safeBase = normalizeServerUrl(activeBase)
-  const streamUrl = safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}` : ''
+  const hasExternalStream = typeof remoteEp.streamUrl === 'string' && /^https?:\/\//i.test(remoteEp.streamUrl)
+  const streamUrl = hasExternalStream
+    ? remoteEp.streamUrl
+    : (safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}` : '')
+  const reqHeaders = hasExternalStream
+    ? ((remoteEp.headers && typeof remoteEp.headers === 'object') ? { ...remoteEp.headers } : {})
+    : { authorization: `Bearer ${cfg.token}` }
   if (!streamUrl) return { ok: false, error: 'Invalid stream URL' }
 
   const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
@@ -192,10 +198,18 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const relVideoPath = `${OFFLINE_DIR}/${id}${safeExt(remoteEp.name)}`
   const partVideoPath = `${relVideoPath}.part`
   const controller = new AbortController()
+  if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
   activeAborts.set(id, controller)
   offlineDownloads.update((m) => ({
     ...m,
-    [id]: { id, name: remoteEp.name || `Episode ${remoteEp.episode}`, progress: 0, receivedBytes: 0, totalBytes: expectedBytes }
+    [id]: {
+      id,
+      anilistId: Number(remoteEp.anilistId) || null,
+      name: remoteEp.name || `Episode ${remoteEp.episode}`,
+      progress: 0,
+      receivedBytes: 0,
+      totalBytes: expectedBytes
+    }
   }))
 
   const savedSubs = []
@@ -212,7 +226,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     } catch {}
 
     const res = await fetch(streamUrl, {
-      headers: { authorization: `Bearer ${cfg.token}` },
+      headers: reqHeaders,
       signal: controller.signal
     })
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
@@ -261,6 +275,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
         ...m,
         [id]: {
           id,
+          anilistId: Number(remoteEp.anilistId) || null,
           name: remoteEp.name || `Episode ${remoteEp.episode}`,
           progress: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0,
           receivedBytes,
@@ -295,10 +310,16 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
     for (const sub of remoteEp.subtitles || []) {
       const subIdx = Number(sub?.index)
       if (!Number.isInteger(subIdx) || subIdx < 0 || subIdx > 255) continue
-      const subUrl = safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}/subtitles/${subIdx}` : ''
+      const hasSubUrl = typeof sub?.url === 'string' && /^https?:\/\//i.test(sub.url)
+      const subUrl = hasSubUrl
+        ? sub.url
+        : (safeBase && id ? `${safeBase}/remote/v1/stream/${encodeURIComponent(id)}/subtitles/${subIdx}` : '')
+      const subHeaders = hasSubUrl
+        ? ((sub.headers && typeof sub.headers === 'object') ? { ...sub.headers } : reqHeaders)
+        : reqHeaders
       if (!subUrl) continue
       try {
-        const subRes = await fetch(subUrl, { headers: { authorization: `Bearer ${cfg.token}` }, signal: controller.signal })
+        const subRes = await fetch(subUrl, { headers: subHeaders, signal: controller.signal })
         if (!subRes.ok) continue
         const subText = await subRes.text()
         const relSubPath = `${OFFLINE_DIR}/${id}.sub${subIdx}.${safeSubExt(sub.ext)}`
@@ -354,11 +375,12 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
         }
       }
     }
-    if (err?.name !== 'AbortError') {
+    const aborted = err?.name === 'AbortError' || controller.signal.aborted
+    if (!aborted) {
       debug('saveRemoteEpisodeOffline failed:', err)
       toast.error('Offline save failed', { description: String(err?.message || err) })
     }
-    return { ok: false, error: String(err?.message || err) }
+    return { ok: false, ...(aborted ? { cancelled: true } : {}), error: String(err?.message || err) }
   } finally {
     if (activeAborts.get(id) === controller) {
       activeAborts.delete(id)
@@ -380,14 +402,6 @@ export function cancelAllOfflineDownloads () {
   for (const ctrl of activeAborts.values()) {
     try { ctrl.abort() } catch {}
   }
-}
-
-export function getOfflineCacheUsage () {
-  const map = readStoredMap()
-  const list = Object.values(map)
-  const usedBytes = list.reduce((sum, r) => sum + (Number(r?.size) || 0), 0)
-  const maxGb = Math.max(1, Math.min(100, Number(settings.value?.offlineMaxGb) || 5))
-  return { count: list.length, usedBytes, capBytes: maxGb * 1024 * 1024 * 1024, maxGb }
 }
 
 /**

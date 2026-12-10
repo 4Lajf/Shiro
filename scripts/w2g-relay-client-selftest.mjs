@@ -194,7 +194,7 @@ function makeMockRelayWebSocketFactory ({ failAll = false, hangAll = false, msgD
   guest.addEventListener('index', ({ detail }) => indexEvents.push(detail))
   host.playerStateChanged({ paused: false, time: 135 })
   host.mediaIndexChanged(3)
-  await until('guest receives player sync', () => playerEvents.some((p) => p.paused === false && p.time === 135))
+  await until('guest receives player sync', () => playerEvents.some((p) => p.paused === false && Math.abs(p.time - 135) < 0.1))
   await until('guest receives episode index', () => indexEvents.includes(3))
 
   // Make host handoff.

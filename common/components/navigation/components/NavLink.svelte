@@ -3,6 +3,7 @@
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { click as _click } from '@/modules/lib/click.js'
   import { settings } from '@/modules/settings.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { onMount } from 'svelte'
 
   /** @type {string} */
@@ -32,9 +33,11 @@
   /** @type {boolean} */
   $: expandableSidebar = sidebar && $settings.expandingSidebar
   /** @type {boolean} */
+  $: drawerLabel = drawer && (SUPPORTS.isPhone || $settings.showLabels)
+  /** @type {boolean} */
   $: stackedLabel = !!text && !drawer && !expandableSidebar && $settings.showLabels
   /** The label is on screen, so a tooltip would only repeat it (owner 2026-11-02: no labels that restate). */
-  $: labelShown = !!text && (expandableSidebar || $settings.showLabels)
+  $: labelShown = !!text && (expandableSidebar || drawerLabel || (!drawer && $settings.showLabels))
   /** @type {boolean} */
   $: pageMatch = Array.isArray(page) ? page.includes($_page) : $_page === page
   /** @type {boolean} */
@@ -59,7 +62,7 @@
       class:my-5={drawer}
       class:drawer={drawer}
       class:flex-row-reverse={drawer}
-      class:p-10={drawer && !$settings.showLabels}
+      class:p-10={drawer && !drawerLabel}
       class:w-full={drawer || (expandableSidebar && center)}
       title={labelShown ? undefined : text}
       on:mouseenter={() => { if (useHover) hovering = true }}
@@ -72,7 +75,7 @@
     <span class='rounded d-flex {css}' class:inactive={!active}>
       <slot {active} {hovering}/>
     </span>
-    {#if text && ((drawer && $settings.showLabels) || expandableSidebar)}
+    {#if text && (drawerLabel || expandableSidebar)}
       <span class='nav-link-text d-block font-size-14 text-nowrap text-right' class:ml-20={!drawer && expandableSidebar} class:active={active}>{text}</span>
     {:else if stackedLabel}
       <span class='nav-link-text d-block font-size-12 text-nowrap' class:active={active}>{text}</span>
@@ -106,7 +109,7 @@
     }
   }
   /* Keyboard focus is the app's focus ring (css.css), not a filled pill that looks like a second selected page (live check 2026-11-10). */
-  .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
+  :global(:root:not(.phone)) .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
   }
   .nav-link.drawer:focus-visible {
@@ -177,7 +180,7 @@
   }
 
   /* A phone's bottom bar: five equal slots, every icon the same size and line weight, centered vertically with its name under it. */
-  :global(:root.phone) .navbar-button:not(.w-full) {
+  :global(:root.phone .navbar.phone-bottombar) .navbar-button:not(.w-full) {
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
@@ -185,7 +188,7 @@
     margin-left: 0 !important;
     margin-right: 0 !important;
   }
-  :global(:root.phone) .nav-link:not(.drawer) {
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) {
     --nav-inactive-color: hsla(var(--white-color-hsl), .52);
     display: flex !important;
     flex-direction: column;
@@ -196,9 +199,14 @@
     padding: 0 2px !important;
     min-width: 0 !important;
     gap: 3px;
+    border-radius: 0.4rem !important;
     background: transparent !important;
+    transition: background-color 0.12s ease !important;
   }
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) {
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer):active {
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+  }
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) {
     align-items: center;
     justify-content: center;
     width: var(--nav-button-size);
@@ -209,10 +217,10 @@
     background: transparent !important;
     transition: color 0.16s ease !important;
   }
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(svg),
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(div) > :global(svg),
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(.phone-more-icon) > :global(svg),
-  :global(:root.phone) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(img) {
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(svg),
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(div) > :global(svg),
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(.phone-more-icon) > :global(svg),
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(img) {
     display: block;
     width: var(--nav-button-size) !important;
     height: var(--nav-button-size) !important;
@@ -220,13 +228,13 @@
     padding: 0 !important;
     flex-shrink: 0;
   }
-  :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) .nav-link-text.font-size-12 {
     font-size: 11px !important;
     line-height: 13px;
     font-weight: 500;
     letter-spacing: 0.01em;
   }
-  :global(:root.phone) .nav-link:not(.drawer) .nav-link-text.active {
+  :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) .nav-link-text.active {
     font-weight: 600;
   }
   :global(:root.phone) .nav-link.drawer {
@@ -239,11 +247,15 @@
     padding: 10px 14px !important;
     gap: 12px;
     border-radius: 0 !important;
+    transition: background-color 0.12s ease, color 0.12s ease !important;
   }
   :global(:root.phone) .nav-link.drawer .nav-link-text {
     text-align: left !important;
     font-size: 14px !important;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  :global(:root.phone) .nav-link.drawer .nav-link-text.active {
+    color: var(--highlight-color);
   }
 </style>

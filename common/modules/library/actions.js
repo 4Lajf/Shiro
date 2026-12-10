@@ -61,18 +61,22 @@ export function nextPlayEpisode (card) {
 
 /**
  * First aired-but-missing episode to fetch: the smallest episode in `(watched, aired]` that has
- * no file on disk and isn't already tracked via a torrent. Returns `null` when nothing is
- * missing (fully caught up, or nothing has aired past what's already watched).
+ * no file on disk, isn't already tracked via a torrent, and isn't saved in the offline cache.
+ * Returns `null` when nothing is missing (fully caught up, or nothing has aired past what's already watched).
  *
  * @param {{ watched?: number, aired?: number, files?: Array<{ episode: number }>, torrentEpisodes?: number[] }} card
+ * @param {Set<number> | null} [offlineEpisodes]
  * @returns {number|null}
  */
-export function nextDownloadEpisode (card) {
+export function nextDownloadEpisode (card, offlineEpisodes = null) {
   const watched = card?.watched || 0
   const aired = card?.aired || 0
+  const effectiveAired = aired > 0
+    ? aired
+    : (!card?.total && card?.media?.status === 'RELEASING' ? watched + 1 : 0)
   const available = availableEpisodes(card)
-  for (let ep = watched + 1; ep <= aired; ep++) {
-    if (!available.has(ep)) return ep
+  for (let ep = watched + 1; ep <= effectiveAired; ep++) {
+    if (!available.has(ep) && !offlineEpisodes?.has(ep)) return ep
   }
   return null
 }

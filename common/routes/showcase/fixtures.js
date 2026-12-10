@@ -277,6 +277,107 @@ export function createWeekColumns (mode = 'populated') {
   })
 }
 
+/** A show watched together, for "My calendar" (its note names who). */
+export const mediaWithNote = makeMedia({
+  id: 900021,
+  title: { userPreferred: 'Showcase Together' },
+  coverImage: { extraLarge: COVER, large: COVER, medium: COVER, color: '#4caf50' },
+  mediaListEntry: { id: 21, progress: 4, status: 'CURRENT', score: 0, repeat: 0, notes: 'With Sarah' }
+})
+
+/** A show whose next episode is delayed (the kit seeds AnimeSchedule.net's list with it). */
+export const mediaDelayed = makeMedia({
+  id: 900022,
+  title: { userPreferred: 'Showcase Delayed' },
+  coverImage: { extraLarge: COVER, large: COVER, medium: COVER, color: '#c9a227' },
+  mediaListEntry: { id: 22, progress: 5, status: 'CURRENT', score: 0, repeat: 0 },
+  nextAiringEpisode: { episode: 6, airingAt: Math.floor(Date.now() / 1000) + 3 * 86400 }
+})
+
+/** AnimeSchedule.net's delay for `mediaDelayed` (scheduleDelays.js shape). */
+export function demoScheduleDelays () {
+  return {
+    [mediaDelayed.id]: [{ anilistId: mediaDelayed.id, air: 'raw', episode: 6, delayedFrom: new Date(Date.now() - 86400_000).toISOString(), delayedUntil: new Date(Date.now() + 3 * 86400_000).toISOString() }]
+  }
+}
+
+/**
+ * "My calendar" for the kit: the real projection's card fields (watchCalendarCore `projectCalendarRange`), one week from Monday.
+ * @param {'calendar' | 'calendar-empty'} [mode]
+ */
+export function createCalendarColumns (mode = 'calendar') {
+  const now = Date.now()
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const day = start.getDay()
+  start.setDate(start.getDate() + (day === 0 ? -6 : 1 - day))
+  const pad = (n) => String(n).padStart(2, '0')
+  const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const todayKey = keyOf(new Date())
+  /** @param {any} m @param {Date} date @param {string | null} hhmm @param {Partial<any>} extra */
+  const session = (m, date, hhmm, extra = {}) => {
+    const dateKey = keyOf(date)
+    let slotMs = null
+    if (hhmm) {
+      const [h, min] = hhmm.split(':').map(Number)
+      const at = new Date(date)
+      at.setHours(h, min, 0, 0)
+      slotMs = at.getTime()
+    }
+    const plan = { id: `local:${m.id}`, mediaId: m.id, owner: 'local', kind: 'weekly', progressMode: 'list', meta: { format: m.format, episodes: m.episodes } }
+    const epStart = (m.mediaListEntry?.progress || 0) + 1
+    return {
+      id: `${plan.id}:${dateKey}`,
+      key: `${plan.id}:${dateKey}`,
+      planId: plan.id,
+      plan,
+      media: m,
+      mediaId: m.id,
+      title: m.title.userPreferred,
+      noteKey: '',
+      exKey: dateKey,
+      isExtra: false,
+      dateKey,
+      time: hhmm,
+      airsAtMs: slotMs,
+      slotMs,
+      state: slotMs != null && slotMs < now ? 'past' : 'upcoming',
+      dimmed: false,
+      chip: null,
+      epStart,
+      epEnd: epStart,
+      readyCount: 1,
+      airedBySlot: true,
+      airedNow: true,
+      episodeAirsAtMs: null,
+      isMarkable: false,
+      isOtherAccount: false,
+      isLoadingList: false,
+      isNotOnList: false,
+      zeroOffset: 0,
+      ...extra
+    }
+  }
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(start)
+    date.setDate(start.getDate() + i)
+    const dateKey = keyOf(date)
+    const isToday = dateKey === todayKey
+    const label = date.toLocaleDateString(undefined, { weekday: 'short' })
+    const dateLabel = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    /** @type {any[]} */
+    let entries = []
+    if (mode === 'calendar') {
+      if (i === 0) entries.push(session(mediaB, date, '20:00', { state: 'done', dimmed: true, epStart: 1, epEnd: 1 }))
+      if (i === 1) entries.push(session(mediaC, date, '21:00', { state: 'missed', chip: 'missed', isMarkable: true, epStart: 8, epEnd: 9, readyCount: 2 }))
+      if (isToday) entries.push(session(mediaWithNote, date, null, { noteKey: 'with sarah' }), session(media, date, '22:30', { airedNow: true }))
+      if (i === 4) entries.push(session(mediaDelayed, date, '19:00', { epStart: 6, epEnd: 6, readyCount: 0, airedBySlot: false, airedNow: false, episodeAirsAtMs: now + 3 * 86400_000 }))
+      if (i === 5) entries.push(session(mediaWithNote, date, '18:00', { id: `local:${mediaWithNote.id}:add:${dateKey}`, key: `local:${mediaWithNote.id}:add:${dateKey}`, exKey: `add:${dateKey}`, isExtra: true, noteKey: 'with sarah', epStart: 5, epEnd: 6, readyCount: 2 }))
+    }
+    return { date, dayKey: dateKey, label, dateLabel, isToday, entries }
+  })
+}
+
 export function makeTorrentResult (overrides = {}) {
   return {
     title: '[SubsPlease] Showcase Anime - 01 (1080p) [ABCD1234].mkv',

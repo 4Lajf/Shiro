@@ -7,13 +7,21 @@
   import { click } from '@/modules/lib/click.js'
 </script>
 <script>
+  let rememberChoice = true
+  let wasOpen = false
+  $: {
+    const entry = $modal[modal.MINIMIZE_PROMPT]
+    if (entry && !wasOpen) rememberChoice = Boolean(entry.data)
+    wasOpen = Boolean(entry)
+  }
+
   function minimizeTray() {
-    if ($modal[modal.MINIMIZE_PROMPT]?.data) $settings.closeAction = 'Minimize'
+    if (rememberChoice) $settings.closeAction = 'Minimize'
     ELECTRON.hideWindow()
     close()
   }
   async function exitApp() {
-    if ($modal[modal.MINIMIZE_PROMPT]?.data) {
+    if (rememberChoice) {
       ELECTRON.hideWindow()
       $settings.closeAction = 'Close'
     }
@@ -35,16 +43,16 @@
   <p class='mt-1 text-center text-wrap'>Minimizing keeps Shiru running in the {COMMON.getPlatformInfo().platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to keep getting notifications and keep sharing your downloads.</p>
   <div class='mb-20 modal-body d-flex flex-column justify-content-center align-items-center'>
     <div class='custom-switch fit-content'>
-      <input type='checkbox' id='remember-choice' bind:checked={$modal[modal.MINIMIZE_PROMPT].data} />
+      <input type='checkbox' id='remember-choice' bind:checked={rememberChoice} />
       <label for='remember-choice'>{'Don\'t ask again'}</label>
     </div>
   </div>
   <div class='mt-20 d-flex justify-content-center w-auto'>
-    <button type='button' class='btn btn-primary mr-10 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
+    <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 mr-10 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
       <Minimize2 size='1.7rem' />
       <span class='ml-10 mr-5'>Minimize</span>
     </button>
-    <button type='button' class='btn btn-danger d-flex justify-content-center align-items-center w-130' on:click={exitApp}>
+    <button type='button' class='btn btn-danger border-0 d-flex justify-content-center align-items-center w-130' on:click={exitApp}>
       <SquareX size='1.7rem' />
       <span class='ml-10 mr-5'>Exit</span>
     </button>

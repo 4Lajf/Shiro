@@ -97,11 +97,6 @@ export function registerSyncplayIpc (appCtx) {
     return client?.setPlaylistIndex(index) || { ok: false, error: 'Not connected' }
   })
 
-  ipcMain.on('syncplay:requestList', (e) => {
-    if (!fromMain(e)) return
-    client?.requestList()
-  })
-
   appCtx.mainWindow?.on('closed', () => {
     client?.disconnect()
     client = null

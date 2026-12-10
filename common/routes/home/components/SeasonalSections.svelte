@@ -14,7 +14,7 @@
   import TodayTimelineRow from './TodayTimelineRow.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { openScheduleForDay } from '@/modules/seasonal/scheduleStores.js'
-  import { computeHomeSectionOrder } from '@/modules/homeLayout.js'
+  import { computeHomeRowPlan } from '@/modules/homeLayout.js'
   import { COMMON } from '@/modules/bridge.js'
   import { popoverPop } from '@/modules/motion.js'
 
@@ -40,7 +40,7 @@
     DOWNLOADS_PER_CHECK,
     refreshGrabQueue
   } from '@/modules/seasonal/grab/client.js'
-  import { stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+  import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
   import { backlogNoticeWords } from '@/modules/seasonal/grab/behindBacklog.js'
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
@@ -105,6 +105,7 @@
   async function refresh () {
     if (refreshBusy) return
     refreshing = true
+    initialDiskOrderToken++
     try {
       await Promise.all([
         refreshMissedCards({ force: true }),
@@ -153,16 +154,24 @@
 
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
-  $: seasonalLoaded = ($missedStatus === 'ready' || $missedStatus === 'error') && ($todayStatus === 'ready' || $todayStatus === 'error')
+  $: missedLoaded = $missedStatus === 'ready' || $missedStatus === 'error'
+  $: todayLoaded = ($todayStatus === 'ready' || $todayStatus === 'error') && missedLoaded
+  $: seasonalLoaded = todayLoaded
+  $: todayIdSet = new Set(($todayCards || []).map((c) => c?.media?.id).filter(Boolean))
+  $: upcomingCount = ($airingCards || []).filter((c) => !todayIdSet.has(c?.media?.id)).length
 
-  $: sectionOrder = computeHomeSectionOrder({
+  $: rowPlan = computeHomeRowPlan({
     signedIn,
     airingCount: $airingCards.length,
     todayCount: $todayCards.length,
+    upcomingCount,
     catchUpCount: $catchUpCards.length,
     loaded: seasonalLoaded,
+    todayLoaded,
+    catchUpLoaded: missedLoaded,
     hasReleases
   })
+  $: sectionOrder = rowPlan.order
 
   $: dayLabel = formatDayLabel($todayDayStart)
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
@@ -189,7 +198,7 @@
   $: if (initialDiskOrderToken === 0 && Object.keys($libraryDiskMap || {}).length > 0) {
     initialDiskOrderToken = 1
   }
-  $: if (initialTorrentOrderToken === 0 && (($stagingTorrents?.length || 0) + ($seedingTorrents?.length || 0) + ($completedTorrents?.length || 0)) > 0) {
+  $: if (initialTorrentOrderToken === 0 && (($loadedTorrent?.infoHash ? 1 : 0) + ($stagingTorrents?.length || 0) + ($seedingTorrents?.length || 0) + ($completedTorrents?.length || 0)) > 0) {
     initialTorrentOrderToken = 1
   }
   $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort, initialDiskOrderToken + initialTorrentOrderToken, offlineMediaIds)
@@ -274,11 +283,13 @@
     {/if}
 
     {#each sectionOrder as key, idx (key)}
-      {#if key === 'today'}
+      {#if key === 'today' || (key === 'catchUp' && signedIn && rowPlan.combineMode === 'catchUp-with-airing')}
         <div class="px-20">
           <TodayTimelineRow
             todayCards={$todayCards}
             airingCards={$airingCards}
+            catchUpCards={rowPlan.combineMode !== 'none' ? sortedCatchUp : []}
+            combineMode={rowPlan.combineMode}
             {dayLabel}
             {isToday}
             todayLoading={$todayStatus === 'loading'}
@@ -288,6 +299,7 @@
             onPrevDay={() => openDayInSchedule(-1)}
             onTodayClick={() => openDayInSchedule(0)}
             onNextDay={() => openDayInSchedule(1)}
+            onContinueWatchingClick={openContinueWatching}
           >
             <svelte:fragment slot="actions">
               {#if signedIn && KEEPS_DOWNLOAD_RECORDS}
@@ -382,11 +394,11 @@
           {#if Object.keys($scheduleCredited).length}
             <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
             <div class="text-muted font-size-12 mb-20 schedule-credit">
-              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
+              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="btn btn-link text-muted p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
             </div>
           {/if}
         </div>
-      {:else if key === 'catchUp' && signedIn}
+      {:else if key === 'catchUp' && signedIn && ($catchUpCards.length || !missedLoaded)}
         <div class="px-20">
           <section class="mb-30">
             <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
@@ -411,7 +423,7 @@
             </div>
             {#if $catchUpCards.length}
               <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
-            {:else if $missedStatus === 'loading'}
+            {:else}
               <div class="position-relative" aria-busy="true">
                 <div class="sk-catchup-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">
                   {#each Array.from({ length: 8 }) as _, i (i)}
@@ -419,8 +431,6 @@
                   {/each}
                 </div>
               </div>
-            {:else}
-              <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
             {/if}
           </section>
         </div>
@@ -446,6 +456,22 @@
   }
   .sk-catchup-row :global(.item.small-card) {
     width: 19rem !important;
+  }
+  :global(:root.tv) .sk-catchup-row {
+    padding-top: 2.6rem !important;
+    padding-bottom: 4rem !important;
+    padding-left: 2.2rem !important;
+    padding-right: var(--tv-row-edge, 10rem) !important;
+    margin-top: -1.4rem;
+    margin-bottom: -2.2rem;
+  }
+  :global(:root.phone) .sk-catchup-row {
+    margin: 0 -14px;
+    padding-left: 9px !important;
+    padding-right: 14px !important;
+  }
+  :global(:root.phone) .sk-catchup-row :global(.item.small-card) {
+    width: 132px !important;
   }
   .catchup-title-btn {
     color: inherit;
@@ -562,7 +588,7 @@
     border-color: rgba(255, 255, 255, 0.65);
   }
   .state-dot-active {
-    background: var(--primary-color, #3db4f2);
+    background: var(--current-color, #3db4f2);
   }
 
   /* Backlog guard (Option 3: calm status dot in Shiru's dark chrome + anchored note popover) */

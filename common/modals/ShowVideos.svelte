@@ -58,7 +58,7 @@
         label: count > 1 ? `${base} (${count})` : base,
         icon: flags.length ? EyeOff : undefined,
         value: i === chosen ? '✓' : undefined,
-        valueCSS: 'text-primary font-weight-very-bold',
+        valueCSS: 'text-white font-weight-very-bold',
         close: true,
         onSelect: () => choose(i)
       }

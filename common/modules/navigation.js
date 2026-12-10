@@ -11,6 +11,8 @@ const debug = Debug('ui:history')
 export const files = writable([])
 /** @type {import('simple-store-svelte').Writable<boolean>} */
 export const drawerOpen = writable(false)
+/** @type {import('simple-store-svelte').Writable<boolean>} */
+export const quickSettingsOpen = writable(false)
 /** The close of a page's own side panel (Library's show panel on a phone or a TV), set by the page while the panel is open: Android's
  * Back closes it before it leaves the page, as it closes the More menu (look of 3 Dec).
  * @type {import('simple-store-svelte').Writable<null | (() => void)>} */
@@ -368,7 +370,15 @@ class HistoryManager {
     let minimizeApp = null
     ANDROID.onBackButton(() => {
       debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: minimizeApp, currentIndex: this.currentIndex, historyLength: this.history.length }))
+      if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
+        debug('Android back ignored, fixed modal prompts are open')
+        return
+      }
       if (runBackOverlayHandlers()) return
+      if (quickSettingsOpen.value) {
+        quickSettingsOpen.set(false)
+        return
+      }
       if (drawerOpen.value) {
         drawerOpen.set(false)
         return
@@ -428,7 +438,6 @@ class HistoryManager {
       if (event.button === 3) {
         debug('Mouse back button pressed')
         event.preventDefault()
-        if (runBackOverlayHandlers()) return
         this.goBack()
       } else if (event.button === 4) {
         debug('Mouse forward button pressed')
@@ -440,7 +449,6 @@ class HistoryManager {
       if (event.key === 'BrowserBack' || (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'ArrowLeft')) {
         event.preventDefault()
         debug('Back navigation key pressed', event.key)
-        if (runBackOverlayHandlers()) return
         this.goBack()
       } else if (event.key === 'BrowserForward' || (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.key === 'ArrowRight')) {
         event.preventDefault()
@@ -499,21 +507,32 @@ class HistoryManager {
    */
   goBack(skipLock = false) {
     debug('goBack called', JSON.stringify({ currentIndex: this.currentIndex }))
-    if (drawerOpen.value) {
-      drawerOpen.set(false)
-      debug('Called goBack but navigation drawer is open, closing...')
+    if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
+      debug('goBack ignored, fixed modal prompts are open')
       return
     }
     if (!skipLock) {
+      if (runBackOverlayHandlers()) return
+      if (quickSettingsOpen.value) {
+        quickSettingsOpen.set(false)
+        debug('Called goBack but quick settings is open, closing...')
+        return
+      }
+      if (drawerOpen.value) {
+        drawerOpen.set(false)
+        debug('Called goBack but navigation drawer is open, closing...')
+        return
+      }
+      if (sidePanelClose.value && !modal.length) {
+        sidePanelClose.value()
+        debug('Called goBack but side panel is open, closing...')
+        return
+      }
       if (this.navigationLocked) {
         debug('goBack ignored, navigation cooldown active')
         return
       }
       this.lockNavigation()
-    }
-    if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
-      debug('goBack ignored, fixed modal prompts are open')
-      return
     }
     const current = this.history[this.currentIndex]
     let skipNavigation = false
@@ -544,6 +563,10 @@ class HistoryManager {
    */
   goForward(skipLock = false) {
     debug('goForward called', JSON.stringify({ currentIndex: this.currentIndex }))
+    if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
+      debug('goForward ignored, fixed modal prompts are open')
+      return
+    }
     if (!skipLock) {
       if (this.navigationLocked) {
         debug('goForward ignored, navigation cooldown active')
@@ -553,6 +576,7 @@ class HistoryManager {
     }
     if (this.currentIndex < this.history.length - 1) {
       drawerOpen.set(false)
+      quickSettingsOpen.set(false)
       let next = this.history[this.currentIndex + 1]
       if (next?.isTemp) {
         debug('Navigating to temp forward entry', JSON.stringify(next))

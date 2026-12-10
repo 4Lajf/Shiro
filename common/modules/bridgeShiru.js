@@ -35,7 +35,6 @@ const syncplayDefaults = {
   authenticateController: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
   setPlaylist: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
   setPlaylistIndex: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
-  requestList: noopVoid,
   onEvent: () => noopVoid
 }
 

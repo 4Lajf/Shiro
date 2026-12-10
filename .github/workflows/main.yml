@@ -36,8 +36,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify Foundation Docs Integrity
+        run: python -I docs/foundation/check.py
+
       - name: Run Automated Test Suite
         run: pnpm test
+
+      - name: Build Electron Bundle & Run Real Electron + libmpv E2E
+        run: |
+          pnpm -C electron run prepare:mpv
+          pnpm -C electron run web:build
+          pnpm test:e2e
 
   prepare-release:
     needs: test

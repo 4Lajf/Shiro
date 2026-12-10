@@ -53,6 +53,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, stopLocalIndexAndUnwire } from '@/modules/extensions/localIndex.js'
   export let settings
+  export let simple = false
 
   const activeWorkers = extensionManager.activeWorkers
   const inactiveWorkers = extensionManager.inactiveWorkers
@@ -197,6 +198,7 @@
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{#if !simple}
 <SettingCard title='Auto-select files' description='Play a file you already have without asking, when it matches the episode.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autofile' bind:checked={settings.rssAutofile} />
@@ -209,6 +211,7 @@
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+{/if}
 <!-- An Android TV only plays (owner rule R528, review of 4 Dec): there is no choice to make. -->
 {#if !SUPPORTS.isTV}
   <SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
@@ -218,6 +221,7 @@
 <SettingCard title='Preferred audio' description='Audio language preferred in results and picked when a video loads.'>
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Preferred audio' options={AUDIO_LANGUAGE_OPTIONS} bind:value={settings.audioLanguage} />
 </SettingCard>
+{#if !simple}
 <SettingCard title='Preferred streaming services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
   <div>
     {#each settings.torrentProvider as _, i}
@@ -231,6 +235,7 @@
     <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Service</span></button>
   </div>
 </SettingCard>
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>Extensions</h4>
 <div class='d-flex flex-wrap align-items-stretch gap-10 mb-20'>
@@ -489,7 +494,7 @@
   <div class='input-group wm-1200 mb-20'>
     <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     {#if typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function'}
-      <button class='ml-10 btn btn-dark bg-dark-light border d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
+      <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
     {/if}
     <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
   </div>
@@ -769,8 +774,8 @@
     align-items: center;
     gap: 0.45rem;
     padding: 0.25rem 0.7rem;
-    border-radius: 0.4rem;
-    border: 0.1rem solid rgba(27, 208, 214, 0.3);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
     background: rgba(27, 208, 214, 0.12);
     color: #5eead4;
     font-size: 1.18rem;
@@ -788,10 +793,10 @@
   }
   .local-index-btn {
     padding: 0.45rem 0.95rem;
-    border-radius: 0.45rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
     font-size: 1.2rem;
     font-weight: 700;
     cursor: pointer;

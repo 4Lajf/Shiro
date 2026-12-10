@@ -130,7 +130,7 @@ class MALClient {
     const options = {
       method: `${query.type}`,
       headers: {
-        'Authorization': `Bearer ${query.eToken ? query.eToken : query.token ? query.token : this.userID.token}`,
+        'Authorization': `Bearer ${query.eToken ? query.eToken : query.token ? query.token : (this.userID?.token || '')}`,
         'Content-Type': 'application/x-www-form-urlencoded'
       }
     }
@@ -158,14 +158,14 @@ class MALClient {
       trace(`[${this.numberOfQueries}] requesting`, `query: ${JSON.stringify({ ...query, token: query.token ? '[redacted]' : undefined })}`, `options: ${JSON.stringify({ ...options, headers: { ...options.headers, Authorization: options.headers?.Authorization ? '[redacted]' : undefined } })}`)
       this.numberOfQueries++
       let res = {}
-      const signIn = query.token ? query.token : this.userID.token
-      if (!query.eToken && this.failedRefresh.includes(signIn)) return {}
+      const signIn = query.token ? query.token : this.userID?.token
+      if (!query.eToken && (!signIn || this.failedRefresh.includes(signIn))) return {}
       // A sign-in marked "sign in again": nothing is sent with it, except one more refresh per start (a minute apart while
       // MyAnimeList gives no answer). MyAnimeList takes the refresh: the mark is gone (settings.js refreshMalToken).
-      const marked = !query.eToken && !query.token && !!this.userID.reauth
-      if (marked && (this.secondLooks.has(signIn) || !this.userID.refresh || this.refreshAgain.waiting(signIn))) return {}
+      const marked = !query.eToken && !query.token && !!this.userID?.reauth
+      if (marked && (this.secondLooks.has(signIn) || !this.userID?.refresh || this.refreshAgain.waiting(signIn))) return {}
       try {
-        const due = tokenAttempt === 0 && (marked || (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID.refresh_in) || 0))))
+        const due = tokenAttempt === 0 && (marked || (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID?.refresh_in) || 0))))
         if (due && !this.refreshAgain.waiting(signIn)) {
           const oauth = await this.refreshToken(query)
           if (oauth) {
@@ -230,7 +230,8 @@ class MALClient {
   })
 
   async refreshToken(query) {
-    const signIn = query.token ? query.token : this.userID.token
+    const signIn = query.token ? query.token : this.userID?.token
+    if (!signIn) return null
     let oauth
     try {
       oauth = await refreshMalToken(signIn) // refresh authorization token as it typically expires every 31 days. Refresh token also expires every 31 days, so we refresh every two weeks.
@@ -251,7 +252,8 @@ class MALClient {
       }
       return oauth
     }
-    this.failedRefresh.push(query.token ? query.token : this.userID.token)
+    const failedToken = query.token ? query.token : this.userID?.token
+    if (failedToken) this.failedRefresh.push(failedToken)
     return oauth
   }
 

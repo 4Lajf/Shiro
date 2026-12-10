@@ -424,6 +424,59 @@ export function attachRemoteHost (appCtx) {
     job.resolve(msg.result || { ok: false, error: 'Empty response from Shiru PC' })
   })
 
+  const ALLOWED_PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PROPFIND', 'OPTIONS'])
+  const MAX_PROXY_BYTES = 16 * 1024 * 1024
+  ipcMain.handle('remoteHost:proxyFetch', async (event, rawUrl, opts = {}) => {
+    if (!fromApp(event)) return { ok: false, status: 0, statusText: '', headers: {}, text: '', error: 'Forbidden' }
+    const urlStr = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+    let parsed
+    try {
+      parsed = new URL(urlStr)
+    } catch {
+      return { ok: false, status: 0, statusText: '', headers: {}, text: '', error: 'Invalid URL' }
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, status: 0, statusText: '', headers: {}, text: '', error: 'Only http and https URLs are supported' }
+    }
+    const method = String(opts?.method || 'GET').trim().toUpperCase()
+    if (!ALLOWED_PROXY_METHODS.has(method)) {
+      return { ok: false, status: 0, statusText: '', headers: {}, text: '', error: `Unsupported method: ${method}` }
+    }
+    const timeoutMs = Math.max(1_000, Math.min(30_000, Number(opts?.timeoutMs) || 12_000))
+    const headers = {}
+    if (opts?.headers && typeof opts.headers === 'object') {
+      for (const [k, v] of Object.entries(opts.headers)) {
+        const key = String(k || '').trim()
+        const val = String(v ?? '')
+        if (!key || /[\r\n\0]/.test(key) || /[\r\n\0]/.test(val)) continue
+        headers[key] = val
+      }
+    }
+    try {
+      const res = await fetch(parsed.toString(), {
+        method,
+        headers,
+        ...(opts?.body !== undefined && method !== 'GET' && method !== 'HEAD' ? { body: String(opts.body) } : {}),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const buf = Buffer.from(await res.arrayBuffer())
+      if (buf.byteLength > MAX_PROXY_BYTES) {
+        return { ok: false, status: res.status, statusText: res.statusText || '', headers: {}, text: '', error: 'Response too large' }
+      }
+      const outHeaders = {}
+      res.headers?.forEach?.((v, k) => { outHeaders[String(k).toLowerCase()] = v })
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText || '',
+        headers: outHeaders,
+        text: buf.toString('utf8')
+      }
+    } catch (err) {
+      return { ok: false, status: 0, statusText: '', headers: {}, text: '', error: String(err?.message || err) }
+    }
+  })
+
   ipcMain.handle('remoteHost:setScreenshotFolder', async (event, folder) => {
     if (!fromApp(event)) return false
     const trimmed = typeof folder === 'string' ? folder.trim() : ''

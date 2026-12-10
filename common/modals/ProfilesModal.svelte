@@ -89,6 +89,12 @@
     COMMON.linkAccount(uri).then(tokenUri => {
       if (attempt !== signInAttemptSeq) return
       if (tokenUri) COMMON.handleProtocol(tokenUri)
+      else {
+        toast.info('Continue in your browser', {
+          description: 'Finish signing in there — Shiru will sign you in automatically when it redirects back.',
+          duration: 8_000
+        })
+      }
     }).catch(error => {
       if (attempt !== signInAttemptSeq) return
       signInGate.ended()
@@ -283,14 +289,14 @@
             </div>
             <div class='font-size-16 font-weight-bold text-truncate mw-150'>{viewer?.name || 'Profile'}</div>
             {#if entry.active}
-              <span class='font-size-12 text-primary mt-2'>Current</span>
+              <span class='font-size-12 text-muted mt-2'>Current</span>
             {/if}
           </button>
         {/each}
       </div>
       <div class='d-flex gap-10'>
-        <button type='button' class='btn btn-secondary' use:click={openManageFromTvPicker}>Manage profiles</button>
-        <button type='button' class='btn btn-secondary' use:click={close}>Continue</button>
+        <button type='button' class='btn bg-dark-very-light border-0 text-white' use:click={openManageFromTvPicker}>Manage profiles</button>
+        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={close}>Continue</button>
       </div>
     </div>
   {:else}
@@ -359,16 +365,16 @@
           {/if}
         </p>
         {#if tvPairedPc}
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-10 w-full mb-10 tv-pair-cta' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
+          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center gap-10 w-full mb-10 tv-pair-cta' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
             <RefreshCw size='1.6rem' />
             <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiru PC'}</span>
           </button>
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' use:click={openTvPairingSettings}>
+          <button type='button' class='btn bg-dark-very-light border-0 text-white d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
             <span>Pairing settings</span>
           </button>
         {:else}
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' data-dpad-entry use:click={openTvPairingSettings}>
+          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' data-dpad-entry use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
             <span>Pair with Shiru PC</span>
           </button>
@@ -423,8 +429,7 @@
   }
   .tv-profile-tile:hover {
     background: var(--dark-color-very-light);
-    transform: scale(1.05);
-    box-shadow: 0 0 0 2px var(--accent-color, #4f8cff);
+    transform: scale(1.04);
   }
   :global(:root.tv) .tv-profile-tile {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease;

@@ -273,17 +273,19 @@ async function runMockServerTest () {
   await new Promise((r) => setTimeout(r, 80))
   assert.equal(a.playstate.paused, true, 'local pause made during reconnect is preserved after reconnect')
 
-  // Slowest-viewer drift thresholds while playing: 1.8s jitter must NOT hard-seek, 4.5s ahead drift MUST hard-seek
+  // Slowest-viewer drift thresholds while playing: 1.8s jitter must NOT hard-seek (but MUST emit smooth syncHeartbeat),
+  // while 4.5s ahead drift MUST hard-seek.
   a.setFile({ name: 'ep01.mkv', duration: 1420, size: 100 })
   a.setPlaystate({ paused: false, position: 200 })
   await new Promise((r) => setTimeout(r, 40))
   const remoteBeforeDrift = eventsA.filter((e) => e.ev === 'remotePlaystate').length
+  const hbBeforeDrift = eventsA.filter((e) => e.ev === 'syncHeartbeat').length
   for (const [sock, info] of clients) {
     if (info.username === 'Alice') {
-      // Simulate real Syncplay server reporting slowest peer 1.8s behind (no explicit doSeek)
+      // Simulate real Syncplay server reporting slowest peer 1.8s behind (no explicit doSeek) with 200ms serverRtt
       send(sock, {
         State: {
-          ping: { latencyCalculation: Date.now() / 1000 },
+          ping: { latencyCalculation: Date.now() / 1000, serverRtt: 0.2 },
           playstate: { paused: false, position: 198.2, setBy: 'MpvFriend' }
         }
       })
@@ -295,6 +297,41 @@ async function runMockServerTest () {
     remoteBeforeDrift,
     'small 1.8s slowest-viewer jitter while playing must not trigger hard-seek'
   )
+  const hbAfterDrift = eventsA.filter((e) => e.ev === 'syncHeartbeat')
+  assert.equal(
+    hbAfterDrift.length,
+    hbBeforeDrift + 1,
+    'playing drift within hard-seek bounds must emit lightweight syncHeartbeat for smooth rate nudging'
+  )
+  assert.ok(
+    hbAfterDrift.at(-1).p.position >= 198.24 && hbAfterDrift.at(-1).p.position <= 198.35,
+    `syncHeartbeat must include forward-delay RTT compensation, got ${hbAfterDrift.at(-1).p.position}`
+  )
+  assert.ok(Number.isFinite(hbAfterDrift.at(-1).p.sentAt), 'syncHeartbeat must include sentAt timestamp')
+
+  // Paused explicit remote update must have ZERO forward-delay boost so peers freeze on the exact same millisecond/frame
+  roomState = { paused: true, position: 42.345, setBy: 'MpvFriend' }
+  for (const [sock, info] of clients) {
+    if (info.username === 'Alice') {
+      send(sock, {
+        State: {
+          ping: { latencyCalculation: Date.now() / 1000, serverRtt: 0.4 },
+          playstate: { ...roomState },
+          ignoringOnTheFly: { server: 9 }
+        }
+      })
+    }
+  }
+  await new Promise((r) => setTimeout(r, 50))
+  const exactPauseEv = eventsA.filter((e) => e.ev === 'remotePlaystate').at(-1)
+  assert.equal(exactPauseEv.p.paused, true)
+  assert.equal(exactPauseEv.p.position, 42.345, 'paused remotePlaystate must preserve exact millisecond with zero RTT boost')
+  assert.ok(Number.isFinite(exactPauseEv.p.sentAt), 'remotePlaystate must include sentAt timestamp')
+
+  // Resume playing at 200s and verify > 4.0s ahead drift still triggers hard-seek
+  a.setPlaystate({ paused: false, position: 200 })
+  await new Promise((r) => setTimeout(r, 40))
+  const remoteBeforeHardDrift = eventsA.filter((e) => e.ev === 'remotePlaystate').length
   for (const [sock, info] of clients) {
     if (info.username === 'Alice') {
       // Simulate 4.5s ahead drift (> 4.0s rewind threshold)
@@ -309,7 +346,7 @@ async function runMockServerTest () {
   await new Promise((r) => setTimeout(r, 50))
   assert.equal(
     eventsA.filter((e) => e.ev === 'remotePlaystate').length,
-    remoteBeforeDrift + 1,
+    remoteBeforeHardDrift + 1,
     'drift > 4.0s ahead while playing must hard-seek back to slowest peer'
   )
 

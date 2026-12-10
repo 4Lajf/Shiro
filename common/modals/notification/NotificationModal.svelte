@@ -133,8 +133,8 @@
   {#if $localNotifications?.length && !currentNotifications?.length}
     <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
   {/if}
-  <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length} on:scroll={handleScroll}>
-    {#if $localNotifications?.length && !currentNotifications.length}
+  <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length || (!!searchText.trim() && !currentNotifications.length)} on:scroll={handleScroll}>
+    {#if $localNotifications?.length && !currentNotifications.length && !searchText.trim()}
       {#each { length: NOTIFICATION_PAGE_SIZE } as _, index}
         <NotificationCardSk {index}/>
       {/each}

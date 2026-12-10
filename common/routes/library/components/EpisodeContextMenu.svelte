@@ -2,13 +2,13 @@
   // The right-click menu of an episode row in a show's Library panel. Every gesture the row answers to is in it, named beside
   // its entry (owner 2026-11-10: hidden gestures are fine "as long as context menu documents this").
   import { onDestroy, tick } from 'svelte'
-  import { registerBackOverlay } from '@/modules/navigation.js'
+  import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { Search, Download, Play, Trash2, Info, FileQuestion, RotateCcw, RefreshCw } from 'lucide-svelte'
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
   import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
 
@@ -21,6 +21,10 @@
   export let canCorrect = false
   /** That file is where the viewer put it: "Match automatically again" is offered. */
   export let byViewer = false
+  /** True while the device has no network connection. */
+  export let offline = false
+  /** True when this episode has a local/offline playable copy on this device. */
+  export let isLocal = false
   /** @type {Record<string, string[]>} action -> gesture names ('Click', 'Double-click', 'Middle-click') */
   export let gestures = {}
   /** @type {(action: string) => void} */
@@ -170,7 +174,7 @@
     controls: (frame) => (menuByKeys ? windowControls(frame) : []),
     later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
   })
-  $: menuFocus(menuOpen)
+  $: if (!SUPPORTS.isPhone) menuFocus(menuOpen)
   /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
   function openedByKeys () {
     try {
@@ -179,14 +183,19 @@
   }
   function run (action) {
     close()
-    onAction(action)
+    tick().then(() => onAction(action))
   }
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
     // On phone, BottomSheet already handles Escape for this sheet.
-    if (!SUPPORTS.isPhone && menuOpen && e.key === 'Escape') {
-      e.stopPropagation()
+    if (!SUPPORTS.isPhone && menuOpen && e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
       close()
     }
+  }
+
+  $: if (!SUPPORTS.isPhone && menuOpen && ($modal[modal.UPDATE_PROMPT] || $modal[modal.MINIMIZE_PROMPT])) {
+    close()
   }
 
   let unregisterBack = null
@@ -201,23 +210,28 @@
     if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
     unregisterBack?.()
     unregisterBack = null
+    if (!SUPPORTS.isPhone) menuFocus(false)
   })
 
+  $: playDisabled = offline && !isLocal
   $: label = (action) => (SUPPORTS.isTV || SUPPORTS.isPhone ? '' : (gestures[action] || []).join(', '))
 </script>
 
-<svelte:window on:keydown={onWindowKey} />
+<svelte:window on:keydown|capture={onWindowKey} />
 {#if SUPPORTS.isPhone}
   <BottomSheet open={menuOpen} title={episode != null ? `Episode ${episode}` : 'Episode actions'} onClose={close}>
     <div class='ep-phone-sheet-actions' role='menu'>
-      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('torrentSearch')}>
+      <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>
         <Search size='18' strokeWidth='2' /><span class='ep-sheet-text'>Find downloads for episode {episode}</span>
+        {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
-      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('download')}>
+      <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('download') }}>
         <Download size='18' strokeWidth='2' /><span class='ep-sheet-text'>Download episode {episode}</span>
+        {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
-      <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('playOnline')}>
+      <button type='button' role='menuitem' class='ep-sheet-item' disabled={playDisabled} on:click={() => { if (!playDisabled) run('playOnline') }}>
         <Play size='18' strokeWidth='2' /><span class='ep-sheet-text'>Play episode {episode}</span>
+        {#if playDisabled}<span class='ep-sheet-note'>Offline</span>{/if}
       </button>
       {#if canDelete}
         <button type='button' role='menuitem' class='ep-sheet-item is-danger' on:click={() => run('delete')}>
@@ -225,8 +239,9 @@
         </button>
       {/if}
       {#if canReport}
-        <button type='button' role='menuitem' class='ep-sheet-item' on:click={() => run('wrongEpisode')}>
+        <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
           <RefreshCw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_EPISODE}</span>
+          {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
         </button>
       {/if}
       {#if canCorrect}
@@ -249,21 +264,21 @@
   <div class='menu-layer' class:menu-open={menuShown} bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
-      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('torrentSearch')}>
+      <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>
         <Search size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Find downloads for episode {episode}</span>
-        {#if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
+        {#if offline}<span class='menu-gesture'>Offline</span>{:else if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is configured (item 2.51),
            it offers downloading this episode to the PC or custom server. -->
-      {#if !SUPPORTS.isTV || $remoteServerEnabled}
-        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('download')}>
+      {#if !SUPPORTS.isTV || $remoteServerCanDownload}
+        <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('download') }}>
           <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
-          {#if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
+          {#if offline}<span class='menu-gesture'>Offline</span>{:else if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
         </button>
       {/if}
-      <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('playOnline')}>
+      <button type='button' role='menuitem' class='card-menu-item' disabled={playDisabled} on:click={() => { if (!playDisabled) run('playOnline') }}>
         <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play episode {episode}</span>
-        {#if label('playOnline')}<span class='menu-gesture'>{label('playOnline')}</span>{/if}
+        {#if playDisabled}<span class='menu-gesture'>Offline</span>{:else if label('playOnline')}<span class='menu-gesture'>{label('playOnline')}</span>{/if}
       </button>
       {#if canDelete}
         <button type='button' role='menuitem' class='card-menu-item danger' on:click={() => run('delete')}>
@@ -271,8 +286,9 @@
         </button>
       {/if}
       {#if canReport}
-        <button type='button' role='menuitem' class='card-menu-item' on:click={() => run('wrongEpisode')}>
+        <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
           <RefreshCw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_EPISODE}</span>
+          {#if offline}<span class='menu-gesture'>Offline</span>{/if}
         </button>
       {/if}
       {#if canCorrect}
@@ -343,13 +359,24 @@
     font-size: 14px;
     font-weight: 600;
     line-height: 20px;
+    font-variant-numeric: tabular-nums;
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
     transition: background-color 0.12s ease;
   }
-  .ep-sheet-item:active {
+  .ep-sheet-item:not(:disabled):active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
+  .ep-sheet-item:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .ep-sheet-note {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   .ep-sheet-item.is-danger {
     color: var(--phone-danger-text, hsl(352, 90%, 76%));

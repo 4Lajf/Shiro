@@ -17,6 +17,7 @@
   import { temporaryFolder } from '@/modules/downloadFolder.js'
   export let settings
   export let requestFileAccess = () => {}
+  export let simple = false
 
   let cleanupBusy = false
   async function handleStorageCleanup (dryRun) {
@@ -107,18 +108,20 @@
       <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
-  <SettingCard title='Streamed download' description="From a download that holds many episodes, download only the episode you're watching.">
-    <div class='custom-switch fit-content'>
-      <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
-      <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-  <SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
-    <div class='custom-switch fit-content'>
-      <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
-      <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
-    </div>
-  </SettingCard>
+  {#if !simple}
+    <SettingCard title='Streamed download' description="From a download that holds many episodes, download only the episode you're watching.">
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
+        <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+    <SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
+        <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
+      </div>
+    </SettingCard>
+  {/if}
 {/if}
 
 <!-- Extra library folders are read on the desktop only (review of 4 Dec), so phones and TVs do not show them. -->
@@ -132,36 +135,38 @@
         <label for='storage-cleanup-enabled'>{settings.storageCleanupEnabled ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
-    <SettingCard title='Maximum library size' description='Keep total saved episodes under this size (0 = no cap). Oldest watched episodes are removed first.'>
-      <div class='input-group w-150 mw-full'>
-        <ClampedNumber bind:bindTo={settings.storageMaxGb} min={0} max={20000} step={5} class='form-control text-right bg-dark' />
-        <div class='input-group-append'><span class='input-group-text bg-dark'>GB</span></div>
-      </div>
-    </SettingCard>
-    <SettingCard title='Delete watched episodes after' description='Remove episodes watched past 85% after this many days (0 = keep indefinitely unless over size cap).'>
-      <div class='input-group w-150 mw-full'>
-        <ClampedNumber bind:bindTo={settings.storageDeleteWatchedDays} min={0} max={365} step={1} class='form-control text-right bg-dark' />
-        <div class='input-group-append'><span class='input-group-text bg-dark'>days</span></div>
-      </div>
-    </SettingCard>
-    <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
-      <div class='d-flex flex-column gap-10'>
-        <div class='custom-switch fit-content'>
-          <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
-          <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
+    {#if !simple || settings.storageCleanupEnabled}
+      <SettingCard title='Maximum library size' description='Keep total saved episodes under this size (0 = no cap). Oldest watched episodes are removed first.'>
+        <div class='input-group w-150 mw-full'>
+          <ClampedNumber bind:bindTo={settings.storageMaxGb} min={0} max={20000} step={5} class='form-control text-right bg-dark' />
+          <div class='input-group-append'><span class='input-group-text bg-dark'>GB</span></div>
         </div>
-        <div class='cleanup-btn-row'>
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
-          <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
-            <Trash2 size='1.5rem' /><span>Clean up now</span>
-          </button>
+      </SettingCard>
+      <SettingCard title='Delete watched episodes after' description='Remove episodes watched past 85% after this many days (0 = keep indefinitely unless over size cap).'>
+        <div class='input-group w-150 mw-full'>
+          <ClampedNumber bind:bindTo={settings.storageDeleteWatchedDays} min={0} max={365} step={1} class='form-control text-right bg-dark' />
+          <div class='input-group-append'><span class='input-group-text bg-dark'>days</span></div>
         </div>
-      </div>
-    </SettingCard>
+      </SettingCard>
+      <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
+        <div class='d-flex flex-column gap-10'>
+          <div class='custom-switch fit-content'>
+            <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
+            <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
+          </div>
+          <div class='cleanup-btn-row'>
+            <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
+            <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
+              <Trash2 size='1.5rem' /><span>Clean up now</span>
+            </button>
+          </div>
+        </div>
+      </SettingCard>
+    {/if}
   {/if}
 {/if}
 
-<RemoteServerSettings bind:settings />
+<RemoteServerSettings bind:settings {simple} />
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
 {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
@@ -180,15 +185,18 @@
     </div>
   </div>
 </SettingCard>
+{#if !simple}
 <SettingCard title='Max connections' description={SUPPORTS.isTV ? "How many other people's computers to connect to per download (capped at 20 on TV to protect memory and Wi-Fi stability)." : "How many other people's computers to connect to per download. More is faster but can overload your router."}>
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={SUPPORTS.isTV ? 20 : 512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
+{/if}
 <!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
 {#if !SUPPORTS.isTV}
   <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
     <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
   </SettingCard>
 {/if}
+{#if !simple}
 <SettingCard title='Torrent port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
@@ -237,6 +245,7 @@
       <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
     </SettingCard>
   {/if}
+{/if}
 {/if}
 
 <style>

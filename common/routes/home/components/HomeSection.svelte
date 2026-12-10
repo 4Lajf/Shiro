@@ -143,7 +143,7 @@
 
 <style>
   .btn {
-    border-radius: 2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .gallery :global(.small-card-ct:first-child) :global(.absolute-container) {
     left: -45% !important;

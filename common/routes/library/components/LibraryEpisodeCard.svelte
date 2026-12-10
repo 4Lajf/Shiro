@@ -1,5 +1,6 @@
 <script>
-  import { Trash2 } from 'lucide-svelte'
+  import { onDestroy } from 'svelte'
+  import { Trash2, Server } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
 
   export let episode = 1
@@ -33,6 +34,13 @@
   let clickTimer = null
   const CLICK_DELAY_MS = 280
 
+  onDestroy(() => {
+    if (clickTimer) {
+      clearTimeout(clickTimer)
+      clickTimer = null
+    }
+  })
+
   function handleClick () {
     if (blank || !aired) return
     if (SUPPORTS.isPhone || SUPPORTS.isTV) {
@@ -47,7 +55,7 @@
   }
 
   function handleDblClick () {
-    if (blank || !aired) return
+    if (blank || !aired || SUPPORTS.isPhone) return
     if (clickTimer) {
       clearTimeout(clickTimer)
       clickTimer = null
@@ -74,6 +82,10 @@
   function handleContextMenu (e) {
     e.preventDefault()
     e.stopPropagation()
+    if (clickTimer) {
+      clearTimeout(clickTimer)
+      clickTimer = null
+    }
     onContextInfo(e)
   }
 
@@ -134,7 +146,10 @@
     {:else if onDisk && !SUPPORTS.isTV}
       <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded' title='Downloaded'></span>
     {:else if remoteReady}
-      <span class='ep-dot flex-shrink-0' role='img' aria-label='Saved on {remoteLabel}' title='Saved on {remoteLabel}'></span>
+      <span class='ep-remote-pill flex-shrink-0' role='img' aria-label='Saved on {remoteLabel}' title='Saved on {remoteLabel}'>
+        <Server size='1.1rem' strokeWidth={2.2} aria-hidden='true' />
+        <span>{remoteLabel}</span>
+      </span>
     {:else if missing}
       <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded' title='Not downloaded'></span>
     {/if}
@@ -142,7 +157,7 @@
   {#if canDelete}
     <button
       type='button'
-      class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-delete'
+      class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-delete'
       title='Delete file'
       aria-label='Delete episode {episode} file'
       on:click={handleDelete}
@@ -166,7 +181,7 @@
     min-height: 3.8rem;
     transition: background-color 0.12s ease, opacity 0.14s ease;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) {
     .ep-card:hover:not(.disabled) {
       background: hsla(0, 0%, 100%, 0.07);
     }
@@ -224,7 +239,7 @@
     color: rgba(255, 255, 255, 0.6);
   }
   .ep-card.watched .ep-num {
-    color: #3db4f2;
+    color: var(--current-color, #3db4f2);
   }
   .ep-title {
     font-size: 1.3rem;
@@ -238,7 +253,10 @@
   .ep-delete {
     width: 2.8rem;
     height: 2.8rem;
-    color: hsl(352, 86%, 74%);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: var(--danger-ink, hsl(352, 90%, 76%));
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   /* A finger: taller episode rows and a bigger delete button, easy to hit apart (phone look of 3 Dec; rows were 33 pixels). */
   @media (pointer: coarse) {
@@ -252,9 +270,17 @@
   }
   @media (hover: hover) {
     .ep-delete:hover {
-      background: hsla(352, 68%, 40%, 0.36) !important;
-      color: #fff;
+      background: hsl(352, 68%, 42%);
+      color: hsl(var(--white-color-hsl));
     }
+  }
+  :global(:root.tv) .ep-delete:focus {
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-disc) !important;
+  }
+  :global(:root.tv) .ep-delete:focus :global(svg) {
+    color: #ffffff !important;
   }
   .ep-progress {
     margin-top: 0.35rem;
@@ -280,6 +306,22 @@
   .ep-dot-empty {
     background: transparent;
     box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.24);
+  }
+  .ep-remote-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.22rem 0.55rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: hsla(var(--white-color-hsl), 0.14);
+    background: color-mix(in srgb, var(--current-color, #3db4f2) 20%, transparent);
+    color: var(--current-color, #3db4f2);
+    color: color-mix(in srgb, var(--current-color, #3db4f2) 55%, #ffffff);
   }
   .ep-note {
     font-size: 1.1rem;
@@ -314,6 +356,8 @@
     }
   }
   :global(:root.phone) .ep-card {
+    gap: 6px;
+    padding-right: 6px;
     min-height: 44px;
     border-radius: 0.4rem;
     transition: background-color 0.12s ease;
@@ -323,15 +367,17 @@
   }
   :global(:root.phone) .ep-main {
     border-radius: 0.4rem;
-    transition: background-color 0.12s ease;
+    transition: background-color 0.12s ease, transform 95ms ease;
   }
   :global(:root.phone) .ep-main:not(:disabled):active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
+    transform: scale(0.985);
   }
   :global(:root.phone) .ep-dot {
     width: 8px;
     height: 8px;
     margin: 0 4px;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
   }
   :global(:root.phone) .ep-main {
     gap: 10px;
@@ -369,12 +415,25 @@
     width: 36px;
     height: 36px;
     margin-left: 4px;
-    border-radius: 0.4rem;
+    border-radius: 0.4rem !important;
+    color: var(--phone-danger-text, hsl(352, 90%, 76%));
     scale: 1 !important;
+    transition: background-color 0.12s ease, transform 95ms ease;
+  }
+  :global(:root.phone) .ep-delete :global(svg) {
+    width: 16px;
+    height: 16px;
   }
   :global(:root.phone) .ep-delete:active {
     background: var(--gray-color-light) !important;
     color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    transform: scale(0.9);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(:root.phone) .ep-main:not(:disabled):active,
+    :global(:root.phone) .ep-delete:active {
+      transform: none;
+    }
   }
   :global(:root.phone) .ep-delete::after {
     content: '';

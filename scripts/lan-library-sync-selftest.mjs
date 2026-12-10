@@ -8,6 +8,8 @@
  *     - Automatic HTTP snapshot convergence when a new peer joins the network later
  *     - Large batch update fallback via `changed` + HTTP snapshot exchange
  *     - Strict LAN-only IP filtering (public IPs rejected)
+ *  4. "My calendar" watch schedules (`watchCalendar`): validation, limits, tombstones, register merges, compact deltas,
+ *     and live delivery between peers
  *
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/lan-library-sync-selftest.mjs
  */
@@ -33,8 +35,18 @@ const {
   isPrivateLanOrLoopback,
   sanitizeLibrarySyncPayload,
   mergeLibrarySyncPayloads,
-  emptyLibrarySyncSnapshot
+  emptyLibrarySyncSnapshot,
+  parseLanSyncPacket,
+  sanitizeWatchPlan,
+  sanitizeWatchCalendar,
+  mergeWatchCalendars,
+  diffWatchCalendarSnapshots,
+  MAX_CALENDAR_PLANS,
+  MAX_CALENDAR_EXCEPTIONS,
+  MAX_CALENDAR_DELETED,
+  LAN_SYNC_MAGIC
 } = await import('../common/modules/lanSync/protocol.js')
+const { nextPlanTimestamp, nextFieldTimestamp, deleteTimestamp } = await import('../common/modules/seasonal/watchCalendarCore.js')
 const { createLanSyncService } = await import('../electron/src/main/lanSync/service.js')
 const cacheModule = await import('../common/modules/cache.js')
 await cacheModule.cache.isReady
@@ -302,6 +314,241 @@ await check('live multi-peer LAN broadcast syncs library entries, episode minute
     peerA.broadcastDelta({ localList: { entries: bulkEntries, deleted: {}, clearedAt: 0 }, progress: [], progressResets: {} })
     const gotBulkOnC = await waitUntil(() => Object.keys(peerC.getSnapshot().localList?.entries || {}).length >= 31)
     assert.equal(gotBulkOnC, true, 'Large library update must converge via HTTP snapshot pull')
+  } finally {
+    await peerA.destroy()
+    await peerB.destroy()
+    await peerC.destroy()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// "My calendar" watch schedules (`watchCalendar`)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A valid watch schedule; `o` overrides fields (undefined removes one). */
+function calPlan (o = {}) {
+  const plan = {
+    id: 'local:101',
+    mediaId: 101,
+    owner: 'local',
+    kind: 'weekly',
+    weekdays: [2, 5],
+    time: '20:00',
+    episodesPerSession: 2,
+    progressMode: 'plan',
+    nextEpisode: 5,
+    nextEpisodeUpdatedAt: 1000,
+    startDate: '2026-11-30',
+    exceptions: {},
+    meta: { title: { userPreferred: 'Alpha' }, episodes: 12 },
+    createdAt: 1000,
+    updatedAt: 1000,
+    ...o
+  }
+  for (const k of Object.keys(plan)) if (plan[k] === undefined) delete plan[k]
+  return plan
+}
+const cal = (...plans) => ({ version: 1, plans: Object.fromEntries(plans.map((p) => [p.id, p])), deleted: {} })
+
+await check('watchCalendar: permanent id validated against the show, owner may differ after a rebind', () => {
+  assert.ok(sanitizeWatchPlan(calPlan()))
+  assert.ok(sanitizeWatchPlan(calPlan({ id: 'ani:5:101' })))
+  assert.ok(sanitizeWatchPlan(calPlan({ id: 'mal:9:101', owner: 'mal:9' })))
+  assert.equal(sanitizeWatchPlan(calPlan({ owner: 'ani:7' })).id, 'local:101', 'a rebound schedule keeps its first id')
+  assert.equal(sanitizeWatchPlan(calPlan({ id: 'local:102' })), null, 'the id names another show')
+  assert.equal(sanitizeWatchPlan(calPlan({ id: 'ani:x:101' })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ id: '__proto__' })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ owner: 'google:1' })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ weekdays: [] })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ kind: 'once', date: '2026-02-30' })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ time: '25:00' })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ startDate: undefined })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ createdAt: 0 })), null)
+  assert.equal(sanitizeWatchPlan(calPlan({ progressMode: 'other' })), null)
+  const clean = sanitizeWatchPlan(calPlan({ episodesPerSession: 40, weekdays: [5, 2, 9, 2], time: null, extra: 'x', exceptions: { bad: { action: 'skip', updatedAt: 5 }, '2026-12-08': { action: 'skip', updatedAt: 1500 }, '2026-12-11': { action: 'nope', updatedAt: 5 } } }))
+  assert.equal(clean.episodesPerSession, 12)
+  assert.deepEqual(clean.weekdays, [2, 5])
+  assert.equal(clean.time, null)
+  assert.equal('extra' in clean, false)
+  assert.deepEqual(Object.keys(clean.exceptions), ['2026-12-08'])
+  assert.equal(sanitizeWatchPlan(calPlan({ progressMode: 'list' })).nextEpisode, undefined, 'list schedules carry no next episode')
+})
+
+await check('watchCalendar: limits (200 schedules, 60 exceptions by day then key, 500 tombstones)', () => {
+  const plans = []
+  for (let i = 1; i <= MAX_CALENDAR_PLANS + 5; i++) plans.push(calPlan({ id: `local:${i}`, mediaId: i, updatedAt: 1000 + i }))
+  const big = sanitizeWatchCalendar({ plans })
+  assert.equal(Object.keys(big.plans).length, MAX_CALENDAR_PLANS)
+  assert.equal(big.plans['local:1'], undefined, 'the oldest schedules go first')
+  assert.ok(big.plans[`local:${MAX_CALENDAR_PLANS + 5}`])
+
+  const exceptions = {}
+  for (let d = 1; d <= 31; d++) {
+    const day = `2026-12-${String(d).padStart(2, '0')}`
+    exceptions[day] = { action: 'skip', updatedAt: 2000 + d }
+    exceptions[`add:${day}`] = { action: 'add', updatedAt: 3000 + d }
+    if (d <= 8) exceptions[`2026-11-${String(d + 10).padStart(2, '0')}`] = { action: 'move', toDate: '2027-01-0' + (d % 9 || 1), updatedAt: 4000 + d }
+  }
+  const pruned = sanitizeWatchPlan(calPlan({ exceptions }))
+  const keys = Object.keys(pruned.exceptions)
+  assert.equal(keys.length, MAX_CALENDAR_EXCEPTIONS)
+  assert.ok(keys.includes('2026-11-11'), 'a move into January is kept by its new day')
+  assert.ok(!keys.includes('2026-12-01') && !keys.includes('add:2026-12-01'), 'the oldest days go')
+  const effective = (k) => pruned.exceptions[k].toDate || k.replace(/^add:/, '')
+  const minKept = keys.map(effective).sort()[0]
+  assert.ok(Object.keys(exceptions).filter((k) => !keys.includes(k)).every((k) => (exceptions[k].toDate || k.replace(/^add:/, '')) <= minKept))
+  // The same 60 on every device, whichever order they arrive in.
+  const reversed = Object.fromEntries(Object.entries(exceptions).reverse())
+  assert.deepEqual(Object.keys(sanitizeWatchPlan(calPlan({ exceptions: reversed })).exceptions).sort(), keys.slice().sort())
+  const viaMerge = mergeWatchCalendars(cal(calPlan({ exceptions: Object.fromEntries(Object.entries(exceptions).slice(0, 40)) })), cal(calPlan({ exceptions: Object.fromEntries(Object.entries(exceptions).slice(40)) })))
+  assert.deepEqual(Object.keys(viaMerge.watchCalendar.plans['local:101'].exceptions).sort(), keys.slice().sort(), 'a merge prunes the same way')
+
+  const deleted = {}
+  for (let i = 1; i <= MAX_CALENDAR_DELETED + 20; i++) deleted[`local:${i}`] = 5000 + i
+  const tombs = sanitizeWatchCalendar({ plans: {}, deleted })
+  assert.equal(Object.keys(tombs.deleted).length, MAX_CALENDAR_DELETED)
+  assert.equal(tombs.deleted['local:1'], undefined, 'the oldest tombstones are evicted')
+  assert.equal(tombs.deleted[`local:${MAX_CALENDAR_DELETED + 20}`], 5000 + MAX_CALENDAR_DELETED + 20)
+})
+
+await check('watchCalendar: delete-only deltas travel and remove the schedule', () => {
+  const delta = { version: 1, plans: {}, deleted: { 'local:101': 1500 } }
+  assert.deepEqual(sanitizeWatchCalendar(delta), delta, 'kept although it has no schedules')
+  assert.equal(sanitizeWatchCalendar({ version: 1, plans: {}, deleted: {} }), null)
+  const pkt = parseLanSyncPacket(JSON.stringify({ magic: LAN_SYNC_MAGIC, type: 'delta', deviceId: 'p', delta: { localList: null, progress: [], progressResets: {}, watchCalendar: delta } }))
+  assert.deepEqual(pkt.delta.watchCalendar, delta)
+  const base = { ...emptyLibrarySyncSnapshot(), watchCalendar: cal(calPlan({ updatedAt: 1400 })) }
+  const res = mergeLibrarySyncPayloads(base, { watchCalendar: delta })
+  assert.equal(res.changed, true)
+  assert.deepEqual(res.snapshot.watchCalendar, delta)
+  assert.equal(mergeLibrarySyncPayloads(res.snapshot, { watchCalendar: delta }).changed, false, 'idempotent')
+  assert.equal(emptyLibrarySyncSnapshot().watchCalendar, null)
+  assert.equal('settings' in sanitizeLibrarySyncPayload({ settings: { a: 1 }, watchCalendar: delta }), false)
+})
+
+await check('watchCalendar: only plan.updatedAt decides against a tombstone; clearing one is a change on both sides', () => {
+  const plan = calPlan({ updatedAt: 1400, exceptions: { '2026-12-08': { action: 'skip', updatedAt: 9000 }, '2026-12-11': { action: 'skip', updatedAt: 1200 } } })
+  // A tombstone as new as updatedAt wins even though an exception is newer.
+  const gone = mergeWatchCalendars(cal(plan), { version: 1, plans: {}, deleted: { 'local:101': 1400 } })
+  assert.equal(gone.watchCalendar.plans['local:101'], undefined)
+  assert.equal(gone.changed, true)
+  // A schedule newer than the tombstone (Undo of the delete) clears it, on this side...
+  const undone = calPlan({ updatedAt: 1501, exceptions: { '2026-12-08': { action: 'skip', updatedAt: 1501 }, '2026-12-11': { action: 'skip', updatedAt: 1200 } } })
+  const tombOnly = { version: 1, plans: {}, deleted: { 'local:101': 1500 } }
+  const a = mergeWatchCalendars(tombOnly, cal(undone))
+  assert.equal(a.changed, true)
+  assert.equal(a.watchCalendar.deleted['local:101'], undefined)
+  assert.deepEqual(Object.keys(a.watchCalendar.plans['local:101'].exceptions), ['2026-12-08'], 'exceptions no newer than the tombstone are dropped')
+  // ...and on the side that holds both the schedule and an old tombstone.
+  const both = { version: 1, plans: { 'local:101': undone }, deleted: { 'local:101': 1500 } }
+  const b = mergeWatchCalendars(both, cal(undone))
+  assert.equal(b.changed, true, 'clearing a tombstone this side held is a change')
+  assert.equal(b.watchCalendar.deleted['local:101'], undefined)
+  // Delete timestamps stay newer than every register.
+  assert.equal(deleteTimestamp(plan, 0), 9001)
+})
+
+await check('watchCalendar: lagging clock edits still win; registers merge independently of the core', () => {
+  const older = calPlan({ updatedAt: 5000, time: '20:00' })
+  const lagging = { ...older, time: '21:00', updatedAt: nextPlanTimestamp(older, 3000) }
+  assert.equal(lagging.updatedAt, 5001)
+  assert.equal(mergeWatchCalendars(cal(older), cal(lagging)).watchCalendar.plans['local:101'].time, '21:00')
+  assert.equal(mergeWatchCalendars(cal(lagging), cal(older)).watchCalendar.plans['local:101'].time, '21:00')
+  // Owner-only group register: the owner's later write wins even when the other copy has the newer core.
+  const owner = calPlan({ owner: 'ani:1', id: 'ani:1:101', group: true, groupUpdatedAt: 7000, updatedAt: 5000 })
+  const otherCore = calPlan({ owner: 'ani:1', id: 'ani:1:101', group: false, groupUpdatedAt: 6000, updatedAt: 8000, time: '19:00' })
+  const m1 = mergeWatchCalendars(cal(owner), cal(otherCore)).watchCalendar.plans['ani:1:101']
+  const m2 = mergeWatchCalendars(cal(otherCore), cal(owner)).watchCalendar.plans['ani:1:101']
+  assert.deepEqual([m1.group, m1.groupUpdatedAt, m1.time, m1.updatedAt], [true, 7000, '19:00', 8000])
+  assert.deepEqual(m1, m2, 'same result in either order')
+  // nextEpisode register: newest wins; exceptions per key.
+  const p1 = calPlan({ nextEpisode: 7, nextEpisodeUpdatedAt: 4000, exceptions: { '2026-12-08': { action: 'done', epStart: 5, epEnd: 6, updatedAt: 4000 } } })
+  const p2 = calPlan({ nextEpisode: 6, nextEpisodeUpdatedAt: 3000, updatedAt: 6000, exceptions: { '2026-12-11': { action: 'skip', updatedAt: nextFieldTimestamp(p1, 0, 3500) } } })
+  const m = mergeWatchCalendars(cal(p1), cal(p2)).watchCalendar.plans['local:101']
+  assert.equal(m.nextEpisode, 7)
+  assert.deepEqual(Object.keys(m.exceptions).sort(), ['2026-12-08', '2026-12-11'])
+})
+
+await check('watchCalendar: a winning list-mode core strips the plan-only next episode', () => {
+  const planMode = calPlan({ nextEpisode: 9, nextEpisodeUpdatedAt: 9000, updatedAt: 2000 })
+  const listMode = calPlan({ progressMode: 'list', nextEpisode: undefined, nextEpisodeUpdatedAt: undefined, updatedAt: 3000 })
+  const m = mergeWatchCalendars(cal(planMode), cal(listMode)).watchCalendar.plans['local:101']
+  assert.equal(m.progressMode, 'list')
+  assert.equal('nextEpisode' in m, false)
+  assert.equal('nextEpisodeUpdatedAt' in m, false)
+  const back = mergeWatchCalendars(cal(listMode), cal({ ...planMode, updatedAt: 4000 })).watchCalendar.plans['local:101']
+  assert.equal(back.nextEpisode, 9)
+})
+
+await check('watchCalendar: a recreated schedule purges only strictly older exceptions and registers', () => {
+  const old = calPlan({ createdAt: 1000, updatedAt: 1200, group: true, groupUpdatedAt: 1100, exceptions: { '2026-12-08': { action: 'skip', updatedAt: 1999 }, '2026-12-11': { action: 'skip', updatedAt: 2000 } } })
+  const fresh = calPlan({ createdAt: 2000, updatedAt: 2000, group: false, groupUpdatedAt: 2000, nextEpisode: 1, nextEpisodeUpdatedAt: 2000 })
+  const m = mergeWatchCalendars(cal(old), cal(fresh)).watchCalendar.plans['local:101']
+  assert.equal(m.createdAt, 2000)
+  assert.deepEqual(Object.keys(m.exceptions), ['2026-12-11'], 'equal to createdAt survives (strict <)')
+  assert.deepEqual([m.group, m.groupUpdatedAt, m.nextEpisode], [false, 2000, 1])
+})
+
+await check('watchCalendar: compact deltas leave out unchanged meta and exceptions, and merge back whole', () => {
+  const prev = cal(calPlan({ exceptions: { '2026-12-08': { action: 'skip', updatedAt: 1100 } } }), calPlan({ id: 'local:202', mediaId: 202 }))
+  const next = cal(calPlan({ exceptions: { '2026-12-08': { action: 'skip', updatedAt: 1100 }, '2026-12-11': { action: 'move', toDate: '2026-12-12', updatedAt: 1300 } } }))
+  next.deleted['local:202'] = 1400
+  const delta = diffWatchCalendarSnapshots(prev, next)
+  assert.deepEqual(Object.keys(delta.plans), ['local:101'])
+  assert.equal('meta' in delta.plans['local:101'], false)
+  assert.deepEqual(Object.keys(delta.plans['local:101'].exceptions), ['2026-12-11'])
+  assert.deepEqual(delta.deleted, { 'local:202': 1400 })
+  assert.ok(JSON.stringify({ localList: null, progress: [], progressResets: {}, watchCalendar: delta }).length < 1200)
+  const applied = mergeWatchCalendars(prev, delta).watchCalendar
+  assert.deepEqual(applied, sanitizeWatchCalendar(next), 'the peer ends where the sender is (meta kept from its own copy)')
+  assert.equal(diffWatchCalendarSnapshots(next, next), null)
+  const fresh = diffWatchCalendarSnapshots(null, next)
+  assert.ok(fresh.plans['local:101'].meta, 'a new schedule travels with its meta')
+})
+
+await check('watchCalendar: Undo of a delete and Undo of an exception converge on every peer', () => {
+  const plan = calPlan({ updatedAt: 1000, exceptions: { '2026-12-08': { action: 'skip', updatedAt: 1100 } } })
+  const del = deleteTimestamp(plan, 0)
+  const peerB = mergeWatchCalendars(cal(plan), { version: 1, plans: {}, deleted: { 'local:101': del } }).watchCalendar
+  assert.equal(peerB.plans['local:101'], undefined)
+  const restored = { ...plan, updatedAt: del + 1, exceptions: { '2026-12-08': { action: 'skip', updatedAt: del + 1 } } }
+  const peerA = { version: 1, plans: { 'local:101': restored }, deleted: {} }
+  const b2 = mergeWatchCalendars(peerB, peerA).watchCalendar
+  const a2 = mergeWatchCalendars(peerA, peerB).watchCalendar
+  assert.deepEqual(b2, a2)
+  assert.equal(b2.plans['local:101'].createdAt, 1000, 'creation time kept')
+  assert.equal(b2.plans['local:101'].exceptions['2026-12-08'].action, 'skip')
+  // Undo of a skip: an open slot stamped newer than the skip.
+  const skipped = calPlan({ exceptions: { '2026-12-11': { action: 'skip', updatedAt: 3000 } } })
+  const undoSkip = calPlan({ exceptions: { '2026-12-11': { action: 'cleared', updatedAt: 3001 } } })
+  assert.equal(mergeWatchCalendars(cal(skipped), cal(undoSkip)).watchCalendar.plans['local:101'].exceptions['2026-12-11'].action, 'cleared')
+  assert.equal(mergeWatchCalendars(cal(undoSkip), cal(skipped)).watchCalendar.plans['local:101'].exceptions['2026-12-11'].action, 'cleared')
+})
+
+await check('watchCalendar: live peers exchange schedules, deletes and late joins over the network', async () => {
+  const TEST_UDP_PORT = 41297
+  const peerA = createLanSyncService({ port: TEST_UDP_PORT, deviceId: 'cal-peer-a', deviceName: 'Cal PC', deviceKind: 'desktop', onRemoteUpdate: () => {} })
+  const peerB = createLanSyncService({ port: TEST_UDP_PORT, deviceId: 'cal-peer-b', deviceName: 'Cal Phone', deviceKind: 'mobile', onRemoteUpdate: () => {} })
+  const peerC = createLanSyncService({ port: TEST_UDP_PORT, deviceId: 'cal-peer-c', deviceName: 'Cal TV', deviceKind: 'tv', onRemoteUpdate: () => {} })
+  try {
+    await peerA.start()
+    await peerB.start()
+    const plan = calPlan({ id: 'local:154587', mediaId: 154587, updatedAt: 2000, nextEpisodeUpdatedAt: 2000 })
+    peerA.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: cal(plan) })
+    assert.equal(await waitUntil(() => Boolean(peerB.getSnapshot().watchCalendar?.plans?.['local:154587'])), true, 'Peer B receives the schedule')
+    assert.equal(peerB.getSnapshot().watchCalendar.plans['local:154587'].nextEpisode, 5)
+
+    const skip = { version: 1, plans: { 'local:154587': { ...plan, meta: undefined, exceptions: { '2026-12-11': { action: 'skip', updatedAt: 2100 } } } }, deleted: {} }
+    peerB.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: skip })
+    assert.equal(await waitUntil(() => peerA.getSnapshot().watchCalendar?.plans?.['local:154587']?.exceptions?.['2026-12-11']?.action === 'skip'), true, 'Peer A receives the skip')
+    assert.ok(peerA.getSnapshot().watchCalendar.plans['local:154587'].meta, 'meta kept from its own copy')
+
+    await peerC.start()
+    assert.equal(await waitUntil(() => peerC.getSnapshot().watchCalendar?.plans?.['local:154587']?.exceptions?.['2026-12-11']?.action === 'skip'), true, 'a late peer converges')
+
+    peerA.broadcastDelta({ localList: null, progress: [], progressResets: {}, watchCalendar: { version: 1, plans: {}, deleted: { 'local:154587': 2200 } } })
+    assert.equal(await waitUntil(() => !peerB.getSnapshot().watchCalendar?.plans?.['local:154587'] && !peerC.getSnapshot().watchCalendar?.plans?.['local:154587']), true, 'the delete reaches every peer')
+    assert.equal(peerB.getSnapshot().watchCalendar.deleted['local:154587'], 2200)
   } finally {
     await peerA.destroy()
     await peerB.destroy()

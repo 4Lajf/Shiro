@@ -53,6 +53,37 @@ export const RemoteDiscovery = {
       return []
     }
   },
+  mediaServerFetch: (opts) => RemoteDiscoveryPlugin.mediaServerFetch(opts),
+  startRemoteEvents: (opts) => RemoteDiscoveryPlugin.startRemoteEvents(opts).catch((err) => ({ ok: false, error: String(err?.message || err) })),
+  stopRemoteEvents: () => RemoteDiscoveryPlugin.stopRemoteEvents().catch(() => ({ ok: false })),
+  onRemoteSseEvent: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('remoteSseEvent', (ev) => {
+      if (!removed && ev) callback(ev)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  },
+  onRemoteSseState: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('remoteSseState', (ev) => {
+      if (!removed && ev) callback(ev)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  },
   wakeOnLan: async (mac) => {
     try {
       return await RemoteDiscoveryPlugin.wakeOnLan({ mac })

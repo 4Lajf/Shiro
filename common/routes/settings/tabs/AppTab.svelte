@@ -197,6 +197,7 @@
 
   export let version = ''
   export let settings
+  export let simple = false
 
   let loginItem = { supported: false, openAtLogin: false, startMinimized: false }
   let loginItemBusy = false
@@ -261,7 +262,9 @@
     })
   }
 </script>
-<h4 class='mb-10 font-weight-bold'>App</h4>
+{#if !simple}
+  <h4 class='mb-10 font-weight-bold'>App</h4>
+{/if}
 
 <SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
   <div class='backup-btn-row'>
@@ -331,6 +334,7 @@
 
 <LocalListCard />
 
+{#if !simple}
 <SettingCard title='Pop-up messages' description='Which pop-up messages the app shows.'>
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Pop-up messages' options={TOASTS_OPTIONS} bind:value={settings.toasts} />
 </SettingCard>
@@ -338,6 +342,7 @@
 <SettingCard title='Show details' description='Full loads more about each show at once: pages load slower, but the app asks AniList less often later.'>
   <SelectMenu variant='control' class='bg-dark mw-180 w-180' label='Show details' options={QUERY_COMPLEXITY_OPTIONS} bind:value={settings.queryComplexity} />
 </SettingCard>
+{/if}
 
 <ForkCard />
 
@@ -360,6 +365,7 @@
   </div>
 </SettingCard>
 
+{#if !simple}
 <SettingCard title='Reset notifications' description='Clears all notifications. Older ones may show again.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => { resetNotifications(); toast.success('Notifications reset') }} class='btn btn-primary d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
@@ -433,6 +439,7 @@
 
 {#if !SUPPORTS.isTV}
   <ChangelogTab {version} class='d-lg-none' />
+{/if}
 {/if}
 
 <style>

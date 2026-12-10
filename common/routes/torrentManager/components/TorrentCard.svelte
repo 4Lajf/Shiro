@@ -64,11 +64,11 @@
       {#if resolvedId && $mediaCache[resolvedId]}
         <div class='font-weight-bold line-2 overflow-hidden d-flex align-items-center justify-content-center' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}`} data-tip-overflow>
           {#if episodeRange || episode || episode === 0}
-            <span class='mr-2 d-inline-flex align-items-center justify-content-center align-middle bg-primary-dim px-3 rounded mb-5' title={`Episode ${episodeRange || episode}`}><Clapperboard size='2rem' class='mr-5'/><span class='mt-2 mr-2'>{episodeRange || episode}</span></span>
+            <span class='mr-2 d-inline-flex align-items-center justify-content-center align-middle bg-dark-very-light px-3 rounded mb-5' title={`Episode ${episodeRange || episode}`}><Clapperboard size='2rem' class='mr-5'/><span class='mt-2 mr-2'>{episodeRange || episode}</span></span>
           {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
-            <span class='mr-2 d-inline-flex align-items-center align-middle bg-primary-dim px-3 py-3 rounded mb-5' title='Movie'><Projector size='2rem'/></span>
+            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5' title='Movie'><Projector size='2rem'/></span>
           {:else}
-            <span class='mr-2 d-inline-flex align-items-center align-middle bg-primary-dim px-3 py-3 rounded mb-5' title='Batch'><Database size='2rem'/></span>
+            <span class='mr-2 d-inline-flex align-items-center align-middle bg-dark-very-light px-3 py-3 rounded mb-5' title='Batch'><Database size='2rem'/></span>
           {/if}
           <span>{anilistClient.title($mediaCache[resolvedId])}</span>
         </div>
@@ -165,6 +165,5 @@
   }
   .option:hover {
     background-color: var(--dark-color-light);
-    border: .1rem solid var(--highlight-color) !important;
   }
 </style>

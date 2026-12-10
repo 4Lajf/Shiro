@@ -621,19 +621,6 @@ export function capitalize(str) {
   return str?.replace(/\b\w/g, char => char.toUpperCase())
 }
 
-export function throttle (fn, time) {
-  let wait = false
-  return (...args) => {
-    if (!wait) {
-      fn(...args)
-      wait = true
-      setTimeout(() => {
-        wait = false
-      }, time).unref?.()
-    }
-  }
-}
-
 export function debounce (fn, time = 0) {
   let timeout
   return (...args) => {
@@ -910,7 +897,6 @@ export const defaults = {
   dhtPort: 0,
   missingFont: true,
   maxConns: 100,
-  subtitleRenderHeight: SUPPORTS.isAndroid ? '720' : '0',
   subtitleLanguage: 'eng',
   audioLanguage: 'jpn',
   torrentProvider: [],
@@ -929,6 +915,7 @@ export const defaults = {
   queryComplexity: 'Complex',
   showLabels: true,
   expandingSidebar: false,
+  advancedSettingsDefault: false,
   torrentPathNew: undefined,
   // The viewer answered where downloads go (a folder, or the temporary one for now): the question is not asked again.
   downloadFolderAsked: false,
@@ -1128,9 +1115,7 @@ export const notifyDefaults = {
 export const subtitleExtensions = ['srt', 'vtt', 'ass', 'ssa', 'sub', 'txt']
 export const subRx = new RegExp(`.(${subtitleExtensions.join('|')})$`, 'i')
 
-export const videoExtensions = VIDEO_FILE_EXTENSIONS
 export const videoRx = videoFileRx
 
 // freetype supported
 export const fontExtensions = ['ttf', 'ttc', 'woff', 'woff2', 'otf', 'cff', 'otc', 'pfa', 'pfb', 'pcf', 'fnt', 'bdf', 'pfr', 'eot']
-export const fontRx = new RegExp(`.(${fontExtensions.join('|')})$`, 'i')

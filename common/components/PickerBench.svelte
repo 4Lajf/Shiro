@@ -119,10 +119,10 @@
     display: inline-flex;
     align-items: center;
     padding: 0.25rem 0.65rem;
-    border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.1);
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    color: #fff;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.05rem;
     font-weight: 700;
     letter-spacing: 0.07em;
@@ -167,10 +167,10 @@
     width: 3.1rem;
     height: 3.1rem;
     padding: 0;
-    border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(232, 232, 234, 0.84);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.84);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -178,12 +178,11 @@
     flex-shrink: 0;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
   .bench-icon-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.13);
+    color: hsl(var(--white-color-hsl));
   }
   .bench-icon-btn:focus:not(:focus-visible) {
     outline: none;

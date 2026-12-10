@@ -29,5 +29,4 @@
   --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
   --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 11%;
   --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
-  --phone-press-filled: hsl(216, 8%, 36%);
 }

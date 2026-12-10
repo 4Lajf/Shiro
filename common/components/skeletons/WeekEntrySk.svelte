@@ -87,4 +87,31 @@
     width: 5.8rem;
     height: 1.65rem;
   }
+
+  /* Mirrors WeekEntry.svelte :root.phone borderless card geometry (6.6rem poster + 8px padding + 10px gap). */
+  :global(:root.phone) .week-entry {
+    column-gap: 10px;
+    padding: 8px;
+    border-radius: 0.4rem;
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone) .body {
+    gap: 5px;
+    padding-top: 1px;
+  }
+  :global(:root.phone) .sk-clock {
+    width: 42px;
+    height: 14px;
+  }
+  :global(:root.phone) .sk-ep {
+    width: 52px;
+    height: 12px;
+  }
+  :global(:root.phone) .sk-title {
+    height: 13px;
+  }
+  :global(:root.phone) .sk-chip {
+    width: 56px;
+    height: 17px;
+  }
 </style>

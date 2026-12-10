@@ -188,23 +188,22 @@
     align-items: center;
     justify-content: center;
     height: 3.4rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.04);
-    color: rgba(255, 255, 255, 0.85);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.85);
     font-size: 1.3rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .episode-choice:hover {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.2);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .episode-choice.current {
-    background: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.3);
-    color: #fff;
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
 </style>

@@ -38,7 +38,7 @@ export default class Protocol {
     show: () => ipcMain.emit('electron:showAndFocus')
   }
 
-  protocolRx = /^shiru:\/\/([a-z0-9]+)\/(.*)$/i
+  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
 
   /**
    * @param {import('electron').BrowserWindow} window
@@ -222,7 +222,7 @@ export default class Protocol {
       const key = match[1].toLowerCase()
       if (Object.hasOwn(this.protocolMap, key)) {
         try {
-          this.protocolMap[key](match[2], !fromApp)
+          this.protocolMap[key](match[2] ?? match[3] ?? '', !fromApp)
         } catch {}
       }
     }

@@ -442,15 +442,14 @@
   .banner-btn.floating-btn {
     height: 3.6rem;
     padding: 0 1rem 0 1.2rem;
-    border-radius: 0.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    border: 0;
     box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5);
   }
   .banner-btn.floating-btn:hover,
   .banner-btn.floating-btn[aria-expanded='true'] {
     background: var(--dark-color-very-light, #25282d);
-    border-color: rgba(255, 255, 255, 0.22);
   }
 
   .banner-btn:focus:not(:focus-visible),
@@ -536,7 +535,7 @@
     right: 0;
     bottom: 0;
     height: 3.2rem;
-    background: linear-gradient(rgba(32, 35, 39, 0), var(--dark-color-light, #202327));
+    background: linear-gradient(hsla(var(--dark-color-light-hsl), 0), var(--dark-color-light));
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.15s ease;

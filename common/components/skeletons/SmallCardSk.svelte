@@ -8,7 +8,7 @@
 </script>
 
 <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct content-visibility-auto' class:seasonal-card-ct={grid} aria-hidden='true'>
-  <div class='item load-in d-flex flex-column h-full small-card'>
+  <div class='item load-in d-flex flex-column small-card'>
     {#if showAiringLine}
       <div class='d-flex justify-content-center align-items-center w-full sk-airing-wrap'>
         <div class='skeloader rounded bg-ske sk-airing' />
@@ -29,11 +29,11 @@
 <style>
   .sk-airing-wrap {
     padding-bottom: 1rem;
-    min-height: 2.6rem;
+    min-height: 2.44rem;
   }
   .sk-airing {
     width: 68%;
-    height: 1.3rem;
+    height: 1.2rem;
   }
   .img {
     width: 100%;
@@ -78,29 +78,45 @@
     border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
 
-  /* Android Phone: matches SmallCard.svelte 3-column proportions cleanly. */
+  /* Android Phone: matches SmallCard.svelte & MissedPosterCard.svelte cover proportions, 0.4rem radius, and 34px/14px text slots. */
+  :global(:root.phone) .small-card-ct {
+    align-items: stretch;
+  }
   :global(:root.phone) .item {
     overflow: hidden;
     aspect-ratio: auto !important;
+    height: auto !important;
+    align-self: stretch;
+  }
+  :global(:root.phone) .sk-airing-wrap {
+    padding-bottom: 6px;
+    min-height: 21px;
+  }
+  :global(:root.phone) .sk-airing {
+    height: 11px;
   }
   :global(:root.phone) .img {
-    aspect-ratio: 7 / 10;
-    border-radius: 10px !important;
+    aspect-ratio: 161 / 230;
+    border-radius: 0.4rem !important;
   }
   :global(:root.phone) .sk-titles {
-    margin-top: 6px;
-    padding-top: 0;
-    gap: 5px;
+    margin-top: 5px;
+    padding-top: 2px;
+    min-height: 34px;
+    gap: 6px;
+    flex-shrink: 0;
   }
   :global(:root.phone) .sk-title {
     height: 12px;
   }
   :global(:root.phone) .sk-meta-row {
-    margin-top: 6px !important;
+    margin-top: 4px !important;
     padding-top: 0;
+    min-height: 14px;
+    flex-shrink: 0;
   }
   :global(:root.phone) .sk-meta-left,
   :global(:root.phone) .sk-meta-right {
-    height: 10px;
+    height: 11px;
   }
 </style>
