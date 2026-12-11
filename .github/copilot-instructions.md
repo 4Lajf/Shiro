@@ -1,6 +1,6 @@
 # Shiru Repository Instructions
 
-- Read `CLAUDE.md` for working rules and check the relevant section(s) of `docs/foundation/active-rules.md` for owner decisions before making changes (do not load the 274 KB historical log `docs/foundation/archive/02-decisions-log.md` for routine tasks).
-- **Before creating or editing any UI (`common/**/*.svelte` or CSS):** read `docs/design-canvas.md` (Shiru's shared design canvas, also rendered live in UI Kit → Design canvas at `common/routes/showcase/scenes/DesignCanvasScene.svelte`).
-- Never introduce Quartermoon default blue (`btn-primary`, `badge-primary`, `bg-primary`, `text-primary`) outside `SettingsPage.svelte`, never add borders/outlines to buttons or note chips, never use `999px` pill shapes on buttons/chips, and always use Shiru's Dark/AMOLED CSS variables.
-- **Finalized-feature E2E policy (R530):** Write full multi-tier E2E tests (`pnpm test`, `pnpm test:e2e`, Android JUnit, `scripts/hardware-release-smoke.mjs`) only when the owner confirms a feature is finalized — not during iteration; ask him if a feature looks finished and he hasn't said whether it is finalized (details in `AGENTS.md`).
+- Read `CLAUDE.md` for standing working rules, `AGENTS.md` for the UI/testing checklist, and the relevant section(s) of `docs/foundation/active-rules.md` for owner decisions (do not load the historical log `docs/foundation/archive/02-decisions-log.md` for routine tasks).
+- **Before creating or editing any UI (`common/**/*.svelte` or CSS):** read `docs/design-canvas.md` (live preview in UI Kit → Design canvas at `common/routes/showcase/scenes/DesignCanvasScene.svelte`).
+- Key UI guardrails: never use `btn-primary` / `badge-primary` / `bg-primary` / `text-primary` / `--primary-color` outside `SettingsPage.svelte`, keep buttons and chips borderless (`border: 0`) and rounded-rectangle (`var(--base-border-radius)`), use Dark/AMOLED CSS variables, never use em dashes (`—` / `&mdash;`) in user-facing copy, and keep modal/card headers left-aligned (`R532`).
+- Follow the finalized-feature E2E and lean, component-agnostic guardrail policy (`R530`, `R531`) in `CLAUDE.md` and `AGENTS.md`.

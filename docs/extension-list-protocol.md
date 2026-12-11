@@ -63,9 +63,8 @@ Static import-graph scan of the matching/verification pipeline shows that almost
 
 | Layer | Pure ES Modules (Worker-ready as-is) | Node-only Modules (require thin Worker adapter) |
 | --- | --- | --- |
-| **Core matcher, identity, verification & ranking (`common/modules/seasonal/grab/`)** | **95 / 95** production modules (100% pure JS — only `selftest.mjs` imports `node:assert/strict`) | **0** production modules |
-| **Feed & HTTP parsers (`electron/src/main/seasonal/`)** | **16 / 20** modules (RSS/HTML/JSON/Torznab/Newznab parsers, health & retry helpers) | **4** disk/socket modules (`ledger.js`, `newznab.js`, `nntp.js`, `usenetFetch.js` using `node:fs`/`node:net`/`node:tls`) |
-| **Server orchestration (`anime-release-index/src/live/`)** | **49** pure helper modules (`answer-verdict`, `listed-trust`, `prefs`, `rank-gate`, `row-delivery`, `trusted-by`, `view-page`, etc.) | Server-only persistence/crawl/worker-thread/SQLite/gzip storage modules |
+| **Core matcher, identity, verification & ranking (`common/modules/seasonal/grab/`)** | **75 / 75** production modules (100% pure JS — only `selftest.mjs` imports `node:assert/strict`) | **0** production modules |
+| **Feed, ledger & Usenet helpers (`electron/src/main/seasonal/`)** | **11** main-process modules (`ipc.js`, `ledger.js`, `newznab.js`, `nntp.js`, `par2.js`, `usenetFetch.js`, etc.) | Disk/socket modules use `node:fs`/`node:net`/`node:tls` |
 
 ### Thin Adapters Needed for a 100% Local Worker Extension
 

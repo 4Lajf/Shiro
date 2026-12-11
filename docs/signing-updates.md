@@ -62,7 +62,6 @@ It needs the `gh` program (GitHub's command line tool), signed in once with `gh 
 
 ## Good to know
 
-- The fork has not published a release yet (none listed on 2026-11-12), so the very first one can already carry notes.
 - A Shiru installed before the check takes its first checking version the old way, unchecked. From that version on,
   **every** release needs its notes, for good.
 - macOS and Flatpak do not install updates themselves: Shiru opens the release page there. The notes are published for

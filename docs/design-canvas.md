@@ -10,10 +10,10 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
 
 ## 1. Non-Negotiable Visual Rules
 
-1. **No Quartermoon default blue (`btn-primary`, `badge-primary`, `bg-primary`, `text-primary`, `--primary-color`).**
-   - Quartermoon defines `--primary-color` as bright default blue (`hsl(209, 100%, 55%)`).
+1. **No default blue (`btn-primary`, `badge-primary`, `bg-primary`, `text-primary`, `--primary-color`).**
+   - `common/base.css` replaced Quartermoon, but the legacy utility-class traps remain: `--primary-color` maps to bright blue, and `.btn-primary` / `.badge-primary` / `.bg-primary` / `.text-primary` are forbidden outside `SettingsPage.svelte` (and `.badge-*` / `.bg-primary*` / `.text-primary` are forbidden everywhere).
    - **Critical trap:** `common/css.css` overrides `.btn-secondary` to **SOLID WHITE** (`var(--white-color)` background), while `SettingsPage.svelte` overrides `.btn.btn-primary / .btn-secondary / .btn-danger` to quiet dark fills *only* inside `.page`.
-   - Outside `SettingsPage.svelte`, using `btn-primary` produces a jarring bright blue button, and using `btn-secondary` for a Cancel/Close button produces a blinding solid-white button. Never assume Bootstrap semantics.
+   - Outside `SettingsPage.svelte`, using `btn-secondary` for a Cancel/Close button produces a blinding solid-white button. Never assume Bootstrap semantics.
 2. **Outline-less buttons and chips.**
    - Buttons, icon buttons, tabs, segmented options, filter chips, and note badges do **not** have `border` or `box-shadow: inset 0 0 0 1px ...` outlines (`border: 0`).
    - Only text inputs / selects / modal frames / structural dividers may use subtle translucent hairlines (`hsla(var(--white-color-hsl), 0.08–0.14)`).
@@ -26,12 +26,17 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
    - No focus outline on mouse click (R54; handled globally in `common/shiru.css` — never add custom `:focus` outlines on desktop without `:focus-visible`).
 5. **Always use theme tokens — never hardcode dark hex/rgb surfaces.**
    - Hardcoding `#12151c`, `#181b22`, or `rgba(20, 23, 30, 0.96)` breaks AMOLED mode (`:root[data-theme='default-amoled']` sets `--dark-color` to true `0%` black). Always layer with `--dark-color`, `--dark-color-light`, `--dark-color-very-light`, and `--gray-color-light`.
+6. **No em dashes in user-facing app copy (`R532`).**
+   - Never use em dashes (`—` / `&mdash;`) anywhere in user-facing UI text, headings, labels, subtitles, tooltips, toasts, dialogs, or exports. Use plain punctuation (periods, commas, colons, parentheses, `·`, or hyphens) and plain viewer language instead.
+7. **Consistent left-aligned modal & card headers — no stacked singular hero icons (`R532`).**
+   - Modals, dialogs, and empty-state cards match `DialogShell.svelte`, `ConfirmDialog.svelte`, `AnimeNoteModal.svelte`, and `WatchPlanModal.svelte`: left-aligned title, concise copy underneath, and clean buttons.
+   - Never place a large standalone boxed icon centered on top of a modal/card heading with centered text stacked underneath. If a modal header uses an icon at all, keep it small (`1.7rem`–`1.8rem`) inline beside the title on the left.
 
 ---
 
 ## 2. Core Design Tokens
 
-Source of truth: `common/css.css`, `common/themes.css`, `common/shiru.css`.
+Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet replacing Quartermoon), `common/css.css`, `common/themes.css`, `common/shiru.css`.
 
 ### Surfaces (Dark vs AMOLED)
 
@@ -137,7 +142,7 @@ Or scoped CSS (matching `Scoring.svelte`, `WatchPlanModal.svelte`, `AnimeNoteMod
 ```
 
 #### Secondary / Quiet Button & Icon Close Button
-Never use Quartermoon's `.btn-secondary` for Cancel/Close/Secondary outside SettingsPage (it is solid white!). Use dark elevated fill:
+Never use `.btn-secondary` for Cancel/Close/Secondary outside SettingsPage (`common/css.css` styles it solid white!). Use dark elevated fill:
 ```html
 <button type='button' class='btn bg-dark-very-light border-0 text-white'>Cancel</button>
 <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square' aria-label='Close'>
@@ -270,7 +275,7 @@ When building a new UI surface, match these canonical files directly:
 | Context menu | `common/components/ShowContextMenu.svelte` (uses `.card-menu` / `.card-menu-item` from `common/shiru.css`) |
 | Settings card & choice chips | `common/routes/settings/components/SettingCard.svelte`, `common/routes/settings/components/ChoiceChips.svelte` |
 | Custom selects / steppers / date & time pickers | `common/components/SelectMenu.svelte`, `NumberStepper.svelte`, `CalendarPicker.svelte`, `TimePicker.svelte` |
-| Status & note filter bars | `common/routes/seasonal/components/CalendarNoteFilters.svelte`, `common/routes/seasonal/components/CalendarEntry.svelte` |
+| Status & note filter bars | `common/components/NoteFilterChips.svelte`, `common/routes/seasonal/components/CalendarEntry.svelte` |
 | Live interactive showcase | `common/routes/showcase/scenes/DesignCanvasScene.svelte` |
 
 ---

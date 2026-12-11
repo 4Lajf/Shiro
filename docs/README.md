@@ -8,11 +8,10 @@ Non-code documentation for Shiru lives in this folder; source folders sit at the
 |---|---|
 | [`design-canvas.md`](design-canvas.md) | **Shared Design Canvas** for models & developers: Dark/AMOLED tokens, outline-less button recipes, `NOTE_HUES`, and TV/Phone UI guardrails (live in UI Kit → Design canvas). |
 | [`testing-status.md`](testing-status.md) | Consolidated live hardware (PC, Phone, MiTV) and automated/E2E verification matrix. |
-| [`foundation/`](foundation/README.md) | Active owner rules ([`foundation/active-rules.md`](foundation/active-rules.md)), current state, open work, and Windows/architecture handbook — plus [`foundation/archive/`](foundation/archive/02-decisions-log.md) for verbatim historical logs (`R1`–`R530`). |
-| [`foundation/autopilot/`](foundation/autopilot/README.md) | Historical weekend kit + active Daytona E2E runner tools (`autopilot/tools/boxq.py`). |
+| [`foundation/`](foundation/README.md) | Active owner rules ([`foundation/active-rules.md`](foundation/active-rules.md)), current state, open work, and Windows/architecture handbook — plus [`foundation/archive/`](foundation/archive/02-decisions-log.md) for verbatim historical logs. |
+| [`foundation/autopilot/`](foundation/autopilot/README.md) | Historical weekend kit + active Daytona E2E runner tools (`foundation/autopilot/tools/boxq.py`). |
 | [`signing-updates.md`](signing-updates.md) | How Shiru updates are signed and verified with free Ed25519 keys. |
 | [`extension-list-protocol.md`](extension-list-protocol.md) | Protocol for Shiru release extensions. |
-| [`episode-delays-research-2026-11-07.md`](episode-delays-research-2026-11-07.md) | Research notes on episode delay sources. |
 
 ## Source Folders
 
@@ -24,7 +23,7 @@ Non-code documentation for Shiru lives in this folder; source folders sit at the
 | `../client/` | BitTorrent / WebTorrent engine layer. |
 | `../vendor/` | Vendored `electron-libmpv` N-API addon. |
 | `../watch-worker/`, `../signal-worker/`, `../artwork-worker/` | Cloudflare Workers for Watch Together relay, signaling, and artwork proxy. |
-| `../web/` | Standalone web search page. |
+| `../turn-server/` | Standalone Go RFC 5766 TURN relay (`shiru-turn`) for Watch Together direct file sharing across strict NAT/CGNAT. |
 | `../extensions/` | Example source extension. |
 | `../patches/` | `pnpm` package patches. |
 | `../scripts/` | Automated test suites (`pnpm test`), offline Electron E2E (`pnpm test:e2e`), hardware smoke (`pnpm test:hardware`), `smoke.mjs`, and update signing tools. |

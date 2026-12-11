@@ -24,4 +24,4 @@ Open the app and watch anime across Windows, Android Phone, and Android TV with 
 
 - Not a built-in scraper hardcoded into core app UI (sources are opt-in extensions or user-configured servers).
 - Not a bloated settings panel for every internal knob: if the app can do the right thing by default, don't add a setting.
-- Not generic "AI slop" UI: no default Quartermoon blue buttons, no pill buttons, no decorative glows or outlines.
+- Not generic "AI slop" UI: no default blue `btn-primary` buttons, no pill buttons, no decorative glows or outlines.

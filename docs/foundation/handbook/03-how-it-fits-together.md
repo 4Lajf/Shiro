@@ -1,6 +1,6 @@
 # How Shiru Fits Together
 
-Concise architecture map of `D:/Projekty/Shiru` (checked against the repository layout on **2026-12-10**). For owner rules see [`../active-rules.md`](../active-rules.md); for UI tokens and recipes see [`../../design-canvas.md`](../../design-canvas.md).
+Concise architecture map of `D:/Projekty/Shiru` (checked against the repository layout on **2026-12-11**). For owner rules see [`../active-rules.md`](../active-rules.md); for UI tokens and recipes see [`../../design-canvas.md`](../../design-canvas.md).
 
 ## Top-Level Folders
 
@@ -16,8 +16,8 @@ Concise architecture map of `D:/Projekty/Shiru` (checked against the repository 
 | `client/` | BitTorrent / WebTorrent download engine integration. |
 | `vendor/` | `electron-libmpv` vendored N-API native addon bridging `libmpv` into Electron `sharedTexture` zero-copy rendering. |
 | `watch-worker/` & `signal-worker/` & `artwork-worker/` | Cloudflare Workers for Watch Together relay (`wss://watch.anithing.moe`), WebRTC signaling, and artwork proxy. |
-| `web/` | Standalone web search frontend. |
-| `scripts/` | Automated test suites (`pnpm test`), offline Electron + `libmpv` E2E (`e2e-app-electron.mjs`, `e2e-sync-electron.mjs`), hardware smoke (`hardware-release-smoke.mjs`), `smoke.mjs`, and update signing tools. |
+| `turn-server/` | Standalone Go RFC 5766 TURN relay (`shiru-turn`) for Watch Together direct file sharing across strict NAT/CGNAT. |
+| `scripts/` | Automated test suites (`pnpm test`), offline Electron + `libmpv` E2E (`e2e-app-electron.mjs`, `e2e-sync-electron.mjs`, `e2e-external-services-electron.mjs`), hardware smoke (`hardware-release-smoke.mjs`), `smoke.mjs`, and update signing tools. |
 | `docs/` | `design-canvas.md`, `testing-status.md`, `foundation/`, `signing-updates.md`, `extension-list-protocol.md`. |
 
 ## Key Code Seams & Conventions
@@ -31,7 +31,7 @@ Concise architecture map of `D:/Projekty/Shiru` (checked against the repository 
 ## Testing & Verification Tiers
 
 1. **Fast Node & Guard Tier (`pnpm test`):** 11 groups covering unit/module logic, Svelte compilation (`scripts/svelte-compile-selftest.mjs`), Design Canvas token invariants (`scripts/design-canvas-selftest.mjs`), Android/WebView guards (`scripts/android-guards-selftest.mjs`), and offline app logic E2E (`scripts/app-e2e-selftest.mjs`).
-2. **Real Offline Electron + `libmpv` E2E (`pnpm test:e2e`):** `scripts/e2e-sync-electron.mjs` (Syncplay + Watch Together) and `scripts/e2e-app-electron.mjs` (desktop GUI, Phone `406×904`, TV `960×540`, Remote Host, LAN sync, My calendar, persistence). Runs headless in Daytona (`ari-app-e2e-node22` via `docs/foundation/autopilot/tools/boxq.py`) and GitHub Actions (`.github/workflows/main.yml`).
+2. **Real Offline Electron + `libmpv` E2E (`pnpm test:e2e`):** `scripts/e2e-sync-electron.mjs` (Syncplay + Watch Together), `scripts/e2e-app-electron.mjs` (desktop GUI, Phone `406×904`, TV `960×540`, Remote Host, LAN sync, My calendar, persistence), and `scripts/e2e-external-services-electron.mjs` (AniList/MAL/GitHub full-stack loopback GUI). Runs headless in Daytona (`ari-app-e2e-node22` via `docs/foundation/autopilot/tools/boxq.py`) and GitHub Actions (`.github/workflows/main.yml`).
 3. **Android Native Unit Tests:** `./gradlew :app:testDebugUnitTest` (run in `capacitor/android/` and CI `release-android`).
 4. **Physical Hardware Release Smoke (`pnpm test:hardware`):** `scripts/hardware-release-smoke.mjs` installs the APK over ADB and verifies live 5-route navigation, D-pad, Pass 2 tokens, and zero ANRs/exceptions on physical Phone/TV.
 5. **Foundation Integrity Check:** `python -I docs/foundation/check.py` (runs in CI).

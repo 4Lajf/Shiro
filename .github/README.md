@@ -1,5 +1,5 @@
 <p align="center">
-	<a href="https://github.com/RockinChaos/Shiru">
+	<a href="https://github.com/4Lajf/Shiru">
 		<img src="../.github/docs/assets/logo_filled.svg" width="400" alt="Shiru">
 	</a>
 </p>
@@ -17,7 +17,7 @@
   <a href="https://github.com/4Lajf/Shiru/releases/latest/"><img alt="Latest Release" src="https://img.shields.io/github/v/release/4Lajf/Shiru?style=flat-square"></a>
   <a href="https://github.com/4Lajf/Shiru/commits"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/4Lajf/Shiru?style=flat-square"></a>
   <a href="https://github.com/4Lajf/Shiru/stargazers"><img alt="Stargazers" src="https://img.shields.io/github/stars/4Lajf/Shiru?style=flat-square"></a>
-  <a href="../LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/github/license/RockinChaos/Shiru?style=flat-square"></a>
+  <a href="../LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/github/license/4Lajf/Shiru?style=flat-square"></a>
 </p>
 
 https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
@@ -32,11 +32,10 @@ https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 > Shiru is intended solely as a **personal media library manager** for organizing, tracking, and playing content that you **legally own**. Users are responsible for ensuring that all media content used with this application has been **legally** obtained and that its use complies with all applicable **copyright laws**.
 
 ## 💻 Supported Platforms
-- 🪟 Windows
-- 🐧 Linux
-- 🍎 macOS (Apple Silicon & Intel)
+- 🪟 Windows (primary desktop release)
 - 📱 Android 7.0+ (Nougat)
-- 📺 Android TV 7.0+ *(remote navigation is a work in progress; mouse, keyboard, or touch recommended)*
+- 📺 Android TV 7.0+
+- 🐧 Linux & 🍎 macOS *(source-only / untested on hardware)*
 
 ## ✨ Key Features:
 - 🪄 **AniList & MyAnimeList Integration** - manage your lists, auto-track progress, rate and score anime, and explore related series, all without leaving the app
@@ -92,9 +91,8 @@ Out of the box, Shiru plays files you already have locally. Extensions unlock ad
 ## 🎬 Video Playback Features
 
 ### 💬 Subtitle Support
-- Softcoded and external subtitles: VTT, SSA, ASS, SUB, TXT
+- Native `libmpv` softcoded and external subtitles: VTT, SSA, ASS, SRT, SUB, TXT (including embedded fonts and complex ASS styling)
 - Per-series subtitle memory, with your preferred track saved per source, so your choice carries over automatically
-- CJK glyph fallback using Noto Sans for missing characters
 - Subtitle file selector directly in the player
 - Cycle through subtitle tracks with a single key
 
@@ -116,60 +114,36 @@ Out of the box, Shiru plays files you already have locally. Extensions unlock ad
 
 All keybinds are fully customizable via drag-and-drop in the keybinds UI (`` ` ``).
 
-| Key | Action                             |
-|-----|------------------------------------|
-| `S` | Skip opening (seek forward 90s)    |
-| `R` | Seek backwards 90s                 |
-| `→` / `←` | Seek forward / backward 2 seconds  |
-| `↑` / `↓` / `Scroll` | Increase / decrease volume         |
-| `M` | Mute                               |
-| `C` | Cycle subtitle tracks              |
-| `F` | Toggle fullscreen                  |
-| `P` | Toggle Picture-in-Picture          |
-| `N` / `B` | Next / previous episode or file    |
-| `O` | View anime details                 |
-| `V` | Toggle volume limit boost          |
-| `[` / `]` | Increase / decrease playback speed |
-| `\` | Reset playback speed               |
-| `I` | Show video stats                   |
-| `H` | Open file manager                  |
-| `,` / `Shift+,` | Subtitle delay -0.1s / -1.0s       |
-| `.` / `Shift+.` | Subtitle delay +0.1s / +1.0s       |
-| `` ` `` | Open keybinds editor               |
+| Key | Action                                  |
+|-----|-----------------------------------------|
+| `S` | Skip opening / chapter (seek +90s)      |
+| `R` | Open Clip & GIF Recorder                |
+| `L` | Toggle A-B Loop                         |
+| `Q` | Open Quick Actions menu                 |
+| `D` | Cycle Anime4K shaders                   |
+| `→` / `←` | Seek forward / backward 5 seconds (configurable) |
+| `↑` / `↓` / `Scroll` | Increase / decrease volume              |
+| `M` | Mute                                    |
+| `C` / `T` | Cycle / toggle subtitle tracks          |
+| `J` | Cycle audio tracks                      |
+| `F` | Toggle fullscreen                       |
+| `P` | Toggle Picture-in-Picture               |
+| `N` / `B` | Next / previous episode or file         |
+| `O` | View anime details                      |
+| `V` | Toggle volume limit boost               |
+| `G` | Toggle Night Mode                       |
+| `X` / `Z` | Save screenshot (with / without subs)   |
+| `K` | Copy current subtitle text              |
+| `[` / `]` / `\` | Playback speed down / up / reset        |
+| `I` | Show video stats                        |
+| `H` | Open file manager                       |
+| `,` / `.` | Previous / next frame                   |
+| `Shift+,` / `Shift+.` | Subtitle delay -0.1s / +0.1s            |
+| `` ` `` | Open keybinds editor                    |
 
 ## ⚙️ **Installation**
 
-### 🐧 **Linux Installation**:
-
-#### Arch:
-```bash
-paru -S shiru
-```
-
-Or if you use yay:
-
-```bash
-yay -S shiru
-```
-
-#### Debian/Ubuntu:
-1. 🔗 Download the `linux-Shiru-version.deb` from the [releases page](https://github.com/4Lajf/Shiru/releases/latest).
-2. 📦 Install using the package manager:
-
-    ```bash
-    apt install linux-Shiru-*.deb
-    ```
-
----
-
 ### 🖥️ Windows Installation:
-#### Option 1: 💨 Install via Winget
-For Windows 10 **1809** or later, or Windows 11:
-```bash
-winget install shiru
-```
-
-#### Option 2: 🔄 Installer or Portable Version
 1. 🔗 Download from the [releases page](https://github.com/4Lajf/Shiru/releases/latest):
    - **Installer:** `win-Shiru-vx.x.x-installer.exe`
    - **Portable:** `win-Shiru-vx.x.x-portable.exe` *(No installation required, just run it)*
@@ -183,7 +157,7 @@ Credit to [NoCrypt](https://github.com/NoCrypt) for doing the legwork on this.
 - NodeJS 24.15.0
 - Visual Studio 2022 (if on Windows)
 - Docker (with WSL on Windows)
-- ADB & Android Studio (SDK 34)
+- ADB & Android Studio (SDK 36)
 - Java 21 (JDK)
 
 ###  💻 Building for PC (Electron):

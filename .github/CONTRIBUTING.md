@@ -15,7 +15,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 - [Pull Request Process](#-pull-request-process)
 - [Style Guidelines](#-style-guidelines)
 - [Community](#-community)
-- [Code of Conduct](https://github.com/RockinChaos/Shiru?tab=coc-ov-file)
+- [Code of Conduct](https://github.com/4Lajf/Shiru?tab=coc-ov-file)
 
 ## 🚀 How Can I Contribute?
 
@@ -23,7 +23,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 Found a bug? Help us fix it by creating a detailed bug report:
 
-1. **Check existing issues** - Search the [issue tracker](https://github.com/RockinChaos/Shiru/issues?q=is%3Aissue%20label%3Abug) to see if the bug has already been reported
+1. **Check existing issues** - Search the [issue tracker](https://github.com/4Lajf/Shiru/issues?q=is%3Aissue%20label%3Abug) to see if the bug has already been reported
 2. **Use the bug report template** - Click "New Issue" and select "Bug Report"
 3. **Provide details** - Include:
     - Your operating system and architecture
@@ -36,7 +36,7 @@ Found a bug? Help us fix it by creating a detailed bug report:
 
 Have an idea to improve Shiru? We'd love to hear it:
 
-1. **Check existing requests** - Search the [issue tracker](https://github.com/RockinChaos/Shiru/issues?q=is%3Aissue%20label%3Aenhancement) to avoid duplicates
+1. **Check existing requests** - Search the [issue tracker](https://github.com/4Lajf/Shiru/issues?q=is%3Aissue%20label%3Aenhancement) to avoid duplicates
 2. **Use the feature request template** - Click "New Issue" and select "Feature Request"
 3. **Be specific** - Clearly describe:
     - What problem does the feature solve
@@ -71,7 +71,7 @@ Want to contribute code? Great! Here's how:
 - **Node.js 24.15.0**
 - **Visual Studio 2022** (if on Windows)
 - **Docker** (with WSL if on Windows)
-- **ADB & Android Studio** (SDK 34) - for Android development
+- **ADB & Android Studio** (SDK 36) - for Android development
 - **Java 21 (JDK)** - for Android development
 
 ### 🏗️ Building from Source
@@ -80,7 +80,7 @@ Want to contribute code? Great! Here's how:
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/RockinChaos/Shiru.git
+git clone https://github.com/4Lajf/Shiru.git
 cd Shiru
 ```
 
@@ -103,7 +103,7 @@ pnpm build
 
 1. Clone the repository (if you haven't already):
 ```bash
-git clone https://github.com/RockinChaos/Shiru.git
+git clone https://github.com/4Lajf/Shiru.git
 cd Shiru
 ```
 
@@ -156,7 +156,7 @@ pnpm build:app
 
 **Android:**
 - Ensure ADB is properly configured and your device is connected (you can also use emulation)
-- SDK 34 is required
+- SDK 36 is required
 - Release builds require signing (see [NoCrypt's signing guide](https://github.com/NoCrypt/sign-android))
 
 **Windows:**
