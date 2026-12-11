@@ -1,11 +1,3 @@
-<script context='module'>
-  const defaultLength = 15
-  // Two cards past the screen edge are ready, so a TV remote moving right always finds the next card (review of 4 Dec).
-  const overflowLength = 2
-  const loadableLength = 50
-  const fakecards = Array.from({ length: loadableLength }, () => ({ data: new Promise(() => {}) }))
-</script>
-
 <script>
   import Card from '@/components/cards/Card.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
@@ -15,7 +7,12 @@
   import { click, dragScroll } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { settings } from '@/modules/settings.js'
-  import { resizeObserver, baseFontSize } from '@/modules/util.js'
+  import {
+    CAROUSEL_LOADABLE_LENGTH as loadableLength,
+    CAROUSEL_FAKE_CARDS as fakecards,
+    initialCarouselPreviewLength,
+    createCarouselController
+  } from '@/modules/homeCarousel.js'
   import { onMount, onDestroy } from 'svelte'
   import { ChevronLeft, ChevronRight } from 'lucide-svelte'
 
@@ -31,16 +28,14 @@
   $: activeSection = mode === 'dub' ? dubSection : subSection
   $: preview = activeSection.preview
 
-  const containerWidth = window.innerWidth / baseFontSize.value
-  const cardWidth = 36 + 5
-  let previewLength = Math.floor(containerWidth / cardWidth) + overflowLength || defaultLength
+  let previewLength = initialCarouselPreviewLength(36 + 5)
   let sectionVisible = index < 5
   let visibleLength = 0
 
   async function ensureLoaded (section) {
     if (!section) return
     if (!section.preview.value || await loadFailed(section.preview.value)) {
-      section.preview.value = section.load(1, loadableLength, { ...section.variables })
+      section.preview.value = section.load(1, loadableLength, { ...section.variables, homeRow: true })
     }
   }
 
@@ -53,7 +48,7 @@
       }
     }, { threshold: 0, rootMargin: '200px' })
     observer.observe(element)
-    return { destroy () { observer.unobserve(element) } }
+    return { destroy () { observer.disconnect() } }
   }
 
   /** @param {'sub' | 'dub'} next */
@@ -70,67 +65,22 @@
     page.navigateTo(page.SEARCH)
   }
 
-  let activeScroll = false
-  function scrolling (duration = 1000) {
-    activeScroll = true
-    setTimeout(() => { activeScroll = false }, duration)
-  }
-
   let scrollContainer
-  function scrollCarousel (direction) {
-    if (activeScroll || !scrollContainer) return
-    if (direction === 'right' && (scrollContainer.scrollLeft + 2) >= (scrollContainer.scrollWidth - scrollContainer.clientWidth)) {
-      scrolling()
-      scrollContainer.scrollTo({ left: 0, behavior: 'smooth' })
-    } else if (direction === 'left' && scrollContainer.scrollLeft <= 0) {
-      visibleLength = loadableLength
-      setTimeout(() => {
-        scrolling()
-        scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth - scrollContainer.clientWidth, behavior: 'smooth' })
-      })
-    } else {
-      visibleLength = Math.min((visibleLength || previewLength) + previewLength, loadableLength)
-      setTimeout(() => {
-        scrolling(500)
-        const scrollAmount = scrollContainer.offsetWidth
-        scrollContainer?.scrollBy({ left: direction === 'right' ? scrollAmount : -scrollAmount, behavior: 'smooth' })
-      })
-    }
-  }
-
-  // More cards are added while less than one screen of the row is left, not only at its very end, so the next card is already
-  // there when the row reaches it (review of 4 Dec).
-  function handleScroll () {
-    if (scrollContainer && ((scrollContainer.scrollWidth - scrollContainer.clientWidth) - scrollContainer.scrollLeft < Math.max(100, scrollContainer.clientWidth))) {
-      visibleLength = Math.min((visibleLength || previewLength) + overflowLength, loadableLength)
-    }
-  }
-  // A keyboard or TV remote reaching one of the last two cards adds the next ones, so Right never stops at the last card shown
-  // (review of 4 Dec).
-  /** @param {FocusEvent} e */
-  function loadAheadOfFocus (e) {
-    const cards = scrollContainer?.children
-    if (!cards?.length) return
-    let at = -1
-    for (let i = 0; i < cards.length; i++) {
-      if (cards[i].contains(/** @type {Node} */ (e.target))) { at = i; break }
-    }
-    if (at >= 0 && at >= cards.length - 2) visibleLength = Math.min((visibleLength || previewLength) + overflowLength, loadableLength)
-  }
-
-  let timeout
-  const trackSectionWidth = resizeObserver((node) => {
-    clearTimeout(timeout)
-    timeout = setTimeout(() => {
-      const cardItem = node.querySelector('.episode-card')
-      if (cardItem?.offsetWidth) previewLength = (Math.floor(node.offsetWidth / cardItem.offsetWidth) || defaultLength) + overflowLength
-    }, 15)
+  const carousel = createCarouselController({
+    getContainer: () => scrollContainer,
+    getPreviewLength: () => previewLength,
+    setPreviewLength: (v) => { previewLength = v },
+    getVisibleLength: () => visibleLength,
+    setVisibleLength: (v) => { visibleLength = v },
+    itemSelector: '.episode-card'
   })
+  const { scrollCarousel, handleScroll, loadAheadOfFocus, trackSectionWidth } = carousel
 
   onMount(() => {
     scrollContainer?.addEventListener('scroll', handleScroll, { passive: true })
   })
   onDestroy(() => {
+    carousel.destroy()
     scrollContainer?.removeEventListener('scroll', handleScroll)
   })
 </script>

@@ -6,7 +6,7 @@
 
   /** Inline UI Kit seam (no body portal, zero transitions). */
   export let isKit = false
-  /** Add Quartermoon's `modal show` class so TV D-pad arrow focus stays trapped inside the dialog (click.js). */
+  /** Add the `modal show` class so TV D-pad arrow focus stays trapped inside the dialog (click.js). */
   export let modalShow = false
   export let ariaLabel = ''
   export let scrimLabel = 'Close'

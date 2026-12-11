@@ -292,7 +292,7 @@
   .ep-progress-fill {
     height: 100%;
     border-radius: inherit;
-    background: #fbbf24;
+    background: var(--disk-color, #f2c12e);
     transition: width 0.25s ease;
   }
   /* The progress bar's colours (EpisodeBar): amber on disk, the aired track's grey for an empty slot. */
@@ -301,7 +301,7 @@
     height: 0.9rem;
     margin: 0 0.5rem;
     border-radius: 50%;
-    background: #f2c12e;
+    background: var(--disk-color, #f2c12e);
   }
   .ep-dot-empty {
     background: transparent;
@@ -331,7 +331,7 @@
     color: rgba(255, 255, 255, 0.45);
   }
   .ep-note-warn {
-    color: #fbbf24;
+    color: var(--disk-color, #f2c12e);
   }
   /* A finger: "Not aired" readable on a phone (it was 9.5 pixels; review of 4 Dec). */
   @media (pointer: coarse) {

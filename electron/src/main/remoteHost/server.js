@@ -13,44 +13,26 @@
  * - Constant-time token & pairing-code verification; pairing is single-use, 5-minute TTL, rate-limited per IP.
  * - Filesystem paths are NEVER exposed in JSON responses and NEVER accepted from HTTP requests; files are addressed only by opaque IDs from the synced library snapshot.
  */
-import http from 'node:http'
 import fs from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
+import { listenHttpServer, closeHttpServer, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
+import { videoMimeType, listSiblingSubtitles } from '../../../../client/lib/localFileServer.js'
+import { MAX_PROGRESS_ENTRIES, MAX_PROGRESS_RESETS, UNSAFE_KEYS, progressKey, sanitizeProgressResets } from '../../../../common/modules/lanSync/protocol.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
 import { detectFfmpegPath, streamTranscodedEpisode, killAllTranscodes } from './transcode.js'
-import { renderRemoteWebUiHtml } from './webUi.js'
 import { validateExtensionFetchUrl } from '../extensionFetch.js'
+
+export { videoMimeType, listSiblingSubtitles }
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
-const MAX_SIDECAR_SUB_BYTES = 25 * 1024 * 1024
 const PAIR_FAIL_WINDOW_MS = 5 * 60_000
 const PAIR_MAX_FAILS = 5
-
-const MIME_BY_EXT = Object.freeze({
-  '.mkv': 'video/x-matroska',
-  '.webm': 'video/webm',
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.avi': 'video/x-msvideo',
-  '.ts': 'video/mp2t',
-  '.m2ts': 'video/mp2t',
-  '.wmv': 'video/x-ms-wmv',
-  '.flv': 'video/x-flv'
-})
-
-const SUB_EXTS = new Set(['.ass', '.ssa', '.srt', '.vtt'])
-
-/** @param {string} filename */
-export function videoMimeType (filename) {
-  return MIME_BY_EXT[path.extname(String(filename || '')).toLowerCase()] || 'application/octet-stream'
-}
 
 /** Generate a strong URL-safe Bearer token. */
 export function generateRemoteToken () {
@@ -76,40 +58,6 @@ export function constantTimeEqual (a, b) {
 /** Stable opaque episode ID derived from a file path (never leaks the path itself). */
 export function episodeIdForPath (filePath) {
   return crypto.createHash('sha256').update(String(filePath || '')).digest('hex').slice(0, 24)
-}
-
-/**
- * Find sibling sidecar subtitle files next to a video file on disk.
- * @param {string} videoPath
- * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number }>>}
- */
-export async function listSiblingSubtitles (videoPath) {
-  const dir = path.dirname(videoPath)
-  const extVideo = path.extname(videoPath)
-  const stem = path.basename(videoPath, extVideo).toLowerCase()
-  let entries
-  try {
-    entries = await readdir(dir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  const found = []
-  for (const ent of entries) {
-    if (!ent.isFile()) continue
-    const ext = path.extname(ent.name).toLowerCase()
-    if (!SUB_EXTS.has(ext)) continue
-    const subStem = path.basename(ent.name, ext).toLowerCase()
-    if (subStem === stem || subStem.startsWith(stem + '.') || subStem.startsWith(stem + ' ') || subStem.startsWith(stem + '_')) {
-      try {
-        const subPath = path.join(dir, ent.name)
-        const info = await stat(subPath)
-        if (!info.isFile() || info.size > MAX_SIDECAR_SUB_BYTES) continue
-        found.push({ name: ent.name, ext: ext.slice(1), path: subPath, size: info.size })
-      } catch {}
-    }
-  }
-  found.sort((a, b) => a.name.localeCompare(b.name))
-  return found.map((s, index) => ({ index, ...s }))
 }
 
 /**
@@ -237,7 +185,6 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number, receivedAt: number }>} */
   const progressByKey = new Map()
   let lastProgressReceiptAt = 0
-  const MAX_PROGRESS_ENTRIES = 5000
   /** Ref-counted active stream / transcode file paths so cleanup & remote delete never unlink an active stream. */
   const activeStreamPaths = new Map()
   function acquireStreamPath (p) {
@@ -269,10 +216,8 @@ export function createRemoteHostServer (opts = {}) {
     'playRelease', 'dpad', 'subtitles', 'audioTrack', 'menu'
   ])
 
-  const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
   const MAX_LOCAL_LIST_BYTES = 2 * 1024 * 1024
   const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024
-  const MAX_PROGRESS_RESETS = 2000
 
   function trimLocalListToCap (list) {
     if (!list || typeof list !== 'object') return list
@@ -296,19 +241,6 @@ export function createRemoteHostServer (opts = {}) {
     } catch {
       return null
     }
-  }
-
-  function sanitizeProgressResets (raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    const entries = []
-    for (const [k, v] of Object.entries(raw)) {
-      if (UNSAFE_KEYS.has(k)) continue
-      const id = Number(k)
-      const ts = Math.floor(Number(v) || 0)
-      if (Number.isSafeInteger(id) && id > 0 && ts > 0) entries.push([String(id), ts])
-    }
-    entries.sort((a, b) => b[1] - a[1])
-    return Object.fromEntries(entries.slice(0, MAX_PROGRESS_RESETS))
   }
 
   function mergeProgressResets (prevMap, nextMap) {
@@ -613,11 +545,6 @@ export function createRemoteHostServer (opts = {}) {
     }
   }
 
-  function progressKey (entry) {
-    if (entry.mediaId != null && entry.episode != null) return `id:${entry.mediaId}:${entry.episode}`
-    return entry.name ? `name:${entry.name}` : ''
-  }
-
   function mergeProgressEntries (entries = [], notifyHost = false) {
     const changed = []
     for (const raw of entries || []) {
@@ -722,8 +649,8 @@ export function createRemoteHostServer (opts = {}) {
       const anilistId = Number(raw?.anilistId ?? raw?.mediaId)
       const episode = Number(raw?.episode)
       if (!filePath || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isFinite(episode) || episode < 0) continue
-      const ext = path.extname(filePath).toLowerCase()
-      if (!(ext in MIME_BY_EXT)) continue
+      const mimeType = videoMimeType(filePath)
+      if (mimeType === 'application/octet-stream') continue
       if (typeof opts.isPathInRegisteredRoots === 'function' && !opts.isPathInRegisteredRoots(filePath)) continue
       const id = episodeIdForPath(filePath)
       const name = path.basename(filePath)
@@ -739,7 +666,7 @@ export function createRemoteHostServer (opts = {}) {
         name,
         size: Math.max(0, Number(raw?.size) || 0),
         mtime: Math.max(0, Number(raw?.mtime) || 0),
-        mimeType: videoMimeType(name)
+        mimeType
       })
     }
     episodesById = nextMap
@@ -853,34 +780,7 @@ export function createRemoteHostServer (opts = {}) {
     return constantTimeEqual(provided, token)
   }
 
-  function readJsonBody (req, maxBytes = MAX_JSON_BODY_BYTES) {
-    return new Promise((resolve, reject) => {
-      const chunks = []
-      let total = 0
-      req.on('data', (chunk) => {
-        total += chunk.length
-        if (total > maxBytes) {
-          const err = new Error('Payload too large')
-          err.status = 413
-          req.destroy()
-          reject(err)
-          return
-        }
-        chunks.push(chunk)
-      })
-      req.on('end', () => {
-        if (!chunks.length) return resolve({})
-        try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-        } catch {
-          const err = new Error('Invalid JSON body')
-          err.status = 400
-          reject(err)
-        }
-      })
-      req.on('error', (err) => reject(err))
-    })
-  }
+  const readJsonBody = (req, maxBytes = MAX_JSON_BODY_BYTES) => readJsonBodyShared(req, maxBytes, 'Invalid JSON body')
 
   async function resolveAllowedVideoPath (rawPath) {
     if (typeof opts.isAllowedVideoPath === 'function') {
@@ -979,23 +879,6 @@ export function createRemoteHostServer (opts = {}) {
       const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
       const parts = urlObj.pathname.split('/').filter(Boolean)
 
-      // 0. Built-in lightweight Browser Web UI (zero secrets in HTML; pairs via 6-digit code or Bearer token)
-      if ((req.method === 'GET' || req.method === 'HEAD') && (parts.length === 0 || (parts.length === 1 && parts[0] === 'web'))) {
-        const html = renderRemoteWebUiHtml({ serverName })
-        const bodyBuf = Buffer.from(html, 'utf8')
-        res.writeHead(200, {
-          'content-type': 'text/html; charset=utf-8',
-          'content-length': bodyBuf.length,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-          'x-frame-options': 'DENY',
-          'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'"
-        })
-        if (req.method === 'HEAD') res.end()
-        else res.end(bodyBuf)
-        return
-      }
-
       if (parts[0] !== 'remote' || parts[1] !== 'v1') {
         return sendJson(req, res, 404, { ok: false, error: 'not found' })
       }
@@ -1012,7 +895,6 @@ export function createRemoteHostServer (opts = {}) {
             download: typeof opts.onDownloadRequest === 'function',
             downloadControl: typeof opts.onDownloadAction === 'function',
             screenshots: typeof opts.onSaveScreenshot === 'function',
-            webUi: true,
             stream: true,
             pairing: true,
             progress: true,
@@ -1200,7 +1082,6 @@ export function createRemoteHostServer (opts = {}) {
             download: typeof opts.onDownloadRequest === 'function',
             downloadControl: typeof opts.onDownloadAction === 'function',
             screenshots: typeof opts.onSaveScreenshot === 'function',
-            webUi: true,
             stream: true,
             pairing: true,
             progress: true,
@@ -1426,40 +1307,19 @@ export function createRemoteHostServer (opts = {}) {
 
       return sendJson(req, res, 404, { ok: false, error: 'not found' })
     } catch (err) {
+      if (res.headersSent) {
+        try { res.end() } catch {}
+        return
+      }
       const code = Number(err?.status) || 500
       return sendJson(req, res, code, { ok: false, error: String(err?.message || err) })
     }
   }
 
-  function listenOn (bindHost, targetPort) {
-    return new Promise((resolve, reject) => {
-      const srv = http.createServer(handleRequest)
-      const onError = (err) => {
-        srv.removeListener('listening', onListening)
-        reject(err)
-      }
-      const onListening = () => {
-        srv.removeListener('error', onError)
-        const addr = srv.address()
-        resolve({ server: srv, port: typeof addr === 'object' && addr ? addr.port : targetPort })
-      }
-      srv.once('error', onError)
-      srv.once('listening', onListening)
-      srv.listen(targetPort, bindHost)
-    })
-  }
+  const listenOn = (bindHost, targetPort) =>
+    listenHttpServer(handleRequest, bindHost, targetPort, (err) => log('server error:', err?.message || err))
 
-  async function closeServer (srv) {
-    if (!srv) return
-    await new Promise((resolve) => {
-      try {
-        srv.close(() => resolve())
-        srv.closeAllConnections?.()
-      } catch {
-        resolve()
-      }
-    })
-  }
+  const closeServer = closeHttpServer
 
   async function syncTailscaleListener () {
     if (!running || exposeMode !== 'tailscale') return

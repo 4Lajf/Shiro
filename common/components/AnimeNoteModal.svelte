@@ -4,12 +4,11 @@
   // A line used before is one press: no typing, which on a TV means no on-screen keyboard.
   import { onDestroy } from 'svelte'
   import { X, ChevronDown, StickyNote } from 'lucide-svelte'
-  import { toast } from 'svelte-sonner'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
+  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import {
     MAX_NOTE_LENGTH,
     noteEditorState,
@@ -119,31 +118,22 @@
     if (canSave) save(composed)
   }
 
-  // The window is drawn at the top of the page, over whatever opened it, and gives the focus back to that when it closes.
-  function portal (node) {
-    const active = document.activeElement
-    const previousFocus = active instanceof HTMLElement && active !== document.body && !node.contains(active) ? active : null
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        const focused = document.activeElement
-        const lost = !focused || focused === document.body || node.contains(focused)
-        node.parentNode?.removeChild(node)
-        if (lost && previousFocus?.isConnected) {
-          try { previousFocus.focus({ preventScroll: true }) } catch (_) {}
-        }
-      }
-    }
-  }
-
-  // Where the keyboard and the remote start: on a TV the first line used before (one press tags the show), else the field to type in.
+  // Where the keyboard and the remote start: on a TV the first line used before (one press tags the show), else a non-input
+  // button so we never call raw `.focus()` on a text `<input>` on TV (which bypasses dpadNavigate's deferred-edit guard and pops
+  // up the Android TV IME); on desktop/phone, focus the label input.
   function focusStart (node) {
     requestAnimationFrame(() => {
       if (!node.isConnected) return
-      const chip = SUPPORTS.isTV ? node.querySelector('.suggestion[data-dpad-entry]') : null
-      const target = chip instanceof HTMLElement ? chip : labelEl
-      target?.focus({ preventScroll: true })
-      if (target === labelEl) labelEl?.select()
+      let target = labelEl
+      if (SUPPORTS.isTV) {
+        target = node.querySelector('.suggestion[data-dpad-entry]') ||
+          node.querySelector('.note-body button:not([disabled])') ||
+          node.querySelector('.note-close')
+      }
+      if (target instanceof HTMLElement) {
+        target.focus({ preventScroll: true })
+        if (target === labelEl) labelEl?.select()
+      }
     })
   }
 
@@ -187,9 +177,9 @@
         use:focusStart
       >
         {#if SUPPORTS.isPhone}
-          <div class='phone-note-handle-wrap' role='button' tabindex='-1' aria-label='Close' on:click={close}>
-            <div class='phone-note-handle'></div>
-          </div>
+          <button type='button' class='phone-note-handle-wrap' aria-label='Close' on:click={close}>
+            <span class='phone-note-handle' aria-hidden='true'></span>
+          </button>
         {/if}
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.8rem' /></span>
@@ -372,13 +362,11 @@
     margin-top: 1.6rem;
   }
   .note-caption {
-    margin-bottom: .8rem;
-    font-size: 1.15rem;
+    margin-bottom: .7rem;
+    font-size: 1.3rem;
     font-weight: 600;
-    letter-spacing: .07em;
     line-height: 1.6rem;
-    text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.52);
+    color: hsla(var(--white-color-hsl), 0.62);
   }
   .note-field {
     display: block;
@@ -433,9 +421,7 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.12);
-    background: color-mix(in srgb, var(--note-hue) 20%, transparent);
     color: hsl(var(--white-color-hsl));
-    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 600;
@@ -444,8 +430,16 @@
   }
   .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
     background: hsla(var(--white-color-hsl), 0.24);
-    background: color-mix(in srgb, var(--note-hue) 36%, transparent);
     color: #fff;
+  }
+  @supports (color: color-mix(in srgb, red 50%, transparent)) {
+    .suggestion {
+      background: color-mix(in srgb, var(--note-hue) 20%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    }
+    .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
+      background: color-mix(in srgb, var(--note-hue) 36%, transparent);
+    }
   }
   .suggestion[disabled] {
     opacity: .5;

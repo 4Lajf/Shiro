@@ -562,17 +562,20 @@
   }
   .inline-link {
     border: 0;
-    padding: 0;
+    padding: 0 0.25rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: #84d0ff;
+    color: hsla(var(--white-color-hsl), 0.92);
     font: inherit;
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
   .inline-link:hover {
-    color: #b4e3ff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .inline-link:focus:not(:focus-visible) {
     outline: none;

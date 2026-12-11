@@ -936,7 +936,6 @@ export default class App {
   }
   trayStatus = {
     remoteRunning: false,
-    remoteUrl: '',
     connectedDevices: 0,
     activeDownloads: 0,
     pausedDownloads: 0
@@ -987,10 +986,6 @@ export default class App {
             { type: 'separator' },
             ...(pausedCount < dlCount ? [{ label: 'Pause All Downloads', click: () => sendTrayAction('pauseAllDownloads') }] : []),
             ...(pausedCount > 0 ? [{ label: 'Resume All Downloads', click: () => sendTrayAction('resumeAllDownloads') }] : [])
-          ] : []),
-          ...(ts.remoteRunning && ts.remoteUrl ? [
-            { type: 'separator' },
-            { label: 'Open Web Player in Browser', click: () => shell.openExternal(ts.remoteUrl).catch(() => {}) }
           ] : [])
         ]
         : []),

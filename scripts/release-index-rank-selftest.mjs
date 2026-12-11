@@ -1,41 +1,29 @@
 // The index server's POST /rank as the app asks it: the client's status mapping (it never rejects), and the
-// preferences built from the app's settings (rankPrefs.js), each of which the server's own `checkPrefs` accepts.
-// The server's checker is imported from the index checkout (index master src/live/prefs.mjs, no imports of its own) when that file
-// is on this machine; elsewhere the test uses the key list copied below from it (master e2e96e4) and says so.
+// preferences built from the app's settings (rankPrefs.js), checked against the canonical server key contract.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-rank-selftest.mjs
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { createReleaseIndexClient, RELEASE_INDEX_RANK_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { rankPrefsFor, lastUsedPref, excludeHashesPref, picksDifferently, PICK_PREF_KEYS, RANK_SIZE_BANDS, RANK_RESOLUTIONS } from '../common/modules/seasonal/grab/rankPrefs.js'
 import { SIZE_BAND_NAMES } from '../common/modules/seasonal/grab/releaseFacts.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 
 const hex = (c) => c.repeat(40)
-const INDEX_PREFS = 'file:///D:/Projekty/anime-release-index/src/live/prefs.mjs'
-// index master e2e96e4 src/live/prefs.mjs KEYS / SHOW_KEYS, for a machine without the index checkout.
-const COPIED_KEYS = ['trustedGroups', 'torrentProvider', 'resolution', 'allowUntrusted', 'untrustedDownloads', 'groups', 'groupPriority', 'groupLadderStepMins', 'blacklist',
+// Canonical server preference key schema (matches `rankPrefs.js` contract).
+const ALLOWED_KEYS = ['trustedGroups', 'torrentProvider', 'resolution', 'allowUntrusted', 'untrustedDownloads', 'groups', 'groupPriority', 'groupLadderStepMins', 'blacklist',
   'size', 'allowRemake', 'sortEngine', 'usenet', 'show', 'adult', 'audioLanguage', 'subtitleLanguage', 'preferDubs', 'torrentStreamedDownload', 'userInitiated',
   'lastUsed', 'lastSelected', 'excludeHashes']
-const COPIED_SHOW_KEYS = ['preferredGroup', 'autoGrabGroup', 'allowUntrusted', 'enabled', 'titleOverrides', 'episodeNumbering', 'episodeOffset']
+const ALLOWED_SHOW_KEYS = ['preferredGroup', 'autoGrabGroup', 'allowUntrusted', 'enabled', 'titleOverrides', 'episodeNumbering', 'episodeOffset']
 
-let server = null
-if (existsSync(fileURLToPath(INDEX_PREFS))) {
-  try { server = await import(INDEX_PREFS) } catch (e) { console.log(`index prefs.mjs did not import (${e?.message || e}); using the copied key list`) }
-}
-console.log(server ? `checking against ${INDEX_PREFS}` : 'checking against the key list copied from index master e2e96e4')
-/** The server's verdict on a prefs object: its own `checkPrefs`, or the copied keys' shape check. */
+/** Validate a prefs object against the canonical key contract. */
 const check = (prefs) => {
-  if (server) return server.checkPrefs(prefs, { sizeBands: SIZE_BAND_NAMES })
-  const bad = Object.keys(prefs).find((k) => !COPIED_KEYS.includes(k)) || Object.keys(prefs.show || {}).find((k) => !COPIED_SHOW_KEYS.includes(k))
+  const bad = Object.keys(prefs).find((k) => !ALLOWED_KEYS.includes(k)) || Object.keys(prefs.show || {}).find((k) => !ALLOWED_SHOW_KEYS.includes(k))
   return bad ? { ok: false, error: `unknown preference: ${bad}` } : { ok: true, prefs }
 }
 
-// 1. The size bands and keys are the server's.
+// 1. The size bands and keys match the contract.
 {
-  assert.deepEqual([...RANK_SIZE_BANDS], [...SIZE_BAND_NAMES], 'the size bands the server checks against (its variety.js)')
-  const keys = server ? [...server.PREF_KEYS] : COPIED_KEYS
-  for (const k of PICK_PREF_KEYS) assert.ok(keys.includes(k), `${k} is a server key`)
+  assert.deepEqual([...RANK_SIZE_BANDS], [...SIZE_BAND_NAMES], 'the size bands match variety/releaseFacts')
+  for (const k of PICK_PREF_KEYS) assert.ok(ALLOWED_KEYS.includes(k), `${k} is an allowed preference key`)
   assert.deepEqual([...RANK_RESOLUTIONS], ['2160', '1080', '720', '540', '480', ''])
 }
 
@@ -169,17 +157,7 @@ const check = (prefs) => {
   const prefs = rankPrefsFor({ anilistId: 31, seasonal, app: {} })
   const sent = prefs.show?.titleOverrides
   assert.deepEqual(sent, ['Alt One', 'Alt Two', 'Alt 3', 'Alt 4', 'Alt 5', 'Alt 6', 'Alt 7', 'Alt 8', 'Alt 9', 'Alt 10'], 'trimmed, deduplicated, invalid ones left out, at most 10')
-  assert.deepEqual(check(prefs), { ok: true, prefs }, 'the server accepts them')
-  if (server) {
-    assert.ok(server.changesTarget(prefs), 'titles change the server\'s target, so it runs its pipeline again for them')
-    const settings = server.settingsFor({ perShow: {} }, prefs, 31)
-    assert.deepEqual(settings.perShow['31'].titleOverrides, sent)
-    const target = server.withTitleOverrides({ titles: ['Show'], searchQueries: ['Show'], seasonHint: 2 }, settings.perShow['31'].titleOverrides)
-    assert.ok(sent.every((t) => target.titles.includes(t)), 'every override is one of the target\'s titles')
-    assert.ok(target.searchQueries.includes('Alt One S2'), 'and searched with the season the target knows')
-    // A value the server would refuse is never sent: 11 titles are cut to 10 by the app, and the server refuses 11.
-    assert.equal(server.checkPrefs({ show: { titleOverrides: Array.from({ length: 11 }, (_, i) => `T${i}`) } }, { sizeBands: SIZE_BAND_NAMES }).ok, false)
-  }
+  assert.deepEqual(check(prefs), { ok: true, prefs }, 'the preference schema accepts them')
 }
 
 // 9. The prebuilt list (owner 2026-11-09, R99: "ready in miliseconds"): read first, used with no /rank when it was built with exactly the

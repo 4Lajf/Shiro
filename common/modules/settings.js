@@ -79,11 +79,6 @@ const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
 // (retiredTrackers.js). A host the viewer adds back afterwards is theirs and stays.
 initialSettings.trackers = settingsTrackersAtStart(initialSettings)
 
-// Settings the app no longer has (the cut of 2026-11-10: the app does one thing there): dropped from the stored copy, so nothing
-// keeps an old choice nobody can see or change.
-for (const key of ['downloadDrawerAutoExpand', 'airingTimeOneLine', 'libraryScanOnStartup', 'libraryHoistOnDisk', 'libraryEpClick', 'libraryEpDblClick',
-  'libraryEpMiddleClick', 'libraryEpRightClick', 'syncplayHost', 'syncplayPort', 'syncplayCustomServers']) delete initialSettings[key]
-if (initialSettings.torrentClickAction === 'online') initialSettings.torrentClickAction = 'download' // "Watch online" was never built
 applySettingsMoves(initialSettings, storedSettings === defaults) // one-time changes for older installs (settingsMoves.js)
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
@@ -95,12 +90,6 @@ const maySaveSettings = unreadStoreGuard(!!cache.unreadStores?.has(caches.GENERA
 settings.subscribe(value => {
   if (maySaveSettings(value)) cache.setEntry(caches.GENERAL, 'settings', value)
 })
-
-function resetSettings () {
-  storedSettings = { ...defaults }
-  setDefaults()
-  settings.value = { ...defaults, ...scopedDefaults, ...storedSettings }
-}
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const profiles = writable(storedProfiles)
@@ -272,11 +261,6 @@ async function handleMalToken (code, state) {
         verifier = parsed.v
       }
     }
-  } catch {}
-  try {
-    const legacy = sessionStorage.getItem(state)
-    sessionStorage.removeItem(state)
-    if (!verifier && legacy) verifier = legacy
   } catch {}
   // Sweep any expired MAL OAuth entries left behind in localStorage.
   try {

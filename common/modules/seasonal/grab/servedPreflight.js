@@ -10,7 +10,7 @@
  * Seeders are not counted here. The server counted them when it picked, and a download that moves no bytes is given up for the next
  * release by the stuck-download watchdog (statusBridge.js, hashRematch.js).
  */
-const HEX40 = /^[a-f0-9]{40}$/
+import { HEX40 } from '../../lib/hash.js'
 
 /**
  * What the episode's rows say about a release's Nyaa listing: 'present', 'deleted', 'unknown' (the server checked and could not

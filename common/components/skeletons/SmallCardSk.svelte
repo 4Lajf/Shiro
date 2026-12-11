@@ -2,12 +2,10 @@
   export let variables = null
   /** Reserve the centered airing/episode line above the poster (Seasonal / Today / Continue Watching cards). */
   export let airingLine = false
-  /** Full-width grid card without horizontal gutter padding (Matches MissedPosterGrid .seasonal-grid). */
-  export let grid = false
   $: showAiringLine = airingLine || Boolean(variables?.scheduleList)
 </script>
 
-<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct content-visibility-auto' class:seasonal-card-ct={grid} aria-hidden='true'>
+<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct content-visibility-auto' aria-hidden='true'>
   <div class='item load-in d-flex flex-column small-card'>
     {#if showAiringLine}
       <div class='d-flex justify-content-center align-items-center w-full sk-airing-wrap'>

@@ -10,6 +10,8 @@
  * `loadLibraryLists` is the impure wrapper that actually fetches via `Helper.userLists`.
  */
 
+import { ANILIST_TO_MAL } from '../providers/statusMap.js'
+
 export const BUCKET_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
 
 /** Library tab keys — Watching includes rewatching entries. */
@@ -62,15 +64,7 @@ export function libraryTabCounts (lists) {
 // the same MAL status ('watching') as 'CURRENT' — MyAnimeList has no separate rewatch list, it's
 // only a boolean (`is_rewatching`) on the watching entry. This intentionally mirrors the existing
 // (slightly redundant) 'Rewatching List' behavior in `../sections.js` rather than "fixing" it.
-const MAL_TO_ANILIST = {
-  watching: 'CURRENT',
-  rewatching: 'REPEATING',
-  plan_to_watch: 'PLANNING',
-  completed: 'COMPLETED',
-  dropped: 'DROPPED',
-  on_hold: 'PAUSED'
-}
-const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([mal, ani]) => [ani, mal === 'rewatching' ? 'watching' : mal]))
+// Mappings imported from `../providers/statusMap.js`.
 
 /**
  * Attaches an AniList-shaped `mediaListEntry` to a raw MAL `node` (`{ id, my_list_status, ... }`),

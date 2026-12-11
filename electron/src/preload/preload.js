@@ -239,6 +239,13 @@ contextBridge.exposeInMainWorld('torrent', {
   onComplete: (callback) => addListener('completed', callback),
   onCompletedStats: (callback) => addListener('completedStats', callback),
   setPlayback: (current, external) => send('current', { current, external }),
+  openDirectStream: (meta) => send('direct_open', meta),
+  closeDirectStream: (shareId) => send('direct_close', { shareId }),
+  sendDirectChunk: (msg, transfer) => send('direct_chunk', msg, transfer),
+  sendDirectEnd: (msg) => send('direct_end', msg),
+  sendDirectError: (msg) => send('direct_error', msg),
+  onDirectRead: (callback) => addListener('direct_read', callback),
+  onDirectCancel: (callback) => addListener('direct_cancel', callback),
   restoreSession: (staging, seeding, completed, current) => {
     if (staging) send('stage_all', staging)
     if (seeding) send('seed_all', seeding)

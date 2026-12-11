@@ -1,15 +1,121 @@
 /**
  * Online anime subtitle search & download helper for Shiru's libmpv player.
- * Supports:
- * - AnimeTosho JSON feed (zero API key required; returns muxed English / multi-lang `.ass`/`.srt` attachments)
+ * Supports anime-capable subtitle sources:
+ * - AnimeTosho JSON feed (keyless; muxed English / multi-lang `.ass`/`.srt` fansub attachments)
+ * - OpenSubtitles v3 (keyless; broad multi-language anime coverage via IMDb ID + season/episode, incl. Polish, Spanish, etc.)
+ * - SubDL API (`https://api.subdl.com/api/v1/subtitles`, optional free API key; release-aware multi-language anime subs in `.zip`)
  * - Jimaku API (`https://jimaku.cc/api`, optional user API key; gold standard for Japanese anime subs for Dual Subtitles)
  *
- * Pure ES module with injectable `fetchImpl` so it is directly unit-testable in Node.
+ * Pure ES module with injectable `fetchImpl` and zero Node/browser-only dependencies so it is directly unit-testable in Node.
  */
 
 const SUB_FILE_RX = /\.(ass|ssa|srt|vtt)(\.xz|\.gz)?$/i
+const PLAIN_SUB_EXT_RX = /\.(ass|ssa|srt|vtt)$/i
 const MAX_SUBTITLE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 15_000
+const OPENSUBTITLES_V3_BASE = 'https://opensubtitles-v3.strem.io'
+const SUBDL_API_BASE = 'https://api.subdl.com/api/v1/subtitles'
+const SUBDL_DL_BASE = 'https://dl.subdl.com'
+
+/**
+ * Canonical language table mapping Shiru's `settings.subtitleLanguage` codes
+ * to OpenSubtitles v3 (ISO-639-2), SubDL (2-letter/region), display tags, and common aliases.
+ */
+const LANG_SPECS = [
+  { canonical: 'eng', tag: 'EN', os: ['eng'], subdl: ['EN'], aliases: ['en', 'eng', 'english'] },
+  { canonical: 'pol', tag: 'PL', os: ['pol'], subdl: ['PL'], aliases: ['pl', 'pol', 'polish', 'polski'] },
+  { canonical: 'spa', tag: 'ES', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['es', 'spa', 'spl', 'spanish', 'espanol', 'español'] },
+  { canonical: 'lat', tag: 'ES-LA', os: ['spa', 'spl'], subdl: ['ES'], aliases: ['lat', 'es-la', 'es-419', 'spanish_latin'] },
+  { canonical: 'por', tag: 'PT', os: ['pob', 'por'], subdl: ['BR_PT', 'PT'], aliases: ['pt', 'por', 'pob', 'pt-br', 'br_pt', 'portuguese', 'brazilian', 'brazilian_portuguese'] },
+  { canonical: 'fre', tag: 'FR', os: ['fra', 'fre'], subdl: ['FR'], aliases: ['fr', 'fre', 'fra', 'french', 'français'] },
+  { canonical: 'ger', tag: 'DE', os: ['deu', 'ger'], subdl: ['DE'], aliases: ['de', 'ger', 'deu', 'german', 'deutsch'] },
+  { canonical: 'ita', tag: 'IT', os: ['ita'], subdl: ['IT'], aliases: ['it', 'ita', 'italian', 'italiano'] },
+  { canonical: 'rus', tag: 'RU', os: ['rus'], subdl: ['RU'], aliases: ['ru', 'rus', 'russian'] },
+  { canonical: 'jpn', tag: 'JP', os: ['jpn'], subdl: ['JA'], aliases: ['ja', 'jp', 'jpn', 'japanese'] },
+  { canonical: 'chi', tag: 'ZH', os: ['zho', 'zht', 'chi', 'zhc'], subdl: ['ZH_BG', 'ZH'], aliases: ['zh', 'chi', 'zho', 'zht', 'zhc', 'zh_bg', 'chinese'] },
+  { canonical: 'kor', tag: 'KO', os: ['kor'], subdl: ['KO'], aliases: ['ko', 'kor', 'korean'] },
+  { canonical: 'ara', tag: 'AR', os: ['ara'], subdl: ['AR'], aliases: ['ar', 'ara', 'arabic'] },
+  { canonical: 'idn', tag: 'ID', os: ['ind', 'idn'], subdl: ['ID'], aliases: ['id', 'idn', 'ind', 'indonesian'] },
+  { canonical: 'dut', tag: 'NL', os: ['nld', 'dut'], subdl: ['NL'], aliases: ['nl', 'dut', 'nld', 'dutch'] },
+  { canonical: 'cze', tag: 'CS', os: ['ces', 'cze'], subdl: ['CS'], aliases: ['cs', 'cz', 'cze', 'ces', 'czech'] },
+  { canonical: 'slo', tag: 'SK', os: ['slk', 'slo'], subdl: ['SK'], aliases: ['sk', 'slo', 'slk', 'slovak'] },
+  { canonical: 'hun', tag: 'HU', os: ['hun'], subdl: ['HU'], aliases: ['hu', 'hun', 'hungarian'] },
+  { canonical: 'rum', tag: 'RO', os: ['ron', 'rum'], subdl: ['RO'], aliases: ['ro', 'rum', 'ron', 'romanian'] },
+  { canonical: 'gre', tag: 'EL', os: ['ell', 'gre'], subdl: ['EL'], aliases: ['el', 'gr', 'gre', 'ell', 'greek'] },
+  { canonical: 'fin', tag: 'FI', os: ['fin'], subdl: ['FI'], aliases: ['fi', 'fin', 'finnish'] },
+  { canonical: 'swe', tag: 'SV', os: ['swe'], subdl: ['SV'], aliases: ['sv', 'swe', 'swedish'] },
+  { canonical: 'nor', tag: 'NO', os: ['nor', 'nob'], subdl: ['NO'], aliases: ['no', 'nb', 'nor', 'nob', 'norwegian'] },
+  { canonical: 'dan', tag: 'DA', os: ['dan'], subdl: ['DA'], aliases: ['da', 'dan', 'danish'] },
+  { canonical: 'tur', tag: 'TR', os: ['tur'], subdl: ['TR'], aliases: ['tr', 'tur', 'turkish'] },
+  { canonical: 'vie', tag: 'VI', os: ['vie'], subdl: ['VI'], aliases: ['vi', 'vie', 'vietnamese'] },
+  { canonical: 'ukr', tag: 'UK', os: ['ukr'], subdl: ['UK'], aliases: ['uk', 'ukr', 'ukrainian'] }
+]
+
+const LANG_BY_ALIAS = new Map()
+for (const spec of LANG_SPECS) {
+  LANG_BY_ALIAS.set(spec.canonical, spec)
+  for (const a of spec.aliases) LANG_BY_ALIAS.set(a.toLowerCase(), spec)
+}
+
+/**
+ * Normalize any subtitle language code or name into Shiru's canonical spec.
+ * @param {string | null | undefined} raw
+ */
+export function normalizeSubtitleLang (raw) {
+  const clean = String(raw || '').trim().toLowerCase().replace(/\s+/g, '_')
+  if (!clean) return null
+  const direct = LANG_BY_ALIAS.get(clean)
+  if (direct) return direct
+  const prefix = clean.split(/[-_]/)[0]
+  if (prefix && LANG_BY_ALIAS.has(prefix)) return LANG_BY_ALIAS.get(prefix)
+  const fallbackTag = clean.replace(/[^a-z]/g, '').slice(0, 3).toUpperCase() || 'SUB'
+  return { canonical: clean.slice(0, 8), tag: fallbackTag, os: [clean], subdl: [fallbackTag.slice(0, 2)] }
+}
+
+/**
+ * Resolve IMDb/TMDB IDs and TVDB/TMDB season+episode numbers from an `ani.zip` mappings payload.
+ * Correctly handles multi-season anime (e.g. Solo Leveling S2 ep 1 -> season 2, episode 1) and movies.
+ * @param {any} mappings
+ * @param {number | null} [episode]
+ * @param {string} [mediaFormat]
+ */
+export function resolveExternalIdsFromMappings (mappings, episode = null, mediaFormat = '') {
+  const mapObj = mappings?.mappings && typeof mappings.mappings === 'object' ? mappings.mappings : (mappings || {})
+  const rawImdb = String(mapObj?.imdb_id || '').trim().toLowerCase()
+  const imdbId = /^tt\d{5,10}$/.test(rawImdb) ? rawImdb : ''
+  const rawTmdb = Number(mapObj?.themoviedb_id)
+  const tmdbId = Number.isSafeInteger(rawTmdb) && rawTmdb > 0 ? rawTmdb : null
+  const rawType = String(mapObj?.type || mediaFormat || '').toUpperCase()
+  const isMovie = rawType === 'MOVIE'
+
+  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) > 0 ? Math.trunc(Number(episode)) : null
+  let seasonNumber = isMovie ? null : 1
+  let episodeNumber = isMovie ? null : epNum
+
+  if (!isMovie && epNum != null && mappings?.episodes && typeof mappings.episodes === 'object') {
+    const epRow = mappings.episodes[String(epNum)] || mappings.episodes[epNum]
+    if (epRow && typeof epRow === 'object') {
+      const sNum = Number(epRow.seasonNumber)
+      const eNum = Number(epRow.episodeNumber)
+      if (Number.isSafeInteger(sNum) && sNum > 0) seasonNumber = sNum
+      if (Number.isSafeInteger(eNum) && eNum > 0) episodeNumber = eNum
+    }
+  }
+
+  return { imdbId, tmdbId, isMovie, seasonNumber, episodeNumber }
+}
+
+function matchesEpisodeNumber (name, epNum) {
+  if (epNum == null || !Number.isFinite(Number(epNum))) return false
+  const n = Math.trunc(Number(epNum))
+  const pad = String(n).padStart(2, '0')
+  const text = String(name || '')
+  return (
+    new RegExp(`(?:^|[^0-9])(?:e|ep|episode)[\\s._-]*0?${n}(?:[^0-9]|$)`, 'i').test(text) ||
+    new RegExp(`(?:^|[\\s._\\-\\[])0?${n}(?:v\\d)?(?:[\\s._\\-\\]]|\\.(?:ass|ssa|srt|vtt)$)`, 'i').test(text) ||
+    (pad.length >= 2 && new RegExp(`(?:^|[^0-9])${pad}(?:[^0-9]|$)`).test(text))
+  )
+}
 
 async function readStreamBytesWithCap (stream, maxBytes) {
   const reader = stream.getReader()
@@ -69,6 +175,125 @@ async function readStreamTextWithCap (stream, maxBytes) {
   }
 }
 
+function decodeSubtitleBytes (bytes) {
+  if (!bytes || !bytes.byteLength) return ''
+  // Detect UTF-16 LE/BE BOMs (common in older subtitle archives) before falling back to UTF-8.
+  if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    try { return new TextDecoder('utf-16le').decode(bytes.subarray(2)) } catch {}
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    try { return new TextDecoder('utf-16be').decode(bytes.subarray(2)) } catch {}
+  }
+  let text = new TextDecoder('utf-8').decode(bytes)
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+  return text
+}
+
+/**
+ * Pure-JS ZIP subtitle archive extractor supporting Stored (0) and Deflate (8) entries.
+ * Enforces `MAX_SUBTITLE_BYTES` before and during decompression to guard against zip bombs.
+ * @param {Uint8Array} bytes
+ * @param {{ episode?: number | null }} [opts]
+ * @returns {Promise<{ ok: boolean, content?: string, filename?: string, error?: string }>}
+ */
+export async function extractSubtitleFromZip (bytes, { episode = null } = {}) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 22) {
+    return { ok: false, error: 'Invalid ZIP archive' }
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const minEocdOffset = Math.max(0, bytes.byteLength - 65557)
+  let eocdOffset = -1
+  for (let i = bytes.byteLength - 22; i >= minEocdOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i
+      break
+    }
+  }
+  if (eocdOffset < 0) return { ok: false, error: 'Corrupt ZIP archive (missing directory)' }
+
+  const entryCount = view.getUint16(eocdOffset + 10, true)
+  const cdSize = view.getUint32(eocdOffset + 12, true)
+  const cdOffset = view.getUint32(eocdOffset + 16, true)
+  if (cdOffset + cdSize > bytes.byteLength) {
+    return { ok: false, error: 'Corrupt ZIP central directory' }
+  }
+
+  const nameDecoder = new TextDecoder('utf-8')
+  const candidates = []
+  let ptr = cdOffset
+  const maxEntries = Math.min(entryCount, 2000)
+
+  for (let i = 0; i < maxEntries && ptr + 46 <= cdOffset + cdSize; i++) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) break
+    const method = view.getUint16(ptr + 10, true)
+    const compSize = view.getUint32(ptr + 20, true)
+    const uncompSize = view.getUint32(ptr + 24, true)
+    const nameLen = view.getUint16(ptr + 28, true)
+    const extraLen = view.getUint16(ptr + 30, true)
+    const commentLen = view.getUint16(ptr + 32, true)
+    const localHeaderOffset = view.getUint32(ptr + 42, true)
+    const nameStart = ptr + 46
+    const nextPtr = nameStart + nameLen + extraLen + commentLen
+    if (nextPtr > cdOffset + cdSize) break
+
+    const rawName = nameDecoder.decode(bytes.subarray(nameStart, nameStart + nameLen))
+    ptr = nextPtr
+
+    const baseName = rawName.split('/').pop() || rawName
+    if (!rawName || rawName.endsWith('/') || rawName.startsWith('__MACOSX/') || baseName.startsWith('._')) continue
+    if (!PLAIN_SUB_EXT_RX.test(baseName)) continue
+    if (method !== 0 && method !== 8) continue
+    if (uncompSize > MAX_SUBTITLE_BYTES || compSize > MAX_SUBTITLE_BYTES) continue
+
+    let score = 0
+    if (matchesEpisodeNumber(baseName, episode)) score += 100
+    if (/\.(ass|ssa)$/i.test(baseName)) score += 20
+    else if (/\.srt$/i.test(baseName)) score += 10
+    else score += 5
+    if (/\b(forced|signs|songs)\b/i.test(baseName)) score -= 50
+
+    candidates.push({ rawName, baseName, method, compSize, uncompSize, localHeaderOffset, score })
+  }
+
+  if (!candidates.length) {
+    return { ok: false, error: 'ZIP archive contains no supported subtitle files' }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.baseName.localeCompare(b.baseName))
+  const pick = candidates[0]
+
+  if (pick.localHeaderOffset + 30 > bytes.byteLength || view.getUint32(pick.localHeaderOffset, true) !== 0x04034b50) {
+    return { ok: false, error: 'Corrupt ZIP entry header' }
+  }
+  const lfhNameLen = view.getUint16(pick.localHeaderOffset + 26, true)
+  const lfhExtraLen = view.getUint16(pick.localHeaderOffset + 28, true)
+  const dataStart = pick.localHeaderOffset + 30 + lfhNameLen + lfhExtraLen
+  const dataEnd = dataStart + pick.compSize
+  if (dataEnd > bytes.byteLength) {
+    return { ok: false, error: 'Truncated ZIP entry data' }
+  }
+
+  const slice = bytes.subarray(dataStart, dataEnd)
+  let extractedBytes
+  if (pick.method === 0) {
+    extractedBytes = slice
+  } else {
+    if (typeof DecompressionStream !== 'function') {
+      return { ok: false, error: 'ZIP decompression unavailable in this runtime' }
+    }
+    const inflateStream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    const inflated = await readStreamBytesWithCap(inflateStream, MAX_SUBTITLE_BYTES)
+    if (!inflated.ok) return inflated
+    extractedBytes = inflated.bytes
+  }
+
+  const content = decodeSubtitleBytes(extractedBytes)
+  if (!content || content.length > MAX_SUBTITLE_BYTES || content.includes('\0')) {
+    return { ok: false, error: 'Extracted subtitle file is empty or binary' }
+  }
+  return { ok: true, content, filename: pick.baseName }
+}
+
 /**
  * Extract downloadable subtitle attachment candidates from an AnimeTosho JSON feed list.
  * @param {Array<any>} entries
@@ -86,12 +311,14 @@ export function parseAnimeToshoAttachments (entries = [], episode = null) {
     seen.add(url)
     const ext = (url.match(/\.(ass|ssa|srt|vtt)(?=\.gz|$|\?)/i)?.[1] || 'ass').toLowerCase()
     const cleanTitle = String(rawLabel || '').trim()
+    const spec = normalizeSubtitleLang(lang) || normalizeSubtitleLang('eng')
     out.push({
       id: `tosho:${idSuffix}`,
       source: 'AnimeTosho',
       name: `${cleanTitle.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
       label: cleanTitle.slice(0, 90) || 'AnimeTosho subtitle',
-      lang: lang || 'eng',
+      lang: spec.canonical,
+      langTag: spec.tag,
       url,
       gzipped: /\.gz($|\?)/i.test(url),
       size: Number(size) || 0
@@ -127,17 +354,18 @@ export function normalizeJimakuFiles (files = [], episode = null) {
     const name = String(f?.name || '').trim()
     const url = String(f?.url || '').trim()
     if (!name || !url || !/^https?:\/\//i.test(url)) continue
-    if (!/\.(ass|ssa|srt|vtt)$/i.test(name)) continue
+    if (!PLAIN_SUB_EXT_RX.test(name)) continue
     const matchesEp = epNum != null && (
       new RegExp(`(?:^|[^0-9])0?${epNum}(?:[^0-9]|$)`).test(name) ||
       (epPad && name.includes(epPad))
     )
     out.push({
       id: `jimaku:${name}`,
-      source: 'Jimaku (JP)',
+      source: 'Jimaku',
       name,
       label: name,
       lang: 'jpn',
+      langTag: 'JP',
       url,
       size: Number(f?.size) || 0,
       matchesEp
@@ -148,12 +376,141 @@ export function normalizeJimakuFiles (files = [], episode = null) {
 }
 
 /**
- * Search online subtitle sources for `(anilistId, title, episode)`.
+ * Parse OpenSubtitles v3 (Stremio public endpoint) subtitle entries, prioritizing the user's preferred language.
+ * @param {{ subtitles?: Array<any> } | Array<any>} payload
+ * @param {{ preferredLang?: string, episode?: number | null, maxResults?: number }} [opts]
+ */
+export function parseOpenSubtitlesV3 (payload, { preferredLang = 'eng', episode = null, maxResults = 12 } = {}) {
+  const rawList = Array.isArray(payload) ? payload : (Array.isArray(payload?.subtitles) ? payload.subtitles : [])
+  const prefSpec = normalizeSubtitleLang(preferredLang)
+  const prefOsSet = new Set(prefSpec?.os || [])
+  const seen = new Set()
+
+  const preferred = []
+  const english = []
+  const others = []
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue
+    const url = String(item.url || '').trim()
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
+    seen.add(url)
+
+    const rawLang = String(item.lang || '').trim().toLowerCase()
+    const spec = normalizeSubtitleLang(rawLang) || normalizeSubtitleLang('eng')
+    const rawFileName = String(item.subtitleFileName || item.movieReleaseName || item.label || '').trim()
+    const baseLabel = rawFileName.replace(/\.(srt|ass|ssa|vtt|txt)$/i, '').trim() || `OpenSubtitles (${spec.tag})`
+    const extMatch = rawFileName.match(/\.(ass|ssa|srt|vtt)$/i)
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'srt'
+    const entry = {
+      id: `opensubtitles:${item.id || seen.size}`,
+      source: 'OpenSubtitles',
+      name: `${baseLabel.slice(0, 72) || `Episode ${episode ?? ''}`}.${ext}`,
+      label: baseLabel.slice(0, 90),
+      lang: spec.canonical,
+      langTag: spec.tag,
+      url,
+      size: 0
+    }
+
+    const isPref = prefSpec && (spec.canonical === prefSpec.canonical || prefOsSet.has(rawLang))
+    const isEng = spec.canonical === 'eng' || rawLang === 'eng'
+    if (isPref) preferred.push(entry)
+    else if (isEng) english.push(entry)
+    else others.push(entry)
+  }
+
+  const out = []
+  out.push(...preferred.slice(0, 6))
+  if (prefSpec?.canonical !== 'eng') out.push(...english.slice(0, 4))
+  if (out.length < 4) {
+    // Keep one result per additional language as fallback when preferred language has few/no matches.
+    const seenLangs = new Set(out.map((e) => e.lang))
+    for (const item of others) {
+      if (seenLangs.has(item.lang)) continue
+      seenLangs.add(item.lang)
+      out.push(item)
+      if (out.length >= maxResults) break
+    }
+  }
+  return out.slice(0, maxResults)
+}
+
+/**
+ * Parse SubDL API v1 subtitle results into Shiru subtitle search candidates.
+ * @param {{ subtitles?: Array<any> } | Array<any>} payload
+ * @param {{ preferredLang?: string, episode?: number | null, maxResults?: number }} [opts]
+ */
+export function parseSubdlResults (payload, { preferredLang = 'eng', episode = null, maxResults = 12 } = {}) {
+  const rawList = Array.isArray(payload) ? payload : (Array.isArray(payload?.subtitles) ? payload.subtitles : [])
+  const prefSpec = normalizeSubtitleLang(preferredLang)
+  const epNum = episode != null && Number.isFinite(Number(episode)) ? Math.trunc(Number(episode)) : null
+  const seen = new Set()
+  const out = []
+
+  for (let i = 0; i < rawList.length; i++) {
+    const sub = rawList[i]
+    if (!sub || typeof sub !== 'object') continue
+    const rawUrl = String(sub.url || '').trim()
+    if (!rawUrl) continue
+    let url = ''
+    if (rawUrl.startsWith('/')) {
+      url = `${SUBDL_DL_BASE}${rawUrl}`
+    } else if (/^https?:\/\//i.test(rawUrl)) {
+      try {
+        const host = new URL(rawUrl).hostname.toLowerCase()
+        if (host === 'subdl.com' || host.endsWith('.subdl.com')) url = rawUrl
+      } catch {}
+    }
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+
+    const spec = normalizeSubtitleLang(sub.languageCode || sub.lang) || normalizeSubtitleLang('eng')
+    const rawLabel = String(sub.release_name || sub.name || '').replace(/^SUBDL\.com::/i, '').trim()
+    const cleanLabel = rawLabel.replace(/\.(zip|srt|ass|ssa|vtt)$/i, '').trim() || `SubDL (${spec.tag})`
+    const fmt = String(sub.format || 'srt').toLowerCase()
+    const ext = /^(ass|ssa|srt|vtt)$/.test(fmt) ? fmt : 'srt'
+    const subEp = Number(sub.episode)
+    const matchesEp = epNum != null && (
+      (Number.isSafeInteger(subEp) && subEp === epNum) ||
+      matchesEpisodeNumber(cleanLabel, epNum)
+    )
+    const isPref = Boolean(prefSpec && spec.canonical === prefSpec.canonical)
+
+    out.push({
+      id: `subdl:${sub.n_id || i}`,
+      source: 'SubDL',
+      name: `${cleanLabel.slice(0, 72) || `Episode ${epNum ?? ''}`}.${ext}`,
+      label: cleanLabel.slice(0, 90),
+      lang: spec.canonical,
+      langTag: spec.tag,
+      url,
+      isZip: /\.zip($|\?)/i.test(url),
+      size: 0,
+      matchesEp,
+      _isPref: isPref
+    })
+  }
+
+  out.sort((a, b) => Number(b._isPref) - Number(a._isPref) || Number(b.matchesEp) - Number(a.matchesEp))
+  return out.slice(0, maxResults).map(({ _isPref, ...rest }) => rest)
+}
+
+/**
+ * Search online anime-capable subtitle sources for `(anilistId, title, episode, preferredLang)`.
+ * Skips general movie/TV-only sites with poor anime coverage (such as NapiProjekt).
  * @param {{
  *   anilistId?: number | null,
  *   title?: string,
  *   episode?: number | null,
+ *   preferredLang?: string,
+ *   imdbId?: string,
+ *   tmdbId?: number | null,
+ *   isMovie?: boolean,
+ *   seasonNumber?: number | null,
+ *   episodeNumber?: number | null,
  *   jimakuApiKey?: string,
+ *   subdlApiKey?: string,
  *   fetchImpl?: typeof fetch
  * }} opts
  */
@@ -161,78 +518,166 @@ export async function searchOnlineSubtitles ({
   anilistId = null,
   title = '',
   episode = null,
+  preferredLang = 'eng',
+  imdbId = '',
+  tmdbId = null,
+  isMovie = false,
+  seasonNumber = null,
+  episodeNumber = null,
   jimakuApiKey = '',
+  subdlApiKey = '',
   fetchImpl = globalThis.fetch
 } = {}) {
   if (typeof fetchImpl !== 'function') return { ok: false, results: [], error: 'Fetch unavailable' }
-  const results = []
   const errors = []
-
-  // 1. Jimaku (Japanese subtitles by AniList ID when API key is provided)
-  const cleanKey = String(jimakuApiKey || '').trim()
-  const aid = Number(anilistId)
-  if (cleanKey && Number.isSafeInteger(aid) && aid > 0) {
-    try {
-      const searchRes = await fetchImpl(`https://jimaku.cc/api/entries/search?anilist_id=${aid}`, {
-        headers: { Authorization: cleanKey },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-      })
-      if (searchRes.ok) {
-        const entries = await searchRes.json()
-        const entryId = Array.isArray(entries) ? entries[0]?.id : null
-        if (entryId) {
-          const epParam = episode != null && Number.isFinite(Number(episode)) ? `?episode=${Number(episode)}` : ''
-          const filesRes = await fetchImpl(`https://jimaku.cc/api/entries/${entryId}/files${epParam}`, {
-            headers: { Authorization: cleanKey },
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-          })
-          if (filesRes.ok) {
-            const files = await filesRes.json()
-            results.push(...normalizeJimakuFiles(files, episode))
-          }
-        }
-      } else {
-        errors.push(`Jimaku HTTP ${searchRes.status}`)
-      }
-    } catch (err) {
-      errors.push(`Jimaku: ${err?.message || err}`)
-    }
-  }
-
-  // 2. AnimeTosho JSON feed (keyless)
+  const prefSpec = normalizeSubtitleLang(preferredLang)
+  const cleanJimakuKey = String(jimakuApiKey || '').trim()
+  const cleanSubdlKey = String(subdlApiKey || '').trim()
   const cleanTitle = String(title || '').trim()
-  if (cleanTitle) {
-    const epStr = episode != null && Number.isFinite(Number(episode)) ? ` ${String(Number(episode)).padStart(2, '0')}` : ''
-    const q = encodeURIComponent(`${cleanTitle}${epStr}`.trim())
-    try {
-      const res = await fetchImpl(`https://feed.animetosho.org/json?q=${q}`, {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-      })
-      if (res.ok) {
-        const data = await res.json()
-        results.push(...parseAnimeToshoAttachments(data, episode))
-      } else {
-        errors.push(`AnimeTosho HTTP ${res.status}`)
+  const cleanImdb = /^tt\d{5,10}$/i.test(String(imdbId || '').trim()) ? String(imdbId).trim().toLowerCase() : ''
+  const cleanTmdb = Number.isSafeInteger(Number(tmdbId)) && Number(tmdbId) > 0 ? Number(tmdbId) : null
+  const aid = Number(anilistId)
+  const epNum = episode != null && Number.isFinite(Number(episode)) && Number(episode) > 0 ? Math.trunc(Number(episode)) : null
+  const mappedSeason = Number.isSafeInteger(Number(seasonNumber)) && Number(seasonNumber) > 0 ? Number(seasonNumber) : 1
+  const mappedEp = Number.isSafeInteger(Number(episodeNumber)) && Number(episodeNumber) > 0 ? Number(episodeNumber) : epNum
+
+  const tasks = []
+
+  // 1. OpenSubtitles v3 (keyless multi-language anime subtitles via IMDb ID + season/episode)
+  if (cleanImdb && (isMovie || mappedEp != null)) {
+    tasks.push((async () => {
+      try {
+        const endpoint = isMovie
+          ? `${OPENSUBTITLES_V3_BASE}/subtitles/movie/${cleanImdb}.json`
+          : `${OPENSUBTITLES_V3_BASE}/subtitles/series/${cleanImdb}:${mappedSeason}:${mappedEp}.json`
+        const res = await fetchImpl(endpoint, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+        if (res.ok) {
+          const data = await res.json()
+          return parseOpenSubtitlesV3(data, { preferredLang, episode: mappedEp })
+        }
+        errors.push(`OpenSubtitles HTTP ${res.status}`)
+      } catch (err) {
+        errors.push(`OpenSubtitles: ${err?.message || err}`)
       }
-    } catch (err) {
-      errors.push(`AnimeTosho: ${err?.message || err}`)
-    }
+      return []
+    })())
   }
+
+  // 2. SubDL API v1 (optional free API key; release-aware multi-language anime coverage)
+  if (cleanSubdlKey && (cleanImdb || cleanTmdb || cleanTitle)) {
+    tasks.push((async () => {
+      try {
+        const params = new URLSearchParams()
+        params.set('api_key', cleanSubdlKey)
+        if (cleanImdb) params.set('imdb_id', cleanImdb)
+        else if (cleanTmdb) params.set('tmdb_id', String(cleanTmdb))
+        else params.set('film_name', cleanTitle)
+        params.set('type', isMovie ? 'movie' : 'tv')
+        if (!isMovie && mappedSeason != null) params.set('season_number', String(mappedSeason))
+        if (!isMovie && mappedEp != null) params.set('episode_number', String(mappedEp))
+        const subdlLangs = new Set()
+        if (prefSpec?.subdl?.length) prefSpec.subdl.forEach((l) => subdlLangs.add(l))
+        subdlLangs.add('EN')
+        params.set('languages', [...subdlLangs].join(','))
+        const res = await fetchImpl(`${SUBDL_API_BASE}?${params.toString()}`, {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+        })
+        if (res.ok) {
+          const data = await res.json()
+          return parseSubdlResults(data, { preferredLang, episode: mappedEp })
+        }
+        errors.push(`SubDL HTTP ${res.status}`)
+      } catch (err) {
+        errors.push(`SubDL: ${err?.message || err}`)
+      }
+      return []
+    })())
+  }
+
+  // 3. Jimaku (Japanese subtitles by AniList ID when API key is provided)
+  if (cleanJimakuKey && Number.isSafeInteger(aid) && aid > 0) {
+    tasks.push((async () => {
+      try {
+        const searchRes = await fetchImpl(`https://jimaku.cc/api/entries/search?anilist_id=${aid}`, {
+          headers: { Authorization: cleanJimakuKey },
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+        })
+        if (searchRes.ok) {
+          const entries = await searchRes.json()
+          const entryId = Array.isArray(entries) ? entries[0]?.id : null
+          if (entryId) {
+            const epParam = epNum != null ? `?episode=${epNum}` : ''
+            const filesRes = await fetchImpl(`https://jimaku.cc/api/entries/${entryId}/files${epParam}`, {
+              headers: { Authorization: cleanJimakuKey },
+              signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+            })
+            if (filesRes.ok) {
+              const files = await filesRes.json()
+              return normalizeJimakuFiles(files, epNum)
+            }
+          }
+        } else {
+          errors.push(`Jimaku HTTP ${searchRes.status}`)
+        }
+      } catch (err) {
+        errors.push(`Jimaku: ${err?.message || err}`)
+      }
+      return []
+    })())
+  }
+
+  // 4. AnimeTosho JSON feed (keyless anime fansub attachments)
+  if (cleanTitle) {
+    tasks.push((async () => {
+      const epStr = epNum != null ? ` ${String(epNum).padStart(2, '0')}` : ''
+      const q = encodeURIComponent(`${cleanTitle}${epStr}`.trim())
+      try {
+        const res = await fetchImpl(`https://feed.animetosho.net/json?q=${q}`, {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+        })
+        if (res.ok) {
+          const data = await res.json()
+          return parseAnimeToshoAttachments(data, epNum)
+        }
+        errors.push(`AnimeTosho HTTP ${res.status}`)
+      } catch (err) {
+        errors.push(`AnimeTosho: ${err?.message || err}`)
+      }
+      return []
+    })())
+  }
+
+  const settled = await Promise.all(tasks)
+  const rawResults = settled.flat()
+
+  // Prioritize the viewer's preferred subtitle language at the top while keeping other languages available below.
+  const prefCanon = prefSpec?.canonical || ''
+  const preferredTier = []
+  const otherTier = []
+  const seenUrls = new Set()
+  for (const r of rawResults) {
+    if (!r?.url || seenUrls.has(r.url)) continue
+    seenUrls.add(r.url)
+    if (prefCanon && r.lang === prefCanon) preferredTier.push(r)
+    else otherTier.push(r)
+  }
+  const results = [...preferredTier, ...otherTier]
 
   return {
     ok: results.length > 0 || errors.length === 0,
     results,
-    hasJimakuKey: Boolean(cleanKey),
+    hasJimakuKey: Boolean(cleanJimakuKey),
+    hasSubdlKey: Boolean(cleanSubdlKey),
     errors
   }
 }
 
 /**
- * Download an online subtitle file's text content safely (max 15 MB, UTF-8 text).
+ * Download an online subtitle file (plain `.ass`/`.srt`/`.vtt`, `.gz`, or `.zip` archive) safely (max 15 MB).
  * @param {string} url
- * @param {{ fetchImpl?: typeof fetch }} [opts]
+ * @param {{ episode?: number | null, fetchImpl?: typeof fetch }} [opts]
  */
-export async function downloadOnlineSubtitle (url, { fetchImpl = globalThis.fetch } = {}) {
+export async function downloadOnlineSubtitle (url, { episode = null, fetchImpl = globalThis.fetch } = {}) {
   const clean = String(url || '').trim()
   if (!/^https?:\/\//i.test(clean)) return { ok: false, error: 'Invalid subtitle URL' }
   if (typeof fetchImpl !== 'function') return { ok: false, error: 'Fetch unavailable' }
@@ -244,23 +689,36 @@ export async function downloadOnlineSubtitle (url, { fetchImpl = globalThis.fetc
       res.body?.cancel?.().catch(() => {})
       return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
     }
+    let bytes = null
     let text = ''
     if (res.body && typeof res.body.getReader === 'function') {
       const rawRes = await readStreamBytesWithCap(res.body, MAX_SUBTITLE_BYTES)
       if (!rawRes.ok) return rawRes
-      const bytes = rawRes.bytes
+      bytes = rawRes.bytes
+    } else if (typeof res.arrayBuffer === 'function') {
+      const ab = await res.arrayBuffer()
+      if (ab.byteLength > MAX_SUBTITLE_BYTES) return { ok: false, error: 'Subtitle file exceeds 15 MB limit' }
+      bytes = new Uint8Array(ab)
+    } else {
+      text = await res.text()
+    }
+
+    if (bytes) {
+      const isZipMagic = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04
       const isGzipMagic = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
+      if (isZipMagic) {
+        return await extractSubtitleFromZip(bytes, { episode })
+      }
       if (isGzipMagic && typeof DecompressionStream === 'function') {
         const gunzipStream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
         const readRes = await readStreamTextWithCap(gunzipStream, MAX_SUBTITLE_BYTES)
         if (!readRes.ok) return readRes
         text = readRes.content
       } else {
-        text = new TextDecoder('utf-8').decode(bytes)
+        text = decodeSubtitleBytes(bytes)
       }
-    } else {
-      text = await res.text()
     }
+
     if (!text || text.length > MAX_SUBTITLE_BYTES || text.includes('\0')) {
       return { ok: false, error: 'Subtitle file is empty or binary' }
     }

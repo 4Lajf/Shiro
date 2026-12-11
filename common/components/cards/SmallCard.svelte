@@ -68,9 +68,8 @@
   $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
   $: airingWeekday = formatAiringWeekday(airingDate)
   $: airingClock = formatAiringClock(airingDate)
-  // The Schedule shows the same delay banner as the Seasonal posters (owner 2026-11-09: "Display delays in schedule too"), from the
-  // sources that cost one request for the whole page: AniList's air times, the dub schedule and AnimeSchedule.net's delay list. Not
-  // Syoboi or the release history, which are read per show (Syoboi blocks an address that asks too often).
+  // The Schedule shows the same delay banner as the Seasonal posters (owner 2026-11-09: "Display delays in schedule too"), from
+  // AniList's air times and the dub schedule.
   let delayNotice = null
   let delayUnsubs = []
   function refreshDelay () {

@@ -115,6 +115,11 @@ export function clearGroup (mediaId) {
   return true
 }
 
+/** Consistent toast copy after `clearGroup()` clears a learned group preference. */
+export function clearedGroupNotice (was) {
+  return was ? `${was} is no longer preferred` : 'No group is preferred any more'
+}
+
 /**
  * The group ranking should actually use, and where it came from.
  *

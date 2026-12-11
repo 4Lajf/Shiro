@@ -202,7 +202,6 @@
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .week-entry:focus .meta,
-  :global(:root.tv) .week-entry:focus .time,
   :global(:root.tv) .week-entry:focus .ep,
   :global(:root.tv) .week-entry:focus .total,
   :global(:root.tv) .week-entry:focus .soon,
@@ -298,12 +297,17 @@
     margin-top: auto;
     display: flex;
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
   }
   .soon {
     font-size: 1.2rem;
     line-height: 1.2;
     color: rgba(255, 255, 255, 0.55);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
     font-variant-numeric: tabular-nums;
   }
   /* The Library's episode chips (torrent modal TorrentCard .chip): a soft fill of its colour, a light tint as text. */
@@ -321,6 +325,14 @@
   .chip-watched { --chip: var(--current-color, #3DB4F2); }
   /* The poster's delay banner colour. */
   .chip-delayed { --chip: #c9a227; }
+  :global(:root.tv) .week-entry:focus .chip-watched {
+    background: hsla(200, 88%, 42%, 0.16) !important;
+    color: hsl(204, 88%, 32%) !important;
+  }
+  :global(:root.tv) .week-entry:focus .chip-delayed {
+    background: hsla(44, 80%, 40%, 0.18) !important;
+    color: hsl(40, 82%, 28%) !important;
+  }
   /* A TV: the card's text a little larger, read from a sofa. */
   :global(:root.tv) .title { font-size: 1.45rem; }
   :global(:root.tv) .meta { font-size: 1.35rem; }

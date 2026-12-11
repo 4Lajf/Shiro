@@ -11,8 +11,6 @@
    * 107 shows pushed the rest of Home fourteen rows down. Only the cards near the visible part are built; more as the row is scrolled.
    */
   export let row = false
-  /** Fade the right edge of a scrolling row; turned off for a snug non-overflowing Today strip. */
-  export let fade = true
 
   const CARD_REM = 20 // a card and its side padding
   const EXTRA = 4
@@ -50,7 +48,7 @@
 {#if cards.length}
   {#if row}
     <div class="position-relative">
-      <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" class:no-fade={!fade} use:fit use:dragScroll on:scroll={grow}>
+      <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow}>
         {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
           <MissedPosterCard {card} {previewMode} />
         {/each}
@@ -117,9 +115,6 @@
     z-index: 30;
     background: var(--section-end-gradient);
     pointer-events: none;
-  }
-  .seasonal-row.no-fade::after {
-    display: none;
   }
   :global(:root.phone) .seasonal-gallery {
     margin: 0 -14px;

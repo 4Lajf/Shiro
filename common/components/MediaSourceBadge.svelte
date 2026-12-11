@@ -106,7 +106,7 @@
     user-select: none;
     pointer-events: none;
   }
-  .msb-icon {
+  .media-source-badge :global(.msb-icon) {
     flex-shrink: 0;
   }
   .msb-label {
@@ -126,13 +126,13 @@
     -webkit-backdrop-filter: blur(4px);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   }
-  .media-source-badge.is-poster.kind-remote .msb-icon {
+  .media-source-badge.is-poster.kind-remote :global(.msb-icon) {
     color: var(--current-color, #3db4f2);
   }
-  .media-source-badge.is-poster.kind-offline .msb-icon {
+  .media-source-badge.is-poster.kind-offline :global(.msb-icon) {
     color: var(--completed-color, #67d453);
   }
-  .media-source-badge.is-poster.kind-local .msb-icon {
+  .media-source-badge.is-poster.kind-local :global(.msb-icon) {
     color: var(--disk-color, var(--warning-color, #d4b017));
   }
 

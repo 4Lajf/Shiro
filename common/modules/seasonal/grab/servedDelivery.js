@@ -23,8 +23,7 @@ import { foldGroupFamily } from './groupFold.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { lineContinuityRank, takenLineOf } from './releaseLine.js'
 import { sukebeiIdOf, sukebeiLinks, isAdultRow } from './sukebei.js'
-
-const HEX40 = /^[0-9a-f]{40}$/
+import { HEX40 } from '../../lib/hash.js'
 
 /** A selection's file paths, screened. @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
 function dangerousIn (files, extra = null) {
@@ -346,7 +345,7 @@ const FOREIGN_ONLY_FROM = new Set(['no_result', 'no_match', 'no_seeders', 'forei
 /**
  * The server's word that AutoGrab took nothing because only other-language / RAW releases matched (the old client's `foreign_only`):
  * the served answer's `failureReason: 'foreign_only'` with its `foreign[]` ({ hash, title, languageLabel, seeders },
- * src/live/answer-verdict.mjs on index master), else a /rank answer with no pick whose only listed rows are Other language
+ * release-index server), else a /rank answer with no pick whose only listed rows are Other language
  * (`sections.foreign`). The matches (most first, as served), or null.
  * @param {{ answer?: any, body?: any }} o
  * @returns {Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null}

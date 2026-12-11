@@ -6,11 +6,10 @@
  * - It listens on 127.0.0.1 only, and every stream address the engine hands out names that host (`streamAddress`).
  * - It answers only requests addressed to 127.0.0.1 and its port: a web page that points its own name at this computer gets no
  *   answer (the library's `hostname` option).
- * - Only the app's own page may read an answer from script. The player needs that permission: its video element loads the
- *   stream as a cross-origin file so that frames can be drawn for thumbnails and screenshots. The app's page is a local file on
- *   the desktop (its origin is sent as "null") and a localhost page on Android and in development; those get the permission, any
- *   other page gets none. A request with no page behind it (an outside player such as mpv or VLC) needs no permission and is
- *   served as before.
+ * - Only the app's own page may read an answer from script (for sidecar/stream checks and browser preview playback). The app's
+ *   page is a local file on the desktop (its origin is sent as "null") and a localhost page on Android and in development; those
+ *   get the permission, any other page gets none. A request with no page behind it (libmpv or an external player such as mpv or
+ *   VLC) needs no permission and is served as before.
  * Left open, stated plainly: on the desktop the app's page and a locked-down frame on a web page both present themselves as
  * "null", so such a frame that also finds the port can still read. A secret piece in the address would close that.
  *

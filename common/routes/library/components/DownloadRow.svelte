@@ -8,7 +8,7 @@
 </script>
 
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play, Pause } from 'lucide-svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, X, PencilLine, Play, Pause } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
@@ -21,7 +21,8 @@
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
   import { noHover } from '@/modules/lib/noHover.js'
-  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+  import { windowControls } from '@/modules/lib/windowFocus.js'
+  import { portal, ensureBody, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { smoothSlide, popoverPop } from '@/modules/motion.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -135,20 +136,6 @@
   /** Paused by the viewer where it is, or stopped before it finished and waiting in the finished list. */
   $: isPausedState = !!(data.paused || (completed && data.incomplete))
 
-  function ensureBody (node) {
-    if (node && node.parentNode !== document.body) document.body.appendChild(node)
-  }
-
-  function portal (node) {
-    ensureBody(node)
-    return {
-      update () { ensureBody(node) },
-      destroy () {
-        if (node.parentNode) node.parentNode.removeChild(node)
-      }
-    }
-  }
-
   function setPressed (on) {
     pressed = on
     clearTimeout(pressTimer)
@@ -191,29 +178,13 @@
   onDestroy(() => clearTimeout(pressTimer))
 
   function clampMenu (clientX, clientY) {
-    if (!menuEl) return
-    const pad = 8
-    const w = menuEl.offsetWidth || 220
-    const h = menuEl.offsetHeight || 200
-    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
-    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
-
+    const pos = clampMenuPosition(menuEl, menuLayerEl, clientX, clientY)
+    if (!pos) return
     menuEl.style.position = 'fixed'
-    menuEl.style.left = `${x}px`
-    menuEl.style.top = `${y}px`
-
-    const rect = menuEl.getBoundingClientRect()
-    const dx = x - rect.left
-    const dy = y - rect.top
-    if (dx || dy) {
-      x += dx
-      y += dy
-      menuEl.style.left = `${x}px`
-      menuEl.style.top = `${y}px`
-    }
-
-    menuX = x
-    menuY = y
+    menuEl.style.left = `${pos.x}px`
+    menuEl.style.top = `${pos.y}px`
+    menuX = pos.x
+    menuY = pos.y
   }
 
   async function placeMenu (clientX = lastMenuX, clientY = lastMenuY) {
@@ -250,12 +221,10 @@
   // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
   // Opened with a mouse, the focus stays where it was.
   let menuByKeys = false
-  const menuFocus = windowFocusKeeper({
-    active: () => (document.activeElement === document.body ? null : document.activeElement),
+  const menuFocus = createMenuFocusKeeper({
     frame: () => menuEl,
     isOpen: () => menuOpen,
-    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
-    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+    isByKeys: () => menuByKeys
   })
   $: menuFocus(menuOpen)
   let unregisterBack = null
@@ -269,13 +238,6 @@
     unregisterBack?.()
     unregisterBack = null
   })
-
-  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
-  function openedByKeys () {
-    try {
-      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
-    } catch { return false }
-  }
 
   // Into or out of a submenu the focused item is drawn away: the focus goes to the first item now shown, not to the page body
   // (review of 3 Dec).

@@ -23,35 +23,14 @@ export function playerMedia (show) {
 }
 
 /**
- * The one made-up episode file the player gets; `failed` marks it as not recognised. One file, not two: at a video's end the
- * player starts the next file of the list, and starting a file frees the address of the video it made its seek-bar pictures from,
- * which is the file's own address. With a second file on the same recorded video, the Ended state (and Playing, once it ran out)
- * moved on to that file, freed the address and every later state got a player whose video never loaded (the look of 20 Nov 06:08).
- * With one file and a show with no episode count, the end of the video is the end: the player stays on it, ended.
+ * The one made-up episode file the player gets; `failed` marks it as not recognised.
+ * With one file and a show with no episode count, the end of the episode is the end: the player stays on it, ended.
  */
 export function playerFiles (url, failed = false) {
   return [{
-    name: 'Made-up Show - 02.webm',
+    name: 'Made-up Show - 02.mkv',
     url,
     length: 0,
     ...(failed ? { failed: true } : {})
   }]
-}
-
-/**
- * Hands each state's player its own address for the recorded video, so nothing one player frees reaches the next; all of them are
- * freed when the scene is left. `create` and `free` are URL.createObjectURL and URL.revokeObjectURL in the page.
- */
-export function videoAddresses (create, free) {
-  const made = []
-  return {
-    next (blob) {
-      const url = create(blob)
-      made.push(url)
-      return url
-    },
-    freeAll () {
-      for (const url of made.splice(0)) free(url)
-    }
-  }
 }

@@ -10,8 +10,7 @@
  * No store and no DOM: servedChoice.js is the app's side. Selftest: scripts/served-choice-selftest.mjs.
  */
 import { rowDeliveryStage } from '../../torrentDelivery.js'
-
-const HEX40 = /^[a-f0-9]{40}$/
+import { HEX40 } from '../../lib/hash.js'
 
 /** A click waits for the server at most this long before it starts as it always did. */
 export const SERVED_CHOICE_TIMEOUT_MS = 6_000

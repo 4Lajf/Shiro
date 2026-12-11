@@ -2,7 +2,7 @@ import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { fileHashFor, getInfoHash, normalizeTorrentInput, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
-import { sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
+import { sleep, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { isOwnNetworkHost } from '@/modules/linkDownload.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
@@ -10,12 +10,12 @@ import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, 
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
-import { openStreamServer, streamAddress, STREAM_HOST, streamOriginAllowed } from '@client/lib/streamServer.js'
-import { LocalDiskFile, LocalFileServer, findSiblingSubtitles } from '@client/lib/localFileServer.js'
+import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
+import { LocalDiskFile, LocalFileServer, VirtualDirectFile, findSiblingSubtitles } from '@client/lib/localFileServer.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
-import { basename, dirname, join as joinPath, resolve as resolvePath, sep as pathSep } from 'node:path'
+import { basename, dirname, resolve as resolvePath, sep as pathSep } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
@@ -254,6 +254,8 @@ export default class TorrentClient extends WebTorrent {
   localFileServer = new LocalFileServer()
   /** @type {LocalDiskFile | null} */
   currentLocalFile = null
+  /** @type {VirtualDirectFile | null} */
+  currentDirectFile = null
   currentLocalUrl = ''
 
   /**
@@ -789,11 +791,8 @@ export default class TorrentClient extends WebTorrent {
     if (current) {
       episodes = undefined
       opts = undefined
-      if (this.currentLocalFile) {
-        this.currentLocalFile = null
-        this.currentLocalUrl = ''
-        this.localFileServer.clear()
-        globalThis.clearActiveLocalFile?.()
+      if (this.currentLocalFile || this.currentDirectFile) {
+        this._clearLocalOrDirectFile()
       }
     }
     const infoHash = preHash || cache?.infoHash || await getInfoHash(id)
@@ -1818,6 +1817,21 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'current': {
         if (data.data) {
+          if (data.data.current?.directShare && this.currentDirectFile && this.currentDirectFile.shareId === data.data.current.shareId) {
+            if (this.playerProcess) {
+              this.playerProcess.kill()
+              this.playerProcess = null
+            }
+            if (this.currentFile) {
+              this.currentFile.removeAllListeners('stream')
+              this.currentFile.removeAllListeners('iterator')
+            }
+            this.currentFile = this.currentDirectFile
+            if (data.data.external && (SUPPORTS.isAndroid || this.player)) {
+              this.dispatch('externalReady')
+            }
+            break
+          }
           if (data.data.current?.localFile && this.currentLocalFile && this.currentLocalFile.path === data.data.current.path) {
             if (this.playerProcess) {
               this.playerProcess.kill()
@@ -1843,10 +1857,7 @@ export default class TorrentClient extends WebTorrent {
           if (!torrent || torrent.destroyed) return
           const found = torrent.files.find(file => file.path === data.data.current.path)
           if (!found || found._destroyed) return
-          this.currentLocalFile = null
-          this.currentLocalUrl = ''
-          this.localFileServer.clear()
-          globalThis.clearActiveLocalFile?.()
+          this._clearLocalOrDirectFile()
           if (this.playerProcess) {
             this.playerProcess.kill()
             this.playerProcess = null
@@ -2034,13 +2045,39 @@ export default class TorrentClient extends WebTorrent {
         this.dispatch('completedStats', this.completed.reverse())
         debug('Loaded completed torrents:', JSON.stringify(data.data))
         break
-      } case 'unload': {
-        if (!data.data && this.currentLocalFile) {
-          this.currentLocalFile = null
-          this.currentLocalUrl = ''
+      } case 'direct_open': {
+        this.openDirectStream(data.data)
+        break
+      } case 'direct_chunk': {
+        const msg = data.data
+        if (this.currentDirectFile && msg?.shareId === this.currentDirectFile.shareId) {
+          this.currentDirectFile.pushChunk(msg.reqId, msg.base64 != null ? msg.base64 : msg.data)
+        }
+        break
+      } case 'direct_end': {
+        const msg = data.data
+        if (this.currentDirectFile && msg?.shareId === this.currentDirectFile.shareId) {
+          this.currentDirectFile.finishRequest(msg.reqId)
+        }
+        break
+      } case 'direct_error': {
+        const msg = data.data
+        if (this.currentDirectFile && msg?.shareId === this.currentDirectFile.shareId) {
+          this.currentDirectFile.failRequest(msg.reqId, msg.message)
+        }
+        break
+      } case 'direct_close': {
+        const shareId = typeof data.data === 'string' ? data.data : data.data?.shareId
+        if (this.currentDirectFile && (!shareId || this.currentDirectFile.shareId === shareId)) {
+          this._clearLocalOrDirectFile()
           this.currentFile = null
-          this.localFileServer.clear()
-          globalThis.clearActiveLocalFile?.()
+          this.dispatch('files', [])
+        }
+        break
+      } case 'unload': {
+        if (!data.data && (this.currentLocalFile || this.currentDirectFile)) {
+          this.currentFile = null
+          this._clearLocalOrDirectFile()
         }
         if (!data.data && this.torrents.find(torrent => torrent.current)) {
           this.currentFile = null
@@ -2518,6 +2555,8 @@ export default class TorrentClient extends WebTorrent {
       this.playerProcess = null
     }
     this.tracker?.destroy(() => null)
+    this.currentDirectFile?.close?.('Worker destroyed')
+    this.currentDirectFile = null
     this.localFileServer?.close?.()
     this.server?.close?.()
     const cleanupErrorHandlers = () => {
@@ -2539,9 +2578,84 @@ export default class TorrentClient extends WebTorrent {
     }
   }
 
+  _clearLocalOrDirectFile () {
+    if (this.currentDirectFile) {
+      this.currentDirectFile.close('Direct stream replaced')
+      this.currentDirectFile = null
+    }
+    this.currentLocalFile = null
+    this.currentLocalUrl = ''
+    this.localFileServer.clear()
+    globalThis.clearActiveLocalFile?.()
+  }
+
+  /**
+   * Expose a virtual HTTP-Range video stream backed by WebRTC DataChannel reads from a
+   * Watch Together lobby host (`VirtualDirectFile` -> `LocalFileServer` -> `libmpv`).
+   * @param {{ shareId: string, name: string, size: number, type?: string }} meta
+   */
+  async openDirectStream (meta) {
+    if (this.destroyed || !meta?.shareId || !meta?.name || !(Number(meta.size) > 0)) return
+    const openSeq = (this._localOpenSeq = (this._localOpenSeq || 0) + 1)
+    try {
+      if (this.currentFile) {
+        this.currentFile.removeAllListeners('stream')
+        this.currentFile.removeAllListeners('iterator')
+      }
+      const currentTorrent = this.torrents.find((t) => t.current)
+      if (currentTorrent) {
+        await this.saveTorrent(currentTorrent)
+        if (this.destroyed || this._localOpenSeq !== openSeq) return
+        const cache = await this.torrentCache.get(currentTorrent.infoHash)
+        const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
+        if (this.keepsFiles(currentTorrent) || (seedingLimit > 1 && (this.torrents.filter(_t => (_t.seeding || _t.staging) && !_t.destroyed)?.length + 1 < seedingLimit))) {
+          await this.unloadTorrent(currentTorrent)
+          if (cache) this.addTorrent(cache, cache)
+        } else {
+          currentTorrent._removal = true
+          this.torrentCache.delete(currentTorrent.infoHash)
+          await this.discardTorrent(currentTorrent)
+        }
+        this.applySelectionAll()
+      }
+      if (this.destroyed || this._localOpenSeq !== openSeq) return
+      this._clearLocalOrDirectFile()
+      const virtualFile = new VirtualDirectFile({
+        shareId: meta.shareId,
+        name: meta.name,
+        size: meta.size,
+        type: meta.type,
+        onRead: (req) => this.dispatch('direct_read', req),
+        onCancel: (req) => this.dispatch('direct_cancel', req)
+      })
+      const url = await this.localFileServer.expose(virtualFile)
+      if (this.destroyed || this._localOpenSeq !== openSeq) {
+        virtualFile.close('Superseded')
+        return
+      }
+      this.currentDirectFile = virtualFile
+      this.currentLocalUrl = url
+      this.currentFile = virtualFile
+      this.dispatch('loaded', {})
+      this.reportSoon()
+      this.dispatch('files', [{
+        directShare: true,
+        shareId: virtualFile.shareId,
+        name: virtualFile.name,
+        path: `direct://${virtualFile.shareId}/${virtualFile.name}`,
+        size: virtualFile.size,
+        length: virtualFile.size,
+        type: virtualFile.type,
+        url
+      }])
+    } catch (e) {
+      this.dispatchError(e)
+    }
+  }
+
   /**
    * Open an authorized local video file from disk for native playback in Shiru's player
-   * (with HTTP Range streaming, MKV subtitle/chapter/font parsing, and sidecar subtitles).
+   * (with HTTP Range streaming and sibling sidecar subtitles; MKV tracks/chapters/fonts are parsed natively by libmpv).
    * @param {{ path: string, name?: string, size: number }} fileInfo
    */
   async openLocalFile (fileInfo) {
@@ -2584,6 +2698,10 @@ export default class TorrentClient extends WebTorrent {
         this.applySelectionAll()
       }
       if (this.destroyed || this._localOpenSeq !== openSeq) return
+      if (this.currentDirectFile) {
+        this.currentDirectFile.close('Local file opened')
+        this.currentDirectFile = null
+      }
       const localFile = new LocalDiskFile(fileInfo)
       const url = await this.localFileServer.expose(localFile)
       if (this.destroyed || this._localOpenSeq !== openSeq) return

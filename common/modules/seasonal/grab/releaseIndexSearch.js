@@ -4,12 +4,9 @@
  * Tsukaritai` <- `[SallySubs] Wakaba Girl - Vol.07 [BD 1080p FLAC]`, `Kinnikuman: Kinnikusei Oui Soudatsu-hen` <- `Kinnikuman Scramble
  * for The Throne 01`.
  *
- * A row is what the app shows and enqueues (name, hash, ids, the index's seeder scrape). Which release is taken, and which section
- * it is listed in, is the index server's answer (`GET /anime/anilist/{id}/{ep}.json`, `POST /rank`); the app proves nothing itself.
- *
- * The app connects the hosted index (`releaseIndexClient.js`); the built-in Shiru source (`shiruSource.js`) reads its rows as the
- * listing itself (`primary`). The index's instant events (`releaseIndexEvents.js`) add their rows beside it
- * (`addReleaseIndexCandidateSource`).
+ * A row is what the app shows and enqueues (name, hash, ids, seeder scrape). When a viewer configures an optional custom
+ * release-index URL (`releaseIndexClient.js`), `shiruSource.js` reads its rows as the listing itself (`primary`), and
+ * `releaseIndexEvents.js` adds live event rows beside it (`addReleaseIndexCandidateSource`).
  */
 
 import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
@@ -57,7 +54,7 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the list
  * shows. None when nothing is connected, and none when the source fails.
  *
- * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: the
+ * `primary`: the rows are the listing itself (the custom release-index source, `shiruSource.js`), not leads beside a search: the
  * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (a listing
  * note, not a trust signal: trust is the server's).
  *

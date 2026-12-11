@@ -1,9 +1,7 @@
-// The hosted release index's client (releaseIndexClient.js): asked first and never waited on, an outage counts as 0 rows, the
-// search hooks read its answer from memory, the shared seeder counts go both ways, and the index's existence check stands in only
-// when nyaa cannot answer.
+// The optional custom release index client (releaseIndexClient.js): asked first and never waited on, an outage counts as 0 rows,
+// the search hooks read its answer from memory, and the index's existence check stands in only when nyaa cannot answer.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
@@ -22,8 +20,7 @@ const answer = {
       tier: 1,
       seeders: 14,
       source: ['nyaa', 'animetosho'],
-      existence: { status: 'present', checkedAt: '2026-11-01T10:00:00.000Z' },
-      seedersShared: { seeders: 9, leechers: 1, checkedAt: '2026-11-01T11:00:00.000Z', source: 'app' }
+      existence: { status: 'present', checkedAt: '2026-11-01T10:00:00.000Z' }
     },
     { btih: hex('b'), name: '[H] Show - 05', size: 200, nyaa: 12, uploaded: null, file: '[H] Show - 05.mkv', tier: 5 }
   ]

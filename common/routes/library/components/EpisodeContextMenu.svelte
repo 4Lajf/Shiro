@@ -3,13 +3,12 @@
   // its entry (owner 2026-11-10: hidden gestures are fine "as long as context menu documents this").
   import { onDestroy, tick } from 'svelte'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
-  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, menuCloseDelayMs } from '@/modules/lib/contextMenu.js'
+  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, createMenuLifecycle } from '@/modules/lib/contextMenu.js'
   import { Search, Download, Play, Trash2, Info, FileQuestion, RotateCcw, RefreshCw } from 'lucide-svelte'
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
   import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
-  import { prefersReducedMotion } from '@/modules/motion.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
 
   /** @type {number | null} */
@@ -29,8 +28,8 @@
   export let gestures = {}
   /** @type {(action: string) => void} */
   export let onAction = () => {}
-  export let menuOpen = false
 
+  let menuOpen = false
   let menuX = 0
   let menuY = 0
   let menuEl = null
@@ -44,46 +43,20 @@
   let menuRendered = false
   let menuShown = false
   let lastMenuOpen = false
-  let menuOpenRaf = 0
-  let menuCloseTimer = null
 
-  async function syncMenuOpen () {
-    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
-    menuRendered = true
-    if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
-      menuShown = true
-      return
-    }
-    await tick()
-    if (!menuOpen) return
-    ensureBody(menuLayerEl)
-    void menuEl?.offsetHeight
-    menuOpenRaf = requestAnimationFrame(() => {
-      menuOpenRaf = 0
-      if (menuOpen) menuShown = true
-    })
-  }
-
-  function syncMenuClose () {
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
-    menuShown = false
-    if (menuCloseTimer) clearTimeout(menuCloseTimer)
-    const delay = menuCloseDelayMs(SUPPORTS)
-    if (delay === 0) {
-      menuRendered = false
-    } else {
-      menuCloseTimer = setTimeout(() => {
-        menuCloseTimer = null
-        if (!menuOpen) menuRendered = false
-      }, delay)
-    }
-  }
+  const menuLifecycle = createMenuLifecycle({
+    getOpen: () => menuOpen,
+    getEl: () => menuEl,
+    getLayerEl: () => menuLayerEl,
+    setRendered: (v) => { menuRendered = v },
+    setShown: (v) => { menuShown = v },
+    getSupports: () => SUPPORTS
+  })
 
   $: if (menuOpen !== lastMenuOpen) {
     lastMenuOpen = menuOpen
-    if (menuOpen) syncMenuOpen()
-    else syncMenuClose()
+    if (menuOpen) menuLifecycle.syncOpen()
+    else menuLifecycle.syncClose()
   }
 
   /** @param {MouseEvent} e */
@@ -139,8 +112,7 @@
     unregisterBack = null
   }
   onDestroy(() => {
-    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
+    menuLifecycle.destroy()
     unregisterBack?.()
     unregisterBack = null
     if (!SUPPORTS.isPhone) menuFocus(false)

@@ -15,7 +15,7 @@
  * Pure: the caller gives the held downloads, the pause, the line shown and what is remembered.
  */
 
-const HEX40 = /^[0-9a-f]{40}$/
+import { HEX40 } from '../../lib/hash.js'
 
 /**
  * A change-file entry that says a release was removed from its site, or found again.

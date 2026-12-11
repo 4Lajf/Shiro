@@ -1,6 +1,6 @@
 if (process.env.NODE_ENV === 'development') window.ELECTRON_DISABLE_SECURITY_WARNINGS = true
 
-import 'quartermoon/css/quartermoon-variables.css'
+import '@/base.css'
 import '@fontsource-variable/nunito'
 import { cache, cacheReady, migrationStatus } from '@/modules/cache.js'
 import { ELECTRON } from '@/modules/bridge.js'

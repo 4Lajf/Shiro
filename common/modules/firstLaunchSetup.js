@@ -9,6 +9,7 @@ const VALID_TITLE_LANGS = new Set(['romaji', 'english'])
 const VALID_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_RESOLUTIONS = new Set(['2160', '1080', '720', ''])
 const VALID_STREAM_QUALITIES = new Set(['auto', 'original', '720p', '480p'])
+const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const VALID_LANG_CODE = /^[a-z]{3}$/
 
 /**
@@ -70,6 +71,7 @@ export function buildFirstLaunchPatch ({
   audioLanguage,
   subtitleLanguage,
   resolution,
+  chineseAnime,
   presetTheme,
   clipRecorderEnabled,
   lanLibrarySync,
@@ -109,6 +111,9 @@ export function buildFirstLaunchPatch ({
     if (typeof resolution === 'string' && VALID_RESOLUTIONS.has(resolution)) {
       settingsPatch.rssQuality = resolution
       seasonalPatch.resolution = resolution
+    }
+    if (typeof chineseAnime === 'string' && VALID_CHINESE_ANIME.has(chineseAnime)) {
+      settingsPatch.chineseAnime = chineseAnime
     }
     if (typeof presetTheme === 'string' && VALID_THEMES.has(presetTheme)) {
       settingsPatch.presetTheme = presetTheme

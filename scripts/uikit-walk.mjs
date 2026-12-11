@@ -17,8 +17,8 @@
 //
 // usage: node scripts/uikit-walk.mjs --build <development build dir> --shots <dir> [--max-presses 40] [--commit <sha>]
 //        [--scenes "<scene>,<scene>"]   only these scenes of the side list (a walk split into shorter runs)
-// It drives the build with the PC's look helper (handbook 04, job f): SHIRU_CDP=<file URL of cdp.mjs>, by default the main
-// checkout's file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs. A look: run by the coordinator under the PC lock.
+// It drives the build with the PC's look helper (handbook 04, job f): SHIRU_CDP=<file URL of cdp.mjs>, defaulting to
+// `.local/scripts/cdp.mjs` (or `scripts/cdp-helper.mjs`). A look: run by the coordinator under the PC lock.
 import { existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -169,8 +169,6 @@ vec4 hook() {
     private var attachedSurface: Surface? = null
     private var currentMode: String = "full" // "full" | "mini" | "pip"
     private var viewportVisible: Boolean = false
-    private var inPiPMode: Boolean = false
-    private var pausedByLifecycle: Boolean = false
 
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -182,8 +180,6 @@ vec4 hook() {
     private var lastLoadedRawTarget: String = ""
     @Volatile
     private var lastLoadedCanonicalTarget: String = ""
-    @Volatile
-    private var activeMpvOp: String = "idle"
     @Volatile
     private var cachedPaused: Boolean = true
     @Volatile
@@ -890,10 +886,6 @@ vec4 hook() {
         return canonical
     }
 
-    private fun isAllowedMediaTarget(target: String): Boolean {
-        return normalizeAllowedMediaTarget(target) != null
-    }
-
     @PluginMethod
     fun load(call: PluginCall) {
         val url = call.getString("url", "")?.trim() ?: ""
@@ -1138,32 +1130,22 @@ vec4 hook() {
                             when (raw) {
                                 is Boolean -> {
                                     if (name == "pause" && !raw) mainHandler.post { requestAudioFocus() }
-                                    activeMpvOp = "setProperty($name=$raw)"
                                     player.setPropertyBoolean(name, raw)
-                                    activeMpvOp = "idle"
                                 }
                                 is Int -> {
                                     if (name == "volume") currentVolume = raw.toDouble()
-                                    activeMpvOp = "setProperty($name=$raw)"
                                     player.setPropertyInt(name, raw)
-                                    activeMpvOp = "idle"
                                 }
                                 is Long -> {
                                     if (name == "volume") currentVolume = raw.toDouble()
-                                    activeMpvOp = "setProperty($name=$raw)"
                                     player.setPropertyLong(name, raw)
-                                    activeMpvOp = "idle"
                                 }
                                 is Double -> {
                                     if (name == "volume") currentVolume = raw
-                                    activeMpvOp = "setProperty($name=$raw)"
                                     player.setPropertyDouble(name, raw)
-                                    activeMpvOp = "idle"
                                 }
                                 else -> {
-                                    activeMpvOp = "setProperty($name)"
                                     player.setPropertyString(name, raw?.toString() ?: "")
-                                    activeMpvOp = "idle"
                                 }
                             }
                         }
@@ -1201,13 +1183,11 @@ vec4 hook() {
                     synchronized(mpvLock) {
                         val player = if (destroyed) null else mpv
                         if (player != null && name.isNotEmpty() && ALLOWED_GET_PROPERTIES.contains(name)) {
-                            activeMpvOp = "getProperty($name)"
                             if (format == "string") {
                                 res.put("value", player.getPropertyString(name))
                             } else {
                                 res.put("value", mpvNodeToJsonValue(player.getPropertyNode(name)))
                             }
-                            activeMpvOp = "idle"
                         }
                     }
                 } catch (e: Throwable) {
@@ -1532,7 +1512,6 @@ vec4 hook() {
         val act = activity
         val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
         if (!pip && isPlaying) {
-            pausedByLifecycle = true
             runMpvAsync { it.setPropertyBoolean("pause", true) }
         }
     }
@@ -1541,19 +1520,15 @@ vec4 hook() {
         val act = activity
         val pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (act?.isInPictureInPictureMode == true)
         if (!pip && isPlaying) {
-            pausedByLifecycle = true
             runMpvAsync { it.setPropertyBoolean("pause", true) }
         }
     }
 
     private fun handleActivityResume() {
-        if (pausedByLifecycle) {
-            pausedByLifecycle = false
-        }
+        // Playback intentionally remains paused until the user explicitly resumes.
     }
 
     private fun handlePiPChanged(inPiP: Boolean) {
-        inPiPMode = inPiP
         if (inPiP) {
             currentMode = "pip"
         }
@@ -1646,7 +1621,6 @@ vec4 hook() {
                     detectedVideoFps = fps
                     mainHandler.post { applySurfaceFrameRate(attachedSurface) }
                 }
-                Log.i(TAG, "FILE_LOADED ao=${player?.getPropertyString("ao-current")} hwdec=${player?.getPropertyString("hwdec-current")} vo=${player?.getPropertyString("current-vo")}")
                 ev.put("type", "file-loaded")
                 val loadedPath = player?.getPropertyString("path") ?: ""
                 if (loadedPath.isNotEmpty()) {

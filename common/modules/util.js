@@ -3,7 +3,7 @@ import { writable, readable } from 'simple-store-svelte'
 import { cubicOut, cubicIn } from 'svelte/easing'
 import levenshtein from 'js-levenshtein'
 import Fuse from 'fuse.js'
-import { VIDEO_FILE_EXTENSIONS, videoFileRx } from './anime/videoFiles.js'
+import { videoFileRx } from './anime/videoFiles.js'
 
 export const codes = {
   400: 'Bad Request',
@@ -43,6 +43,8 @@ export const equalsIgnoreCase = (a, b) => a != null && b != null && (typeof a ==
  */
 export const getAvatar = text => `avatar_${((String(text) || 'nan').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % 4) + 1}.png`
 
+export { bytesToBase64 } from './lib/base64.js'
+
 /**
  * Checks whether a value is a valid finite number.
  *
@@ -70,8 +72,7 @@ export function stringToHex(str) {
 
 /**
  * Converts text to ASCII-friendly form (fiancée to fiancee).
- * This shouldn't be needed but as of 5/11/2026 AniList search has become very unusable
- * even for exact title matching because they no longer support ASCII characters.
+ * Needed because AniList search fails exact title matching on non-ASCII diacritics and smart punctuation.
  *
  * @param {string} text
  * @returns {string}
@@ -534,7 +535,7 @@ function cleanText(text) {
 /**
  * @param {Object} nest The nested Object to use for looking up the keys.
  * @param {String} phrase The key phrase to look for.
- * @param {Array} keys Add the specified number of weeks regardless of the episodeDate having past.
+ * @param {Array} keys Dot-separated paths inside `nest` to compare against `phrase`.
  * @param {number} threshold The allowed tolerance, typically for misspellings.
  * @returns {boolean} If the target phrase has been found.
  */
@@ -858,6 +859,7 @@ export const defaults = {
   playerDeband: false,
   preferDubs: false,
   adult: 'none',
+  chineseAnime: 'all',
   hentaiBanner: false,
   rssAutoplay: false, // owner 2026-11-13: "off by default" (a new install played by itself 5 seconds after one click on a show)
   rssAutofile: true,
@@ -1003,6 +1005,7 @@ export const defaults = {
   showSubtitleDelays: {},
   showTrackPrefs: {},
   jimakuApiKey: '',
+  subdlApiKey: '',
   smartPrefetchOffline: false,
   smartPrefetchCount: 2,
   offlineMaxGb: 5,
@@ -1013,7 +1016,6 @@ export const defaults = {
   playerSkip: false,
   playerTitleTop: true,
   playerTorrentStats: true,
-  playerCoverVideo: false,
   playerChapterSkip: 'embedded',
   configTrackers: false,
   trackers: [
@@ -1058,7 +1060,6 @@ export const generalDefaults = {
  * @property {any} [lastBoosted]
  * @property {any} [lastSubtitle]
  * @property {any} [lastSearched]
- * @property {any} [lastSchedule]
  * @property {any} [animeResolvedHash]
  * @property {any} [animeEpisodeProgress]
  */
@@ -1067,7 +1068,6 @@ export const historyDefaults = {
   lastBoosted: undefined,
   lastSubtitle: undefined,
   lastSearched: undefined,
-  lastSchedule: undefined,
   animeResolvedHash: [],
   animeEpisodeProgress: []
 }

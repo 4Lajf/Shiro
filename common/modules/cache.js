@@ -1,6 +1,7 @@
 import { generalDefaults, historyDefaults, extensionDefaults, notifyDefaults, isValidNumber, getRandomInt } from './util.js'
 import { buildResetSettingsValue } from './resetSettings.js'
 import { getProfileKey } from './profileKey.js'
+import { MAL_TO_ANILIST, ANILIST_TO_MAL } from './providers/statusMap.js'
 import { writable } from 'simple-store-svelte'
 import equal from 'fast-deep-equal/es6'
 import rfdc from 'rfdc'
@@ -1428,7 +1429,7 @@ class Cache {
    */
   updateMedia(medias, fillLists) {
     if (!medias || !medias.length) return
-    const filledMedias = fillLists ? fillEntries(medias, fillLists) : medias /* attaches any alternative authorization userList information to the anilist media for tracking. */
+    const filledMedias = fillLists !== undefined ? fillEntries(medias, fillLists) : medias /* attaches any alternative authorization userList information to the anilist media for tracking. */
     const mediaMap = new Map(filledMedias.map(media => [media.id, media]))
     const now = Date.now()
     const dirtyIds = []
@@ -1554,6 +1555,7 @@ class Cache {
       debug(`Found pending query ${cache.key} for ${key} during cache update...`)
       return this.#pending.get(`${cache.key}:${key}`)
     }
+    const hasFillLists = Boolean(vars && Object.prototype.hasOwnProperty.call(vars, 'fillLists'))
     const { fillLists, ...variables } = vars || {}
     const promiseData = (async () => {
       let res
@@ -1573,10 +1575,12 @@ class Cache {
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') {
         if (res?.data?.Page?.media) {
           cacheRes.data.Page.media = cacheRes.data.Page.media.map(media => media.id)
-          this.updateMedia(res.data.Page.media, await fillLists)
+          const resolvedFill = hasFillLists ? ((await fillLists) ?? null) : undefined
+          this.updateMedia(res.data.Page.media, resolvedFill)
         } else if (res?.data?.Media) {
           cacheRes.data.Media = cacheRes.data.Media.id
-          this.updateMedia([res.data.Media], await fillLists)
+          const resolvedFill = hasFillLists ? ((await fillLists) ?? null) : undefined
+          this.updateMedia([res.data.Media], resolvedFill)
         } else if (res?.data?.MediaListCollection && !variables.token) {
           const lists = res.data.MediaListCollection.lists || []
           cacheRes.data.MediaListCollection = {
@@ -1598,25 +1602,6 @@ class Cache {
   }
 }
 
-
-/**
- * Mapping from MyAnimeList status values to AniList status values.
- * Keys are MAL statuses, values are AniList equivalents.
- */
-const MAL_TO_ANILIST = {
-  watching: 'CURRENT',
-  rewatching: 'REPEATING', /* rewatching is determined by is_rewatching boolean (no individual list) */
-  plan_to_watch: 'PLANNING',
-  completed: 'COMPLETED',
-  dropped: 'DROPPED',
-  on_hold: 'PAUSED'
-}
-
-/**
- * Mapping from AniList status values to MyAnimeList status values.
- * Generated automatically from {@link MAL_TO_ANILIST}, with 'REPEATING' mapped to 'watching'.
- */
-const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([mal, ani]) => [ani, mal === 'rewatching' ? 'watching' : mal]))
 
 /**
  * Maps anime status between MyAnimeList and AniList (bidirectional).

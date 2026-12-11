@@ -312,7 +312,7 @@
     scale: 1;
   }
 
-  /* Standard app form-control variant (matches Quartermoon .form-control height, radius, typography and surface classes). */
+  /* Standard app form-control variant (matches base .form-control height, radius, typography and surface classes). */
   .menu-main.menu-control {
     gap: .6rem;
     height: var(--input-height, 3.2rem);

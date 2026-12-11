@@ -39,6 +39,11 @@
     { value: 'adult', label: 'Adult' },
     { value: 'hentai', label: 'Hentai' }
   ]
+  const CHINESE_ANIME_OPTIONS = [
+    { value: 'all', label: 'Show all' },
+    { value: 'popular', label: 'Popular only' },
+    { value: 'hide', label: 'Hide all' }
+  ]
   const ANNOUNCE_OPTIONS = [
     { value: 'all', label: 'All' },
     { value: 'following', label: 'Only my list' },
@@ -131,6 +136,10 @@
     <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
   </SettingCard>
 {/if}
+
+<SettingCard title='Chinese anime' description='Popular only hides mass-produced 3D CGI and niche Chinese shows from the home screen while keeping hits like Link Click, To Be Hero X, and False Memory. Shows on your list, Schedule, and Search stay visible.'>
+  <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Chinese anime' options={CHINESE_ANIME_OPTIONS} bind:value={settings.chineseAnime} />
+</SettingCard>
 
 <SettingCard title='Adult content' description='Adult adds 18+ anime, usually with nudity, to search. Hentai also adds hentai to search, genres, tags and the home page.'>
   <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Adult content' options={ADULT_OPTIONS} bind:value={settings.adult} />

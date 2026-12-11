@@ -6,6 +6,8 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { escapePopover, closedPopover } from '@/modules/lib/popover.js'
+  import { portal } from '@/modules/lib/contextMenu.js'
+  import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
 
   /** @type {boolean} */
   export let open = false
@@ -28,23 +30,9 @@
   let openRaf = 0
   let closeTimer = null
 
-  let dragStartY = 0
-  let dragStartTime = 0
   let dragOffsetY = 0
   let dragging = false
-  let didDrag = false
   let unregBack = null
-
-  function portal (node) {
-    if (typeof document !== 'undefined' && node.parentNode !== document.body) {
-      document.body.appendChild(node)
-    }
-    return {
-      destroy () {
-        node.parentNode?.removeChild(node)
-      }
-    }
-  }
 
   function close () {
     dragging = false
@@ -132,44 +120,22 @@
     }
   }
 
-  function onHandleTouchStart (e) {
-    if (!e.touches?.length) return
-    dragStartY = e.touches[0].clientY
-    dragStartTime = Date.now()
-    dragOffsetY = 0
-    dragging = true
-    didDrag = false
-  }
-
-  function onHandleTouchMove (e) {
-    if (!dragging || !e.touches?.length) return
-    const dy = e.touches[0].clientY - dragStartY
-    if (Math.abs(dy) > 6) didDrag = true
-    dragOffsetY = dy > 0 ? dy : 0
-  }
-
-  function onHandleTouchEnd () {
-    if (!dragging) return
-    const elapsed = Math.max(1, Date.now() - dragStartTime)
-    const velocity = dragOffsetY / elapsed
-    dragging = false
-    if (dragOffsetY > 72 || (dragOffsetY > 24 && velocity > 0.45)) {
+  const sheetDrag = createDragDismiss({
+    onUpdate: (s) => { dragging = s.dragging; dragOffsetY = s.offsetY },
+    onDismiss: () => {
       close()
       // If the parent refused close (e.g. a busy delete sheet), snap back cleanly instead of sticking mid-air.
       tick().then(() => { if (open) dragOffsetY = 0 })
-    } else {
-      dragOffsetY = 0
+    },
+    onTapDismiss: (e) => {
+      if (closedPopover(e)) return
+      close()
     }
-  }
-
-  function onHandleClick (e) {
-    if (didDrag) {
-      didDrag = false
-      return
-    }
-    if (closedPopover(e)) return
-    close()
-  }
+  })
+  const onHandleTouchStart = sheetDrag.onTouchStart
+  const onHandleTouchMove = sheetDrag.onTouchMove
+  const onHandleTouchEnd = sheetDrag.onTouchEnd
+  const onHandleClick = sheetDrag.onClick
 
   function onEscapeCapture (e) {
     if (!open || e.key !== 'Escape' || e.defaultPrevented) return
@@ -215,7 +181,7 @@
       .some((el) => !(prev instanceof Node && el.contains(prev)))
   }
 
-  $: scrimOpacity = dragOffsetY > 0 ? Math.max(0.15, 1 - dragOffsetY / 320) : 1
+  $: scrimOpacity = dragBackdropOpacity(dragOffsetY)
   $: maxHeightVh = String(maxHeight || '82vh').replace(/([0-9.])[dsl]vh\b/g, '$1vh')
 
   $: if (open && ($modal[modal.UPDATE_PROMPT] || $modal[modal.MINIMIZE_PROMPT])) {

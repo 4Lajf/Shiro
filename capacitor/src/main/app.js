@@ -1,4 +1,3 @@
-/* globals AndroidFullScreen, PictureInPicture */
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { SystemBars, SystemBarType } from '@capacitor/core'
 import { SplashScreen } from '@capacitor/splash-screen'

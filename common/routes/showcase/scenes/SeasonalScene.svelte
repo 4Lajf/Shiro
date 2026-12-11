@@ -102,8 +102,8 @@
     navNote = `Would open Schedule with ${label} pre-selected`
   }
 
-  // Real shows from AniList, as the seasonal page builds its cards, for checking the delay banner without a signed-in list
-  // (docs/episode-delays-research-2026-11-07.md). Edit the ids to look at other shows.
+  // Real shows from AniList, as the seasonal page builds its cards, for checking the delay banner without a signed-in list.
+  // Edit the ids to look at other shows.
   const LIVE_IDS = [189123, 195516, 209219, 199007]
   let liveCards = []
   let liveError = ''

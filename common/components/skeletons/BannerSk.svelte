@@ -280,9 +280,9 @@
       background: linear-gradient(
         0deg,
         var(--dark-color, #17191c) 0%,
-        rgba(23, 25, 28, 0.92) 34%,
-        rgba(23, 25, 28, 0.56) 62%,
-        rgba(23, 25, 28, 0.2) 100%
+        hsla(var(--dark-color-hsl), 0.92) 34%,
+        hsla(var(--dark-color-hsl), 0.56) 62%,
+        hsla(var(--dark-color-hsl), 0.2) 100%
       );
     }
     .hero-stagecol {

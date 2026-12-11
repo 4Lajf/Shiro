@@ -8,6 +8,7 @@ import { malDubs } from '@/modules/anime/animedubs.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
 import { handlePlay, getEpisodeMetadataForMedia, isSubbedProgress, dueDateOf } from '@/modules/anime/anime.js'
+import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
 import { queueNotification } from '@/modules/notification/manager.js'
 import { hasNextPage, updateSections } from '@/modules/sections.js'
 import { printError } from '@/modules/networking.js'
@@ -333,8 +334,8 @@ class AnimeSchedule {
         return null
     }
 
-    getMediaForRSS(page, perPage, type) {
-        const res = this._getMediaForRSS(page, perPage, type)
+    getMediaForRSS(page, perPage, type, { homeRow = false } = {}) {
+        const res = this._getMediaForRSS(page, perPage, type, homeRow)
         res.catch(error => {
             if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
                 toast.error('Schedule not loaded', {
@@ -347,7 +348,7 @@ class AnimeSchedule {
         return Array.from({ length: perPage }, (_, i) => ({ type: 'episode', data: this.fromPending(res, i) }))
     }
 
-    async _getMediaForRSS(page, perPage, type) {
+    async _getMediaForRSS(page, perPage, type, homeRow = false) {
         debug(`Getting media for schedule feed (${type}) page ${page} perPage ${perPage}`)
         if (type === 'Hentai' && !this.#hentaiLoaded) {
             this.#hentaiLoaded = true
@@ -370,14 +371,16 @@ class AnimeSchedule {
             }))
             res = res.filter((_, index) => filteredRes[index])
         }
-        const cachedAiredLists = this[`${type.toLowerCase()}AiredListsCache`].value[`${page}-${perPage}`]
+        const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
+        const cacheKey = `${page}-${perPage}-${homeRow ? 'home' : 'full'}`
+        const cachedAiredLists = this[`${type.toLowerCase()}AiredListsCache`].value[cacheKey]
         const paginatedLists = res.slice((page - 1) * perPage, page * perPage) || []
         const ids = paginatedLists.map(({ id }) => id).filter(Boolean)
 
         hasNextPage.value = ids?.length === perPage
         if (!ids.length) return {}
 
-        if (cachedAiredLists && JSON.stringify(cachedAiredLists.airedLists) === JSON.stringify(res)) return cachedAiredLists.results
+        if (cachedAiredLists && cachedAiredLists.chineseAnime === chineseMode && JSON.stringify(cachedAiredLists.airedLists) === JSON.stringify(res)) return cachedAiredLists.results
         debug(`Episode Feed (${type}) has changed, updating`)
 
         const lastNotifiedForMissed = cache.getEntry(caches.NOTIFICATIONS, `last${type}`)
@@ -435,8 +438,8 @@ class AnimeSchedule {
             }
         }
 
-        // Filter out undefined media, this will only ever occur if the media isAdult or is Genre Hentai and the user doesn't have the adult or hentai setting enabled.
-        items.data.Page.media = items.data.Page.media.filter(entry => entry && entry.id)
+        // Filter out undefined media (adult/hentai disabled) and hidden Chinese anime on the home screen.
+        items.data.Page.media = items.data.Page.media.filter(entry => entry && entry.id && (!homeRow || !shouldHideChineseAnime(entry, chineseMode)))
         combinedItems.data.Page.media = combinedItems.data.Page.media.filter(entry => entry && entry.id)
 
         const results = this.structureResolveResults(items, type)
@@ -483,8 +486,9 @@ class AnimeSchedule {
             if ((newReleases?.length > 0) || (lastNotified <= 1)) cache.setEntry(caches.NOTIFICATIONS, `last${type}`, currentTime)
         }
 
-        this[`${type.toLowerCase()}AiredListsCache`].value[`${page}-${perPage}`] = {
+        this[`${type.toLowerCase()}AiredListsCache`].value[cacheKey] = {
             airedLists: res,
+            chineseAnime: chineseMode,
             results
         }
 

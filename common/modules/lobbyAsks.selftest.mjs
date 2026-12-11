@@ -66,11 +66,11 @@ await ok('the lobby page\'s own field joins on a whole code, typed or pasted, an
   assert.equal(typedLobbyCode(WHOLE.toUpperCase()), WHOLE, 'a code is the same in capitals')
   // While it is being typed there is no code yet: not at 16 characters (what the field took before), not one short.
   for (const part of [WHOLE.slice(0, 1), WHOLE.slice(0, 16), WHOLE.slice(0, 47), `${WHOLE}0`, '', null, undefined, 7]) assert.equal(typedLobbyCode(part), '', String(part))
-  // The invite as the app copies it, and the web invite link from anithing.moe.
+  // The invite as the app copies it, and web invite links with `#/watch/`.
   assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}`), WHOLE)
   assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}/`), WHOLE)
-  assert.equal(typedLobbyCode(`https://anime.anithing.moe/#/watch/${WHOLE}`), WHOLE)
-  assert.equal(typedLobbyCode(`https://anithing.moe/#/watch/${WHOLE}/`), WHOLE)
+  assert.equal(typedLobbyCode(`https://watch.example.test/#/watch/${WHOLE}`), WHOLE)
+  assert.equal(typedLobbyCode(`https://example.test/#/watch/${WHOLE}/`), WHOLE)
   // An invite from before hosts had keys: its code is given, so joining it says "Lobby is outdated" instead of nothing.
   assert.equal(typedLobbyCode('shiru://w2g/0123456789abcdef'), '0123456789abcdef')
   // Not a lobby link.

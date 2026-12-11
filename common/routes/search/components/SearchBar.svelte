@@ -823,13 +823,13 @@
 {/if}
 
 <style>
+  /* Clear the native Windows caption overlay at every desktop width (including <=768px narrow windows). */
   .search-desktop-top {
-    padding-top: 8px;
+    padding-top: var(--titlebar-clearance, 32px);
   }
-  @media (min-width: 769px) {
-    .search-desktop-top {
-      padding-top: 28px;
-    }
+  :global(:root.phone) .search-desktop-top,
+  :global(:root.tv) .search-desktop-top {
+    padding-top: 8px;
   }
   .search-action-group {
     gap: 0.6rem;
@@ -907,7 +907,7 @@
     color: #ffffff;
   }
   .phone-reset-btn {
-    color: #ff8e8e;
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   .phone-filter-count {
     position: absolute;

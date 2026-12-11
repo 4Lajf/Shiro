@@ -18,8 +18,6 @@
   export let onSelect = () => {}
   /** @type {(value: string) => void} */
   export let onCommit = () => {}
-  /** Optional hint under the field */
-  export let hint = ''
 
   let open = false
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -123,9 +121,6 @@
       <ChevronDown size="1.5rem" />
     </button>
   </div>
-  {#if hint}
-    <div class="text-muted font-size-11 mt-5">{hint}</div>
-  {/if}
   {#if open && options.length}
     <div
       class="sp-combo-menu"
@@ -238,7 +233,6 @@
   .sp-combo :global(.long-input:hover) {
     scale: 1 !important;
   }
-  .mt-5 { margin-top: 0.35rem; }
   .ml-5 { margin-left: 0.4rem; }
   .flex-grow-1 { flex-grow: 1; min-width: 0; }
   .flex-shrink-0 { flex-shrink: 0; }

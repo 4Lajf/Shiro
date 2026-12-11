@@ -21,7 +21,7 @@
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
-  import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Pause, Play, X, ArrowDownWideNarrow } from 'lucide-svelte'
+  import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronLeft, ChevronRight, Pause, Play, X, ArrowDownWideNarrow } from 'lucide-svelte'
   import { cache, mediaCache } from '@/modules/cache.js'
   import { getId } from '@/modules/anime/animehash.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'

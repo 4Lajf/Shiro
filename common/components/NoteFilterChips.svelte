@@ -35,7 +35,7 @@
       </button>
     {/if}
     {#each items as item (item.key)}
-      <button type='button' class='m-sheet-chip' class:active={activeFilter === `label:${item.key}`} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
+      <button type='button' class='m-sheet-chip' class:tinted={!!item.hue?.hex} class:active={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
         <span class='m-sheet-chip-label'>{item.label}</span>
         <span class='m-sheet-chip-count'>{item.count}</span>
       </button>
@@ -205,6 +205,7 @@
     gap: 8px;
   }
   .m-sheet-chip {
+    --note-hue: #919eb0;
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -247,6 +248,30 @@
   }
   .m-sheet-chip.active:active {
     background: var(--phone-press-filled, hsl(212, 8%, 36%));
+  }
+  .m-sheet-chip.tinted {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  .m-sheet-chip.tinted:active {
+    background: hsla(var(--white-color-hsl), 0.14);
+  }
+  .m-sheet-chip.tinted.active {
+    background: hsla(var(--white-color-hsl), 0.22);
+    color: #fff;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .m-sheet-chip.tinted {
+      background: color-mix(in srgb, var(--note-hue) 16%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    }
+    .m-sheet-chip.tinted:active {
+      background: color-mix(in srgb, var(--note-hue) 26%, transparent);
+    }
+    .m-sheet-chip.tinted.active {
+      background: color-mix(in srgb, var(--note-hue) 38%, transparent);
+      color: #fff;
+    }
   }
   .m-sheet-chip-count {
     flex: none;

@@ -21,13 +21,8 @@
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let media
   export let viewAnime = false
-  export let previewAnime = false
   /** When true, render as a compact labeled "Edit" / "Add" button beside Watch Now. */
   export let labeled = false
-  // Real disable, not just a CSS pointer-events wrapper: sets the native `disabled` attribute on
-  // the trigger button so it can't be opened by click OR keyboard (Enter/Space) — a disabled
-  // native <button> is inert to both, and unfocusable, so no separate keydown guard is needed.
-  export let disabled = false
   /** Controlled open state shared between the hero trigger button and the inline editor slot in DetailsModal. */
   export let open = false
   /** When true, renders the inline list editor panel directly (replacing Details metadata) instead of the trigger button. */
@@ -69,8 +64,6 @@
   /** The notes used most on the viewer's shows (animeNotes.js), read when the editor opens.
    * @type {Array<{ label: string, key: string, hue: { hex: string } }>} */
   let noteChips = []
-  /** The note's first line: the chip that names it is lit. */
-  $: noteKey = parseAnimeNote(notes).key
 
   const scoreName = {
     10: 'Masterpiece',
@@ -110,21 +103,6 @@
     const now = new Date()
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
   }
-
-  $: stars = scoreRaw >= 90 ? 5 : scoreRaw >= 70 ? 4 : scoreRaw >= 50 ? 3 : scoreRaw >= 30 ? 2 : scoreRaw > 0 ? 1 : 0
-  $: face = scoreRaw >= 61 ? 3 : scoreRaw >= 31 ? 2 : scoreRaw > 0 ? 1 : 0
-  $: scoreWord = scoreRaw > 0 ? scoreName[Math.max(1, Math.min(10, Math.round(scoreRaw / 10)))] : 'Not Rated'
-  $: datesWrong = !!(startDate && finishDate && startDate > finishDate)
-  $: onList = !!target?.mediaListEntry
-  $: canSave = status !== 'NOT IN LIST' && !datesWrong
-  /** Beside the score's name: the score in the viewer's own words. */
-  $: scoreNote = scoreFormat === 'POINT_5' ? (stars ? `${stars} of 5` : 'Not Rated') : scoreFormat === 'POINT_3' ? (face ? FACES[face - 1].name : 'Not Rated') : scoreWord
-  $: listCount = customLists.filter((list) => list.enabled).length
-  /** Differentiate the list-entry notes field from the quick in-app Note button based on active list provider. */
-  $: notesProvider = (open, target, Helper.isAniAuth() ? 'anilist' : Helper.isMalAuth() ? 'mal' : 'local')
-  $: notesLabel = notesProvider === 'anilist' ? 'AniList Notes' : notesProvider === 'mal' ? 'MyAnimeList Notes' : 'List Entry Notes'
-  $: notesHint = notesProvider === 'anilist' ? 'Synced to AniList' : notesProvider === 'mal' ? 'Synced to MyAnimeList' : 'Saved with list entry'
-  $: notesPlaceholder = notesProvider === 'anilist' ? 'Add an AniList note...' : notesProvider === 'mal' ? 'Add a MyAnimeList note...' : 'Add a list entry note...'
 
   /** The score as the viewer scores: "85", "8.5", "8", "4 stars", a face's words. @param {number} raw */
   function scoreWords (raw) {
@@ -223,6 +201,26 @@
   } else if (inline && !open) {
     initializedFor = null
   }
+
+  // Derived editor state MUST sit after `openEditor()` in Svelte 4 source order so initial inline mount
+  // sees the populated `target`, `status`, `scoreRaw`, `notes`, and `customLists` immediately (Delete button,
+  // "Edit List Entry" heading, score word, and highlighted note chip).
+  /** The note's first line: the chip that names it is lit. */
+  $: noteKey = parseAnimeNote(notes).key
+  $: stars = scoreRaw >= 90 ? 5 : scoreRaw >= 70 ? 4 : scoreRaw >= 50 ? 3 : scoreRaw >= 30 ? 2 : scoreRaw > 0 ? 1 : 0
+  $: face = scoreRaw >= 61 ? 3 : scoreRaw >= 31 ? 2 : scoreRaw > 0 ? 1 : 0
+  $: scoreWord = scoreRaw > 0 ? scoreName[Math.max(1, Math.min(10, Math.round(scoreRaw / 10)))] : 'Not Rated'
+  $: datesWrong = !!(startDate && finishDate && startDate > finishDate)
+  $: onList = !!target?.mediaListEntry
+  $: canSave = status !== 'NOT IN LIST' && !datesWrong
+  /** Beside the score's name: the score in the viewer's own words. */
+  $: scoreNote = scoreFormat === 'POINT_5' ? (stars ? `${stars} of 5` : 'Not Rated') : scoreFormat === 'POINT_3' ? (face ? FACES[face - 1].name : 'Not Rated') : scoreWord
+  $: listCount = customLists.filter((list) => list.enabled).length
+  /** Differentiate the list-entry notes field from the quick in-app Note button based on active list provider. */
+  $: notesProvider = (open, target, Helper.isAniAuth() ? 'anilist' : Helper.isMalAuth() ? 'mal' : 'local')
+  $: notesLabel = notesProvider === 'anilist' ? 'AniList Notes' : notesProvider === 'mal' ? 'MyAnimeList Notes' : 'List Entry Notes'
+  $: notesHint = notesProvider === 'anilist' ? 'Synced to AniList' : notesProvider === 'mal' ? 'Synced to MyAnimeList' : 'Saved with list entry'
+  $: notesPlaceholder = notesProvider === 'anilist' ? 'Add an AniList note...' : notesProvider === 'mal' ? 'Add a MyAnimeList note...' : 'Add a list entry note...'
 
   function openEditor () {
     target = media
@@ -398,7 +396,9 @@
 
   function printToast(res, description, save, profile) {
     const who = (profile ? ' for ' + profile.viewer.data.Viewer.name + (profile.viewer?.data?.Viewer?.avatar ? ' (AniList)' : ' (MyAnimeList)')  : '')
-    if ((save && res?.data?.SaveMediaListEntry) || (!save && res)) {
+    const isAniTarget = profile ? Boolean(profile.viewer?.data?.Viewer?.avatar) : Boolean(Helper.isAniAuth())
+    const deleteOk = Boolean(res && !res.errors?.length && !res.error && (isAniTarget ? res?.data?.DeleteMediaListEntry?.deleted : true))
+    if ((save && res?.data?.SaveMediaListEntry) || (!save && deleteOk)) {
       debug(`List Updated${who}: ${description.replace(/\n/g, ', ')}`)
       if (!profile) {
         if (save && (settings.value.toasts.includes('All') || settings.value.toasts.includes('Successes'))) {
@@ -455,7 +455,7 @@
   <div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class} class:is-labeled={labeled}>
     {#if labeled}
       {@const st = media?.mediaListEntry?.status}
-      <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='btn scoring-btn scoring-labeled shadow-none d-inline-flex align-items-center justify-content-center' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={disabled || !Helper.keepsList()}>
+      <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='btn scoring-btn scoring-labeled shadow-none d-inline-flex align-items-center justify-content-center' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
         {#if st}
           <span class='list-status-dot' class:dot-done={st === 'COMPLETED'} class:dot-watching={st === 'CURRENT' || st === 'REPEATING'} class:dot-plan={st === 'PLANNING'} aria-hidden='true'></span>
         {/if}
@@ -463,7 +463,7 @@
         <span>{st ? 'Edit' : 'Add'}</span>
       </button>
     {:else}
-      <button type='button' id='list-btn' data-placement={previewAnime ? 'top-right' : 'top'} title='Your list entry' aria-expanded={open} class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={disabled || !Helper.keepsList()}>
+      <button type='button' id='list-btn' data-placement='top' title='Your list entry' aria-expanded={open} class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center bg-dark-light' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
         {#if media?.mediaListEntry}
           <PencilLine size='1.7rem' />
         {:else}
@@ -605,7 +605,7 @@
     gap: 0.7rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--white-color-hsl), 0.1);
+    background: var(--dark-color-light);
     color: hsl(var(--white-color-hsl));
     font-size: 1.45rem;
     font-weight: 600;
@@ -615,10 +615,10 @@
   }
   .scoring-labeled:not([disabled]):hover,
   .scoring-labeled:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.18);
+    background: var(--dark-color-very-light);
   }
   .scoring-labeled.is-open {
-    background: hsla(var(--white-color-hsl), 0.2);
+    background: var(--gray-color-light);
   }
   .list-status-dot {
     width: 0.7rem;

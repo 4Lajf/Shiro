@@ -15,8 +15,7 @@ import { adultAllowed } from '@/modules/seasonal/grab/sukebei.js'
 import { listInOrder, downloadFromChoice } from '@/modules/seasonal/grab/orderedList.js'
 import { orderListFile, chooseListFileDownload } from '@/modules/seasonal/grab/listOrderRules.js'
 import { rankedModalView } from '@/modules/seasonal/grab/rankedModal.js'
-
-const HEX40 = /^[0-9a-f]{40}$/
+import { HEX40 } from '../lib/hash.js'
 
 /**
  * Whether `payload` is a `.list.json` v2 document that `orderListFile` can order locally.

@@ -1,5 +1,5 @@
 /**
- * The built-in Shiru source and the installed extensions never run together (owner: "don't let any other extensions run
+ * The optional custom release-index source and installed extensions never run together (owner: "don't let any other extensions run
  * while the default one is on - triggering a conflict. If the defualt extension if off than the other extensions can do whatever
  * they want"). Turning one on while the other side is on is refused with a conflict; the handler never asks an installed extension
  * while the built-in source is on (handler.js), whatever their saved switches say.

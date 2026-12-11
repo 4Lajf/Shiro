@@ -46,15 +46,8 @@
     export let torrentID = null
     export let size = '1.7rem'
     export let strokeWidth = '3'
-    /** @type {'download' | 'watch'} download = queue; watch = stream / play online */
-    export let action = 'download'
     // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): every one of these buttons plays there.
-    $: act = SUPPORTS.isTV ? 'watch' : action
-    /** @type {(() => void) | null} */
-    export let onWatch = null
-    // No block at the Seeding Limit (owner 2026-11-11: "why the download block"): the engine starts a queued download whatever the
-    // limit is, keeps its files, and at the limit stops sharing the finished download the most other people have (finishedShelf.js).
-    const disabled = false
+    $: act = SUPPORTS.isTV ? 'watch' : 'download'
     $: activeHash = $loadedTorrent && $stagingTorrents && $seedingTorrents && $completedTorrents && (Array.isArray(hash) ? getActiveHash(hash) : hash)
     $: downloaded = ($completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) && !$completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete) || $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) || $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) || equalsIgnoreCase($loadedTorrent.infoHash, activeHash)
     $: idleIcon = act === 'watch' ? Play : Download
@@ -73,15 +66,14 @@
 
     function activate () {
       if (act === 'watch') {
-        if (onWatch) onWatch()
-        else if (downloaded) playActive(activeHash, search, torrentID, false)
+        if (downloaded) playActive(activeHash, search, torrentID, false)
         // With the server's file choice when the episode's list has this release (servedStart.js).
         else if (torrentID) playServed(torrentID, search, activeHash)
         return
       }
-      if (!disabled && !downloaded && torrentID) queueServed(torrentID, search, activeHash)
+      if (!downloaded && torrentID) queueServed(torrentID, search, activeHash)
     }
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={act === 'download' && (downloaded || disabled)} class:not-reactive={act === 'download' && (downloaded || disabled)} disabled={act === 'download' && disabled && !downloaded} title={statusTitle} use:click={activate}>
+<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={act === 'download' && downloaded} class:not-reactive={act === 'download' && downloaded} title={statusTitle} use:click={activate}>
     <svelte:component this={$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? ($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudUpload : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudDownload : equalsIgnoreCase($loadedTorrent.infoHash, activeHash) ? TvMinimalPlay : idleIcon} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--quaternary-color)' : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--warning-color)' : 'var(--quaternary-color)'}`) : (($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))?.incomplete ? 'color: var(--error-color)' : ''))} />
 </button>

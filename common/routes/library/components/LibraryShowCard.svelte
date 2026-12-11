@@ -32,8 +32,6 @@
   export let onSelect = () => {}
   /** @type {(card: any, nextEpisode: number) => void | Promise<void>} */
   export let onEpisodeChange = () => {}
-  /** @type {(e: MouseEvent) => void} */
-  export let onContextMenu = () => {}
   /** Select mode (space tools): a box before the title ticks the show for a delete of several. */
   export let selectable = false
   export let checked = false
@@ -96,7 +94,6 @@
       await tick()
     }
     showMenu?.open(at)
-    onContextMenu(e)
   }
 
   function closeMenu () {

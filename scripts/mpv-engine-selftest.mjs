@@ -224,9 +224,20 @@ assert.equal(engine.abLoop.a, null)
   assert.equal(pickPreferredAudioTrack(normalizedTracks.audio, 'jpn', dubKey), 2, 'remembers per-show audio track over global jpn preference')
 }
 
-// Online subtitle search (AnimeTosho + Jimaku)
+// Online subtitle search (AnimeTosho + OpenSubtitles v3 + SubDL + Jimaku + ZIP extraction)
 {
-  const { parseAnimeToshoAttachments, normalizeJimakuFiles, searchOnlineSubtitles, downloadOnlineSubtitle } = await import('../common/modules/player/subtitleSearch.js')
+  const { deflateRawSync } = await import('node:zlib')
+  const {
+    parseAnimeToshoAttachments,
+    normalizeJimakuFiles,
+    parseOpenSubtitlesV3,
+    parseSubdlResults,
+    resolveExternalIdsFromMappings,
+    extractSubtitleFromZip,
+    searchOnlineSubtitles,
+    downloadOnlineSubtitle
+  } = await import('../common/modules/player/subtitleSearch.js')
+
   const tosho = parseAnimeToshoAttachments([
     { id: 101, title: '[SubsPlease] Frieren - 01 (1080p)', subtitles_url: 'https://storage.animetosho.org/sub.ass', total_size: 1234 },
     { id: 102, title: 'Archive sub', subtitles_url: 'https://storage.animetosho.org/sub.ass.xz' }
@@ -240,19 +251,139 @@ assert.equal(engine.abLoop.a, null)
   ], 1)
   assert.equal(jimaku[0].name, 'Show.E01.ja.ass', 'prioritizes matching episode first')
 
+  // Multi-season ani.zip mapping & movie detection
+  const s2Map = resolveExternalIdsFromMappings({
+    mappings: { imdb_id: 'tt21209876', themoviedb_id: 127532, type: 'TV' },
+    episodes: { '1': { seasonNumber: 2, episodeNumber: 1, absoluteEpisodeNumber: 13 } }
+  }, 1)
+  assert.deepEqual(s2Map, { imdbId: 'tt21209876', tmdbId: 127532, isMovie: false, seasonNumber: 2, episodeNumber: 1 })
+  const movieMap = resolveExternalIdsFromMappings({
+    mappings: { imdb_id: 'tt5311514', themoviedb_id: 372058, type: 'MOVIE' }
+  }, 1)
+  assert.equal(movieMap.isMovie, true)
+  assert.equal(movieMap.imdbId, 'tt5311514')
+
+  // OpenSubtitles v3 multi-language prioritization (Polish preferred ahead of English)
+  const osParsed = parseOpenSubtitlesV3({
+    subtitles: [
+      { id: '1', url: 'https://subs5.strem.io/file/1', lang: 'eng', subtitleFileName: 'Show.S01E01.en.srt' },
+      { id: '2', url: 'https://subs5.strem.io/file/2', lang: 'spa', subtitleFileName: 'Show.S01E01.es.srt' },
+      { id: '3', url: 'https://subs5.strem.io/file/3', lang: 'pol', subtitleFileName: 'Show.S01E01.pl.txt' }
+    ]
+  }, { preferredLang: 'pol', episode: 1 })
+  assert.equal(osParsed[0].lang, 'pol')
+  assert.equal(osParsed[0].langTag, 'PL')
+  assert.equal(osParsed[0].source, 'OpenSubtitles')
+  assert.match(osParsed[0].name, /\.srt$/, 'normalizes OpenSubtitles .txt filename to .srt')
+  assert.equal(osParsed[1].lang, 'eng', 'keeps English fallback right after preferred language')
+
+  // SubDL relative URL resolution & host safety check
+  const subdlParsed = parseSubdlResults({
+    status: true,
+    subtitles: [
+      { n_id: 1, release_name: 'Show.S01E01.EN', lang: 'english', languageCode: 'en', episode: 1, url: '/subtitle/11-22.zip' },
+      { n_id: 2, release_name: 'Show.S01E01.PL', lang: 'polish', languageCode: 'pl', episode: 1, url: '/subtitle/33-44.zip' },
+      { n_id: 3, release_name: 'Untrusted', lang: 'polish', languageCode: 'pl', episode: 1, url: 'https://evil.example/bad.zip' }
+    ]
+  }, { preferredLang: 'pol', episode: 1 })
+  assert.equal(subdlParsed.length, 2, 'drops non-subdl.com hosts')
+  assert.equal(subdlParsed[0].lang, 'pol')
+  assert.equal(subdlParsed[0].url, 'https://dl.subdl.com/subtitle/33-44.zip')
+  assert.equal(subdlParsed[0].isZip, true)
+
+  // Parallel 4-source search prioritizing preferred language (Polish) at the top
+  const requestedUrls = []
   const searchRes = await searchOnlineSubtitles({
     anilistId: 154587,
     title: 'Frieren',
     episode: 1,
+    preferredLang: 'pol',
+    imdbId: 'tt22248376',
+    tmdbId: 209867,
+    seasonNumber: 1,
+    episodeNumber: 1,
     jimakuApiKey: 'test-key',
+    subdlApiKey: 'subdl-key',
     fetchImpl: async (url) => {
-      if (String(url).includes('entries/search')) return { ok: true, json: async () => [{ id: 55 }] }
-      if (String(url).includes('/files')) return { ok: true, json: async () => [{ name: 'Frieren.E01.ja.srt', url: 'https://jimaku.cc/1.srt', size: 500 }] }
+      const s = String(url)
+      requestedUrls.push(s)
+      if (s.includes('opensubtitles-v3.strem.io')) {
+        return { ok: true, json: async () => ({ subtitles: [{ id: 'os1', url: 'https://subs5.strem.io/os-pl', lang: 'pol', subtitleFileName: 'Frieren.S01E01.pl.srt' }] }) }
+      }
+      if (s.includes('api.subdl.com')) {
+        return { ok: true, json: async () => ({ status: true, subtitles: [{ n_id: 9, release_name: 'Frieren.S01E01.PL', languageCode: 'pl', episode: 1, url: '/subtitle/9.zip' }] }) }
+      }
+      if (s.includes('entries/search')) return { ok: true, json: async () => [{ id: 55 }] }
+      if (s.includes('/files')) return { ok: true, json: async () => [{ name: 'Frieren.E01.ja.srt', url: 'https://jimaku.cc/1.srt', size: 500 }] }
       return { ok: true, json: async () => [{ id: 9, title: 'Frieren 01', subtitles_url: 'https://animetosho.org/1.ass' }] }
     }
   })
   assert.equal(searchRes.ok, true)
-  assert.equal(searchRes.results.length, 2)
+  assert.equal(searchRes.hasSubdlKey, true)
+  assert.equal(searchRes.results.length, 4)
+  assert.equal(searchRes.results[0].lang, 'pol', 'preferred language results sort first')
+  assert.equal(searchRes.results[1].lang, 'pol')
+  assert.ok(requestedUrls.some((u) => u.includes('/subtitles/series/tt22248376:1:1.json')))
+  assert.ok(requestedUrls.some((u) => u.includes('api.subdl.com') && u.includes('languages=PL%2CEN')))
+
+  // Pure-JS ZIP extractor (stored + deflate, season pack episode selection, ignores __MACOSX)
+  const buildTestZip = (files) => {
+    const localParts = []
+    const cdParts = []
+    let offset = 0
+    for (const f of files) {
+      const nameBuf = Buffer.from(f.name, 'utf8')
+      const rawBuf = Buffer.from(f.content, 'utf8')
+      const dataBuf = f.deflate ? deflateRawSync(rawBuf) : rawBuf
+      const method = f.deflate ? 8 : 0
+      const lfh = Buffer.alloc(30)
+      lfh.writeUInt32LE(0x04034b50, 0)
+      lfh.writeUInt16LE(20, 4)
+      lfh.writeUInt16LE(method, 8)
+      lfh.writeUInt32LE(dataBuf.length, 18)
+      lfh.writeUInt32LE(rawBuf.length, 22)
+      lfh.writeUInt16LE(nameBuf.length, 26)
+      localParts.push(lfh, nameBuf, dataBuf)
+
+      const cd = Buffer.alloc(46)
+      cd.writeUInt32LE(0x02014b50, 0)
+      cd.writeUInt16LE(20, 4)
+      cd.writeUInt16LE(20, 6)
+      cd.writeUInt16LE(method, 10)
+      cd.writeUInt32LE(dataBuf.length, 20)
+      cd.writeUInt32LE(rawBuf.length, 24)
+      cd.writeUInt16LE(nameBuf.length, 28)
+      cd.writeUInt32LE(offset, 42)
+      cdParts.push(cd, nameBuf)
+      offset += lfh.length + nameBuf.length + dataBuf.length
+    }
+    const cdBuf = Buffer.concat(cdParts)
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(files.length, 8)
+    eocd.writeUInt16LE(files.length, 10)
+    eocd.writeUInt32LE(cdBuf.length, 12)
+    eocd.writeUInt32LE(offset, 16)
+    return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]))
+  }
+
+  const packZip = buildTestZip([
+    { name: '__MACOSX/._Show.E02.srt', content: 'junk', deflate: false },
+    { name: 'Show.E01.pl.srt', content: '1\n00:00:01,000 --> 00:00:02,000\nOdcinek 1\n', deflate: true },
+    { name: 'Show.E02.pl.ass', content: '[Script Info]\nTitle: Odcinek 2\n', deflate: true }
+  ])
+  const zipExtracted = await extractSubtitleFromZip(packZip, { episode: 2 })
+  assert.equal(zipExtracted.ok, true)
+  assert.equal(zipExtracted.filename, 'Show.E02.pl.ass')
+  assert.match(zipExtracted.content, /Odcinek 2/)
+
+  const dlZip = await downloadOnlineSubtitle('https://dl.subdl.com/subtitle/9.zip', {
+    episode: 1,
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => packZip.buffer.slice(packZip.byteOffset, packZip.byteOffset + packZip.byteLength) })
+  })
+  assert.equal(dlZip.ok, true)
+  assert.equal(dlZip.filename, 'Show.E01.pl.srt')
+  assert.match(dlZip.content, /Odcinek 1/)
 
   const dl = await downloadOnlineSubtitle('https://animetosho.org/1.ass', {
     fetchImpl: async () => ({ ok: true, text: async () => '[Script Info]\nTitle: Test\n' })

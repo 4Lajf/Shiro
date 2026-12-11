@@ -1,7 +1,6 @@
 package watch.shiru.plugin;
 
 import android.app.Activity;
-import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -11,16 +10,12 @@ import android.provider.Settings;
 import androidx.activity.result.ActivityResult;
 import androidx.documentfile.provider.DocumentFile;
 
-import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
-
-import java.util.ArrayList;
-import java.util.List;
 
 @CapacitorPlugin(name = "FileManager")
 public class FileManager extends Plugin {
@@ -69,49 +64,6 @@ public class FileManager extends Plugin {
     } catch (Exception error) {
       call.reject("Unable to open folder picker", error);
     }
-  }
-
-  @PluginMethod
-  public void pickFiles(PluginCall call) {
-    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-    intent.addCategory(Intent.CATEGORY_OPENABLE);
-    intent.setType("*/*");
-    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-    try {
-      startActivityForResult(call, intent, "handleFilePickerResult");
-    } catch (Exception error) {
-      call.reject("Unable to open file picker", error);
-    }
-  }
-
-  @ActivityCallback
-  private void handleFilePickerResult(PluginCall call, ActivityResult result) {
-    if (call == null) return;
-    JSArray files = new JSArray();
-    if (result != null && result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
-      Intent data = result.getData();
-      List<Uri> uris = new ArrayList<>();
-      ClipData clipData = data.getClipData();
-      if (clipData != null) {
-        for (int i = 0; i < clipData.getItemCount(); i++) {
-          uris.add(clipData.getItemAt(i).getUri());
-        }
-      } else if (data.getData() != null) {
-        uris.add(data.getData());
-      }
-      for (Uri uri : uris) {
-        if (uri == null) continue;
-        DocumentFile documentFile = DocumentFile.fromSingleUri(getContext(), uri);
-        String name = documentFile != null ? documentFile.getName() : null;
-        JSObject file = new JSObject();
-        file.put("path", uri.toString());
-        file.put("name", name != null ? name : uri.getLastPathSegment());
-        files.put(file);
-      }
-    }
-    JSObject response = new JSObject();
-    response.put("files", files);
-    call.resolve(response);
   }
 
   @ActivityCallback

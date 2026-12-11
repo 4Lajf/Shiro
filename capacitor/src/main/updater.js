@@ -6,7 +6,10 @@ import { ipcWire } from './ipc.js'
 import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
 import YAML from 'yaml'
+import Debug from 'debug'
 import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease } from './updaterCore.js'
+
+const debug = Debug('android:updater')
 
 const versionCodes = { 'arm64-v8a': 1, 'armeabi-v7a': 2, 'x86_64': 3, 'universal': 4 }
 
@@ -93,10 +96,10 @@ export default class Updater {
           this.startUpdatePolling()
         }
       } catch (error) {
-        console.debug('Failed to check for updates', error)
+        debug('Failed to check for updates', error)
       }
     } else {
-      console.debug('Skip checkForUpdates because application is not packed and dev update config is not forced')
+      debug('Skip checkForUpdates because application is not packed and dev update config is not forced')
     }
   }
 
@@ -114,7 +117,7 @@ export default class Updater {
       const releases = await response.json()
       return selectLatestGithubRelease(releases, { channel, abi: this.versionCode || 'universal' })
     } catch (error) {
-      console.debug('Failed to fetch GitHub Releases API', error)
+      debug('Failed to fetch GitHub Releases API', error)
       return null
     }
   }
@@ -127,21 +130,21 @@ export default class Updater {
     try {
       const response = await fetch(`https://api.github.com/repos/${this.repoOwner}/${this.repoName}/git/refs/tags/`)
       if (!response.ok) {
-        console.debug('Failed to fetch tags', response.status, response.statusText)
+        debug('Failed to fetch tags', response.status, response.statusText)
         return this.getStableRelease()
       }
       const tags = await response.json()
       if (!Array.isArray(tags)) {
-        console.debug('Tags response is not an array', tags)
+        debug('Tags response is not an array', tags)
         return this.getStableRelease()
       }
       if (tags.length === 0) {
-        console.debug('No tags found in repository')
+        debug('No tags found in repository')
         return this.getStableRelease()
       }
       const tagNames = tags.map(tag => tag.ref?.replace('refs/tags/v', '')).filter(tag => tag && semver.valid(tag))
       if (tagNames.length === 0) {
-        console.debug('No valid semver tags found')
+        debug('No valid semver tags found')
         return this.getStableRelease()
       }
 
@@ -165,11 +168,11 @@ export default class Updater {
         if (!yamlResponse.ok) throw new Error(`YAML fetch failed: ${yamlResponse.status}`)
         return YAML.parse(await yamlResponse.text()).version
       } catch (error) {
-        console.debug('Failed to verify version with YAML', candidateVersion, error)
+        debug('Failed to verify version with YAML', candidateVersion, error)
         return this.getStableRelease()
       }
     } catch (error) {
-      console.debug('Failed to get nightly update', error)
+      debug('Failed to get nightly update', error)
       return this.getStableRelease()
     }
   }
@@ -182,12 +185,12 @@ export default class Updater {
     try {
       const response = await fetch(`https://github.com/${this.repoOwner}/${this.repoName}/releases/latest/download/latest-android.yml`)
       if (!response.ok) {
-        console.debug('Failed to fetch stable release', response.status)
+        debug('Failed to fetch stable release', response.status)
         return null
       }
       return YAML.parse(await response.text()).version
     } catch (error) {
-      console.debug('Failed to get stable release', error)
+      debug('Failed to get stable release', error)
       return null
     }
   }
@@ -263,13 +266,12 @@ export default class Updater {
           if (releaseInfo?.html_url) htmlUrl = releaseInfo.html_url
         }
         if (!downloadUrl || !isTrustedApkDownloadUrl(downloadUrl)) {
-          console.debug('Update file not found for version and architecture', this.latestRelease, this.versionCode)
+          debug('Update file not found for version and architecture', this.latestRelease, this.versionCode)
           this.updateAborted()
           return false
         }
         await ApkUpdater.download(downloadUrl, {
           onDownloadProgress: (progress) => {
-            console.debug(progress)
             ipcWire.emit('common:onUpdateProgress', progress.progress ?? 0)
           }
         }, () => {
@@ -288,7 +290,7 @@ export default class Updater {
             }
           )
         }, (error) => {
-          console.debug('Failed to download update', error)
+          debug('Failed to download update', error)
           this.updateAborted()
         })
         return true
@@ -297,7 +299,7 @@ export default class Updater {
         clearInterval(this.availableInterval)
         this.updateAvailable = false
         this.hasUpdate = false
-        console.debug(error)
+        debug(error)
       }
     }
     return false

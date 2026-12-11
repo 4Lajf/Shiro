@@ -12,6 +12,7 @@
   import { localList } from '@/modules/localList/index.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
+  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import CalendarPicker from '@/components/CalendarPicker.svelte'
   import TimePicker from '@/components/TimePicker.svelte'
@@ -404,22 +405,6 @@
 
   // ---- The window ---------------------------------------------------------------------------------------------------------
 
-  function portal (node) {
-    const active = document.activeElement
-    const previousFocus = active instanceof HTMLElement && active !== document.body && !node.contains(active) ? active : null
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        const focused = document.activeElement
-        const lost = !focused || focused === document.body || node.contains(focused)
-        node.parentNode?.removeChild(node)
-        if (lost && previousFocus?.isConnected) {
-          try { previousFocus.focus({ preventScroll: true }) } catch (_) {}
-        }
-      }
-    }
-  }
-
   // Where the keyboard and the remote start: the first field, never Remove.
   // On TV, never call raw `.focus()` on a text input on open (that bypasses dpadNavigate's deferred-edit guard
   // and pops up the Android TV IME, trapping D-pad navigation); land on the first quick-pick button instead.
@@ -621,7 +606,7 @@
                 {#if suggestions.length}
                   <div class='suggestions d-flex flex-wrap' role='group' aria-label='Used before'>
                     {#each suggestions as item (item.key)}
-                      <button type='button' class='suggestion tv-focus-pill pointer' style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
+                      <button type='button' class='suggestion tv-focus-pill pointer' class:on={item.key === normalizeNoteKey(label)} aria-pressed={item.key === normalizeNoteKey(label)} style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
                     {/each}
                   </div>
                 {/if}

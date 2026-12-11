@@ -8,7 +8,6 @@ const emulateTV = devEmulate === 'tv'
 const emulateAndroid = emulateMobile || emulateTV
 
 export const SUPPORTS = {
-  offscreenRender: !emulateAndroid,
   update: !emulateAndroid,
   angle: !emulateAndroid,
   doh: !emulateAndroid,

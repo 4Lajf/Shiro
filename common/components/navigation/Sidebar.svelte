@@ -212,7 +212,7 @@
   }
   :global(:root.tv) .sidebar.animated .sidebar-overlay {
     width: 56rem;
-    background: linear-gradient(90deg, rgba(11, 13, 18, 0.96) 0%, rgba(11, 13, 18, 0.84) 48%, rgba(11, 13, 18, 0) 100%);
+    background: linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.96) 0%, hsla(var(--dark-color-hsl), 0.84) 48%, hsla(var(--dark-color-hsl), 0) 100%);
     opacity: 0;
     transition: opacity var(--tv-rail-dur, 180ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) !important;
   }

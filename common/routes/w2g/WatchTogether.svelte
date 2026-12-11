@@ -96,7 +96,7 @@
       <button
         type='button'
         bind:this={roomSwitchBtnEl}
-        class='form-control control pointer bg-dark-very-light wt-tool-btn'
+        class='form-control control pointer bg-dark-light wt-tool-btn'
         class:is-active={showRoomSwitch}
         aria-expanded={showRoomSwitch}
         disabled={!$syncplayState?.connected}
@@ -108,7 +108,7 @@
         <button
           type='button'
           bind:this={controllerBtnEl}
-          class='form-control control pointer bg-dark-very-light wt-tool-btn'
+          class='form-control control pointer bg-dark-light wt-tool-btn'
           class:is-active={showControllerAuth}
           aria-expanded={showControllerAuth}
           disabled={!$syncplayState?.connected}
@@ -119,7 +119,7 @@
       {/if}
       <button
         type='button'
-        class='form-control control pointer bg-dark-very-light wt-tool-btn'
+        class='form-control control pointer bg-dark-light wt-tool-btn'
         disabled={!$syncplayState?.connected}
         on:click={() => syncplayRef?.copyInvite?.()}
       >
@@ -127,7 +127,7 @@
       </button>
       <button
         type='button'
-        class='form-control control pointer bg-dark-very-light wt-tool-btn wt-leave-btn'
+        class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn'
         on:click={() => syncplayRef?.disconnect?.()}
       >
         <DoorOpen size='1.15em' /><span>Leave</span>

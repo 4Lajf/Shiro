@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, tick } from 'svelte'
-  import { ChevronUp, ChevronDown, RefreshCw, Play, Pause, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
+  import { ChevronUp, RefreshCw, Play, Pause, Server, Download, Trash2, Check, HardDriveDownload, X } from 'lucide-svelte'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { smoothSlide } from '@/modules/motion.js'
   import { settings } from '@/modules/settings.js'
@@ -99,6 +99,7 @@
     .slice(0, 24)
   $: label = $remoteServerLabel || 'PC'
   $: connected = $remoteServerState?.status === 'connected'
+  $: checking = $remoteServerState?.status === 'checking'
   $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
   $: canControlDownloads = Boolean($remoteServerState?.capabilities?.downloadControl)
   const canCacheOffline = isOfflineCacheSupported()
@@ -173,18 +174,30 @@
         on:click={() => { if (expanded) collapse(); else expanded = true }}
       >
         <Server size='1.7rem' class='flex-shrink-0' />
-        <span class='remote-bar-title text-truncate'>
-          {label}:
-          {#if activeList.length}
-            {activeList.length} downloading
-            {#if savedList.length} · {$remoteLibraryEpisodes.length} ready{/if}
-          {:else if savedList.length}
-            {$remoteLibraryEpisodes.length} saved episode{$remoteLibraryEpisodes.length === 1 ? '' : 's'} ready to stream
-          {:else if connected}
-            Connected · no downloads yet
-          {:else}
-            Reconnecting…
-          {/if}
+        <span class='remote-bar-title'>
+          <span class='remote-bar-name text-truncate'>{label}</span>
+          <span
+            class='remote-status-dot'
+            class:is-online={connected}
+            class:is-checking={checking}
+            title={connected ? 'Online' : (checking ? 'Connecting' : 'Offline')}
+            aria-label={connected ? 'Online' : (checking ? 'Connecting' : 'Offline')}
+          />
+          <span class='remote-bar-summary'>
+            {#if !connected}
+              {#if offlineSavedList.length}
+                {offlineSavedList.length} offline
+              {:else}
+                {checking ? 'Connecting…' : 'Offline'}
+              {/if}
+            {:else if activeList.length}
+              {activeList.length} downloading{#if savedList.length} · {$remoteLibraryEpisodes.length} saved{/if}
+            {:else if savedList.length}
+              {$remoteLibraryEpisodes.length} saved
+            {:else}
+              0 downloads
+            {/if}
+          </span>
         </span>
         <span class='remote-chev-wrap flex-shrink-0 ml-auto d-inline-flex' class:rotated={expanded} aria-hidden='true'>
           <ChevronUp size='1.8rem' />
@@ -391,7 +404,34 @@
     transform: rotate(180deg);
   }
   .remote-bar-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+    flex: 1 1 auto;
     font-variant-numeric: tabular-nums;
+  }
+  .remote-bar-name {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .remote-status-dot {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--dropped-color, #E85D75);
+  }
+  .remote-status-dot.is-online {
+    background: var(--completed-color, hsl(110, 60%, 58%));
+  }
+  .remote-status-dot.is-checking {
+    background: var(--warning-color, hsl(48, 80%, 46%));
+  }
+  .remote-bar-summary {
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
   }
   .remote-bar-toggle:active {
     background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
@@ -459,7 +499,7 @@
     padding: 0.4rem 0.9rem;
     border: 0;
     border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.9);
     font-size: 1.2rem;
     font-weight: 600;
@@ -469,14 +509,14 @@
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   .remote-head-btn:active {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.18);
+    background: var(--dark-color-very-light);
   }
   .remote-head-btn:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.18);
+    background: var(--dark-color-very-light);
   }
   .remote-head-btn.is-danger {
     color: var(--phone-danger-text, hsl(352, 90%, 76%));
-    background: hsla(352, 68%, 42%, 0.22);
+    background: hsla(352, 68%, 42%, 0.16);
   }
   .remote-head-btn.is-danger:active {
     background: var(--phone-danger-bg, hsl(352, 68%, 42%));
@@ -520,18 +560,24 @@
     flex-shrink: 0;
     border: 0;
     border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.85);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.88);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
   }
+  .remote-row .remote-action-btn {
+    background: var(--dark-color-very-light);
+  }
   .remote-action-btn:not(:disabled):active {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    background: var(--gray-color-light);
   }
   .remote-action-btn:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    background: var(--gray-color-light);
+  }
+  .remote-action-danger {
+    color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   .remote-action-danger:not(:disabled):active {
     background: var(--phone-danger-bg, hsla(352, 68%, 42%, 0.4));
@@ -543,7 +589,7 @@
   }
   @media (hover: hover) {
     .remote-head-btn:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.16);
+      background: var(--dark-color-very-light);
     }
     .remote-head-btn.is-danger:hover {
       background: hsla(352, 68%, 42%, 0.36);
@@ -553,17 +599,17 @@
       background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
     }
     .remote-bar-refresh:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+      background: var(--dark-color-very-light);
     }
     .remote-row-btn:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+      background: var(--dark-color-very-light);
     }
     .remote-action-btn:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+      background: var(--gray-color-light);
     }
     .remote-action-danger:hover {
       background: hsla(352, 68%, 42%, 0.35);
-      color: var(--phone-danger-text, hsl(352, 90%, 76%));
+      color: var(--danger-ink, hsl(352, 90%, 76%));
     }
   }
   .remote-row-name {
@@ -622,6 +668,13 @@
   :global(:root.phone) .remote-bar-toggle :global(svg) {
     width: 16px;
     height: 16px;
+  }
+  :global(:root.phone) .remote-bar-title {
+    gap: 7px;
+  }
+  :global(:root.phone) .remote-status-dot {
+    width: 7px;
+    height: 7px;
   }
   :global(:root.phone) .remote-bar-refresh {
     width: 36px;
@@ -687,7 +740,7 @@
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   :global(:root.phone) .remote-head-btn.is-danger {
-    background: var(--phone-surface-1, var(--dark-color-light));
+    background: hsla(352, 68%, 42%, 0.16);
     color: var(--phone-danger-text, hsl(352, 90%, 76%));
   }
   :global(:root.phone) .remote-head-btn.is-danger:active {

@@ -5,7 +5,7 @@
  * and automatically falls back to `p2pt` (serverless WebRTC DataChannels over WebSocket signaling
  * trackers) only if the relay is unreachable. Uses `lobbyHost.js` (cryptographically signed host
  * authority, hand-overs, take-overs, and signed member messages) with zero Electron, torrent-engine,
- * or toast-library imports — so Shiru desktop, Android, TV, and `anithing.moe` web clients all join
+ * or toast-library imports — so Shiru desktop, Android, and TV clients all join
  * the exact same lobby room.
  */
 import P2PT from 'p2pt'
@@ -14,10 +14,15 @@ import Event, { EventTypes } from '@/routes/w2g/components/events.js'
 import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
 import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules/lobbyHost.js'
 import { linkedMagnet } from '@/modules/linkDownload.js'
-import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+import { hostChangeLine } from '@/modules/lobbyHostWords.js'
 import { shownNames } from '@/modules/lobbyNames.js'
 import { DEFAULT_W2G_TRACKERS, PRIMARY_W2G_RELAY_URL } from './trackers.js'
 import { createWatchRelay } from './relayTransport.js'
+import { isSameEpisodeFile } from '../syncplay/episodeMatch.js'
+
+const FALLBACK_STUN_SERVERS = [
+  { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }
+]
 
 // 2: the host is known by its key (lobbyHost.js). 3: a member's name, chat lines and "you are turned away" are lines signed by
 // that member (lobbyHost.js `say`); the unsigned forms of version 2 count for nothing. A member of an earlier version cannot
@@ -62,6 +67,32 @@ function sanitizePeerName (raw) {
   if (typeof raw !== 'string') return ''
   const cleaned = raw.replace(UNSAFE_NAME_CHARS_RX, '').slice(0, 64)
   return cleaned.trim() ? cleaned : ''
+}
+
+function sanitizeDirectFile (raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  if (!/^[a-zA-Z0-9._-]{8,64}$/.test(id)) return null
+  const cleanName = String(raw.name || '').replace(UNSAFE_NAME_CHARS_RX, '').replace(/[\r\n/\\]+/g, ' ').trim().slice(0, 200)
+  const size = Number(raw.size)
+  if (!cleanName || !Number.isFinite(size) || size <= 0 || size > 128 * 1024 * 1024 * 1024) return null
+  const rawType = typeof raw.type === 'string' ? raw.type.trim().slice(0, 128) : ''
+  const type = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(rawType) ? rawType : 'application/octet-stream'
+  return { id, name: cleanName, size: Math.floor(size), type }
+}
+
+function sanitizeMemberFile (raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const cleanName = String(raw.name || '').replace(UNSAFE_NAME_CHARS_RX, '').replace(/[\r\n/\\]+/g, ' ').trim().slice(0, 200)
+  if (!cleanName) return null
+  const rawDur = Number(raw.duration)
+  const duration = Number.isFinite(rawDur) && rawDur > 0 && rawDur < 86_400 ? Math.round(rawDur * 10) / 10 : 0
+  const rawSize = Number(raw.size)
+  const size = Number.isFinite(rawSize) && rawSize > 0 && rawSize <= 128 * 1024 * 1024 * 1024 ? Math.floor(rawSize) : 0
+  const source = raw.source === 'local' || raw.source === 'torrent' || raw.source === 'direct' || raw.source === 'remote'
+    ? raw.source
+    : 'local'
+  return { name: cleanName, duration, size, source }
 }
 
 function sanitizePeerUser (raw, fallbackId) {
@@ -142,6 +173,14 @@ export class W2GCoreClient extends EventTarget {
   magnet = null
   /** Latest signed pick from the host, for UI (e.g., web clients showing what a Shiru host started). */
   hostPick = writable(null)
+  /** Active host-shared arbitrary local file (direct P2P WebRTC stream), or null. */
+  directFile = writable(null)
+  #directFile = null
+  /** Lightweight per-member now-playing file info (`{ [peerKey]: { name, duration, size, source } }`). */
+  peerFiles = writable({})
+  #localFile = null
+  /** When true, this guest keeps their own independent copy instead of auto-loading host media. */
+  useOwnCopy = writable(false)
   isHost = false
   /** The host's id: the fingerprint of the key it proved (lobbyHost.js), or null while this member knows of none. */
   hostId = null
@@ -275,9 +314,15 @@ export class W2GCoreClient extends EventTarget {
       send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
       onHost: (host) => {
         if (this.#destroyed) return
+        const prevHostId = this.hostId
         this.hostId = host.id
         this.hostIsCreator = host.creator === true
         this.isHost = host.mine
+        if (prevHostId && prevHostId !== host.id && this.#directFile) {
+          this.#directFile = null
+          this.directFile.set(null)
+          this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
+        }
         this.#downloads?.host(host.id)
         const oldName = this.#hostName
         this.peers.update(peers => this.#named(peers))
@@ -291,18 +336,35 @@ export class W2GCoreClient extends EventTarget {
       onPick: (pick) => {
         const link = linkedMagnet(pick.magnet)
         if (!link || link.hash === this.magnet?.hash) return
+        if (this.#directFile) {
+          this.#directFile = null
+          this.directFile.set(null)
+          this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
+        }
         this.magnet = { magnet: pick.magnet, hash: link.hash }
         const hostName = this.nameOfMember(pick.hostId)
         const info = { magnet: link.magnet, name: link.name || '', hash: link.hash, hostId: pick.hostId, hostName }
         this.hostPick.set(info)
         this.#adapters.onHostPick?.(info)
         this.dispatchEvent(new CustomEvent('pick', { detail: info }))
-        this.#downloads?.offer(pick.magnet, {
-          hostId: pick.hostId,
-          hostName,
-          creator: pick.hostId === creatorOf(this.code),
-          wanted: () => this.magnet?.hash === link.hash
-        })
+        const matchesAlreadyOpenLocal = Boolean(
+          !this.isHost &&
+          this.#localFile?.name &&
+          this.#localFile.source !== 'direct' &&
+          info.name &&
+          isSameEpisodeFile(this.#localFile.name, info.name)
+        )
+        if (matchesAlreadyOpenLocal && !this.useOwnCopy.value) {
+          this.setUseOwnCopy(true)
+        }
+        if (!this.useOwnCopy.value) {
+          this.#downloads?.offer(pick.magnet, {
+            hostId: pick.hostId,
+            hostName,
+            creator: pick.hostId === creatorOf(this.code),
+            wanted: () => this.magnet?.hash === link.hash && !this.useOwnCopy.value
+          })
+        }
       },
       onMembers: (ids) => {
         this.memberOrder = ids
@@ -388,8 +450,137 @@ export class W2GCoreClient extends EventTarget {
     if (!this.#host) { this.#queuedPick = magnet; return }
     this.#queuedPick = null
     if (!this.isHost || typeof magnet?.magnet !== 'string') return
+    if (this.#directFile) {
+      this.#directFile = null
+      this.directFile.set(null)
+      this.#sayToMembers('direct-file', null)
+      this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
+    }
     this.magnet = magnet
     this.#host.pick(magnet.magnet)
+  }
+
+  /**
+   * The viewer, as host, shares an arbitrary local video file directly with lobby members over WebRTC.
+   * @param {{ id: string, name: string, size: number, type?: string }} fileInfo
+   */
+  shareDirectFile (fileInfo) {
+    if (!this.isHost || this.#destroyed) return null
+    const clean = sanitizeDirectFile(fileInfo)
+    if (!clean) return null
+    this.magnet = null
+    this.hostPick.set(null)
+    this.#directFile = clean
+    const info = { ...clean, hostId: this.memberId, hostName: this.nameOfMember(this.memberId) }
+    this.directFile.set(info)
+    this.#sayToMembers('direct-file', clean)
+    this.dispatchEvent(new CustomEvent('direct-file', { detail: info }))
+    return info
+  }
+
+  /** Stop sharing the current host direct file (optionally notifying members). */
+  clearDirectFile ({ notifyPeers = true } = {}) {
+    if (!this.#directFile && !this.directFile.value) return
+    this.#directFile = null
+    this.directFile.set(null)
+    if (notifyPeers && this.isHost && !this.#destroyed) {
+      this.#sayToMembers('direct-file', null)
+    }
+    this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
+  }
+
+  /**
+   * Announce what file this member currently has open (for Syncplay-style release/duration matching
+   * across peers without requiring everyone to stream the same file). Pass `null` when unloaded.
+   * @param {{ name: string, duration?: number, size?: number, source?: 'local' | 'torrent' | 'direct' | 'remote' } | null} fileInfo
+   */
+  setLocalFile (fileInfo) {
+    if (this.#destroyed) return null
+    const clean = sanitizeMemberFile(fileInfo)
+    const prev = this.#localFile
+    if (
+      prev?.name === clean?.name &&
+      prev?.duration === clean?.duration &&
+      prev?.size === clean?.size &&
+      prev?.source === clean?.source
+    ) {
+      return clean
+    }
+    this.#localFile = clean
+    const selfKey = this.self?.id
+    if (selfKey != null) {
+      this.peerFiles.update((map) => {
+        const next = { ...(map || {}) }
+        if (clean) next[selfKey] = clean
+        else delete next[selfKey]
+        return next
+      })
+    }
+    this.#sayToMembers('file', clean)
+    return clean
+  }
+
+  /**
+   * Toggle whether this guest keeps their own independent copy instead of auto-downloading/auto-streaming host media.
+   * @param {boolean} enabled
+   */
+  setUseOwnCopy (enabled) {
+    const next = enabled === true
+    if (this.useOwnCopy.value === next) return
+    this.useOwnCopy.set(next)
+    this.dispatchEvent(new CustomEvent('own-copy', { detail: next }))
+  }
+
+  /**
+   * Guest explicitly switches back to the host's latest torrent pick (if any) after using their own copy.
+   * @returns {boolean}
+   */
+  acceptHostPick () {
+    this.setUseOwnCopy(false)
+    const pick = this.hostPick.value
+    if (this.isHost || !pick?.magnet || !this.#downloads) return false
+    const offered = this.#downloads.offer(pick.magnet, {
+      hostId: pick.hostId,
+      hostName: pick.hostName,
+      creator: pick.hostId === creatorOf(this.code),
+      wanted: () => this.magnet?.hash === pick.hash && !this.useOwnCopy.value
+    })
+    return offered === 'added'
+  }
+
+  /** Return the lobby's live extrapolated playback snapshot (for snapping newly opened local copies into sync). */
+  getLivePlayerState () {
+    return {
+      paused: !!this.player.paused,
+      time: this.#extrapolatedPlayerTime(this.player),
+      rate: normalizeRate(this.player.rate),
+      hasState: this.player.updatedAt > 0
+    }
+  }
+
+  /**
+   * Send a signed WebRTC signaling payload to one verified room member by memberId.
+   * @param {string} targetMemberId
+   * @param {Record<string, any>} signal
+   */
+  sendRtcSignal (targetMemberId, signal) {
+    if (this.#destroyed || !this.#host || !targetMemberId || !signal || typeof signal !== 'object') return false
+    const row = this.peers.value[targetMemberId]
+    const peer = row?.peer
+    const conn = peer && peer.connected !== false
+      ? peer
+      : this.#host.connectionsOf(targetMemberId).find((other) => other && other.connected !== false)
+    if (!conn) return false
+    this.#host.say(conn, 'rtc-signal', signal)
+    return true
+  }
+
+  /** Request fresh ICE/STUN/TURN servers from the active watch relay (or public STUN fallback). */
+  getIceServers () {
+    if (typeof this.#transport?.requestIceServers === 'function') {
+      return this.#transport.requestIceServers()
+    }
+    return Promise.resolve(FALLBACK_STUN_SERVERS.map((s) => ({ urls: [...s.urls] })))
   }
 
   /** The viewer, as host, hands the role to a member. @param {string} id */
@@ -537,7 +728,11 @@ export class W2GCoreClient extends EventTarget {
     this.#sendEvent(peer, new Event('player', wirePlayer))
     // Signed snapshot so a late joiner still gets the initial playhead even if the raw
     // unsigned frames arrived a millisecond before the peer finished verifying our init key.
-    this.#host?.say(peer, 'state', { index: this.index, player: wirePlayer })
+    this.#host?.say(peer, 'state', {
+      index: this.index,
+      player: wirePlayer,
+      ...(this.#directFile ? { directFile: this.#directFile } : {})
+    })
   }
 
   #met = new Map()
@@ -588,6 +783,7 @@ export class W2GCoreClient extends EventTarget {
       peers[id] = { peer, said: met.said, user: met.said }
       return this.#named(peers)
     })
+    if (this.#localFile) this.#host?.say(peer, 'file', this.#localFile)
     if (this.isHost) this.#sendInitialSessionState(peer)
   }
 
@@ -604,6 +800,14 @@ export class W2GCoreClient extends EventTarget {
         else delete peers[id]
         return this.#named(peers)
       })
+      if (!other) {
+        this.peerFiles.update((map) => {
+          if (!map || !(id in map)) return map
+          const next = { ...map }
+          delete next[id]
+          return next
+        })
+      }
     }).catch(() => {})
   }
 
@@ -717,6 +921,24 @@ export class W2GCoreClient extends EventTarget {
       if (!words || typeof words !== 'object') return
       if (words.index != null) this.#applyPeerMediaIndex(words.index)
       if (words.player != null) this.#applyPeerPlayerState(words.player)
+      if ('directFile' in words) this.#applyHostDirectFile(id, words.directFile)
+    } else if (what === 'direct-file') {
+      const host = this.#host
+      if (!host || id !== await host.hostId() || this.#destroyed) return
+      this.#applyHostDirectFile(id, words)
+    } else if (what === 'rtc-signal') {
+      if (!this.peers.value[id] || !words || typeof words !== 'object') return
+      this.dispatchEvent(new CustomEvent('rtc-signal', { detail: { fromMemberId: id, signal: words } }))
+    } else if (what === 'file') {
+      if (!this.peers.value[id]) return
+      const clean = sanitizeMemberFile(words)
+      this.peerFiles.update((map) => {
+        const next = { ...(map || {}) }
+        if (clean) next[id] = clean
+        else delete next[id]
+        return next
+      })
+      this.dispatchEvent(new CustomEvent('peer-file', { detail: { memberId: id, file: clean } }))
     } else if (what === 'message') {
       const row = this.peers.value[id]
       if (!row || typeof words !== 'string') return
@@ -730,6 +952,25 @@ export class W2GCoreClient extends EventTarget {
       }))
       this.destroy()
     }
+  }
+
+  #applyHostDirectFile (hostId, raw) {
+    if (raw == null) {
+      if (!this.#directFile && !this.directFile.value) return
+      this.#directFile = null
+      this.directFile.set(null)
+      this.dispatchEvent(new CustomEvent('direct-file', { detail: null }))
+      return
+    }
+    const clean = sanitizeDirectFile(raw)
+    if (!clean) return
+    if (this.#directFile?.id === clean.id && this.directFile.value?.hostId === hostId) return
+    this.magnet = null
+    this.hostPick.set(null)
+    this.#directFile = clean
+    const info = { ...clean, hostId, hostName: this.nameOfMember(hostId) }
+    this.directFile.set(info)
+    this.dispatchEvent(new CustomEvent('direct-file', { detail: info }))
   }
 
   #onPeerclose (peer) {
@@ -789,6 +1030,11 @@ export class W2GCoreClient extends EventTarget {
     this.removeAllListeners()
     this.magnet = null
     this.hostPick.set(null)
+    this.#directFile = null
+    this.directFile.set(null)
+    this.#localFile = null
+    this.peerFiles.set({})
+    this.useOwnCopy.set(false)
     this.hostId = null
     this.hostIsCreator = false
     this.isHost = false

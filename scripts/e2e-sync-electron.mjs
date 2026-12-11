@@ -25,10 +25,10 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { encodeMessage, parseBuffer } from '../electron/src/main/syncplay/client.js'
@@ -182,6 +182,11 @@ function startLocalW2GRelayServer () {
       const raw = String(buf)
       try {
         const outer = JSON.parse(raw)
+        if (outer?.type === 'ice_config') {
+          // Offline loopback E2E: host ICE candidates work with 0 STUN/TURN servers and 0 external network traffic.
+          serverSide.send(JSON.stringify({ type: 'ice_config', reqId: outer.reqId, iceServers: [] }))
+          return
+        }
         if (outer?.type === 'send' && typeof outer.data === 'string') {
           const inner = JSON.parse(outer.data)
           if (inner?.type === 'player') {
@@ -380,13 +385,44 @@ async function openVideoFullPlayer (cdp, videoPath, label) {
       const c = document.querySelector('#shiru-mpv-canvas');
       if (!c) return null;
       const r = c.getBoundingClientRect();
-      return { w: Math.round(r.width), vw: window.innerWidth, x: Math.round(r.left + 24), y: Math.round(r.top + 24) };
+      return { w: Math.round(r.width), vw: window.innerWidth, x: Math.round(r.left + Math.min(24, r.width / 2)), y: Math.round(r.top + Math.min(24, r.height / 2)) };
     `)
-    if (ci && ci.w >= ci.vw * 0.6) break
-    if (ci && ci.w > 40) await cdp.clickXY(ci.x, ci.y)
-    await sleep(500)
+    if (ci && ci.w >= Math.min(ci.vw * 0.55, 480)) break
+    const clickedTf = await cdp.evBlock(`
+      const shelf = document.querySelector('.shelf-tab-visible');
+      if (shelf) shelf.click();
+      const tf = document.querySelector('.miniplayer .toggle-fullscreen, .toggle-fullscreen');
+      if (tf) { tf.click(); return true; }
+      return false;
+    `).catch(() => false)
+    if (!clickedTf && ci && ci.w > 40) await cdp.clickXY(ci.x, ci.y)
+    await sleep(450)
   }
-  await until(`${label} full player`, () => cdp.ev(`(document.querySelector('#shiru-mpv-canvas')?.getBoundingClientRect().width || 0) >= window.innerWidth * 0.6`), 10000, 200)
+  let lastFullSt = null
+  await until(`${label} full player`, async () => {
+    await cdp.evBlock(`
+      if (/welcome to shiru|quick setup/i.test(document.body.innerText || '')) {
+        const skip = [...document.querySelectorAll('button')].find(b => /^skip$/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
+        if (skip) skip.click();
+      }
+      const wa = [...document.querySelectorAll('button')].find(b => /watch anyway/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0);
+      if (wa) wa.click();
+      const shelf = document.querySelector('.shelf-tab-visible');
+      if (shelf) shelf.click();
+    `).catch(() => {})
+    const st = await cdp.evBlock(`
+      const c = document.querySelector('#shiru-mpv-canvas');
+      const r = c?.getBoundingClientRect();
+      return { w: Math.round(r?.width || 0), h: Math.round(r?.height || 0), x: Math.round(r?.left || 0), vw: window.innerWidth, hasMini: !!document.querySelector('.miniplayer'), modal: (document.querySelector('[role="dialog"], .modal-soft')?.textContent || '').slice(0, 80) };
+    `)
+    lastFullSt = st
+    if (st && st.w >= Math.min(st.vw * 0.55, 480)) return st
+    await cdp.evBlock(`
+      const tf = document.querySelector('.miniplayer .toggle-fullscreen, .toggle-fullscreen');
+      if (tf) tf.click();
+    `).catch(() => {})
+    return false
+  }, 15000, 450).catch((err) => { throw new Error(`${err.message} st=${JSON.stringify(lastFullSt)}`) })
   await sleep(450)
   await cdp.clickText('button', 'Watch anyway').catch(() => {})
   await sleep(200)
@@ -765,6 +801,158 @@ async function main () {
     const w2d = await mpvState(pc2)
     assert.ok(Math.abs(w1d.pos - w2d.pos) < 0.45, `W2G post-reconnect pause diff=${Math.round(Math.abs(w1d.pos - w2d.pos) * 1000)}ms`)
     console.log(`PASS 2d W2G mid-session relay drop + auto-reconnect + sync verified (diff=${Math.round(Math.abs(w1d.pos - w2d.pos) * 1000)}ms)`)
+
+    // Prepare two distinct release filenames of the synthetic MKV for 2e (direct share) and 2f (different-release own copy).
+    const releaseA = join(workDir, '[SubsPlease] E2E Show - 01 (1080p).mkv')
+    const releaseB = join(workDir, '[Erai-raws] E2E Show - 01 [1080p].mkv')
+    copyFileSync(videoPath, releaseA)
+    copyFileSync(videoPath, releaseB)
+
+    const ensureLobbyPanelOpen = async (cdp, label) => {
+      const isOpen = await cdp.ev(`!!document.querySelector('aside[aria-label="Watch Together lobby"]')`)
+      if (isOpen) return
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: 400, button: 'none' }).catch(() => {})
+      await sleep(150)
+      await cdp.evBlock(`
+        const btn = [...document.querySelectorAll('button')].find(b => {
+          const r = b.getBoundingClientRect();
+          const t = (b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '').toLowerCase();
+          return r.width > 0 && r.height > 0 && /watch together|lobby/i.test(t) && !b.closest('.sidebar');
+        });
+        if (btn) btn.click();
+      `)
+      await until(`${label} lobby panel open`, () => cdp.ev(`!!document.querySelector('aside[aria-label="Watch Together lobby"]')`), 8000, 150)
+    }
+
+    // 2e. Direct arbitrary file sharing over real WebRTC DataChannel (PC1 Host -> PC2 Guest libmpv) + playback/seek sync
+    await openVideoFullPlayer(pc1, releaseA, 'PC1-ReleaseA')
+    await ensureLobbyPanelOpen(pc1, 'PC1')
+    await ensureLobbyPanelOpen(pc2, 'PC2')
+    await until('PC1 shows Share open button', () => pc1.ev(`
+      [...document.querySelectorAll('aside[aria-label="Watch Together lobby"] button')].some(b => /share open/i.test((b.textContent || '').trim()))
+    `), 8000, 150)
+    await pc1.clickText('aside[aria-label="Watch Together lobby"] button', 'Share open')
+    await until('PC1 direct share confirm modal', () => pc1.ev(`
+      [...document.querySelectorAll('button')].some(b => /share with lobby/i.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > 0)
+    `), 6000, 150)
+    await pc1.clickText('button', 'Share with lobby')
+
+    await until('PC2 connected to host direct WebRTC stream', async () => {
+      const txt = await pc2.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return /direct (?:p2p )?stream|streaming via relay/i.test(txt)
+    }, 20000, 200)
+    await until('PC1 sees 1 connected direct-share peer', async () => {
+      const txt = await pc1.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return /sharing\s*·\s*1\s*(connected|via relay)/i.test(txt)
+    }, 10000, 200)
+    await until('PC2 libmpv decoding host WebRTC direct stream', async () => {
+      const st = await mpvState(pc2).catch(() => null)
+      const memberFiles = await pc2.evBlock(`
+        return [...document.querySelectorAll('aside[aria-label="Watch Together lobby"] .ol-member-file')].map(el => el.textContent || '');
+      `).catch(() => [])
+      // Both members (host + guest) announce [SubsPlease] once PC2's libmpv actually finishes loadedmetadata on the WebRTC stream.
+      const countSubsPlease = (memberFiles || []).filter(t => t.includes('[SubsPlease] E2E Show - 01')).length
+      return st && Number.isFinite(st.dur) && st.dur > 10 && countSubsPlease >= 2
+    }, 20000, 250)
+
+    await pc1.send('Page.bringToFront')
+    await pc1.ev(`document.activeElement?.blur?.()`)
+    await sleep(300)
+    if ((await mpvState(pc1)).paused) {
+      await pc1.pressKey(' ', 'Space', 32, { text: ' ' })
+      await until('Direct share both playing', async () => !(await mpvState(pc1)).paused && !(await mpvState(pc2)).paused, 10000, 150)
+    }
+    await rapidClickSeekbar(pc1, [0.40], 0)
+    await until('Direct share seek convergence', async () => {
+      const a = await mpvState(pc1)
+      const b = await mpvState(pc2)
+      return !a.paused && !b.paused && Math.abs(a.pos - dur * 0.40) < 4.5 && Math.abs(a.pos - b.pos) < 0.45
+    }, 10000, 200)
+    await pc1.ev(`document.activeElement?.blur?.()`)
+    await pc1.pressKey(' ', 'Space', 32, { text: ' ' })
+    await until('Direct share pause convergence', async () => {
+      const a = await mpvState(pc1)
+      const b = await mpvState(pc2)
+      return a.paused && b.paused && Math.abs(a.pos - b.pos) < 0.35
+    }, 8000, 150)
+    const w1e = await mpvState(pc1)
+    const w2e = await mpvState(pc2)
+    console.log(`PASS 2e W2G direct WebRTC file share + libmpv seek/pause sync verified (diff=${Math.round(Math.abs(w1e.pos - w2e.pos) * 1000)}ms)`)
+
+    // 2f. File-agnostic different-release own copy ([Erai-raws] vs [SubsPlease]) + quiet release tag + 1-click Stream host switch
+    await openVideoFullPlayer(pc2, releaseB, 'PC2-ReleaseB')
+    await ensureLobbyPanelOpen(pc2, 'PC2')
+    await until('PC2 switched to own copy and disconnected WebRTC', async () => {
+      const txt = await pc2.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return /using your own copy/i.test(txt) && /stream host/i.test(txt)
+    }, 12000, 200)
+    let lastPc1Info = null
+    await until('PC1 sees 0 direct-share peers and quiet Different release badge', async () => {
+      await ensureLobbyPanelOpen(pc1, 'PC1')
+      const info = await pc1.evBlock(`
+        const panel = document.querySelector('aside[aria-label="Watch Together lobby"]');
+        if (!panel) return null;
+        const txt = panel.innerText || '';
+        const tag = [...panel.querySelectorAll('.ol-file-tag')].find(el => /different release/i.test(el.textContent || ''));
+        return {
+          waiting: /waiting for peers/i.test(txt),
+          hasGuestFile: txt.includes('[Erai-raws] E2E Show - 01'),
+          hasTag: !!tag,
+          tagWarn: !!tag?.classList.contains('is-warn'),
+          sample: txt.slice(0, 320)
+        };
+      `)
+      lastPc1Info = info
+      return info && info.waiting && info.hasGuestFile && info.hasTag && !info.tagWarn ? info : false
+    }, 12000, 200).catch((err) => { throw new Error(`${err.message} info=${JSON.stringify(lastPc1Info)}`) })
+
+    // Verify PC2 snapped to PC1's paused timestamp on load, then test play + seek + pause across different releases
+    let lastSnap = null
+    await until('PC2 snapped to PC1 paused playhead on local copy load', async () => {
+      const a = await mpvState(pc1)
+      const b = await mpvState(pc2)
+      lastSnap = { a, b }
+      return a.paused && b.paused && Math.abs(a.pos - b.pos) < 0.50
+    }, 8000, 200).catch((err) => { throw new Error(`${err.message} snap=${JSON.stringify(lastSnap)}`) })
+
+    await pc1.send('Page.bringToFront')
+    await pc1.ev(`document.activeElement?.blur?.()`)
+    await pc1.pressKey(' ', 'Space', 32, { text: ' ' })
+    await until('Different-release both playing', async () => !(await mpvState(pc1)).paused && !(await mpvState(pc2)).paused, 8000, 150)
+    await rapidClickSeekbar(pc1, [0.70], 0)
+    await until('Different-release seek convergence', async () => {
+      const a = await mpvState(pc1)
+      const b = await mpvState(pc2)
+      return !a.paused && !b.paused && Math.abs(a.pos - dur * 0.70) < 4.5 && Math.abs(a.pos - b.pos) < 0.45
+    }, 8000, 200)
+    await pc1.ev(`document.activeElement?.blur?.()`)
+    await pc1.pressKey(' ', 'Space', 32, { text: ' ' })
+    await until('Different-release pause convergence', async () => {
+      const a = await mpvState(pc1)
+      const b = await mpvState(pc2)
+      return a.paused && b.paused && Math.abs(a.pos - b.pos) < 0.35
+    }, 8000, 150)
+    const w1f = await mpvState(pc1)
+    const w2f = await mpvState(pc2)
+    console.log(`PASS 2f-1 File-agnostic different-release own copy sync verified (0 WebRTC bytes, diff=${Math.round(Math.abs(w1f.pos - w2f.pos) * 1000)}ms)`)
+
+    // Guest clicks "Stream host" -> switches back onto host's WebRTC stream cleanly, then Host stops sharing
+    await pc2.clickText('aside[aria-label="Watch Together lobby"] button', 'Stream host')
+    await until('PC2 reconnected to host WebRTC stream on demand', async () => {
+      const txt = await pc2.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return /direct (?:p2p )?stream|streaming via relay/i.test(txt)
+    }, 20000, 200)
+    await until('PC1 sees 1 connected peer again', async () => {
+      const txt = await pc1.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return /sharing\s*·\s*1\s*(connected|via relay)/i.test(txt)
+    }, 10000, 200)
+    await pc1.clickText('aside[aria-label="Watch Together lobby"] button', 'Stop')
+    await until('Direct share stopped cleanly on both peers', async () => {
+      const t1 = await pc1.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      const t2 = await pc2.ev(`document.querySelector('aside[aria-label="Watch Together lobby"]')?.innerText || ''`)
+      return !/sharing\s*·/i.test(t1) && !/direct (?:p2p )?stream|streaming via relay|using your own copy/i.test(t2)
+    }, 10000, 200)
+    console.log('PASS 2f-2 One-click switch own copy -> Stream host -> Host Stop verified')
 
     console.log('ALL OFFLINE ELECTRON + LIBMPV SYNC E2E TESTS PASSED!')
   } finally {

@@ -12,8 +12,8 @@ import zlib from 'node:zlib'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import { assertPublicHttpUrl } from '../extensionFetch.js'
+import { HEX40_CI as HEX40 } from '../../../../common/modules/lib/hash.js'
 
-const HEX40 = /^[0-9a-f]{40}$/i
 const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
 const MAX_SEED_DOWNLOAD_BYTES = 1024 * 1024 * 1024 // 1 GiB compressed
 const MAX_TAR_STREAM_BYTES = 4 * 1024 * 1024 * 1024 // 4 GiB total decompressed stream

@@ -39,8 +39,15 @@
     wasOffline = offline
   }))
 
+  // Refresh banner when the Chinese anime filter changes.
+  let lastChineseAnime = $settings.chineseAnime
+  $: if ($settings.chineseAnime !== lastChineseAnime) {
+    lastChineseAnime = $settings.chineseAnime
+    getTitles(true).catch(() => {})
+  }
+
   async function getTitles(refresh) {
-    const res = anilistClient.search({ method: 'Search', ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })
+    const res = anilistClient.search({ method: 'Search', filterChinese: true, ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })
     if (refresh) {
       const renderData = await res
       bannerData.set(Promise.resolve(renderData))
@@ -65,7 +72,9 @@
 <div class='h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
   <Banner data={$bannerData} />
   <div class='home-body'>
-    <RemoteStatusBanner />
+    <div class='home-status-wrap px-20'>
+      <RemoteStatusBanner />
+    </div>
     <!-- One Home for everyone (owner 2026-11-10): the banner, adaptive top sections (Today / Continue Watching / New episodes), then discovery rows. -->
     <SeasonalSections hasReleases={hasSlottedReleases}>
       <svelte:fragment slot='releases'>
@@ -95,5 +104,8 @@
   /* Native Android TV: keep the lowest row comfortably clear of the bottom overscan & TvRemoteHint pill. */
   :global(:root.tv) .home-body {
     padding-bottom: 6.5rem;
+  }
+  :global(:root.phone) .home-status-wrap {
+    padding-inline: 14px !important;
   }
 </style>

@@ -8,8 +8,9 @@
  */
 import { writable } from 'simple-store-svelte'
 
+import { HEX40 } from '../../lib/hash.js'
+
 const KEY = 'removedReleasesMarked'
-const HEX40 = /^[0-9a-f]{40}$/
 
 /** What a marked row says. */
 export const REMOVED_ROW_LINE = 'Its site removed this download.'

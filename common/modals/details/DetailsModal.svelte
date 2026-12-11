@@ -1022,10 +1022,9 @@
     height: 4.4rem;
     padding: .4rem;
     border-radius: var(--base-border-radius, .4rem);
-    background: hsla(var(--white-color-hsl), 0.07);
+    background: var(--dark-color-light);
   }
-  .icon-tray > :global(.score-dropdown),
-  .icon-tray > :global(.nd-root) {
+  .icon-tray > :global(.score-dropdown) {
     margin: 0 !important;
     display: inline-flex;
   }
@@ -1045,7 +1044,7 @@
   .icon-tray > :global(.btn:not([disabled]):hover), .icon-tray > :global(.btn:focus-visible),
   .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
   .icon-tray :global(.more-opts-btn:hover), .icon-tray :global(.more-opts-btn:focus-visible) {
-    background: hsla(var(--white-color-hsl), 0.12) !important;
+    background: var(--dark-color-very-light) !important;
     color: hsl(var(--white-color-hsl));
   }
   .note-tray-btn.has-note {
@@ -1494,7 +1493,7 @@
     }
   }
 
-  /* Override Quartermoon's layout-thrashing top: -100% slide with GPU-composited transform + opacity on all platforms. */
+  /* Override base modal's top: -100% slide with GPU-composited transform + opacity on all platforms. */
   .modal.modal-full {
     top: 0 !important;
     opacity: 0;

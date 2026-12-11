@@ -149,7 +149,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
 }
 
 /**
- * The installed extensions' results for the torrent modal. They run only while the built-in Shiru source is off
+ * The installed extensions' results for the torrent modal. They run only while the custom release-index source is off
  * (`installedExtensionsMayRun`, sourceConflict.js): the Shiru source's list is the index server's (`POST /rank`, rankedModal.js),
  * which the modal asks itself.
  * @param {{media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, batch: boolean, movie: boolean, resolution: string}} opts

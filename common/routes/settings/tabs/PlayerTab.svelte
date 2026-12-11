@@ -27,35 +27,9 @@
     formatKeyCode
   } from '@/modules/player/keybindRegistry.js'
   import Debug from 'debug'
-  const debug = Debug('ui:playerTab')
+  import { SUBTITLE_LANGUAGE_OPTIONS } from '@/modules/settingsOptions.js'
 
-  const SUBTITLE_LANGUAGE_OPTIONS = [
-    { value: '', label: 'None' },
-    { value: 'eng', label: 'English' },
-    { value: 'jpn', label: 'Japanese' },
-    { value: 'chi', label: 'Chinese' },
-    { value: 'por', label: 'Portuguese' },
-    { value: 'spa', label: 'Spanish (Spain)' },
-    { value: 'lat', label: 'Spanish (Latin America)' },
-    { value: 'ger', label: 'German' },
-    { value: 'pol', label: 'Polish' },
-    { value: 'cze', label: 'Czech' },
-    { value: 'dan', label: 'Danish' },
-    { value: 'gre', label: 'Greek' },
-    { value: 'fin', label: 'Finnish' },
-    { value: 'fre', label: 'French' },
-    { value: 'hun', label: 'Hungarian' },
-    { value: 'ita', label: 'Italian' },
-    { value: 'kor', label: 'Korean' },
-    { value: 'dut', label: 'Dutch' },
-    { value: 'nor', label: 'Norwegian' },
-    { value: 'rum', label: 'Romanian' },
-    { value: 'rus', label: 'Russian' },
-    { value: 'slo', label: 'Slovak' },
-    { value: 'swe', label: 'Swedish' },
-    { value: 'ara', label: 'Arabic' },
-    { value: 'idn', label: 'Indonesian' }
-  ]
+  const debug = Debug('ui:playerTab')
 
   const CHAPTER_SKIP_OPTIONS = [
     { value: 'embedded', label: 'Video file' },
@@ -698,7 +672,7 @@
                 <span class='font-weight-semi-bold'>{f.family}</span>
                 <span class='text-muted ml-5'>({f.name})</span>
               </div>
-              <button type='button' class='btn btn-square btn-sm btn-danger flex-shrink-0' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
+              <button type='button' class='btn btn-square btn-sm btn-danger flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
                 <Trash2 size='1.3rem' />
               </button>
             </div>
@@ -778,13 +752,22 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Jimaku API key (optional)' description='Optional key from jimaku.cc for searching Japanese anime subtitles directly inside the player (great for Dual Subtitles). AnimeTosho search works without a key.'>
+<SettingCard title='Jimaku API key (optional)' description='Optional key from jimaku.cc for searching Japanese anime subtitles directly inside the player (great for Dual Subtitles). AnimeTosho and OpenSubtitles search work without a key.'>
   <input
     type='password'
     class='form-control bg-dark w-260 mw-full'
     placeholder='Optional Jimaku API key'
     autocomplete='off'
     bind:value={settings.jimakuApiKey}
+  />
+</SettingCard>
+<SettingCard title='SubDL API key (optional)' description='Optional free key from subdl.com for extra multi-language anime subtitles (Polish, Spanish, French, German, and more). OpenSubtitles and AnimeTosho already work without a key.'>
+  <input
+    type='password'
+    class='form-control bg-dark w-260 mw-full'
+    placeholder='Optional SubDL API key'
+    autocomplete='off'
+    bind:value={settings.subdlApiKey}
   />
 </SettingCard>
 <SettingCard title='Dual subtitle position' description='Where the secondary subtitle track appears when Dual Subtitles are enabled.'>
@@ -1035,14 +1018,14 @@
               </div>
               <div class='d-flex align-items-center gap-5 flex-shrink-0'>
                 {#if enabled}
-                  <button type='button' class='btn btn-square btn-sm btn-secondary' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
+                  <button type='button' class='btn btn-square btn-sm btn-secondary d-inline-flex align-items-center justify-content-center' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
                     <ArrowUp size='1.3rem' />
                   </button>
-                  <button type='button' class='btn btn-square btn-sm btn-secondary' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
+                  <button type='button' class='btn btn-square btn-sm btn-secondary d-inline-flex align-items-center justify-content-center' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
                     <ArrowDown size='1.3rem' />
                   </button>
                 {/if}
-                <button type='button' class='btn btn-square btn-sm btn-danger' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
+                <button type='button' class='btn btn-square btn-sm btn-danger d-inline-flex align-items-center justify-content-center' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
                   <Trash2 size='1.3rem' />
                 </button>
               </div>

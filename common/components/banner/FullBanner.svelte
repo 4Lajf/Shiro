@@ -1053,15 +1053,6 @@
     text-transform: uppercase;
     color: rgba(255, 255, 255, 0.5);
   }
-  .hero-facts + .hero-kicker {
-    margin-top: 0.6rem;
-  }
-  .hero-kicker s {
-    text-decoration: none;
-    margin: 0 0.5em;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.3);
-  }
 
   /* Synopsis */
   .hero-desc {
@@ -1267,9 +1258,9 @@
       background: linear-gradient(
         0deg,
         var(--dark-color, #17191c) 0%,
-        rgba(23, 25, 28, 0.92) 34%,
-        rgba(23, 25, 28, 0.56) 62%,
-        rgba(23, 25, 28, 0.2) 100%
+        hsla(var(--dark-color-hsl), 0.92) 34%,
+        hsla(var(--dark-color-hsl), 0.56) 62%,
+        hsla(var(--dark-color-hsl), 0.2) 100%
       );
     }
     .hero-stagecol {
@@ -1302,9 +1293,6 @@
       font-size: 1.05rem;
       max-height: 1.8rem;
       overflow: hidden;
-    }
-    .hero-facts + .hero-kicker {
-      margin-top: 0.4rem;
     }
     .hero-desc {
       margin-bottom: 1.4rem;
@@ -1379,22 +1367,9 @@
     .hero-kicker {
       max-height: 4rem;
     }
-    .hero-kicker .fact {
-      display: flex;
-      flex-wrap: wrap;
-      padding-left: 0;
-    }
     .hero-genre {
       position: relative;
       padding-left: var(--sep);
-    }
-    .hero-genre s {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: var(--sep);
-      margin: 0;
-      text-align: center;
     }
   }
 

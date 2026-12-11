@@ -8,6 +8,7 @@ import Bottleneck from 'bottleneck'
 import { alToken, settings, validateToken } from '@/modules/settings.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { isSubbedProgress, getMediaMaxEp } from '@/modules/anime/anime.js'
+import { filterChinesePageResponse } from '@/modules/anime/chineseFilter.js'
 import { getRandomInt, sleep, debounce, uniqueStore, normalizeASCII } from '@/modules/util.js'
 import { printError, status } from '@/modules/networking.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
@@ -460,7 +461,8 @@ class AnilistClient {
     variables.id = variables.userID || this.userID?.viewer?.data?.Viewer?.id
     const userSort = variables.sort || 'UPDATED_TIME_DESC'
     if (!variables.sort || Helper.isUserSort(variables)) variables.sort = 'UPDATED_TIME_DESC'
-    const cacheKey = JSON.stringify(variables)
+    const { token: _omitToken, ...cacheVars } = variables
+    const cacheKey = JSON.stringify(cacheVars)
     if (!variables.id) {
       debug('Cannot fetch user lists: missing AniList user id')
       return { data: null, errors: [{ message: 'Not signed in to AniList. Open Profiles and sign in.' }] }
@@ -523,7 +525,7 @@ class AnilistClient {
             : { data: null, errors: [{ message: `Failed to load your AniList anime lists${statusHint}. The request timed out or returned no data. Try again shortly.` }] }
         }
 
-        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, variables, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
+        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, cacheVars, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
       } finally {
         if (this.#userListsInflight.get(cacheKey) === fetchPromise) this.#userListsInflight.delete(cacheKey)
         if (this.#userListsInflight.size === 0) this.mutationQueue.isFetchingList = false
@@ -625,7 +627,7 @@ class AnilistClient {
       return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
     }
     const listEntry = res?.data?.SaveMediaListEntry
-    if (!variables.token) {
+    if (listEntry && !variables.token) {
       this.mutationQueue.enqueue('entry', variables.id, variables, listEntry, progressBefore)
       await this.updateListEntry(variables.id, listEntry)
     }
@@ -700,7 +702,7 @@ class AnilistClient {
     } catch (error) {
       return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
     }
-    if (!variables.token) {
+    if (res?.data?.DeleteMediaListEntry?.deleted && !variables.token) {
       this.mutationQueue.enqueue('delete', variables.idAni, variables, null)
       await this.deleteListEntry(variables.idAni)
     }
@@ -828,14 +830,19 @@ class AnilistClient {
   }
 
   search(variables = {}) {
-    if (settings.value.adult === 'none') variables.isAdult = false
-    if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
+    const { filterChinese = false, ...queryVars } = variables || {}
+    if (settings.value.adult === 'none') queryVars.isAdult = false
+    if (settings.value.adult !== 'hentai' && (!queryVars.genre_not || !queryVars.genre_not.includes('Hentai'))) queryVars.genre_not = [ ...(queryVars.genre_not ? queryVars.genre_not : []), 'Hentai' ]
+    if (queryVars.search) queryVars.search = normalizeASCII(queryVars.search) // stupid fix because AniList search sucks.
 
-    debug(`Searching ${JSON.stringify(variables)}`)
-    const key = JSON.stringify(variables)
+    debug(`Searching ${JSON.stringify(queryVars)}`)
+    const explicitSearch = Boolean(String(queryVars.search || '').trim()) || Boolean(queryVars.id?.length) || Boolean(queryVars.idMal?.length)
+    const applyChineseFilter = (resPromise) => filterChinese
+      ? Promise.resolve(resPromise).then((res) => filterChinesePageResponse(res, settings.value.chineseAnime, { explicitSearch }))
+      : resPromise
+    const key = JSON.stringify(queryVars)
     const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
-    if (cachedEntry) return cachedEntry
+    if (cachedEntry) return applyChineseFilter(cachedEntry)
     const hasStored = !!cache.peekEntry(caches.QUERY_SEARCH, key)
     const query = /* js */` 
     query($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $onList: Boolean, $status: [MediaStatus], $status_not: [MediaStatus], $season: MediaSeason, $year: Int, $genre: [String], $genre_not: [String], $tag: [String], $tag_not: [String], $format: [MediaFormat], $format_not: [MediaFormat], $id_not: [Int], $idMal_not: [Int], $id: [Int], $idMal: [Int], $isAdult: Boolean) {
@@ -851,13 +858,13 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
+        return await withLatestAirTimes(this, await this.alRequest(query, queryVars, { hasStored }))
       } catch {
-        return this.fallbackSearch(variables)
+        return this.fallbackSearch(queryVars)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000)
+    return applyChineseFilter(cache.cacheEntry(caches.QUERY_SEARCH, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000))
   }
 
   searchIDSingle(variables) {
@@ -1234,7 +1241,11 @@ class AnilistClient {
       async (mutation) => {
         if (mutation.type === 'entry') await this.updateListEntry(mutation.mediaId, mutation.result)
         else if (mutation.type === 'delete') await this.deleteListEntry(mutation.mediaId)
-        else if (mutation.type === 'favourite') this.favourite({ id: mutation.mediaId })
+        else if (mutation.type === 'favourite' && typeof mutation.result === 'boolean') {
+          mediaCache.update((medias) => medias?.[mutation.mediaId]
+            ? { ...medias, [mutation.mediaId]: { ...medias[mutation.mediaId], isFavourite: mutation.result } }
+            : medias)
+        }
       },
       async (mutation) => {
         // Whether AniList took it is answered, so a refusal is not counted as sent (refusedUpdates.js).
@@ -1444,96 +1455,6 @@ class AnilistClient {
       fromFallback: true
     })
   }
-
-  // Graveyard of no longer used/needed methods, good for reference.
-  //
-  // async searchName(variables = {}) {
-  //   debug(`Searching name for ${variables?.name}`)
-  //   const query = /* js */`
-  //   query($page: Int, $perPage: Int, $sort: [MediaSort], $name: String, $status: [MediaStatus], $year: Int, $isAdult: Boolean) {
-  //     Page(page: $page, perPage: $perPage) {
-  //       pageInfo {
-  //         hasNextPage
-  //       },
-  //       media(type: ANIME, search: $name, sort: $sort, status_in: $status, isAdult: $isAdult, format_not: MUSIC, seasonYear: $year) {
-  //         ${queryObjects}${settings.value.queryComplexity === 'Complex' ? `, ${queryComplexObjects}` : ``}
-  //       }
-  //     }
-  //   }`
-  //
-  //   variables.isAdult = variables.isAdult ?? false
-  //
-  //   /** @type {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
-  //   const res = await this.alRequest(query, variables)
-  //   cache.updateMedia(res?.data?.Page?.media)
-  //
-  //   return res
-  // }
-
-  // async alSearch(method) {
-  //   const res = await this.searchName(method)
-  //   const media = res.data.Page.media.map(media => getDistanceFromTitle(media, method.name))
-  //   if (!media.length) return null
-  //   return media.reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr)
-  // }
-
-  // async searchAiringSchedule(variables = {}) {
-  //   debug('Searching for airing schedule')
-  //   variables.to = (variables.from + 7 * 24 * 60 * 60)
-  //   const query = /* js */`
-  //   query($page: Int, $perPage: Int, $from: Int, $to: Int) {
-  //     Page(page: $page, perPage: $perPage) {
-  //       pageInfo {
-  //         hasNextPage
-  //       },
-  //       airingSchedules(airingAt_greater: $from, airingAt_lesser: $to) {
-  //         episode,
-  //         timeUntilAiring,
-  //         airingAt,
-  //         media {
-  //           ${queryObjects}${settings.value.queryComplexity === 'Complex' ? `, ${queryComplexObjects}` : ``}
-  //         }
-  //       }
-  //     }
-  //   }`
-  //
-  //   /** @type {import('./al.d.ts').PagedQuery<{ airingSchedules: { timeUntilAiring: number, airingAt: number, episode: number, media: import('./al.d.ts').Media}[]}>} */
-  //   const res = await this.alRequest(query, variables)
-  //
-  //   cache.updateMedia(res?.data?.Page?.airingSchedules?.map(({media}) => media))
-  //
-  //   return res
-  // }
-
-
-  // customList(variables = {}) {
-  //   debug('Updating custom list')
-  //   const query = /* js */`
-  //     mutation($lists: [String]) {
-  //       UpdateUser(animeListOptions: { customLists: $lists }) {
-  //         id
-  //       }
-  //     }`
-  //
-  //   return this.alRequest(query, variables)
-  // }
-
-  // /** @returns {Promise<import('./al.d.ts').Query<{ MediaList: { status: string, progress: number, repeat: number }}>>} */
-  // async searchIDStatus(variables = {}) {
-  //   variables.id = this.userID?.viewer?.data?.Viewer?.id
-  //   variables.sort = variables.sort || 'OMIT'
-  //   debug(`Searching for ID status: ${variables.id}`)
-  //   const query = /* js */`
-  //     query($id: Int, $mediaId: Int) {
-  //       MediaList(userId: $id, mediaId: $mediaId) {
-  //         status,
-  //         progress,
-  //         repeat
-  //       }
-  //     }`
-  //
-  //   return await this.alRequest(query, variables)
-  // }
 }
 
 export const anilistClient = new AnilistClient()

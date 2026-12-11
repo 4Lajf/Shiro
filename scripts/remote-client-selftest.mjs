@@ -1,7 +1,6 @@
 /**
  * Live integration selftest for the real Remote Companion client (`common/modules/remoteServer/client.js`)
- * against a live loopback Shiru PC Remote Host (`electron/src/main/remoteHost/server.js`) plus the
- * built-in Browser Web UI (`electron/src/main/remoteHost/webUi.js`).
+ * against a live loopback Shiru PC Remote Host (`electron/src/main/remoteHost/server.js`).
  *
  * Covers H7:
  *  1. 6-digit pairing via `pairWithRemoteServer` & live `refreshRemoteLibrary`
@@ -9,7 +8,6 @@
  *  3. Offline progress queue (`queueRemoteProgressPush` + `replayOfflineProgressQueue` + `syncRemoteProgress`)
  *  4. Profile & signed-out `localList` sync (`syncRemoteProfile`)
  *  5. Live Cast command & Playback Handoff over `/remote/v1/handoff` & `/remote/v1/cast`
- *  6. Browser Web UI HTML escaping & inline `<script>` syntax verification
  *
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/remote-client-selftest.mjs
  */
@@ -51,7 +49,6 @@ const {
   sendCastCommand
 } = await import('@/modules/remoteServer/client.js')
 import { createRemoteHostServer } from '../electron/src/main/remoteHost/server.js'
-import { renderRemoteWebUiHtml } from '../electron/src/main/remoteHost/webUi.js'
 
 let passed = 0
 async function check (name, fn) {
@@ -255,18 +252,6 @@ try {
       sseAbort.abort()
       await reader.cancel().catch(() => {})
       await pump
-    }
-  })
-
-  await check('Remote Web UI HTML escapes serverName safely and inline <script> parses cleanly', () => {
-    const html = renderRemoteWebUiHtml({ serverName: '<script>alert(1)</script> PC' })
-    assert.ok(!html.includes('<script>alert(1)</script>'), 'serverName must be HTML-escaped')
-    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt; PC'))
-    assert.ok(!/Bearer\s+[a-f0-9]{16,}/i.test(html), 'Web UI HTML must never embed auth tokens')
-    const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
-    assert.ok(scriptMatches.length >= 1, 'Web UI must include its client script')
-    for (const m of scriptMatches) {
-      assert.doesNotThrow(() => new Function(m[1]), 'inline Web UI script must parse without syntax errors')
     }
   })
 } finally {

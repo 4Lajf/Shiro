@@ -3,7 +3,7 @@ import { proxy } from 'comlink'
 import { LOCAL_INDEX } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
-import { extensionManager, getKey } from '@/modules/extensions/manager.js'
+import { extensionManager } from '@/modules/extensions/manager.js'
 import {
   getExtensionSetupSpec,
   shouldPromptExtensionSetup,

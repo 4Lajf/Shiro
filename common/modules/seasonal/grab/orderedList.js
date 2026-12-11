@@ -1,12 +1,11 @@
 /**
  * An episode's published list laid out in one viewer's order (pure).
  *
- * Owner 2026-11-12: "do re-ordering on the client". The server publishes ONE complete list per episode; the ordering for the
- * viewer's settings is worked out in the app, by the ordering rules the server's own default order was made with (one source,
- * shared with the server). Those rules answer with an ORDER: which releases stand in which section and in what sequence (as
- * indexes into the file's release list), the fields of a release that a setting can change (its labels, crown, card, ladder
- * place, score lines), and which release is the pick and which the player starts on. This module lays such an order over the
- * file and gives the window and the automatic download the list in the shape they read. It decides nothing itself.
+ * Owner 2026-11-12: "do re-ordering on the client". A source publishes ONE complete list per episode; the ordering for the
+ * viewer's settings is worked out locally in the app (`listOrderRules.js`). Those rules answer with an ORDER: which releases stand
+ * in which section and in what sequence (as indexes into the file's release list), the fields of a release that a setting can change
+ * (its labels, crown, card, ladder place, score lines), and which release is the pick and which the player starts on. This module
+ * lays such an order over the file and gives the window and the automatic download the list in the shape they read. It decides nothing itself.
  *
  * An order that does not fit the file (an index the file has no release for) gives no list (null): the caller says so, it never
  * shows half of one.
@@ -138,7 +137,7 @@ export function downloadRowsOf (file) {
 
 /**
  * Unpack a resolution variant of `downloadRows` (`file.downloadRowsBy[res]`): integer entries refer into `file.downloadRows`;
- * objects stand for themselves (matches `anime-release-index/src/live/rank-snapshot.mjs` `unpackRows`).
+ * objects stand for themselves.
  * @param {any} file @param {string} resolution
  * @returns {any[] | null}
  */

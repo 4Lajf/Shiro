@@ -207,7 +207,6 @@ export function attachRemoteHost (appCtx) {
       sendToRenderer('remoteHost:status', { supported: true, config: { ...config }, ...status })
       appCtx.updateTrayStatus?.({
         remoteRunning: !!status?.running,
-        remoteUrl: status?.lanUrl || status?.tailscaleUrl || status?.localUrl || '',
         connectedDevices: Array.isArray(status?.connectedDevices) ? status.connectedDevices.length : 0
       })
     },

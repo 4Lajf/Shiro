@@ -160,8 +160,6 @@ public class RemoteDiscovery extends Plugin {
   private volatile int lanSyncHttpPort = 0;
   private volatile MulticastSocket lanSyncUdpSocket = null;
   private volatile WifiManager.MulticastLock lanSyncMulticastLock = null;
-  private volatile Thread lanSyncUdpThread = null;
-  private volatile Thread lanSyncHttpThread = null;
   private final ConcurrentHashMap<String, LanPeer> lanSyncPeers = new ConcurrentHashMap<>();
   private final Set<String> lanSyncInFlightPulls = Collections.newSetFromMap(new ConcurrentHashMap<>());
   private final LinkedHashSet<String> lanSyncSeenPackets = new LinkedHashSet<>();
@@ -1717,7 +1715,6 @@ public class RemoteDiscovery extends Plugin {
           }
         }, "shiru-lansync-http");
         httpThread.setDaemon(true);
-        lanSyncHttpThread = httpThread;
         httpThread.start();
 
         Thread udpThread = new Thread(() -> {
@@ -1788,7 +1785,6 @@ public class RemoteDiscovery extends Plugin {
           }
         }, "shiru-lansync-udp");
         udpThread.setDaemon(true);
-        lanSyncUdpThread = udpThread;
         udpThread.start();
 
         sendLanSyncControlPacket("hello", null);

@@ -90,15 +90,6 @@ class Episodes {
         } : []
     }
 
-    // async getKitsuEpisodes(id) {
-    //     const mappings = await getKitsuMappings(id)
-    //     const kitsuId = mappings?.data?.[0]?.relationships?.data?.id || mappings?.included?.[0]?.id
-    //     if (kitsuId) {
-    //         return this.requestEpisodes(false, kitsuId, 1)
-    //     }
-    //     return null
-    // }
-
     async getMedia(idMal) {
         if (!idMal) return []
         return this.requestEpisodes(idMal, 1, true)

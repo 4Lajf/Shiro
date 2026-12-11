@@ -1,8 +1,6 @@
 /**
  * A slow tracker never stalls a seeder check (owner 2026-11-01: "dont wait, dont wait on any source just note the outage and
- * return 0"). Every scrape already ends at its check's budget (the release index's seederScrape.js and client/lib/announceScrape.js);
- * this module is the breaker on top of it, and the one place its numbers live (the strict benchmark's transport reads them too,
- * scripts/strict-transport-v11.mjs in the release index).
+ * return 0"). Every scrape already ends at its check's budget; this module is the circuit breaker on top of it.
  *
  * A tracker that missed its deadline in `TRACKER_OUTAGE_MISSES` checks in a row is skipped for `TRACKER_OUTAGE_COOLDOWN_MS`:
  * every check in that window records it as `tracker_outage` without asking, so its count is unknown (never 0), and the outage

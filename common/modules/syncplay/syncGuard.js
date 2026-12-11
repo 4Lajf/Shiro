@@ -1,6 +1,6 @@
 /**
- * Target-aware Syncplay echo/loop guard for Shiru's HTML5 <video> player.
- * Prevents slow remote seeks (including torrent streaming seeks), audio-track micro-seeks,
+ * Target-aware Syncplay echo/loop guard for Shiru's libmpv player engine.
+ * Prevents slow remote seeks (including torrent streaming seeks), programmatic playback adjustments,
  * and seekbar scrubbing from echoing back to the Syncplay server as user-initiated seeks or pauses.
  */
 
@@ -60,7 +60,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
 
   return {
     /**
-     * Decide whether an incoming remote timestamp should seek the local `<video>`.
+     * Decide whether an incoming remote timestamp should seek the local player.
      * Defaults to `MIN_REMOTE_SEEK_DELTA_SEC` (`0.5s`) for drift checks; pass
      * `EXPLICIT_REMOTE_SEEK_DELTA_SEC` (`0.035s`) for sub-frame explicit pause/play/seek snaps.
      * @param {number} currentTime
@@ -84,7 +84,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
     },
 
     /**
-     * Record that we are programmatically applying a remote playstate to `<video>`.
+     * Record that we are programmatically applying a remote playstate to the player.
      * @param {{ willSeek?: boolean, targetTime?: number, paused?: boolean, windowMs?: number }} opts
      */
     noteRemoteApply ({ willSeek = false, targetTime = 0, paused, windowMs = REMOTE_SEEK_WINDOW_MS } = {}) {
@@ -100,7 +100,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
     },
 
     /**
-     * Suppress local reports for an internal player adjustment (e.g. `selectAudio`'s `-0.2s` nudge).
+     * Suppress local reports for an internal player adjustment.
      * @param {number} [ms]
      */
     suppressLocal (ms = 600) {
@@ -118,7 +118,7 @@ export function createSyncGuard ({ now = () => Date.now() } = {}) {
     },
 
     /**
-     * Check whether a `<video>` event (`play`, `pause`, `seeked`) should be swallowed rather than reported.
+     * Check whether a player event (`play`, `pause`, `seeked`) should be swallowed rather than reported.
      * Consumes matching pending remote targets before timed/scrub suppression so fast SSD seeks/plays
      * completing inside a `suppressLocal()` window never leave `pendingSeeks` stuck in `isBusy()`.
      * @param {{ type: string, time: number, paused: boolean }} evt

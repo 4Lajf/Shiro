@@ -126,7 +126,7 @@
       </section>
 
       <section class='dc-section'>
-        <h3 class='dc-heading'>Tabs, segmented controls &amp; form toggles (plain fills only — R6)</h3>
+        <h3 class='dc-heading'>Tabs, segmented controls &amp; form toggles (plain fills only, R6)</h3>
         <div class='dc-grid-2'>
           <div class='dc-card'>
             <div class='dc-sub'>Mode tabs</div>
@@ -170,7 +170,7 @@
 
     {#if state === 'all' || state === 'chips'}
       <section class='dc-section'>
-        <h3 class='dc-heading'>Anime note palette (live NOTE_HUES — borderless tinted fills)</h3>
+        <h3 class='dc-heading'>Anime note palette (live NOTE_HUES, borderless tinted fills)</h3>
         <div class='dc-card'>
           <div class='dc-row'>
             {#each NOTE_HUES as hue (hue.name)}

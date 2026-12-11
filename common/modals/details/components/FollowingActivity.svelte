@@ -16,8 +16,7 @@
   export let media = null
   /** Standing beside the show's videos: the compact head with the switch and the fold on its one line, and one row a line. */
   export let paired = false
-  /** Whether there is anyone or anything to show; the page reads it to place this section. */
-  export let present = false
+  let present = false
 
   // Six rows fill one, two or three columns evenly, so the folded list never ends on a short line.
   const SHOWN = 6

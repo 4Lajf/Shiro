@@ -1,4 +1,4 @@
-// Pinned, SHA-256 verified libmpv runtime fetcher for Shiru Desktop (mirrors scripts/verifiedElectron.cjs).
+// Pinned, SHA-256 verified libmpv runtime fetcher for Shiru Desktop.
 // Never trusts an unpinned archive; extracts libmpv-2.dll into resources/mpv/<platform>-<arch>/ for both dev and packaging.
 const { createHash } = require('node:crypto')
 const { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, copyFileSync } = require('node:fs')

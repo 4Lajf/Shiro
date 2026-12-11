@@ -15,7 +15,90 @@ const MAX_PEERS_PER_ROOM = 64
 const MAX_SOCKETS_PER_IP = 16
 const SOCKET_MSG_WINDOW_MS = 10_000
 const SOCKET_MSG_MAX = 400
+const ICE_CONFIG_WINDOW_MS = 60_000
+const ICE_CONFIG_MAX = 8
+const DEFAULT_TURN_TTL_SEC = 7_200
+const MAX_TURN_TTL_SEC = 86_400
 const ROOM_ID_RX = /^[0-9a-fA-F]{16,128}$/
+
+export const DEFAULT_STUN_SERVERS = [
+  { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }
+]
+
+const toBase64 = (bytes) => {
+  let out = ''
+  const view = new Uint8Array(bytes)
+  for (let i = 0; i < view.length; i++) out += String.fromCharCode(view[i])
+  return btoa(out)
+}
+
+/**
+ * Mint short-lived ICE servers (always public STUN, plus optional TURN fallback when configured).
+ * Supports either:
+ * - Self-hosted `coturn` stateless HMAC-SHA1 (`TURN_URLS` + `TURN_SECRET`), or
+ * - Cloudflare Realtime TURN (`CF_TURN_TOKEN_ID` + `CF_TURN_API_TOKEN`).
+ *
+ * @param {Record<string, any>} env
+ * @param {{ peerId?: string, nowSec?: number, fetchImpl?: typeof fetch }} [opts]
+ * @returns {Promise<Array<{ urls: string | string[], username?: string, credential?: string }>>}
+ */
+export async function buildIceServers (env = {}, { peerId = 'peer', nowSec = Math.floor(Date.now() / 1000), fetchImpl = globalThis.fetch } = {}) {
+  const servers = DEFAULT_STUN_SERVERS.map((entry) => ({ urls: [...entry.urls] }))
+  const ttlRaw = Number(env?.TURN_TTL_SEC)
+  const ttl = Number.isFinite(ttlRaw) && ttlRaw >= 60 ? Math.min(MAX_TURN_TTL_SEC, Math.floor(ttlRaw)) : DEFAULT_TURN_TTL_SEC
+
+  const turnUrls = String(env?.TURN_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter((u) => /^turns?:[^,\s]+$/i.test(u))
+  const turnSecret = typeof env?.TURN_SECRET === 'string' ? env.TURN_SECRET.trim() : ''
+  if (turnUrls.length && turnSecret && globalThis.crypto?.subtle) {
+    const safePeer = String(peerId || 'peer').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || 'peer'
+    const username = `${Math.floor(nowSec) + ttl}:${safePeer}`
+    const key = await globalThis.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(turnSecret),
+      { name: 'HMAC', hash: 'SHA-1' },
+      false,
+      ['sign']
+    )
+    const sig = await globalThis.crypto.subtle.sign('HMAC', key, new TextEncoder().encode(username))
+    servers.push({
+      urls: turnUrls,
+      username,
+      credential: toBase64(sig)
+    })
+  }
+
+  const cfTokenId = typeof env?.CF_TURN_TOKEN_ID === 'string' ? env.CF_TURN_TOKEN_ID.trim() : ''
+  const cfApiToken = typeof env?.CF_TURN_API_TOKEN === 'string' ? env.CF_TURN_API_TOKEN.trim() : ''
+  if (cfTokenId && cfApiToken && typeof fetchImpl === 'function') {
+    try {
+      const resp = await fetchImpl(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${cfApiToken}`,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ ttl })
+        }
+      )
+      if (resp && resp.ok) {
+        const body = await resp.json()
+        const list = Array.isArray(body?.iceServers) ? body.iceServers : (body?.iceServers ? [body.iceServers] : [])
+        for (const item of list) {
+          if (item && (typeof item.urls === 'string' || Array.isArray(item.urls))) {
+            servers.push(item)
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return servers
+}
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -168,7 +251,6 @@ export function createWatchRoomRouter ({ makePeerId = defaultMakePeerId } = {}) 
     dropSocket,
     handleMessage,
     peerIdOf: (ws) => socketPeer.get(ws) || null,
-    peerIds: () => [...peers.keys()],
     size: () => peers.size
   }
 }
@@ -187,6 +269,8 @@ export class WatchRoom {
     this.wsIp = new Map()
     /** @type {Map<WebSocket, { count: number, resetAt: number }>} per-socket rate window */
     this.wsRates = new Map()
+    /** @type {Map<WebSocket, { count: number, resetAt: number }>} per-socket ICE/TURN mint rate window */
+    this.wsIceRates = new Map()
 
     // Rebuild in-memory routing maps after Durable Object hibernation wake-up.
     for (const ws of this.ctx.getWebSockets()) {
@@ -264,6 +348,18 @@ export class WatchRoom {
     return new Response(null, { status: 101, webSocket: client })
   }
 
+  /** @param {WebSocket} ws */
+  #allowIceConfig (ws) {
+    const now = Date.now()
+    let bucket = this.wsIceRates.get(ws)
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + ICE_CONFIG_WINDOW_MS }
+      this.wsIceRates.set(ws, bucket)
+    }
+    bucket.count++
+    return bucket.count <= ICE_CONFIG_MAX
+  }
+
   /** @param {WebSocket} ws @param {string | ArrayBuffer} message */
   webSocketMessage (ws, message) {
     if (!this.#allowSocketMessage(ws)) return
@@ -276,7 +372,21 @@ export class WatchRoom {
     }
     const raw = typeof message === 'string' ? message : new TextDecoder().decode(message)
     if (raw.length > MAX_MESSAGE_BYTES) return
-    this.router.handleMessage(ws, raw)
+    let parsed = null
+    try { parsed = JSON.parse(raw) } catch { return }
+    if (parsed && parsed.type === 'ice_config') {
+      const peerId = this.router.peerIdOf(ws)
+      if (!peerId || !this.#allowIceConfig(ws)) return
+      const reqId = typeof parsed.reqId === 'string' ? parsed.reqId.slice(0, 64) : undefined
+      buildIceServers(this.env, { peerId }).then((iceServers) => {
+        if (ws.readyState > 1) return
+        try {
+          ws.send(JSON.stringify({ type: 'ice_config', ...(reqId ? { reqId } : {}), iceServers }))
+        } catch {}
+      }).catch(() => {})
+      return
+    }
+    this.router.handleMessage(ws, parsed)
   }
 
   /** @param {WebSocket} ws */
@@ -292,6 +402,7 @@ export class WatchRoom {
   /** @param {WebSocket} ws */
   #cleanup (ws) {
     this.wsRates.delete(ws)
+    this.wsIceRates.delete(ws)
     const ip = this.wsIp.get(ws)
     if (ip) {
       this.wsIp.delete(ws)
@@ -338,7 +449,7 @@ export default {
       return env.WATCH_ROOM.get(id).fetch(request)
     }
 
-    return new Response('Watch Together relay server (watch.anithing.moe) — connect via WebSocket at /room/<lobby-code>', {
+    return new Response('Watch Together relay server (watch.anithing.moe). Connect via WebSocket at /room/<lobby-code>.', {
       status: 200,
       headers: CORS_HEADERS
     })

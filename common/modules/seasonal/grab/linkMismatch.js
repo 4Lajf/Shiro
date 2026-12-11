@@ -4,8 +4,7 @@
  * its links, or its magnet); this file is how the viewer and a bug report get to know it happened:
  *  - one plain line, in a pop-up when it happens and on the release's row while the window lists it again this session;
  *  - the detail (the link, the fingerprint it answered with, the release's own) behind "Show error details" (errorDetails.js);
- *  - `mismatchReport`: what the release server is told (linkMismatchReport.js sends it, once per release per day): the
- *    release's fingerprint, the other one, the link's host: nothing about the viewer.
+ *  - `mismatchReport`: structured mismatch summary (the release's fingerprint, the other one, the link's host — nothing about the viewer).
  * Kept for the session only (a list of the app's memory, not stored).
  */
 import { writable } from 'svelte/store'

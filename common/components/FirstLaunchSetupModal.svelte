@@ -37,17 +37,15 @@
     refreshRemoteHostStatus,
     configureRemoteHost,
     createRemotePairingCode,
-    getWolStatus,
-    autoConfigureWol
+    getWolStatus
   } from '@/modules/remoteServer/hostBridge.js'
+  import { scanShiruPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
   import {
     remoteServerState,
     remoteConnectedDevices,
     pairWithRemoteServer,
     testRemoteServerConnection,
-    refreshRemoteLibrary,
     discoverRemoteServers,
-    handlePairingLink,
     deriveWolRelayToken,
     autoDetectRemoteServer,
     signInJellyfinServer
@@ -65,71 +63,17 @@
   import Helper from '@/modules/providers/helper.js'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
+  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
+  import {
+    SUBTITLE_LANGUAGE_OPTIONS,
+    RESOLUTION_OPTIONS,
+    CHINESE_ANIME_OPTIONS,
+    EXPOSE_OPTIONS,
+    SERVER_MODE_OPTIONS,
+    STREAM_QUALITY_OPTIONS,
+    PREFETCH_COUNT_OPTIONS
+  } from '@/modules/settingsOptions.js'
   import { toast } from 'svelte-sonner'
-
-  const SUBTITLE_LANGUAGE_OPTIONS = [
-    { value: '', label: 'None' },
-    { value: 'eng', label: 'English' },
-    { value: 'jpn', label: 'Japanese' },
-    { value: 'chi', label: 'Chinese' },
-    { value: 'por', label: 'Portuguese' },
-    { value: 'spa', label: 'Spanish (Spain)' },
-    { value: 'lat', label: 'Spanish (Latin America)' },
-    { value: 'ger', label: 'German' },
-    { value: 'pol', label: 'Polish' },
-    { value: 'cze', label: 'Czech' },
-    { value: 'dan', label: 'Danish' },
-    { value: 'gre', label: 'Greek' },
-    { value: 'fin', label: 'Finnish' },
-    { value: 'fre', label: 'French' },
-    { value: 'hun', label: 'Hungarian' },
-    { value: 'ita', label: 'Italian' },
-    { value: 'kor', label: 'Korean' },
-    { value: 'dut', label: 'Dutch' },
-    { value: 'nor', label: 'Norwegian' },
-    { value: 'rum', label: 'Romanian' },
-    { value: 'rus', label: 'Russian' },
-    { value: 'slo', label: 'Slovak' },
-    { value: 'swe', label: 'Swedish' },
-    { value: 'ara', label: 'Arabic' },
-    { value: 'idn', label: 'Indonesian' }
-  ]
-
-  const RESOLUTION_OPTIONS = [
-    { value: '720', label: '720p' },
-    { value: '1080', label: '1080p' },
-    { value: '2160', label: '2160p' },
-    { value: '', label: 'Any' }
-  ]
-
-  const EXPOSE_OPTIONS = [
-    { value: 'lan', label: 'Home network (LAN)' },
-    { value: 'tailscale', label: 'Tailscale' },
-    { value: 'local', label: 'This PC only' }
-  ]
-
-  const SERVER_MODE_OPTIONS = [
-    { value: 'pc', label: 'Shiru on PC' },
-    { value: 'custom', label: 'Shiru Server / anime-release-index' },
-    { value: 'jellyfin', label: 'Jellyfin' },
-    { value: 'emby', label: 'Emby' },
-    { value: 'plex', label: 'Plex' },
-    { value: 'webdav', label: 'WebDAV (Synology / QNAP / Nextcloud)' },
-    { value: 'http-index', label: 'HTTP Directory (Nginx / Caddy / rclone)' }
-  ]
-
-  const STREAM_QUALITY_OPTIONS = [
-    { value: 'auto', label: 'Auto (Original on Wi-Fi, 720p away)' },
-    { value: 'original', label: 'Original quality (Direct Play)' },
-    { value: '720p', label: '720p (Bandwidth saver)' },
-    { value: '480p', label: '480p (Low mobile data)' }
-  ]
-
-  const PREFETCH_COUNT_OPTIONS = [
-    { value: 1, label: 'Next 1 episode' },
-    { value: 2, label: 'Next 2 episodes' },
-    { value: 3, label: 'Next 3 episodes' }
-  ]
 
   /** Preview mode for the UI Kit: opens immediately and never writes to real settings. */
   export let preview = false
@@ -189,6 +133,7 @@
   let chosenAudioLang = 'jpn'
   let chosenSubLang = 'eng'
   let chosenResolution = '1080'
+  let chosenChineseAnime = 'all'
   let chosenTheme = 'default-dark'
   let loginItemSupported = false
   let chosenOpenAtLogin = false
@@ -370,6 +315,7 @@
     chosenResolution = ['2160', '1080', '720', ''].includes(seasonal?.resolution)
       ? seasonal.resolution
       : (['2160', '1080', '720', ''].includes(s.rssQuality) ? s.rssQuality : '1080')
+    chosenChineseAnime = ['all', 'popular', 'hide'].includes(s.chineseAnime) ? s.chineseAnime : 'all'
     chosenTheme = s.presetTheme === 'default-amoled' ? 'default-amoled' : 'default-dark'
     chosenClipRecorder = !!s.clipRecorderEnabled
 
@@ -447,6 +393,7 @@
     chosenAudioLang = fixture.chosenAudioLang || 'jpn'
     chosenSubLang = fixture.chosenSubLang ?? 'eng'
     chosenResolution = fixture.chosenResolution ?? '1080'
+    chosenChineseAnime = fixture.chosenChineseAnime || 'all'
     chosenTheme = fixture.chosenTheme || 'default-dark'
     chosenOpenAtLogin = !!fixture.chosenOpenAtLogin
     chosenStartMinimized = fixture.chosenStartMinimized ?? true
@@ -509,6 +456,7 @@
       audioLanguage: chosenAudioLang,
       subtitleLanguage: chosenSubLang,
       resolution: chosenResolution,
+      chineseAnime: chosenChineseAnime,
       presetTheme: chosenTheme,
       openAtLogin: chosenOpenAtLogin,
       startMinimized: chosenStartMinimized,
@@ -655,14 +603,10 @@
     if (wolBusy || kit || preview) return
     wolBusy = true
     try {
-      const res = await autoConfigureWol()
-      if (res?.status) wolStatus = res.status
-      else wolStatus = await getWolStatus().catch(() => wolStatus)
-      if (res?.ok) {
-        toast.success('Wake-on-LAN configured', { description: res.message || 'OS settings are ready. Keep BIOS Wake on PCI-E enabled.' })
-      } else {
-        toast.warning('Manual Wake-on-LAN step needed', { description: res?.error || 'Open Settings > Remote Server for the full guide.' })
-      }
+      await runAutoConfigureWol({
+        onStatus: (s) => { wolStatus = s },
+        refreshWol: async () => { wolStatus = await getWolStatus().catch(() => wolStatus) }
+      })
     } finally {
       wolBusy = false
     }
@@ -704,25 +648,18 @@
   }
 
   async function handleScanQr () {
-    if (scanningQrBusy || kit || preview || typeof ANDROID.scanQrCode !== 'function') return
+    if (scanningQrBusy || kit || preview) return
     scanningQrBusy = true
     try {
-      const res = await ANDROID.scanQrCode()
-      if (res?.cancelled) return
-      const text = String(res?.content || '').trim()
-      if (!text) return
-      if (/^shiru:\/\/pair/i.test(text)) {
-        await handlePairingLink(text, { fromApp: true })
-        const rs = settings.value?.remoteServer || {}
-        clientUrl = rs.url || clientUrl
-        clientFallbackUrl = rs.fallbackUrl || clientFallbackUrl
-        clientMac = rs.mac || clientMac
-        clientToken = rs.token || clientToken
-      } else {
-        toast.error('Not a Shiru pairing QR code', { description: text.slice(0, 80) })
-      }
-    } catch (err) {
-      toast.error('QR scan failed', { description: String(err?.message || err) })
+      await scanShiruPairingQr({
+        onPaired: () => {
+          const rs = settings.value?.remoteServer || {}
+          clientUrl = rs.url || clientUrl
+          clientFallbackUrl = rs.fallbackUrl || clientFallbackUrl
+          clientMac = rs.mac || clientMac
+          clientToken = rs.token || clientToken
+        }
+      })
     } finally {
       scanningQrBusy = false
     }
@@ -908,6 +845,7 @@
       audioLanguage: chosenAudioLang,
       subtitleLanguage: chosenSubLang,
       resolution: chosenResolution,
+      chineseAnime: chosenChineseAnime,
       presetTheme: chosenTheme,
       clipRecorderEnabled: showClipRecorderRow ? chosenClipRecorder : undefined,
       ...(advancedExpanded
@@ -971,23 +909,6 @@
       toast.message('Automatic downloads on')
     }
     isRelaunch = false
-  }
-
-  function portal (node, enabled = true) {
-    if (!enabled) return {}
-    const active = document.activeElement
-    const previousFocus = active instanceof HTMLElement && active !== document.body && !node.contains(active) ? active : null
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        const focused = document.activeElement
-        const lost = !focused || focused === document.body || node.contains(focused)
-        node.parentNode?.removeChild(node)
-        if (lost && previousFocus?.isConnected) {
-          try { previousFocus.focus({ preventScroll: true }) } catch (_) {}
-        }
-      }
-    }
   }
 
   function onKey (/** @type {KeyboardEvent} */ e) {
@@ -1158,6 +1079,25 @@
                       class='seg-opt seg-opt-compact'
                       class:active={chosenResolution === opt.value}
                       on:click={() => { chosenResolution = opt.value; kit?.onAction?.(currentSnapshot('resolution')) }}
+                    >{opt.label}</button>
+                  {/each}
+                </div>
+              </div>
+
+              <div class='setup-tile setup-tile-span'>
+                <div class='setup-row-text'>
+                  <div class='setup-row-title'>Chinese anime</div>
+                  <div class='setup-row-desc'>Popular only hides mass-produced 3D CGI and niche Chinese shows from the home screen while keeping hits like Link Click, To Be Hero X, and False Memory.</div>
+                </div>
+                <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Chinese anime'>
+                  {#each CHINESE_ANIME_OPTIONS as opt (opt.value)}
+                    <button
+                      type='button'
+                      role='radio'
+                      aria-checked={chosenChineseAnime === opt.value}
+                      class='seg-opt seg-opt-compact'
+                      class:active={chosenChineseAnime === opt.value}
+                      on:click={() => { chosenChineseAnime = opt.value; kit?.onAction?.(currentSnapshot('chineseAnime')) }}
                     >{opt.label}</button>
                   {/each}
                 </div>
@@ -1533,7 +1473,7 @@
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Connect to another media server or NAS</div>
                     <div class='setup-row-desc'>
-                      {clientToken ? `Paired to ${clientUrl || 'remote server'}.` : 'Optional: pair this PC as a client to another Shiru PC or external anime-release-index server.'}
+                      {clientToken ? `Paired to ${clientUrl || 'remote server'}.` : 'Optional: pair this PC as a client to another Shiru PC or custom Shiru server.'}
                     </div>
                   </div>
                   <button type='button' class='setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
@@ -1675,7 +1615,7 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Server type</div>
-                    <div class='setup-row-desc'>Connect Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, HTTP directory, or anime-release-index.</div>
+                    <div class='setup-row-desc'>Connect Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, HTTP directory, or custom Shiru server.</div>
                   </div>
                   <div class='setup-inline-control'>
                     <SelectMenu
@@ -1925,7 +1865,7 @@
     --setup-subrow-bg: rgba(0, 0, 0, 0.16);
     --setup-foot-bg: rgba(0, 0, 0, 0.12);
   }
-  /* Quartermoon drops root font-size from 62% (>=1920px) to 48-50% on narrower desktop windows,
+  /* Base styles drop root font-size from 62% (>=1920px) to 48-50% on narrower desktop windows,
      shrinking rem-sized dialogs by ~20-23% when non-fullscreen. Floor the setup scale unit to the
      full desktop rem (respecting --ui-scale) while leaving TV and Phone untouched. */
   @media (hover: hover), (pointer: fine) {
@@ -2697,7 +2637,7 @@
   }
   .setup-btn-primary {
     background: #fff;
-    color: #17191c;
+    color: hsl(var(--dark-color-hsl));
   }
   .setup-btn-primary:hover:not(:disabled) {
     background: #e6e7ea;
@@ -2720,7 +2660,7 @@
   :global(:root.tv) .setup-btn-primary {
     background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
     color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    border: 0 !important;
     opacity: 1 !important;
   }
   :global(:root.tv) .setup-btn-secondary:focus,
@@ -2909,7 +2849,8 @@
   :global(:root.phone) .setup-steps {
     flex-direction: row !important;
     margin-top: 8px !important;
-    gap: 6px !important;
+    gap: 4px !important;
+    overflow-x: auto !important;
   }
   :global(:root.phone) .setup-steps-divider {
     display: none !important;
@@ -2917,9 +2858,10 @@
   :global(:root.phone) .setup-step-btn {
     flex: 0 0 auto !important;
     width: auto !important;
-    padding: 6px 10px !important;
-    gap: 6px !important;
+    padding: 5px 8px !important;
+    gap: 5px !important;
     border-radius: 0.4rem !important;
+    font-size: 12px !important;
   }
   :global(:root.phone) .setup-step-rail-sub,
   :global(:root.phone) .setup-rail-foot {
@@ -2940,6 +2882,18 @@
   :global(:root.phone) .setup-choice-grid {
     grid-template-columns: 1fr !important;
     gap: 8px !important;
+  }
+  :global(:root.phone) .setup-tile-span {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  :global(:root.phone) .setup-tile-span .setup-seg-fill {
+    width: 100% !important;
+  }
+  :global(:root.phone) .setup-tile-span .setup-seg-fill .seg-opt {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    padding: 0 6px !important;
   }
   :global(:root.phone) .setup-input {
     height: 40px;

@@ -2,7 +2,7 @@
 // Verifies the CPU & RAM performance audit optimizations across cache.js, animeprogress.js,
 // util.js (ResizeObserver pool & shared clocks), anitomyParse.js (LRU cache), libraryFs.js,
 // localIndex/server.js, Menubar.svelte, ShowContextMenu.svelte, SmartImage.svelte, PlayerPage.svelte,
-// subtitles.js, thumbnails.js, webtorrent.js, hoverTip.js, worker.js, SearchPage.svelte, and CSS.
+// thumbnails.js, webtorrent.js, hoverTip.js, worker.js, SearchPage.svelte, and CSS.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'

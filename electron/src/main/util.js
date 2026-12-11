@@ -27,7 +27,6 @@ const flags = [
 
   // Disables Chromium UI layering + Encrypted Client Hello (ECH fallback cert errors break some CDNs like api.ani.zip)
   ['disable-features', 'WidgetLayering,EncryptedClientHello'],
-  // Legacy Chromium media engagement: ['disable-features', 'MediaEngagementBypassAutoplayPolicies,PreloadMediaEngagementData,RecordMediaEngagementScores']
 
   // Chromium behavior overrides (permissions, process model, throttling, media policy)
   ['autoplay-policy', 'no-user-gesture-required'], ['disable-notifications'], ['disable-logging'], ['disable-permissions-api'], ['no-zygote'], ['disable-renderer-backgrounding'],

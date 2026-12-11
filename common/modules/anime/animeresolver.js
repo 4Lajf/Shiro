@@ -12,8 +12,8 @@ const debug = Debug('ui:animeresolver')
 /**
  * The original app's per-show name rules (c44d11e2), only for the shows our general naming finds no show for: measured 18 Nov with
  * real release names against AniList, each of these names found nothing before its rule and the right show with it. The original's
- * All Works Maid rule is left out: the names it rewrites were already found. Applied after cleanFileName (shared with the server, so
- * not changed here), which has already folded the period and double space the original's Tai-Ari rule expected: hence its `\.?`.
+ * All Works Maid rule is left out: the names it rewrites were already found. Applied after cleanFileName,
+ * which has already folded the period and double space the original's Tai-Ari rule expected: hence its `\.?`.
  * @param {string} name
  */
 export function showNameRules (name) {

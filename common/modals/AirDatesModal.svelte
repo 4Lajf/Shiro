@@ -52,7 +52,6 @@
   $: if (media && (media?.id ?? null) !== shownFor) start(media)
   $: rows = airDateRows(times, {
     now: $minute,
-    syoboi: null,
     delays: displayMedia?.id ? $scheduleDelaysByMedia?.[displayMedia.id] : null
   })
   $: openOn = rowToOpenOn(rows)

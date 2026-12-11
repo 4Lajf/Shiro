@@ -10,7 +10,6 @@ export const TV_AGENT = /Leanback|Android TV|\bAFT[A-Z]|\bTV\b/
 const isTV = typeof navigator !== 'undefined' && (TV_AGENT.test(navigator.userAgent) || (typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')) || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: none)').matches))
 
 export const SUPPORTS = {
-  offscreenRender: false,
   update: false,
   angle: false,
   doh: false,

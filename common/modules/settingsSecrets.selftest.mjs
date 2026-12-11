@@ -73,7 +73,7 @@ const util = readFileSync(new URL('./util.js', import.meta.url), 'utf8')
 const appKeys = names(util.slice(util.indexOf('export const defaults = {'), util.indexOf('export const generalDefaults')))
 const seasonalKeys = names(readFileSync(new URL('./seasonal/defaults.js', import.meta.url), 'utf8'))
 assert.ok(appKeys.includes('syncplayServerPasswords') && seasonalKeys.includes('amenzbApiKey'), 'the default settings were read')
-assert.deepEqual([...new Set([...appKeys, ...seasonalKeys].filter(isSecretKey))].sort(), ['amenzbApiKey', 'clientApiKey', 'clientUsername', 'jimakuApiKey', 'pass', 'syncplayServerPasswords', 'token', 'user'])
+assert.deepEqual([...new Set([...appKeys, ...seasonalKeys].filter(isSecretKey))].sort(), ['amenzbApiKey', 'clientApiKey', 'clientUsername', 'jimakuApiKey', 'pass', 'subdlApiKey', 'syncplayServerPasswords', 'token', 'user'])
 
 // Extension manifest secret:true fields and URL credentials / sensitive query params are also scrubbed (C16).
 const extSecretKeys = collectExtensionSecretKeys({

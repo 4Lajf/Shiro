@@ -23,11 +23,9 @@ const PRESERVED_REMOTE_SERVER_KEYS = [
   'serverName',
   'deviceId',
   'deviceName',
+  'serverKind',
   'mac',
-  'wolMac',
-  'wolBroadcast',
-  'wolRelayUrl',
-  'wolRelayToken'
+  'tvWolRelay'
 ]
 
 function clone (value) {

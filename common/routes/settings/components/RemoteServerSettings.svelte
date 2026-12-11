@@ -14,9 +14,9 @@
     configureRemoteHost,
     createRemotePairingCode,
     regenerateRemoteToken,
-    getWolStatus,
-    autoConfigureWol
+    getWolStatus
   } from '@/modules/remoteServer/hostBridge.js'
+  import { scanShiruPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
   import {
     remoteServerState,
     remoteServerActiveUrl,
@@ -26,7 +26,6 @@
     testRemoteServerConnection,
     refreshRemoteLibrary,
     discoverRemoteServers,
-    handlePairingLink,
     syncRemoteProfile,
     wakeRemotePc,
     deriveWolRelayToken,
@@ -46,24 +45,15 @@
     modeSupportsBasicAuth
   } from '@/modules/remoteServer/protocol.js'
   import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
+  import {
+    EXPOSE_OPTIONS,
+    SERVER_MODE_OPTIONS as MODE_OPTIONS,
+    STREAM_QUALITY_OPTIONS,
+    PREFETCH_COUNT_OPTIONS
+  } from '@/modules/settingsOptions.js'
 
   export let settings
   export let simple = false
-
-  const EXPOSE_OPTIONS = [
-    { value: 'lan', label: 'Home network (LAN)' },
-    { value: 'tailscale', label: 'Tailscale' },
-    { value: 'local', label: 'This PC only' }
-  ]
-  const MODE_OPTIONS = [
-    { value: 'pc', label: 'Shiru on PC' },
-    { value: 'custom', label: 'Shiru Server / anime-release-index' },
-    { value: 'jellyfin', label: 'Jellyfin' },
-    { value: 'emby', label: 'Emby' },
-    { value: 'plex', label: 'Plex' },
-    { value: 'webdav', label: 'WebDAV (Synology / QNAP / Nextcloud)' },
-    { value: 'http-index', label: 'HTTP Directory (Nginx / Caddy / rclone)' }
-  ]
 
   function serverAddressPlaceholder (mode) {
     switch (mode) {
@@ -84,21 +74,10 @@
       case 'plex': return 'Address of your Plex Media Server (usually port 32400).'
       case 'webdav': return 'URL of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, AList, rclone).'
       case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone, seedbox).'
-      case 'custom': return 'Base URL of your custom Shiru / anime-release-index server.'
+      case 'custom': return 'Base URL of your custom Shiru server.'
       default: return 'Find your PC automatically on Wi-Fi, click Auto-detect for any NAS/server, or enter the address manually.'
     }
   }
-  const STREAM_QUALITY_OPTIONS = [
-    { value: 'auto', label: 'Auto (Original on Wi-Fi, 720p away)' },
-    { value: 'original', label: 'Original quality (Direct Play)' },
-    { value: '720p', label: '720p (Bandwidth saver)' },
-    { value: '480p', label: '480p (Low mobile data)' }
-  ]
-  const PREFETCH_COUNT_OPTIONS = [
-    { value: 1, label: 'Next 1 episode' },
-    { value: 2, label: 'Next 2 episodes' },
-    { value: 3, label: 'Next 3 episodes' }
-  ]
 
   // Ensure settings.remoteServer always exists before binding.
   $: if (!settings.remoteServer || typeof settings.remoteServer !== 'object') {
@@ -187,20 +166,10 @@
   })()
 
   async function handleScanQr () {
-    if (scanningQrBusy || typeof ANDROID.scanQrCode !== 'function') return
+    if (scanningQrBusy) return
     scanningQrBusy = true
     try {
-      const res = await ANDROID.scanQrCode()
-      if (res?.cancelled) return
-      const text = String(res?.content || '').trim()
-      if (!text) return
-      if (/^shiru:\/\/pair/i.test(text)) {
-        await handlePairingLink(text, { fromApp: true })
-      } else {
-        toast.error('Not a Shiru pairing QR code', { description: text.slice(0, 80) })
-      }
-    } catch (err) {
-      toast.error('QR scan failed', { description: String(err?.message || err) })
+      await scanShiruPairingQr()
     } finally {
       scanningQrBusy = false
     }
@@ -270,15 +239,11 @@
     if (wolBusy) return
     wolBusy = true
     try {
-      const res = await autoConfigureWol()
-      if (res?.status) wolStatus = res.status
-      else await refreshWol()
-      if (res?.ok) {
-        toast.success('Wake-on-LAN configured', { description: res.message || 'OS settings are ready. Keep BIOS Wake on PCI-E enabled.' })
-      } else {
-        wolGuideOpen = true
-        toast.warning('Manual Wake-on-LAN step needed', { description: res?.error || 'Follow the setup guide below.' })
-      }
+      await runAutoConfigureWol({
+        onStatus: (s) => { wolStatus = s },
+        refreshWol,
+        onGuideNeeded: () => { wolGuideOpen = true }
+      })
     } finally {
       wolBusy = false
     }
@@ -360,14 +325,18 @@
         return
       }
       const via = [res.localSent && 'local Wi-Fi', res.remoteSent && 'Remote Wake URL'].filter(Boolean).join(' + ')
-      toast.success('Wake signal sent', { description: `Sent via ${via}. Checking connection in 6 seconds…` })
+      toast.success('Wake signal sent', { description: `Sent via ${via}. Checking connection in 8 seconds…` })
       setTimeout(async () => {
         const check = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
         if (check.ok) {
           await refreshRemoteLibrary({ quiet: true })
           toast.success(`${check.data?.serverName || 'PC'} is awake and connected`)
+        } else {
+          toast.info(`${settings.remoteServer.serverName || 'PC'} did not wake up`, {
+            description: 'If it stayed asleep, enable "Wake on LAN" / "Wake on PCI-E" in your PC BIOS (often off by default on laptops) and check that Ethernet stays lit in Sleep on AC power.'
+          })
         }
-      }, 6_000)
+      }, 8_000)
     } finally {
       wakingBusy = false
     }
@@ -646,7 +615,8 @@
       <div class='d-flex flex-wrap align-items-center gap-10 mw-full'>
         <input
           type='text'
-          class='form-control bg-dark w-200 mw-full'
+          class='form-control bg-dark flex-1 mw-0'
+          style='min-width: 12rem;'
           placeholder='Shiru PC'
           bind:value={hostName}
           on:blur={applyHostConfig}
@@ -657,7 +627,7 @@
           max={65535}
           class='form-control text-right bg-dark w-100 mw-100'
         />
-        <button type='button' class='btn btn-secondary' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
+        <button type='button' class='btn btn-secondary flex-shrink-0' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
       </div>
     </SettingCard>
     {/if}
@@ -668,7 +638,7 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>LAN</span>
             <code class='remote-code text-truncate'>{host.lanUrl}</code>
-            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
               {#if copiedKey === 'lan'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -677,7 +647,7 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>Tailscale</span>
             <code class='remote-code text-truncate'>{host.tailscaleUrl}</code>
-            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
+            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
               {#if copiedKey === 'ts'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -686,14 +656,9 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>Local</span>
             <code class='remote-code text-truncate'>{host.localUrl || `http://127.0.0.1:${hostPort}`}</code>
-            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
+            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
               {#if copiedKey === 'local'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
-          </div>
-        {/if}
-        {#if host.running && pairingTargetUrl}
-          <div class='font-size-12 text-muted mt-5'>
-            Browser Web Player: open <code class='text-white'>{pairingTargetUrl}</code> in any phone, iPad, or laptop browser and pair with a 6-digit code.
           </div>
         {/if}
       </div>
@@ -726,13 +691,13 @@
         {/if}
         <div class='remote-url-row'>
           <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
-          <button type='button' class='btn btn-square btn-secondary' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
+          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
             {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
           </button>
-          <button type='button' class='btn btn-square btn-secondary' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
+          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
             {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
           </button>
-          <button type='button' class='btn btn-square btn-secondary' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
             <RefreshCw size='1.5rem' />
           </button>
         </div>
@@ -761,8 +726,8 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard title='Wake-on-LAN (wake this PC from TV/phone)' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
-      <div class='d-flex flex-column gap-10 mw-full w-450'>
+    <SettingCard stacked={true} title='Wake-on-LAN (wake this PC from TV/phone)' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
+      <div class='d-flex flex-column gap-10 mw-full w-full'>
         <div class='d-flex flex-wrap align-items-center gap-10'>
           {#if wolStatus?.osReady}
             <span class='wol-status-chip is-ready'>OS Ready{wolStatus.mac ? ` · ${wolStatus.mac}` : ''}</span>
@@ -798,6 +763,11 @@
             </button>
           {/if}
         </div>
+        {#if wolStatus}
+          <div class='font-size-12 text-muted'>
+            BIOS note: Windows cannot check or enable BIOS Wake-on-LAN, and it is often off by default (especially on laptops). If the Ethernet port LED turns off during Sleep, enable <strong>Wake on LAN</strong> / <strong>Wake on PCI-E</strong> in BIOS and keep AC power plugged in.
+          </div>
+        {/if}
         {#if wolGuideOpen && wolStatus?.steps?.length}
           <div class='rounded p-10 bg-dark-light font-size-12 d-flex flex-column gap-5' style='border: 1px solid rgba(255, 255, 255, 0.09);'>
             {#each wolStatus.steps as step, idx}
@@ -1103,7 +1073,7 @@
             bind:value={settings.remoteServer.password}
           />
         {/if}
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
+        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
           {#if showClientPassword}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
       </div>
@@ -1137,7 +1107,7 @@
             bind:value={settings.remoteServer.token}
           />
         {/if}
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
+        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
           {#if showClientToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
       </div>

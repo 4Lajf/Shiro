@@ -67,7 +67,6 @@ function adb (serial, ...args) {
 function freePort () {
   return new Promise((resolve, reject) => {
     const srv = net.createServer()
-    srv.unref()
     srv.on('error', reject)
     srv.listen(0, '127.0.0.1', () => {
       const p = srv.address().port
@@ -151,11 +150,16 @@ async function verifyDevice ({ serial, model }) {
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true })
     ws.addEventListener('error', reject, { once: true })
+    ws.addEventListener('close', () => reject(new Error(`[${serial}] WebView CDP socket closed before open (is the device screen unlocked?)`)), { once: true })
   })
 
   let nextId = 1
   const pending = new Map()
   const exceptions = []
+  ws.addEventListener('close', () => {
+    for (const { reject } of pending.values()) reject(new Error(`[${serial}] WebView CDP socket closed unexpectedly (device locked or app backgrounded?)`))
+    pending.clear()
+  })
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(String(ev.data))
     if (msg.method === 'Runtime.exceptionThrown') {
@@ -194,15 +198,17 @@ async function verifyDevice ({ serial, model }) {
     writeFileSync(join(shotDir, name), Buffer.from(data, 'base64'))
   }
 
-  const navigate = async (label) => {
+  const navigate = async (labels) => {
+    const wants = (Array.isArray(labels) ? labels : [labels]).map((s) => s.toLowerCase())
     const pt = await evBlock(`
-      const want = ${JSON.stringify(label.toLowerCase())};
-      const items = [...document.querySelectorAll('.sidebar .nav-link, .bottombar .nav-link, .navbar .nav-link, nav button, nav [role="button"]')];
+      const wants = ${JSON.stringify(wants)};
+      const items = [...document.querySelectorAll('.sidebar .nav-link, .bottombar .nav-link, .phone-bottombar .nav-link, .navbar .nav-link, nav button, nav [role="button"]')];
       const el = items.find(e => {
+        if (e.closest('.drawer')) return false;
         const r = e.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return false;
         const t = (e.textContent || e.getAttribute('title') || e.getAttribute('aria-label') || e.getAttribute('data-shiru-tip') || '').trim().toLowerCase();
-        return t === want || t.includes(want);
+        return wants.some(want => t === want || t.includes(want));
       });
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -213,22 +219,35 @@ async function verifyDevice ({ serial, model }) {
       await sleep(750)
       return true
     }
-    // Phone fallback: open "More" sheet for Lobby/Settings
-    const more = await evBlock(`
-      const el = [...document.querySelectorAll('.bottombar .nav-link, .bottombar button')].find(e => /more/i.test(e.textContent || '') && e.getBoundingClientRect().width > 0);
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    // Phone fallback: open "More" sheet for Watch Together / Lobby / Settings
+    const alreadyOpen = await evBlock(`
+      const d = document.querySelector('.drawer.phone-more-sheet, .drawer');
+      if (!d) return false;
+      const r = d.getBoundingClientRect();
+      const cs = getComputedStyle(d);
+      return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.1 && r.top < window.innerHeight - 20;
     `)
-    if (!more) return false
-    await clickXY(more.x, more.y)
-    await sleep(400)
+    if (!alreadyOpen) {
+      const more = await evBlock(`
+        const el = [...document.querySelectorAll('.phone-bottombar .nav-link, .navbar .nav-link, .bottombar .nav-link, .bottombar button')].find(e => {
+          if (e.closest('.drawer')) return false;
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && /more/i.test((e.textContent || e.getAttribute('aria-label') || '').trim());
+        });
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      `)
+      if (!more) return false
+      await clickXY(more.x, more.y)
+      await sleep(450)
+    }
     const pt2 = await evBlock(`
-      const want = ${JSON.stringify(label.toLowerCase())};
-      const el = [...document.querySelectorAll('.sheet-body button, .bottom-sheet button, .more-sheet button, [role="dialog"] button, .drawer .nav-link')].find(e => {
+      const wants = ${JSON.stringify(wants)};
+      const el = [...document.querySelectorAll('.drawer .nav-link, .drawer button, .sheet-body button, .bottom-sheet button, .more-sheet button, [role="dialog"] button')].find(e => {
         const r = e.getBoundingClientRect();
         const t = (e.textContent || e.getAttribute('aria-label') || '').trim().toLowerCase();
-        return r.width > 0 && r.height > 0 && (t === want || t.includes(want));
+        return r.width > 0 && r.height > 0 && wants.some(want => t === want || t.includes(want));
       });
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -315,7 +334,7 @@ async function verifyDevice ({ serial, model }) {
     }
     await saveShot('02-my-calendar.png')
 
-    const w2gNav = (await navigate('Lobby')) || (await navigate('Watch Together'))
+    const w2gNav = await navigate(['Watch Together', 'Lobby'])
     assert.equal(w2gNav, true, `[${model}] navigated to Watch Together / Lobby`)
     await until('Watch Together mounted', () => evBlock(`return /watch together|create lobby|join/i.test(document.body.innerText || '')`), 8000)
     await auditScreen('WatchTogether')

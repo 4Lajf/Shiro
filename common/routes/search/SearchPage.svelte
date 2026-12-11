@@ -1,6 +1,6 @@
 <script>
   import SearchBar, { searchCleanup } from '@/routes/search/components/SearchBar.svelte'
-  import { debounce, resizeObserver, mutationObserver } from '@/modules/util.js'
+  import { debounce } from '@/modules/util.js'
   import Card from '@/components/cards/Card.svelte'
   import { hasNextPage } from '@/modules/sections.js'
   import { status } from '@/modules/networking.js'
@@ -16,7 +16,7 @@
   /** @type {import('simple-store-svelte').Writable} Search state including filters, load function, and flags */
   export let search
   /** @type {import('simple-store-svelte').Writable<boolean>} Whether to clear the search */
-  export let clearNow = writable(false)
+  const clearNow = writable(false)
 
   /** @type {number} Current page index for pagination */
   let page = 0
@@ -24,10 +24,6 @@
   let canScroll = true
   /** @type {HTMLElement} The scrollable container element */
   let container = null
-  /** @type {HTMLElement} The key container element */
-  let keyContainer = null
-  /** @type {boolean} Skips the initial resize observer fire */
-  let initialResize = true
   /** @type {import('simple-store-svelte').Writable<Array>} List of loaded card data items */
   const items = writable([])
   /** @type {number} Distance from bottom (px) at which the next page load is triggered */
@@ -36,55 +32,6 @@
   $: if ($key) $items = []
   $: $clearNow = $search?.clearNow
   $: loadTillFull($key)
-
-  /** Recalculates and applies first-in-row / last-in-row classes to all loaded cards */
-  function updateRowMarkers() {
-    if (!container || !keyContainer) return
-    const cards = container.querySelectorAll('.small-card, .large-card, .episode-card')
-    if (!cards.length) return
-    // Phase 1 (read-only): measure all card positions before mutating any classList to prevent forced synchronous reflows.
-    const containerRect = container.getBoundingClientRect()
-    const scrollTop = container.scrollTop
-    const isGrid = getComputedStyle(keyContainer).display === 'grid'
-    const tops = new Array(cards.length)
-    for (let i = 0; i < cards.length; i++) {
-      tops[i] = cards[i].getBoundingClientRect().top - containerRect.top + scrollTop
-    }
-    // Phase 2 (write-only): compute row boundaries and toggle classes in one pass.
-    const firstFlags = new Uint8Array(cards.length)
-    const lastFlags = new Uint8Array(cards.length)
-    let rowStart = 0
-    let prevTop = null
-    for (let i = 0; i < cards.length; i++) {
-      const top = tops[i]
-      if (prevTop !== null && !sameRow(top, prevTop)) {
-        lastFlags[i - 1] = 1
-        rowStart = i
-      }
-      if (prevTop === null || !sameRow(top, prevTop)) {
-        firstFlags[i] = 1
-      }
-      prevTop = top
-    }
-    const lastRowLen = cards.length - rowStart
-    if (lastRowLen > 0 && !(isGrid && lastRowLen === 1)) {
-      lastFlags[cards.length - 1] = 1
-    }
-    for (let i = 0; i < cards.length; i++) {
-      cards[i].classList.toggle('first-in-row', Boolean(firstFlags[i]))
-      cards[i].classList.toggle('last-in-row', Boolean(lastFlags[i]))
-    }
-  }
-  /**
-   * @param {number} a First vertical position
-   * @param {number} b Second vertical position
-   * @returns {boolean} Whether the two positions are within 25px of each other (same row)
-   */
-  const sameRow = (a, b) => Math.abs(a - b) < 25
-  /** Debounced updateRowMarkers for mutation observer (short delay) */
-  const updateRows = debounce(updateRowMarkers, 5)
-  /** Debounced updateRowMarkers for resize observer (long delay) */
-  const resizeRows = debounce(updateRowMarkers, 150)
 
   /**
    * Loads the next page of results and appends them to items.
@@ -144,17 +91,6 @@
     }
   }
 
-  /** Debounced row marker update on container resize, skipping the initial observer fire. */
-  const trackResize = resizeObserver(() => {
-    if (initialResize) initialResize = false
-    else resizeRows()
-  })
-
-  /** Updates row markers whenever card elements are added to the container. */
-  const trackMutations = mutationObserver((mutations) => {
-    if (mutations.some(mutation => [...mutation.addedNodes].some(node => node.classList?.contains('small-card') || node.classList?.contains('large-card') || node.classList?.contains('episode-card')))) updateRows()
-  }, { subtree: true, childList: true })
-
   /** Triggers initial load */
   onMount(() => loadTillFull($key))
 
@@ -166,10 +102,9 @@
   })
 </script>
 
-<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search?.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search?.fileEdit} use:trackResize use:trackMutations on:scroll={handleScroll}>
+<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search?.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search?.fileEdit} on:scroll={handleScroll}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
   <div
-    bind:this={keyContainer}
     class='w-full d-grid d-md-flex flex-wrap flex-row px-20 px-md-40 justify-content-center align-content-start pt-10'
     class:small-cards={gridCardType != null && gridCardType !== 'full' && gridCardType !== 'episode'}
     class:full-cards={gridCardType === 'full'}
@@ -208,12 +143,6 @@
   .d-grid {
     grid-template-columns: repeat(auto-fill, minmax(36rem, 1fr));
   }
-  .d-grid :global(.small-card-ct:has(.first-in-row) .absolute-container) {
-    left: -50% !important;
-  }
-  .d-grid :global(.small-card-ct:has(.last-in-row) .absolute-container) {
-    right: -50% !important;
-  }
   .d-grid :global(.item.small-card) {
     max-width: 19rem !important;
   }
@@ -225,9 +154,6 @@
   @media (max-width: 768px) {
     .d-grid :global(.small-card-ct) {
       container-type: inline-size;
-    }
-    .d-grid :global(.small-card-ct .absolute-container) {
-      width: min(35rem, 175cqi) !important;
     }
   }
   /* Android Phone: symmetric 14px gutters and clean 3-column poster grid (compact) or 2-column (large). */

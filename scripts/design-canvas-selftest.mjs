@@ -126,4 +126,75 @@ for (const rel of NOTE_UI_FILES) {
   assert.ok(src.includes(`--note-hue: ${slateHex}`), `${rel} must use canonical NOTE_HUES slate fallback (${slateHex})`)
 }
 
-console.log(`design-canvas selftest: ok (${NOTE_HUES.length} note hues, ${DISCOVERY_FILES.length} discovery files, ${NOTE_UI_FILES.length} note surfaces, zero stray primary-blue/badge/pill tokens)`)
+// 7. General breakpoint guardrail: :root.phone rules must never downgrade primary CTAs to muted gray (--gray-color-light).
+const phonePrimaryDowngrades = []
+const PHONE_RULE_RX = /:root\.phone[^{]*\{[^}]*\}/g
+for (const file of walkSvelte(join(ROOT, 'common'))) {
+  const rel = relative(ROOT, file).replace(/\\/g, '/')
+  const src = readFileSync(file, 'utf8')
+  for (const m of src.matchAll(PHONE_RULE_RX)) {
+    const rule = m[0]
+    const brace = rule.indexOf('{')
+    const sel = rule.slice(0, brace)
+    const body = rule.slice(brace)
+    const strippedSel = sel.replace(/:not\([^)]*\)/g, '')
+    if (/(?:^|[\s.>_-])primary\b/i.test(strippedSel) && !/:(active|hover|focus)/.test(strippedSel)) {
+      if (/background(?:-color)?\s*:\s*var\(--gray-color-light\)/i.test(body)) {
+        phonePrimaryDowngrades.push(rel)
+      }
+    }
+  }
+}
+assert.deepEqual(
+  phonePrimaryDowngrades,
+  [],
+  `Phone overrides must keep primary CTAs solid white (not var(--gray-color-light)):\n  ${phonePrimaryDowngrades.join('\n  ')}`
+)
+
+// 8. Global copy guardrail (R532): zero em dashes (— / &mdash;) in user-facing UI code across common/ and Electron main copy.
+/** @param {string} dir @param {string[]} out */
+function walkAppSource (dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walkAppSource(full, out)
+    else if (entry.isFile() && /\.(svelte|js)$/.test(entry.name) && !entry.name.includes('.selftest.')) out.push(full)
+  }
+  return out
+}
+
+const emDashViolations = []
+const EM_DASH_UI_FILES = [
+  ...walkAppSource(join(ROOT, 'common')),
+  join(ROOT, 'electron/src/main/remoteHost/wol.js'),
+  join(ROOT, 'watch-worker/src/index.js')
+]
+for (const file of EM_DASH_UI_FILES) {
+  if (!existsSync(file)) continue
+  const rel = relative(ROOT, file).replace(/\\/g, '/')
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  let inBlockComment = false
+  let inHtmlComment = false
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('/*')) inBlockComment = true
+    if (trimmed.startsWith('<!--')) inHtmlComment = true
+    const isComment = inBlockComment || inHtmlComment || trimmed.startsWith('//') || trimmed.startsWith('*')
+    if (trimmed.includes('*/')) inBlockComment = false
+    if (trimmed.includes('-->')) inHtmlComment = false
+    if (isComment) continue
+    // Ignore inline comments, debug() logs, and regex character classes normalizing external filenames (e.g. [-–—]).
+    const codeOnly = raw.replace(/(?<!:)\/\/.*$/, '').replace(/<!--.*?-->/g, '')
+    if (!/[\u2014]|&mdash;/i.test(codeOnly)) continue
+    if (/^\s*debug\s*\(/.test(codeOnly)) continue
+    if (/\[[^\]]*\u2014[^\]]*\]/.test(codeOnly)) continue
+    emDashViolations.push(`${rel}:${i + 1}: ${trimmed.slice(0, 120)}`)
+  }
+}
+assert.deepEqual(
+  emDashViolations,
+  [],
+  `Em dashes (— / &mdash;) are forbidden in user-facing app copy (R532 / docs/design-canvas.md):\n  ${emDashViolations.join('\n  ')}`
+)
+
+console.log(`design-canvas selftest: ok (${NOTE_HUES.length} note hues, ${DISCOVERY_FILES.length} discovery files, ${NOTE_UI_FILES.length} note surfaces, zero stray primary-blue/badge/pill/phone-cta-downgrade tokens, zero UI em dashes)`)

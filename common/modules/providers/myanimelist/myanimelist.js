@@ -169,6 +169,7 @@ class MALClient {
         if (due && !this.refreshAgain.waiting(signIn)) {
           const oauth = await this.refreshToken(query)
           if (oauth) {
+            if (query.token) query.token = oauth.access_token
             options.headers = {
               'Authorization': `Bearer ${oauth.access_token}`,
               'Content-Type': 'application/x-www-form-urlencoded'
@@ -185,7 +186,16 @@ class MALClient {
       }
       let json = null
       try {
-        json = await res.json()
+        if (typeof res?.text === 'function') {
+          const rawText = await res.text()
+          if (!rawText || !rawText.trim()) {
+            json = res?.ok ? { deleted: true } : null
+          } else {
+            json = JSON.parse(rawText)
+          }
+        } else {
+          json = await res.json()
+        }
       } catch (error) {
         if (res?.ok) printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
       }
@@ -203,6 +213,7 @@ class MALClient {
                 if (tokenAttempt > 0 || this.refreshAgain.waiting(signIn)) return {}
                 const oauth = await this.refreshToken(query)
                 if (oauth) {
+                  if (query.token) query.token = oauth.access_token
                   options.headers = {
                     'Authorization': `Bearer ${oauth.access_token}`,
                     'Content-Type': 'application/x-www-form-urlencoded'
@@ -248,7 +259,7 @@ class MALClient {
     this.secondLooks.add(signIn)
     if (oauth) {
       if (!query.token) {
-        this.userID = malToken
+        this.userID = malToken || (this.userID ? { ...this.userID, token: oauth.access_token, refresh: oauth.refresh_token, reauth: false } : null)
       }
       return oauth
     }
@@ -393,9 +404,10 @@ class MALClient {
       finish_date = `${currentDate.getFullYear()}-${padNumber(currentDate.getMonth() + 1)}-${padNumber(currentDate.getDate())}`
       start_date = `${dayAgo.getFullYear()}-${padNumber(dayAgo.getMonth() + 1)}-${padNumber(dayAgo.getDate())}`
     }
+    const mappedStatus = Helper.statusMap(variables.status)
     const updateData = {
-      status: Helper.statusMap(variables.status),
-      is_rewatching: variables.status?.includes('REPEATING'),
+      ...(mappedStatus ? { status: mappedStatus } : {}),
+      is_rewatching: Boolean(variables.status?.includes('REPEATING')),
       num_watched_episodes: variables.episode || 0,
       num_times_rewatched: variables.repeat || 0,
       score: variables.score || 0

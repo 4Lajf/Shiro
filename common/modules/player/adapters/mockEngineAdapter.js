@@ -3,7 +3,7 @@ import { getShaderPreset } from '../shaders.js'
 
 /**
  * Pure-JS synthetic `PlayerEngine` adapter used by:
- * - Node unit tests (`scripts/mpv-engine-selftest.mjs`, `scripts/mpv-syncplay-selftest.mjs`)
+ * - Node unit tests (`scripts/mpv-engine-selftest.mjs`)
  * - Dev UI Kit (`common/routes/showcase/scenes/PlayerScene.svelte`) so player states render
  *   instantaneously on a canvas without spawning native libmpv or recording a WebM blob.
  */

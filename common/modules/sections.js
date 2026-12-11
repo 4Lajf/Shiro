@@ -87,10 +87,10 @@ export default class SectionsManager {
             // anilist queries do not support mix and match, you have to use the same id includes as excludes, id_not_in cannot be used with idMal_in.
             if (search.hideMyAnime) animeFilter = userAnimeIds?.length ? (Helper.isAniAuth() ? { [hasHideSubs ? 'idMal_not' : 'id_not']: userAnimeIds.filter(Boolean) } : { idMal_not: userAnimeIds }) : {}
             else if (search.showMyAnime) animeFilter = { [Helper.isAniAuth() && !hasHideSubs ? 'id' : 'idMal']: userAnimeIds.filter(id => !hasHideSubs || dubLists?.dubbed?.includes(id)) }
-            return anilistClient.search({ page, perPage, ...hideSubs, ...animeFilter, ...SectionsManager.sanitiseObject(search) })
+            return anilistClient.search({ page, perPage, ...hideSubs, ...animeFilter, ...SectionsManager.sanitiseObject(search), ...(search?.homeRow ? { filterChinese: true } : {}) })
           })
         }
-        return anilistClient.search({ page, perPage, ...hideSubs, ...SectionsManager.sanitiseObject(search) })
+        return anilistClient.search({ page, perPage, ...hideSubs, ...SectionsManager.sanitiseObject(search), ...(search?.homeRow ? { filterChinese: true } : {}) })
       })
       return SectionsManager.wrapResponse(res, perPage, type)
     }
@@ -146,7 +146,23 @@ const debounceUpdate = debounce((value) => {
     }
   }
 }, 3_000)
-settings.subscribe((value) => debounceUpdate(value))
+let lastChineseAnime = settings.value.chineseAnime
+settings.subscribe((value) => {
+  debounceUpdate(value)
+  if (value.chineseAnime !== lastChineseAnime) {
+    lastChineseAnime = value.chineseAnime
+    for (const section of manager.sections) {
+      try {
+        if (!section.hide && section.preview.value) {
+          const perPage = section.isRSS && !section.isSchedule ? 12 : 50
+          section.preview.value = section.load(1, perPage, { ...section.variables, homeRow: true })
+        }
+      } catch (error) {
+        debug(`Failed to reload ${section.title} after Chinese anime filter changed:`, error)
+      }
+    }
+  }
+})
 
 function createSections () {
   const sectionFormat = (title) => (settings.value.homeSections.find(([t]) => t === title)?.[2] || [])
@@ -158,7 +174,7 @@ function createSections () {
         title,
         sort: 'N/A',
         format: ['N/A'],
-        load: (page = 1, perPage = 12) => RSSManager.getMediaForRSS(page, perPage, url),
+        load: (page = 1, perPage = 12, variables = {}) => RSSManager.getMediaForRSS(page, perPage, url, false, false, null, { homeRow: !!variables?.homeRow }),
         // Empty until the row is on screen: HomeSection's deferredLoad fills it, so a feed nobody shows is never downloaded.
         preview: writable(),
         variables: { disableSearch: true },
@@ -176,7 +192,7 @@ function createSections () {
           const changed = await RSSManager.getContentChanged(1, 12, url)
           if (changed) {
             gapMs = RSS_MIN_GAP_MS
-            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true, false, changed)
+            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true, false, changed, { homeRow: true })
           } else gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
         } catch (error) {
           gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
@@ -198,7 +214,7 @@ function createSections () {
         variables: { disableSearch: true },
         isRSS: true,
         isSchedule: true,
-        load: (page = 1, perPage = 50) => animeSchedule.getMediaForRSS(page, perPage, type),
+        load: (page = 1, perPage = 50, variables = {}) => animeSchedule.getMediaForRSS(page, perPage, type, { homeRow: !!variables?.homeRow }),
         // Empty until the row is on screen (HomeSection's deferredLoad): each preview is up to 7 AniList requests and 50 ani.zip lookups.
         preview: writable()
       }
@@ -466,7 +482,7 @@ export function updateSections(updateFeeds, manifest) {
     try {
       if (section.isSchedule && updateFeeds.includes(section.title)) {
         animeSchedule.feedChanged(section.title.includes('Subbed') ? 'Sub' : section.title.includes('Dubbed') ? 'Dub' : 'Hentai', false, true, manifest).then((changed) => {
-          if (changed && section.preview.value) section.preview.value = section.load(1, 50, section.variables)
+          if (changed && section.preview.value) section.preview.value = section.load(1, 50, { ...section.variables, homeRow: true })
         }).catch((error) => debug(`Failed to update ${section.title} feed, this is likely a temporary connection issue:`, error))
       }
     } catch (error) {
@@ -481,7 +497,7 @@ export async function updateRSS() {
     if (section.isRSS && !section.isSchedule && section.preview.value) {
       const url = settings.value.rssFeedsNew.find(([feedTitle]) => feedTitle === section.title)?.[1]
       if (url?.trim()) {
-        const loaded = RSSManager.getMediaForRSS(1, 12, url, false, true)
+        const loaded = RSSManager.getMediaForRSS(1, 12, url, false, true, null, { homeRow: true })
         if (!section.preview.value || !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
       }
     }

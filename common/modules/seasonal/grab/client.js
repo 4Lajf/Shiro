@@ -1080,17 +1080,25 @@ export function startGrabClient () {
 
 /**
  * Optional custom release index (`releaseIndexClient.js`): connects to the viewer-configured `releaseIndexUrl`
- * (empty by default) for served answers, shared seeder counts, and instant events. Turning the Shiru source off
- * disconnects it and sends nothing.
+ * (empty by default) for served answers and instant events. Turning the Shiru source off disconnects it,
+ * stops its background timers, and sends nothing.
  */
 function connectReleaseIndexEventStream () {
+  let watchModule = null
   appSettings.subscribe((s) => {
-    followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
+    const connected = followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
+    if (connected) {
+      // A release its site removed while the app was closed: asked about at start and once a day (removedReleaseWatch.js).
+      import('./removedReleaseWatch.js').then((mod) => {
+        watchModule = mod
+        if (releaseIndexClient()) mod.startRemovedReleaseChecks(() => releaseIndexClient())
+      }).catch(() => {})
+    } else {
+      watchModule?.stopRemovedReleaseChecks?.()
+    }
   })
   // The viewer said where downloads go: the episodes that waited for that answer are looked at again at once (downloadFolder.js).
   import('@/modules/downloadFolder.js').then(({ onFolderAnswer }) => onFolderAnswer(() => { checkNow().catch(() => {}) })).catch(() => {})
-  // A release its site removed while the app was closed: asked about at start and once a day (removedReleaseWatch.js).
-  import('./removedReleaseWatch.js').then(({ startRemovedReleaseChecks }) => startRemovedReleaseChecks(() => releaseIndexClient())).catch(() => {})
 }
 
 /** The server says a release was removed from its site: a download of it stops (removedReleaseWatch.js). @param {{ btih: string, site: string, restored: boolean }} removed */

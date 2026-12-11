@@ -170,7 +170,7 @@
 
   /** @param {string} filter */
   function chooseNoteFilter (filter) {
-    activeNoteFilter = filter
+    activeNoteFilter = filter !== 'all' && activeNoteFilter === filter ? 'all' : filter
     filterSheetOpen = false
   }
 

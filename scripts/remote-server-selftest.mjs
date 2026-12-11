@@ -846,13 +846,13 @@ await check('Android GitHub Releases updater picks best ABI/universal APK and re
   assert.equal(nightlyPick?.version, '6.10.0-beta.1')
 })
 
-await check('PC Remote Host serves built-in Web UI, controls active downloads, and saves TV screenshots', async () => {
+await check('PC Remote Host controls active downloads and saves TV screenshots (without Browser Web UI)', async () => {
   const actions = []
   const screenshots = []
   const srv = createRemoteHostServer({
     port: 19879,
     exposeMode: 'local',
-    serverName: 'WebUiHost',
+    serverName: 'RemoteHostActions',
     token: 'secret-web-token',
     enableDiscovery: false,
     onDownloadAction: async (req) => {
@@ -866,19 +866,13 @@ await check('PC Remote Host serves built-in Web UI, controls active downloads, a
   })
   const st = await srv.start()
   try {
-    // 1. Built-in Web UI at / and /web with zero token leakage and clickjacking protection headers
+    // 1. Non-API root path returns 404 (Browser Web UI removed)
     const home = await fetch(`${st.localUrl}/`)
-    assert.equal(home.status, 200)
-    assert.match(home.headers.get('content-type') || '', /text\/html/i)
-    assert.equal(home.headers.get('x-frame-options'), 'DENY')
-    assert.match(home.headers.get('content-security-policy') || '', /frame-ancestors 'none'/)
-    const html = await home.text()
-    assert.ok(html.includes('WebUiHost') && html.includes('Web Player'))
-    assert.equal(html.includes('secret-web-token'), false, 'Web UI HTML must never leak the Bearer token')
+    assert.equal(home.status, 404)
 
-    // 2. Capabilities advertise webUi, downloadControl, and screenshots
+    // 2. Capabilities advertise downloadControl and screenshots (and no webUi)
     const info = await fetch(`${st.localUrl}/remote/v1/info`).then((r) => r.json())
-    assert.equal(info.capabilities.webUi, true)
+    assert.equal(info.capabilities.webUi, undefined)
     assert.equal(info.capabilities.downloadControl, true)
     assert.equal(info.capabilities.screenshots, true)
 

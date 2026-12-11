@@ -9,6 +9,8 @@
  */
 import { resolveVerifiedTorrentStagePayload, normalizeTorrentInfoHash, expectedInfoHashMagnet } from './torrentPayload.js'
 import { directTorrentMetadataUrls } from './torrentId.js'
+import { bytesToBase64 } from '../../lib/base64.js'
+export { bytesToBase64 }
 
 /** A click is waited on by a person: one try per link, a short wait for an answer, then the magnet. */
 const CLICK_TRIES = 1
@@ -38,11 +40,4 @@ export async function clickedRowPayload (row, deps = {}) {
   if (!resolved.payload) return { id: '', kind: 'rejected', error: resolved.error }
   const wrong = resolved.mismatches?.[0]
   return { id: resolved.payload, kind: resolved.kind, ...(wrong ? { mismatch: { link: wrong.url, got: wrong.got, expected: hash } } : {}) }
-}
-
-/** .torrent bytes as the text a play hands the engine (`add(..., base64 = true)`). @param {Uint8Array} bytes */
-export function bytesToBase64 (bytes) {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
 }

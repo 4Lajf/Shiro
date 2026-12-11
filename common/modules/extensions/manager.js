@@ -182,29 +182,6 @@ function deleteCode(key, current) {
   for (const cacheKey of Object.keys(cache.extensions.value)) {
     if (cacheKey.startsWith(`${key}:`) && cacheKey !== current) cache.deleteEntry(caches.EXTENSIONS, cacheKey).catch(error => debug('Failed to delete obsolete extension code:', error))
   }
-  cache.deleteEntry(caches.EXTENSIONS, key).catch(error => debug('Failed to delete legacy extension code:', error))
-}
-
-/**
- * Migrates legacy code using the installed metadata before checking for newer manifests.
- * Existing versioned code takes precedence; legacy entries are removed only after a successful copy.
- *
- * @param {object} extensions The installed extension metadata, keyed by extension ID.
- * @returns {Promise<void>} Resolves after all available legacy entries have been processed.
- */
-async function migrateLegacyCode(extensions) {
-  await Promise.all(Object.values(extensions || {}).map(async extension => {
-    const key = getKey(extension)
-    if (extension.locale || !cache.getEntry(caches.EXTENSIONS, key)) return
-    try {
-      const code = await cache.cachedEntry(caches.EXTENSIONS, key, true)
-      if (typeof code !== 'string' || !code.trim()) return
-      if (!(await getCachedCode(extension))) await cacheCode(extension, code)
-      await cache.deleteEntry(caches.EXTENSIONS, key)
-    } catch (error) {
-      debug(`Failed to migrate cached extension code for ${key}:`, error)
-    }
-  }))
 }
 
 /**
@@ -979,7 +956,6 @@ class ExtensionManager {
    */
   async loadExtensions(extensions) {
     const generation = this.whenReady
-    await migrateLegacyCode(extensions)
     const extensionIds = Object.keys(extensions || {})
     if (!extensionIds?.length) {
       generation.resolve(true)
@@ -1168,7 +1144,6 @@ class ExtensionManager {
   async #runUpdateExtensions(currentExtensions, repositorySources) {
     this.#lastUpdateCheckAt = Date.now()
     const extensionIds = Object.keys(currentExtensions || {})
-    await migrateLegacyCode(currentExtensions)
     if (status.value === 'offline') return false
     if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false // owner R26: no site checked beside Shiru's own source
     try {
@@ -1563,7 +1538,7 @@ class ExtensionManager {
           const text = typeof res?.text === 'string' ? res.text : ''
           let json
           try { json = JSON.parse(text) } catch { json = {} }
-          postOnce({ ok: status >= 200 && status < 300, status, text, json })
+          postOnce({ ok: status >= 200 && status < 300, status, url: currentUrl, headers: res?.headers || {}, text, json })
           return
         }
         postOnce({ error: 'Too many redirects.' })

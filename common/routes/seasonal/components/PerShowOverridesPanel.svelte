@@ -342,10 +342,10 @@
                   {rowSummary(row)}
                 </div>
               </div>
-              <button type="button" class="btn btn-square btn-link text-muted p-5" aria-label="Edit" on:click={() => startEdit(row)}>
+              <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Edit" on:click={() => startEdit(row)}>
                 <Pencil size="1.35rem" />
               </button>
-              <button type="button" class="btn btn-square btn-link text-muted p-5" aria-label="Delete" on:click={() => deleteRow(row.id)}>
+              <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Delete" on:click={() => deleteRow(row.id)}>
                 <Trash2 size="1.35rem" />
               </button>
             </div>

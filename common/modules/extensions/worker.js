@@ -1,91 +1,107 @@
 import { expose, proxy } from 'comlink'
+import anitomyscript from 'anitomyscript'
 
-// Lock down same-origin storage & cross-context channels (both own properties and prototype getters)
-// before any third-party extension module is imported so extension code running inside this Web Worker
-// cannot read or tamper with Shiru's IndexedDB settings/caches.
-const BLOCKED_WORKER_APIS = [
-  'indexedDB',
-  'webkitIndexedDB',
-  'IDBFactory',
-  'IDBDatabase',
-  'IDBOpenDBRequest',
-  'caches',
-  'CacheStorage',
-  'BroadcastChannel',
-  'Worker',
-  'SharedWorker',
-  'XMLHttpRequest',
-  'EventSource',
-  'WebSocket',
-  'importScripts'
-]
-for (const apiName of BLOCKED_WORKER_APIS) {
-  let target = globalThis
-  while (target && target !== Object.prototype) {
-    if (Object.prototype.hasOwnProperty.call(target, apiName)) {
-      try {
-        Object.defineProperty(target, apiName, { value: undefined, writable: false, configurable: false })
-      } catch {}
-    }
-    target = Object.getPrototypeOf(target)
-  }
-  try {
-    Object.defineProperty(globalThis, apiName, { value: undefined, writable: false, configurable: false })
-  } catch {}
-}
-// Guard globalThis.fetch before any extension module code evaluates so extension top-level
-// imports cannot hit Capacitor's local file/HTTP proxy routes (including percent-encoded paths).
-if (typeof globalThis.fetch === 'function') {
-  const rawWorkerFetch = globalThis.fetch.bind(globalThis)
-  const CAP_INTERNAL_RX = /^\/_capacitor_(file|content|https?_interceptor)_/i
-  const isBlockedCapacitorPath = (pathname) => {
-    let cur = String(pathname || '')
-    for (let i = 0; i < 3; i++) {
-      if (CAP_INTERNAL_RX.test(cur)) return true
-      let decoded = cur
-      try { decoded = decodeURIComponent(cur) } catch { break }
-      if (decoded === cur) break
-      cur = decoded
-    }
-    return false
-  }
-  const workerOrigin = (() => {
-    try {
-      const loc = globalThis.location?.href || ''
-      if (!loc || loc.startsWith('blob:')) return ''
-      return new URL(loc).origin
-    } catch {
-      return ''
-    }
-  })()
-  globalThis.fetch = (input, init) => {
-    const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''))
-    try {
-      const parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
-      if (isBlockedCapacitorPath(parsed.pathname)) {
-        return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
-      }
-      if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') && !parsed.port) {
-        return Promise.reject(new Error('Blocked same-origin app route from extension worker'))
-      }
-    } catch {}
-    return rawWorkerFetch(input, init)
-  }
-}
-try {
-  if (globalThis.navigator) {
-    let navTarget = globalThis.navigator
-    while (navTarget && navTarget !== Object.prototype) {
-      if (Object.prototype.hasOwnProperty.call(navTarget, 'storage')) {
+// Pre-warm anitomyscript's WASM module before locking down XMLHttpRequest and same-origin
+// localhost fetch: Emscripten loads `anitomyscript.wasm` via XHR on Electron `file://` URLs
+// and via same-origin `fetch('http://localhost/...')` on Capacitor Android. Once instantiated,
+// `anitomyscript` caches its WASM instance in closure memory and never touches XHR/fetch again.
+// No third-party extension code is loaded until `initialize()` awaits `lockdownReady`.
+let lockedDown = false
+function lockdownWorker () {
+  if (lockedDown) return
+  lockedDown = true
+  // Lock down same-origin storage & cross-context channels (both own properties and prototype getters)
+  // before any third-party extension module is imported so extension code running inside this Web Worker
+  // cannot read or tamper with Shiru's IndexedDB settings/caches.
+  const BLOCKED_WORKER_APIS = [
+    'indexedDB',
+    'webkitIndexedDB',
+    'IDBFactory',
+    'IDBDatabase',
+    'IDBOpenDBRequest',
+    'caches',
+    'CacheStorage',
+    'BroadcastChannel',
+    'Worker',
+    'SharedWorker',
+    'XMLHttpRequest',
+    'EventSource',
+    'WebSocket',
+    'importScripts'
+  ]
+  for (const apiName of BLOCKED_WORKER_APIS) {
+    let target = globalThis
+    while (target && target !== Object.prototype) {
+      if (Object.prototype.hasOwnProperty.call(target, apiName)) {
         try {
-          Object.defineProperty(navTarget, 'storage', { value: undefined, writable: false, configurable: false })
+          Object.defineProperty(target, apiName, { value: undefined, writable: false, configurable: false })
         } catch {}
       }
-      navTarget = Object.getPrototypeOf(navTarget)
+      target = Object.getPrototypeOf(target)
     }
-    Object.defineProperty(globalThis.navigator, 'storage', { value: undefined, writable: false, configurable: false })
+    try {
+      Object.defineProperty(globalThis, apiName, { value: undefined, writable: false, configurable: false })
+    } catch {}
   }
-} catch {}
+  // Guard globalThis.fetch before any extension module code evaluates so extension top-level
+  // imports cannot hit Capacitor's local file/HTTP proxy routes (including percent-encoded paths).
+  if (typeof globalThis.fetch === 'function') {
+    const rawWorkerFetch = globalThis.fetch.bind(globalThis)
+    const CAP_INTERNAL_RX = /^\/_capacitor_(file|content|https?_interceptor)_/i
+    const isBlockedCapacitorPath = (pathname) => {
+      let cur = String(pathname || '')
+      for (let i = 0; i < 3; i++) {
+        if (CAP_INTERNAL_RX.test(cur)) return true
+        let decoded = cur
+        try { decoded = decodeURIComponent(cur) } catch { break }
+        if (decoded === cur) break
+        cur = decoded
+      }
+      return false
+    }
+    const workerOrigin = (() => {
+      try {
+        const loc = globalThis.location?.href || ''
+        if (!loc || loc.startsWith('blob:')) return ''
+        return new URL(loc).origin
+      } catch {
+        return ''
+      }
+    })()
+    globalThis.fetch = (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : String(input || ''))
+      try {
+        const parsed = new URL(rawUrl, globalThis.location?.href || 'https://localhost/')
+        if (isBlockedCapacitorPath(parsed.pathname)) {
+          return Promise.reject(new Error('Blocked Capacitor internal route from extension worker'))
+        }
+        if (workerOrigin && parsed.origin === workerOrigin && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') && !parsed.port) {
+          return Promise.reject(new Error('Blocked same-origin app route from extension worker'))
+        }
+      } catch {}
+      return rawWorkerFetch(input, init)
+    }
+  }
+  try {
+    if (globalThis.navigator) {
+      let navTarget = globalThis.navigator
+      while (navTarget && navTarget !== Object.prototype) {
+        if (Object.prototype.hasOwnProperty.call(navTarget, 'storage')) {
+          try {
+            Object.defineProperty(navTarget, 'storage', { value: undefined, writable: false, configurable: false })
+          } catch {}
+        }
+        navTarget = Object.getPrototypeOf(navTarget)
+      }
+      Object.defineProperty(globalThis.navigator, 'storage', { value: undefined, writable: false, configurable: false })
+    }
+  } catch {}
+}
+
+const lockdownReady = Promise.resolve()
+  .then(() => anitomyscript('[Shiru] Warmup - 01 [1080p].mkv'))
+  .catch(() => null)
+  .finally(() => { lockdownWorker() })
 
 /** @typedef {import('../../../extensions').TorrentQuery} Options */
 /** @typedef {import('../../../extensions').TorrentResult} Result */
@@ -135,6 +151,8 @@ class Worker {
     this.type = type
     this.module = module
     try {
+      await Promise.race([lockdownReady, this.#terminated()])
+      lockdownWorker()
       let source
       if (id.startsWith('extension:')) source = (await Promise.race([import(/* webpackIgnore: true */ module), this.#terminated()])).default
       else {
@@ -146,22 +164,16 @@ class Worker {
           URL.revokeObjectURL(blobUrl)
         }
       }
-      source.anitomyscript = (await Promise.race([import('anitomyscript'), this.#terminated()])).default
+      source.anitomyscript = anitomyscript
       if (Object.keys(opts.settings ?? {}).length) source.settings = opts.settings
       this.id = id
       this.source = source
 
       let validated = false
-      if (opts.desktopFetchBridge && !opts.bypassCORS) {
-        globalThis.fetch = createDesktopBridge(globalThis.fetch.bind(globalThis))
+      if (opts.desktopFetchBridge || opts.bypassCORS) {
+        globalThis.fetch = createFetchBridge(globalThis.fetch.bind(globalThis))
       }
-      if (opts.bypassCORS) {
-        try { validated = await Promise.race([this.source.validate(), this.#terminated()]) } catch {}
-        if (!validated) {
-          globalThis.fetch = createBridge() // hacky Android workaround for Access-Control-Allow-Origin error.
-          validated = await Promise.race([this.source.validate(), this.#terminated()])
-        }
-      } else validated = await Promise.race([this.source.validate(), this.#terminated()])
+      validated = await Promise.race([this.source.validate(), this.#terminated()])
       if (!validated) return { error: 'The content source appears to be unreachable.' }
 
       return { validated: true }
@@ -219,7 +231,6 @@ class Worker {
     const cacheKey = JSON.stringify({ options, types })
     const cached = this.cache.get(cacheKey)
     if (cached && (((Date.now() - cached.timestamp) <= 90000) || !online)) {
-      console.debug(`worker:${this.id} The previously cached extension results are less than two minutes old, returning cached results...`)
       return cached.query
     }
 
@@ -292,7 +303,6 @@ class Worker {
     const cacheKey = `list:${JSON.stringify(options)}`
     const cached = !sourceOptions.fresh ? this.cache.get(cacheKey) : null
     if (cached && (((Date.now() - cached.timestamp) <= 90000) || !online)) {
-      console.debug(`worker:${this.id} Returning cached structured list...`)
       return cached.query
     }
 
@@ -348,55 +358,38 @@ class Worker {
 }
 
 /**
- * Creates a simple fetch bridge for workers that forwards requests to the main thread.
- * Used for bypassing CORS by letting the main thread perform the request.
- *
- * @returns {function(string, RequestInit=): Promise<{ok: boolean, status: number, text: function(): Promise<string>, json: function(): Promise<any>}>}
- * A function that works like fetch but runs through the main thread.
- */
-function createBridge() {
-  const pending = new Map()
-  let counter = 0
-
-  /**
-   * Handles fetch results sent back from the main thread.
-   * Matches them to pending requests and resolves/rejects accordingly.
-   */
-  self.addEventListener('message', (event) => {
-    const { type, requestId, ok, status, text, json, error } = event.data || {}
-    if (type !== 'RESULT') return
-    if (!pending.has(requestId)) return
-    const { resolve, reject } = pending.get(requestId)
-    pending.delete(requestId)
-    if (error) reject(new Error(error))
-    else  resolve({ ok, status, text: async () => text, json: async () => json })
-  })
-
-  /** Sends a fetch request to the main thread and waits for the result. */
-  return async function bridge(url, options = {}) {
-    const requestId = `fetch-${++counter}`
-    postMessage({ type: 'FETCH', requestId, url, options })
-    return new Promise((resolve, reject) => pending.set(requestId, { resolve, reject }))
-  }
-}
-
-/**
- * Desktop Electron fetch wrapper for packaged production builds (`webSecurity: true`):
- * - Uses native `fetch` directly for local/Tailscale/non-HTTP URLs (preserving live NDJSON streaming
+ * CORS-fallback fetch wrapper for packaged desktop Electron (`webSecurity: true`) and Android Capacitor:
+ * - Uses native `fetch` directly for local/LAN/Tailscale/non-HTTP URLs (preserving live NDJSON streaming
  *   on local index servers which send `Access-Control-Allow-Origin: *`) and for public CORS-enabled APIs.
- * - Transparently falls back to Electron main's public-only `extensionFetch` proxy whenever a public
- *   origin fails native `fetch` with a CORS `TypeError`, remembering that origin for the session.
- * - Constructs a real Web Standard `Response` from the main-process bytes + headers.
+ * - Transparently falls back to the main-thread public-only `FETCH` proxy (`extensionFetch` on Electron
+ *   and IP-pinned `RemoteDiscovery.extensionFetch` on Android) whenever a public origin fails native
+ *   `fetch` with a CORS `TypeError`, remembering that origin for the session. This works even when an
+ *   extension's `validate()` performs no network calls (e.g. live-search mode).
+ * - Constructs a real Web Standard `Response` from either `body` (`Uint8Array`) or `text` (`string`).
  *
  * @param {typeof fetch} nativeFetch
  */
-function createDesktopBridge(nativeFetch) {
+function createFetchBridge(nativeFetch) {
   const pending = new Map()
   const proxiedOrigins = new Set()
   let counter = 0
 
+  const safeResponseHeaders = (raw) => {
+    const out = new Headers()
+    if (!raw) return out
+    const entries = Array.isArray(raw) ? raw : (typeof raw === 'object' ? Object.entries(raw) : [])
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length < 2) continue
+      const k = String(entry[0] || '').trim()
+      const v = entry[1]
+      if (!k || v == null) continue
+      try { out.append(k, Array.isArray(v) ? v.join(', ') : String(v)) } catch {}
+    }
+    return out
+  }
+
   self.addEventListener('message', (event) => {
-    const { type, requestId, status, statusText, url, headers, body, error } = event.data || {}
+    const { type, requestId, status, statusText, url, headers, body, text, error } = event.data || {}
     if (type !== 'RESULT') return
     if (!pending.has(requestId)) return
     const { resolve, reject } = pending.get(requestId)
@@ -407,10 +400,11 @@ function createDesktopBridge(nativeFetch) {
     }
     const statusCode = Number(status) || 200
     const noBodyStatus = statusCode === 204 || statusCode === 205 || statusCode === 304
-    const res = new Response(noBodyStatus ? null : (body || new Uint8Array(0)), {
+    const payload = noBodyStatus ? null : (body !== undefined ? body : (typeof text === 'string' ? text : new Uint8Array(0)))
+    const res = new Response(payload, {
       status: statusCode,
       statusText: statusText || '',
-      headers: Array.isArray(headers) ? headers : undefined
+      headers: safeResponseHeaders(headers)
     })
     if (url) {
       try { Object.defineProperty(res, 'url', { value: url }) } catch {}

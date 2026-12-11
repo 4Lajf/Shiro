@@ -8,6 +8,7 @@
    */
   import { onDestroy } from 'svelte'
   import { scrimFade, modalPop, smoothSlide as slide } from '@/modules/motion.js'
+  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import { Zap, Shield, Copy, Check, RefreshCw, TriangleAlert, CircleCheck, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
@@ -172,11 +173,6 @@
 
   function runInBackground () {
     closeExtensionSetup()
-  }
-
-  function portal (node) {
-    document.body.appendChild(node)
-    return { destroy () { node.parentNode?.removeChild(node) } }
   }
 
   function onKey (/** @type {KeyboardEvent} */ e) {
@@ -955,7 +951,7 @@
   }
   .setup-btn-primary {
     background: #fff;
-    color: #17191c;
+    color: hsl(var(--dark-color-hsl));
   }
   .setup-btn-primary:hover:not(:disabled) {
     background: #e6e7ea;

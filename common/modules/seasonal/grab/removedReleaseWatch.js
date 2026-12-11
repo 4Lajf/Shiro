@@ -94,3 +94,10 @@ export function startRemovedReleaseChecks (client) {
   timer = setTimeout(run, FIRST_CHECK_MS)
   timer?.unref?.()
 }
+
+export function stopRemovedReleaseChecks () {
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+}

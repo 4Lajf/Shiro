@@ -6,7 +6,6 @@
   --base-html-font-size: calc(var(--default-html-font-size) * var(--ui-scale));
   --base-html-font-size-1600: calc(var(--default-html-font-size-1600) * var(--ui-scale));
   --base-html-font-size-1920: calc(var(--default-html-font-size-1920) * var(--ui-scale));
-  --tooltip-width: 17rem;
   --card-border-width: 0;
   --sidebar-border-width: 0;
   --input-border-width: 0;
@@ -70,8 +69,6 @@
   --warning-color: hsl(var(--warning-color-hsl)) !important;
   --warning-color-dim-hsl: var(--warning-color-base-hue), var(--warning-color-base-saturation), 31%;
   --warning-color-dim: hsl(var(--warning-color-dim-hsl)) !important;
-  --warning-color-very-dim-hsl: var(--warning-color-base-hue), var(--warning-color-base-saturation), 19%;
-  --warning-color-very-dim: hsl(var(--warning-color-very-dim-hsl)) !important;
   --error-color-hue: 0deg;
   --error-color-saturation: 89%;
   --error-hsl: var(--error-color-hue), var(--error-color-saturation), 15%;
@@ -100,8 +97,6 @@
   --tertiary-color-light: hsl(var(--tertiary-color-light-hsl)) !important;
   --tertiary-color-very-light-hsl: var(--tertiary-color-hue), var(--tertiary-color-saturation), 79%;
   --tertiary-color-very-light: hsl(var(--tertiary-color-very-light-hsl)) !important;
-  --tertiary-color-dim-hsl: var(--tertiary-color-hue), var(--tertiary-color-saturation), 30%;
-  --tertiary-color-dim: hsl(var(--tertiary-color-dim-hsl)) !important;
   --quaternary-color: #98C379 !important;
   --quinary-color: #D7060A !important;
   --senary-color: #FFD600 !important;
@@ -119,7 +114,7 @@
 
   --dark-color-glass: hsla(var(--dark-color-hsl), .8);
   --border-color-sp: hsla(var(--gray-color-dim-hsl), 0.2);
-  --dm-input-border-color: none;
+  --dm-input-border-color: transparent;
   --dm-link-text-color: var(--dm-muted-text-color) !important;
   --dm-link-text-color-hover: var(--dm-text-color) !important;
   --skeleton-swipe-background: var(--dark-color-light);
@@ -155,12 +150,6 @@
       U+FFFC-FFFD, U+1F16A-1F16B;
 }
 
-@font-face {
-  font-family: "Twemoji";
-  src: /* webpackIgnore: true */ url(Twemoji.ttf) format("truetype");
-  unicode-range: U+1F1E6-1F1FF;
-}
-
 .dark-mode {
   background-color: var(--dark-color) !important;
 }
@@ -189,9 +178,6 @@
 }
 .hm-20 {
   min-height: 20rem !important;
-}
-.mh-full {
-  max-height: 100%;
 }
 
 .w-20 {
@@ -646,7 +632,7 @@
   color: var(--gray-color-light);
 }
 
-/* Plain highlights only (owner 2026-11-02): quartermoon underlines every link on hover (`a:hover`); no link here does. A link's
+/* Plain highlights only (owner 2026-11-02): no link here underlines on hover (`a:hover`). A link's
    hover is its brighter colour alone. */
 a:hover {
     text-decoration: none;
@@ -715,10 +701,6 @@ a:hover {
   margin-bottom: .3rem !important;
 }
 
-.pt-28px {
-  padding-top: 28px;
-}
-
 .pb-1 {
   padding-bottom: .1rem !important;
 }
@@ -757,9 +739,6 @@ a:hover {
 
 .h-10 {
   height: 1rem !important;
-}
-.h-25 {
-  height: 2.5rem !important;
 }
 
 .fit-content {
@@ -1336,20 +1315,12 @@ img[src=''], img[src=' '] {
   6% { transform: rotate(10deg); }
 }
 
-.load-in {
-  animation: .4s ease 0s 1 load-in;
-}
 /* Pause CSS animations while the window is minimized/hidden in the tray without throttling canvas PiP or timers. */
 body.window-minimized,
 body.window-minimized *,
 body.window-minimized *::before,
 body.window-minimized *::after {
   animation-play-state: paused !important;
-}
-@keyframes load-in {
-  0% { transform: translateY(1.5rem) scale(0.98) }
-  60% { transform: translateY(-0.25rem) scale(1.015) }
-  100% { transform: none }
 }
 
 @keyframes skeleton-swipe {
@@ -1383,10 +1354,6 @@ body.window-minimized *::after {
 
 .will-transform {
   will-change: transform;
-}
-
-.align-content-start {
-  align-content: start;
 }
 
 .cover-img {
@@ -1464,9 +1431,6 @@ body.window-minimized *::after {
 .mr-40 {
   margin-right: 4rem !important;
 }
-.mr-50 {
-  margin-right: 5rem;
-}
 
 .opacity-transition-hack {
   top: -1px;
@@ -1517,7 +1481,7 @@ body.window-minimized *::after {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  button:not([disabled]):not(.card-menu-item), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .progressive:not([disabled]), .long-button:not([disabled]) {
+  button:not([disabled]):not(.card-menu-item), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .long-button:not([disabled]) {
     transition: scale 0.2s ease;
   }
   button.bg-dark:not([disabled]):hover {
@@ -1526,16 +1490,13 @@ body.window-minimized *::after {
   button.bg-dark-light:not([disabled]):hover {
     background: var(--dark-color-very-light) !important;
   }
-  .progressive:not([disabled]):hover {
-    background: var(--gray-color-light) !important;
-  }
   .icon.text-white:not([disabled]):hover, .icon.text-muted:not([disabled]):hover > svg, .button:not([disabled]):hover > svg {
     color: var(--white-color-dim) !important;
   }
   .icon.text-dark-light:not([disabled]):hover > svg {
     color: var(--white-color-very-dim) !important;
   }
-  .icon.text-white:not([disabled]):hover > svg, .icon.text-dark-light:not([disabled]):hover > svg, .button:not([disabled]):hover > svg, .progressive:not([disabled]):hover {
+  .icon.text-white:not([disabled]):hover > svg, .icon.text-dark-light:not([disabled]):hover > svg, .button:not([disabled]):hover > svg {
     scale: 1.15;
   }
   button:not([disabled]):not(.long-button):not(.card-menu-item):not(.ep-btn):not(.tab):not(.sort-btn):hover {
@@ -1549,7 +1510,7 @@ body.window-minimized *::after {
   }
 }
 
-/* Modern, centered toggles across all dark surfaces (replaces Quartermoon's misaligned default pill switch). */
+/* Modern, centered toggles across all dark surfaces. */
 .custom-switch {
   min-height: 2.4rem;
   justify-content: center;
@@ -1830,7 +1791,7 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   width: 0;
   height: 0;
 }
-/* Sleek custom toggle switch sizing on phone (compact pill, no bloated Quartermoon stretch) */
+/* Sleek custom toggle switch sizing on phone. */
 :root.phone:not(.tv) .custom-switch label::before {
   width: 36px !important;
   height: 20px !important;

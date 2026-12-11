@@ -1,14 +1,44 @@
 <script>
-  import { onDestroy, afterUpdate, tick } from 'svelte'
+  import { onDestroy, afterUpdate } from 'svelte'
   import { page } from '@/modules/navigation.js'
-  import { COMMON } from '@/modules/bridge.js'
   import { files as playerFiles } from '@/components/MediaHandler.svelte'
-  import { state as lobbyState, leaveLobby, invite } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import {
+    state as lobbyState,
+    directShareStatus,
+    leaveLobby,
+    invite,
+    shareLocalVideoInLobby,
+    shareCurrentLocalVideoInLobby,
+    openLocalVideoInLobby,
+    openLocalEpisodeInLobby,
+    switchToHostCopyInLobby,
+    stopDirectShareInLobby,
+    retryDirectShareInLobby
+  } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import { DIRECT_SHARE_NOTICE_BODY } from '@/modules/w2g/directShare.js'
+  import { completedTorrents, seedingTorrents } from '@/modules/torrent.js'
+  import { libraryDiskMap } from '@/modules/library/diskMap.js'
+  import { mediaCache } from '@/modules/cache.js'
+  import { collectLocalEpisodes, findBestLocalMatch, evaluatePeerMismatch } from '@/modules/syncplay/episodeMatch.js'
   import { humanTime } from '@/modules/humanDate.js'
-  import { sanitizePeerAvatarUrl } from '@/modules/util.js'
+  import {
+    LOBBY_HOST_EVENTS,
+    isLobbyHost,
+    noLobbyHostKnown,
+    canMakeLobbyHost,
+    peerInitials as initials,
+    peerAvatarUrl as avatarUrl,
+    openPeerProfile as openProfile
+  } from '@/modules/w2g/lobbyUi.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { drawerSlide } from '@/modules/motion.js'
-  import { keepsArrowKey } from '@/modules/lib/dpadChoice.js'
+  import {
+    drawerSide,
+    focusPanelFirstControl,
+    restorePanelFocus,
+    stopUnlessArrow,
+    markSidePanel
+  } from '@/modules/player/sidePanel.js'
   import {
     HOST_MARK,
     MAKE_HOST,
@@ -16,7 +46,7 @@
     NOT_DOWNLOADED_BUTTON,
     FINDING_HOST
   } from '@/modules/lobbyHostWords.js'
-  import { SendHorizontal, DoorOpen, Link2, ExternalLink, X } from 'lucide-svelte'
+  import { SendHorizontal, DoorOpen, Link2, ExternalLink, X, FolderOpen, TriangleAlert, RefreshCcw, Library, Film, Play, Search } from 'lucide-svelte'
 
   export let open = false
   export let miniplayer = false
@@ -32,25 +62,14 @@
   let listening = null
   let previousFocus = null
   let wasOpen = false
-
-  function drawerSide () {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 768px) and (orientation: portrait)')?.matches) {
-      return 'bottom'
-    }
-    return 'right'
-  }
+  let libraryPickerOpen = false
+  let libraryQuery = ''
+  let openingLocalFile = false
 
   function restorePreviousFocus () {
     const target = previousFocus
     previousFocus = null
-    if (target && target.isConnected) {
-      try { target.focus() } catch {}
-    }
-  }
-
-  async function focusPanelFirstControl () {
-    await tick()
-    panelEl?.querySelector('button:not(:disabled), input:not(:disabled)')?.focus?.()
+    restorePanelFocus(target)
   }
 
   function trackOpenChange (isOpen) {
@@ -58,7 +77,7 @@
       previousFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null
-      if (SUPPORTS.isTV) focusPanelFirstControl()
+      if (SUPPORTS.isTV) focusPanelFirstControl(panelEl)
     }
     wasOpen = isOpen
   }
@@ -74,24 +93,125 @@
   $: messagesStore = client?.messages
   $: declinedStore = client?.declinedPick
   $: transportStore = client?.transport
+  $: peerFilesStore = client?.peerFiles
+  $: hostPickStore = client?.hostPick
+  $: useOwnCopyStore = client?.useOwnCopy
   $: peers = peersStore ? $peersStore : {}
   $: messages = messagesStore ? $messagesStore : []
   $: declined = declinedStore ? $declinedStore : null
   $: transportMode = transportStore ? $transportStore : 'connecting'
+  $: peerFiles = peerFilesStore ? $peerFilesStore : {}
+  $: hostPick = hostPickStore ? $hostPickStore : null
+  $: useOwnCopy = useOwnCopyStore ? $useOwnCopyStore : false
   $: transportLabel = transportMode === 'p2p'
     ? 'Peer-to-peer fallback'
     : transportMode === 'connecting'
       ? 'Connecting…'
       : 'Connected'
   $: peerCount = Object.keys(peers).length
+  $: isSelfHost = hostChanges >= 0 && client?.isHost === true
+  $: canShareLocalFile = !SUPPORTS.isAndroid && isSelfHost
+  $: hasOpenLocalFile = Array.isArray($playerFiles) && $playerFiles.some((f) => f?.localFile && f?.url)
+  $: activeLocalPath = Array.isArray($playerFiles) ? ($playerFiles.find((f) => f?.localFile)?.path || '') : ''
+  $: selfPeerKey = String(client?.self?.id ?? '')
+  $: ownFile = peerFiles[selfPeerKey] || null
+  $: directStatus = $directShareStatus
+  $: directPathLabel = directStatus.role === 'host'
+    ? (directStatus.connectedPeers > 0
+      ? (directStatus.path === 'relay'
+        ? `Sharing · ${directStatus.connectedPeers} via relay`
+        : `Sharing · ${directStatus.connectedPeers} connected`)
+      : 'Sharing · waiting for peers')
+    : directStatus.state === 'available'
+      ? 'Using your own copy'
+      : directStatus.state === 'connecting'
+        ? 'Connecting to host…'
+        : directStatus.state === 'connected'
+          ? (directStatus.path === 'relay' ? 'Streaming via relay' : 'Direct stream')
+          : directStatus.state === 'failed'
+            ? 'Direct stream failed'
+            : ''
+  $: localEpisodes = (open && !miniplayer && client)
+    ? collectLocalEpisodes({
+        diskMap: $libraryDiskMap,
+        completedTorrents: $completedTorrents,
+        seedingTorrents: $seedingTorrents,
+        mediaCache: $mediaCache
+      })
+    : []
+  $: filteredLibrary = (() => {
+    const q = libraryQuery.trim().toLowerCase()
+    const list = q
+      ? localEpisodes.filter((item) => item.name.toLowerCase().includes(q) || (item.title && item.title.toLowerCase().includes(q)))
+      : localEpisodes
+    return list.slice(0, 24)
+  })()
+  $: localMatchForHost = (() => {
+    if (!open || miniplayer || !client || isSelfHost || !localEpisodes.length) return null
+    const candidates = localEpisodes.filter((item) => item.name !== ownFile?.name && (!activeLocalPath || item.path !== activeLocalPath))
+    if (!candidates.length) return null
+    const targets = []
+    if (directStatus.file?.name) targets.push({ name: directStatus.file.name, size: Number(directStatus.file.size) || 0 })
+    if (hostPick?.name) targets.push({ name: hostPick.name, size: 0 })
+    for (const [peerId, info] of Object.entries(peerFiles || {})) {
+      if (peerId === selfPeerKey || !info?.name) continue
+      if (isHost(peerId, hostChanges)) targets.unshift({ name: info.name, size: Number(info.size) || 0 })
+      else targets.push({ name: info.name, size: Number(info.size) || 0 })
+    }
+    for (const target of targets) {
+      const hit = findBestLocalMatch(target.name, candidates, target.size)
+      if (hit?.candidate) return hit
+    }
+    return null
+  })()
+
+  function peerMismatch (peerId, file, myFile = ownFile) {
+    if (!file?.name || !myFile?.name || peerId === selfPeerKey) return { text: '', warn: false }
+    return evaluatePeerMismatch({
+      user: { name: peerId, file: file.name, duration: Number(file.duration) || 0, size: Number(file.size) || 0 },
+      selfUsername: selfPeerKey,
+      ownFile: myFile.name,
+      ownDuration: Number(myFile.duration) || 0,
+      ownSize: Number(myFile.size) || 0
+    })
+  }
+
+  async function handleOpenOwnFile () {
+    if (openingLocalFile) return
+    openingLocalFile = true
+    try {
+      await openLocalVideoInLobby({ navigate: false })
+    } finally {
+      openingLocalFile = false
+    }
+  }
+
+  async function handleOpenCandidate (candidate) {
+    if (!candidate || openingLocalFile) return
+    openingLocalFile = true
+    try {
+      const res = await openLocalEpisodeInLobby(candidate, { navigate: false })
+      if (res?.ok) libraryPickerOpen = false
+    } finally {
+      openingLocalFile = false
+    }
+  }
+
+  async function handleHostShareClick () {
+    if (hasOpenLocalFile && directStatus.role !== 'host') {
+      await shareCurrentLocalVideoInLobby()
+    } else {
+      await shareLocalVideoInLobby()
+    }
+  }
 
   const hostChanged = () => { hostChanges++ }
   function listenTo (nextClient) {
     if (nextClient === listening) return
-    for (const type of ['host', 'members', 'reach']) listening?.removeEventListener?.(type, hostChanged)
+    for (const type of LOBBY_HOST_EVENTS) listening?.removeEventListener?.(type, hostChanged)
     listening?.shownInPage?.(false)
     listening = nextClient
-    for (const type of ['host', 'members', 'reach']) listening?.addEventListener?.(type, hostChanged)
+    for (const type of LOBBY_HOST_EVENTS) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
     lastSeenMsgCount = 0
     lastScrolledCount = 0
@@ -101,7 +221,10 @@
   onDestroy(() => listenTo(null))
 
   $: if (!client && open) open = false
-  $: if (!open) lastScrolledCount = 0
+  $: if (!open) {
+    lastScrolledCount = 0
+    libraryPickerOpen = false
+  }
   $: if (open) {
     unreadCount = 0
     lastSeenMsgCount = messages.length
@@ -118,19 +241,9 @@
     }
   })
 
-  function isHost (peerId, _changes) {
-    if (!client) return false
-    if (peerId === String(client.self?.id)) return client.isHost === true
-    return !!client.hostId && client.memberIdOf(peerId) === client.hostId
-  }
-
-  function noHostKnown (_changes) {
-    return !!client && client.isHost !== true && !client.hostId
-  }
-
-  function canMakeHost (peerId, _changes) {
-    return !!client && client.isHost === true && peerId !== String(client.self?.id) && client.canMakeHost(client.memberIdOf(peerId))
-  }
+  const isHost = (peerId, _changes) => isLobbyHost(client, peerId)
+  const noHostKnown = (_changes) => noLobbyHostKnown(client)
+  const canMakeHost = (peerId, _changes) => canMakeLobbyHost(client, peerId)
 
   function groupMessages (list) {
     if (!list?.length) return []
@@ -147,21 +260,6 @@
     return grouped
   }
 
-  function initials (user) {
-    const label = String(user?.name || 'A').trim()
-    return label ? label.slice(0, 1).toUpperCase() : 'A'
-  }
-
-  function avatarUrl (user) {
-    return sanitizePeerAvatarUrl(user?.avatar?.medium) || sanitizePeerAvatarUrl(user?.picture) || ''
-  }
-
-  function openProfile (user) {
-    if (!user?.name) return
-    const isAl = Boolean(sanitizePeerAvatarUrl(user?.avatar?.medium))
-    COMMON.openURI((isAl ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(String(user.saidName ?? user.name)))
-  }
-
   function sendMessage () {
     const text = draft.trim()
     if (!text || !client) return
@@ -171,12 +269,6 @@
 
   // Arrow keys go on to the app's remote handler, so a TV remote can leave the chat field and move between the panel's
   // buttons; only a caret move inside typed text keeps them, and on Android never, as everywhere else in the app (look of 3 Dec).
-  const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
-  function stopUnlessArrow (e) {
-    if (ARROW_KEYS.includes(e.key) && (SUPPORTS.isAndroid || !keepsArrowKey(e.target, e.key))) return
-    e.stopPropagation()
-  }
-
   function onDraftKey (e) {
     stopUnlessArrow(e)
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -213,14 +305,6 @@
       page.navigateTo(page.WATCH_TOGETHER)
     } else {
       restorePreviousFocus()
-    }
-  }
-  function markSidePanel () {
-    document.body.classList.add('has-wt-side-panel')
-    return {
-      destroy () {
-        if (!document.querySelector('.wt-side-panel')) document.body.classList.remove('has-wt-side-panel')
-      }
     }
   }
 </script>
@@ -266,12 +350,61 @@
     <section class='ol-section' aria-label='Lobby members'>
       <div class='ol-section-head'>
         <span>Members <span class='ol-count'>{peerCount}</span></span>
+        <div class='ol-head-tools'>
+          {#if !SUPPORTS.isAndroid}
+            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' title='Open your own local video file and stay in sync' disabled={openingLocalFile} on:click={handleOpenOwnFile}>
+              <Film size='1.25rem' /><span>Own file</span>
+            </button>
+          {/if}
+          <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' class:is-active={libraryPickerOpen} title='Pick a local episode from your Library' on:click={() => { libraryPickerOpen = !libraryPickerOpen }}>
+            <Library size='1.25rem' /><span>Library</span>
+          </button>
+          {#if canShareLocalFile}
+            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' title={hasOpenLocalFile && directStatus.role !== 'host' ? 'Stream your currently open local file to guests' : 'Choose a local file to stream to guests'} on:click={handleHostShareClick}>
+              <FolderOpen size='1.25rem' /><span>{hasOpenLocalFile && directStatus.role !== 'host' ? 'Share open' : 'Share'}</span>
+            </button>
+          {/if}
+        </div>
       </div>
+      {#if libraryPickerOpen}
+        <div class='ol-lib-picker'>
+          <div class='ol-lib-search-row'>
+            <Search size='1.3rem' class='ol-lib-ico' aria-hidden='true' />
+            <input
+              type='text'
+              class='form-control ol-lib-input tv-focus-input'
+              aria-label='Filter Library episodes'
+              placeholder='Filter downloaded episodes…'
+              bind:value={libraryQuery}
+              autocomplete='off'
+              on:keydown={stopUnlessArrow}
+            />
+          </div>
+          <div class='ol-lib-list'>
+            {#if filteredLibrary.length}
+              {#each filteredLibrary as item (item.id)}
+                <button type='button' class='ol-lib-row tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(item)}>
+                  <span class='ol-lib-title text-truncate'>
+                    {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
+                  </span>
+                  {#if item.title}
+                    <span class='ol-lib-sub text-truncate'>{item.name}</span>
+                  {/if}
+                </button>
+              {/each}
+            {:else}
+              <div class='ol-lib-empty'>{localEpisodes.length ? 'No matching episodes.' : 'No downloaded episodes in Library yet.'}</div>
+            {/if}
+          </div>
+        </div>
+      {/if}
       {#if noHostKnown(hostChanges)}
         <div class='ol-status' role='status'>{FINDING_HOST}</div>
       {/if}
       <div class='ol-members'>
         {#each Object.entries(peers) as [peerId, { user }] (peerId)}
+          {@const pFile = peerFiles[peerId]}
+          {@const mismatch = peerMismatch(peerId, pFile, ownFile)}
           <div class='ol-member'>
             {#if avatarUrl(user)}
               <img class='ol-avatar' src={avatarUrl(user)} alt='' />
@@ -279,9 +412,17 @@
               <span class='ol-avatar ol-avatar-fallback'>{initials(user)}</span>
             {/if}
             <div class='ol-member-info'>
-              <span class='ol-member-name text-truncate'>{user?.name || 'Anonymous'}</span>
-              {#if isHost(peerId, hostChanges)}
-                <span class='ol-chip'>{HOST_MARK}</span>
+              <div class='ol-member-top'>
+                <span class='ol-member-name text-truncate'>{user?.name || 'Anonymous'}</span>
+                {#if isHost(peerId, hostChanges)}
+                  <span class='ol-chip'>{HOST_MARK}</span>
+                {/if}
+                {#if mismatch.text}
+                  <span class='ol-file-tag' class:is-warn={mismatch.warn}>{mismatch.text}</span>
+                {/if}
+              </div>
+              {#if pFile?.name}
+                <div class='ol-member-file text-truncate' title={pFile.name}>{pFile.name}</div>
               {/if}
             </div>
             <div class='ol-member-actions'>
@@ -298,6 +439,78 @@
         {/each}
       </div>
     </section>
+
+    {#if directStatus.role !== 'idle' && directStatus.file}
+      <section class='ol-section ol-direct-box' aria-label='Direct file sharing'>
+        <div class='ol-direct-row'>
+          <div class='ol-direct-meta'>
+            <div class='ol-direct-name text-truncate' title={directStatus.file.name}>{directStatus.file.name}</div>
+            <div class='ol-direct-state' class:is-ok={directStatus.state === 'connected' || directStatus.state === 'available' || (directStatus.role === 'host' && directStatus.connectedPeers > 0)} class:is-fail={directStatus.state === 'failed'}>
+              {directPathLabel}
+            </div>
+          </div>
+          <div class='ol-direct-actions'>
+            {#if directStatus.role === 'host'}
+              <button type='button' class='ol-small-btn tv-focus-flat' on:click={stopDirectShareInLobby}>Stop</button>
+            {:else if directStatus.state === 'available'}
+              <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
+                <Play size='1.2rem' /><span>Stream host</span>
+              </button>
+            {:else}
+              {#if directStatus.state === 'failed'}
+                <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={retryDirectShareInLobby}>
+                  <RefreshCcw size='1.2rem' /><span>Retry</span>
+                </button>
+              {/if}
+              {#if localMatchForHost}
+                <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
+                  <Play size='1.2rem' /><span>Local copy</span>
+                </button>
+              {/if}
+            {/if}
+          </div>
+        </div>
+        {#if directStatus.error}
+          <div class='ol-direct-error' role='alert'>{directStatus.error}</div>
+        {/if}
+        {#if directStatus.role === 'host' || directStatus.state !== 'available'}
+          <div class='ol-direct-notice' role='note'>
+            <TriangleAlert size='1.35rem' class='ol-direct-warn-ico' aria-hidden='true' />
+            <span>{DIRECT_SHARE_NOTICE_BODY}</span>
+          </div>
+        {/if}
+      </section>
+    {:else if !isSelfHost && hostPick?.magnet && useOwnCopy}
+      <section class='ol-section ol-direct-box' aria-label='Host media'>
+        <div class='ol-direct-row'>
+          <div class='ol-direct-meta'>
+            <div class='ol-direct-name text-truncate' title={hostPick.name || 'Host episode'}>{hostPick.name || 'Host episode'}</div>
+            <div class='ol-direct-state is-ok'>Using your own copy</div>
+          </div>
+          <div class='ol-direct-actions'>
+            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' on:click={switchToHostCopyInLobby}>
+              <Play size='1.2rem' /><span>Use host's copy</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    {/if}
+
+    {#if localMatchForHost && (directStatus.role === 'idle' || directStatus.state === 'available')}
+      <section class='ol-section ol-direct-box' aria-label='Matching local episode'>
+        <div class='ol-direct-row'>
+          <div class='ol-direct-meta'>
+            <div class='ol-direct-name text-truncate' title={localMatchForHost.candidate.name}>{localMatchForHost.candidate.name}</div>
+            <div class='ol-direct-state is-ok'>Matching local copy found</div>
+          </div>
+          <div class='ol-direct-actions'>
+            <button type='button' class='ol-small-btn ol-share-btn tv-focus-flat' disabled={openingLocalFile} on:click={() => handleOpenCandidate(localMatchForHost.candidate)}>
+              <Play size='1.2rem' /><span>Use local</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    {/if}
 
     <div class='ol-section-head'><span>Chat</span></div>
 
@@ -536,8 +749,113 @@
     flex: 1;
     min-width: 0;
     display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .ol-member-top {
+    display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+  .ol-member-file {
+    font-size: 1.12rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.58));
+  }
+  .ol-file-tag {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1.15;
+    background: var(--dark-color-very-light, #26282e);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+    flex-shrink: 0;
+  }
+  .ol-file-tag.is-warn {
+    color: var(--warning-color, hsl(48, 80%, 46%));
+  }
+  .ol-head-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ol-small-btn.is-active {
+    background: var(--gray-color-light, #3a3d44);
+  }
+  .ol-lib-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.75rem 1.2rem;
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07);
+    background: var(--dark-color-light, #202327);
+  }
+  .ol-lib-search-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .ol-lib-search-row :global(.ol-lib-ico) {
+    position: absolute;
+    left: 0.85rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.55));
+    pointer-events: none;
+  }
+  .ol-lib-input {
+    width: 100%;
+    height: 3.2rem;
+    padding: 0 0.85rem 0 2.8rem;
+    font-size: 1.25rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background-color: var(--dark-color, #17191c) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
+  .ol-lib-list {
+    max-height: 14rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .ol-lib-row {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    padding: 0.55rem 0.75rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light, #26282e);
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    text-align: left;
+    cursor: pointer;
+  }
+  @media (hover: hover) {
+    .ol-lib-row:hover:not(:disabled) {
+      background: var(--gray-color-light, #3a3d44);
+    }
+  }
+  .ol-lib-title {
+    width: 100%;
+    font-size: 1.22rem;
+    font-weight: 600;
+  }
+  .ol-lib-sub {
+    width: 100%;
+    font-size: 1.08rem;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.58));
+  }
+  .ol-lib-empty {
+    padding: 0.65rem 0.4rem;
+    font-size: 1.18rem;
+    text-align: center;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.55));
   }
   .ol-member-name {
     font-size: 1.3rem;
@@ -570,6 +888,74 @@
     font-size: 1.15rem;
     font-weight: 600;
     cursor: pointer;
+  }
+  .ol-share-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .ol-direct-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.85rem 1.4rem;
+    background: var(--dark-color-light, #202327);
+  }
+  .ol-direct-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    min-width: 0;
+  }
+  .ol-direct-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .ol-direct-name {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+  }
+  .ol-direct-state {
+    font-size: 1.15rem;
+    color: var(--warning-color, hsl(48, 80%, 46%));
+  }
+  .ol-direct-state.is-ok {
+    color: var(--completed-color, hsl(110, 60%, 58%));
+  }
+  .ol-direct-state.is-fail {
+    color: var(--danger-ink, hsl(352, 90%, 76%));
+  }
+  .ol-direct-actions {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .ol-direct-error {
+    font-size: 1.15rem;
+    line-height: 1.35;
+    color: var(--danger-ink, hsl(352, 90%, 76%));
+  }
+  .ol-direct-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light, #26282e);
+    font-size: 1.12rem;
+    line-height: 1.4;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+  }
+  .ol-direct-notice :global(.ol-direct-warn-ico) {
+    flex-shrink: 0;
+    margin-top: 0.1rem;
+    color: var(--warning-color, hsl(48, 80%, 46%));
   }
   @media (hover: hover) {
     .ol-small-btn:hover {
@@ -753,6 +1139,19 @@
     height: 42px !important;
     min-height: 42px !important;
     font-size: 16px !important;
+  }
+  :global(:root.phone:not(.tv)) .ol-lib-input {
+    height: 38px !important;
+    min-height: 38px !important;
+    font-size: 15px !important;
+  }
+  :global(:root.phone:not(.tv)) .ol-lib-row {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  :global(:root.phone:not(.tv)) .ol-member-file,
+  :global(:root.phone:not(.tv)) .ol-file-tag {
+    font-size: 11.5px;
   }
   :global(:root.phone:not(.tv)) .ol-title {
     font-size: 15px;

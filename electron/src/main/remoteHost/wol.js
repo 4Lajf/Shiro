@@ -4,25 +4,14 @@ import dgram from 'node:dgram'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { detectNetworkAddresses, isPrivateLanIPv4 } from '../localIndex/network.js'
+import { normalizeMacAddress } from '../../../../common/modules/remoteServer/protocol.js'
+export { normalizeMacAddress }
 
 const execFileAsync = promisify(execFile)
 
 function getWindowsPowerShellPath () {
   const root = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
   return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-}
-
-/**
- * Normalize a MAC address to uppercase colon-separated `AA:BB:CC:DD:EE:FF`.
- * Rejects invalid formats and all-zero / broadcast MACs.
- * @param {unknown} raw
- * @returns {string}
- */
-export function normalizeMacAddress (raw) {
-  const hex = String(raw || '').trim().replace(/[^a-fA-F0-9]/g, '').toUpperCase()
-  if (hex.length !== 12) return ''
-  if (hex === '000000000000' || hex === 'FFFFFFFFFFFF') return ''
-  return hex.match(/.{2}/g).join(':')
 }
 
 /**
@@ -135,7 +124,7 @@ export async function sendWakeOnLanPacket (mac, { broadcastTargets = null, port 
 }
 
 const BIOS_GUIDE_STEPS = [
-  'BIOS / UEFI: Restart your PC into BIOS (Del / F2), enable "Wake on PCI-E / PME" or "Resume by PCI-E Device", and disable "ErP Ready / Deep Sleep" so the network port stays powered while asleep/off.'
+  'BIOS / UEFI (cannot be checked or enabled from Windows): Restart into BIOS (Del / F2), enable "Wake on LAN" / "Wake on PCI-E / PME" / "Resume by PCI-E Device", and disable "ErP Ready / Deep Sleep". This is often off by default (especially on laptops). Keep laptops on AC power. If the Ethernet port LED turns off during Sleep, BIOS Wake-on-LAN is still off.'
 ]
 
 // Curated OUI prefixes for automatic router classification (zero external calls, instant offline detection).
@@ -184,7 +173,7 @@ $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue
 $mac = if ($gw) { (Get-NetNeighbor -IPAddress $gw -ErrorAction SilentlyContinue | Select-Object -First 1).LinkLayerAddress } else { '' }
 [PSCustomObject]@{ ip = [string]$gw; mac = [string]$mac } | ConvertTo-Json -Compress
 `
-      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 4000, windowsHide: true })
+      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 8000, windowsHide: true })
       const parsed = JSON.parse(String(stdout || '{}').trim() || '{}')
       const info = identifyRouterVendor(parsed.mac)
       return { ip: String(parsed.ip || '').trim(), ...info }
@@ -344,7 +333,7 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
   fastStartup = ($hiber -eq 1)
 } | ConvertTo-Json -Compress
 `
-      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 6000, windowsHide: true })
+      const { stdout } = await execFileAsync(getWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', psScript], { timeout: 12000, windowsHide: true })
       const parsed = JSON.parse(String(stdout || '{}').trim() || '{}')
       const desc = String(parsed.desc || '').trim()
       const name = String(parsed.name || interfaceName).trim()
@@ -356,7 +345,7 @@ $hiber = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Ses
 
       let summary = ''
       if (osReady && !wifi && !fastStartupEnabled) {
-        summary = `Windows is ready for Wake-on-LAN on ${name} (${mac}). Remember to keep BIOS "Wake on PCI-E" enabled.`
+        summary = `Windows is ready for Wake-on-LAN on ${name} (${mac}). BIOS Wake-on-LAN cannot be checked automatically, so make sure it is enabled in BIOS (often off by default on laptops).`
       } else if (osReady && fastStartupEnabled) {
         summary = `Adapter ${name} is Wake-on-LAN ready, but Windows Fast Startup is on (Sleep wakes fine; disable Fast Startup to wake from full Shutdown).`
       } else if (osReady && wifi) {
@@ -507,7 +496,7 @@ export async function autoConfigureWol () {
         ok: !!after.osReady,
         needsManualSetup: !after.osReady,
         message: after.osReady
-          ? `Wake-on-LAN enabled on ${after.interfaceName}! Make sure BIOS "Wake on PCI-E" is also enabled.`
+          ? `Wake-on-LAN enabled in Windows on ${after.interfaceName}. BIOS Wake-on-LAN cannot be changed automatically, so make sure "Wake on LAN" / "Wake on PCI-E" is enabled in BIOS.`
           : 'Adapter did not report Wake-on-LAN as enabled after elevation. Follow the setup guide below.',
         status: after
       }

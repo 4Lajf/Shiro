@@ -62,11 +62,6 @@
             </intent-filter>
 
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="tv.ouya.intent.category.APP" />
-            </intent-filter>
-
-            <intent-filter>
                 <data android:scheme="shiru" />
                 <data android:scheme="magnet" />
                 <action android:name="android.intent.action.VIEW" />

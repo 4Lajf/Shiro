@@ -17,6 +17,7 @@
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { isElementShown } from '@/modules/lib/windowFocus.js'
   import { closedPopover } from '@/modules/lib/popover.js'
+  import { portal } from '@/modules/lib/contextMenu.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { scrimFade, drawerSlide, smoothSlide } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
@@ -1178,15 +1179,6 @@
     if (!focusWasInside) return
     await tick()
     if (panelOpener?.isConnected) panelOpener.focus()
-  }
-
-  // The side panel is drawn at the top of the document, as the download bar's menus are: inside the page it was painted under the
-  // bottom bar and the downloads bar although set above them (phone and TV look of 3 Dec). Left in place in the UI Kit, which shows
-  // the page inside its own frame.
-  function portal (node, enabled = true) {
-    if (!enabled) return {}
-    document.body.appendChild(node)
-    return { destroy () { node.parentNode?.removeChild(node) } }
   }
 
   // Escape closes the side panel, and Tab stays trapped inside the modal drawer while no window/menu/sheet is above it.
@@ -2953,7 +2945,7 @@
     padding: 0 16px;
     border: 0;
     border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 13px;
     font-weight: 600;
@@ -3075,9 +3067,9 @@
   :global(:root.phone) .lib-empty-onboarding-primary {
     min-width: 112px;
     padding: 0 16px;
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-    font-weight: 600;
+    background: hsl(var(--white-color-hsl));
+    color: var(--dark-color);
+    font-weight: 700;
   }
   :global(:root.phone) .lib-empty-onboarding-secondary {
     min-width: 96px;
@@ -3094,7 +3086,7 @@
     left: -2px;
   }
   :global(:root.phone) .lib-empty-onboarding-primary:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--white-color-dim);
   }
   :global(:root.phone) .lib-empty-onboarding-secondary:active {
     background: var(--phone-surface-2, var(--dark-color-very-light));
@@ -3342,7 +3334,11 @@
     background: var(--gray-color-light);
   }
   .m-select-btn.is-danger {
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    color: hsl(var(--white-color-hsl));
+  }
+  .m-select-btn.is-danger:active:not(:disabled) {
+    background: hsl(352, 74%, 48%);
   }
   .m-select-btn.is-quiet {
     background: transparent;
@@ -3582,24 +3578,16 @@
   .m-sheet-span-2 {
     grid-column: 1 / -1;
   }
-  .m-sheet-notes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .m-sheet-notes .m-sheet-chip {
-    min-width: 44px;
-  }
   .m-sheet-chip {
     position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 40px;
+    height: 44px;
     padding: 0 12px;
     border: 0;
-    border-radius: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--phone-bg, var(--dark-color));
     color: hsla(var(--white-color-hsl), 0.72);
     font-size: 13px;

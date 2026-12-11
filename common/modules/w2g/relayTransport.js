@@ -14,6 +14,11 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 4_500
 const DEFAULT_PING_INTERVAL_MS = 25_000
 const DEFAULT_MAX_RECONNECTS = 3
 const DEFAULT_RECONNECT_BASE_MS = 1_000
+const DEFAULT_ICE_TIMEOUT_MS = 3_500
+
+export const FALLBACK_STUN_SERVERS = [
+  { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }
+]
 
 /**
  * Build the room WebSocket URL from a base relay URL and lobby code.
@@ -57,6 +62,8 @@ export class WatchRelayTransport {
   #fellBack = false
   #lastPingSentAt = 0
   #bestRttMs = Infinity
+  #iceSeq = 0
+  #pendingIce = new Map()
 
   /**
    * @param {string} relayUrl
@@ -238,6 +245,22 @@ export class WatchRelayTransport {
         return
       }
 
+      if (msg.type === 'ice_config' && Array.isArray(msg.iceServers)) {
+        const reqId = typeof msg.reqId === 'string' ? msg.reqId : ''
+        if (reqId && this.#pendingIce.has(reqId)) {
+          const entry = this.#pendingIce.get(reqId)
+          this.#pendingIce.delete(reqId)
+          clearTimeout(entry.timer)
+          entry.resolve(msg.iceServers)
+        } else if (this.#pendingIce.size > 0) {
+          const [firstKey, entry] = this.#pendingIce.entries().next().value
+          this.#pendingIce.delete(firstKey)
+          clearTimeout(entry.timer)
+          entry.resolve(msg.iceServers)
+        }
+        return
+      }
+
       if (msg.type === 'peer_joined' && typeof msg.peerId === 'string') {
         if (msg.peerId !== this.peerId) this.#ensurePeer(msg.peerId)
         return
@@ -296,6 +319,11 @@ export class WatchRelayTransport {
       return
     }
 
+    for (const [, entry] of this.#pendingIce) {
+      clearTimeout(entry.timer)
+      entry.resolve(FALLBACK_STUN_SERVERS.map((s) => ({ urls: [...s.urls] })))
+    }
+    this.#pendingIce.clear()
     this.#dropAllPeers()
     if (this.#reconnectAttempts >= this.#maxReconnects) {
       this.#triggerFallback('reconnect_exhausted')
@@ -327,6 +355,29 @@ export class WatchRelayTransport {
     return this.clockSynced ? Math.round(Date.now() + this.clockOffsetMs) : Date.now()
   }
 
+  /** Ask the watch relay for fresh ICE/TURN servers, falling back to public STUN. */
+  requestIceServers (timeoutMs = DEFAULT_ICE_TIMEOUT_MS) {
+    const fallback = FALLBACK_STUN_SERVERS.map((s) => ({ urls: [...s.urls] }))
+    if (this.destroyed || !this.connected || !this.#ws || this.#ws.readyState !== 1) {
+      return Promise.resolve(fallback)
+    }
+    const reqId = `ice-${++this.#iceSeq}`
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#pendingIce.delete(reqId)
+        resolve(fallback)
+      }, timeoutMs)
+      this.#pendingIce.set(reqId, { resolve, timer })
+      try {
+        this.#ws.send(JSON.stringify({ type: 'ice_config', reqId }))
+      } catch {
+        clearTimeout(timer)
+        this.#pendingIce.delete(reqId)
+        resolve(fallback)
+      }
+    })
+  }
+
   requestMorePeers () {
     if (this.destroyed || !this.connected || !this.#ws || this.#ws.readyState !== 1) return
     try {
@@ -345,6 +396,11 @@ export class WatchRelayTransport {
     if (ws) {
       try { ws.close(1000, 'leaving') } catch {}
     }
+    for (const [, entry] of this.#pendingIce) {
+      clearTimeout(entry.timer)
+      entry.resolve(FALLBACK_STUN_SERVERS.map((s) => ({ urls: [...s.urls] })))
+    }
+    this.#pendingIce.clear()
     this.#dropAllPeers()
   }
 }

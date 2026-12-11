@@ -1,6 +1,6 @@
 /**
  * Optional custom release-index client: reads per-episode answers and `POST /rank` / `.list.json` lists when
- * a viewer configures a custom `releaseIndexUrl` in Settings → Extensions (empty by default; the former hosted
+ * a viewer configures an optional custom `releaseIndexUrl` (empty by default; the former hosted
  * `anime.anithing.moe` service is decommissioned).
  *
  * Reads are the index server's per-episode files: `/anime/anilist/{id}/{ep}.json`, the episode's entry flattened (releases,
@@ -8,7 +8,7 @@
  * never judged: the app asks for it (`POST /requests`); the server answers it at once (200) or queues it and names the same
  * per-episode file to read again and when (202 `poll`, `retryAfterSeconds`). The whole-show file is not read.
  *
- * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and shared seeder counts (`seedersShared`).
+ * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`).
  *
  * The base URL comes from `releaseIndexUrl`; empty: nothing is connected.
  */
@@ -17,7 +17,7 @@ import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
 // Default custom release source URL: empty on a fresh install so Shiru connects to no release index
-// until the viewer explicitly sets `releaseIndexUrl` in Settings -> Extensions (HTTPS or localhost only).
+// until an optional custom `releaseIndexUrl` is configured (HTTPS or localhost only).
 export const RELEASE_INDEX_DEFAULT_URL = ''
 // How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage.
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
@@ -114,11 +114,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** Keep one episode's answer. @param {string} id @param {string} n @param {any} e */
   function storeEpisode (id, n, e) {
     // Stale rows are the episode's own (`episodes[n].possiblyInaccurate`); private-tracker-only rows are the pipeline answer's
-    // (`episodes[n].answer.privatelyAvailable`, src/live/answer-detail.mjs privateRow on index master).
+    // (`episodes[n].answer.privatelyAvailable` from the release-index server).
     answers.set(`${id}:${n}`, { at: now(), releases: Array.isArray(e?.releases) ? e.releases : [],
       possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
       privatelyAvailable: Array.isArray(e?.answer?.privatelyAvailable) ? e.answer.privatelyAvailable : [],
-      // The pipeline's whole answer for the episode (index master src/live/answer-detail.mjs + answer-verdict.mjs): pass, delivered,
+      // The pipeline's whole answer for the episode from the release-index server: pass, delivered,
       // pick{winner,ranked}, attempts, selectedFiles, deliveryPlan, handoff{torrentUrl,...}, usenet, failureReason, retry, flags, pool ref.
       answer: e?.answer && typeof e.answer === 'object' ? e.answer : null })
     failed.delete(`${id}:${n}`)
@@ -296,8 +296,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   const answerOf = (target) => { const key = keyOf(target); return (key && fresh(key)?.answer) || null }
 
   /**
-   * The modal's list and AutoGrab's pick for the target's episode with one viewer's preferences (`POST /rank`, index master
-   * scripts/vps-server.mjs; the body is docs/api-schema.json `RankResponse`: `sections`, `pick`, `autoplay`, `hiddenRevisions`,
+   * The modal's list and AutoGrab's pick for the target's episode with one viewer's preferences (`POST /rank`,
+   * `RankResponse`: `sections`, `pick`, `autoplay`, `hiddenRevisions`,
    * `resolution`, `shiru`). Computed per request on the server, never stored there. Never rejects:
    *   200 `{ status: 'ok', body }`;
    *   404 `{ status: 'none' }`: the index has no grab target for the episode;
@@ -518,7 +518,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       // Listed by earlier runs, not by the latest: such a row belongs in Possibly inaccurate, never in AutoGrab's pool.
       stale: r.stale === true,
       existence: r.existence ?? null,
-      seedersShared: r.seedersShared ?? null,
       // A Usenet post's identity (`{ indexer, id }`, never a link or key) and the files its own NZB proved.
       nzb: r.nzb && typeof r.nzb === 'object' ? { indexer: r.nzb.indexer ?? null, id: r.nzb.id ?? null } : null,
       files: Array.isArray(r.files) ? r.files : []
@@ -670,11 +669,9 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = 
 }
 
 /**
- * The index server is used only while the built-in Shiru source is on (owner 2026-11-04 15:45: "not change too much of the apps
- * fetch implementation so when the plugin is disalbed the entire app doesnt break"; the app relies on the server for release
- * search alone). On: connected to `url` (kept as is when already connected there). Off: disconnected, so no part of the app asks
- * the server anything: no events file, no seeder sharing, no existence check, no release list. Called with
- * every settings change; returns the client or null.
+ * The optional custom release-index server is used only when configured and enabled: when on, connected to `url` (kept as is
+ * when already connected there); when off, disconnected so no part of the app asks the server anything (no events file, no
+ * existence check, no release list). Called with every settings change; returns the client or null.
  * @param {{ enabled: boolean, url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
  */
 export function followShiruSource ({ enabled, url, fetch: fetchImpl, wake, removed }) {

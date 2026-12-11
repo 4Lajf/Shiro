@@ -1,8 +1,7 @@
 /**
  * What a release name states about where it came from and its resolution: the streaming service (`detectStreamingService`, the
  * modal's chip, and `stripStreamingServiceTokens` for the name beside it) and the resolution (`detectResolution`).
- *
- * Ranking by quality is the release index's job, not the app's (owner 2026-11-03: the finder lives in the API).
+ * Ordering by quality runs locally in `listOrderRules.js`.
  */
 
 /**

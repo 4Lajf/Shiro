@@ -9,16 +9,14 @@
   import { writable } from 'simple-store-svelte'
   import { LogIn, ChevronRight, Tv } from 'lucide-svelte'
   import { onlineTvDevices, tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
 
   /** @type {import('simple-store-svelte').Writable<string[]>} */
   const drawerItems = writable([])
 
   let quickSettingsOpen = false
-  let dragStartY = 0
-  let dragStartTime = 0
   let dragOffsetY = 0
   let dragging = false
-  let didDrag = false
 
   /** Closes the overflow drawer */
   function closeDrawer() {
@@ -33,40 +31,17 @@
     }
   }
 
-  function onHandleTouchStart (e) {
-    if (!SUPPORTS.isPhone || !e.touches?.length) return
-    dragStartY = e.touches[0].clientY
-    dragStartTime = Date.now()
-    dragOffsetY = 0
-    dragging = true
-    didDrag = false
-  }
+  const sheetDrag = createDragDismiss({
+    canStart: () => SUPPORTS.isPhone,
+    onUpdate: (s) => { dragging = s.dragging; dragOffsetY = s.offsetY },
+    onDismiss: closeDrawer
+  })
+  const onHandleTouchStart = sheetDrag.onTouchStart
+  const onHandleTouchMove = sheetDrag.onTouchMove
+  const onHandleTouchEnd = sheetDrag.onTouchEnd
+  const onHandleClick = sheetDrag.onClick
 
-  function onHandleTouchMove (e) {
-    if (!dragging || !e.touches?.length) return
-    const dy = e.touches[0].clientY - dragStartY
-    if (Math.abs(dy) > 6) didDrag = true
-    dragOffsetY = dy > 0 ? dy : 0
-  }
-
-  function onHandleTouchEnd () {
-    if (!dragging) return
-    const elapsed = Math.max(1, Date.now() - dragStartTime)
-    const velocity = dragOffsetY / elapsed
-    dragging = false
-    if (dragOffsetY > 64 || (dragOffsetY > 24 && velocity > 0.45)) closeDrawer()
-    else dragOffsetY = 0
-  }
-
-  function onHandleClick () {
-    if (didDrag) {
-      didDrag = false
-      return
-    }
-    closeDrawer()
-  }
-
-  $: backdropOpacity = dragOffsetY > 0 ? Math.max(0.15, 1 - dragOffsetY / 300) : 1
+  $: backdropOpacity = dragBackdropOpacity(dragOffsetY)
 
   $: phoneUser = $drawerOpen && SUPPORTS.isPhone ? Helper.getUser() : null
   $: phoneAvatar = $drawerOpen && SUPPORTS.isPhone ? Helper.getUserAvatar() : null

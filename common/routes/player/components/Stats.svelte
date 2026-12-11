@@ -81,7 +81,7 @@
 
 {#if $stats && !miniplayer}
   <div class='stats-box position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50' in:popoverPop={{ duration: 160, y: -6 }} out:popoverPop={{ duration: 120, y: -6, out: true }}>
-    <button class='close btn btn-square mt-5' type='button' use:click={toggle}>
+    <button class='close btn btn-square d-inline-flex align-items-center justify-content-center mt-5' type='button' use:click={toggle}>
       <X size='1.4rem' strokeWidth='3'/>
     </button>
     <div>FPS: {$stats.fps}</div>

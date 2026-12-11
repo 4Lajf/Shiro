@@ -5,6 +5,7 @@
   import { click } from '@/modules/lib/click.js'
   import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
+  import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import Spinner from '@/components/Spinner.svelte'
@@ -152,6 +153,12 @@
     openScheduleForDay(base)
   }
 
+  let lastChineseAnime = $settings.chineseAnime
+  $: if (!signedIn && $settings.chineseAnime !== lastChineseAnime) {
+    lastChineseAnime = $settings.chineseAnime
+    refresh()
+  }
+
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
   $: missedLoaded = $missedStatus === 'ready' || $missedStatus === 'error'
@@ -273,7 +280,7 @@
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span class="signin-text">Add shows to your list or sign in to track them here.</span>
-          <button type="button" class="btn btn-sm bg-dark-very-light shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type="button" class="btn btn-sm bg-dark-very-light text-white font-weight-semi-bold shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
           <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
           {#if !SUPPORTS.isTV}
             <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
@@ -377,7 +384,7 @@
               {/if}
               <button
                 type="button"
-                class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
+                class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5"
                 use:click={refresh}
                 aria-disabled={refreshBusy}
                 title="Refresh"
@@ -416,8 +423,8 @@
                   >
                     <span>More</span>
                   </button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
                 </div>
               {/if}
             </div>
@@ -676,7 +683,7 @@
     border: 0;
     border-radius: 0.45rem;
     background: #fff;
-    color: #17191c;
+    color: hsl(var(--dark-color-hsl));
     font-size: 1.2rem;
     font-weight: 800;
     cursor: pointer;
@@ -695,7 +702,7 @@
   :global(:root.tv) .backlog-solid-btn {
     background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
     color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+    border: 0 !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
     opacity: 1 !important;
   }
@@ -756,7 +763,7 @@
     border-radius: 0.4rem !important;
     background: var(--dark-color-very-light) !important;
     color: #fff !important;
-    font-weight: 700 !important;
+    font-weight: 600 !important;
     font-size: 12px !important;
     flex-shrink: 0;
   }

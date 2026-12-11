@@ -119,17 +119,14 @@
   .nav-link.drawer:focus-visible > span {
     color: var(--highlight-color) !important;
   }
-  /* On a TV the More menu's focused item also gets the focus ring every other control has: the lighter fill alone was hard to
-     see from a sofa. */
-  :global(:root.tv) .nav-link.drawer:focus-visible {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  /* Native TV focus: solid-white surface + dark ink (WebView 80-85 safe `:focus`, never `:focus-visible`). */
+  :global(:root.tv) .nav-link.drawer:focus {
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    box-shadow: none !important;
   }
-  /* The class twice outweighs the rule under it that clears the ring on focus, so a TV without the tv class keeps it too (review of
-     3 Dec). */
-  @media (hover: none) and (pointer: none) {
-    .nav-link.drawer.drawer:focus-visible {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
-    }
+  :global(:root.tv) .nav-link.drawer:focus > span {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
   .nav-link:focus-visible:not(.nav-link-text) {
     outline: none !important;

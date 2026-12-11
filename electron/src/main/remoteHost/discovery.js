@@ -6,6 +6,7 @@
  * (zero secrets — pairing still requires the 6-digit one-time code or Bearer token).
  */
 import dgram from 'node:dgram'
+import { isPrivateLanOrLoopback } from '../../../../common/modules/lanSync/protocol.js'
 
 export const DISCOVERY_PORT = 41235
 export const DISCOVERY_MAGIC = 'SHIRU-DISCOVER-V1'
@@ -18,18 +19,6 @@ export const DISCOVERY_MAGIC = 'SHIRU-DISCOVER-V1'
  *   log?: (...args: any[]) => void
  * }} opts
  */
-function isPrivateLanOrLoopback (ip) {
-  const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (!m) return false
-  const a = Number(m[1]), b = Number(m[2])
-  if (a === 10 || a === 127) return true
-  if (a === 192 && b === 168) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  if (a === 169 && b === 254) return true
-  return false
-}
-
 export function createLanDiscoveryResponder (opts) {
   const listenPort = Number(opts?.port) || DISCOVERY_PORT
   const log = opts?.log || (() => {})

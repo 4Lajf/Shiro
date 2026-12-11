@@ -14,6 +14,7 @@
   import { click, dragScroll } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { humanDay } from '@/modules/humanDate.js'
+  import { SIGNED_OUT_PAST_KEEP_MS } from '@/modules/seasonal/missed.js'
   import MissedPosterCard from '@/routes/seasonal/components/MissedPosterCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
 
@@ -43,7 +44,6 @@
 
   const CARD_REM = 20
   const EXTRA = 4
-  const SIGNED_OUT_PAST_KEEP_MS = 60 * 60 * 1000
 
   /** @type {HTMLElement | null} */
   let scroller = null
@@ -220,7 +220,7 @@
         {#if onPrevDay}
           <button
             type='button'
-            class='btn btn-square btn-link text-muted p-5'
+            class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5'
             bind:this={prevDayButton}
             use:click={onPrevDay}
             title='Yesterday in Schedule'
@@ -244,7 +244,7 @@
         {#if onNextDay}
           <button
             type='button'
-            class='btn btn-square btn-link text-muted p-5'
+            class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5'
             use:click={onNextDay}
             title='Tomorrow in Schedule'
             aria-label='Tomorrow in Schedule'
@@ -268,8 +268,8 @@
       {/if}
       {#if hasAny}
         <div class='d-flex align-items-center row-arrows'>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
         </div>
       {/if}
     </div>
@@ -788,9 +788,6 @@
   }
   :global(:root.phone) .seasonal-gallery :global(.item.small-card) {
     width: 132px !important;
-  }
-  :global(:root.phone) .empty-today-slot {
-    width: 142px;
   }
   :global(:root.phone) .empty-today-item {
     width: 132px;

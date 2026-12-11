@@ -14,3 +14,8 @@ bindings = [
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WatchRoom"]
+
+# TURN fallback for Watch Together direct file sharing (hosted on Feral, see turn-server/README.md).
+# Shared HMAC secret lives in Cloudflare Worker secret `TURN_SECRET`.
+[vars]
+TURN_URLS = "turn:tethys.feralhosting.com:38478?transport=udp,turn:tethys.feralhosting.com:38478?transport=tcp"

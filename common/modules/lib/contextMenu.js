@@ -10,10 +10,11 @@ export function ensureBody (node) {
 }
 
 /** Svelte action that portals an overlay element directly under document.body. */
-export function portal (node) {
+export function portal (node, enabled = true) {
+  if (!enabled) return {}
   ensureBody(node)
   return {
-    update () { ensureBody(node) },
+    update (nextEnabled = true) { if (nextEnabled) ensureBody(node) },
     destroy () {
       if (node.parentNode) node.parentNode.removeChild(node)
     }
@@ -82,4 +83,67 @@ export function createMenuFocusKeeper ({ frame, isOpen, isByKeys }) {
 export function menuCloseDelayMs ({ isPhone = false, isTV = false } = {}) {
   if (prefersReducedMotion() || isTV) return 0
   return isPhone ? 230 : 120
+}
+
+/**
+ * Shared animated mount/unmount lifecycle for portaled context menus (`ShowContextMenu`, `EpisodeContextMenu`).
+ * Keeps the menu mounted during its close transition and avoids layout glitches on TV / reduced motion.
+ */
+export function createMenuLifecycle ({
+  getOpen,
+  getEl,
+  getLayerEl,
+  setRendered,
+  setShown,
+  getSupports,
+  onBeforeOpen,
+  onBeforeClose
+}) {
+  let openRaf = 0
+  let closeTimer = null
+
+  function cancelTimers () {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null }
+    if (openRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(openRaf); openRaf = 0 }
+  }
+
+  async function syncOpen () {
+    cancelTimers()
+    onBeforeOpen?.()
+    setRendered(true)
+    const supports = getSupports?.() || {}
+    if (prefersReducedMotion() || supports.isTV || typeof requestAnimationFrame !== 'function') {
+      setShown(true)
+      return
+    }
+    await tick()
+    if (!getOpen()) return
+    ensureBody(getLayerEl?.())
+    void getEl?.()?.offsetHeight
+    openRaf = requestAnimationFrame(() => {
+      openRaf = 0
+      if (getOpen()) setShown(true)
+    })
+  }
+
+  async function syncClose () {
+    if (openRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(openRaf); openRaf = 0 }
+    if (onBeforeClose) {
+      const keepGoing = await onBeforeClose()
+      if (keepGoing === false || getOpen()) return
+    }
+    setShown(false)
+    if (closeTimer) clearTimeout(closeTimer)
+    const delay = menuCloseDelayMs(getSupports?.() || {})
+    if (delay === 0) {
+      setRendered(false)
+    } else {
+      closeTimer = setTimeout(() => {
+        closeTimer = null
+        if (!getOpen()) setRendered(false)
+      }, delay)
+    }
+  }
+
+  return { syncOpen, syncClose, destroy: cancelTimers }
 }

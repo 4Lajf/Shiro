@@ -26,7 +26,7 @@ export default class Protocol {
     changelog: () => { if (!SUPPORTS.isTV) Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' }) }
   }
 
-  protocolRx = /^shiru:\/\/([a-z0-9]+)\/(.*)$/i
+  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
 
   windowReadyPromise = new Promise((resolve) => {
     if (typeof ipcWire.once === 'function') ipcWire.once('common:windowReady', resolve)
@@ -233,7 +233,9 @@ export default class Protocol {
     if (match) {
       const key = match[1].toLowerCase()
       if (Object.hasOwn(this.protocolMap, key)) {
-        this.protocolMap[key]?.(match[2], !fromApp)
+        try {
+          this.protocolMap[key]?.(match[2] ?? match[3] ?? '', !fromApp)
+        } catch {}
       }
     }
   }

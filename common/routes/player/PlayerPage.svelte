@@ -7,13 +7,13 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { malEpisode } from '@/modules/episodes.js'
-  import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { durationMap, getMediaMaxEp, getAniMappings } from '@/modules/anime/anime.js'
   import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte'
   import { createPlayerEngine } from '@/modules/player/engine.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
   import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
-  import { searchOnlineSubtitles, downloadOnlineSubtitle } from '@/modules/player/subtitleSearch.js'
+  import { searchOnlineSubtitles, downloadOnlineSubtitle, resolveExternalIdsFromMappings } from '@/modules/player/subtitleSearch.js'
   import PiP from '@/modules/player/pip.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
   import Thumbnails from '@/modules/player/thumbnails.js'
@@ -27,7 +27,7 @@
   import { cleanupWatchedOfflineEpisode, smartPrefetchNextEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
-  import { toTS, matchPhrase, videoRx, subRx, isValidNumber } from '@/modules/util.js'
+  import { toTS, videoRx, subRx, isValidNumber } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
   import Seekbar from '@/routes/player/components/Seekbar.svelte'
   import Stats, { stats, toggleStats } from '@/routes/player/components/Stats.svelte'
@@ -45,7 +45,20 @@
   import SyncplayOverlay from '@/routes/player/components/SyncplayOverlay.svelte'
   import OnlineLobbyPanel from '@/routes/player/components/OnlineLobbyPanel.svelte'
   // The online lobby (upstream's Watch Together, back beside Syncplay: owner 2026-11-10 "we can have both").
-  import { w2gEmitter as lobbyEmitter, state as lobbyState, invite as inviteLobby } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import {
+    w2gEmitter as lobbyEmitter,
+    state as lobbyState,
+    directShareStatus,
+    invite as inviteLobby,
+    shareLocalVideoInLobby,
+    shareDroppedVideoInLobby,
+    openLocalVideoInLobby,
+    openDroppedVideoInLobby,
+    openLocalEpisodeInLobby,
+    switchToHostCopyInLobby,
+    retryDirectShareInLobby
+  } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import { DIRECT_SHARE_NOTICE_BODY } from '@/modules/w2g/directShare.js'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { binds, condition } from 'svelte-keybinds'
   import { registerPlayerKeybinds } from '@/modules/player/keybindRegistry.js'
@@ -53,7 +66,7 @@
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowRight } from 'lucide-svelte'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv, Moon, Lock, Unlock, Sparkles, Cpu, Send, Star, ListOrdered, Headphones, Sun, Wand2, Copy, Camera, ArrowRight, TriangleAlert } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
 
@@ -95,9 +108,11 @@
   $: if (!syncplayActive) {
     lastAnnouncedFileKey = ''
     lastSyncplayEpisodeName = ''
+    clearSyncplayDriftNudge()
+  }
+  $: if (!syncplayActive && !lobbyActive) {
     emptyLibraryOpen = false
     playerDragDepth = 0
-    clearSyncplayDriftNudge()
   }
   export let engineFactory = null
   const engine = typeof engineFactory === 'function' ? engineFactory() : createPlayerEngine()
@@ -162,10 +177,10 @@
     }
   }
 
-  function seekTo (seconds, mode = 'exact') {
+  function seekTo (seconds, mode = 'exact', { remote = false } = {}) {
     const target = Math.max(0, Number(seconds) || 0)
     const clamped = safeduration > 0 ? Math.min(safeduration, target) : target
-    localSync.noteLocalSeekStarted()
+    if (!remote) localSync.noteLocalSeekStarted()
     currentTime = clamped
     targetTime = clamped
     if (isTranscodedStream && !externalPlayback && current?.remoteEpisodeId) {
@@ -203,7 +218,7 @@
   $: if (syncplayActive && playbackRate !== 1) {
     setRate(1)
   }
-  $: emptyLocalEpisodes = emptyWatchStage && syncplayActive
+  $: emptyLocalEpisodes = emptyWatchStage && (syncplayActive || lobbyActive)
     ? collectLocalEpisodes({
         diskMap: $libraryDiskMap,
         completedTorrents: $completedTorrents,
@@ -231,6 +246,34 @@
     }
     return null
   })()
+  $: lobbyPeerFilesStore = $lobbyState?.peerFiles
+  $: lobbyPeerFiles = lobbyPeerFilesStore ? $lobbyPeerFilesStore : {}
+  $: lobbyHostPickStore = $lobbyState?.hostPick
+  $: lobbyHostPick = lobbyHostPickStore ? $lobbyHostPickStore : null
+  $: lobbyUseOwnCopyStore = $lobbyState?.useOwnCopy
+  $: lobbyUseOwnCopy = lobbyUseOwnCopyStore ? $lobbyUseOwnCopyStore : false
+  $: lobbyHostHasCopy = Boolean(!$lobbyState?.isHost && ($directShareStatus.file || lobbyHostPick?.magnet))
+  $: lobbyPeerMatch = (() => {
+    if (!emptyWatchStage || !lobbyActive || !emptyLocalEpisodes.length) return null
+    const selfId = String($lobbyState?.self?.id ?? '')
+    const candidates = []
+    if ($directShareStatus.file?.name) {
+      candidates.push({ name: $directShareStatus.file.name, size: Number($directShareStatus.file.size) || 0, label: 'Host is sharing' })
+    }
+    if (lobbyHostPick?.name) {
+      candidates.push({ name: lobbyHostPick.name, size: 0, label: 'Host picked' })
+    }
+    for (const [peerId, info] of Object.entries(lobbyPeerFiles || {})) {
+      if (peerId === selfId || !info?.name) continue
+      const peerName = $lobbyState?.peers?.value?.[peerId]?.user?.name || 'Peer'
+      candidates.push({ name: info.name, size: Number(info.size) || 0, label: `${peerName} is watching` })
+    }
+    for (const target of candidates) {
+      const hit = findBestLocalMatch(target.name, emptyLocalEpisodes, target.size)
+      if (hit?.candidate) return { candidate: hit.candidate, label: target.label }
+    }
+    return null
+  })()
 
   async function toggleSyncplayReady () {
     if (!$state?.connected) return
@@ -253,9 +296,22 @@
     if (!candidate || openingEmptyFile) return
     openingEmptyFile = true
     try {
-      const res = await playEpisodeInShiru(candidate, { navigate: false })
-      if (!res?.ok) toast.error(res?.error || 'Could not open episode')
-      else emptyLibraryOpen = false
+      const res = lobbyActive
+        ? await openLocalEpisodeInLobby(candidate, { navigate: false })
+        : await playEpisodeInShiru(candidate, { navigate: false })
+      if (!res?.ok && !lobbyActive) toast.error(res?.error || 'Could not open episode')
+      if (res?.ok) emptyLibraryOpen = false
+    } finally {
+      openingEmptyFile = false
+    }
+  }
+
+  async function handleLobbyPickLocalVideo () {
+    if (openingEmptyFile) return
+    openingEmptyFile = true
+    try {
+      const res = await openLocalVideoInLobby({ navigate: false })
+      if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open video file')
     } finally {
       openingEmptyFile = false
     }
@@ -458,13 +514,17 @@
     localSync.clearScrubReleaseGuard()
     if (!engine.ready || !current || !src) return
     const liveTime = Number(engine.currentTime ?? currentTime) || 0
-    const targetTime = Number(detail.time)
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    const rawTarget = Number(detail.time)
+    const targetTime = Number.isFinite(rawTarget)
+      ? Math.max(0, dur > 1 ? Math.min(rawTarget, Math.max(0, dur - 0.5)) : rawTarget)
+      : NaN
     const targetPaused = !!detail.paused
     const delta = Number.isFinite(targetTime) ? Math.abs(liveTime - targetTime) : 0
     const tvHw = isTvHardwareDecode()
     const seekThreshold = tvHw ? 0.4 : 0.035
     const willSeek = Number.isFinite(targetTime) && delta >= seekThreshold
-    const willTogglePause = paused !== targetPaused
+    const willTogglePause = engine.paused !== targetPaused || paused !== targetPaused
     if (!willSeek && !willTogglePause) return
     lobbyGuard.noteRemoteApply({
       willSeek,
@@ -476,18 +536,20 @@
     // Only fall back to keyframe seeks on TV when hardware MediaCodec/OMX decode is active; software decode
     // on TV (e.g. 32-bit MiTV hwdec=no) completes exact seeks in ~120ms and gets full sub-frame sync.
     const seekMode = tvHw ? 'keyframes' : 'exact'
-    if (willSeek) seekTo(targetTime, seekMode)
+    if (willSeek) seekTo(targetTime, seekMode, { remote: true })
     if (!targetPaused && willTogglePause) setPaused(false)
   }
 
   const onLobbySyncHeartbeat = ({ detail }) => {
     if (!detail || detail.paused || paused || buffering || !engine.ready || !current || !src || lobbyGuard.isBusy() || hasPendingLocalSeek()) return
-    const targetTime = Number(detail.time)
-    if (!Number.isFinite(targetTime) || targetTime < 0) return
+    const rawTarget = Number(detail.time)
+    if (!Number.isFinite(rawTarget) || rawTarget < 0) return
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : 0
+    const targetTime = dur > 1 ? Math.min(rawTarget, Math.max(0, dur - 0.5)) : rawTarget
     const liveTime = Number(engine.currentTime ?? currentTime) || 0
     const drift = targetTime - liveTime
     if (Math.abs(drift) >= 1.2) {
-      onLobbyPlayerUpdate({ detail })
+      onLobbyPlayerUpdate({ detail: { ...detail, time: targetTime } })
       return
     }
     if (Math.abs(drift) >= 0.12) {
@@ -531,6 +593,7 @@
   $: bindLobbyClient($lobbyState)
 
   const onLobbySetIndex = ({ detail }) => {
+    if (lobbyState.value?.useOwnCopy?.value) return
     if (Number.isInteger(detail) && detail >= 0 && detail < (videos?.length || 0)) {
       playFile(detail)
     }
@@ -595,12 +658,40 @@
     syncplayAnnounceFile()
   }
 
+  function lobbyAnnounceFile () {
+    const client = lobbyState.value
+    if (!client || !current || metadataLoadedFor !== current) return
+    if (!engine.ready) return
+    const dur = Number.isFinite(engine.duration) && engine.duration > 1 ? engine.duration : (Number.isFinite(duration) && duration > 1 ? duration : 0)
+    const name = current?.name || media?.title || loadedTorrent.value?.name || 'episode'
+    const size = Number(current?.size) || Number(current?.length) || Number(loadedTorrent.value?.size) || Number(loadedTorrent.value?.length) || 0
+    const source = current?.directShare ? 'direct' : (current?.localFile ? 'local' : (current?.remoteFile ? 'remote' : 'torrent'))
+    client.setLocalFile({ name, duration: dur, size, source })
+  }
+
+  $: if ($lobbyState && current && metadataLoadedFor === current && (duration >= 0)) {
+    lobbyAnnounceFile()
+  }
+  $: if ($lobbyState && !current) {
+    $lobbyState.setLocalFile(null)
+  }
+
   function syncplayOnMetadata () {
     metadataLoadedFor = current
     if (SUPPORTS.isTV && engine?.getStats) {
       engine.getStats().then((st) => {
         if (st?.hwdec != null) activeHwdec = String(st.hwdec).toLowerCase()
       }).catch(() => {})
+    }
+    if (lobbyActive) {
+      lobbyAnnounceFile()
+      const client = lobbyState.value
+      if (client && !client.isHost) {
+        const live = client.getLivePlayerState?.()
+        if (live?.hasState) {
+          onLobbyPlayerUpdate({ detail: { time: live.time, paused: live.paused } })
+        }
+      }
     }
     if (!syncplayActive) return
     syncplayAnnounceFile()
@@ -673,6 +764,7 @@
 
     localSync.onEngineEvent({ type: evtType, liveTime, exactTime, evtPaused, readyForRoom })
     syncplayAnnounceFile()
+    lobbyAnnounceFile()
   }
 
   export let miniplayer = false
@@ -1171,7 +1263,7 @@
     showBuffering(true)
     if (file) {
       thumbnails.clear()
-      buffer = (file.localFile || file.remoteFile) ? 100 : 0
+      buffer = (file.localFile || file.remoteFile || file.directShare) ? 100 : 0
       clearTimeout(transcodeSeekTimer)
       transcodeSeekSeq += 1
       transcodeSeekPending = null
@@ -1275,14 +1367,15 @@
 
   $: checkAvail(media, current, syncplayActive, $state?.playlist, $state?.playlistIndex)
   const SYNCPLAY_DROP_VIDEO_RX = /\.(mkv|mp4|webm|avi|mov|m4v|ts|m2ts|wmv|flv)$/i
+  $: canDropVideoInPlayer = !SUPPORTS.isAndroid && (syncplayActive || lobbyActive)
   function onPlayerDragEnter (e) {
-    if (!syncplayActive || SUPPORTS.isAndroid) return
+    if (!canDropVideoInPlayer) return
     if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
     e.preventDefault()
     playerDragDepth += 1
   }
   function onPlayerDragOver (e) {
-    if (!syncplayActive || SUPPORTS.isAndroid) return
+    if (!canDropVideoInPlayer) return
     if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
     e.preventDefault()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
@@ -1293,7 +1386,7 @@
   }
   async function onPlayerDrop (e) {
     playerDragDepth = 0
-    if (!syncplayActive || SUPPORTS.isAndroid) return
+    if (!canDropVideoInPlayer) return
     const files = Array.from(e?.dataTransfer?.files || [])
     if (!files.length) return
     e.preventDefault()
@@ -1302,9 +1395,15 @@
       toast.error('Drop a video file (.mkv, .mp4, .webm, etc.).')
       return
     }
-    const res = await openDroppedVideoInShiru(videoFile, { navigate: false })
-    if (!res?.ok) {
-      toast.error(res?.error || 'Could not open dropped video file')
+    if (syncplayActive) {
+      const res = await openDroppedVideoInShiru(videoFile, { navigate: false })
+      if (!res?.ok) {
+        toast.error(res?.error || 'Could not open dropped video file')
+      }
+    } else if (lobbyActive && $lobbyState?.isHost) {
+      await shareDroppedVideoInLobby(videoFile)
+    } else if (lobbyActive) {
+      await openDroppedVideoInLobby(videoFile, { navigate: false })
     }
   }
 
@@ -1510,9 +1609,32 @@
     localSync.onFrameStep()
   }
 
-  // Online subtitle search (AnimeTosho + optional Jimaku)
+  // Online subtitle search (AnimeTosho + OpenSubtitles + optional SubDL + optional Jimaku)
   let onlineSubsLoading = false
   let onlineSubResults = []
+  async function subtitleFetchImpl (url, init = {}) {
+    try {
+      return await fetch(url, init)
+    } catch (err) {
+      if (typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function') {
+        const proxied = await window.common.extensionFetch(url, {
+          method: init?.method || 'GET',
+          headers: init?.headers || {},
+          timeoutMs: 15_000,
+          maxBodyBytes: 15 * 1024 * 1024
+        })
+        if (proxied && !proxied.error && proxied.body) {
+          const headers = new Headers(Array.isArray(proxied.headers) ? proxied.headers : undefined)
+          return new Response(proxied.body, {
+            status: Number(proxied.status) || 200,
+            statusText: proxied.statusText || '',
+            headers
+          })
+        }
+      }
+      throw err
+    }
+  }
   async function runOnlineSubSearch () {
     if (onlineSubsLoading) return
     const targetFile = current
@@ -1520,18 +1642,35 @@
     showGestureOsd('Searching online subtitles...')
     try {
       const title = media?.media?.title?.romaji || media?.media?.title?.english || media?.title || ''
+      const epNum = media?.episode ?? null
+      const mappings = media?.media ? await getAniMappings(media.media).catch(() => null) : null
+      if (current !== targetFile) return
+      const mapped = resolveExternalIdsFromMappings(mappings, epNum, media?.media?.format)
       const res = await searchOnlineSubtitles({
         anilistId: media?.media?.id || null,
         title,
-        episode: media?.episode ?? null,
-        jimakuApiKey: $settings.jimakuApiKey || ''
+        episode: epNum,
+        preferredLang: $settings.subtitleLanguage || 'eng',
+        imdbId: mapped.imdbId,
+        tmdbId: mapped.tmdbId,
+        isMovie: mapped.isMovie,
+        seasonNumber: mapped.seasonNumber,
+        episodeNumber: mapped.episodeNumber,
+        jimakuApiKey: $settings.jimakuApiKey || '',
+        subdlApiKey: $settings.subdlApiKey || '',
+        fetchImpl: subtitleFetchImpl
       })
       if (current !== targetFile) return
       onlineSubResults = res.results || []
       if (!onlineSubResults.length) {
         showGestureOsd('No online subtitles found')
+        const missingHints = []
+        if (!res.hasSubdlKey) missingHints.push('SubDL (multi-language)')
+        if (!res.hasJimakuKey) missingHints.push('Jimaku (Japanese)')
         toast.message('No online subtitles found for this episode', {
-          description: res.hasJimakuKey ? 'Try local Add Subtitles instead.' : 'Tip: Add an optional Jimaku API key in Settings > Player for Japanese subtitles.'
+          description: missingHints.length
+            ? `Tip: Add optional API keys in Settings > Player for ${missingHints.join(' or ')} subtitles.`
+            : 'Try local Add Subtitles instead.'
         })
       } else {
         showGestureOsd(`Found ${onlineSubResults.length} online sub${onlineSubResults.length === 1 ? '' : 's'}`)
@@ -1545,24 +1684,28 @@
     if (!item?.url) return
     const targetFile = current
     showGestureOsd('Downloading subtitle...')
-    const dl = await downloadOnlineSubtitle(item.url)
+    const dl = await downloadOnlineSubtitle(item.url, {
+      episode: media?.episode ?? null,
+      fetchImpl: subtitleFetchImpl
+    })
     if (current !== targetFile) return
     if (!dl.ok || !dl.content) {
       showGestureOsd('Could not download subtitle')
       toast.error('Could not download subtitle', { description: dl.error || 'Try another result.' })
       return
     }
+    const subName = dl.filename || item.name || 'Online.srt'
     if (!asSecondary) userPickedSub = true
-    const added = await engine.addExternalSubtitle({ content: dl.content, name: item.name || 'Online.ass' }, !asSecondary).catch(() => null)
+    const added = await engine.addExternalSubtitle({ content: dl.content, name: subName }, !asSecondary).catch(() => null)
     if (current !== targetFile) return
     if (!asSecondary && added) {
-      lastExternalSub = { content: dl.content, name: item.name || 'Online.ass' }
+      lastExternalSub = { content: dl.content, name: subName }
     }
     if (asSecondary && added?.id) {
       selectSecondarySubtitle(added.id)
-      showGestureOsd(`Dual sub loaded: ${item.name}`)
+      showGestureOsd(`Dual sub loaded: ${subName}`)
     } else if (added) {
-      showGestureOsd(`Subtitle loaded: ${item.name}`)
+      showGestureOsd(`Subtitle loaded: ${subName}`)
     } else {
       showGestureOsd('Could not load subtitle track')
     }
@@ -2028,7 +2171,6 @@
     const cur = $settings.playerVideoAspect || 'auto'
     const next = modes[(modes.indexOf(cur) + 1) % modes.length] || 'auto'
     $settings.playerVideoAspect = next
-    $settings.playerCoverVideo = next === 'fill'
     showGestureOsd(`Aspect / Zoom: ${labels[next] || next}`)
   }
 
@@ -2404,12 +2546,12 @@
     if (current !== targetFile) return
     filler = fillerEpisode?.filler && 'Filler'
     recap = fillerEpisode?.recap && 'Recap'
-    resolvePrompt = !syncplayActive && !targetFile?.localFile && (targetFile?.failed || targetFile?.media?.failed || targetFile?.parseObject?.failed)
+    resolvePrompt = !syncplayActive && !targetFile?.localFile && !targetFile?.directShare && (targetFile?.failed || targetFile?.media?.failed || targetFile?.parseObject?.failed)
     skipPrompt = !syncplayActive && (filler || recap)
   }
   async function autoPlay (promptSkip = false) {
-    if (syncplayActive) {
-      // Syncplay playstate is owned synchronously by syncplayOnMetadata; emit duration for ranged-episode detection only.
+    if (syncplayActive || (lobbyActive && !$lobbyState?.isHost && $lobbyState?.getLivePlayerState?.()?.hasState)) {
+      // Syncplay / joined Online lobby playstate is owned synchronously by syncplayOnMetadata; emit duration for ranged-episode detection only.
       if (!promptSkip) emit('duration', { current, duration })
       return
     }
@@ -2651,7 +2793,6 @@
   }
   function toggleFitWidth (value = fitWidth) {
     const nextCover = !value
-    $settings.playerCoverVideo = nextCover
     $settings.playerVideoAspect = nextCover ? 'fill' : 'auto'
     showGestureOsd(nextCover ? 'Fill screen' : 'Fit video')
     return value
@@ -2720,7 +2861,6 @@
     onPinchFit: (cover) => {
       if (touchLocked) return
       if (fitWidth !== cover) {
-        $settings.playerCoverVideo = cover
         $settings.playerVideoAspect = cover ? 'fill' : 'auto'
       }
       showGestureOsd(cover ? 'Fill screen' : 'Fit video')
@@ -3949,7 +4089,7 @@
   <ManagerModal playing={current} files={playableFiles} {playFile} />
   {#if emptyWatchStage}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class='empty-stage' class:drop-active={playerDragDepth > 0 && syncplayActive} on:click|stopPropagation>
+    <div class='empty-stage' class:drop-active={playerDragDepth > 0 && canDropVideoInPlayer} on:click|stopPropagation>
       {#if syncplayActive}
         <div
           class='empty-drop-card'
@@ -3958,14 +4098,11 @@
           on:click={handleEmptyPickVideo}
           on:keydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleEmptyPickVideo() } }}
         >
-          <div class='empty-drop-icon' aria-hidden='true'>
-            <Film size='3.4rem' strokeWidth='1.7' />
-          </div>
           <h2 class='empty-drop-title'>
-            {playerDragDepth > 0 ? 'Drop video file to play' : 'Drop a video file here'}
+            {playerDragDepth > 0 ? 'Drop video file to play' : 'Open a video file'}
           </h2>
           <p class='empty-drop-sub'>
-            or click anywhere here to choose a video file from your computer
+            Drop a video file here, choose one from your computer, or pick an episode from your Library.
           </p>
           <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
           <div class='empty-drop-actions' on:click|stopPropagation>
@@ -4026,17 +4163,28 @@
         </div>
       {:else if lobbyActive}
         <div class='empty-drop-card empty-lobby-card'>
-          <div class='empty-drop-icon' aria-hidden='true'>
-            <Users size='3.2rem' strokeWidth='1.7' />
-          </div>
           <h2 class='empty-drop-title'>
-            {$lobbyState?.isHost ? 'Pick an episode to watch together' : 'Waiting for the host to start'}
+            {#if $lobbyState?.isHost}
+              {playerDragDepth > 0 ? 'Drop video file to play or share' : 'Pick an episode to watch together'}
+            {:else if playerDragDepth > 0}
+              Drop a video file to open your own copy
+            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting'}
+              Connecting to the host's video…
+            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
+              Could not stream from the host
+            {:else}
+              Waiting for the host
+            {/if}
           </h2>
           <p class='empty-drop-sub'>
             {#if $lobbyState?.isHost}
-              Start any anime from your Library or Search; playback will stay in sync for everyone in the lobby.
+              Pick an episode from Library or Search{!SUPPORTS.isAndroid ? ', open a local file, or share a video file with the lobby' : ''}.
+            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
+              {$directShareStatus.error || 'Could not connect to the host. Retry or open your own copy below.'}
+            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting' && $directShareStatus.file?.name}
+              Connecting to {$directShareStatus.file.name}…
             {:else}
-              Playback will start and sync automatically as soon as the host picks an episode.
+              The host's episode will start automatically, or open your own copy to stay in sync.
             {/if}
           </p>
           <div class='empty-drop-actions'>
@@ -4047,11 +4195,84 @@
               <button type='button' class='empty-btn empty-btn-sec' on:click={() => page.navigateTo(page.SEARCH)}>
                 <Search size='1.55rem' /><span>Search anime</span>
               </button>
+              {#if !SUPPORTS.isAndroid}
+                <button type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
+                  <Film size='1.55rem' /><span>Open local file</span>
+                </button>
+                <button type='button' class='empty-btn empty-btn-sec' on:click={shareLocalVideoInLobby}>
+                  <FolderOpen size='1.55rem' /><span>Share video file</span>
+                </button>
+              {/if}
+            {:else}
+              {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
+                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={retryDirectShareInLobby}>
+                  <RefreshCcw size='1.55rem' /><span>Retry stream</span>
+                </button>
+              {:else if lobbyHostHasCopy && ($directShareStatus.state === 'available' || lobbyUseOwnCopy)}
+                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={switchToHostCopyInLobby}>
+                  <Play size='1.55rem' /><span>{$directShareStatus.file ? 'Stream from host' : "Use host's copy"}</span>
+                </button>
+              {/if}
+              {#if !SUPPORTS.isAndroid}
+                <button type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
+                  <FolderOpen size='1.55rem' /><span>{openingEmptyFile ? 'Opening…' : 'Open local file'}</span>
+                </button>
+              {/if}
+              <button type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
+                <Library size='1.55rem' /><span>Pick from Library</span>
+              </button>
             {/if}
             <button type='button' class='empty-btn empty-btn-sec' on:click={inviteLobby}>
               <UserPlus size='1.55rem' /><span>Copy invite</span>
             </button>
           </div>
+          {#if lobbyPeerMatch}
+            <div class='empty-peer-match'>
+              <div class='empty-peer-copy'>
+                <span class='empty-peer-label'>{lobbyPeerMatch.label}</span>
+                <span class='empty-peer-name text-truncate' title={lobbyPeerMatch.candidate.name}>{lobbyPeerMatch.candidate.name}</span>
+              </div>
+              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(lobbyPeerMatch.candidate)}>
+                <Play size='1.35rem' /><span>Use local copy</span>
+              </button>
+            </div>
+          {/if}
+          {#if emptyLibraryOpen}
+            <div class='empty-library'>
+              <div class='empty-lib-search-row'>
+                <Search size='1.4rem' class='empty-lib-ico' />
+                <input
+                  type='text'
+                  class='form-control bg-dark-very-light empty-lib-input'
+                  placeholder='Filter downloaded episodes…'
+                  bind:value={emptyLibraryQuery}
+                  autocomplete='off'
+                />
+              </div>
+              <div class='empty-lib-list'>
+                {#if filteredEmptyLibrary.length}
+                  {#each filteredEmptyLibrary as item (item.id)}
+                    <button type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
+                      <span class='empty-lib-title text-truncate'>
+                        {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
+                      </span>
+                      {#if item.title}
+                        <span class='empty-lib-sub text-truncate'>{item.name}</span>
+                      {/if}
+                    </button>
+                  {/each}
+                {:else}
+                  <div class='empty-lib-empty'>{emptyLocalEpisodes.length ? 'No matching episodes.' : 'No downloaded episodes in Library yet.'}</div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+          {#if $directShareStatus.role === 'host' || ($directShareStatus.role === 'guest' && $directShareStatus.state !== 'available')}
+            <div class='empty-direct-notice' role='note'>
+              <TriangleAlert size='1.45rem' class='empty-direct-warn-ico' aria-hidden='true' />
+              <span>{DIRECT_SHARE_NOTICE_BODY}</span>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -4082,7 +4303,7 @@
       </div>
     {/if}
     <div class='d-flex justify-content-center bottom-0 d-title d-filler' class:col-4={$settings.playerTitleTop}>
-      <TorrentStats visible={!current?.localFile && $settings.playerTorrentStats !== false && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
+      <TorrentStats visible={!current?.localFile && !current?.directShare && $settings.playerTorrentStats !== false && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
       {#if resolvePrompt}
         <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
           <div class='player-prompt-body'>
@@ -4161,7 +4382,7 @@
         <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between mb-10'>
             <strong class='font-size-16 text-white'>Quick Actions</strong>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square' aria-label='Close Quick Actions' on:click={closeQuickActions}>
+            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Quick Actions' on:click={closeQuickActions}>
               <X size='1.6rem' />
             </button>
           </div>
@@ -4288,7 +4509,7 @@
                 {/if}
               </span>
             </div>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square flex-shrink-0' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
+            <button type='button' class='btn pl-btn-quiet btn-sm btn-square flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
               <X size='1.6rem' />
             </button>
           </div>
@@ -4361,7 +4582,7 @@
         <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between w-full mb-10'>
             <span class='pl-chip pl-chip-success font-size-12 px-10 py-5'>Series Completed</span>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
+            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
               <X size='1.6rem' />
             </button>
           </div>
@@ -4454,7 +4675,7 @@
               <Film size='1.9rem' class='text-white' />
               <strong class='font-size-17 text-white'>Clip &amp; GIF Recorder</strong>
             </div>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
+            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
               <X size='1.6rem' />
             </button>
           </div>
@@ -4539,13 +4760,13 @@
               <div class='d-flex align-items-center' style='gap: 0.35rem;'>
                 <span class='font-size-12 text-muted'>Width:</span>
                 {#each [480, 640, 720] as w}
-                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w }}>{w}p</button>
+                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
                 {/each}
               </div>
               <div class='d-flex align-items-center' style='gap: 0.35rem;'>
                 <span class='font-size-12 text-muted'>FPS:</span>
                 {#each [15, 24] as f}
-                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f }}>{f} fps</button>
+                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
                 {/each}
               </div>
             </div>
@@ -4558,7 +4779,7 @@
               {/if}
             </div>
             <div class='d-flex align-items-center' style='gap: 0.55rem;'>
-              <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
+              <button type='button' class='btn pl-btn-quiet btn-sm d-inline-flex align-items-center' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
                 <FolderOpen size='1.4rem' class='mr-5' />Open Folder
               </button>
               {#if clipExporting}
@@ -4802,7 +5023,6 @@
                   valueCSS: 'text-white font-size-18 font-weight-very-bold',
                   onSelect: () => {
                     $settings.playerVideoAspect = asp.id
-                    $settings.playerCoverVideo = asp.id === 'fill'
                     showGestureOsd(`Zoom: ${asp.label}`)
                   }
                 }))
@@ -5291,11 +5511,11 @@
                   value: onlineSubResults.length ? `${onlineSubResults.length}` : 'Search',
                   children: [
                     {
-                      label: onlineSubsLoading ? 'Searching…' : 'Search AnimeTosho / Jimaku',
+                      label: onlineSubsLoading ? 'Searching…' : 'Search Online Subtitles',
                       onSelect: () => runOnlineSubSearch()
                     },
-                    ...onlineSubResults.slice(0, 10).map((item) => ({
-                      label: `[${item.source}] ${item.label.slice(0, 38)}`,
+                    ...onlineSubResults.slice(0, 16).map((item) => ({
+                      label: `[${item.source}${item.langTag ? ` · ${item.langTag}` : ''}] ${item.label.slice(0, 34)}`,
                       children: [
                         { label: 'Load as Primary Subtitle', close: true, onSelect: () => applyOnlineSubtitle(item, false) },
                         { label: 'Load as Secondary (Dual Sub)', close: true, onSelect: () => applyOnlineSubtitle(item, true) }
@@ -5798,14 +6018,6 @@
     padding-left: max(12px, var(--safe-area-left, 0px)) !important;
     padding-right: max(12px, var(--safe-area-right, 0px)) !important;
   }
-  :global(:root.phone) .bottom .controls {
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  :global(:root.phone) .bottom .controls::-webkit-scrollbar {
-    display: none;
-  }
 
   .bufferingDisplay {
     display: flex;
@@ -5925,9 +6137,6 @@
     background: linear-gradient(to bottom, hsla(var(--black-color-hsl), 0.8), hsla(var(--black-color-hsl), 0.4) 25%, hsla(var(--black-color-hsl), 0.2) 50%, hsla(var(--black-color-hsl), 0.1) 75%, transparent);
     transition: 0.2s opacity ease 0s;
   }
-  .mr-50 {
-    margin-right: 5rem !important;
-  }
   .mb-50 {
     margin-bottom: 5rem !important;
   }
@@ -6031,7 +6240,7 @@
       flex-direction: column;
     }
   }
-  /* Empty player dropzone when connected to Syncplay / Online Lobby without a loaded episode */
+  /* Empty player stage when connected to Syncplay / Online Lobby without a loaded episode */
   .empty-stage {
     position: absolute;
     top: 0;
@@ -6043,87 +6252,87 @@
     align-items: center;
     justify-content: center;
     padding: 5.5rem 2.4rem 9.5rem;
-    background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.035), rgba(14, 15, 18, 0.96) 72%);
-    font-family: Nunito, 'Nunito Sans', Roboto, sans-serif;
+    background: var(--dark-color, #17191c);
   }
   .empty-drop-card {
-    width: min(50rem, 100%);
+    width: min(48rem, 100%);
     max-height: 100%;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 1.1rem;
-    padding: 3.6rem 3rem 3.2rem;
-    border-radius: 1rem;
-    background: var(--dark-color, #17191c);
-    background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
-    border: 0.15rem dashed hsla(0, 0%, 100%, 0.16);
+    align-items: stretch;
+    text-align: left;
+    gap: 1rem;
+    padding: 2.2rem 2.4rem;
+    border-radius: 0.75rem;
+    background: var(--dark-color-light, #202327);
+    border: 0.1rem dashed hsla(var(--white-color-hsl, 0, 0%, 100%), 0.16);
     cursor: pointer;
     transition: border-color 0.16s ease, background-color 0.16s ease;
   }
   .empty-drop-card:hover {
-    border-color: hsla(0, 0%, 100%, 0.3);
-    background: var(--dark-color-light, #1e2024);
-    background: color-mix(in srgb, var(--dark-color-light, #1e2024) 94%, transparent);
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.28);
   }
   .empty-stage.drop-active .empty-drop-card {
-    border-color: hsla(var(--white-color-hsl), 0.45);
-    background: var(--dark-color-light, #202327);
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.45);
+    background: var(--dark-color-very-light, #26282e);
   }
   .empty-lobby-card {
     border-style: solid;
-    border-color: hsla(0, 0%, 100%, 0.1);
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
     cursor: default;
   }
   .empty-lobby-card:hover {
-    border-color: hsla(0, 0%, 100%, 0.14);
-    background: var(--dark-color, #17191c);
-    background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
+    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
   }
-  .empty-drop-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 6.4rem;
-    height: 6.4rem;
-    border-radius: 1.2rem;
-    background: hsla(0, 0%, 100%, 0.05);
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
-    color: rgba(255, 255, 255, 0.88);
-    margin-bottom: 0.4rem;
+  .empty-direct-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    margin-top: 0.8rem;
+    padding: 0.9rem 1.15rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light, #26282e);
+    text-align: left;
+    font-size: 1.2rem;
+    line-height: 1.45;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+  }
+  .empty-direct-notice :global(.empty-direct-warn-ico) {
+    flex-shrink: 0;
+    margin-top: 0.15rem;
+    color: var(--warning-color, hsl(48, 80%, 46%));
   }
   .empty-drop-title {
     margin: 0;
-    font-size: 2.1rem;
+    font-size: 1.9rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
     line-height: 1.25;
   }
   .empty-drop-sub {
     margin: 0;
-    max-width: 38rem;
     font-size: 1.38rem;
     line-height: 1.45;
-    color: hsla(0, 0%, 100%, 0.6);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.66));
   }
   .empty-drop-actions {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     flex-wrap: wrap;
-    gap: 0.85rem;
-    margin-top: 0.7rem;
+    gap: 0.8rem;
+    margin-top: 0.6rem;
   }
   .empty-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 0.6rem;
-    height: 3.8rem;
-    padding: 0 1.6rem;
-    border-radius: 0.5rem;
+    height: 3.6rem;
+    padding: 0 1.5rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 1.35rem;
     font-weight: 600;
     cursor: pointer;
@@ -6567,11 +6776,9 @@
     transform: none !important;
   }
   :global(:root.tv) .qa-tile:focus .qa-val,
-  :global(:root.tv) .episode-row:focus .ep-num,
-  :global(:root.tv) .episode-row:focus .text-muted {
+  :global(:root.tv) .episode-row:focus .ep-num {
     color: rgba(14, 16, 21, 0.72) !important;
   }
-  :global(:root.tv) .episode-row:focus .badge-secondary,
   :global(:root.tv) .episode-row:focus .pl-chip {
     background: rgba(14, 16, 21, 0.14) !important;
     color: var(--tv-ink-focus, #0e1015) !important;

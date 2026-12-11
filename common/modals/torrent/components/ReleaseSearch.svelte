@@ -125,7 +125,7 @@
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy } from 'svelte'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
@@ -158,6 +158,7 @@
   import {
     rememberGroup,
     clearGroup,
+    clearedGroupNotice,
     lastGroupFor,
     effectivePreferredGroup,
     groupAffinityVersion
@@ -378,7 +379,7 @@
   })
 
   /**
-   * The built-in Shiru source's list comes from the index server (rankedModal.js): the releases, their facts and proofs are the
+   * The custom release-index source's list comes from the configured server (rankedModal.js): the releases, their facts and proofs are the
    * server's. Owner 2026-11-12: the app is to order and filter the episode's published list for this viewer's settings itself
    * (the modal's resolution, the group the show was last taken in, the release last selected); until that is in, a list for
    * other settings than the published one's is asked from the server. When the server cannot answer the modal says so in plain
@@ -1120,7 +1121,7 @@
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
     if (pinned) toast.message(`${pinned} stays first because you chose it in Fix the search`)
-    else toast.success(was ? `${was} is no longer preferred` : 'No group is preferred any more')
+    else toast.success(clearedGroupNotice(was))
   }
 
   /** @param {import('../../../../extensions').TorrentResult} result */
@@ -2272,7 +2273,7 @@
     <div class='mirror-box group-eps-box bg-very-dark rounded-3 p-20 d-flex flex-column'>
       <div class='d-flex align-items-center justify-content-between mb-5'>
         <h4 class='font-weight-bold mb-0'>All episodes from {groupModalName}</h4>
-        <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square' aria-label='Close' on:click={closeGroupModal}>
+        <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close' on:click={closeGroupModal}>
           <X size='1.5rem' />
         </button>
       </div>

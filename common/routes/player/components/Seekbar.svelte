@@ -17,7 +17,7 @@
   /** @type {number} Buffered amount as a percentage (0–100). */
   export let buffer = 0
   /** @type {number} Hover/seek-preview position as a percentage (0–100). */
-  export let seek = 0
+  let seek = 0
   /** @type {number} Total media length in seconds. Used for timestamp preview. */
   export let length = 0
   /** @type {string} CSS color value used as the accent/progress-bar color. */

@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { APPROVAL_NAMES } from '../../../common/modules/extensions/extensionApprovalStore.js'
+export { APPROVAL_NAMES }
 
 /**
  * Where the viewer's answers about extensions are kept: which code each extension was added with (its fingerprint), which
@@ -13,8 +15,6 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
  * `makeApprovalsFile` is the file (pure but for the disk); `registerExtensionApprovals` wires it to the app's window.
  */
 
-/** The records, by the names extensionPins.js reads and writes them under. */
-export const APPROVAL_NAMES = Object.freeze(['extensionPins', 'extensionUpdateApprovals', 'extensionLoadsAccepted', 'extensionPinsState'])
 const MAX_ENTRIES = 2000
 const MAX_TEXT = 4096
 

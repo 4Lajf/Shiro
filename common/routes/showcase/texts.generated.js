@@ -27,18 +27,6 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Wake-on-LAN configured",
-  "description": null
- },
- {
-  "kind": "warning",
-  "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Manual Wake-on-LAN step needed",
-  "description": null
- },
- {
-  "kind": "success",
-  "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "Found ${list[0].serverName}",
   "description": null
  },
@@ -53,18 +41,6 @@ export const POPUPS = [
   "file": "common/components/FirstLaunchSetupModal.svelte",
   "title": "No Shiru server found on Wi-Fi",
   "description": "Enable \"Share with TV & devices\" in Home network (LAN) mode on your PC first."
- },
- {
-  "kind": "error",
-  "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "Not a Shiru pairing QR code",
-  "description": null
- },
- {
-  "kind": "error",
-  "file": "common/components/FirstLaunchSetupModal.svelte",
-  "title": "QR scan failed",
-  "description": null
  },
  {
   "kind": "message",
@@ -205,6 +181,12 @@ export const POPUPS = [
   "description": "Waiting for your PC to come online…"
  },
  {
+  "kind": "info",
+  "file": "common/components/RemoteStatusBanner.svelte",
+  "title": "${serverLabel} did not wake up",
+  "description": "Check that Wake on LAN / Wake on PCI-E is enabled in your PC BIOS (often off by default, especially on laptops) and your PC is on Ethernet + AC power."
+ },
+ {
   "kind": "error",
   "file": "common/components/RemoteStatusBanner.svelte",
   "title": "Could not wake PC",
@@ -340,7 +322,7 @@ export const POPUPS = [
   "kind": "info",
   "file": "common/modals/ProfilesModal.svelte",
   "title": "Continue in your browser",
-  "description": "Finish signing in there — Shiru will sign you in automatically when it redirects back."
+  "description": "Finish signing in there. Shiru will sign you in automatically when it redirects back."
  },
  {
   "kind": "error",
@@ -823,6 +805,30 @@ export const POPUPS = [
   "description": null
  },
  {
+  "kind": "error",
+  "file": "common/modules/remoteServer/setupActions.js",
+  "title": "Not a Shiru pairing QR code",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/modules/remoteServer/setupActions.js",
+  "title": "QR scan failed",
+  "description": null
+ },
+ {
+  "kind": "success",
+  "file": "common/modules/remoteServer/setupActions.js",
+  "title": "Wake-on-LAN configured",
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/modules/remoteServer/setupActions.js",
+  "title": "Manual Wake-on-LAN step needed",
+  "description": null
+ },
+ {
   "kind": "info",
   "file": "common/modules/remoteServer/tvCast.js",
   "title": "Search from ${from}",
@@ -1233,6 +1239,12 @@ export const POPUPS = [
  {
   "kind": "error",
   "file": "common/routes/player/PlayerPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/player/PlayerPage.svelte",
   "title": "Drop a video file (.mkv, .mp4, .webm, etc.).",
   "description": null
  },
@@ -1531,18 +1543,6 @@ export const POPUPS = [
   "description": null
  },
  {
-  "kind": "error",
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Not a Shiru pairing QR code",
-  "description": null
- },
- {
-  "kind": "error",
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "QR scan failed",
-  "description": null
- },
- {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "Library & watch progress synced",
@@ -1575,18 +1575,6 @@ export const POPUPS = [
  {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Wake-on-LAN configured",
-  "description": null
- },
- {
-  "kind": "warning",
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
-  "title": "Manual Wake-on-LAN step needed",
-  "description": null
- },
- {
-  "kind": "success",
-  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "TV Wake-on-LAN relay started",
   "description": null
  },
@@ -1606,13 +1594,19 @@ export const POPUPS = [
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "Wake signal sent",
-  "description": "Sent via ${via}. Checking connection in 6 seconds…"
+  "description": "Sent via ${via}. Checking connection in 8 seconds…"
  },
  {
   "kind": "success",
   "file": "common/routes/settings/components/RemoteServerSettings.svelte",
   "title": "${check.data?.serverName || 'PC'} is awake and connected",
   "description": null
+ },
+ {
+  "kind": "info",
+  "file": "common/routes/settings/components/RemoteServerSettings.svelte",
+  "title": "${settings.remoteServer.serverName || 'PC'} did not wake up",
+  "description": "If it stayed asleep, enable \"Wake on LAN\" / \"Wake on PCI-E\" in your PC BIOS (often off by default on laptops) and check that Ethernet stays lit in Sleep on AC power."
  },
  {
   "kind": "success",
@@ -2056,6 +2050,72 @@ export const POPUPS = [
   "kind": "message",
   "file": "common/routes/w2g/SyncplayPage.svelte",
   "title": "Invite fields filled in",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "warning",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "message",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Could not start direct file sharing.",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Could not prepare video file for direct sharing.",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Could not start direct file sharing.",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": null,
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Could not prepare dropped video file for direct sharing.",
+  "description": null
+ },
+ {
+  "kind": "error",
+  "file": "common/routes/w2g/WatchTogetherPage.svelte",
+  "title": "Could not start direct file sharing.",
   "description": null
  },
  {
@@ -3395,6 +3455,12 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
   "kind": "title",
+  "text": null,
+  "madeBy": "connected"
+ },
+ {
+  "file": "common/routes/library/components/RemoteDownloadsDrawer.svelte",
+  "kind": "title",
   "text": "Cancel transfer",
   "madeBy": null
  },
@@ -3439,6 +3505,12 @@ export const HOVER_TEXTS = [
   "kind": "title",
   "text": null,
   "madeBy": "emptyPeerMatch.candidate.name"
+ },
+ {
+  "file": "common/routes/player/PlayerPage.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "lobbyPeerMatch.candidate.name"
  },
  {
   "file": "common/routes/player/PlayerPage.svelte",
@@ -3677,8 +3749,50 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
   "kind": "title",
+  "text": "Open your own local video file and stay in sync",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": "Pick a local episode from your Library",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "hasOpenLocalFile"
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "pFile.name"
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
   "text": "Open profile",
   "madeBy": null
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "directStatus.file.name"
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "hostPick.name"
+ },
+ {
+  "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
+  "kind": "title",
+  "text": null,
+  "madeBy": "localMatchForHost.candidate.name"
  },
  {
   "file": "common/routes/player/components/OnlineLobbyPanel.svelte",
@@ -4535,7 +4649,7 @@ export const HOVER_TEXTS = [
  {
   "file": "common/routes/settings/tabs/ExtensionTab.svelte",
   "kind": "title",
-  "text": "Failed to load – retry",
+  "text": "Failed to load. Click to retry.",
   "madeBy": null
  },
  {
@@ -4704,6 +4818,12 @@ export const HOVER_TEXTS = [
   "file": "common/routes/settings/tabs/InterfaceTab.svelte",
   "kind": "title",
   "text": "Spoiler status",
+  "madeBy": null
+ },
+ {
+  "file": "common/routes/settings/tabs/InterfaceTab.svelte",
+  "kind": "title",
+  "text": "Chinese anime",
   "madeBy": null
  },
  {

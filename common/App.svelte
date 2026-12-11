@@ -182,7 +182,7 @@
         {#if !SUPPORTS.isTV}
           <DownloadDrawer appLevel />
         {/if}
-        {#if $remoteServerEnabled && (SUPPORTS.isTV || SUPPORTS.isAndroid)}
+        {#if $remoteServerEnabled && (SUPPORTS.isTV || SUPPORTS.isAndroid) && $page !== page.PLAYER}
           <RemoteDownloadsDrawer />
         {/if}
       </div>

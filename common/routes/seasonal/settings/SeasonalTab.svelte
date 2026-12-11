@@ -20,7 +20,7 @@
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { SEASONAL, KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
@@ -108,24 +108,37 @@
 </SettingCard>
 
 <SettingCard title="Quiet hours" description="No automatic checks and no download notifications between these times." class={quietEnabled ? 'quiet-open' : ''}>
-  <div class="quiet" class:on={quietEnabled}>
+  {#if !quietEnabled}
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
         id="seasonal-quiet-enabled"
-        checked={quietEnabled}
+        checked={false}
         on:change={(e) => {
           if (e.currentTarget.checked) {
             settings.seasonal.quietHours = { start: quiet.start || '01:00', end: quiet.end || '08:00' }
-          } else {
-            settings.seasonal.quietHours = null
+            persist()
           }
-          persist()
         }}
       />
-      <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
+      <label for="seasonal-quiet-enabled">Off</label>
     </div>
-    {#if quietEnabled}
+  {:else}
+    <div class="quiet on">
+      <div class="custom-switch fit-content">
+        <input
+          type="checkbox"
+          id="seasonal-quiet-enabled"
+          checked={true}
+          on:change={(e) => {
+            if (!e.currentTarget.checked) {
+              settings.seasonal.quietHours = null
+              persist()
+            }
+          }}
+        />
+        <label for="seasonal-quiet-enabled">On</label>
+      </div>
       <div class="quiet-times">
         <div class="field mb-0">
           <label class="field-label mb-0" for="seasonal-quiet-start">From</label>
@@ -154,8 +167,8 @@
           />
         </div>
       </div>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </SettingCard>
 
 <SettingCard title="Download notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New episode notifications.">

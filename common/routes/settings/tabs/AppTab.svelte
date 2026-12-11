@@ -5,10 +5,11 @@
   import { defaults as defaultSettings } from '@/modules/util.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
   import { hideSecrets, withoutSecrets, keepLocalSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
+  import { VALID_PRESET_THEMES } from '@/modules/themes.js'
   import { toast } from 'svelte-sonner'
 
-  const VALID_PRESET_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
-  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS', 'sourcesNew']
+  const VALID_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
+  const DEVICE_LOCAL_SETTINGS_KEYS = ['playerPath', 'enableExternal', 'torrentPathNew', 'libraryFolders', 'screenshotFolder', 'remoteServer', 'doHURL', 'enableDoH', 'customCSS']
   const isTupleList = (v) => Array.isArray(v) && v.every((entry) => Array.isArray(entry) && typeof entry[0] === 'string')
   const isStringList = (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
   const getExtSecrets = () => collectExtensionSecretKeys(cache.getEntry(caches.EXTENSIONS, 'extensionSources'))
@@ -23,6 +24,7 @@
     if ('trackers' in sanitized && !isStringList(sanitized.trackers)) delete sanitized.trackers
     if ('spoilerStatus' in sanitized && !isStringList(sanitized.spoilerStatus)) delete sanitized.spoilerStatus
     if ('presetTheme' in sanitized && !VALID_PRESET_THEMES.has(sanitized.presetTheme)) delete sanitized.presetTheme
+    if ('chineseAnime' in sanitized && !VALID_CHINESE_ANIME.has(sanitized.chineseAnime)) delete sanitized.chineseAnime
     for (const [key, defVal] of Object.entries(defaultSettings)) {
       if (!(key in sanitized) || sanitized[key] === undefined) continue
       if (typeof defVal === 'boolean' && typeof sanitized[key] !== 'boolean') delete sanitized[key]
@@ -266,7 +268,7 @@
 {/if}
 
 <SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
-  <div class='backup-btn-row'>
+  <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
     <button type='button' use:click={() => launchSetupWizard()} class='btn btn-primary d-flex align-items-center justify-content-center'>
       <span class='text-truncate'>Launch Setup</span>
     </button>
@@ -441,8 +443,8 @@
 
 <style>
   .backup-btn-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-direction: column;
     gap: 0.45rem;
   }
 </style>

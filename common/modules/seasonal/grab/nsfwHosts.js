@@ -1,5 +1,5 @@
 /**
- * NSFW mode classification: which media AutoGrab and the built-in Shiru source may serve, and whether a fallback search asks sukebei.
+ * NSFW mode classification: which media AutoGrab and a custom release-index source may serve, and whether a fallback search asks sukebei.
  */
 
 /**

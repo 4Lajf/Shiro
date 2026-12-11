@@ -70,12 +70,192 @@ export class LocalDiskFile extends EventEmitter {
   }
 }
 
+const DEFAULT_DIRECT_BLOCK_BYTES = 512 * 1024
+
+/**
+ * Virtual file backed by block-windowed byte-range reads from a remote Watch Together host
+ * (bridged from WebRTC DataChannels over the renderer<->worker MessagePort).
+ * Exposes the same interface as `LocalDiskFile` so `LocalFileServer` serves full HTTP 206
+ * Range streaming directly to `libmpv`.
+ */
+export class VirtualDirectFile extends EventEmitter {
+  #nextReqId = 1
+  #closed = false
+  #blockSize
+  #onRead
+  #onCancel
+  /** @type {Map<number, { chunks: Uint8Array[], done: boolean, error: Error | null, wake: (() => void) | null, cancelled: boolean, remaining: number }>} */
+  #inflight = new Map()
+
+  /**
+   * @param {{
+   *   shareId: string,
+   *   name: string,
+   *   size: number,
+   *   type?: string,
+   *   blockSize?: number,
+   *   onRead: (req: { shareId: string, reqId: number, start: number, end: number }) => void,
+   *   onCancel?: (req: { shareId: string, reqId: number }) => void
+   * }} opts
+   */
+  constructor ({ shareId, name, size, type, blockSize = DEFAULT_DIRECT_BLOCK_BYTES, onRead, onCancel }) {
+    super()
+    this.shareId = String(shareId || '')
+    this.name = String(name || 'video.mkv')
+    this.size = Math.max(0, Math.floor(Number(size) || 0))
+    this.length = this.size
+    this.type = type || videoMimeType(this.name)
+    this.directShare = true
+    this.#blockSize = Math.max(64 * 1024, Math.min(2 * 1024 * 1024, Math.floor(Number(blockSize) || DEFAULT_DIRECT_BLOCK_BYTES)))
+    this.#onRead = onRead
+    this.#onCancel = onCancel
+  }
+
+  /** @param {number} reqId @param {Uint8Array | ArrayBuffer | string} raw */
+  pushChunk (reqId, raw) {
+    const entry = this.#inflight.get(Number(reqId) >>> 0)
+    if (!entry || entry.cancelled || entry.done || entry.error) return
+    let bytes
+    if (typeof raw === 'string') {
+      bytes = Buffer.from(raw, 'base64')
+    } else if (raw instanceof Uint8Array) {
+      bytes = raw
+    } else if (raw instanceof ArrayBuffer) {
+      bytes = new Uint8Array(raw)
+    } else if (ArrayBuffer.isView(raw)) {
+      bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    } else {
+      return
+    }
+    if (!bytes.byteLength || entry.remaining <= 0) return
+    const clamped = bytes.byteLength > entry.remaining ? bytes.subarray(0, entry.remaining) : bytes
+    entry.remaining -= clamped.byteLength
+    entry.chunks.push(clamped)
+    const wake = entry.wake
+    entry.wake = null
+    wake?.()
+  }
+
+  /** @param {number} reqId */
+  finishRequest (reqId) {
+    const entry = this.#inflight.get(Number(reqId) >>> 0)
+    if (!entry) return
+    entry.done = true
+    const wake = entry.wake
+    entry.wake = null
+    wake?.()
+  }
+
+  /** @param {number} reqId @param {string} [message] */
+  failRequest (reqId, message = 'Direct stream read failed') {
+    const entry = this.#inflight.get(Number(reqId) >>> 0)
+    if (!entry) return
+    entry.error = new Error(String(message || 'Direct stream read failed'))
+    const wake = entry.wake
+    entry.wake = null
+    wake?.()
+  }
+
+  /** Tear down all pending HTTP Range reads (e.g. host stopped sharing or disconnected). */
+  close (reason = 'Direct stream closed') {
+    if (this.#closed) return
+    this.#closed = true
+    const err = new Error(reason)
+    for (const entry of this.#inflight.values()) {
+      entry.error = err
+      const wake = entry.wake
+      entry.wake = null
+      wake?.()
+    }
+    this.#inflight.clear()
+  }
+
+  /**
+   * Creates an async byte iterator for HTTP Range streaming in bounded blocks.
+   * @param {number} start
+   * @param {number} end
+   */
+  createHttpIterator (start, end) {
+    let aborted = false
+    let activeReqId = 0
+    const self = this
+
+    const cancelActive = () => {
+      if (!activeReqId) return
+      const reqId = activeReqId
+      activeReqId = 0
+      const entry = self.#inflight.get(reqId)
+      if (entry) {
+        entry.cancelled = true
+        self.#inflight.delete(reqId)
+        const wake = entry.wake
+        entry.wake = null
+        wake?.()
+      }
+      try { self.#onCancel?.({ shareId: self.shareId, reqId }) } catch {}
+    }
+
+    async function * generate () {
+      let cursor = Math.max(0, Math.floor(Number(start) || 0))
+      const last = Math.min(self.size - 1, Math.floor(Number(end) || 0))
+      while (!aborted && !self.#closed && cursor <= last) {
+        const blockEnd = Math.min(last, cursor + self.#blockSize - 1)
+        const expected = blockEnd - cursor + 1
+        const reqId = (self.#nextReqId++ >>> 0) || (self.#nextReqId++ >>> 0)
+        const entry = {
+          chunks: [],
+          done: false,
+          error: null,
+          wake: null,
+          cancelled: false,
+          remaining: expected
+        }
+        self.#inflight.set(reqId, entry)
+        activeReqId = reqId
+        try {
+          self.#onRead({ shareId: self.shareId, reqId, start: cursor, end: blockEnd })
+          let yielded = 0
+          while (!aborted && !self.#closed && !entry.cancelled) {
+            if (entry.chunks.length > 0) {
+              const next = entry.chunks.shift()
+              yielded += next.byteLength
+              yield next
+              continue
+            }
+            if (entry.error) throw entry.error
+            if (entry.done) break
+            await new Promise((resolve) => { entry.wake = resolve })
+          }
+          if (!aborted && !self.#closed && yielded < expected) {
+            throw new Error(`Short read from direct host (${yielded}/${expected} bytes)`)
+          }
+        } finally {
+          self.#inflight.delete(reqId)
+          if (activeReqId === reqId) activeReqId = 0
+        }
+        cursor = blockEnd + 1
+      }
+    }
+
+    return {
+      iterator: generate(),
+      destroy: () => {
+        aborted = true
+        cancelActive()
+      }
+    }
+  }
+}
+
 /**
  * Find sidecar subtitle files (`.ass`, `.ssa`, `.srt`, `.vtt`) next to a local video file.
  * @param {string} videoPath
- * @returns {Promise<Array<{ name: string, data: Uint8Array }>>}
+/**
+ * List sibling sidecar subtitle files next to a video file on disk (sorted deterministically by name).
+ * @param {string} videoPath
+ * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number }>>}
  */
-export async function findSiblingSubtitles (videoPath) {
+export async function listSiblingSubtitles (videoPath) {
   const dir = dirname(videoPath)
   const stem = basename(videoPath, extname(videoPath)).toLowerCase()
   let entries
@@ -84,7 +264,7 @@ export async function findSiblingSubtitles (videoPath) {
   } catch {
     return []
   }
-  const results = []
+  const found = []
   for (const ent of entries) {
     if (!ent.isFile()) continue
     const ext = extname(ent.name).toLowerCase()
@@ -95,10 +275,27 @@ export async function findSiblingSubtitles (videoPath) {
         const subPath = join(dir, ent.name)
         const info = await stat(subPath)
         if (!info.isFile() || info.size > MAX_SIDECAR_SUB_BYTES) continue
-        const buf = await readFile(subPath)
-        results.push({ name: ent.name, data: new Uint8Array(buf) })
+        found.push({ name: ent.name, ext: ext.slice(1), path: subPath, size: info.size })
       } catch {}
     }
+  }
+  found.sort((a, b) => a.name.localeCompare(b.name))
+  return found.map((s, index) => ({ index, ...s }))
+}
+
+/**
+ * Find and read sibling sidecar subtitle files next to a video file on disk.
+ * @param {string} videoPath
+ * @returns {Promise<Array<{ name: string, data: Uint8Array }>>}
+ */
+export async function findSiblingSubtitles (videoPath) {
+  const subs = await listSiblingSubtitles(videoPath)
+  const results = []
+  for (const sub of subs) {
+    try {
+      const buf = await readFile(sub.path)
+      results.push({ name: sub.name, data: new Uint8Array(buf) })
+    } catch {}
   }
   return results
 }

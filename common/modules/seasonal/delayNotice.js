@@ -8,7 +8,6 @@
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import { delayNoticeFrom } from './delayNoticeCore.js'
 import { writable } from 'simple-store-svelte'
-import { lastGroupFor } from './grab/groupAffinity.js'
 
 /** @typedef {import('./delayNoticeCore.js').DelayNotice} DelayNotice */
 
@@ -31,22 +30,9 @@ function noteCredit (mediaId, notice) {
   scheduleCredited.value = next
 }
 
-/** The release group the viewer follows for the show (AutoGrab's group line), or null. */
-function groupOf (mediaId) {
-  try { return mediaId != null ? lastGroupFor(mediaId)?.group || null : null } catch { return null }
-}
-
-/**
- * @param {number} mediaId
- * @param {number} [episode]
- * @param {{ delayedIndefinitely?: boolean } | null} [airingAtInfo]
- * @param {{ dub?: boolean, media?: any }} [o] `dub`: the viewer prefers dubs (`settings.preferDubs`); `media`: the AniList entry
- * @returns {DelayNotice | null}
- */
 export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub = false, media = null } = {}) {
   const dubLists = animeSchedule.dubAiring?.value
   const subLists = animeSchedule.subAiring?.value
-  const group = groupOf(mediaId)
   const notice = delayNoticeFrom({
     dubLists: Array.isArray(dubLists) ? dubLists : [],
     subLists: Array.isArray(subLists) ? subLists : [],
@@ -55,15 +41,8 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
     airingAtInfo,
     dub,
     media,
-    syoboi: null,
-    arrivals: null,
-    group,
     scheduled: mediaId != null ? scheduleDelaysByMedia.value?.[mediaId] ?? null : null
   })
   noteCredit(mediaId, notice)
   return notice
-}
-
-export function resolveSubWait () {
-  return null
 }

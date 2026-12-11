@@ -262,7 +262,8 @@ export default class Helper {
         ? { ...variables, idAni: media.id }
         : variables
       res = await this.getClient().delete(delVars)
-      if (res) mediaCache.update((currentCache) => ({ ...currentCache, [media.id]: { ...currentCache[media.id], mediaListEntry: undefined } }))
+      const deletedOk = Boolean(res && !res.errors?.length && !res.error && (this.isAniAuth() ? res?.data?.DeleteMediaListEntry?.deleted : true))
+      if (deletedOk) mediaCache.update((currentCache) => ({ ...currentCache, [media.id]: { ...currentCache[media.id], mediaListEntry: undefined } }))
     } else {
       if (variables.anilist) {
         res = await anilistClient.delete(variables)
@@ -350,12 +351,12 @@ export default class Helper {
             if (sync.value.includes(getProfileKey(profile))) {
               let res
               if (profile.viewer?.data?.Viewer?.avatar) {
-                variables.score = (cachedMedia.mediaListEntry?.score ? (cachedMedia.mediaListEntry?.score * 10) : 0)
-                const lists = (await anilistClient.getUserLists({userID: profile.viewer.data.Viewer.id, token: profile.token}))?.data?.MediaListCollection?.lists?.flatMap(list => list.entries).find(({ media: listMedia }) => listMedia.id === cachedMedia.id)?.media?.mediaListEntry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
-                res = await anilistClient.entry({ ...variables, lists, token: profile.token })
+                const profileScore = cachedMedia.mediaListEntry?.score ? (cachedMedia.mediaListEntry?.score * 10) : 0
+                const lists = (await anilistClient.getUserLists({ userID: profile.viewer.data.Viewer.id, token: profile.token }))?.data?.MediaListCollection?.lists?.flatMap(list => list.entries).find(({ media: listMedia }) => listMedia.id === cachedMedia.id)?.media?.mediaListEntry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
+                res = await anilistClient.entry({ ...variables, score: profileScore, lists, token: profile.token })
               } else {
-                variables.score = (cachedMedia.mediaListEntry?.score ? cachedMedia.mediaListEntry?.score : 0)
-                res = await malClient.malEntry(cachedMedia, { ...variables, token: profile.token, refresh_in: profile.refresh_in })
+                const profileScore = cachedMedia.mediaListEntry?.score ? cachedMedia.mediaListEntry?.score : 0
+                res = await malClient.malEntry(cachedMedia, { ...variables, score: profileScore, token: profile.token, refresh_in: profile.refresh_in })
               }
               this.listToast(res, description, profile)
             }

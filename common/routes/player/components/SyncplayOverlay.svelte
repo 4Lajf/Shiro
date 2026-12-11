@@ -28,6 +28,18 @@
     evaluatePeerMismatch
   } from '@/modules/syncplay/episodeMatch.js'
   import {
+    SYNCPLAY_LOG_FILTERS as LOG_FILTERS,
+    formatSyncplayClock,
+    formatSyncplaySize as formatSize,
+    formatSyncplayLogTime,
+    formatServerHost,
+    roomUsersFromState,
+    filterSyncplayLogs,
+    nextLogFilterIndex,
+    hasDraggedFiles,
+    droppedVideoFiles
+  } from '@/modules/syncplay/uiFormat.js'
+  import {
     Check,
     CheckCircle2,
     XCircle,
@@ -53,7 +65,13 @@
   import { toast } from 'svelte-sonner'
   import { SUPPORTS } from '@/modules/support.js'
   import { drawerSlide, popoverPop } from '@/modules/motion.js'
-  import { keepsArrowKey } from '@/modules/lib/dpadChoice.js'
+  import {
+    drawerSide,
+    focusPanelFirstControl,
+    restorePanelFocus as restoreFocus,
+    stopUnlessArrow,
+    markSidePanel
+  } from '@/modules/player/sidePanel.js'
 
   /** `'osd'` renders compact video-stage notifications; `'panel'` renders the docked right-hand room panel. */
   export let mode = 'panel'
@@ -99,24 +117,12 @@
   $: onSwitchDraftChange(switchRoomDraft)
   $: onControllerPassChange(controllerPassword)
 
-  function drawerSide () {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 768px) and (orientation: portrait)')?.matches) {
-      return 'bottom'
-    }
-    return 'right'
-  }
-
-  async function focusPanelFirstControl () {
-    await tick()
-    panelEl?.querySelector('button:not(:disabled), input:not(:disabled)')?.focus?.()
-  }
-
   function trackOpenChange (isOpen) {
     if (isOpen && !wasOpen) {
       previousFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null
-      if (SUPPORTS.isTV) focusPanelFirstControl()
+      if (SUPPORTS.isTV) focusPanelFirstControl(panelEl)
     }
     wasOpen = isOpen
   }
@@ -124,12 +130,6 @@
   $: if (!connected) {
     showRoomSwitch = false
     showControllerAuth = false
-  }
-
-  function restoreFocus (el) {
-    if (el && el.isConnected) {
-      try { el.focus() } catch {}
-    }
   }
 
   function closePanel () {
@@ -210,26 +210,9 @@
   $: playlistIndex = $syncplayState?.playlistIndex ?? null
   $: activePlaylistFile = playlistIndex != null && playlist[playlistIndex] ? playlist[playlistIndex] : ''
   $: allLogs = $syncplayState?.logs || []
-  $: filteredLogs = logFilter === 'all'
-    ? allLogs
-    : logFilter === 'chat'
-      ? allLogs.filter((entry) => entry.kind === 'chat')
-      : allLogs.filter((entry) => entry.kind !== 'chat')
+  $: filteredLogs = filterSyncplayLogs(allLogs, logFilter)
 
-  $: users = Object.entries($syncplayState?.users || {})
-    .filter(([, info]) => {
-      const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
-      return !userRoom || userRoom === $syncplayState?.room
-    })
-    .map(([name, info]) => ({
-      name,
-      file: info?.file?.name || '',
-      duration: Number(info?.file?.duration) || 0,
-      size: Number(info?.file?.size) || 0,
-      isReady: typeof info?.isReady === 'boolean' ? info.isReady : null,
-      controller: !!info?.controller
-    }))
-    .sort((a, b) => (b.name === $syncplayState?.username) - (a.name === $syncplayState?.username) || a.name.localeCompare(b.name))
+  $: users = roomUsersFromState($syncplayState)
 
   $: readyCount = users.filter((u) => u.isReady === true).length
   $: allUsersReady = users.length > 0 && readyCount === users.length
@@ -284,35 +267,8 @@
     return findBestLocalMatch(user.file, localCandidates, user.size)?.candidate || null
   }
 
-  function formatSize (bytes) {
-    const n = Number(bytes) || 0
-    if (n <= 0) return ''
-    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
-    if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))} MB`
-    if (n >= 1024) return `${Math.round(n / 1024)} KB`
-    return `${n} B`
-  }
-
-  function formatDuration (sec) {
-    const total = Math.max(0, Math.floor(Number(sec) || 0))
-    if (!total) return ''
-    const h = Math.floor(total / 3600)
-    const m = Math.floor((total % 3600) / 60)
-    const s = total % 60
-    return h > 0
-      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-      : `${m}:${String(s).padStart(2, '0')}`
-  }
-
-  function formatLogTime (ts) {
-    const d = new Date(ts || Date.now())
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  }
-
-  function formatServerHost (host, port) {
-    if (!host) return ''
-    return Number(port) && Number(port) !== 8997 ? `${host}:${port}` : host
-  }
+  const formatDuration = (sec) => formatSyncplayClock(sec, { emptyWhenZero: true })
+  const formatLogTime = (ts) => formatSyncplayLogTime(ts)
 
   /** Coalesce key so rapid status toggles or seeks from one peer replace in place instead of stacking. */
   function osdGroupKey (entry) {
@@ -415,14 +371,9 @@
     if (e?.detail > 0) e.currentTarget?.blur?.()
   }
 
-  const LOG_FILTERS = ['all', 'chat', 'log']
   function onLogFilterKey (e, index) {
     if (SUPPORTS.isTV) return
-    let next = -1
-    if (e.key === 'ArrowRight') next = (index + 1) % LOG_FILTERS.length
-    else if (e.key === 'ArrowLeft') next = (index - 1 + LOG_FILTERS.length) % LOG_FILTERS.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = LOG_FILTERS.length - 1
+    const next = nextLogFilterIndex(e.key, index)
     if (next < 0) return
     e.preventDefault()
     e.stopPropagation()
@@ -437,14 +388,6 @@
     if (mode === 'panel' && inRoom && open && !miniplayer && e.key === 'Escape') {
       handleEscape(e)
     }
-  }
-
-  // Arrow keys go on to the app's remote handler, so a TV remote can leave the chat field and move between the panel's
-  // buttons; only a caret move inside typed text keeps them, and on Android never, as everywhere else in the app (look of 3 Dec).
-  const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
-  function stopUnlessArrow (e) {
-    if (ARROW_KEYS.includes(e.key) && (SUPPORTS.isAndroid || !keepsArrowKey(e.target, e.key))) return
-    e.stopPropagation()
   }
 
   function onDrawerKey (e) {
@@ -529,20 +472,19 @@
     if (!res?.ok) toast.error(res?.error || 'Could not update playlist')
   }
 
-  const DROP_VIDEO_RX = /\.(mkv|mp4|webm|avi|mov|m4v|ts|m2ts|wmv|flv)$/i
   function onPlaylistDragEnter (e) {
-    if (!connected || !playlistsEnabled || !Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    if (!connected || !playlistsEnabled || !hasDraggedFiles(e)) return
     e.preventDefault()
     playlistDragDepth += 1
   }
   function onPlaylistDragOver (e) {
-    if (!connected || !playlistsEnabled || !Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    if (!connected || !playlistsEnabled || !hasDraggedFiles(e)) return
     e.preventDefault()
     e.stopPropagation()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
   }
   function onPlaylistDragLeave (e) {
-    if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    if (!hasDraggedFiles(e)) return
     playlistDragDepth = Math.max(0, playlistDragDepth - 1)
   }
   async function onPlaylistDrop (e) {
@@ -550,8 +492,7 @@
     if (!connected || !playlistsEnabled) return
     e.preventDefault()
     e.stopPropagation()
-    const files = Array.from(e.dataTransfer?.files || [])
-    const videos = files.filter((f) => DROP_VIDEO_RX.test(f?.name || ''))
+    const videos = droppedVideoFiles(e)
     if (!videos.length) return
     const names = videos.map((f) => f.name).filter(Boolean)
     const res = await setSyncplayPlaylist([...playlist, ...names])
@@ -584,15 +525,6 @@
     }
     switchRoomDraft = ''
     closeRoomSwitch(true)
-  }
-
-  function markSidePanel () {
-    document.body.classList.add('has-wt-side-panel')
-    return {
-      destroy () {
-        if (!document.querySelector('.wt-side-panel')) document.body.classList.remove('has-wt-side-panel')
-      }
-    }
   }
 
   async function submitControllerAuth () {

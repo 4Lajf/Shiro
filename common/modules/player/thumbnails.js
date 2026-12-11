@@ -20,7 +20,6 @@ export default class Thumbnails {
   constructor () {
     return Object.assign(this.#init.bind(this), {
       get: this.get.bind(this),
-      capture: this.capture.bind(this),
       start: this.start.bind(this),
       clear: this.clear.bind(this),
       update: this.update.bind(this),
@@ -135,10 +134,6 @@ export default class Thumbnails {
     }
     this.#bgTimer = setTimeout(step, 1_200)
     this.#bgTimer.unref?.()
-  }
-
-  capture () {
-    // Frame capture happens via the headless libmpv thumbnailer instead of canvas drawImage on <video>.
   }
 
   async get (percent) {

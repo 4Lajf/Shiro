@@ -637,53 +637,59 @@
     cursor: pointer;
     transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
-  /* Phone: Dock miniplayer cleanly above the bottom bar (no tiny right-edge shelf colliding with Android Back). */
+  /* Phone: Compact floating bottom-right corner mini-PiP (never full-width blocking half the screen,
+     and no tiny edge shelf colliding with Android gesture Back). */
   :global(:root.phone) .miniplayer-container.active:not(.player-page) {
-    left: 10px !important;
-    right: 10px !important;
+    left: auto !important;
+    right: 12px !important;
     bottom: 10px !important;
     top: auto !important;
-    width: auto !important;
-    max-width: calc(100% - 20px) !important;
-    border-radius: 14px !important;
+    width: 176px !important;
+    min-width: 160px !important;
+    max-width: 48vw !important;
+    border-radius: 0.6rem !important;
     overflow: hidden;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6) !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
-    animation: phone-mini-in 240ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    animation: phone-mini-in 200ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
   }
   @keyframes phone-mini-in {
-    from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.97); }
+    from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.96); }
     to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
   }
   :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab,
   :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-grip {
     display: none !important;
   }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) > .miniplayer-footer.android-mini-footer {
+    justify-content: flex-end;
+    padding: 4px 6px;
+    background: var(--phone-surface-1, var(--dark-color-light));
   }
-  /* Phone: Dock miniplayer cleanly above the bottom bar (no tiny right-edge shelf colliding with Android Back). */
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) {
-    left: 10px !important;
-    right: 10px !important;
-    bottom: 10px !important;
-    top: auto !important;
-    width: auto !important;
-    max-width: calc(100% - 20px) !important;
-    border-radius: 14px !important;
-    overflow: hidden;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6) !important;
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab {
-    display: none !important;
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-actions {
+    gap: 6px;
   }
   :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
+    position: relative;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn:active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
   }
   .miniplayer-container.animate:not(.player-page) {
     transition-duration: 0.5s;

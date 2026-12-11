@@ -17,6 +17,15 @@
   } from 'lucide-svelte'
   import { typedLobbyCode } from '@/modules/lobbyAsks.js'
   import {
+    LOBBY_HOST_EVENTS,
+    isLobbyHost,
+    noLobbyHostKnown,
+    canMakeLobbyHost,
+    peerInitials as initials,
+    peerAvatarUrl as avatarUrl,
+    openPeerProfile
+  } from '@/modules/w2g/lobbyUi.js'
+  import {
     HOST_MARK,
     MAKE_HOST,
     NOT_DOWNLOADED_LINE,
@@ -154,53 +163,17 @@
   const hostChanged = () => { hostChanges++ }
   function listenTo (nextClient) {
     if (nextClient === listening) return
-    for (const type of ['host', 'members', 'reach']) listening?.removeEventListener?.(type, hostChanged)
+    for (const type of LOBBY_HOST_EVENTS) listening?.removeEventListener?.(type, hostChanged)
     listening = nextClient
-    for (const type of ['host', 'members', 'reach']) listening?.addEventListener?.(type, hostChanged)
+    for (const type of LOBBY_HOST_EVENTS) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
   }
   $: listenTo(client)
   onDestroy(() => listenTo(null))
 
-  function isHost (peerId, _changes) {
-    if (!client) return false
-    if (peerId === String(client.self?.id)) return client.isHost === true
-    return !!client.hostId && client.memberIdOf(peerId) === client.hostId
-  }
-
-  function noHostKnown (_changes) {
-    return !!client && client.isHost !== true && !client.hostId
-  }
-
-  function canMakeHost (peerId, _changes) {
-    return !!client && client.isHost === true && peerId !== String(client.self?.id) && client.canMakeHost(client.memberIdOf(peerId))
-  }
-
-  function initials (user) {
-    const label = String(user?.name || 'A').trim()
-    return label ? label.slice(0, 1).toUpperCase() : 'A'
-  }
-
-  const TRUSTED_AVATAR_HOSTS = new Set(['s4.anilist.co', 'anilist.co', 'cdn.myanimelist.net', 'api-cdn.myanimelist.net', 'myanimelist.net'])
-  function sanitizeAvatarUrl (raw) {
-    if (typeof raw !== 'string') return ''
-    const trimmed = raw.trim()
-    if (!trimmed) return ''
-    if (/^\.\/[A-Za-z0-9._/-]+$/.test(trimmed)) return trimmed
-    try {
-      const parsed = new URL(trimmed)
-      if (parsed.protocol !== 'https:') return ''
-      const host = parsed.hostname.toLowerCase()
-      if (TRUSTED_AVATAR_HOSTS.has(host) || host.endsWith('.anilist.co') || host.endsWith('.myanimelist.net')) {
-        return parsed.href
-      }
-    } catch {}
-    return ''
-  }
-
-  function avatarUrl (user) {
-    return sanitizeAvatarUrl(user?.avatar?.medium) || sanitizeAvatarUrl(user?.picture) || ''
-  }
+  const isHost = (peerId, _changes) => isLobbyHost(client, peerId)
+  const noHostKnown = (_changes) => noLobbyHostKnown(client)
+  const canMakeHost = (peerId, _changes) => canMakeLobbyHost(client, peerId)
 
   function profileClick (user) {
     if (!user?.name) return
@@ -209,8 +182,7 @@
       return
     }
     if (typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv')) return
-    const url = (user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + encodeURIComponent(user.saidName ?? user.name)
-    window.open(url, '_blank', 'noopener,noreferrer')
+    openPeerProfile(user)
   }
 
   function onClientChange (nextClient) {
@@ -233,7 +205,7 @@
             id='wt-tab-{item.id}'
             role='tab'
             class='form-control control pointer text-nowrap wt-tab'
-            class:bg-dark-very-light={activeKind !== item.id}
+            class:bg-dark-light={activeKind !== item.id}
             class:active={activeKind === item.id}
             aria-selected={activeKind === item.id}
             aria-controls={activeKind === item.id ? `wt-panel-${item.id}` : undefined}
@@ -255,10 +227,10 @@
 
     {#if viewingActiveOnline}
       <div class='wt-tool-group wt-tool-right'>
-        <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn' on:click={onCopyInvite}>
+        <button type='button' class='form-control control pointer bg-dark-light wt-tool-btn' on:click={onCopyInvite}>
           <Link2 size='1.15em' /><span>Copy invite</span>
         </button>
-        <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
+        <button type='button' class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
           <DoorOpen size='1.15em' /><span>Leave</span>
         </button>
       </div>
@@ -1023,7 +995,7 @@
     flex-direction: column;
   }
 
-  /* Crisp desktop hover feedback (Quartermoon's .bg-dark-very-light uses !important and scale is disabled here). */
+  /* Crisp desktop hover feedback (.bg-dark-very-light uses !important and scale is disabled here). */
   @media (hover: hover) {
     .wt-tab:not(.active):hover:not(:disabled),
     .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
@@ -1045,7 +1017,7 @@
     }
   }
 
-  /* Opt out of Quartermoon's hover scale inside panels and toolbars, matching Library and Schedule. */
+  /* Opt out of hover scale inside panels and toolbars, matching Library and Schedule. */
   .wt-root :global(button:hover),
   .wt-root :global(input:hover),
   .wt-root :global(textarea:hover),
@@ -1230,6 +1202,8 @@
     padding: 0 12px !important;
     border: 0 !important;
     font-size: 13px !important;
+  }
+  :global(:root.phone:not(.tv)) .wt-tool-btn:not(.is-active) {
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
   :global(:root.phone:not(.tv)) .wt-frame .wt-tool-btn,

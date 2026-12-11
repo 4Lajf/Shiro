@@ -1209,13 +1209,17 @@ async function main () {
     let sseBuf = ''
     const castPromise = (async () => {
       const deadline = Date.now() + 8000
+      let pendingRead = null
       while (Date.now() < deadline) {
-        const { value, done } = await Promise.race([
-          reader.read(),
-          sleep(400).then(() => ({ value: null, done: false }))
+        if (!pendingRead) pendingRead = reader.read().then((r) => ({ ...r, timedOut: false }))
+        const res = await Promise.race([
+          pendingRead,
+          sleep(400).then(() => ({ value: null, done: false, timedOut: true }))
         ])
-        if (done) break
-        if (value) sseBuf += decoder.decode(value, { stream: true })
+        if (res.timedOut) continue
+        pendingRead = null
+        if (res.done) break
+        if (res.value) sseBuf += decoder.decode(res.value, { stream: true })
         if (sseBuf.includes('"dpad"') && sseBuf.includes('"right"')) return true
       }
       return false
@@ -1305,7 +1309,97 @@ async function main () {
       return { bg };
     `)
     assert.equal(amoledCheck.bg, 'rgb(0, 0, 0)', `AMOLED theme resolves page canvas to true black (got ${amoledCheck.bg})`)
-    console.log('PASS 10: Responsive Phone (406x904 touch) & TV (960x540 + D-pad nav) parity + Home zero empty rows + AMOLED + Pass 2 token invariants')
+
+    // Breakpoint button-color consistency check across Desktop widths (1440 / 760 / 540) and Phone (406 + :root.phone)
+    const snapshotButtons = async () => cdp.evBlock(`
+      const probe = (expr) => {
+        const el = document.createElement('div');
+        el.style.cssText = 'position:fixed;visibility:hidden;background:' + expr;
+        document.body.appendChild(el);
+        const c = getComputedStyle(el).backgroundColor;
+        el.remove();
+        return c;
+      };
+      const palette = {
+        'bg-dark': probe('var(--dark-color)'),
+        'bg-dark-light': probe('var(--dark-color-light)'),
+        'bg-dark-very-light': probe('var(--dark-color-very-light)'),
+        'bg-gray-light': probe('var(--gray-color-light)'),
+        'bg-white': probe('hsl(var(--white-color-hsl))'),
+        'bg-transparent': 'rgba(0, 0, 0, 0)'
+      };
+      const nameBg = (rgb) => {
+        for (const [k, v] of Object.entries(palette)) if (v === rgb) return k;
+        return rgb;
+      };
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0;
+      };
+      const seen = new Map();
+      const buttons = [];
+      for (const el of document.querySelectorAll('button, [role="tab"]')) {
+        if (!visible(el) || el.closest('.setup-layer')) continue;
+        const cs = getComputedStyle(el);
+        const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40);
+        const cls = String(el.className || '').replace(/s-[A-Za-z0-9_-]+/g, '').replace(/\\s+/g, ' ').trim();
+        const key = label + ' | ' + cls.split(' ').filter(c => c && !/^bg-/.test(c)).slice(0, 4).join('.');
+        const n = (seen.get(key) || 0) + 1;
+        seen.set(key, n);
+        buttons.push({
+          id: n > 1 ? key + '#' + n : key,
+          bg: nameBg(cs.backgroundColor),
+          color: cs.color
+        });
+      }
+      return buttons;
+    `)
+    const bpRoutes = ['Home', 'Schedule', 'Library', 'Search', 'Lobby']
+    const desktopBps = [
+      { name: '1440', w: 1440, h: 900 },
+      { name: '760', w: 760, h: 800 },
+      { name: '540', w: 540, h: 800 }
+    ]
+    for (const routeName of bpRoutes) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+      await cdp.ev(`document.documentElement.classList.remove('phone')`)
+      await clickSidebar(cdp, routeName)
+      await sleep(300)
+      const snaps = {}
+      for (const bp of desktopBps) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: bp.w, height: bp.h, deviceScaleFactor: 1, mobile: false })
+        await sleep(180)
+        snaps[bp.name] = await snapshotButtons()
+      }
+      const ids = new Set(desktopBps.flatMap((bp) => snaps[bp.name].map((b) => b.id)))
+      const drifts = []
+      for (const id of ids) {
+        const rows = desktopBps.map((bp) => snaps[bp.name].find((b) => b.id === id)).filter(Boolean)
+        if (rows.length < 2) continue
+        if (new Set(rows.map((r) => r.bg)).size > 1 || new Set(rows.map((r) => r.color)).size > 1) {
+          drifts.push({ id, bgs: rows.map((r) => r.bg), colors: rows.map((r) => r.color) })
+        }
+      }
+      assert.deepEqual(drifts, [], `Desktop breakpoint button-color drift on ${routeName}: ${JSON.stringify(drifts.slice(0, 5))}`)
+      // Any solid-white primary CTA visible on Desktop must stay solid white on Phone (:root.phone)
+      const desktopWhiteIds = new Set(snaps['1440'].filter((b) => b.bg === 'bg-white').map((b) => b.id))
+      if (desktopWhiteIds.size > 0) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 406, height: 904, deviceScaleFactor: 2.5, mobile: true })
+        await cdp.ev(`document.documentElement.classList.add('phone')`)
+        await sleep(220)
+        const phoneSnap = await snapshotButtons()
+        for (const btn of phoneSnap) {
+          if (desktopWhiteIds.has(btn.id)) {
+            assert.equal(btn.bg, 'bg-white', `Phone primary CTA "${btn.id}" on ${routeName} must stay solid white (got ${btn.bg})`)
+          }
+        }
+      }
+    }
+    await cdp.ev(`document.documentElement.classList.remove('phone')`)
+    await cdp.send('Emulation.clearDeviceMetricsOverride')
+    await sleep(150)
+    console.log('PASS 10: Responsive Phone (406x904 touch) & TV (960x540 + D-pad nav) parity + Home zero empty rows + AMOLED + Breakpoint button-color consistency')
 
     // 11. Ephemeral W2G post-TTL expiry sweep + Reset to Defaults reload survival (on PC2)
     await clickSidebar(cdp2, 'Lobby')

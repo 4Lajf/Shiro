@@ -3,6 +3,8 @@
  * Zero browser/app imports so plain-Node selftests verify every parser/serializer directly.
  */
 
+import { VALID_LIST_STATUSES as VALID_STATUSES } from '../providers/statusMap.js'
+
 const STATUS_TO_MAL_XML = Object.freeze({
   CURRENT: 'Watching',
   REPEATING: 'Watching',
@@ -26,8 +28,6 @@ const MAL_XML_TO_STATUS = Object.freeze({
   rewatching: 'REPEATING',
   repeating: 'REPEATING'
 })
-
-const VALID_STATUSES = new Set(['CURRENT', 'REPEATING', 'COMPLETED', 'PAUSED', 'DROPPED', 'PLANNING'])
 
 function escapeXml (str) {
   return String(str ?? '')

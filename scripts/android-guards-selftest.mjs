@@ -204,5 +204,7 @@ assert.match(capApp, /if\s*\(SUPPORTS\.isTV\)\s*\{\s*ipcWire\.once\(['"]common:w
 assert.match(capPreload, /^import '\.\/webviewPolyfills\.js'/, 'capacitor preload.js must install WebView polyfills as its first import')
 assert.match(capMain, /^import '\.\.\/preload\/webviewPolyfills\.js'/, 'capacitor main.js must install WebView polyfills as its first import')
 assert.match(mpvKt, /if\s*\(isTelevisionDevice\(\)\)\s*return/, 'MpvPlayer.kt must skip non-seamless Android 11 Surface.setFrameRate on TV devices')
+const w2gPageSrc = fs.readFileSync(path.join(ROOT, 'common/routes/w2g/WatchTogetherPage.svelte'), 'utf8')
+assert.match(w2gPageSrc, /ensureTorrentEngineStarted[\s\S]{0,220}openDirectStream/, 'WatchTogetherPage must wake dormant Android TV nodejs-mobile via ensureTorrentEngineStarted before openDirectStream')
 
 console.log(`android-guards-selftest: ok (${graphFiles.length} graph files scanned, shortcuts ${releasePkg} / ${debugPkg}, phone isolation & TV compat guards ok)`)

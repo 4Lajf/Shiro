@@ -45,7 +45,7 @@ export function whenDevServerReady () {
 /**
  * One read of a myanimelist.net page, for the two handlers below. It gives up after 10 s, so a read that hangs cannot hold up
  * the reads queued behind it. MyAnimeList answers 403 or 429 to an address that asks too often: after one, nothing is asked
- * for an hour (or as long as its retry-after says, a day at most), as with Syoboi below. Null when held or refused.
+ * for an hour (or as long as its retry-after says, a day at most). Null when held or refused.
  */
 let malBlockedUntil = 0
 async function malFetch (url) {

@@ -38,7 +38,9 @@ const resetPaired = buildResetSettingsValue(
       token: 'secret-pair-token',
       serverName: 'Home PC',
       deviceId: 'tv-living-room',
+      serverKind: 'shiru-pc',
       mac: 'AA:BB:CC:DD:EE:FF',
+      tvWolRelay: 'https://relay.example/wake',
       syncProfile: true,
       syncSettings: true
     }
@@ -55,7 +57,9 @@ assert.equal(resetPaired.remoteServer.url, 'http://192.168.1.15:8789', 'paired s
 assert.equal(resetPaired.remoteServer.fallbackUrl, 'http://100.64.0.10:8789', 'fallback URL preserved')
 assert.equal(resetPaired.remoteServer.token, 'secret-pair-token', 'pairing token preserved')
 assert.equal(resetPaired.remoteServer.deviceId, 'tv-living-room', 'deviceId preserved')
+assert.equal(resetPaired.remoteServer.serverKind, 'shiru-pc', 'serverKind preserved')
 assert.equal(resetPaired.remoteServer.mac, 'AA:BB:CC:DD:EE:FF', 'WoL MAC preserved')
+assert.equal(resetPaired.remoteServer.tvWolRelay, 'https://relay.example/wake', 'tvWolRelay preserved')
 assert.equal(resetPaired.remoteServer.syncSettings, false, 'non-pairing syncSettings preference resets to default')
 
 // 2. Unpaired install resets remoteServer cleanly to default.

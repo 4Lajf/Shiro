@@ -9,12 +9,12 @@
  * - Contains zero hardcoded remote source or tracker domains; all seed/tracker URLs flow from
  *   the installed extension's configured sources manifest.
  */
-import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { openSeedStore, importSeed, normalizeSeedUrl, fetchSeedChecked } from './seedStore.js'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
+import { listenHttpServer, closeHttpServer } from '../lib/httpServer.js'
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
 const ANILIST_MEDIA_QUERY = `query ($id: Int) {
@@ -1055,36 +1055,10 @@ export function createEmbeddedLocalIndexServer (opts) {
     }
   }
 
-  function listenOn (bindHost, targetPort) {
-    return new Promise((resolve, reject) => {
-      const srv = http.createServer(handleRequest)
-      const onError = (err) => {
-        srv.removeListener('listening', onListening)
-        reject(err)
-      }
-      const onListening = () => {
-        srv.removeListener('error', onError)
-        srv.on('error', (err) => log('[localIndex] server error:', err?.message || err))
-        const addr = srv.address()
-        resolve({ server: srv, port: typeof addr === 'object' && addr ? addr.port : targetPort })
-      }
-      srv.once('error', onError)
-      srv.once('listening', onListening)
-      srv.listen(targetPort, bindHost)
-    })
-  }
+  const listenOn = (bindHost, targetPort) =>
+    listenHttpServer(handleRequest, bindHost, targetPort, (err) => log('[localIndex] server error:', err?.message || err))
 
-  async function closeServer (srv) {
-    if (!srv) return
-    await new Promise((resolve) => {
-      try {
-        srv.close(() => resolve())
-        srv.closeAllConnections?.()
-      } catch {
-        resolve()
-      }
-    })
-  }
+  const closeServer = closeHttpServer
 
   async function syncTailscaleListener () {
     if (!running || exposeMode !== 'tailscale') return

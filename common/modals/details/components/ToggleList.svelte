@@ -21,33 +21,8 @@
     if (firstItem) previewLength = Math.floor(node.offsetWidth / firstItem.offsetWidth) || 1
   }
 
-  function updateRowMarkers(node) {
-    const cards = Array.from(node.querySelectorAll('.small-card'))
-    cards.forEach(card => card.classList.remove('first-in-row', 'last-in-row'))
-    if (!settings.value.toggleList) {
-      if (cards.length > 0) {
-        cards[0].classList.add('first-in-row')
-        cards[cards.length > 1 ? cards.length - 2 : 0].classList.add('last-in-row')
-      }
-    } else {
-      const rows = new Map()
-      cards.forEach(card => {
-        const top = Math.round(card.getBoundingClientRect().top)
-        if (!rows.has(top)) rows.set(top, [])
-        rows.get(top).push(card)
-      })
-      rows.forEach(cardsInRow => {
-        if (cardsInRow.length > 0) {
-          cardsInRow[0].classList.add('first-in-row')
-          cardsInRow[cardsInRow.length - 1].classList.add('last-in-row')
-        }
-      })
-    }
-  }
-
   const trackLayout = resizeObserver((node) => {
     updateRowLength(node)
-    updateRowMarkers(node)
   })
 </script>
 
@@ -80,12 +55,6 @@
     display: none;
   }
 
-  .gallery :global(.first-in-row .small-card-ct .absolute-container) {
-    left: -48% !important;
-  }
-  .gallery :global(.last-in-row .small-card-ct .absolute-container) {
-    right: -48% !important;
-  }
   .gallery :global(.item.small-card) {
     width: 19rem !important;
   }

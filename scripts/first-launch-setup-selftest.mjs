@@ -166,4 +166,20 @@ assert.deepEqual(
   }
 )
 
+// 12. Save with chineseAnime mode persists valid values and ignores invalid ones.
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'save', relaunch: true, chineseAnime: 'popular' }),
+  {
+    settingsPatch: { chineseAnime: 'popular' },
+    seasonalPatch: { autoGrab: false }
+  }
+)
+assert.deepEqual(
+  buildFirstLaunchPatch({ action: 'save', relaunch: true, chineseAnime: 'invalid' }),
+  {
+    settingsPatch: {},
+    seasonalPatch: { autoGrab: false }
+  }
+)
+
 console.log('first-launch-setup selftest: PASS')

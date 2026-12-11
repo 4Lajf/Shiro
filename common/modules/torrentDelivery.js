@@ -13,6 +13,7 @@
 import { wantedEpisodeFileIndexes, episodesFromFileName } from './anime/episodeFromName.js'
 import { isVideoFilePath } from './anime/videoFiles.js'
 import { provenSpan, spanHolds, catalogueSpan } from './anime/joinedFile.js'
+import { HEX40 } from './lib/hash.js'
 
 /** The one hint source the worker acts on: the index server's proven files. */
 export const SERVED_FILE_HINT_SOURCE = 'index'
@@ -251,8 +252,6 @@ export function rowDeliveryStage (delivery, target = null) {
     paths: fileIndexHints.map((h) => h.path).filter(Boolean)
   }
 }
-
-const HEX40 = /^[0-9a-f]{40}$/
 
 /**
  * The delivery object for a torrent row queued by hand from the search modal when the row itself did not carry

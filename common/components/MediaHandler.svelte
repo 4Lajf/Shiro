@@ -259,13 +259,6 @@
 
     // unwatched
     let lowestUnwatched
-    // for (const format of ['TV', 'MOVIE', 'ONA', 'OVA', 'SPECIAL']) {
-    //   for (const { media } of videoFiles) {
-    //     const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
-    //     if (cachedMedia?.format === format && !cachedMedia.mediaListEntry && (!lowestUnwatched || (((Number(lowestUnwatched.episode) >= Number(media?.episode)) || (media?.episode && !lowestUnwatched.episode)) && ((Number(lowestUnwatched.season) >= Number(media?.season)) && (cachedMedia?.format !== 'SPECIAL' || (mediaCache.value[lowestUnwatched?.media?.id] || lowestUnwatched?.media)?.format === 'SPECIAL'))))) lowestUnwatched = { media: cachedMedia, episode: media?.episode, season: media?.season }
-    //   }
-    // }
-    // Probably better to prefer the lowest media id as going by format is unreliable... ids of series should be sequential (in order of release) so this should be fine?
     for (const { media } of videoFiles) {
       const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
       if (!cachedMedia || cachedMedia.mediaListEntry) continue
@@ -363,10 +356,14 @@
       applyServedPlaybackProof(servedPinned, { media: askedMedia, episode: askedEpisode?.episode ?? null, span: servedSpan })
     }
 
-    let uncachedMedia = videoFiles.filter(file => !file.media)
+    let uncachedMedia = videoFiles.filter(file => !file.media && !file.directShare)
     if (uncachedMedia?.length) {
         try {
-            resolved = await AnimeResolver.resolveFileAnime(uncachedMedia.map(file => file.name))
+            const isAdhocLocal = uncachedMedia.every(file => file.localFile) && !askedMedia
+            const lookup = AnimeResolver.resolveFileAnime(uncachedMedia.map(file => file.name))
+            resolved = isAdhocLocal
+              ? await Promise.race([lookup, new Promise((resolve) => setTimeout(() => resolve([]), 1200))])
+              : await lookup
         } catch (e) {
             debug(e)
         }

@@ -1,6 +1,6 @@
 /**
  * The torrent modal's list from the index server (owner 2026-11-02 "App relies only on the index API"): the releases, their
- * facts and proofs are the server's (docs/api-schema.json `RankResponse`), and each served row is mapped here onto the fields
+ * facts and proofs are the server's `RankResponse`, and each served row is mapped here onto the fields
  * the modal's card reads. Owner 2026-11-12: "do re-ordering on the client": the app is to order and filter the episode's one
  * published list for the viewer's settings itself. Until that is in, a list for settings other than the published file's is
  * still asked from the server (`POST /rank`) and shown in the order it came. An outage is the modal's empty state.
@@ -14,6 +14,7 @@ import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { listInOrder } from './orderedList.js'
 import { orderListFile, hasSearchOverrides } from './listOrderRules.js'
+import { HEX40 } from '../../lib/hash.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
@@ -46,12 +47,11 @@ export const LOOKING_MAX_ASKS = 10
 /** The wait the server states is kept within these (seconds). */
 export const LOOKING_WAIT_SECONDS = Object.freeze({ min: 5, max: 60, stated: 20 })
 
-const HEX40 = /^[0-9a-f]{40}$/
 const str = (v) => (typeof v === 'string' ? v : '')
 
 /**
  * One served `Row` as the modal's card reads it.
- * @param {any} row docs/api-schema.json `Row`
+ * @param {any} row served `Row`
  * @param {{ episode?: number | null }} [ctx] the episode the modal lists
  */
 export function modalRowOf (row, { episode = null } = {}) {
@@ -77,8 +77,8 @@ export function modalRowOf (row, { episode = null } = {}) {
     toshoUrl: str(row?.toshoUrl),
     // The Mirrors dialog lists these as served; the app looks no mirror up itself.
     mirrors: Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => m && typeof m.url === 'string') : [],
-    // How many website links the server knows for the release (its `mirrorCount`; null when it does not know): the row's
-    // "Website links" button shows from this count, before anything is looked up (mirrorsLookup.js `knownMirrorCount`).
+    // How many website links are known for the release (its `mirrorCount`; null when unknown): the row's
+    // "Website links" button shows from this count before expanding.
     mirrorCount: Number.isSafeInteger(row?.mirrorCount) && row.mirrorCount >= 0 ? row.mirrorCount : null,
     host: str(row?.host),
     // Unknown values are null: the card shows "–" for them, never 0.
@@ -184,7 +184,7 @@ export function underTheirRelease (rows, copies) {
  *   `rawResults` (every row once);
  * - `autoplay`: the row the player starts on (`autoplay` key), or null.
  * `checks`: the viewer's own recent seeder checks (`readSeederChecks`), shown on rows with no count of their own.
- * @param {any} body docs/api-schema.json `RankResponse`
+ * @param {any} body served `RankResponse`
  * @param {{ episode?: number | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} [o]
  */
 export function rankedModalView (body, { episode = null, checks = {}, now = Date.now(), allowAdult = false } = {}) {

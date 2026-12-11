@@ -8,7 +8,7 @@
  */
 import { foldGroupFamily, groupsMatch } from './groupFold.js'
 import { detectResolution, detectStreamingService } from './releaseQuality.js'
-import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, SIZE_BAND_NAMES } from './releaseFacts.js'
+import { sizeBand, bytesPerEpisode, SIZE_BAND_NAMES } from './releaseFacts.js'
 import { lineContinuityRank } from './releaseLine.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { isAdultRow } from './sukebei.js'
@@ -16,8 +16,8 @@ import { unmeasuredProven, applySeederCheck, modalPackSpan, ladderSectionLabel }
 import { seederTier } from './seedTier.js'
 import { downloadRowsForResolution } from './orderedList.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
+import { HEX40 } from '../../lib/hash.js'
 
-const HEX40 = /^[0-9a-f]{40}$/
 const MIN_ROWS_AT_RESOLUTION = 3
 const WEAK_SWARM_MAX_SEEDERS = 3
 const VARIETY_TOP_N = 20

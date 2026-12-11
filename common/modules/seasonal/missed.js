@@ -1,4 +1,6 @@
 import { lastAired, nextAiring, airingAt } from '@/modules/anime/anime.js'
+import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
+import { settings } from '@/modules/settings.js'
 import { getAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { getSeasonalListEntries } from './listTargets.js'
@@ -144,6 +146,7 @@ export async function buildDayCards (dayAnchor = Date.now()) {
       const cutoff = now - SIGNED_OUT_PAST_KEEP_MS
       entries = entries.filter((entry) => !Number.isFinite(entry.airsAtMs) || entry.airsAtMs >= cutoff)
     }
+    entries = entries.filter((entry) => !shouldHideChineseAnime(entry.media, settings.value.chineseAnime))
   }
 
   return entries
@@ -258,7 +261,7 @@ export async function buildSeasonalHomeCards () {
  * @returns {Promise<any[]>}
  */
 async function publicAiringMedia () {
-  const res = await anilistClient.search({ method: 'Search', sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
+  const res = await anilistClient.search({ method: 'Search', filterChinese: true, sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
   return (res?.data?.Page?.media || []).filter((media) => media?.id && media.format !== 'MUSIC')
 }
 

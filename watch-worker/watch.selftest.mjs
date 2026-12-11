@@ -6,7 +6,8 @@
  * Run: node --experimental-default-type=module watch-worker/watch.selftest.mjs
  */
 import assert from 'node:assert/strict'
-import worker, { createWatchRoomRouter, normalizeRoomId, WatchRoom } from './src/index.js'
+import { createHmac } from 'node:crypto'
+import worker, { buildIceServers, createWatchRoomRouter, DEFAULT_STUN_SERVERS, normalizeRoomId, WatchRoom } from './src/index.js'
 
 const makeSocket = () => {
   const sent = []
@@ -165,6 +166,64 @@ assert.equal(normalizeRoomId('zzzzzzzzzzzzzzzz'), '')
     headers: { Upgrade: 'websocket', 'cf-connecting-ip': '198.51.100.7' }
   }))
   assert.equal(cappedRes.status, 429)
+}
+
+// 6. ICE/TURN config minting (STUN-only, stateless coturn HMAC-SHA1, Cloudflare TURN, and WS ice_config frame).
+{
+  const stunOnly = await buildIceServers({}, { peerId: 'p1', nowSec: 1_700_000_000 })
+  assert.deepEqual(stunOnly, DEFAULT_STUN_SERVERS)
+
+  const coturn = await buildIceServers({
+    TURN_URLS: 'turn:turn.example.com:3478?transport=udp, turns:turn.example.com:5349?transport=tcp, http://ignored',
+    TURN_SECRET: 'super-secret-key',
+    TURN_TTL_SEC: '3600'
+  }, { peerId: 'peer_42', nowSec: 1_700_000_000 })
+  assert.equal(coturn.length, 2)
+  assert.deepEqual(coturn[1].urls, ['turn:turn.example.com:3478?transport=udp', 'turns:turn.example.com:5349?transport=tcp'])
+  assert.equal(coturn[1].username, '1700003600:peer_42')
+  const expectedCred = createHmac('sha1', 'super-secret-key').update('1700003600:peer_42').digest('base64')
+  assert.equal(coturn[1].credential, expectedCred)
+
+  let cfCalledUrl = ''
+  const cfTurn = await buildIceServers({
+    CF_TURN_TOKEN_ID: 'tok123',
+    CF_TURN_API_TOKEN: 'api456',
+    TURN_TTL_SEC: '1800'
+  }, {
+    peerId: 'p2',
+    fetchImpl: async (url, init) => {
+      cfCalledUrl = String(url)
+      assert.equal(init.method, 'POST')
+      assert.equal(init.headers.authorization, 'Bearer api456')
+      return {
+        ok: true,
+        json: async () => ({ iceServers: [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }] })
+      }
+    }
+  })
+  assert.match(cfCalledUrl, /\/v1\/turn\/keys\/tok123\/credentials\/generate-ice-servers$/)
+  assert.equal(cfTurn.length, 2)
+  assert.equal(cfTurn[1].username, 'u')
+
+  // WebSocket ice_config request inside WatchRoom returns iceServers with matching reqId.
+  const wsSent = []
+  const ws = {
+    readyState: 1,
+    send: (raw) => wsSent.push(JSON.parse(raw)),
+    deserializeAttachment: () => ({ peerId: 'ice-peer', ip: '203.0.113.50' }),
+    serializeAttachment: () => {}
+  }
+  const iceRoom = new WatchRoom({
+    getWebSockets: () => [ws],
+    acceptWebSocket: () => {}
+  }, { TURN_URLS: 'turn:feral.example:25000', TURN_SECRET: 'feral-secret' })
+  iceRoom.webSocketMessage(ws, JSON.stringify({ type: 'ice_config', reqId: 'req-7' }))
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(wsSent.length, 1)
+  assert.equal(wsSent[0].type, 'ice_config')
+  assert.equal(wsSent[0].reqId, 'req-7')
+  assert.equal(wsSent[0].iceServers.length, 2)
+  assert.deepEqual(wsSent[0].iceServers[1].urls, ['turn:feral.example:25000'])
 }
 
 console.log('w2g watch-worker selftest: ok')

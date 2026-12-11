@@ -13,6 +13,8 @@
  * Zero Node/Electron/browser dependencies so it can be shared across Electron main, renderer, and plain-Node selftests.
  */
 
+import { VALID_LIST_STATUSES as VALID_STATUSES } from '../providers/statusMap.js'
+
 export const LAN_SYNC_PORT = 41236
 export const LAN_SYNC_MULTICAST = '239.255.77.88'
 export const LAN_SYNC_MAGIC = 'SHIRU-LIBSYNC-V1'
@@ -24,8 +26,7 @@ export const MAX_CALENDAR_PLANS = 200
 export const MAX_CALENDAR_EXCEPTIONS = 60
 export const MAX_CALENDAR_DELETED = 500
 
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const VALID_STATUSES = new Set(['CURRENT', 'REPEATING', 'COMPLETED', 'PAUSED', 'DROPPED', 'PLANNING'])
+export const UNSAFE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']))
 
 /**
  * Strictly verify that an IP address belongs to a private LAN, Tailscale CGNAT, link-local, or loopback network.
@@ -197,7 +198,7 @@ function sanitizeLocalList (raw) {
   return { entries: { ...entries }, deleted: { ...deleted }, clearedAt }
 }
 
-function sanitizeProgressResets (raw) {
+export function sanitizeProgressResets (raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const list = []
   for (const [k, v] of Object.entries(raw)) {

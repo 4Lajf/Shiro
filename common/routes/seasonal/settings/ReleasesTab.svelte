@@ -6,13 +6,8 @@
   import SelectMenu from '@/components/SelectMenu.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
+  import { RESOLUTION_OPTIONS } from '@/modules/settingsOptions.js'
 
-  const RESOLUTION_OPTIONS = [
-    { value: '2160', label: '2160p' },
-    { value: '1080', label: '1080p' },
-    { value: '720', label: '720p' },
-    { value: '', label: 'Any' }
-  ]
   const SIZE_OPTIONS = [
     { value: 'standard', label: 'Standard, up to 1500 MB' },
     { value: 'mini', label: 'Small, under 500 MB' },

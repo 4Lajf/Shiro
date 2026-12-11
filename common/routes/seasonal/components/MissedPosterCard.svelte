@@ -10,7 +10,7 @@
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
-  import { resolveDelayNotice, resolveSubWait, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
+  import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
   import { humanDay } from '@/modules/humanDate.js'
   import { airingLabel } from '@/modules/anime/airingEpisode.js'
@@ -20,6 +20,7 @@
   import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock, Search, FolderOpen, Wrench } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { portal } from '@/modules/lib/contextMenu.js'
 
   /** The longest note that fits one line across the poster (19rem card, 1rem letters). */
   const PRIVATE_NOTE_FITS = 30
@@ -93,16 +94,11 @@
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
     // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js).
     delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
-    // A break moved the episode later than AniList says (Syoboi knew, AniList did not): the countdown counts to the new time, so the
+    // If a broadcast break moved the episode later than AniList's base schedule, count down to the delayed time so the
     // line above the poster and the banner agree.
     if (delayNotice?.source === 'broadcast' && delayNotice.until instanceof Date && card.airingAtInfo?.time instanceof Date &&
       delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
       airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
-    }
-    // Subs that normally take a while: "Episode 5 subtitles expected in 1d 13h" (a countdown to their usual time) in place of "came out 3h ago" until they appear.
-    const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
-    if (subWait && /came out/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
-      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subtitles expected in`, live: false }
     }
 
     if (!card.airingAtInfo) {
@@ -310,16 +306,6 @@
   let grabHoverTimer = null
   let progressHover = false
   let progressHoverTimer = null
-
-  /** Portal overlays to document.body so card scale/overflow never clips or blurs them. */
-  function portal (node) {
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        if (node.parentNode) node.parentNode.removeChild(node)
-      }
-    }
-  }
 
   function safeInsetPx (name) {
     try {
@@ -1572,26 +1558,6 @@
   }
   :global(:root.phone) .note-line {
     height: 20px;
-  }
-  :global(:root.phone) .missed-meta-row {
-    flex-shrink: 0;
-    justify-content: space-between !important;
-    align-items: center !important;
-    gap: 6px;
-    font-size: 11px !important;
-    line-height: 14px !important;
-    margin-top: 4px !important;
-    font-variant-numeric: tabular-nums;
-  }
-  :global(:root.phone) .missed-meta-row :global(svg) {
-    width: 12px !important;
-    height: 12px !important;
-    padding: 0 !important;
-    flex-shrink: 0;
-  }
-  :global(:root.phone) .missed-meta-row > div {
-    padding: 0 !important;
-    gap: 3px;
   }
   :global(:root.phone) .episode-title {
     font-size: 12px;

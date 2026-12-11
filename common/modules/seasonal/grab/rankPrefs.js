@@ -1,7 +1,7 @@
 /**
  * A viewer's preferences for the index server's `POST /rank` (owner 2026-11-02 "App relies only on the index API",
  * 2026-11-03 "Finder only in the API"): the app's own settings, mapped key by key as the server's `src/live/prefs.mjs` lists them
- * (index master), so the server ranks the modal's list and picks AutoGrab's release with the viewer's own settings.
+ * so the server ranks the modal's list and picks AutoGrab's release with the viewer's own settings.
  *
  *   seasonal settings              -> pref
  *     resolution                      resolution            ('2160' | '1080' | '720' | '540' | '480' | '' = any)
@@ -26,6 +26,8 @@
  * value could only be a stale one. Pure: the callers pass the settings in.
  */
 
+import { HEX40 } from '../../lib/hash.js'
+
 export const RANK_RESOLUTIONS = Object.freeze(['2160', '1080', '720', '540', '480', ''])
 // The server's size bands (its `variety.js` SIZE_BAND_NAMES); the selftest holds the two together.
 export const RANK_SIZE_BANDS = Object.freeze(['tiny', 'mini', 'standard', 'huge'])
@@ -34,9 +36,9 @@ const GROUP_PRIORITY = new Set(['equivalent', 'ladder'])
 const ADULT = new Set(['hentai', 'none'])
 const DELIVERY = new Set(['auto', 'torrent', 'usenet'])
 const NUMBERING = new Set(['seasonal', 'absolute', 'offset'])
+
 const NAME = /^[^\u0000-\u001f]{1,64}$/
 const TITLE = /^[^\u0000-\u001f]{1,200}$/
-const HEX40 = /^[a-f0-9]{40}$/
 const LANG = /^[a-z]{3}$/
 
 /** Trimmed, non-empty, de-duplicated names the server accepts, at most `max`. @param {unknown} list @param {number} max */

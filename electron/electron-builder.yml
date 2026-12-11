@@ -7,11 +7,10 @@ publish:
   - provider: github
     owner: 4Lajf
     repo: Shiru
-# The original app's own Electron build (extra audio codecs), from the original's server. Before each packaging,
-# scripts/beforePack.cjs verifies both Electron (electron-checksums.json) and libmpv (mpv-checksums.json) by SHA-256
+# Stock Electron is used directly because libmpv handles all episode video/audio decoding natively.
+# Before each packaging, scripts/beforePack.cjs verifies libmpv (mpv-checksums.json) by SHA-256
 # and fails the build on any mismatch or missing pin.
 beforePack: ./scripts/beforePack.cjs
-electronDist: node_modules/.cache/shiru-electron/45.2.3
 protocols:
   name: shiru
   schemes:

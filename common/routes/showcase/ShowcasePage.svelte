@@ -299,7 +299,7 @@
     color: rgba(232, 232, 234, 0.38);
     user-select: none;
   }
-  /* Override Quartermoon's global `.nav-item { height: 100% }` which stretched every button. */
+  /* Override global `.nav-item { height: 100% }` which stretched every button. */
   .nav-item {
     height: auto !important;
     flex: 0 0 auto;

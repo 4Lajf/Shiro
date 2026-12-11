@@ -4,8 +4,7 @@ const FileManagerPlugin = registerPlugin('FileManager')
 export const FileManager = {
   hasAllFilesAccess: async () => (await FileManagerPlugin.hasAllFilesAccess()).granted,
   requestAllFilesAccess: () => FileManagerPlugin.requestAllFilesAccess(),
-  pickFolder: async () => (await FileManagerPlugin.pickFolder()).path,
-  pickFiles: async () => (await FileManagerPlugin.pickFiles()).files
+  pickFolder: async () => (await FileManagerPlugin.pickFolder()).path
 }
 
 const ExtensionApprovalsPlugin = registerPlugin('ExtensionApprovals')
@@ -124,7 +123,6 @@ export const RemoteDiscovery = {
   openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),
   startVoiceSearch: (prompt = 'Search anime by voice') => RemoteDiscoveryPlugin.startVoiceSearch({ prompt }).catch(() => ({ ok: false, unavailable: true, query: '' })),
   updateResumeShortcut: (opts = {}) => RemoteDiscoveryPlugin.updateResumeShortcut(opts).catch(() => ({ ok: false })),
-  checkPublicHost: (host) => RemoteDiscoveryPlugin.checkPublicHost({ host }).then((r) => Boolean(r?.ok)).catch(() => false),
   startLanSync: (opts = {}) => RemoteDiscoveryPlugin.startLanSync(opts).catch(() => ({ running: false, peers: [] })),
   stopLanSync: () => RemoteDiscoveryPlugin.stopLanSync().catch(() => ({ running: false, peers: [] })),
   updateLanSyncSnapshot: (opts = {}) => RemoteDiscoveryPlugin.updateLanSyncSnapshot(opts).catch(() => ({ ok: false })),

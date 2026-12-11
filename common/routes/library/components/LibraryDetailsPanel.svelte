@@ -3,7 +3,7 @@
   import { Play, Download, Trash2, Info, X, Wrench, RotateCcw } from 'lucide-svelte'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
-  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { effectivePreferredGroup, clearGroup, clearedGroupNotice, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
@@ -227,7 +227,7 @@
 
   function resetGroupPreference () {
     const was = groupPref?.group
-    if (clearGroup(media?.id)) toast.success(showName(), { description: was ? `${was} is no longer preferred` : 'No group is preferred any more' })
+    if (clearGroup(media?.id)) toast.success(showName(), { description: clearedGroupNotice(was) })
   }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
@@ -921,7 +921,7 @@
     }
   }
   .action-danger:not(:disabled) {
-    background: hsla(352, 68%, 34%, 0.24);
+    background: hsla(352, 68%, 42%, 0.16);
     color: var(--danger-ink, hsl(352, 90%, 76%));
   }
   @media (hover: hover) {
@@ -1249,8 +1249,8 @@
     min-height: 34px;
     padding: 0 8px;
     gap: 6px;
-    background: hsla(var(--white-color-hsl), 0.055) !important;
-    color: hsla(var(--white-color-hsl), 0.78);
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: 12px;
     font-weight: 600;
   }
@@ -1273,6 +1273,7 @@
     white-space: nowrap;
   }
   :global(:root.phone) .actions button.action-danger:not(:disabled) {
+    background: hsla(352, 68%, 42%, 0.16) !important;
     color: var(--phone-danger-text, hsl(352, 90%, 76%));
   }
   :global(:root.phone) .actions button.action-danger:not(:disabled):active {
@@ -1280,12 +1281,12 @@
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .actions > .action-primary {
-    background: var(--gray-color-light) !important;
+    background: hsl(var(--white-color-hsl)) !important;
     border-color: transparent !important;
-    color: hsl(var(--white-color-hsl)) !important;
+    color: var(--dark-color) !important;
   }
   :global(:root.phone) .actions > .action-primary:not(:disabled):active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%)) !important;
+    background: var(--white-color-dim) !important;
   }
   :global(:root.phone) .actions > .action-primary:disabled {
     opacity: 0.45;

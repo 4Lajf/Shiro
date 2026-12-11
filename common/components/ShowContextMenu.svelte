@@ -3,7 +3,8 @@
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
   // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
   import { onDestroy, tick } from 'svelte'
-  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, menuCloseDelayMs } from '@/modules/lib/contextMenu.js'
+  import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, createMenuLifecycle } from '@/modules/lib/contextMenu.js'
+  import { createDragDismiss, dragBackdropOpacity } from '@/modules/lib/dragDismiss.js'
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -23,7 +24,7 @@
   import { settings as appSettings } from '@/modules/settings.js'
   import Helper from '@/modules/providers/helper.js'
   import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
-  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { effectivePreferredGroup, clearGroup, clearedGroupNotice, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { getOfflineEpisode, offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
@@ -32,7 +33,6 @@
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { availableEpisodes, filesByMedia, torrentInfoForAllMedia, resolveNextPlayEpisode } from '@/modules/library/index.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
-  import { prefersReducedMotion } from '@/modules/motion.js'
   import { hasWatchPlan, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
 
   /** How many notes used before the menu offers as one press each. */
@@ -61,68 +61,42 @@
   let menuRendered = false
   let menuShown = false
   let lastMenuOpen = false
-  let menuOpenRaf = 0
-  let menuCloseTimer = null
-  let sheetDragStartY = 0
-  let sheetDragStartTime = 0
   let sheetDragY = 0
   let sheetDragging = false
-  let sheetDidDrag = false
 
   function clampMenu (clientX, clientY) {
     const pos = clampMenuPosition(menuEl, menuLayerEl, clientX, clientY)
     if (pos) { menuX = pos.x; menuY = pos.y }
   }
 
-  async function syncMenuOpen () {
-    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
-    sheetDragY = 0
-    sheetDragging = false
-    sheetDidDrag = false
-    menuRendered = true
-    if (prefersReducedMotion() || SUPPORTS.isTV || typeof requestAnimationFrame !== 'function') {
-      menuShown = true
-      return
+  const menuLifecycle = createMenuLifecycle({
+    getOpen: () => menuOpen,
+    getEl: () => menuEl,
+    getLayerEl: () => menuLayerEl,
+    setRendered: (v) => { menuRendered = v },
+    setShown: (v) => { menuShown = v },
+    getSupports: () => SUPPORTS,
+    onBeforeOpen: () => {
+      sheetDrag.reset()
+    },
+    onBeforeClose: async () => {
+      sheetDragging = false
+      if (sheetDragY > 0) {
+        await tick()
+        if (menuOpen) return false
+        void menuEl?.offsetHeight
+        sheetDragY = 0
+      }
+      return true
     }
-    await tick()
-    if (!menuOpen) return
-    ensureBody(menuLayerEl)
-    void menuEl?.offsetHeight
-    menuOpenRaf = requestAnimationFrame(() => {
-      menuOpenRaf = 0
-      if (menuOpen) menuShown = true
-    })
-  }
-
-  async function syncMenuClose () {
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
-    sheetDragging = false
-    if (sheetDragY > 0) {
-      await tick()
-      if (menuOpen) return
-      void menuEl?.offsetHeight
-      sheetDragY = 0
-    }
-    menuShown = false
-    if (menuCloseTimer) clearTimeout(menuCloseTimer)
-    const delay = menuCloseDelayMs(SUPPORTS)
-    if (delay === 0) {
-      menuRendered = false
-    } else {
-      menuCloseTimer = setTimeout(() => {
-        menuCloseTimer = null
-        if (!menuOpen) menuRendered = false
-      }, delay)
-    }
-  }
+  })
 
   // Must run before derived menu state (`menuActive`, `menuProgress`, `rows`) so `menuRendered` is updated in the same
   // Svelte update pass when `menuOpen` changes, while staying populated during close animations until unmounted.
   $: if (menuOpen !== lastMenuOpen) {
     lastMenuOpen = menuOpen
-    if (menuOpen) syncMenuOpen()
-    else syncMenuClose()
+    if (menuOpen) menuLifecycle.syncOpen()
+    else menuLifecycle.syncClose()
   }
   $: menuActive = menuOpen || menuRendered
 
@@ -266,8 +240,7 @@
   $: hasLearnedGroup = !!(groupPref && groupPref.source === 'learned')
 
   onDestroy(() => {
-    if (menuCloseTimer) { clearTimeout(menuCloseTimer); menuCloseTimer = null }
-    if (menuOpenRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(menuOpenRaf); menuOpenRaf = 0 }
+    menuLifecycle.destroy()
   })
 
   /** Open the menu at a mouse event's position (a card's `contextmenu`). */
@@ -526,7 +499,7 @@
     close()
     const was = groupPref?.group
     if (!clearGroup(media?.id)) return
-    toast.success(showName(), { description: was ? `${was} is no longer preferred` : 'No group is preferred any more' })
+    toast.success(showName(), { description: clearedGroupNotice(was) })
   }
 
   async function openFixTheSearch () {
@@ -561,36 +534,16 @@
     const res = await saveAnimeNote(media, label)
     if (res?.ok) toast.success(showName(), { description: res.addedToPlanning ? `Note: ${shortNote(label)}. Added to Planning.` : `Note: ${shortNote(label)}` })
   }
-  $: sheetScrimOpacity = sheetDragY > 0 ? Math.max(0.15, 1 - sheetDragY / 300) : 1
-  function onSheetTouchStart (e) {
-    if (!SUPPORTS.isPhone || !e.touches?.length) return
-    sheetDragStartY = e.touches[0].clientY
-    sheetDragStartTime = Date.now()
-    sheetDragY = 0
-    sheetDragging = true
-    sheetDidDrag = false
-  }
-  function onSheetTouchMove (e) {
-    if (!sheetDragging || !e.touches?.length) return
-    const dy = e.touches[0].clientY - sheetDragStartY
-    if (Math.abs(dy) > 6) sheetDidDrag = true
-    sheetDragY = dy > 0 ? dy : 0
-  }
-  function onSheetTouchEnd () {
-    if (!sheetDragging) return
-    const elapsed = Math.max(1, Date.now() - sheetDragStartTime)
-    const velocity = sheetDragY / elapsed
-    sheetDragging = false
-    if (sheetDragY > 68 || (sheetDragY > 24 && velocity > 0.45)) {
-      close()
-    } else {
-      sheetDragY = 0
-    }
-  }
-  function onSheetHandleClick () {
-    if (sheetDidDrag) { sheetDidDrag = false; return }
-    close()
-  }
+  $: sheetScrimOpacity = dragBackdropOpacity(sheetDragY, 300)
+  const sheetDrag = createDragDismiss({
+    canStart: () => SUPPORTS.isPhone,
+    onUpdate: (s) => { sheetDragging = s.dragging; sheetDragY = s.offsetY },
+    onDismiss: close
+  })
+  const onSheetTouchStart = sheetDrag.onTouchStart
+  const onSheetTouchMove = sheetDrag.onTouchMove
+  const onSheetTouchEnd = sheetDrag.onTouchEnd
+  const onSheetHandleClick = sheetDrag.onClick
 </script>
 
 {#if menuRendered && rows}
@@ -1041,9 +994,6 @@
   }
   .phone-sheet-progress .mp-stat strong {
     color: hsl(var(--white-color-hsl));
-  }
-  .tv-menu-progress .mp-stats {
-    font-size: 1.35rem;
   }
   .mp-stat {
     display: inline-flex;

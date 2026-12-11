@@ -14,7 +14,6 @@
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { page } from '@/modules/navigation.js'
-  import { COMMON } from '@/modules/bridge.js'
   import { loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { libraryDiskMap } from '@/modules/library/diskMap.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -23,6 +22,17 @@
   import { toast } from 'svelte-sonner'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { plainSyncplayError } from '@/modules/plainWords.js'
+  import {
+    SYNCPLAY_LOG_FILTERS as LOG_FILTERS,
+    formatSyncplayClock as formatClock,
+    formatSyncplaySize as formatSize,
+    formatSyncplayLogTime,
+    formatServerHost,
+    roomUsersFromState,
+    filterSyncplayLogs,
+    hasDraggedFiles,
+    droppedVideoFiles
+  } from '@/modules/syncplay/uiFormat.js'
   import {
     Plug,
     DoorOpen,
@@ -179,20 +189,7 @@
     showControllerAuth = false
     showLibraryPicker = false
   }
-  $: users = Object.entries($syncplayState?.users || {})
-    .filter(([, info]) => {
-      const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
-      return !userRoom || userRoom === $syncplayState?.room
-    })
-    .map(([name, info]) => ({
-      name,
-      file: info?.file?.name || '',
-      duration: Number(info?.file?.duration) || 0,
-      size: Number(info?.file?.size) || 0,
-      isReady: typeof info?.isReady === 'boolean' ? info.isReady : null,
-      controller: !!info?.controller
-    }))
-    .sort((a, b) => (b.name === $syncplayState?.username) - (a.name === $syncplayState?.username) || a.name.localeCompare(b.name))
+  $: users = roomUsersFromState($syncplayState)
   $: ownFile = $syncplayState?.file?.name || ''
   $: ownDuration = Number($syncplayState?.file?.duration) || 0
   $: ownSize = Number($syncplayState?.file?.size) || 0
@@ -209,11 +206,7 @@
   $: playlistIndex = $syncplayState?.playlistIndex ?? null
   $: activePlaylistFile = playlistIndex != null && playlist[playlistIndex] ? playlist[playlistIndex] : ''
   $: allLogs = $syncplayState?.logs || []
-  $: filteredLogs = logFilter === 'all'
-    ? allLogs
-    : logFilter === 'chat'
-      ? allLogs.filter((entry) => entry.kind === 'chat')
-      : allLogs.filter((entry) => entry.kind !== 'chat')
+  $: filteredLogs = filterSyncplayLogs(allLogs, logFilter)
 
   $: activeLocalPath = Array.isArray($playerFiles) ? ($playerFiles.find((f) => f?.localFile)?.path || '') : ''
   $: localEpisodes = collectLocalEpisodes({
@@ -276,34 +269,7 @@
     }
   })
 
-  function formatClock (sec) {
-    const total = Math.max(0, Math.floor(Number(sec) || 0))
-    const h = Math.floor(total / 3600)
-    const m = Math.floor((total % 3600) / 60)
-    const s = total % 60
-    return h > 0
-      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-      : `${m}:${String(s).padStart(2, '0')}`
-  }
-
-  function formatSize (bytes) {
-    const n = Number(bytes) || 0
-    if (n <= 0) return ''
-    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
-    if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))} MB`
-    if (n >= 1024) return `${Math.round(n / 1024)} KB`
-    return `${n} B`
-  }
-
-  function formatServerHost (host, port) {
-    if (!host) return ''
-    return Number(port) && Number(port) !== 8997 ? `${host}:${port}` : host
-  }
-
-  function formatLogTime (ts) {
-    const d = new Date(ts || Date.now())
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
-  }
+  const formatLogTime = (ts) => formatSyncplayLogTime(ts, { seconds: true })
 
   function mismatchInfo (user) {
     return evaluatePeerMismatch({
@@ -463,8 +429,8 @@
       if (!res?.ok && /cleartext/i.test(String(res?.error || '')) && password) {
         const allow = await askConfirm({
           title: 'Unencrypted Syncplay server',
-          message: `${parsed.host}:${parsed.port} does not support TLS encryption. Send your room password without encryption anyway?`,
-          confirmLabel: 'Connect without TLS',
+          message: `${parsed.host}:${parsed.port} does not support encryption. Send your room password unencrypted anyway?`,
+          confirmLabel: 'Connect anyway',
           cancelLabel: 'Cancel'
         })
         if (allow) {
@@ -514,15 +480,10 @@
     copyToClipboard(link, 'Syncplay invite')
   }
 
-  const DROP_VIDEO_RX = /\.(mkv|mp4|webm|avi|mov|m4v|ts|m2ts|wmv|flv)$/i
   let roomDragDepth = 0
   let playlistDragDepth = 0
   $: isDraggingRoom = roomDragDepth > 0
   $: isDraggingPlaylist = playlistDragDepth > 0
-
-  function hasDraggedFiles (e) {
-    return Array.from(e?.dataTransfer?.types || []).includes('Files')
-  }
 
   function onRoomDragEnter (e) {
     if (!connected || SUPPORTS.isAndroid || !hasDraggedFiles(e)) return
@@ -546,9 +507,8 @@
     playlistDragDepth = 0
     if (!connected || SUPPORTS.isAndroid) return
     e.preventDefault()
-    const files = Array.from(e.dataTransfer?.files || [])
-    if (!files.length) return
-    const videos = files.filter((f) => DROP_VIDEO_RX.test(f?.name || ''))
+    if (!e.dataTransfer?.files?.length) return
+    const videos = droppedVideoFiles(e)
     if (!videos.length) {
       toast.error('Drop a video file (.mkv, .mp4, .webm, etc.).')
       return
@@ -591,8 +551,7 @@
     if (!connected || !playlistsEnabled || SUPPORTS.isAndroid) return
     e.preventDefault()
     e.stopPropagation()
-    const files = Array.from(e.dataTransfer?.files || [])
-    const videos = files.filter((f) => DROP_VIDEO_RX.test(f?.name || ''))
+    const videos = droppedVideoFiles(e)
     if (!videos.length) {
       toast.error('Drop video files to add them to the shared playlist.')
       return
@@ -746,7 +705,6 @@
     }
   }
 
-  const LOG_FILTERS = ['all', 'chat', 'log']
   function onLogFilterKey (e, index) {
     let next = -1
     if (e.key === 'ArrowRight') next = (index + 1) % LOG_FILTERS.length
@@ -1034,7 +992,7 @@
           <button
             type='button'
             bind:this={roomSwitchBtnEl}
-            class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn'
+            class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn'
             class:active-toggle={showRoomSwitch}
             aria-expanded={showRoomSwitch}
             disabled={!$syncplayState?.connected}
@@ -1046,7 +1004,7 @@
             <button
               type='button'
               bind:this={controllerBtnEl}
-              class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn'
+              class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn'
               class:active-toggle={showControllerAuth}
               aria-expanded={showControllerAuth}
               disabled={!$syncplayState?.connected}
@@ -1055,10 +1013,10 @@
               <Shield size='1.45rem' /><span>Operator</span>
             </button>
           {/if}
-          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn' disabled={!$syncplayState?.connected} on:click={invite}>
+          <button type='button' class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn' disabled={!$syncplayState?.connected} on:click={invite}>
             <Link2 size='1.45rem' /><span>Copy invite</span>
           </button>
-          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn leave-btn' on:click={disconnect}>
+          <button type='button' class='form-control bg-dark-light control pointer d-flex align-items-center tool-btn leave-btn' on:click={disconnect}>
             <DoorOpen size='1.45rem' /><span>Leave</span>
           </button>
         </div>
@@ -1558,7 +1516,7 @@
                         <button type='button' class='playlist-select flex-1 mw-0 text-truncate' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
                           <span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}
                         </button>
-                        <button type='button' class='btn btn-square btn-link text-muted playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
+                        <button type='button' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
                           <Trash2 size='1.3rem' />
                         </button>
                       </div>
@@ -1578,7 +1536,7 @@
                   />
                   <button
                     type='submit'
-                    class='btn btn-square bg-dark-very-light h-32 playlist-add-btn'
+                    class='btn btn-square bg-dark-very-light h-32 d-inline-flex align-items-center justify-content-center flex-shrink-0 playlist-add-btn'
                     title='Add to playlist'
                     aria-label='Add to playlist'
                     disabled={!$syncplayState?.connected || !playlistsEnabled || !(playlistInput.trim() || ownFile || torrentName)}

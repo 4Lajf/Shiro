@@ -12,6 +12,7 @@ import dgram from 'node:dgram'
 import http from 'node:http'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
 import {
   LAN_SYNC_PORT,
   LAN_SYNC_MULTICAST,
@@ -141,34 +142,7 @@ export function createLanSyncService (opts = {}) {
     try { opts.onPeersChange?.(listPeers()) } catch {}
   }
 
-  function readJsonBody (req, maxBytes = MAX_SNAPSHOT_BYTES) {
-    return new Promise((resolve, reject) => {
-      const chunks = []
-      let total = 0
-      req.on('data', (chunk) => {
-        total += chunk.length
-        if (total > maxBytes) {
-          const err = new Error('Payload too large')
-          err.status = 413
-          req.destroy()
-          reject(err)
-          return
-        }
-        chunks.push(chunk)
-      })
-      req.on('end', () => {
-        if (!chunks.length) return resolve({})
-        try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-        } catch {
-          const err = new Error('Invalid JSON')
-          err.status = 400
-          reject(err)
-        }
-      })
-      req.on('error', reject)
-    })
-  }
+  const readJsonBody = (req, maxBytes = MAX_SNAPSHOT_BYTES) => readJsonBodyShared(req, maxBytes, 'Invalid JSON')
 
   function sendJson (res, statusCode, body) {
     const json = JSON.stringify(body)

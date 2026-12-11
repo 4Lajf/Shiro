@@ -11,14 +11,9 @@
   const debug = Debug('ui:settings-view')
 
   export const platformMap = {
-    aix: 'Aix',
     darwin: 'MacOS',
     android: 'Android',
-    ios: 'iOS',
-    freebsd: 'Linux',
     linux: 'Linux',
-    openbsd: 'Linux',
-    sunos: 'SunOS',
     win32: 'Windows'
   }
   export let version = '1.0.0'
@@ -426,9 +421,9 @@
           class='root h-full w-full overflow-y-auto p-20 pt-5 simple-settings-scroll'
           bind:this={simpleScrollEl}
           on:scroll={handleSimpleScroll}
-          on:wheel|passive={unlockScrollSpy}
-          on:touchstart|passive={unlockScrollSpy}
-          on:pointerdown|passive={unlockScrollSpy}
+          on:wheel={unlockScrollSpy}
+          on:touchstart={unlockScrollSpy}
+          on:pointerdown={unlockScrollSpy}
         >
           <div class='page pb-100'>
             <SettingsModeBanner mode='simple' bind:settings={$settings} onOpenAdvanced={() => openAdvancedView('player')} />

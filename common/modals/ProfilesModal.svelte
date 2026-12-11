@@ -91,7 +91,7 @@
       if (tokenUri) COMMON.handleProtocol(tokenUri)
       else {
         toast.info('Continue in your browser', {
-          description: 'Finish signing in there — Shiru will sign you in automatically when it redirects back.',
+          description: 'Finish signing in there. Shiru will sign you in automatically when it redirects back.',
           duration: 8_000
         })
       }

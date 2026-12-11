@@ -21,6 +21,7 @@ import { localList } from '@/modules/localList/index.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
 import { askConfirm } from '@/modules/confirmDialog.js'
 import { confirmCellularStream } from '@/modules/cellularGuard.js'
+import { bytesToBase64 } from '@/modules/util.js'
 import {
   normalizeServerUrl,
   normalizeMacAddress,
@@ -31,7 +32,6 @@ import {
   isShiruCompanionMode,
   modeRequiresToken,
   buildRemoteStreamUrl,
-  buildRemoteSubtitleUrl,
   indexRemoteEpisodesByMedia,
   findRemoteEpisode,
   parsePairingUri,
@@ -160,9 +160,10 @@ export const SYNCED_SETTING_KEYS = [
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
   'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
   'playerChapterSkip', 'showTrackPrefs',
-  'titleLang', 'presetTheme'
+  'titleLang', 'presetTheme', 'chineseAnime'
 ]
-const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled', 'default-light'])
+const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled'])
+const VALID_SYNCED_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
 const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 let applyingRemoteProfile = false
@@ -191,6 +192,7 @@ function pickSyncedSettings (src) {
   for (const key of SYNCED_SETTING_KEYS) {
     if (src[key] === undefined) continue
     if (key === 'presetTheme' && !VALID_SYNCED_THEMES.has(src[key])) continue
+    if (key === 'chineseAnime' && !VALID_SYNCED_CHINESE_ANIME.has(src[key])) continue
     picked[key] = src[key]
   }
   return picked
@@ -448,16 +450,6 @@ export async function controlRemoteDownload (hash, action) {
   } catch (err) {
     return { ok: false, error: String(err?.message || err) }
   }
-}
-
-function bytesToBase64 (bytes) {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  let out = ''
-  const chunk = 0x8000
-  for (let i = 0; i < arr.length; i += chunk) {
-    out += String.fromCharCode(...arr.subarray(i, i + chunk))
-  }
-  return btoa(out)
 }
 
 export async function uploadScreenshotToRemote ({ bytes, filename = '' } = {}) {

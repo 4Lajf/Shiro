@@ -5,6 +5,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { toast } from 'svelte-sonner'
 import { add } from '@/modules/torrent.js'
 import { getEpisodeMetadataForMedia, isSubbedProgress } from '@/modules/anime/anime.js'
+import { shouldHideChineseAnime } from '@/modules/anime/chineseFilter.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { queueNotification } from '@/modules/notification/manager.js'
@@ -66,8 +67,8 @@ class RSSMediaManager {
     this.resultMap = {}
   }
 
-  getMediaForRSS (page, perPage, url, ignoreErrors = false, ignoreChanged = false, prefetched = null) {
-    const res = this._getMediaForRSS(page, perPage, url, ignoreChanged, prefetched)
+  getMediaForRSS (page, perPage, url, ignoreErrors = false, ignoreChanged = false, prefetched = null, { homeRow = false } = {}) {
+    const res = this._getMediaForRSS(page, perPage, url, ignoreChanged, prefetched, homeRow)
     if (!ignoreErrors) {
       res.catch(error => {
         if ((settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) && !status.value.match(/offline/i)) {
@@ -86,7 +87,7 @@ class RSSMediaManager {
     return array[i]
   }
 
-  async getContentChanged (page, perPage, url, ignoreChanged = false) {
+  async getContentChanged (page, perPage, url, ignoreChanged = false, homeRow = false) {
     let content
     try {
       content = await getRSSContent(url)
@@ -102,15 +103,16 @@ class RSSMediaManager {
 
     const pubDate = +(new Date(content.querySelector('pubDate').textContent)) * page * perPage
     const pullDate = +(new Date(content.querySelector('pubDate').textContent))
-    if (!ignoreChanged && this.resultMap[url]?.date === pubDate) return false
+    const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
+    if (!ignoreChanged && this.resultMap[url]?.date === pubDate && this.resultMap[url]?.chineseAnime === chineseMode && this.resultMap[url]?.homeRow === homeRow) return false
 
     cache.cacheEntry(caches.QUERY_RSS, `${btoa(url)}`, { mappings: true }, new XMLSerializer().serializeToString(content), Date.now() + getRandomInt(10, 15) * 60 * 1000)
     return { content, pubDate, pullDate }
   }
 
-  async _getMediaForRSS (page, perPage, url, ignoreChanged = false, prefetched = null) {
+  async _getMediaForRSS (page, perPage, url, ignoreChanged = false, prefetched = null, homeRow = false) {
     debug(`Getting media for RSS feed ${url} page ${page} perPage ${perPage}`)
-    const changed = prefetched || await this.getContentChanged(page, perPage, url, ignoreChanged)
+    const changed = prefetched || await this.getContentChanged(page, perPage, url, ignoreChanged, homeRow)
     if (!changed) return this.resultMap[url]?.result || []
     debug(`Feed ${url} has changed, updating`)
 
@@ -118,14 +120,21 @@ class RSSMediaManager {
     const targetPage = [...changed.content.querySelectorAll('item')].slice(index, index + perPage)
     const items = parseRSSNodes(targetPage)
     hasNextPage.value = items.length === perPage
-    const result = this.structureResolveResults(items)
+    const rawResult = this.structureResolveResults(items)
 
     const encodedUrl = btoa(url)
-    await this.findNewReleasesAndNotify(result, cache.getEntry(caches.NOTIFICATIONS, 'lastRSS')?.[encodedUrl]?.date)
+    await this.findNewReleasesAndNotify(rawResult, cache.getEntry(caches.NOTIFICATIONS, 'lastRSS')?.[encodedUrl]?.date)
     cache.setEntry(caches.NOTIFICATIONS, 'lastRSS', (current) => ({...current, [encodedUrl]: { date: changed.pullDate }}))
+
+    const chineseMode = homeRow ? settings.value.chineseAnime : 'all'
+    const result = homeRow && chineseMode !== 'all'
+      ? rawResult.then((arr) => arr.map((p) => p.then((item) => (item?.media && shouldHideChineseAnime(item.media, chineseMode)) ? null : item)))
+      : rawResult
 
     this.resultMap[url] = {
       date: changed.pubDate,
+      homeRow,
+      chineseAnime: chineseMode,
       result
     }
     return result
@@ -134,7 +143,7 @@ class RSSMediaManager {
   async findNewReleasesAndNotify (results, oldDate) {
     if (!oldDate) return
     const res = await Promise.all(await results)
-    const newReleases = res.filter(({ date }) => date?.getTime() > oldDate)
+    const newReleases = res.filter((item) => item && item.date?.getTime() > oldDate)
     debug(`Found ${newReleases?.length} new releases, notifying...`)
     for (const { media, parseObject, episode, link, hash, date } of newReleases) {
       const notify = (!media?.mediaListEntry && settings.value.rssNotify?.includes('NOTONLIST')) || (media?.mediaListEntry && settings.value.rssNotify?.includes(media?.mediaListEntry?.status))
