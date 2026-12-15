@@ -7,6 +7,7 @@
   import { homeRowTitle } from '@/modules/homeRowTitles.js'
   import { click, dragScroll } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import {
     CAROUSEL_LOADABLE_LENGTH as loadableLength,
     CAROUSEL_FAKE_CARDS as fakecards,
@@ -30,15 +31,19 @@
   let sectionVisible = index < 5
   let visibleLength = 0
 
+  async function ensureLoaded () {
+    sectionVisible = true
+    // A row whose load failed is asked for again when Home shows it: it said "Something went wrong." until restart (notFinal.js).
+    if (!opts.preview.value || await loadFailed(opts.preview.value)) opts.preview.value = opts.load(1, loadableLength, { ...opts.variables, homeRow: true })
+  }
+
   function deferredLoad (element) {
     const observer = new IntersectionObserver(async ([entry]) => {
       if (entry.isIntersecting) {
-        sectionVisible = true
         observer.disconnect()
-        // A row whose load failed is asked for again when Home shows it: it said "Something went wrong." until restart (notFinal.js).
-        if (!opts.preview.value || await loadFailed(opts.preview.value)) opts.preview.value = opts.load(1, loadableLength, { ...opts.variables, homeRow: true })
+        await ensureLoaded()
       }
-    }, { threshold: 0, rootMargin: '200px' })
+    }, { threshold: 0, rootMargin: '500px' })
     observer.observe(element)
     return { destroy () { observer.disconnect() } }
   }
@@ -67,10 +72,10 @@
   })
 </script>
 
-<span class='home-section-head d-flex px-20 align-items-end text-decoration-none' use:deferredLoad>
-  <div class='home-section-title font-scale-24 font-weight-semi-bold glow text-muted pointer' aria-hidden='true' use:click={_click}>{homeRowTitle(opts.title)}</div>
-  <div class='home-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='home-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+<span class='home-section-head d-flex px-20 align-items-end text-decoration-none' use:deferredLoad on:focusin={ensureLoaded}>
+  <div class='home-section-title font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={_click}>{homeRowTitle(opts.title)}</div>
+  <div class='home-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
+  <div class='home-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
 </span>
 <div class='position-relative' class:isRSS={opts.isRSS}>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery {!opts.isRSS ? `pl-15 pl-sm-10 pl-md-0` : ``}' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
@@ -142,12 +147,15 @@
   }
   :global(:root.phone) .home-section-head {
     padding-inline: 14px !important;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
   }
   :global(:root.phone) .home-section-title {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--phone-touch-min, 36px);
     font-size: 16px !important;
     line-height: 22px;
-    color: rgba(255, 255, 255, 0.92) !important;
+    color: hsla(var(--white-color-hsl), 0.92) !important;
   }
   :global(:root.phone) .home-carousel-arrow {
     display: none !important;

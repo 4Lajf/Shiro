@@ -98,8 +98,8 @@
 <!-- Escape closes Quick settings or the More menu, as it closes every other window (a remote or keyboard whose Back sends Escape was kept in it). -->
 <svelte:window on:keydown|capture={(e) => {
   if (e.key !== 'Escape') return
-  if ($quickSettingsOpen) { e.stopImmediatePropagation(); closeQuickSettings(); return }
-  if ($drawerOpen) { e.stopImmediatePropagation(); closeDrawer() }
+  if ($quickSettingsOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeQuickSettings(); return }
+  if ($drawerOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeDrawer() }
 }} />
 <div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:animated={$settings.expandingSidebar} class:open={($drawerOpen || $quickSettingsOpen) && $settings.expandingSidebar}>
   <div class='sidebar-solid-bg z--1 pointer-events-none h-full bg-dark position-absolute' style='width: var(--sidebar-width)'/>
@@ -269,7 +269,7 @@
     border-radius: .6rem;
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
     background: var(--dark-color);
-    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, 0.56);
+    box-shadow: 0 1.4rem 3.4rem hsla(var(--black-color-hsl), 0.56);
     opacity: 0;
     transform: translate3d(-1rem, 0, 0) scale(0.97);
     transition: opacity .18s ease, transform .2s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .2s;

@@ -18,6 +18,12 @@
   export let onSelect = () => {}
   /** @type {(value: string) => void} */
   export let onCommit = () => {}
+  /** @type {string} */
+  export let error = ''
+  /** @type {boolean} */
+  export let initialFocus = false
+  /** @type {HTMLInputElement | null} */
+  export let inputEl = null
 
   let open = false
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -102,7 +108,11 @@
   <div class="sp-combo-row">
     <input
       {id}
-      class="form-control bg-dark-very-light rounded-1 h-40 border text-truncate flex-grow-1 long-input"
+      bind:this={inputEl}
+      class="form-control bg-dark rounded-1 h-40 border text-truncate flex-grow-1 long-input"
+      class:is-invalid={Boolean(error)}
+      aria-invalid={error ? 'true' : undefined}
+      autofocus={initialFocus || undefined}
       bind:value
       {placeholder}
       autocomplete="off"
@@ -115,12 +125,16 @@
       type="button"
       class="btn btn-square bg-dark-very-light border-0 d-flex align-items-center justify-content-center h-40 sp-combo-toggle"
       title="Show saved options"
+      aria-label="Show saved options"
       on:click={toggleOpen}
       aria-expanded={open}
     >
       <ChevronDown size="1.5rem" />
     </button>
   </div>
+  {#if error}
+    <div class="sp-combo-error">{error}</div>
+  {/if}
   {#if open && options.length}
     <div
       class="sp-combo-menu"
@@ -168,6 +182,14 @@
     gap: 0.4rem;
     align-items: stretch;
   }
+  .sp-combo-error {
+    margin-top: 0.35rem;
+    font-size: 1.2rem;
+    color: var(--danger-ink);
+  }
+  .sp-combo-row input.is-invalid {
+    border-color: var(--danger-fill) !important;
+  }
   .sp-combo-toggle {
     width: 2.75rem !important;
     flex-shrink: 0;
@@ -205,7 +227,7 @@
     font-size: 1.2rem;
   }
   .sp-combo-pick:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   .sp-combo-del {
     display: inline-flex;
@@ -216,14 +238,14 @@
     padding: 0;
     border: none;
     background: transparent;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     border-radius: 0.3rem;
     cursor: pointer;
     opacity: 1;
   }
   .sp-combo-del:hover {
-    color: rgba(255, 255, 255, 0.9);
-    background: rgba(255, 255, 255, 0.06);
+    color: hsla(var(--white-color-hsl), 0.9);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   /* Opt out of global hover scale — zooming breaks the dropdown layout */
   .sp-combo :global(button:hover),

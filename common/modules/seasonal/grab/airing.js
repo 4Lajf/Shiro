@@ -20,8 +20,15 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export function latestAiredEpisode (media, now = Date.now()) {
   if (!media) return 0
   // Prefer nextAiringEpisode — schedule nodes can over-report for unknown totals.
+  // If AniList's cached `nextAiringEpisode` has already aired (`airingAt <= now`), count it as aired immediately
+  // rather than waiting up to 15-30 min for the next list refresh (or freezing during an AniList outage).
   if (media.nextAiringEpisode?.episode != null) {
-    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+    const nextEp = Number(media.nextAiringEpisode.episode)
+    const nextAt = Number(media.nextAiringEpisode.airingAt) * 1000
+    if (Number.isFinite(nextAt) && nextAt > 0 && nextAt <= now) {
+      return Math.max(0, nextEp)
+    }
+    return Math.max(0, nextEp - 1)
   }
   let last = null
   for (const node of media.airingSchedule?.nodes || []) {
@@ -174,6 +181,10 @@ export function episodeAiredAt (media, episode) {
     if (Number(node?.episode) !== want) continue
     const at = Number(node?.airingAt) * 1000
     return Number.isFinite(at) && at > 0 ? at : null
+  }
+  if (Number(media?.nextAiringEpisode?.episode) === want) {
+    const at = Number(media.nextAiringEpisode.airingAt) * 1000
+    if (Number.isFinite(at) && at > 0) return at
   }
   return null
 }

@@ -1,8 +1,10 @@
 <script>
-  import { X, Plus, Trash2, Pencil } from 'lucide-svelte'
+  import { onDestroy } from 'svelte'
+  import { X, Search, Trash2, Pencil, ChevronRight } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { cache } from '@/modules/cache.js'
+  import { cache, mediaCache } from '@/modules/cache.js'
+  import SmartImage from '@/components/visual/SmartImage.svelte'
   import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import {
     overridesPanelOpen,
@@ -59,12 +61,115 @@
   let draftNumbering = ''
   let draftOffset = ''
   let addIdDraft = ''
+  let searchQuery = ''
+  /** @type {any[]} */
+  let searchResults = []
+  let searching = false
+  let searchTimer = null
+  let searchSeq = 0
   let addBusy = false
   let focusApplied = false
   let showDetails = false
 
   /** @type {'list' | 'edit'} */
   let view = 'list'
+
+  onDestroy(() => {
+    if (searchTimer) clearTimeout(searchTimer)
+  })
+
+  function parseDirectId (raw) {
+    const s = String(raw || '').trim()
+    if (!s) return null
+    const urlMatch = s.match(/anilist\.co\/anime\/(\d+)/i)
+    if (urlMatch) return Number(urlMatch[1])
+    if (/^\d+$/.test(s)) {
+      const n = Number(s)
+      return Number.isFinite(n) && n > 0 ? n : null
+    }
+    return null
+  }
+
+  $: directId = parseDirectId(searchQuery)
+
+  function findLocalMatches (q) {
+    const needle = q.toLowerCase()
+    const seen = new Set()
+    const starts = []
+    const contains = []
+    const map = mediaCache.value || {}
+    for (const key in map) {
+      const m = map[key]
+      const id = Number(m?.id)
+      if (!Number.isInteger(id) || id <= 0 || m?.unlinked || seen.has(id)) continue
+      const titles = [
+        m.title?.userPreferred,
+        m.title?.english,
+        m.title?.romaji,
+        m.title?.native,
+        ...(Array.isArray(m.synonyms) ? m.synonyms : [])
+      ].filter((t) => typeof t === 'string' && t)
+      let hit = 0
+      for (const t of titles) {
+        const lower = t.toLowerCase()
+        if (lower.startsWith(needle)) { hit = 2; break }
+        if (lower.includes(needle)) hit = 1
+      }
+      if (!hit) continue
+      seen.add(id)
+      if (hit === 2) starts.push(m)
+      else contains.push(m)
+    }
+    return [...starts, ...contains].slice(0, 8)
+  }
+
+  function onSearchInput () {
+    if (searchTimer) clearTimeout(searchTimer)
+    const q = searchQuery.trim()
+    if (!q || parseDirectId(q)) {
+      searchSeq++
+      searchResults = []
+      searching = false
+      return
+    }
+    if (q.length < 2) {
+      searchSeq++
+      searchResults = []
+      searching = false
+      return
+    }
+    searchResults = findLocalMatches(q)
+    searching = true
+    searchTimer = setTimeout(() => runSearch(q), 200)
+  }
+
+  async function runSearch (q) {
+    const seq = ++searchSeq
+    try {
+      const res = await anilistClient.search({ search: q, page: 1, perPage: 8 })
+      if (seq !== searchSeq) return
+      const remote = (res?.data?.Page?.media || []).filter((m) => Number.isInteger(Number(m?.id)) && Number(m.id) > 0)
+      searchResults = remote.length ? remote : findLocalMatches(q)
+    } catch {
+      if (seq === searchSeq) searchResults = findLocalMatches(q)
+    } finally {
+      if (seq === searchSeq) searching = false
+    }
+  }
+
+  function pickSearchMedia (media) {
+    const id = Number(media?.id)
+    if (!Number.isFinite(id) || id <= 0) return
+    if (media && !cache.getMedia(id)?.id) {
+      mediaCache.value = { ...(mediaCache.value || {}), [id]: media }
+    }
+    searchQuery = ''
+    searchResults = []
+    searching = false
+    const existing = rows.find((r) => r.id === id)
+    if (existing) startEdit(existing)
+    else startCreate(id)
+  }
 
   $: if (open && focusId != null && !focusApplied) {
     focusApplied = true
@@ -75,6 +180,9 @@
   $: if (!open) {
     focusApplied = false
     editingId = null
+    searchQuery = ''
+    searchResults = []
+    searching = false
     view = 'list'
   }
 
@@ -183,6 +291,8 @@
       return
     }
     const entry = buildEntry()
+    const existingWhenAvailable = perShow?.[id]?.whenAvailable
+    if (existingWhenAvailable) entry.whenAvailable = existingWhenAvailable
     const next = { ...(perShow || {}) }
     if (!Object.keys(entry).length && draftEnabled) delete next[id]
     else next[id] = entry
@@ -202,10 +312,10 @@
     toast.message('Search fix removed')
   }
 
-  async function resolveAddId () {
-    const id = Number(addIdDraft)
+  async function resolveAddId (idOverride = null) {
+    const id = Number(idOverride ?? directId ?? addIdDraft)
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number at the end of the show’s AniList address')
+      toast.error('Search for a show or enter an AniList ID')
       return
     }
     addBusy = true
@@ -213,6 +323,8 @@
       if (!cache.getMedia(id)?.id) {
         try { await cache.requestMedia(id) } catch (_) {}
       }
+      searchQuery = ''
+      searchResults = []
       const existing = rows.find((r) => r.id === id)
       if (existing) startEdit(existing)
       else startCreate(id)
@@ -220,6 +332,13 @@
       addBusy = false
     }
   }
+
+  function mediaCover (id) {
+    const m = $mediaCache?.[id] || cache.getMedia(id)
+    return m?.coverImage?.medium || m?.coverImage?.large || ''
+  }
+
+  $: editingMedia = Number.isFinite(editingRealId) && editingRealId > 0 ? ($mediaCache?.[editingRealId] || cache.getMedia(editingRealId)) : null
 
   /** A show's fixes on one line, joined by " · ": on Android, without the automatic-download parts, it began with a stray " · ". */
   function rowSummary (row) {
@@ -278,15 +397,14 @@
   >
     <!-- Inside Settings the card above already says "Fix the search": no second heading (d-none lost to d-flex). -->
     {#if mode !== 'embedded'}
+    <div class="ov-sheet-handle" aria-hidden="true"><span class="ov-sheet-handle-pill"></span></div>
     <div
-      class="ov-head d-flex align-items-start justify-content-between"
+      class="ov-head d-flex align-items-center justify-content-between"
       class:ov-head-sticky={isSoftShell}
-      class:bg-very-dark={isSoftShell}
     >
       <div class="min-w-0">
         <div
           class="ov-title font-weight-bold"
-          class:font-scale-40={isSoftShell}
           class:text-white={isSoftShell}
         >
           Fix the search
@@ -295,58 +413,106 @@
       {#if isSoftShell}
         <button
           type="button"
-          class="btn btn-square bg-dark-very-light d-flex align-items-center justify-content-center rounded-2 flex-shrink-0"
+          class="btn btn-square ov-close-btn border-0 d-flex align-items-center justify-content-center flex-shrink-0"
           use:click={closePanel}
           aria-label="Close"
         >
-          <X size="1.7rem" strokeWidth="3" />
+          <X size="1.7rem" strokeWidth="2.4" />
         </button>
       {/if}
     </div>
     {/if}
 
     {#if view === 'list'}
-      <!-- What to type stands above the field (as a hint inside it, it was gone with the first digit). -->
-      <div class="ov-field-label ov-add-label" id="ov-add-label-{mode}">Number at the end of the show's AniList address</div>
-      <div class="ov-toolbar input-group w-full">
+      <div class="ov-search-box">
+        <Search size="1.6rem" class="ov-search-icon" aria-hidden="true" />
         <input
-          class="form-control bg-dark"
-          type="number"
-          min="1"
-          aria-labelledby="ov-add-label-{mode}"
-          bind:value={addIdDraft}
-          on:keydown={(e) => { if (e.key === 'Enter') resolveAddId() }}
+          id="ov-add-input-{mode}"
+          class="ov-search-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search anime, or paste AniList ID…"
+          aria-label="Search anime or enter AniList ID"
+          bind:value={searchQuery}
+          on:input={onSearchInput}
+          on:keydown={(e) => {
+            if (e.key === 'Enter') {
+              if (directId) resolveAddId(directId)
+              else if (searchResults.length) pickSearchMedia(searchResults[0])
+            }
+          }}
         />
-        <div class="input-group-append">
+        {#if searchQuery}
           <button
             type="button"
-            class="btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center text-nowrap"
-            disabled={addBusy}
-            on:click={resolveAddId}
+            class="ov-search-clear"
+            aria-label="Clear search"
+            on:click={() => { searchQuery = ''; searchResults = []; searching = false }}
           >
-            <Plus size="1.4rem" class="mr-5" />
-            <span>Add / edit</span>
+            <X size="1.4rem" />
           </button>
-        </div>
+        {/if}
       </div>
 
-      {#if !rows.length}
-        <div class="text-muted font-size-13 py-10">No search fixes yet.</div>
+      {#if directId}
+        <button
+          type="button"
+          class="ov-pick-row ov-direct-pick"
+          disabled={addBusy}
+          on:click={() => resolveAddId(directId)}
+        >
+          <div class="ov-pick-copy">
+            <div class="ov-pick-title">{displayName(directId) !== '–' ? displayName(directId) : `Open AniList #${directId}`}</div>
+            <div class="ov-pick-meta">{rows.some((r) => r.id === directId) ? 'Edit saved search fix' : `AniList ID ${directId}`}</div>
+          </div>
+          <ChevronRight size="1.5rem" class="ov-pick-chev" />
+        </button>
+      {:else if searchQuery.trim().length >= 2}
+        <div class="ov-pick-list">
+          {#each searchResults as item (item.id)}
+            {@const hasSaved = rows.some((r) => r.id === Number(item.id))}
+            <button type="button" class="ov-pick-row" on:click={() => pickSearchMedia(item)}>
+              <SmartImage
+                class="ov-pick-thumb"
+                images={[item.coverImage?.medium, item.coverImage?.large, './no_image_cover.jpg']}
+              />
+              <div class="ov-pick-copy">
+                <div class="ov-pick-title text-truncate">{anilistClient.title(item) || item.title?.userPreferred || `#${item.id}`}</div>
+                <div class="ov-pick-meta text-truncate">
+                  {[item.seasonYear || item.startDate?.year, item.format].filter(Boolean).join(' · ')}{#if hasSaved} · Saved{/if}
+                </div>
+              </div>
+              <ChevronRight size="1.5rem" class="ov-pick-chev" />
+            </button>
+          {:else}
+            <div class="ov-search-status text-muted">{searching ? 'Searching…' : 'No matching anime found.'}</div>
+          {/each}
+        </div>
+      {:else if !rows.length}
+        <div class="ov-empty-card">
+          <div class="ov-empty-title">No search fixes yet</div>
+          <p class="ov-empty-sub">Search for an anime above to pin a release group, add alternate names, or fix episode numbering.</p>
+        </div>
       {:else}
+        <div class="ov-section-label">Saved fixes</div>
         <div class="ov-list">
           {#each rows as row (`ov:${row.id}`)}
-            <div class="ov-row rounded">
+            <div class="ov-row">
+              {#if mediaCover(row.id)}
+                <img class="ov-row-thumb" src={mediaCover(row.id)} alt="" loading="lazy" />
+              {/if}
               <div class="min-w-0 flex-grow-1">
-                <div class="font-weight-semi-bold text-truncate">{displayName(row.id)}</div>
-                <div class="font-size-11 text-muted text-truncate">
+                <div class="ov-row-title text-truncate">{displayName(row.id)}</div>
+                <div class="ov-row-summary text-muted text-truncate">
                   {rowSummary(row)}
                 </div>
               </div>
               <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Edit" on:click={() => startEdit(row)}>
-                <Pencil size="1.35rem" />
+                <Pencil size="1.4rem" />
               </button>
               <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Delete" on:click={() => deleteRow(row.id)}>
-                <Trash2 size="1.35rem" />
+                <Trash2 size="1.4rem" />
               </button>
             </div>
           {/each}
@@ -354,7 +520,18 @@
       {/if}
     {:else}
       <div class="ov-editor">
-        {#if editingId === -1}
+        {#if editingMedia}
+          <div class="ov-editor-show">
+            <SmartImage
+              class="ov-pick-thumb"
+              images={[editingMedia.coverImage?.medium, editingMedia.coverImage?.large, './no_image_cover.jpg']}
+            />
+            <div class="ov-pick-copy">
+              <div class="ov-pick-title text-truncate">{anilistClient.title(editingMedia) || editingMedia.title?.userPreferred}</div>
+              <div class="ov-pick-meta">AniList #{editingRealId}</div>
+            </div>
+          </div>
+        {:else if editingId === -1}
           <div class="ov-editor-title font-weight-semi-bold">New search fix</div>
         {/if}
 
@@ -407,7 +584,7 @@
               class="form-control bg-dark w-full"
               type="text"
               bind:value={draftGroup}
-              placeholder="e.g. SubsPlease"
+              placeholder="e.g. GroupA"
             />
             <div class="font-size-12 text-muted mt-5">This group is listed first when you open an episode's downloads.</div>
           </div>
@@ -420,7 +597,7 @@
               class="form-control bg-dark w-full"
               type="text"
               bind:value={draftAutoGrabGroup}
-              placeholder="Leave blank to follow the last used group"
+              placeholder="e.g. GroupA"
             />
             <div class="font-size-12 text-muted mt-5">
               Automatic downloads take only this group. Left blank, they keep to the group used last,
@@ -436,7 +613,7 @@
               class="form-control bg-dark w-full ov-textarea"
               rows="3"
               bind:value={draftTitles}
-              placeholder="Other names for this show, comma-separated"
+              placeholder="Comma-separated"
             ></textarea>
           </div>
 
@@ -505,61 +682,230 @@
   /* Inside SoftModal — as tall as its content; the shell (OverridesModal: mh-full) caps it at the screen and scrolls past that */
   .ov-panel.ov-soft {
     width: 100%;
-    padding: 2rem 3rem 2.5rem;
+    padding: 2rem 2.2rem 2.2rem;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
+    background: var(--dark-color-light);
+  }
+  .ov-sheet-handle {
+    display: none;
+    justify-content: center;
+    padding: 0 0 10px;
+  }
+  .ov-sheet-handle-pill {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.22);
   }
   .ov-head-sticky {
     position: sticky;
     top: 0;
     z-index: 5;
-    margin: -2rem -3rem 0;
-    padding: 2rem 3rem 1rem;
+    margin: -2rem -2.2rem 0;
+    padding: 1.8rem 2.2rem 1rem;
+    background: var(--dark-color-light);
+  }
+  .ov-close-btn {
+    width: 3.2rem;
+    height: 3.2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .ov-close-btn:hover {
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .ov-close-btn:focus:not(:focus-visible) {
+    outline: none !important;
+    box-shadow: none !important;
   }
   .ov-panel.ov-embedded {
     margin-top: 0;
     padding: 0;
     width: 100%;
   }
-  .ov-panel.ov-embedded .ov-toolbar {
-    margin-top: 0;
-  }
   .ov-panel.ov-embedded .ov-list {
     margin-top: 0.5rem;
   }
   .ov-panel.ov-embedded .ov-row {
-    background: rgba(0, 0, 0, 0.22);
-    margin-bottom: 0.25rem;
-    padding: 0.65rem 0.75rem;
+    background: var(--dark-color);
   }
   .ov-panel.ov-embedded .ov-editor {
     margin-top: 0.35rem;
   }
   .ov-title {
-    font-size: 1.5rem;
+    font-size: 1.8rem;
     line-height: 1.25;
-    margin-bottom: 0.15rem;
   }
   .ov-panel.ov-soft .ov-title {
-    margin-bottom: 0.25rem;
+    font-size: 1.9rem;
   }
-  .ov-toolbar {
-    margin: 1rem 0 0.85rem;
+  .ov-search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin: 0.4rem 0 1.2rem;
+    width: 100%;
   }
-  .ov-add-label {
-    margin-top: 1rem;
+  .ov-search-box :global(.ov-search-icon) {
+    position: absolute;
+    left: 1.15rem;
+    color: hsla(var(--white-color-hsl), 0.48);
+    pointer-events: none;
   }
-  .ov-add-label + .ov-toolbar {
-    margin-top: 0;
+  .ov-search-input {
+    width: 100%;
+    height: 4rem;
+    padding: 0 3.6rem 0 3.6rem;
+    background: var(--dark-color);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: var(--base-border-radius, 0.4rem);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.38rem;
+    outline: none;
+    transition: border-color 0.14s ease;
   }
-  /* On the Settings page the label looks like the names over the Usenet fields beside it. */
-  .ov-panel.ov-embedded .ov-add-label {
-    margin-top: 0;
-    margin-bottom: 0.4rem;
+  .ov-search-input::placeholder {
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
+  .ov-search-input:focus {
+    border-color: hsla(var(--white-color-hsl), 0.28);
+  }
+  .ov-search-clear {
+    position: absolute;
+    right: 0.5rem;
+    width: 2.8rem;
+    height: 2.8rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.56);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .ov-search-clear:hover {
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .ov-pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 30rem;
+    overflow-y: auto;
+  }
+  .ov-pick-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+    padding: 0.7rem 0.9rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.12s ease;
+  }
+  .ov-pick-row:hover {
+    background: var(--dark-color-very-light);
+  }
+  .ov-pick-row:focus:not(:focus-visible) {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  .ov-pick-row :global(.ov-pick-thumb),
+  .ov-editor-show :global(.ov-pick-thumb) {
+    width: 3rem;
+    height: 4.2rem;
+    border-radius: 0.3rem;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: var(--dark-color-very-light);
+  }
+  .ov-pick-copy {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .ov-pick-title {
+    font-size: 1.35rem;
+    font-weight: 600;
+    color: hsl(var(--white-color-hsl));
+    line-height: 1.25;
+  }
+  .ov-pick-meta {
+    font-size: 1.18rem;
+    color: hsla(var(--white-color-hsl), 0.56);
+    line-height: 1.25;
+  }
+  .ov-pick-row :global(.ov-pick-chev) {
+    color: hsla(var(--white-color-hsl), 0.4);
+    flex-shrink: 0;
+  }
+  .ov-search-status {
+    padding: 1.2rem 0.4rem;
     font-size: 1.3rem;
-    font-weight: 400;
-    color: var(--dm-muted-text-color);
+  }
+  .ov-empty-card {
+    background: var(--dark-color);
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 1.4rem 1.6rem;
+    text-align: left;
+  }
+  .ov-empty-title {
+    font-size: 1.4rem;
+    font-weight: 600;
+    color: hsl(var(--white-color-hsl));
+    margin-bottom: 0.3rem;
+  }
+  .ov-empty-sub {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.45;
+    color: hsla(var(--white-color-hsl), 0.58);
+  }
+  .ov-section-label {
+    font-size: 1.15rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: hsla(var(--white-color-hsl), 0.45);
+    margin-bottom: 0.5rem;
+  }
+  .ov-row-thumb {
+    width: 2.8rem;
+    height: 3.9rem;
+    border-radius: 0.3rem;
+    object-fit: cover;
+    flex-shrink: 0;
+    margin-right: 0.6rem;
+  }
+  .ov-row-title {
+    font-size: 1.35rem;
+    font-weight: 600;
+    color: hsl(var(--white-color-hsl));
+  }
+  .ov-row-summary {
+    font-size: 1.18rem;
+  }
+  .ov-editor-show {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding-bottom: 1rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--tip-divider);
   }
   /* The editor wears the app's dropdown panel (--tip-*), like its menus and tooltips. */
   .ov-editor {
@@ -579,7 +925,7 @@
     box-shadow: none;
   }
   .ov-btn:hover,
-  .ov-btn:focus {
+  .ov-btn:focus-visible {
     background-color: hsla(var(--white-color-hsl), 0.11);
     border-color: transparent;
     color: var(--white-color);
@@ -590,7 +936,7 @@
     padding: 0;
   }
   .ov-link:hover,
-  .ov-link:focus {
+  .ov-link:focus-visible {
     text-decoration: none;
     color: var(--white-color) !important;
     box-shadow: none;
@@ -630,6 +976,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 0.85rem;
     padding-top: 0.85rem;
@@ -638,22 +985,25 @@
   .ov-list {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin-top: 0.35rem;
+    gap: 0.45rem;
+    margin-top: 0.2rem;
   }
   .ov-row {
     display: flex;
     align-items: center;
-    gap: 0.15rem;
-    padding: 0.55rem 0.5rem;
+    gap: 0.25rem;
+    padding: 0.7rem 0.9rem;
+    background: var(--dark-color);
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .ov-row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--dark-color-very-light);
   }
   .ov-learned {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    flex-wrap: wrap;
+    gap: 0.8rem 1rem;
     margin: 0.85rem 0;
     padding: 0.7rem 0.85rem;
     background: hsla(var(--white-color-hsl), 0.03);
@@ -662,9 +1012,56 @@
   }
   .ov-learned-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.4rem;
     margin-left: auto;
     flex-shrink: 0;
+  }
+  :global(:root.phone:not(.tv)) .ov-panel.ov-soft {
+    padding: 10px 16px max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+  }
+  :global(:root.phone:not(.tv)) .ov-sheet-handle {
+    display: flex;
+  }
+  :global(:root.phone:not(.tv)) .ov-head-sticky {
+    margin: 0 -16px;
+    padding: 0 16px 10px;
+  }
+  :global(:root.phone:not(.tv)) .ov-panel.ov-soft .ov-title {
+    font-size: 18px;
+  }
+  :global(:root.phone:not(.tv)) .ov-close-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  :global(:root.phone:not(.tv)) .ov-close-btn:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  :global(:root.phone:not(.tv)) .ov-search-input {
+    height: 44px;
+    font-size: 14px;
+    padding: 0 38px 0 38px;
+  }
+  :global(:root.phone:not(.tv)) .ov-pick-title,
+  :global(:root.phone:not(.tv)) .ov-row-title,
+  :global(:root.phone:not(.tv)) .ov-empty-title {
+    font-size: 14px;
+  }
+  :global(:root.phone:not(.tv)) .ov-pick-meta,
+  :global(:root.phone:not(.tv)) .ov-row-summary,
+  :global(:root.phone:not(.tv)) .ov-empty-sub {
+    font-size: 12.5px;
+  }
+  :global(:root.phone:not(.tv)) .ov-row .btn-square {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .ov-learned-actions .btn,
+  :global(:root.phone:not(.tv)) .ov-actions .btn {
+    min-height: 36px;
   }
   .min-w-0 { min-width: 0; }
   .flex-grow-1 { flex-grow: 1; }
@@ -681,20 +1078,18 @@
       font-size: 1.3rem !important;
     }
   }
-  :global(:root.tv) .ov-field-label,
-  :global(:root.tv) .ov-panel.ov-embedded .ov-add-label {
+  :global(:root.tv) .ov-field-label {
     font-size: 1.35rem;
   }
-  :global(:root.tv) .ov-row .font-size-11,
+  :global(:root.tv) .ov-row-summary,
   :global(:root.tv) .ov-editor .font-size-12 {
     font-size: 1.35rem !important;
   }
   @media (hover: none) and (pointer: none) {
-    .ov-field-label,
-    .ov-panel.ov-embedded .ov-add-label {
+    .ov-field-label {
       font-size: 1.35rem;
     }
-    .ov-row .font-size-11,
+    .ov-row-summary,
     .ov-editor .font-size-12 {
       font-size: 1.35rem !important;
     }

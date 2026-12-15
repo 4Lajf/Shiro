@@ -124,7 +124,7 @@
     padding: 0.6rem;
     border: 0;
     border-radius: 0.55rem;
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
     color: inherit;
     outline: none;
     transition: background 0.12s ease, opacity 0.12s ease;
@@ -155,14 +155,24 @@
         gap: 0.4rem;
       }
     }
+    @supports not (container-type: inline-size) {
+      @media (max-width: 420px) {
+        .total {
+          display: none;
+        }
+        .meta {
+          gap: 0.4rem;
+        }
+      }
+    }
   }
   @media (hover: hover) and (pointer: fine) {
     .week-entry:hover {
-      background: hsla(0, 0%, 100%, 0.065);
+      background: hsla(var(--white-color-hsl), 0.065);
     }
   }
   :global(:root.phone) .week-entry:active {
-    background: hsla(0, 0%, 100%, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   /* A phone: the app's own borderless card on the page. */
   :global(:root.phone) .week-entry {
@@ -187,25 +197,34 @@
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .week-entry:focus-visible {
-    background: hsla(0, 0%, 100%, 0.085);
+    background: hsla(var(--white-color-hsl), 0.085);
   }
   /* Native Android TV Tier 5 schedule row: crisp solid white inversion + internal poster zoom (high legibility at 10ft, zero boxy outline). */
-  :global(:root.tv) .week-entry:focus {
+  :global(:root.tv) .week-entry:focus,
+  :global(:root.gamepad-nav) .week-entry:focus {
     opacity: 1 !important;
     transform: none !important;
   }
-  :global(:root.tv) .week-entry:focus .poster-ct :global(img) {
+  :global(:root.tv) .week-entry:focus .poster-ct :global(img),
+  :global(:root.gamepad-nav) .week-entry:focus .poster-ct :global(img) {
     transform: scale(1.08);
   }
   :global(:root.tv) .week-entry:focus .title,
-  :global(:root.tv) .week-entry:focus .clock {
+  :global(:root.tv) .week-entry:focus .clock,
+  :global(:root.gamepad-nav) .week-entry:focus .title,
+  :global(:root.gamepad-nav) .week-entry:focus .clock {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .week-entry:focus .meta,
   :global(:root.tv) .week-entry:focus .ep,
   :global(:root.tv) .week-entry:focus .total,
   :global(:root.tv) .week-entry:focus .soon,
-  :global(:root.tv) .week-entry:focus :global(svg) {
+  :global(:root.tv) .week-entry:focus :global(svg),
+  :global(:root.gamepad-nav) .week-entry:focus .meta,
+  :global(:root.gamepad-nav) .week-entry:focus .ep,
+  :global(:root.gamepad-nav) .week-entry:focus .total,
+  :global(:root.gamepad-nav) .week-entry:focus .soon,
+  :global(:root.gamepad-nav) .week-entry:focus :global(svg) {
     color: rgba(14, 16, 21, 0.72) !important;
   }
   /* Aired and nothing left to do: watched, or not on the list. */
@@ -222,6 +241,11 @@
     overflow: hidden;
     align-self: start;
     flex-shrink: 0;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct {
+      height: calc(var(--poster-w) * 220 / 152);
+    }
   }
   .poster-ct :global(img) {
     width: 100%;
@@ -259,23 +283,23 @@
   .clock {
     font-size: 1.4rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     flex-shrink: 0;
   }
   .ep {
-    color: rgba(255, 255, 255, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .total {
-    color: rgba(255, 255, 255, 0.4);
+    color: hsla(var(--white-color-hsl), 0.4);
   }
   .title {
     width: 100%;
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.3;
-    color: rgba(255, 255, 255, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
@@ -303,7 +327,7 @@
   .soon {
     font-size: 1.2rem;
     line-height: 1.2;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -317,19 +341,21 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
-    background: rgba(255, 255, 255, 0.14);
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: var(--chip, #ffffff);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.14);
+    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: var(--chip, hsl(var(--white-color-hsl)));
+    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
-  .chip-watched { --chip: var(--current-color, #3DB4F2); }
+  .chip-watched { --chip: var(--current-color); }
   /* The poster's delay banner colour. */
-  .chip-delayed { --chip: #c9a227; }
-  :global(:root.tv) .week-entry:focus .chip-watched {
+  .chip-delayed { --chip: var(--warning-color); }
+  :global(:root.tv) .week-entry:focus .chip-watched,
+  :global(:root.gamepad-nav) .week-entry:focus .chip-watched {
     background: hsla(200, 88%, 42%, 0.16) !important;
     color: hsl(204, 88%, 32%) !important;
   }
-  :global(:root.tv) .week-entry:focus .chip-delayed {
+  :global(:root.tv) .week-entry:focus .chip-delayed,
+  :global(:root.gamepad-nav) .week-entry:focus .chip-delayed {
     background: hsla(44, 80%, 40%, 0.18) !important;
     color: hsl(40, 82%, 28%) !important;
   }

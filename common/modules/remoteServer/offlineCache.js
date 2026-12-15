@@ -11,7 +11,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { normalizeRemoteServerConfig, normalizeServerUrl, remoteServerConfigured } from './protocol.js'
-import { confirmCellularStream, isMeteredCellularAsync } from '@/modules/cellularGuard.js'
+import { confirmCellularMedia, isMeteredCellularAsync } from '@/modules/cellularGuard.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:offline-cache')
@@ -154,7 +154,7 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
   const id = String(remoteEp?.id || '')
   if (!isValidOfflineEpisodeId(id)) return { ok: false, error: 'Invalid remote episode ID' }
   if (activeAborts.has(id)) return { ok: false, error: 'Already downloading' }
-  if (!meta?.autoPrefetch && !(await confirmCellularStream())) {
+  if (!meta?.autoPrefetch && !(await confirmCellularMedia({ action: 'download', sizeBytes: Number(remoteEp?.size) || 0 }))) {
     return { ok: false, cancelled: true, error: 'Cancelled on mobile data' }
   }
   initOfflineCache()

@@ -4,10 +4,14 @@
   import { click } from '@/modules/lib/click.js'
   import ToggleTitle from '@/modals/details/components/ToggleTitle.svelte'
   import ToggleFooter from '@/modals/details/components/ToggleFooter.svelte'
+  import SectionEmpty from '@/modals/details/components/SectionEmpty.svelte'
 
   export let title
   export let promise
   export let list
+  export let emptyTitle = ''
+  export let emptySubtitle = ''
+  export let emptyIcon = null
 
   let showMore = false
   function toggleList() {
@@ -43,6 +47,13 @@
     {/each}
   </div>
   <ToggleFooter {showMore} {toggleList} size={settings.value.toggleList && list.length} rowSize={previewLength} />
+{:else if emptyTitle}
+  <span class='d-flex align-items-end mt-20' aria-hidden='true' tabindex='-1'>
+    <ToggleTitle title={title} />
+  </span>
+  <div class='mt-15'>
+    <SectionEmpty icon={emptyIcon} title={emptyTitle} subtitle={emptySubtitle} />
+  </div>
 {/if}
 
 <style>

@@ -556,12 +556,12 @@ async function main () {
     app1 = await launchElectron({ name: 'PC1', dir: join(workDir, 'pc1'), libraryRoot: dirname(videoPath), relayPort: relay.port, skipFirstLaunch: true })
     cdp = app1.cdp
     await until('PC1 relaunched', () => cdp.ev(`document.querySelectorAll('.sidebar .nav-link').length > 2`).catch(() => false), 25000, 250)
-    // Belt-and-suspenders: ensure localList persisted across Chromium LevelDB flush before PASS 5/6
-    const hasLocalList = await cdp.ev(`(localStorage.getItem('shiru.localList') || '').length > 50`).catch(() => false)
+    // Belt-and-suspenders: ensure seeded localList (with Frieren's list-entry note) persisted across Chromium LevelDB flush before PASS 5/6
+    const hasLocalList = await cdp.ev(`(() => { try { return JSON.parse(localStorage.getItem('shiru.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false)
     if (!hasLocalList) {
       await seedOfflineLibrary(cdp)
       await cdp.ev(`location.reload()`).catch(() => {})
-      await until('PC1 reloaded with localList', () => cdp.ev(`document.querySelectorAll('.sidebar .nav-link').length > 2 && (localStorage.getItem('shiru.localList') || '').length > 50`).catch(() => false), 15000, 250)
+      await until('PC1 reloaded with localList', () => cdp.ev(`(() => { try { return document.querySelectorAll('.sidebar .nav-link').length > 2 && JSON.parse(localStorage.getItem('shiru.localList') || '{}')?.entries?.['154587']?.notes === 'With Sarah'; } catch { return false; } })()`).catch(() => false), 15000, 250)
     }
     await sleep(500)
 
@@ -790,10 +790,11 @@ async function main () {
         return { open: !!dlg, aria: ${JSON.stringify(setVal.aria)}, storedList, storedLocal, hasText: /With Friends/i.test(bodyTxt) };
       `)
       lastNoteSt = st
-      if (!st.open && /With Friends/i.test(st.storedList)) return st
+      if (!st.open && /With Friends/i.test(st.storedLocal)) return st
       return false
     }, 6000, 300).catch((e) => { throw new Error(`${e.message} state=${JSON.stringify(lastNoteSt)}`) })
     assert.ok(noteRes && !noteRes.open)
+    assert.equal(noteRes.storedList, 'With Sarah', 'In-app note must not overwrite list-entry notes')
     // Bug #2 SoftModal close-transition safety: open DetailsModal on seeded show, press Escape, and wait >210ms close transition
     await cdp.clickXY(cardPt.x, cardPt.y)
     await until('DetailsModal open', () => cdp.ev(`!!document.querySelector('#view_anime.show, .anime-details, [aria-label*="Details"]') || /episodes|relations|watching/i.test(document.querySelector('.modal.show')?.innerText || '')`), 5000, 150).catch(() => {})
@@ -861,6 +862,18 @@ async function main () {
     await sleep(250)
     await cdp.clickText('.plan-dialog .seg-btn', 'One-time')
     await sleep(200)
+    // Both Anytime and Any episodes default to on; turn Anytime off so Frieren is a timed session for the ordering check below
+    const defaultToggles = await cdp.evBlock(`
+      const toggles = [...document.querySelectorAll('.plan-dialog .plan-toggle')];
+      const anyTimeBtn = toggles.find(b => /^anytime$/i.test((b.textContent || '').trim()));
+      const anyEpBtn = toggles.find(b => /^any$/i.test((b.textContent || '').trim()));
+      const state = { anytime: anyTimeBtn?.getAttribute('aria-pressed'), anyEp: anyEpBtn?.getAttribute('aria-pressed') };
+      if (anyTimeBtn && anyTimeBtn.getAttribute('aria-pressed') === 'true') anyTimeBtn.click();
+      return state;
+    `)
+    assert.equal(defaultToggles.anytime, 'true', 'WatchPlanModal defaults Time to Anytime')
+    assert.equal(defaultToggles.anyEp, 'true', 'WatchPlanModal defaults Episodes per session to Any')
+    await sleep(150)
     await cdp.evBlock(`
       const btn = document.querySelector('.plan-dialog .plan-btn.primary');
       if (!btn || btn.disabled) throw new Error('WatchPlanModal Save disabled');

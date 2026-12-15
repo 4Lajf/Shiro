@@ -11,6 +11,7 @@
   import { search, key } from '@/modules/sections.js'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { pageFadeIn, pageFadeOut } from '@/modules/pageTransition.js'
   import { syncplayState } from '@/modules/syncplay/session.js'
   import { state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
@@ -32,7 +33,7 @@
 </script>
 
 <div class='page-shell w-full h-full position-relative overflow-hidden'>
-  <div class='miniplayer-layer w-full h-full position-absolute overflow-hidden' class:invisible={!showPlayerLayer}>
+  <div class='miniplayer-layer h-full position-absolute overflow-hidden' class:invisible={!showPlayerLayer}>
     <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light rounded-10 {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : ``}' >
       <MediaHandler {miniplayer} bind:playbackPaused={$playbackPaused} bind:miniplayerShelved={$miniplayerShelved} />
     </Miniplayer>
@@ -41,9 +42,10 @@
   {#if $page !== page.PLAYER}
     {#key $page}
       <div
-        class='page-view w-full h-full'
-        in:pageFadeIn={{ duration: SUPPORTS.isPhone ? 180 : 280 }}
-        out:pageFadeOut={{ duration: SUPPORTS.isPhone ? 120 : 180 }}
+        class='page-view h-full'
+        class:page-view-bleed={$page === page.HOME}
+        in:pageFadeIn={{ duration: $phoneLayout ? 180 : 280 }}
+        out:pageFadeOut={{ duration: $phoneLayout ? 120 : 180 }}
       >
         {#if $page === page.SETTINGS}
           <SettingsPage bind:statusTransition/>
@@ -72,6 +74,13 @@
   .miniplayer-layer {
     z-index: 55;
     pointer-events: none;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: var(--sidebar-minimised);
+  }
+  :global(.content-wrapper.is-fullscreen) .miniplayer-layer {
+    left: 0;
   }
   .miniplayer-layer > :global(*) {
     pointer-events: auto;
@@ -81,9 +90,18 @@
     top: 0;
     right: 0;
     bottom: 0;
-    left: 0;
+    left: var(--sidebar-minimised);
     overflow: hidden;
     z-index: 1;
+  }
+  @supports (overflow: clip) {
+    .page-shell,
+    .page-view {
+      overflow: clip !important;
+    }
+  }
+  .page-view.page-view-bleed {
+    left: 0;
   }
   :global(html.mpv-transparent-surface) .page-shell,
   :global(html.mpv-transparent-surface) .miniplayer-layer,

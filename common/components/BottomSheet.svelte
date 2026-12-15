@@ -44,7 +44,7 @@
     if (openRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(openRaf); openRaf = 0 }
     dragOffsetY = 0
     dragging = false
-    didDrag = false
+    sheetDrag.reset()
     rendered = true
     if (typeof window !== 'undefined' && !unregBack) {
       openerEl = document.activeElement && document.activeElement !== document.body ? document.activeElement : null
@@ -248,6 +248,7 @@
           tabindex='-1'
           aria-label='Drag down to close'
           on:click={onHandleClick}
+          on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHandleClick() } }}
         >
           <div class='bs-handle'></div>
         </div>
@@ -296,7 +297,7 @@
     left: 0;
     border: 0;
     padding: 0;
-    background: rgba(0, 0, 0, 0.62);
+    background: hsla(var(--black-color-hsl), 0.62);
     cursor: default;
     opacity: 0;
     transition: opacity 220ms ease;
@@ -321,7 +322,7 @@
     flex-direction: column;
     background: var(--phone-sheet, var(--dark-color-light));
     border-radius: 1rem 1rem 0 0;
-    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px hsla(var(--black-color-hsl), 0.55);
     padding-left: max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2));
     padding-right: max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2));
     padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));

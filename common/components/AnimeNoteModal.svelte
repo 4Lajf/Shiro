@@ -7,6 +7,7 @@
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
   import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import {
@@ -61,7 +62,6 @@
 
   $: title = media ? (anilistClient.title(media) || 'This show') : ''
   $: hadNote = !!original
-  $: onList = !!media?.mediaListEntry
   $: labelKey = normalizeNoteKey(label)
   $: suggestions = known
     .filter((item) => !typed || !labelKey || item.key.includes(labelKey))
@@ -176,15 +176,15 @@
         out:modalPop|global={{ duration: 190, sheetOnPhone: true, out: true }}
         use:focusStart
       >
-        {#if SUPPORTS.isPhone}
+        {#if $phoneLayout}
           <button type='button' class='phone-note-handle-wrap' aria-label='Close' on:click={close}>
             <span class='phone-note-handle' aria-hidden='true'></span>
           </button>
         {/if}
         <header class='note-head d-flex align-items-center'>
-          <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.8rem' /></span>
+          <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.7rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
-          <button type='button' class='note-close tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
+          <button type='button' class='note-close tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.65rem' strokeWidth='2.5' /></button>
         </header>
 
         <div class='note-body'>
@@ -241,9 +241,10 @@
 
         <footer class='note-foot d-flex align-items-center'>
           {#if hadNote}
-            <button type='button' class='note-btn quiet tv-focus-pill pointer' disabled={saving} on:click={() => save('')}>Clear</button>
+            <button type='button' class='note-btn danger-quiet tv-focus-danger pointer' disabled={saving} on:click={() => save('')}>Clear</button>
           {/if}
-          <button type='button' class='note-btn primary tv-focus-cta pointer ml-auto' disabled={!canSave} on:click={() => save(composed)}>Save</button>
+          <button type='button' class='note-btn quiet tv-focus-pill pointer ml-auto' disabled={saving} on:click={close}>Cancel</button>
+          <button type='button' class='note-btn primary tv-focus-cta pointer' disabled={!canSave} on:click={() => save(composed)}>Save</button>
         </footer>
       </div>
     {/key}
@@ -281,22 +282,18 @@
     cursor: default;
     animation: note-scrim-in .15s ease;
   }
-  /* The list editor's window (Scoring.svelte): the same surface, edges, corners and field fills. */
+  /* Aligned with Shiru's Design Canvas (docs/design-canvas.md) and Scoring.svelte / DialogShell.svelte:
+     --dark-color-light modal surface, recessed --dark-color inputs, outline-less rounded-rectangle buttons, plain fills. */
   .note-dialog {
-    --field-fill: hsla(var(--white-color-hsl), 0.05);
-    --field-fill-hover: hsla(var(--white-color-hsl), 0.08);
-    --field-edge: hsla(var(--white-color-hsl), 0.1);
-    --field-edge-hover: hsla(var(--white-color-hsl), 0.18);
-    --field-edge-focus: hsla(var(--white-color-hsl), 0.38);
     position: relative;
     display: flex;
     flex-direction: column;
     width: min(46rem, 100%);
     max-height: 100%;
     overflow: hidden;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: .75rem;
-    background: hsl(var(--dark-color-light-hsl));
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
+    border-radius: 0.6rem;
+    background: var(--dark-color-light);
     box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
     color: hsla(var(--white-color-hsl), 0.9);
     text-align: left;
@@ -319,35 +316,39 @@
   .note-layer button:hover {
     scale: 1;
   }
+  /* Desktop keyboard focus uses Shiru's plain lighter fill (R6), never the legacy blue inset ring. */
+  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .note-dialog button:focus-visible {
+    box-shadow: none !important;
+  }
 
   .note-head {
     flex: none;
-    gap: 1rem;
-    padding: 1.6rem 1.4rem 1.2rem 2rem;
+    gap: .9rem;
+    padding: 1.5rem 1.4rem 1.2rem 1.8rem;
   }
   .note-head-icon {
-    color: hsla(var(--white-color-hsl), 0.5);
+    color: hsla(var(--white-color-hsl), 0.55);
   }
   .note-title {
     flex: 1 1 0;
     min-width: 0;
-    font-size: 1.7rem;
+    font-size: 1.65rem;
     font-weight: 700;
     line-height: 1.3;
     color: hsl(var(--white-color-hsl));
   }
   .note-close {
-    width: 3.4rem;
-    height: 3.4rem;
+    width: 3.2rem;
+    height: 3.2rem;
     padding: 0;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color .15s ease, color .15s ease;
+    color: hsla(var(--white-color-hsl), 0.68);
+    transition: background-color .14s ease, color .14s ease;
   }
   .note-close:hover, .note-close:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.08);
+    background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
 
@@ -356,59 +357,61 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: .4rem 2rem 2rem;
+    padding: .2rem 1.8rem 1.8rem;
   }
   .note-section {
-    margin-top: 1.6rem;
+    margin-top: 1.4rem;
   }
   .note-caption {
     margin-bottom: .7rem;
-    font-size: 1.3rem;
+    font-size: 1.25rem;
     font-weight: 600;
-    line-height: 1.6rem;
-    color: hsla(var(--white-color-hsl), 0.62);
+    line-height: 1.5rem;
+    color: hsla(var(--white-color-hsl), 0.58);
   }
   .note-field {
     display: block;
     width: 100%;
-    height: 4.2rem;
+    height: 3.8rem;
     margin: 0;
-    padding: 0 1.3rem;
-    border: var(--base-border-width, 1px) solid var(--field-edge);
-    border-radius: .5rem;
+    padding: 0 1.2rem;
+    border: var(--base-border-width, 1px) solid transparent;
+    border-radius: var(--base-border-radius, 0.4rem);
     outline: none;
     appearance: none;
-    background-color: var(--field-fill);
+    background-color: var(--dark-color);
     color: hsl(var(--white-color-hsl));
     font-family: inherit;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     color-scheme: dark;
-    transition: background-color .15s ease, border-color .15s ease;
+    transition: background-color .14s ease, border-color .14s ease;
   }
   .note-field::placeholder {
-    color: hsla(var(--white-color-hsl), 0.38);
+    color: hsla(var(--white-color-hsl), 0.36);
   }
   .note-field:hover {
-    border-color: var(--field-edge-hover);
-    background-color: var(--field-fill-hover);
+    border-color: hsla(var(--white-color-hsl), 0.1);
   }
+  .note-field:focus,
   .note-field:focus-visible {
-    border-color: var(--field-edge-focus);
-    background-color: var(--field-fill-hover);
+    border-color: hsla(var(--white-color-hsl), 0.22);
   }
   .note-details {
     height: auto;
     min-height: 8.4rem;
     max-height: 24rem;
-    margin-top: 1rem;
-    padding: 1rem 1.3rem;
+    margin-top: .8rem;
+    padding: .9rem 1.2rem;
     line-height: 1.5;
     resize: vertical;
+  }
+  .note-details::-webkit-resizer {
+    background: linear-gradient(135deg, transparent 0 52%, hsla(var(--white-color-hsl), 0.22) 52% 60%, transparent 60% 72%, hsla(var(--white-color-hsl), 0.22) 72% 80%, transparent 80%);
   }
 
   /* A line used before, in the colour its chip has on the show's cards. */
   .suggestions {
-    gap: .8rem;
+    gap: .7rem;
   }
   .suggestion {
     --note-hue: #919eb0;
@@ -417,7 +420,7 @@
     min-width: 0;
     max-width: 100%;
     height: 3.2rem;
-    padding: 0 1.2rem;
+    padding: 0 1.1rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.12);
@@ -426,19 +429,26 @@
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.3;
-    transition: background-color .15s ease, color .15s ease;
+    transition: background-color .14s ease, color .14s ease;
   }
-  .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
+  .suggestion:not([disabled]):hover, .suggestion.on {
     background: hsla(var(--white-color-hsl), 0.24);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
+  }
+  .suggestion:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.24);
+    color: hsl(var(--white-color-hsl));
   }
   @supports (color: color-mix(in srgb, red 50%, transparent)) {
     .suggestion {
-      background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+      background: color-mix(in srgb, var(--note-hue) 16%, transparent);
+      color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
     }
-    .suggestion:not([disabled]):hover, .suggestion:focus-visible, .suggestion.on {
-      background: color-mix(in srgb, var(--note-hue) 36%, transparent);
+    .suggestion:not([disabled]):hover, .suggestion.on {
+      background: color-mix(in srgb, var(--note-hue) 34%, transparent);
+    }
+    .suggestion:focus-visible {
+      background: color-mix(in srgb, var(--note-hue) 34%, transparent);
     }
   }
   .suggestion[disabled] {
@@ -447,71 +457,99 @@
   }
 
   .details-toggle {
-    gap: .5rem;
+    gap: .45rem;
     height: 2.8rem;
-    padding: 0;
+    margin-left: -.55rem;
+    padding: 0 .85rem 0 .55rem;
     border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(var(--white-color-hsl), 0.62);
+    color: hsla(var(--white-color-hsl), 0.64);
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1;
-    transition: color .15s ease;
+    transition: background-color .14s ease, color .14s ease;
   }
-  .details-toggle:hover, .details-toggle:focus-visible {
+  .details-toggle:hover {
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
+  }
+  .details-toggle:focus-visible {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .details-toggle.on {
+    color: hsla(var(--white-color-hsl), 0.86);
+  }
+  .details-toggle.on:hover {
+    background: hsla(var(--white-color-hsl), 0.07);
     color: hsl(var(--white-color-hsl));
   }
   .details-toggle :global(.details-chevron) {
     flex-shrink: 0;
-    rotate: -90deg;
-    transition: rotate .15s ease;
+    transform: rotate(-90deg);
+    transition: transform .15s ease;
   }
   .details-toggle.on :global(.details-chevron) {
-    rotate: 0deg;
+    transform: rotate(0deg);
   }
 
   .note-foot {
     flex: none;
-    gap: 1rem;
-    padding: 1.4rem 2rem 1.6rem;
-    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+    gap: .8rem;
+    padding: 1.2rem 1.8rem 1.5rem;
+    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
   .note-btn {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    height: 3.8rem;
-    padding: 0 1.8rem;
+    height: 3.4rem;
+    padding: 0 1.5rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     font-family: inherit;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
+    transition: background-color .14s ease, color .14s ease, opacity .14s ease;
   }
   .note-btn[disabled] {
     opacity: .4;
     cursor: default;
   }
   .note-btn.primary {
-    min-width: 11rem;
+    min-width: 8.8rem;
     background: hsl(var(--white-color-hsl));
     color: hsl(var(--dark-color-hsl));
   }
   .note-btn.primary:not([disabled]):hover, .note-btn.primary:not([disabled]):focus-visible {
     background: hsla(var(--white-color-hsl), 0.86);
   }
+  .note-btn.primary[disabled] {
+    opacity: 1;
+    background: var(--dark-color);
+    color: hsla(var(--white-color-hsl), 0.34);
+    cursor: default;
+  }
   .note-btn.quiet {
-    background: hsla(var(--white-color-hsl), 0.07);
+    background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.9);
   }
   .note-btn.quiet:not([disabled]):hover, .note-btn.quiet:not([disabled]):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.13);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
+  }
+  .note-btn.danger-quiet {
+    background: hsla(var(--danger-fill-hsl), 0.16);
+    color: var(--danger-ink);
+  }
+  .note-btn.danger-quiet:not([disabled]):hover, .note-btn.danger-quiet:not([disabled]):focus-visible {
+    background: hsla(var(--danger-fill-hsl), 0.28);
+    color: var(--danger-ink);
   }
 
   /* A phone: a sheet along the bottom of the screen, under the thumb. */
@@ -584,19 +622,29 @@
   :global(:root.tv) .note-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .note-close:focus {
+  :global(:root.tv) .note-close:focus,
+  :global(:root.gamepad-nav) .note-close:focus {
     border-radius: 0.5rem !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
   }
-  :global(:root.tv) .note-btn.primary:not([disabled]):focus {
+  :global(:root.tv) .note-btn.primary[disabled] {
+    opacity: 0.4 !important;
+  }
+  :global(:root.tv) .note-btn.primary:not([disabled]):focus,
+  :global(:root.gamepad-nav) .note-btn.primary:not([disabled]):focus {
     transform: scale(var(--tv-scale-cta, 1.07));
   }
-  :global(:root.tv) .note-btn.quiet:not([disabled]):focus {
+  :global(:root.tv) .note-btn.quiet:not([disabled]):focus,
+  :global(:root.tv) .note-btn.danger-quiet:not([disabled]):focus,
+  :global(:root.gamepad-nav) .note-btn.quiet:not([disabled]):focus,
+  :global(:root.gamepad-nav) .note-btn.danger-quiet:not([disabled]):focus {
     transform: scale(var(--tv-scale-btn, 1.05));
   }
   :global(:root.tv) .suggestion:not([disabled]):focus,
-  :global(:root.tv) .details-toggle:focus {
+  :global(:root.tv) .details-toggle:focus,
+  :global(:root.gamepad-nav) .suggestion:not([disabled]):focus,
+  :global(:root.gamepad-nav) .details-toggle:focus {
     transform: scale(var(--tv-scale-btn, 1.04));
   }
   @media (hover: none) and (pointer: none) {
@@ -615,7 +663,10 @@
 
   /* Android Phone Note Sheet Polish (:root.phone only) */
   .phone-note-handle-wrap {
+    width: 100%;
     padding: 10px 0 4px;
+    border: 0;
+    background: transparent;
     display: flex;
     justify-content: center;
   }
@@ -623,28 +674,54 @@
     width: 38px;
     height: 4px;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
+  }
+  :global(:root.phone) .note-layer {
+    align-items: flex-end;
+    padding: max(24px, var(--safe-area-top, 0px)) 0 0;
   }
   :global(:root.phone) .note-dialog {
-    background: var(--dark-color-light, #191c20) !important;
+    width: 100%;
+    max-width: 560px;
+    background: var(--dark-color-light) !important;
     border-radius: 1rem 1rem 0 0 !important;
+    padding-bottom: max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
     max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .note-layer {
+      padding: max(12px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) 0 max(12px, var(--safe-area-left, 0px));
+    }
+    :global(:root.phone) .note-dialog {
+      max-height: calc(100vh - max(12px, var(--safe-area-top, 0px)));
+      max-height: calc(100dvh - max(12px, var(--safe-area-top, 0px)));
+    }
+  }
+  :global(:root.phone) .note-close {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
   :global(:root.phone) .note-field:focus,
   :global(:root.phone) .note-field:focus-visible {
     outline: none !important;
     box-shadow: none !important;
-    border: 1.5px solid hsla(0, 0%, 100%, 0.45) !important;
+    border: 1.5px solid hsla(var(--white-color-hsl), 0.45) !important;
   }
   :global(:root.phone) .note-foot {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+  }
+  :global(:root.phone) .note-btn {
+    height: 36px !important;
+    min-height: 36px !important;
+    border-radius: 0.4rem !important;
+    font-size: 13px !important;
   }
   :global(:root.phone) .note-btn.primary {
     flex: 1 1 auto;
-    height: 36px !important;
-    border-radius: 0.4rem !important;
     font-size: 13.5px !important;
     font-weight: 700 !important;
   }

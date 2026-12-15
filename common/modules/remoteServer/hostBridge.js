@@ -8,10 +8,10 @@
  */
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
-import { REMOTE_HOST, ELECTRON } from '@/modules/bridge.js'
+import { REMOTE_HOST, ELECTRON, TORRENT } from '@/modules/bridge.js'
 import { settings, profiles, sync, buildLocalAccountsSnapshot } from '@/modules/settings.js'
 import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
-import { stagingTorrents, loadedTorrent, stage, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
+import { stagingTorrents, loadedTorrent, stage, stagedTargetMemory, pause as pauseTorrent, resume as resumeTorrent, untrack as untrackTorrent } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
@@ -30,7 +30,7 @@ export const remoteHostStatus = writable({
   exposeMode: 'lan',
   serverName: '',
   token: '',
-  allowRemoteDelete: false,
+  allowRemoteDelete: true,
   localUrl: '',
   lanIp: null,
   lanUrl: null,
@@ -42,7 +42,7 @@ export const remoteHostStatus = writable({
   activeDownloadsCount: 0,
   portInUse: false,
   lastError: null,
-  config: { enabled: false }
+  config: { enabled: false, allowRemoteDelete: true }
 })
 
 let initialized = false
@@ -88,14 +88,18 @@ function buildSnapshot () {
   for (const t of stagingTorrents.value || []) {
     if (!t?.infoHash) continue
     const hashInfo = getId(t.infoHash, {}, true)
+    const stagedTarget = (!hashInfo?.mediaId || hashInfo?.episode == null) ? stagedTargetMemory?.recall?.(t.infoHash) : null
+    const anilistId = Number(hashInfo?.mediaId ?? stagedTarget?.mediaId) || null
+    const episode = hashInfo?.episode != null ? Number(hashInfo.episode) : (stagedTarget?.episode != null ? Number(stagedTarget.episode) : null)
     activeDownloads.push({
       hash: t.infoHash,
       name: t.name || '',
       progress: Number(t.progress) || 0,
       speed: Number(t.downloadSpeed) || 0,
-      status: t.paused ? 'paused' : 'downloading',
-      anilistId: Number(hashInfo?.mediaId) || null,
-      episode: hashInfo?.episode != null ? Number(hashInfo.episode) : null
+      status: t.noSpace ? 'no_space' : (t.paused ? 'paused' : 'downloading'),
+      ...(t.noSpace ? { noSpace: true } : {}),
+      anilistId,
+      episode
     })
   }
   return { episodes, activeDownloads }
@@ -166,11 +170,23 @@ async function handleIncomingDownload ({ jobId, payload }) {
         ...(payload.seasonHint ? { seasonHint: payload.seasonHint } : {}),
         ...(derivedHash && payload.anilistId && ep != null ? { targetMediaId: payload.anilistId, targetEpisode: ep } : {})
       }
+      if (typeof TORRENT.whenPortReady === 'function') {
+        try {
+          await TORRENT.whenPortReady(8_000)
+        } catch {
+          REMOTE_HOST.sendDownloadResult({
+            jobId,
+            result: { ok: false, statusCode: 503, error: 'Download engine on PC is not ready yet' }
+          })
+          return
+        }
+      }
+      const seasonalPath = String(settings.value?.seasonal?.downloadPath || '').trim() || undefined
       const stageRes = await stage(
         torrentID,
         search,
         derivedHash || false,
-        undefined,
+        seasonalPath,
         payload.episodes || (ep != null ? [ep] : undefined),
         Object.keys(stageOpts).length ? stageOpts : undefined
       )
@@ -279,16 +295,18 @@ export function initRemoteHostBridge () {
       else if (action === 'resume') resumeTorrent(hash)
       else if (action === 'cancel') {
         const lower = hash.toLowerCase()
-        const isStaging = (stagingTorrents.value || []).some((t) => String(t?.infoHash || '').toLowerCase() === lower)
+        const matching = (stagingTorrents.value || []).find((t) => String(t?.infoHash || '').toLowerCase() === lower)
         const isLoaded = String(loadedTorrent.value?.infoHash || '').toLowerCase() === lower
-        if (!isStaging || isLoaded) {
+        if (!matching || isLoaded) {
           REMOTE_HOST.sendDownloadActionResult({
             jobId: req.jobId,
             result: { ok: false, statusCode: 409, error: 'Only active queued downloads can be cancelled remotely' }
           })
           return
         }
-        await untrackTorrent(hash)
+        // Never wipe already-completed episodes of a multi-episode pack on PC when cancelling remotely.
+        const hasCompletedPackFiles = Array.isArray(matching.episodes) && matching.episodes.length > 1 && matching.episodes.some((e) => e?.done)
+        await untrackTorrent(hash, { destroyStore: !hasCompletedPackFiles })
       }
       else {
         REMOTE_HOST.sendDownloadActionResult({ jobId: req.jobId, result: { ok: false, statusCode: 400, error: 'Unknown action' } })

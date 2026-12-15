@@ -6,6 +6,7 @@
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ChoiceChips from '@/routes/settings/components/ChoiceChips.svelte'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { Trash2, RotateCcw } from 'lucide-svelte'
   import { genreList, tagList } from '@/modules/anime/anime.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
@@ -70,17 +71,15 @@
   <h4 class='mb-10 font-weight-bold'>Interface</h4>
 {/if}
 
-<SettingCard title='Theme' description='How the app looks.'>
+<SettingCard title='Theme'>
   <SelectMenu variant='control' class='bg-dark w-160 mw-full' label='Theme' options={THEME_OPTIONS} bind:value={settings.presetTheme} on:change={() => setStyle()} />
 </SettingCard>
 
 <SettingCard title='Scale' description='Size of text, buttons and everything else.'>
-  <div class='form-group w-160 flex-shrink-0 my-auto'>
-    <input class='scale-slider w-full' type='range' id='ui-scale' min='0.5' max='2' step='0.05' style='--range-pct: {Math.round(((settings.uiScale - 0.5) / 1.5) * 100)}%;' bind:value={settings.uiScale} on:change={() => setScale()}/>
-    <div class='d-flex align-items-center justify-content-center gap-2 position-relative'>
-      <strong>{Math.round(settings.uiScale * 100)}%</strong>
-      <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /><span class='ml-5'>Reset</span></button>
-    </div>
+  <div class='scale-row d-flex align-items-center mw-full'>
+    <input class='scale-slider' type='range' id='ui-scale' aria-label='Interface scale' min='0.5' max='2' step='0.05' style='--range-pct: {Math.round(((settings.uiScale - 0.5) / 1.5) * 100)}%;' bind:value={settings.uiScale} on:change={() => setScale()}/>
+    <span class='scale-val font-size-12 text-nowrap flex-shrink-0'>{Math.round(settings.uiScale * 100)}%</span>
+    <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-sm btn-secondary scale-reset flex-shrink-0 d-inline-flex align-items-center justify-content-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.4rem' /><span class='ml-5'>Reset</span></button>
   </div>
 </SettingCard>
 
@@ -88,14 +87,12 @@
   <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Card type' options={CARD_OPTIONS} bind:value={settings.cards} />
 </SettingCard>
 
-{#if !simple}
 <SettingCard title='Card icons' description='Show sub, dub and age-rating icons on cards.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='card-audio' bind:checked={settings.cardAudio} />
     <label for='card-audio'>{settings.cardAudio ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-{/if}
 
 {#if !Helper.isAniAuth()}
   <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
@@ -103,20 +100,22 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='Watch together' description='Show Lobby in the sidebar, to watch in sync with friends. Everyone needs the same episode.'>
+{#if !simple}
+<SettingCard title='Watch together' description={$phoneLayout ? 'Show Watch Together in the navigation menu, to watch in sync with friends. Everyone needs the same episode.' : 'Show Lobby in the sidebar, to watch in sync with friends. Everyone needs the same episode.'}>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} />
     <label for='syncplay'>{settings.syncplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-{#if !simple && !SUPPORTS.isTV}
-  <SettingCard title='Donate button' description='Show the Donate button in the sidebar.'>
+{#if !SUPPORTS.isTV}
+  <SettingCard title='Donate button' description={$phoneLayout ? 'Show the Donate button in the navigation menu.' : 'Show the Donate button in the sidebar.'}>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='donate' bind:checked={settings.donate} />
       <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+{/if}
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Content</h4>
@@ -137,7 +136,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='Chinese anime' description='Popular only hides mass-produced 3D CGI and niche Chinese shows from the home screen while keeping hits like Link Click, To Be Hero X, and False Memory. Shows on your list, Schedule, and Search stay visible.'>
+<SettingCard title='Chinese anime' description='Choose which Chinese anime appear on the home screen. Popular only hides smaller releases while keeping widely followed shows. Shows on your list, Schedule, and Search are unaffected.'>
   <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Chinese anime' options={CHINESE_ANIME_OPTIONS} bind:value={settings.chineseAnime} />
 </SettingCard>
 
@@ -163,7 +162,7 @@
   </div>
 </SettingCard>
 
-{#if !SUPPORTS.isPhone}
+{#if !$phoneLayout}
   <SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
@@ -258,35 +257,33 @@
 </SettingCard>
 
 <SettingCard title='Custom sections' description='Your own home sections, built from genres and tags.' stacked={true}>
-  <div>
+  <div class='custom-sections-wrap'>
     {#each settings.customSections as _, i}
       {#if i === 0}
-        <div class='d-flex custom-section-head mb-5 w-480 mw-full'>
-          <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Name</div>
-          <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Genres</div>
-          <div class='flex-shrink-1 w-150 mr-5 font-size-16 text-center font-weight-bold'>Tags</div>
-          <div class='flex-shrink-1 w-30 font-size-16 text-center font-weight-bold hidden'>&nbsp;</div>
+        <div class='custom-section-head mb-5'>
+          <div class='font-size-13 text-muted font-weight-semi-bold'>Name</div>
+          <div class='font-size-13 text-muted font-weight-semi-bold'>Genres</div>
+          <div class='font-size-13 text-muted font-weight-semi-bold'>Tags</div>
+          <div aria-hidden='true'></div>
         </div>
       {/if}
-      <div class='d-flex custom-section-row mb-10 w-480 mw-full'>
-        <div class='position-relative flex-shrink-1 w-150'>
+      <div class='custom-section-row mb-10'>
+        <div class='position-relative mw-0'>
           <input
             type='text'
-            class='form-control bg-dark fix-border-right text-capitalize text-truncate'
+            class='form-control bg-dark text-capitalize text-truncate w-full'
             placeholder='Name'
             autocomplete='off'
             bind:value={settings.customSections[i][0]}
           />
         </div>
-        <div class='position-relative flex-shrink-1 w-150'>
+        <div class='position-relative mw-0'>
           <CustomDropdown id={`genre-is-${i}`} label='Genres' searchable options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
         </div>
-        <div class='position-relative flex-shrink-1 w-150'>
+        <div class='position-relative mw-0'>
           <CustomDropdown id={`tag-is-${i}`} label='Tags' searchable options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
         </div>
-        <div class='input-group-append'>
-          <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
-        </div>
+        <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
       </div>
     {/each}
     <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Section</span></button>
@@ -316,8 +313,8 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables. For advanced users.'>
-  <div class='d-flex flex-column'>
+<SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables.' stacked={true}>
+  <div class='d-flex flex-column align-items-start'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
     <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
   </div>
@@ -325,13 +322,30 @@
 {/if}
 
 <style>
+  .scale-row {
+    gap: 1rem;
+    width: 100%;
+    min-width: 0;
+  }
   .scale-slider {
     -webkit-appearance: none;
     appearance: none;
+    flex: 1 1 auto;
+    min-width: 11rem;
+    width: auto !important;
     height: 2.2rem;
-    margin-bottom: 0.4rem;
     background: transparent;
     cursor: pointer;
+  }
+  .scale-val {
+    width: 3.8rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .scale-reset {
+    width: auto !important;
+    min-width: 5.2rem;
+    padding-inline: 1rem;
   }
   .scale-slider::-webkit-slider-runnable-track {
     height: 0.45rem;
@@ -360,15 +374,36 @@
       height: 4.2rem;
     }
   }
-  .w-480 {
-    width: 48rem;
+  .custom-sections-wrap {
+    width: min(62rem, 100%);
+  }
+  .custom-section-head,
+  .custom-section-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 9.5rem;
+    gap: 0.6rem;
+    align-items: center;
+    width: 100%;
   }
   textarea {
     min-height: 6.6rem;
   }
-  .fix-border-right {
-    border-top-right-radius: 0 !important;
-    border-bottom-right-radius: 0 !important;
+  @media (max-width: 575px) {
+    .rss-row {
+      flex-wrap: wrap;
+      row-gap: 0.5rem;
+    }
+    .rss-row > input {
+      flex: 1 1 100%;
+      width: 100% !important;
+    }
+    .custom-section-head {
+      display: none !important;
+    }
+    .custom-section-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.5rem;
+    }
   }
   @container (max-width: 559px) {
     .rss-row {
@@ -383,12 +418,8 @@
       display: none !important;
     }
     .custom-section-row {
-      flex-wrap: wrap;
+      grid-template-columns: minmax(0, 1fr);
       gap: 0.5rem;
-    }
-    .custom-section-row > div {
-      flex: 1 1 100%;
-      width: 100% !important;
     }
   }
 </style>

@@ -1,29 +1,35 @@
 <script>
-  import { tick } from 'svelte'
-  import { Play, ChevronLeft, ChevronRight, EyeOff } from 'lucide-svelte'
+  import { tick, createEventDispatcher } from 'svelte'
+  import { Play, ChevronLeft, ChevronRight, EyeOff, Maximize2, Minimize2, Music } from 'lucide-svelte'
   import SectionHead from '@/modals/details/components/SectionHead.svelte'
+  import SectionEmpty from '@/modals/details/components/SectionEmpty.svelte'
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
 
   /**
-   * Embeddable AnimeThemes opening & ending credits (ported from lycoris-cafe-v2):
-   * one compact row per credit, arrow-paginated from the section head (`‹ ›`), four to a page
-   * (or as many as fit flush beside the trailer when `paired` + `maxHeightPx` are set).
-   * Clicking any row opens that credit in the large video modal; spoiler-tagged themes blur
-   * until clicked once to reveal.
+   * Embeddable AnimeThemes opening & ending credits:
+   * one compact row per credit, arrow-paginated from the section head (`‹ ›`), four to a page standalone
+   * or when sharing the right column beside the trailer with Following Activity (with an Expand control
+   * that swaps Following Activity out when more than four credits exist). Rows keep their natural compact height and never stretch.
    */
   export let media = null
   export let hasSpoiler = false
-  /** Standing beside the trailer: compact head, single column of tighter rows matched to trailer height. */
+  /** Standing beside the trailer: compact head, single column of compact rows. */
   export let paired = false
-  /** Trailer shell height in px when paired; pages size themselves to fill it flush. */
+  /** Sharing the right column beside the trailer with Following Activity: 4 rows/page with an Expand toggle. */
+  export let shared = false
+  /** Expanded to take the full right column (temporarily replacing Following Activity). */
+  export let expanded = false
+  /** Trailer shell height in px when paired; determines how many compact rows fit per page when alone or expanded. */
   export let maxHeightPx = null
   /** Whether there is at least one theme to show; the page reads it to pair with Videos. */
   export let present = false
 
+  const dispatch = createEventDispatcher()
   const DEFAULT_PAGE_SIZE = 4
+  const SHARED_PAGE_SIZE = 4
   const MIN_PAIRED_PAGE_SIZE = 3
 
   $: extras = showVideoExtras(media)
@@ -34,40 +40,52 @@
     ...rawThemes.filter((t) => t.themeType === 'ED'),
     ...rawThemes.filter((t) => t.themeType !== 'OP' && t.themeType !== 'ED')
   ]
+  $: loadingThemes = Boolean($extras?.loadingThemes && themes.length === 0)
   $: present = themes.length > 0
   $: hasOp = themes.some((t) => t.themeType === 'OP')
   $: hasEd = themes.some((t) => t.themeType === 'ED')
-  $: heading = hasOp && hasEd ? 'Openings & Endings' : hasOp ? 'Openings' : 'Endings'
+  $: heading = !themes.length ? 'Openings & Endings' : (hasOp && hasEd ? 'Openings & Endings' : hasOp ? 'Openings' : 'Endings')
   $: completed = media?.mediaListEntry?.status === 'COMPLETED'
 
   let page = 0
   let revealed = new Set()
   let loadedFor = null
+  let lastExpanded = false
   $: if (media?.id !== loadedFor) {
     loadedFor = media?.id
     page = 0
     revealed = new Set()
   }
+  $: if (expanded !== lastExpanded) {
+    lastExpanded = expanded
+    page = 0
+  }
 
   let rowHeightPx = 0
   let rowGapPx = 0
 
-  $: effectivePageSize = (!paired || !maxHeightPx || maxHeightPx <= 0 || rowHeightPx <= 0)
-    ? DEFAULT_PAGE_SIZE
-    : Math.max(MIN_PAIRED_PAGE_SIZE, Math.floor((maxHeightPx + rowGapPx + 2) / (rowHeightPx + rowGapPx)))
+  $: effectivePageSize = (shared && !expanded)
+    ? SHARED_PAGE_SIZE
+    : (!paired || !maxHeightPx || maxHeightPx <= 0 || rowHeightPx <= 0)
+      ? DEFAULT_PAGE_SIZE
+      : Math.max(MIN_PAIRED_PAGE_SIZE, Math.floor((maxHeightPx + rowGapPx + 4) / (rowHeightPx + rowGapPx)))
   $: totalPages = Math.ceil(themes.length / effectivePageSize)
   $: safePage = Math.min(page, Math.max(0, totalPages - 1))
   $: shown = themes.slice(safePage * effectivePageSize, (safePage + 1) * effectivePageSize)
-  $: fitToTrailer = Boolean(paired && maxHeightPx && maxHeightPx > 0 && shown.length >= 2)
+  $: canExpand = Boolean(shared && !expanded && themes.length > SHARED_PAGE_SIZE)
+  $: canCollapse = Boolean(shared && expanded)
+  $: hasTrail = totalPages > 1 || canExpand || canCollapse
 
   function watchRows (list) {
     const measure = () => {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
-      const height = 5.2 * rem
+      const firstRow = list.querySelector('.theme-row')
+      const measured = firstRow ? firstRow.getBoundingClientRect().height : 0
+      const height = measured > 0 ? measured : 5.1 * rem
       const parsedGap = parseFloat(getComputedStyle(list).rowGap)
-      const gap = Number.isFinite(parsedGap) ? parsedGap : 0.8 * rem
-      if (height !== rowHeightPx) rowHeightPx = height
-      if (gap !== rowGapPx) rowGapPx = gap
+      const gap = Number.isFinite(parsedGap) ? parsedGap : 0.65 * rem
+      if (Math.abs(height - rowHeightPx) > 0.5) rowHeightPx = height
+      if (Math.abs(gap - rowGapPx) > 0.5) rowGapPx = gap
     }
     measure()
     if (typeof ResizeObserver !== 'function') return
@@ -129,31 +147,56 @@
   }
 </script>
 
-{#if themes.length}
+{#if media}
   <section class='theme-songs' class:paired>
-    {#if totalPages > 1}
+    {#if hasTrail}
       <SectionHead compact={paired}>
         {heading}
         <svelte:fragment slot='trail'>
           <div class='pager'>
-            <button
-              type='button'
-              class='page-btn hover-fill tv-focus-pill not-reactive pointer'
-              aria-label='Previous themes'
-              disabled={safePage === 0}
-              on:click={(event) => turn(-1, event)}
-            >
-              <ChevronLeft size='1.7rem' strokeWidth={2.4} />
-            </button>
-            <button
-              type='button'
-              class='page-btn hover-fill tv-focus-pill not-reactive pointer'
-              aria-label='Next themes'
-              disabled={safePage >= totalPages - 1}
-              on:click={(event) => turn(1, event)}
-            >
-              <ChevronRight size='1.7rem' strokeWidth={2.4} />
-            </button>
+            {#if totalPages > 1}
+              <button
+                type='button'
+                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                aria-label='Previous themes'
+                disabled={safePage === 0}
+                on:click={(event) => turn(-1, event)}
+              >
+                <ChevronLeft size='1.6rem' strokeWidth={2.4} />
+              </button>
+              <button
+                type='button'
+                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
+                aria-label='Next themes'
+                disabled={safePage >= totalPages - 1}
+                on:click={(event) => turn(1, event)}
+              >
+                <ChevronRight size='1.6rem' strokeWidth={2.4} />
+              </button>
+            {/if}
+            {#if canExpand}
+              <button
+                type='button'
+                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                title={`Expand ${heading}`}
+                aria-label={`Expand ${heading}`}
+                on:click={() => dispatch('toggleExpand')}
+              >
+                <Maximize2 size='1.25rem' strokeWidth={2.2} />
+                <span>{themes.length}</span>
+              </button>
+            {:else if canCollapse}
+              <button
+                type='button'
+                class='expand-btn hover-fill tv-focus-pill not-reactive pointer'
+                title='Restore split view'
+                aria-label='Restore split view'
+                on:click={() => dispatch('toggleExpand')}
+              >
+                <Minimize2 size='1.25rem' strokeWidth={2.2} />
+                <span>Less</span>
+              </button>
+            {/if}
           </div>
         </svelte:fragment>
       </SectionHead>
@@ -162,60 +205,80 @@
     {/if}
 
     <div class='themes'>
-      <div
-        class='theme-list'
-        class:fit-height={fitToTrailer}
-        style:height={fitToTrailer ? `${maxHeightPx}px` : undefined}
-        use:watchRows
-      >
-        {#each shown as theme (theme.key)}
-          {@const isSpoiler = Boolean(theme.spoiler && !completed)}
-          {@const isNsfw = Boolean(theme.nsfw)}
-          {@const guarded = isSpoiler || isNsfw}
-          {@const locked = guarded && !revealed.has(theme.key)}
-          {@const epRanges = parseEpisodeRanges(theme.episodes, media)}
-          {@const epText = epRanges.join(', ')}
-          <button
-            type='button'
-            class='theme-row tv-focus-pill not-reactive bg-dark-light pointer text-left'
-            class:spoiler={locked}
-            title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}\nClick to reveal` : (guarded && theme.notes ? theme.notes : undefined)}
-            use:click={() => openTheme(theme)}
-          >
-            <span class='play-pill d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
-              {#if locked}
-                <EyeOff size={SUPPORTS.isPhone ? '14' : '1.4rem'} />
-              {:else}
-                <Play size={SUPPORTS.isPhone ? '13' : '1.3rem'} fill='currentColor' />
-              {/if}
-            </span>
-            <span class='theme-line-1'>
-              <span class='song text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
-              <span class='theme-right-top'>
-                {#if isSpoiler && !SUPPORTS.isPhone}
-                  <span class='tag spoiler-tag'>Spoiler</span>
+      {#if themes.length}
+        <div class='theme-list' use:watchRows>
+          {#each shown as theme (theme.key)}
+            {@const isSpoiler = Boolean(theme.spoiler && !completed)}
+            {@const isNsfw = Boolean(theme.nsfw)}
+            {@const guarded = isSpoiler || isNsfw}
+            {@const locked = guarded && !revealed.has(theme.key)}
+            {@const epRanges = parseEpisodeRanges(theme.episodes, media)}
+            {@const epText = epRanges.join(', ')}
+            <button
+              type='button'
+              class='theme-row tv-focus-pill not-reactive bg-dark-light pointer text-left'
+              class:spoiler={locked}
+              title={locked ? `${guardWords(isSpoiler, isNsfw)}${theme.notes ? `\n${theme.notes}` : ''}` : (guarded && theme.notes ? theme.notes : undefined)}
+              use:click={() => openTheme(theme)}
+            >
+              <span class='play-pill d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
+                {#if locked}
+                  <EyeOff size={$phoneLayout ? '14' : '1.4rem'} />
+                {:else}
+                  <Play size={$phoneLayout ? '13' : '1.3rem'} fill='currentColor' />
                 {/if}
-                {#if isNsfw}
-                  <span class='tag nsfw-tag'>NSFW</span>
-                {/if}
-                <span class='kind text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
-                  {theme.tag || theme.label}
+              </span>
+              <span class='theme-line-1'>
+                <span class='song text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.songTitle || undefined) : undefined} data-tip-overflow>{theme.songTitle || theme.tag || theme.label}</span>
+                <span class='theme-right-top'>
+                  {#if isSpoiler}
+                    <span class='tag spoiler-tag'>Spoiler</span>
+                  {/if}
+                  {#if isNsfw}
+                    <span class='tag nsfw-tag'>NSFW</span>
+                  {/if}
+                  <span class='kind text-nowrap' class:op={theme.themeType === 'OP'} class:ed={theme.themeType === 'ED'}>
+                    {theme.tag || theme.label}
+                  </span>
                 </span>
               </span>
+              {#if theme.artistText || epText}
+                <span class='theme-line-2'>
+                  <span class='artist text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.artistText || undefined) : undefined} data-tip-overflow>{theme.artistText || ''}</span>
+                  {#if epText}
+                    <span class='theme-ep-text text-truncate' title={`Episodes ${epText}`} aria-label={`Episodes ${epText}`}>
+                      <span class='theme-ep-kicker'>EP</span> {epText}
+                    </span>
+                  {/if}
+                </span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {:else if loadingThemes}
+        <div class='theme-list' aria-busy='true'>
+          <div class='theme-empty sk-theme bg-dark-light' aria-hidden='true'>
+            <span class='skeloader sk-fill sk-play'></span>
+            <span class='sk-lines'>
+              <span class='skeloader sk-fill sk-title'></span>
+              <span class='skeloader sk-fill sk-artist'></span>
             </span>
-            {#if theme.artistText || epText}
-              <span class='theme-line-2'>
-                <span class='artist text-truncate' class:text-spoiler={locked && isSpoiler && hasSpoiler} title={!(locked && isSpoiler && hasSpoiler) ? (theme.artistText || undefined) : undefined} data-tip-overflow>{theme.artistText || ''}</span>
-                {#if epText}
-                  <span class='theme-ep-text text-truncate' title={`Episodes ${epText}`} aria-label={`Episodes ${epText}`}>
-                    <span class='theme-ep-kicker'>EP</span> {epText}
-                  </span>
-                {/if}
-              </span>
-            {/if}
-          </button>
-        {/each}
-      </div>
+          </div>
+          <div class='theme-empty sk-theme bg-dark-light' aria-hidden='true'>
+            <span class='skeloader sk-fill sk-play'></span>
+            <span class='sk-lines'>
+              <span class='skeloader sk-fill sk-title' style:width='48%'></span>
+              <span class='skeloader sk-fill sk-artist' style:width='30%'></span>
+            </span>
+          </div>
+        </div>
+      {:else}
+        <SectionEmpty
+          icon={Music}
+          title='No openings or endings'
+          compact={paired}
+        />
+      {/if}
     </div>
   </section>
 {/if}
@@ -237,10 +300,41 @@
   }
   .paired .theme-list {
     grid-template-columns: minmax(0, 1fr);
-    gap: .7rem;
+    gap: .65rem;
   }
-  .theme-list.fit-height {
-    grid-auto-rows: 1fr;
+  .theme-empty {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    min-height: 5.1rem;
+    padding: .9rem 1.25rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+  }
+  .sk-fill {
+    display: block;
+    background: var(--dark-color-very-light);
+    border-radius: var(--base-border-radius, .4rem);
+  }
+  .sk-play {
+    width: 3rem;
+    height: 3rem;
+    flex: none;
+  }
+  .sk-lines {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+  }
+  .sk-title {
+    width: 58%;
+    height: 1.2rem;
+  }
+  .sk-artist {
+    width: 36%;
+    height: 1rem;
   }
   /* Compact 2-line rows across PC, TV, and phone: play square left, song/artist middle, OP/ED pill & plain tabular episodes right. */
   .theme-row {
@@ -253,24 +347,19 @@
     min-width: 0;
     min-height: 5.2rem;
     padding: .85rem 1.2rem .85rem 1rem;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+    border: 0;
     border-radius: var(--base-border-radius, .4rem);
     color: hsl(var(--white-color-hsl));
-    transition: background-color .15s ease, border-color .15s ease;
+    transition: background-color .15s ease;
   }
   .paired .theme-row {
     grid-template-columns: 3rem minmax(0, 1fr);
     column-gap: .95rem;
-    min-height: 0;
-    padding: .7rem 1rem;
-  }
-  .theme-row.spoiler {
-    border-style: dashed;
-    border-color: hsla(var(--white-color-hsl), 0.16);
+    min-height: 5.1rem;
+    padding: .75rem 1.05rem;
   }
   .theme-row:hover, .theme-row:focus-visible {
     background: var(--dark-color-very-light) !important;
-    border-color: hsla(var(--white-color-hsl), 0.14);
   }
   .play-pill {
     grid-column: 1;
@@ -371,31 +460,45 @@
     line-height: 1.25;
   }
   .spoiler-tag {
-    border: var(--base-border-width, 1px) dashed hsla(var(--white-color-hsl), 0.22);
-    color: hsla(var(--white-color-hsl), 0.78);
+    border: 0;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   .nsfw-tag {
-    background: color-mix(in srgb, var(--danger-color) 20%, transparent);
-    color: color-mix(in srgb, var(--danger-color) 35%, hsl(var(--white-color-hsl)));
+    background: hsla(var(--danger-fill-hsl), 0.22);
+    color: var(--danger-ink);
   }
   .pager {
     display: inline-flex;
     align-items: center;
-    gap: .5rem;
+    gap: .4rem;
   }
-  .page-btn {
+  .page-btn,
+  .expand-btn {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 2.8rem;
-    height: 2.8rem;
-    padding: 0;
+    height: 2.6rem;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
     background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.72);
+    scale: 1 !important;
     transition: background-color .15s ease, color .15s ease, opacity .15s ease;
+  }
+  .page-btn {
+    width: 2.6rem;
+    padding: 0;
+  }
+  .expand-btn {
+    gap: .4rem;
+    padding: 0 .75rem;
+    font-size: 1.15rem;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .page-btn:disabled {
     opacity: .35;
@@ -445,6 +548,7 @@
     font-size: 10.5px;
     line-height: 14px;
   }
+  :global(:root.phone) .spoiler-tag,
   :global(:root.phone) .nsfw-tag {
     padding: 1.5px 5px;
     border-radius: 0.4rem;
@@ -467,24 +571,50 @@
   :global(:root.tv) .theme-row:focus .song,
   :global(:root.tv) .theme-row:focus .kind,
   :global(:root.tv) .theme-row:focus .play-pill,
-  :global(:root.tv) .theme-row:focus .tag {
+  :global(:root.tv) .theme-row:focus .tag,
+  :global(:root.gamepad-nav) .theme-row:focus .song,
+  :global(:root.gamepad-nav) .theme-row:focus .kind,
+  :global(:root.gamepad-nav) .theme-row:focus .play-pill,
+  :global(:root.gamepad-nav) .theme-row:focus .tag {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .theme-row:focus .kind,
   :global(:root.tv) .theme-row:focus .play-pill,
-  :global(:root.tv) .theme-row:focus .tag {
+  :global(:root.tv) .theme-row:focus .tag,
+  :global(:root.gamepad-nav) .theme-row:focus .kind,
+  :global(:root.gamepad-nav) .theme-row:focus .play-pill,
+  :global(:root.gamepad-nav) .theme-row:focus .tag {
     background: rgba(14, 16, 21, 0.12) !important;
     border-color: transparent !important;
   }
   :global(:root.tv) .theme-row:focus .artist,
   :global(:root.tv) .theme-row:focus .theme-ep-text,
-  :global(:root.tv) .theme-row:focus .theme-ep-kicker {
+  :global(:root.tv) .theme-row:focus .theme-ep-kicker,
+  :global(:root.gamepad-nav) .theme-row:focus .artist,
+  :global(:root.gamepad-nav) .theme-row:focus .theme-ep-text,
+  :global(:root.gamepad-nav) .theme-row:focus .theme-ep-kicker {
     color: rgba(14, 16, 21, 0.72) !important;
   }
+  :global(:root.tv) .page-btn,
+  :global(:root.tv) .expand-btn {
+    height: 3.1rem;
+    font-size: 1.3rem;
+  }
+  :global(:root.tv) .page-btn {
+    width: 3.1rem;
+  }
   :global(:root.phone) .page-btn {
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
+  }
+  :global(:root.phone) .expand-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 0.4rem;
+    font-size: 12px;
   }
 </style>

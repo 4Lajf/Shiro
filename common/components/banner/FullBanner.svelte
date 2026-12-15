@@ -6,6 +6,7 @@
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { status as networkStatus } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { click, drag } from '@/modules/lib/click.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -425,7 +426,8 @@
     if (e?.type === 'keydown') e.preventDefault()
     const active = document.activeElement
     let keys = false
-    try { keys = !!heroEl?.contains(active) && (SUPPORTS.isTV || active.matches(':focus-visible')) } catch {}
+    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+    try { keys = !!heroEl?.contains(active) && (SUPPORTS.isTV || gamepadMode || active.matches(':focus-visible')) } catch {}
     setCurrent(media)
     if (!keys) return
     await tick()
@@ -507,15 +509,15 @@
   <!-- Mobile bottom scrim for readability when the split collapses vertically -->
   <div class='hero-mobile-scrim' aria-hidden='true' />
 
-  {#if !SUPPORTS.isPhone}
+  {#if !$phoneLayout}
     <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
   {/if}
 
-  <!-- Left side: calm #17191c editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
+  <!-- Left side: calm var(--dark-color) editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
   <div class='hero-stagecol cursor-default'>
     {#key currentStatic?.id}
       <div class='hero-stage-anim'>
-      {#if logoUrl && !SUPPORTS.isPhone}
+      {#if logoUrl && !$phoneLayout}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button
@@ -643,7 +645,7 @@
 
 <style>
   .hero-split {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     --spine-w: 4.8rem;
     --spine-gap: 0.4rem;
     --spines-total: calc(var(--spine-count, 0) * var(--spine-w) + max(0, var(--spine-count, 0) - 1) * var(--spine-gap));
@@ -723,10 +725,10 @@
     height: 100%;
     padding: 0;
     border: 0;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     overflow: hidden;
     cursor: pointer;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     scale: 1 !important;
     transform: none !important;
     animation: heroFadeIn 0.45s ease both;
@@ -749,7 +751,7 @@
     right: 0;
     bottom: 0;
     left: 0;
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     opacity: 0.56;
     transition: opacity 0.2s ease;
   }
@@ -759,7 +761,7 @@
     opacity: 0.14;
   }
   /* Its picture covers the button's own focus ring, so the ring is drawn again above the picture (review of 4 Dec). */
-  .hero-spine:focus-visible::after {
+  :global(:root:not(.tv):not(.gamepad-nav)) .hero-spine:focus-visible::after {
     content: '';
     position: absolute;
     top: 0;
@@ -769,50 +771,59 @@
     z-index: 3;
     border-radius: inherit;
     pointer-events: none;
-    box-shadow: inset 0 0 0 0.4rem var(--tertiary-color);
+    box-shadow: inset 0 0 0 0.4rem var(--white-color);
   }
   .hero-spine:hover :global(.hero-spine-img) {
     transform: scale(1.04);
   }
-  /* Native Android TV hero side-spine focus: vivid artwork lift + solid white top number pill (zero boxy white frame, zero layout shift). */
-  :global(:root.tv) .hero-spine :global(.hero-spine-img) {
+  /* Native Android TV & desktop gamepad hero side-spine focus: vivid artwork lift + solid white top number pill (zero boxy frame, zero text inversion). */
+  :global(:root.tv) .hero-spine :global(.hero-spine-img),
+  :global(:root.gamepad-nav) .hero-spine :global(.hero-spine-img) {
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1));
   }
-  :global(:root.tv) .hero-spine .hero-spine-num {
+  :global(:root.tv) .hero-spine .hero-spine-num,
+  :global(:root.gamepad-nav) .hero-spine .hero-spine-num {
     left: 0.55rem;
     right: 0.55rem;
     padding: 0.3rem 0;
     border-radius: var(--base-border-radius, 0.4rem);
     transition: background-color 120ms ease, color 120ms ease;
   }
-  :global(:root.tv) .hero-spine .hero-spine-name {
-    color: rgba(255, 255, 255, 0.65);
+  :global(:root.tv) .hero-spine .hero-spine-name,
+  :global(:root.gamepad-nav) .hero-spine .hero-spine-name {
+    color: var(--tv-dim-text, hsla(var(--white-color-hsl), 0.68));
     transition: color 120ms ease;
   }
-  :global(:root.tv) .hero-spine::after {
+  :global(:root.tv) .hero-spine::after,
+  :global(:root.gamepad-nav) .hero-spine::after {
     display: none !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .hero-spine:focus {
+  :global(:root.tv) .hero-spine:focus,
+  :global(:root.gamepad-nav) .hero-spine:focus {
     outline: none !important;
     background-color: transparent !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .hero-spine:focus .hero-spine-shade {
+  :global(:root.tv) .hero-spine:focus .hero-spine-shade,
+  :global(:root.gamepad-nav) .hero-spine:focus .hero-spine-shade {
     opacity: 0.42 !important;
   }
-  :global(:root.tv) .hero-spine:focus :global(.hero-spine-img) {
+  :global(:root.tv) .hero-spine:focus :global(.hero-spine-img),
+  :global(:root.gamepad-nav) .hero-spine:focus :global(.hero-spine-img) {
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
     transform: scale(1.07);
   }
-  :global(:root.tv) .hero-spine:focus .hero-spine-num {
+  :global(:root.tv) .hero-spine:focus .hero-spine-num,
+  :global(:root.gamepad-nav) .hero-spine:focus .hero-spine-num {
     background: var(--tv-surface-focus, #f4f6fb);
     color: var(--tv-ink-focus, #0e1015);
     text-shadow: none;
   }
-  :global(:root.tv) .hero-spine:focus .hero-spine-name {
+  :global(:root.tv) .hero-spine:focus .hero-spine-name,
+  :global(:root.gamepad-nav) .hero-spine:focus .hero-spine-name {
     color: #ffffff;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.85);
+    text-shadow: 0 2px 10px hsla(var(--black-color-hsl), 0.95), 0 0 4px hsla(var(--black-color-hsl), 0.85);
   }
   .hero-spine-num {
     position: absolute;
@@ -824,7 +835,7 @@
     font-weight: 900;
     letter-spacing: 0.04em;
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 0.1rem 0.6rem rgba(0, 0, 0, 0.8);
+    text-shadow: 0 0.1rem 0.6rem hsla(var(--black-color-hsl), 0.8);
   }
   .hero-spine-dash {
     position: absolute;
@@ -833,7 +844,7 @@
     right: 1rem;
     height: 0.3rem;
     border-radius: 0.3rem;
-    background: rgba(255, 255, 255, 0.28);
+    background: hsla(var(--white-color-hsl), 0.28);
     overflow: hidden;
   }
   .hero-spine-dash i {
@@ -842,7 +853,7 @@
     right: 0;
     bottom: 0;
     left: 0;
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
     transform-origin: left;
     animation: spineFill 15s linear both;
   }
@@ -860,8 +871,8 @@
     font-weight: 800;
     letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.9);
-    text-shadow: 0 0.1rem 0.6rem rgba(0, 0, 0, 0.85);
+    color: hsla(var(--white-color-hsl), 0.9);
+    text-shadow: 0 0.1rem 0.6rem hsla(var(--black-color-hsl), 0.85);
   }
   .hero-spine-name b {
     font-weight: inherit;
@@ -934,7 +945,7 @@
     width: auto;
     object-fit: contain;
     object-position: center bottom;
-    filter: drop-shadow(0 0.4rem 1.4rem rgba(0, 0, 0, 0.55));
+    filter: drop-shadow(0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.55));
   }
   .hero-logo-switchable {
     transform: translateZ(0) scale(1);
@@ -998,16 +1009,16 @@
     height: 0.3rem;
     margin-top: -0.15rem;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.28);
+    background: hsla(var(--white-color-hsl), 0.28);
   }
   .hero-facts {
     font-size: 1.55rem;
     line-height: 2.6rem;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.66);
+    color: hsla(var(--white-color-hsl), 0.66);
   }
   .fact-strong {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-weight: 700;
   }
   .fact-score {
@@ -1017,7 +1028,7 @@
   .fact-score :global(svg) {
     margin-right: 0.5rem;
     vertical-align: -0.08em;
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .fact-tag {
     display: inline-block;
@@ -1027,8 +1038,8 @@
     font-weight: 800;
     line-height: 1;
     vertical-align: 0.15em;
-    background: rgba(255, 255, 255, 0.12);
-    color: rgba(255, 255, 255, 0.9);
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsla(var(--white-color-hsl), 0.9);
   }
   .fact-live {
     position: relative;
@@ -1043,7 +1054,7 @@
     height: 0.7rem;
     margin-top: -0.35rem;
     border-radius: 50%;
-    background: var(--success-color, #5dc648);
+    background: var(--completed-color);
   }
   .hero-kicker {
     font-size: 1.15rem;
@@ -1051,7 +1062,7 @@
     font-weight: 800;
     letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
 
   /* Synopsis */
@@ -1062,7 +1073,7 @@
     font-size: 1.5rem;
     line-height: 1.58;
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.68);
+    color: hsla(var(--white-color-hsl), 0.68);
     display: -webkit-box;
     -webkit-line-clamp: 4;
     -webkit-box-orient: vertical;
@@ -1084,7 +1095,7 @@
     height: 6rem;
     padding: 0 3rem;
     border: 0;
-    border-radius: 1rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     cursor: pointer;
     font-size: 1.85rem;
     font-weight: 800;
@@ -1097,19 +1108,19 @@
   }
   .hero-btn-primary {
     background: hsl(var(--white-color-hsl));
-    color: var(--dark-color, #17191c);
+    color: var(--dark-color);
     min-width: 22.8rem;
   }
   .hero-btn-primary:hover {
     opacity: 0.9;
   }
   .hero-btn-secondary {
-    background: var(--dark-color-very-light, #25282d);
-    color: #fff;
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
     min-width: 19.2rem;
   }
   .hero-btn-secondary:hover {
-    background: var(--gray-color-light, #2f333a);
+    background: var(--gray-color-light);
   }
 
   .hero-btn:focus:not(:focus-visible),
@@ -1127,16 +1138,17 @@
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease !important;
   }
   :global(:root.tv) .hero-btn-primary {
-    background: rgba(255, 255, 255, 0.2) !important;
+    background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.2)) !important;
     color: #ffffff !important;
     border: none !important;
     opacity: 1 !important;
   }
   :global(:root.tv) .hero-btn-secondary {
-    background: rgba(255, 255, 255, 0.11) !important;
-    color: rgba(255, 255, 255, 0.9) !important;
+    background: hsla(var(--white-color-hsl), 0.11) !important;
+    color: hsla(var(--white-color-hsl), 0.9) !important;
   }
-  :global(:root.tv) .hero-btn:focus {
+  :global(:root.tv) .hero-btn:focus,
+  :global(:root.gamepad-nav) .hero-btn:focus {
     position: relative;
     z-index: 8;
     opacity: 1 !important;
@@ -1145,29 +1157,35 @@
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease !important;
     transform: scale(var(--tv-scale-cta, 1.065)) !important;
   }
-  :global(:root.tv) .hero-btn-primary:focus {
+  :global(:root.tv) .hero-btn-primary:focus,
+  :global(:root.gamepad-nav) .hero-btn-primary:focus {
     background: #ffffff !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .hero-btn-secondary:focus {
+  :global(:root.tv) .hero-btn-secondary:focus,
+  :global(:root.gamepad-nav) .hero-btn-secondary:focus {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .hero-btn:focus :global(svg),
-  :global(:root.tv) .hero-btn:focus span {
+  :global(:root.tv) .hero-btn:focus span,
+  :global(:root.gamepad-nav) .hero-btn:focus :global(svg),
+  :global(:root.gamepad-nav) .hero-btn:focus span {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .hero-logo-hit {
+  :global(:root.tv) .hero-logo-hit,
+  :global(:root.gamepad-nav) .hero-logo-hit {
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.4rem 0.9rem;
     margin: -0.4rem -0.9rem;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, ease), background-color 120ms ease;
   }
-  :global(:root.tv) .hero-logo-hit:focus {
+  :global(:root.tv) .hero-logo-hit:focus,
+  :global(:root.gamepad-nav) .hero-logo-hit:focus {
     outline: none !important;
-    background: rgba(255, 255, 255, 0.16) !important;
+    background: hsla(var(--white-color-hsl), 0.16) !important;
     box-shadow: none !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 120ms ease;
     transform: scale(1.04) !important;
@@ -1257,7 +1275,7 @@
       pointer-events: none;
       background: linear-gradient(
         0deg,
-        var(--dark-color, #17191c) 0%,
+        var(--dark-color) 0%,
         hsla(var(--dark-color-hsl), 0.92) 34%,
         hsla(var(--dark-color-hsl), 0.56) 62%,
         hsla(var(--dark-color-hsl), 0.2) 100%
@@ -1339,10 +1357,10 @@
     }
     .mobile-dash::before {
       content: '';
-      background: rgba(255, 255, 255, 0.22);
+      background: hsla(var(--white-color-hsl), 0.22);
     }
     .mobile-dash.on i {
-      background: #fff;
+      background: hsl(var(--white-color-hsl));
       transform-origin: left;
       animation: spineFill 15s linear both;
     }
@@ -1444,8 +1462,26 @@
     right: 0 !important;
     bottom: auto !important;
     height: 224px !important;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :global(:root.phone) .hero-art {
+    right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :global(:root.phone) .hero-spines {
+    display: none !important;
   }
   :global(:root.phone) .hero-mobile-scrim {
+    display: block !important;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    pointer-events: none;
     background: linear-gradient(
       180deg,
       hsla(var(--dark-color-hsl), 0) 0%,
@@ -1463,6 +1499,7 @@
     left: 14px !important;
     right: 14px !important;
     bottom: 8px !important;
+    width: auto !important;
     align-items: flex-start !important;
   }
   :global(:root.phone) .hero-title-fallback {
@@ -1471,23 +1508,24 @@
     line-height: 1.2 !important;
     text-align: left;
     margin-bottom: 6px !important;
-    color: #ffffff;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
+    color: hsl(var(--white-color-hsl));
+    text-shadow: 0 2px 10px hsla(var(--black-color-hsl), 0.72);
   }
   :global(:root.phone) .hero-meta {
+    max-width: 100%;
     margin-bottom: 6px !important;
     display: block;
   }
   :global(:root.phone) .hero-facts {
-    --sep: 14px;
+    --sep: 12px;
     justify-content: flex-start;
     margin-left: 0 !important;
     clip-path: none !important;
     font-size: 12.5px !important;
     line-height: 18px !important;
-    max-height: 20px;
+    max-height: 36px;
     overflow: hidden;
-    color: hsla(0, 0%, 100%, 0.82);
+    color: hsla(var(--white-color-hsl), 0.82);
   }
   :global(:root.phone) .hero-facts .fact:first-child {
     padding-left: 0 !important;
@@ -1503,7 +1541,7 @@
     margin-bottom: 12px !important;
     font-size: 12px !important;
     line-height: 1.45 !important;
-    color: hsla(0, 0%, 100%, 0.68);
+    color: hsla(var(--white-color-hsl), 0.68);
   }
   :global(:root.phone) .hero-actions {
     width: 100%;
@@ -1527,18 +1565,64 @@
     background: var(--dark-color-very-light) !important;
   }
   :global(:root.phone) .hero-mobile-dashes {
+    flex-shrink: 0;
+    display: flex !important;
+    width: 100%;
     margin-top: 8px !important;
     margin-bottom: 0 !important;
     gap: 5px !important;
   }
   :global(:root.phone) .mobile-dash {
+    position: relative;
+    flex: 1;
     height: 14px !important;
     margin: 0 !important;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  :global(:root.phone) .mobile-dash::after {
+    content: '';
+    position: absolute;
+    top: -11px;
+    right: 0;
+    bottom: -11px;
+    left: 0;
   }
   :global(:root.phone) .mobile-dash::before,
   :global(:root.phone) .mobile-dash.on i {
+    position: absolute;
+    left: 0;
+    right: 0;
     top: 5px !important;
     height: 2.5px !important;
+    border-radius: 0.2rem;
+  }
+  :global(:root.phone) .mobile-dash::before {
+    content: '';
+    background: hsla(var(--white-color-hsl), 0.22);
+  }
+  :global(:root.phone) .mobile-dash.on i {
+    background: hsl(var(--white-color-hsl));
+    transform-origin: left;
+    animation: spineFill 15s linear both;
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .hero-picture {
+      height: 168px !important;
+    }
+    :global(:root.phone) .hero-stagecol {
+      right: max(14px, var(--safe-area-right, 0px)) !important;
+    }
+    :global(:root.phone) .hero-desc {
+      -webkit-line-clamp: 1 !important;
+      line-clamp: 1 !important;
+      margin-bottom: 8px !important;
+    }
+    :global(:root.phone) .hero-actions {
+      max-width: 380px;
+    }
   }
   :global(:root.tv) .hero-amb,
   :global(:root.tv) .hero-art,

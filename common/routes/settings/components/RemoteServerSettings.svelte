@@ -70,12 +70,12 @@
   function serverAddressDescription (mode) {
     switch (mode) {
       case 'jellyfin':
-      case 'emby': return 'Address of your Jellyfin or Emby server (usually port 8096). Click Auto-detect if unsure.'
+      case 'emby': return 'Address of your Jellyfin or Emby server (usually port 8096).'
       case 'plex': return 'Address of your Plex Media Server (usually port 32400).'
       case 'webdav': return 'URL of your NAS WebDAV anime folder (works with Synology, QNAP, TrueNAS, Nextcloud, AList, rclone).'
-      case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone, seedbox).'
+      case 'http-index': return 'URL of an HTTP/HTTPS directory listing containing your anime files (Nginx, Caddy, Apache, rclone).'
       case 'custom': return 'Base URL of your custom Shiru server.'
-      default: return 'Find your PC automatically on Wi-Fi, click Auto-detect for any NAS/server, or enter the address manually.'
+      default: return 'Address of your Shiru PC or media server.'
     }
   }
 
@@ -89,6 +89,7 @@
   let hostExpose = 'lan'
   let hostName = ''
   let showHostToken = false
+  let showPhoneQr = false
   let copiedKey = ''
   let copiedTimer = null
 
@@ -227,6 +228,7 @@
     ? buildPairingUri(pairingTargetUrl, host.pairing.code, { fallbackUrl: pairingFallbackUrl, mac: host?.mac || wolStatus?.mac || '' })
     : ''
   $: pairingQrSrc = pairingUri ? qrSvgDataUri(pairingUri) : ''
+  $: if (!formattedPairingCode) showPhoneQr = false
 
   async function refreshWol () {
     if (!REMOTE_HOST.supported) return
@@ -578,13 +580,13 @@
   })
 </script>
 
-{#if REMOTE_HOST.supported}
-  <div class='d-flex align-items-center justify-content-between flex-wrap gap-10 mt-20 mb-10 wm-1200 w-full'>
-    <h4 class='m-0 font-weight-bold'>Share with TV & devices</h4>
-    <button type='button' class='btn btn-secondary btn-sm' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
-      Guided media server setup
+{#if REMOTE_HOST.supported && !SUPPORTS.isAndroid}
+  <h4 class='mb-10 font-weight-bold' style='margin-top: 3rem;'>Share with TV & devices</h4>
+  <SettingCard title='Guided media server setup' description='Step-by-step setup to share this PC library, pair phones or TVs, and configure Wake-on-LAN.'>
+    <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
+      <span class='text-truncate'>Open setup</span>
     </button>
-  </div>
+  </SettingCard>
   <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiru send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
     <div class='custom-switch fit-content'>
       <input
@@ -612,22 +614,23 @@
 
     {#if !simple}
     <SettingCard title='Server name and port' description='Name shown on your TV and the port this PC listens on (default 8789).'>
-      <div class='d-flex flex-wrap align-items-center gap-10 mw-full'>
-        <input
-          type='text'
-          class='form-control bg-dark flex-1 mw-0'
-          style='min-width: 12rem;'
-          placeholder='Shiru PC'
-          bind:value={hostName}
-          on:blur={applyHostConfig}
-        />
-        <ClampedNumber
-          bind:bindTo={hostPort}
-          min={1024}
-          max={65535}
-          class='form-control text-right bg-dark w-100 mw-100'
-        />
-        <button type='button' class='btn btn-secondary flex-shrink-0' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
+      <div class='control-stack'>
+        <div class='name-port-row'>
+          <input
+            type='text'
+            class='form-control bg-dark mw-0'
+            placeholder='Shiru PC'
+            bind:value={hostName}
+            on:blur={applyHostConfig}
+          />
+          <ClampedNumber
+            bind:bindTo={hostPort}
+            min={1024}
+            max={65535}
+            class='form-control text-right bg-dark'
+          />
+        </div>
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
       </div>
     </SettingCard>
     {/if}
@@ -664,51 +667,60 @@
       </div>
     </SettingCard>
 
-    <SettingCard title='Pair a TV' description='Create a one-time 6-digit code (valid 5 minutes) to pair your TV without typing the full access token.'>
-      <div class='d-flex flex-column gap-10 mw-full w-400'>
-        <div class='d-flex flex-wrap align-items-center gap-10'>
-          <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
-            <Tv size='1.6rem' />
-            <span>{formattedPairingCode ? 'New pairing code' : 'Show pairing code'}</span>
-          </button>
-          {#if formattedPairingCode}
+    <SettingCard
+      title='Pair a TV or phone'
+      description='Create a one-time 6-digit code (valid 5 minutes) to connect a TV or phone without typing the access token.'
+      showBelow={Boolean(formattedPairingCode)}
+    >
+      <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
+        <Tv size='1.6rem' />
+        <span>{formattedPairingCode ? 'New pairing code' : 'Show pairing code'}</span>
+      </button>
+      <div slot='below' class='pairing-strip'>
+        <div class='pairing-strip-top'>
+          <div class='pairing-code-group'>
             <span class='pairing-code-pill' aria-live='polite'>{formattedPairingCode}</span>
-            <span class='text-muted font-size-12'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
+            <span class='text-muted font-size-12 pairing-expiry'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
+          </div>
+          {#if pairingQrSrc}
+            <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => { showPhoneQr = !showPhoneQr }}>
+              <QrCode size='1.4rem' />
+              <span>{showPhoneQr ? 'Hide phone QR' : 'Phone QR code'}</span>
+            </button>
           {/if}
         </div>
-        {#if pairingQrSrc}
-          <div class='pairing-qr-box'>
-            <img src={pairingQrSrc} alt='QR code to pair Shiru' class='pairing-qr-img' />
-            <div class='d-flex flex-column gap-5 mw-0 flex-1'>
-              <div class='font-size-13 font-weight-semi-bold'>Scan on phone or copy link</div>
-              <div class='text-muted font-size-12'>Opens Shiru and pairs with this PC in one tap.</div>
-              <button type='button' class='btn btn-secondary btn-sm align-self-start d-flex align-items-center gap-5' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
-                {#if copiedKey === 'pairUri'}<Check size='1.4rem' />{:else}<Copy size='1.4rem' />{/if}
-                <span>Copy pairing link</span>
-              </button>
+        {#if showPhoneQr && pairingQrSrc}
+          <div class='pairing-qr-row'>
+            <img src={pairingQrSrc} alt='QR code to pair Shiru on your phone' class='pairing-qr-img' />
+            <div class='font-size-13 text-muted'>
+              <div class='font-weight-semi-bold text-white mb-5'>Scan with Shiru on your phone</div>
+              <div>Open Settings → Client → Remote media server on your phone and tap Scan QR code.</div>
             </div>
           </div>
         {/if}
-        <div class='remote-url-row'>
-          <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
-          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
-            {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
-          </button>
-          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
-            {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
-          </button>
-          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
-            <RefreshCw size='1.5rem' />
-          </button>
-        </div>
       </div>
     </SettingCard>
 
     {#if !simple}
+    <SettingCard title='Access token' description='Used internally by paired devices. Only needed if you set up a connection manually.'>
+      <div class='remote-url-row'>
+        <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
+        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
+          {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
+        </button>
+        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
+          {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
+        </button>
+        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+          <RefreshCw size='1.5rem' />
+        </button>
+      </div>
+    </SettingCard>
+
     <SettingCard title='Allow TV to delete saved episodes' description='Lets paired TV and mobile devices permanently remove watched episodes from this PC library.'>
       <div class='custom-switch fit-content'>
-        <input type='checkbox' id='remote-host-allow-delete' checked={Boolean(host?.config?.allowRemoteDelete)} disabled={hostBusy} on:change={toggleAllowRemoteDelete} />
-        <label for='remote-host-allow-delete'>{host?.config?.allowRemoteDelete ? 'On' : 'Off'}</label>
+        <input type='checkbox' id='remote-host-allow-delete' checked={host?.config?.allowRemoteDelete !== false} disabled={hostBusy} on:change={toggleAllowRemoteDelete} />
+        <label for='remote-host-allow-delete'>{host?.config?.allowRemoteDelete !== false ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
     {/if}
@@ -726,7 +738,7 @@
     </SettingCard>
 
     {#if !simple}
-    <SettingCard stacked={true} title='Wake-on-LAN (wake this PC from TV/phone)' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
+    <SettingCard stacked={true} title='Wake-on-LAN' description={wolStatus?.summary || 'Checks if this PC is configured to wake up when your TV or phone sends a Wake-on-LAN packet.'}>
       <div class='d-flex flex-column gap-10 mw-full w-full'>
         <div class='d-flex flex-wrap align-items-center gap-10'>
           {#if wolStatus?.osReady}
@@ -769,18 +781,18 @@
           </div>
         {/if}
         {#if wolGuideOpen && wolStatus?.steps?.length}
-          <div class='rounded p-10 bg-dark-light font-size-12 d-flex flex-column gap-5' style='border: 1px solid rgba(255, 255, 255, 0.09);'>
+          <div class='wol-panel font-size-12 d-flex flex-column gap-5'>
             {#each wolStatus.steps as step, idx}
               <div><strong>{idx + 1}.</strong> <span class='text-muted'>{step}</span></div>
             {/each}
           </div>
         {/if}
         {#if wolStatus?.recommendation}
-          <div class='rounded p-10 bg-dark-light font-size-12 d-flex flex-column gap-5' style='border: 1px solid rgba(255, 255, 255, 0.09);'>
+          <div class='wol-panel font-size-12 d-flex flex-column gap-5'>
             <div class='font-weight-semi-bold'>Recommended away-from-home wake setup</div>
             <div class='text-muted'>{wolStatus.recommendation.headline}</div>
             {#each wolStatus.recommendation.options || [] as opt (opt.id)}
-              <div class='mt-5 pt-5' style='border-top: 1px solid rgba(255, 255, 255, 0.08);'>
+              <div class='mt-5 pt-5' style='border-top: 1px solid hsla(var(--white-color-hsl), 0.08);'>
                 <div class='d-flex align-items-center gap-5 flex-wrap'>
                   <strong>{opt.title}</strong>
                   <span class='badge border-0' style='background: hsla(var(--white-color-hsl), 0.08); color: hsla(var(--white-color-hsl), 0.8);'>{opt.badge}</span>
@@ -805,7 +817,7 @@
   {/if}
 {/if}
 
-{#if $lanSyncStatus.supported}
+{#if !simple && $lanSyncStatus.supported}
   <h4 class='mb-10 font-weight-bold'>Local network library sync</h4>
   <SettingCard
     title='Broadcast library updates on local network'
@@ -815,7 +827,13 @@
           : 'Listening on your Wi-Fi / LAN. Automatically syncs offline library, episode progress (episodes & minutes), and notes with other Shiru devices, never app settings.')
       : 'Automatically sync offline library, episode progress (episodes & minutes), and notes with other Shiru devices on the same network. App settings stay local to each device.'}
   >
-    <div class='d-flex flex-wrap align-items-center gap-10'>
+    <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
+      {#if settings.lanLibrarySync !== false}
+        <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
+          <RefreshCw size='1.4rem' />
+          <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
+        </button>
+      {/if}
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -825,12 +843,6 @@
         />
         <label for='lan-library-sync'>{settings.lanLibrarySync !== false ? 'On' : 'Off'}</label>
       </div>
-      {#if settings.lanLibrarySync !== false}
-        <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
-          <RefreshCw size='1.4rem' />
-          <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
-        </button>
-      {/if}
     </div>
   </SettingCard>
 {/if}
@@ -847,7 +859,7 @@
   {@const isCompanion = isShiruCompanionMode(settings.remoteServer.mode)}
   {@const isJellyfinFamily = settings.remoteServer.mode === 'jellyfin' || settings.remoteServer.mode === 'emby'}
   {@const isBasicAuthMode = modeSupportsBasicAuth(settings.remoteServer.mode)}
-  <SettingCard title='Server type' description='Pick your server protocol, or enter its address below and click Auto-detect.'>
+  <SettingCard title='Server type'>
     <SelectMenu
       variant='control'
       class='bg-dark mw-300 w-300'
@@ -858,24 +870,24 @@
   </SettingCard>
 
   <SettingCard title='Server address' description={serverAddressDescription(settings.remoteServer.mode)}>
-    <div class='d-flex flex-column gap-10 mw-full w-400'>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
-        <input
-          type='url'
-          class='form-control bg-dark flex-1 mw-0 text-truncate'
-          placeholder={serverAddressPlaceholder(settings.remoteServer.mode)}
-          bind:value={urlDraft}
-          on:blur={commitServerUrls}
-          on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
-        />
-        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
-          <RefreshCw size='1.45rem' />
-          <span>{detectingBusy ? 'Detecting…' : 'Auto-detect'}</span>
+    <div class='control-stack'>
+      <input
+        type='url'
+        class='form-control bg-dark w-full text-truncate'
+        placeholder={serverAddressPlaceholder(settings.remoteServer.mode)}
+        bind:value={urlDraft}
+        on:blur={commitServerUrls}
+        on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
+      />
+      <div class={settings.remoteServer.mode === 'pc' ? 'btn-pair' : 'control-stack'}>
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 mw-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
+          <RefreshCw size='1.45rem' class='flex-shrink-0' />
+          <span class='text-truncate'>{detectingBusy ? 'Detecting…' : 'Auto-detect'}</span>
         </button>
         {#if settings.remoteServer.mode === 'pc'}
-          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={discoveringBusy} on:click={handleDiscover}>
-            <Wifi size='1.5rem' />
-            <span>{discoveringBusy ? 'Searching…' : 'Find PC on Wi-Fi'}</span>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
+            <Wifi size='1.45rem' class='flex-shrink-0' />
+            <span class='text-truncate'>{discoveringBusy ? 'Searching…' : 'Find on Wi-Fi'}</span>
           </button>
         {/if}
       </div>
@@ -917,14 +929,14 @@
 
   {#if settings.remoteServer.mode === 'pc'}
     <SettingCard title='Wake-on-LAN MAC address' description='Filled in automatically when pairing with your PC so this device can wake your sleeping PC over home Wi-Fi.'>
-      <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-400'>
+      <div class='d-flex input-action-row'>
         <input
           type='text'
           class='form-control bg-dark flex-1 mw-0 text-truncate'
           placeholder='AA:BB:CC:DD:EE:FF'
           bind:value={settings.remoteServer.mac}
         />
-        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={wakingBusy || (!normalizeMacAddress(settings.remoteServer.mac) && !normalizeWakeUrl(settings.remoteServer.wakeUrl))} on:click={handleWakePc}>
+        <button type='button' class='btn btn-secondary d-inline-flex align-items-center justify-content-center gap-5 flex-shrink-0 text-nowrap' disabled={wakingBusy || (!normalizeMacAddress(settings.remoteServer.mac) && !normalizeWakeUrl(settings.remoteServer.wakeUrl))} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
         </button>
@@ -950,7 +962,7 @@
     {/if}
 
     {#if SUPPORTS.isAndroid}
-      <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : 'One-click shortcuts to install/open Tailscale and adjust Android power & battery settings.'}>
+      <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : ''}>
         <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-450'>
           <button type='button' class='btn btn-sm {deviceSetup.tailscaleConnected ? "btn-secondary" : "btn-primary"}' on:click={openAndroidTailscale}>
             {deviceSetup.tailscaleConnected ? 'Open Tailscale' : (deviceSetup.tailscaleInstalled ? 'Connect Tailscale' : 'Install Tailscale')}
@@ -971,24 +983,24 @@
     {/if}
 
     {#if SUPPORTS.isTV}
-      <SettingCard title='Act as Wake-on-LAN relay for PC' description='Lets your phone wake your PC over Tailscale through this TV while the TV is awake or in quick standby. Built-in smart TVs may pause apps during long deep standby.'>
-        <div class='d-flex flex-column gap-10 mw-full w-400'>
-          <div class='custom-switch fit-content'>
-            <input type='checkbox' id='tv-wol-relay' checked={Boolean(tvRelayStatus.running)} disabled={tvRelayBusy || !settings.remoteServer.token} on:change={toggleTvWolRelay} />
-            <label for='tv-wol-relay'>{tvRelayStatus.running ? 'On' : 'Off'}</label>
-          </div>
-          {#if tvRelayStatus.running}
-            <div class='d-flex flex-wrap align-items-center gap-10 font-size-12 text-muted'>
-              {#if tvRelayStatus.relayUrl}
-                <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
-                <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
-                  {#if copiedKey === 'tvRelay'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
-                  <span>Copy URL</span>
-                </button>
-              {:else}
-                <span>Listening on port {tvRelayStatus.port}. Tap "Install Tailscale" above to get a remote Tailscale URL.</span>
-              {/if}
-            </div>
+      <SettingCard
+        title='Act as Wake-on-LAN relay for PC'
+        description='Lets your phone wake your PC over Tailscale through this TV while the TV is awake or in quick standby. Built-in smart TVs may pause apps during long deep standby.'
+        showBelow={Boolean(tvRelayStatus.running)}
+      >
+        <div class='custom-switch fit-content'>
+          <input type='checkbox' id='tv-wol-relay' checked={Boolean(tvRelayStatus.running)} disabled={tvRelayBusy || !settings.remoteServer.token} on:change={toggleTvWolRelay} />
+          <label for='tv-wol-relay'>{tvRelayStatus.running ? 'On' : 'Off'}</label>
+        </div>
+        <div slot='below' class='wol-panel d-flex flex-wrap align-items-center justify-content-between gap-10 font-size-12 text-muted'>
+          {#if tvRelayStatus.relayUrl}
+            <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
+            <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
+              {#if copiedKey === 'tvRelay'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
+              <span>Copy URL</span>
+            </button>
+          {:else}
+            <span>Listening on port {tvRelayStatus.port}. Tap "Install Tailscale" above to get a remote Tailscale URL.</span>
           {/if}
         </div>
       </SettingCard>
@@ -997,23 +1009,25 @@
   {/if}
 
   {#if settings.remoteServer.mode === 'pc'}
-    <SettingCard title='Pair with 6-digit code' description='Press "Show pairing code" on your PC, then enter the 6 digits here to connect automatically.'>
-      <div class='d-flex flex-wrap align-items-center gap-10 mw-full'>
-        <input
-          type='text'
-          inputmode='numeric'
-          maxlength='7'
-          class='form-control bg-dark w-150 mw-full pairing-input'
-          placeholder='123456'
-          bind:value={pairingCodeInput}
-        />
-        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
-          <Link2 size='1.6rem' />
-          <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
-        </button>
+    <SettingCard title='Pair with 6-digit code' description='Enter the code from "Show pairing code" on your PC.'>
+      <div class='control-stack'>
+        <div class='d-flex input-action-row'>
+          <input
+            type='text'
+            inputmode='numeric'
+            maxlength='7'
+            class='form-control bg-dark flex-1 mw-0 pairing-input'
+            placeholder='123456'
+            bind:value={pairingCodeInput}
+          />
+          <button type='button' class='btn btn-primary d-inline-flex align-items-center justify-content-center gap-5 flex-shrink-0 text-nowrap' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
+            <Link2 size='1.5rem' />
+            <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+          </button>
+        </div>
         {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
-          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={scanningQrBusy} on:click={handleScanQr}>
-            <QrCode size='1.6rem' />
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={scanningQrBusy} on:click={handleScanQr}>
+            <QrCode size='1.5rem' />
             <span>{scanningQrBusy ? 'Opening camera…' : 'Scan QR code'}</span>
           </button>
         {/if}
@@ -1023,23 +1037,23 @@
 
   {#if isJellyfinFamily}
     <SettingCard title='Sign in with username & password' description='Signs in once and saves an access token automatically (your password is not stored). Or paste an API key below.'>
-      <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-400'>
+      <div class='control-stack'>
         <input
           type='text'
-          class='form-control bg-dark flex-1 mw-0'
+          class='form-control bg-dark w-full'
           placeholder='Username'
           autocomplete='username'
           bind:value={jfUserDraft}
         />
         <input
           type='password'
-          class='form-control bg-dark flex-1 mw-0'
+          class='form-control bg-dark w-full'
           placeholder='Password'
           autocomplete='current-password'
           bind:value={jfPassDraft}
           on:keydown={(e) => { if (e.key === 'Enter') handleJellyfinSignIn() }}
         />
-        <button type='button' class='btn btn-primary flex-shrink-0' disabled={signingInBusy || !urlDraft.trim() || !jfUserDraft.trim()} on:click={handleJellyfinSignIn}>
+        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' disabled={signingInBusy || !urlDraft.trim() || !jfUserDraft.trim()} on:click={handleJellyfinSignIn}>
           {signingInBusy ? 'Signing in…' : 'Sign in'}
         </button>
       </div>
@@ -1048,37 +1062,39 @@
 
   {#if isBasicAuthMode}
     <SettingCard title='Username & password (optional)' description='Leave blank if your NAS folder is open on your home network.'>
-      <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-400'>
+      <div class='control-stack'>
         <input
           type='text'
-          class='form-control bg-dark flex-1 mw-0'
-          placeholder='Username (optional)'
+          class='form-control bg-dark w-full'
+          placeholder='Username'
           autocomplete='off'
           bind:value={settings.remoteServer.username}
         />
-        {#if showClientPassword}
-          <input
-            type='text'
-            class='form-control bg-dark flex-1 mw-0'
-            placeholder='Password (optional)'
-            autocomplete='off'
-            bind:value={settings.remoteServer.password}
-          />
-        {:else}
-          <input
-            type='password'
-            class='form-control bg-dark flex-1 mw-0'
-            placeholder='Password (optional)'
-            autocomplete='off'
-            bind:value={settings.remoteServer.password}
-          />
-        {/if}
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
-          {#if showClientPassword}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
-        </button>
+        <div class='d-flex input-action-row'>
+          {#if showClientPassword}
+            <input
+              type='text'
+              class='form-control bg-dark flex-1 mw-0'
+              placeholder='Password'
+              autocomplete='off'
+              bind:value={settings.remoteServer.password}
+            />
+          {:else}
+            <input
+              type='password'
+              class='form-control bg-dark flex-1 mw-0'
+              placeholder='Password'
+              autocomplete='off'
+              bind:value={settings.remoteServer.password}
+            />
+          {/if}
+          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
+            {#if showClientPassword}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
+          </button>
+        </div>
       </div>
     </SettingCard>
-  {:else}
+  {:else if !simple || settings.remoteServer.mode !== 'pc'}
     <SettingCard
       title={settings.remoteServer.mode === 'plex' ? 'Plex Token (X-Plex-Token)' : (isJellyfinFamily ? 'API key / Access token' : 'Access token')}
       description={settings.remoteServer.mode === 'plex'
@@ -1114,26 +1130,28 @@
     </SettingCard>
   {/if}
 
-  <SettingCard title='Connection' description={clientState.status === 'connected' ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.` : (clientState.error || 'Test the connection or refresh the saved episode list.')}>
-    <div class='d-flex flex-wrap align-items-center gap-10'>
-      <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={testingBusy} on:click={handleTest}>
-        <KeyRound size='1.6rem' />
-        <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
-      </button>
-      <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
-        <RefreshCw size='1.6rem' />
-        <span>{refreshingBusy ? 'Refreshing…' : 'Refresh library'}</span>
-      </button>
+  <SettingCard title='Connection' description={clientState.status === 'connected' ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.` : (clientState.error || '')}>
+    <div class='control-stack'>
+      <div class='btn-pair'>
+        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={testingBusy} on:click={handleTest}>
+          <KeyRound size='1.5rem' />
+          <span>{testingBusy ? 'Testing…' : 'Test'}</span>
+        </button>
+        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
+          <RefreshCw size='1.5rem' />
+          <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
+        </button>
+      </div>
       {#if isCompanion && clientState.status === 'error' && (normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl))}
-        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={wakingBusy} on:click={handleWakePc}>
-          <Power size='1.6rem' />
+        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5' disabled={wakingBusy} on:click={handleWakePc}>
+          <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
         </button>
       {/if}
     </div>
   </SettingCard>
 
-  <SettingCard title='Stream saved episodes from server' description='When an episode is already saved on your PC or NAS, play it straight from there instead of streaming a new torrent.'>
+  <SettingCard title='Stream saved episodes from server' description='When an episode is already saved on your PC or NAS, play it straight from there instead of fetching from an external source.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='remote-prefer-stream' bind:checked={settings.remoteServer.preferRemoteStream} />
       <label for='remote-prefer-stream'>{settings.remoteServer.preferRemoteStream ? 'On' : 'Off'}</label>
@@ -1152,30 +1170,32 @@
     </SettingCard>
 
     <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
-        <div class='custom-switch fit-content'>
-          <input
-            type='checkbox'
-            id='remote-sync-profile'
-            checked={settings.remoteServer.syncProfile !== false}
-            on:change={(e) => { settings.remoteServer.syncProfile = Boolean(e.currentTarget.checked) }}
-          />
-          <label for='remote-sync-profile'>{settings.remoteServer.syncProfile !== false ? 'On' : 'Off'}</label>
+      <div class='d-flex flex-column align-items-end gap-10'>
+        <div class='d-flex align-items-center justify-content-end flex-wrap gap-10'>
+          <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
+            <CloudUpload size='1.45rem' />
+            <span>{syncingProfileBusy ? 'Syncing…' : 'Sync now'}</span>
+          </button>
+          <div class='custom-switch fit-content'>
+            <input
+              type='checkbox'
+              id='remote-sync-profile'
+              checked={settings.remoteServer.syncProfile !== false}
+              on:change={(e) => { settings.remoteServer.syncProfile = Boolean(e.currentTarget.checked) }}
+            />
+            <label for='remote-sync-profile'>{settings.remoteServer.syncProfile !== false ? 'On' : 'Off'}</label>
+          </div>
         </div>
-        <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
-          <CloudUpload size='1.5rem' />
-          <span>{syncingProfileBusy ? 'Syncing…' : 'Sync library now'}</span>
-        </button>
         {#if !SUPPORTS.isTV && onlineDevices.some((d) => d.deviceKind === 'tv')}
-          <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>
-            <Tv size='1.5rem' />
+          <button type='button' class='btn btn-primary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => tvRemoteOpen.set(true)}>
+            <Tv size='1.45rem' />
             <span>TV Remote</span>
           </button>
         {/if}
       </div>
     </SettingCard>
 
-    <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices (off by default). Machine folders and passwords stay local.'>
+    <SettingCard title='Sync settings across paired devices' description='Keeps viewing languages, quality, player preferences, and theme synced with your paired devices. Machine folders and passwords stay local.'>
       <div class='custom-switch fit-content'>
         <input
           type='checkbox'
@@ -1187,14 +1207,12 @@
       </div>
     </SettingCard>
 
-    {#if !simple}
-    <SettingCard title='Notify when new episodes finish on PC' description='Shows a notification on this device when your PC finishes downloading a new episode (off by default).'>
+    <SettingCard title='Notify when new episodes finish on PC' description='Shows a notification on this device when your PC finishes downloading a new episode.'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='remote-notify-new' bind:checked={settings.remoteNotifyNewEpisodes} />
         <label for='remote-notify-new'>{settings.remoteNotifyNewEpisodes ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
-    {/if}
   {/if}
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
@@ -1206,21 +1224,24 @@
         </div>
       </div>
     </SettingCard>
-    <SettingCard title='Smart download next episodes on Wi-Fi' description='Automatically caches the next unwatched episodes from your PC/server while on home Wi-Fi for offline commutes.'>
-      <div class='d-flex flex-wrap align-items-center gap-10'>
-        <div class='custom-switch fit-content'>
-          <input type='checkbox' id='offline-smart-prefetch' bind:checked={settings.smartPrefetchOffline} />
-          <label for='offline-smart-prefetch'>{settings.smartPrefetchOffline ? 'On' : 'Off'}</label>
-        </div>
-        {#if settings.smartPrefetchOffline}
-          <SelectMenu
-            variant='control'
-            class='bg-dark mw-180 w-180'
-            label='Episodes to pre-fetch'
-            options={PREFETCH_COUNT_OPTIONS}
-            bind:value={settings.smartPrefetchCount}
-          />
-        {/if}
+    <SettingCard
+      title='Smart download next episodes on Wi-Fi'
+      description='Automatically caches the next unwatched episodes from your PC/server while on home Wi-Fi for offline commutes.'
+      showBelow={Boolean(settings.smartPrefetchOffline)}
+    >
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='offline-smart-prefetch' bind:checked={settings.smartPrefetchOffline} />
+        <label for='offline-smart-prefetch'>{settings.smartPrefetchOffline ? 'On' : 'Off'}</label>
+      </div>
+      <div slot='below' class='d-flex flex-wrap align-items-center justify-content-between gap-10'>
+        <span class='font-size-13 text-muted'>Episodes to pre-fetch</span>
+        <SelectMenu
+          variant='control'
+          class='bg-dark w-180 mw-full'
+          label='Episodes to pre-fetch'
+          options={PREFETCH_COUNT_OPTIONS}
+          bind:value={settings.smartPrefetchCount}
+        />
       </div>
     </SettingCard>
     <SettingCard title='Auto-delete watched offline episodes' description='Removes episodes saved to this phone once you finish watching them.'>
@@ -1233,6 +1254,51 @@
 {/if}
 
 <style>
+  .control-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .btn-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .btn-pair > .btn {
+    width: 100%;
+    min-width: 0;
+  }
+  .name-port-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9rem;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .input-action-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .input-action-row > input {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+  }
+  .input-action-row > .btn:not(.btn-square) {
+    width: auto !important;
+    flex-shrink: 0;
+  }
+  .wol-panel {
+    background: var(--dark-color);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 1rem 1.2rem;
+  }
   .remote-url-row {
     display: flex;
     align-items: center;
@@ -1243,48 +1309,70 @@
     font-size: 1.1rem;
     font-weight: 600;
     padding: 0.25rem 0.6rem;
-    border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.85);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.85);
     flex-shrink: 0;
   }
   .remote-code {
     flex: 1 1 auto;
     min-width: 0;
     padding: 0.5rem 0.8rem;
-    border-radius: 0.4rem;
-    background: rgba(0, 0, 0, 0.35);
-    color: rgba(255, 255, 255, 0.92);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
+    color: hsla(var(--white-color-hsl), 0.92);
     font-size: 1.25rem;
+  }
+  .pairing-strip {
+    background: var(--dark-color);
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 1rem 1.25rem;
+  }
+  .pairing-strip-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.8rem 1.2rem;
+  }
+  .pairing-code-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
   }
   .pairing-code-pill {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 1.9rem;
+    font-size: 2rem;
     font-weight: 700;
     letter-spacing: 0.14em;
+    font-variant-numeric: tabular-nums;
     padding: 0.35rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
+  }
+  .pairing-expiry {
+    font-variant-numeric: tabular-nums;
   }
   .pairing-input {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     letter-spacing: 0.18em;
     text-align: center;
   }
-  .pairing-qr-box {
+  .pairing-qr-row {
     display: flex;
     align-items: center;
     gap: 1.2rem;
-    padding: 1rem;
-    border-radius: 0.6rem;
-    background: rgba(0, 0, 0, 0.28);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    margin-top: 0.95rem;
+    padding-top: 0.95rem;
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.07);
   }
   .pairing-qr-img {
-    width: 11.2rem;
-    height: 11.2rem;
-    border-radius: 0.4rem;
+    width: 9.6rem;
+    height: 9.6rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     flex-shrink: 0;
     image-rendering: pixelated;
   }
@@ -1304,11 +1392,11 @@
     font-variant-numeric: tabular-nums;
   }
   .wol-status-chip.is-ready {
-    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.16);
-    color: var(--completed-color, #67d453);
+    background: hsla(var(--completed-hsl), 0.16);
+    color: var(--completed-color);
   }
   .wol-status-chip.is-warn {
-    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.18);
-    color: var(--warning-color, #d4b017);
+    background: hsla(var(--warning-color-hsl), 0.18);
+    color: var(--warning-color);
   }
 </style>

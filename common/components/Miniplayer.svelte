@@ -3,6 +3,7 @@
 
   const mql = matchMedia('(min-width: 769px)')
   const isMobile = readable(!mql.matches, set => {
+    set(!mql.matches)
     const check = ({ matches }) => set(!matches)
     mql.addEventListener('change', check)
     return () => mql.removeEventListener('change', check)
@@ -10,6 +11,7 @@
 
   const smql = matchMedia('(min-width: 1300px)')
   const isSuperSmall = readable(!smql.matches, set => {
+    set(!smql.matches)
     const check = ({ matches }) => set(!matches)
     smql.addEventListener('change', check)
     return () => smql.removeEventListener('change', check)
@@ -17,6 +19,7 @@
 
   const lgmql = matchMedia('(min-width: 993px)')
   const isLg = readable(lgmql.matches, set => {
+    set(lgmql.matches)
     const check = ({ matches }) => set(matches)
     lgmql.addEventListener('change', check)
     return () => lgmql.removeEventListener('change', check)
@@ -30,6 +33,7 @@
   import { baseFontSize } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { click } from '@/modules/lib/click.js'
   import { unload } from '@/modules/torrent.js'
   import { onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
@@ -76,8 +80,8 @@
   $: playerPage = $page === page.PLAYER && (!$modal || !modal.length || !modal.exists(modal.ANIME_DETAILS))
   $: shelveTabLeft = shelved ? shelveLeft : !!(position + draggingPos).match(/left/i)
   $: {
-    if (active && !dragging && !resizing && !SUPPORTS.isPhone) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
-    else if (shelved && (playerPage || SUPPORTS.isPhone) && (!$modal || !modal.length)) unshelve()
+    if (active && !dragging && !resizing && !$phoneLayout) idleShelve(playbackPaused, $settings.autoHideMiniplayer)
+    else if (shelved && (playerPage || $phoneLayout) && (!$modal || !modal.length)) unshelve()
   }
   $: paddingTop = (() => {
     const base = (() => {
@@ -124,7 +128,7 @@
     let clampedLeft = 0
 
     function dragStart(event) {
-      if (SUPPORTS.isPhone) return
+      if ($phoneLayout) return
       clearTimeout(timeout)
       dragging = true
       touchShelveTime = 0
@@ -321,7 +325,7 @@
     } else if (!isPaused) unshelve()
   }
   function triggerShelve() {
-    if (SUPPORTS.isPhone) return
+    if ($phoneLayout) return
     const posStr = position + draggingPos
     shelveLeft = !!(posStr.match(/left/i))
     shelved = true
@@ -631,7 +635,7 @@
     height: 2.6rem;
     border: 0;
     border-radius: 0.5rem;
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     color: var(--white-color);
     padding: 0;
     cursor: pointer;
@@ -650,7 +654,7 @@
     border-radius: 0.6rem !important;
     overflow: hidden;
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+    box-shadow: 0 8px 24px hsla(var(--black-color-hsl), 0.55) !important;
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     animation: phone-mini-in 200ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
   }

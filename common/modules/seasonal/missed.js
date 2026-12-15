@@ -141,11 +141,6 @@ export async function buildDayCards (dayAnchor = Date.now()) {
       if (!byKey.has(key)) byKey.set(key, extra)
     }
     entries = [...byKey.values()]
-    // On Today while signed out, hide episodes that came out more than an hour ago.
-    if (dayStart === startOfLocalDay(now).getTime()) {
-      const cutoff = now - SIGNED_OUT_PAST_KEEP_MS
-      entries = entries.filter((entry) => !Number.isFinite(entry.airsAtMs) || entry.airsAtMs >= cutoff)
-    }
     entries = entries.filter((entry) => !shouldHideChineseAnime(entry.media, settings.value.chineseAnime))
   }
 

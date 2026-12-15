@@ -254,9 +254,9 @@ function handleTorrentRequest (opts) {
     if (opts.base64 && typeof opts.magnet === 'string' && opts.magnet.length) {
       import('@/modules/confirmDialog.js').then(async ({ askConfirm }) => {
         const ok = await askConfirm({
-          title: 'Add torrent file?',
-          message: 'An external app opened a .torrent file in Shiru. Only add torrent files from sources you trust.',
-          confirmLabel: 'Add torrent',
+          title: 'Open external media link?',
+          message: 'An external app opened a media link file in Shiru. Only add files from sources you trust.',
+          confirmLabel: 'Add',
           cancelLabel: 'Cancel'
         })
         if (ok) add(opts.magnet, null, null, null, true)
@@ -573,7 +573,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false, { eph
     }
     // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js),
     // except for ephemeral Watch Together streams which auto-delete after watching.
-    if (!ephemeral) await askDownloadFolderOnce()
+    if (!ephemeral && !(await askDownloadFolderOnce())) return
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     if (search?.clearFiles !== false) files.set([])
     if (search?.navigate !== false) page.navigateTo(page.PLAYER)
@@ -623,13 +623,11 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     const explicitHash = hash || (typeof torrentID === 'string' ? linkedMagnet(torrentID)?.hash : '')
     if (explicitHash) promoteEphemeralW2G(explicitHash)
     if (SUPPORTS.isAndroid && !SUPPORTS.isTV && !opts?.unattended && !opts?.askedAgain) {
-      const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
-      if (!(await confirmCellularStream())) return
+      const { confirmCellularMedia } = await import('@/modules/cellularGuard.js')
+      if (!(await confirmCellularMedia({ action: 'download' }))) return
     }
-    // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab: `unattended`), and an
-    // ask repeated after the engine came back (`askedAgain`: the question was dealt with the first time), never waits on it.
-    // `unattended` says who started the download and nothing else: a repeated ask keeps the one it was made with.
-    if (!opts?.unattended && !opts?.askedAgain) await askDownloadFolderOnce()
+    // A download the viewer started: asked once where downloads go. Cancelling/dismissing aborts staging.
+    if (!opts?.unattended && !opts?.askedAgain && !(await askDownloadFolderOnce())) return
     // One the app started: the viewer is asked as well (never over the player), and on an install that holds no download yet
     // nothing is sent until they answer. AutoGrab asks the same before it fetches anything (grab/enqueue.js); this is the last
     // door, so no path writes into the temporary folder unasked.

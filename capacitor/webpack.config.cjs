@@ -88,6 +88,10 @@ module.exports = [
   capacitorConfig,
   {
     ...common,
+    output: {
+      ...common.output,
+      clean: { keep: /^nodejs(\/|$)/ }
+    },
     entry: [join(__dirname, 'src', 'main', 'main.js'), ...(Array.isArray(common.entry) ? common.entry : [common.entry].filter(Boolean))]
   }
 ]

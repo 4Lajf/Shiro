@@ -172,8 +172,14 @@ export function registerSeasonalIpc (appCtx) {
       if (controller.signal.aborted) return { ok: false, reason: 'aborted', detail: FAILURE_TEXT.aborted }
       // The selected episode's files, never the post's largest file, when the caller proved a selection or named the episode
       // (`{ episodes }`: that episode's files by name). With neither, the largest file.
-      const { keep, refused } = nzbSelectionFor(opts.selection ? nzbManifestFromXml(nzb, opts.name) : null, opts.selection)
-      if (refused) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
+      const manifest = opts.selection ? nzbManifestFromXml(nzb, opts.name) : null
+      const { keep, refused } = nzbSelectionFor(manifest, opts.selection)
+      if (refused) {
+        if (manifest?.archive && opts.selection?.automatic === true) {
+          return { ok: false, reason: 'needs_extraction', detail: FAILURE_TEXT.needs_extraction }
+        }
+        return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
+      }
       const result = await downloadNzb({
         nzb,
         destDir: rootCheck.resolvedPath,

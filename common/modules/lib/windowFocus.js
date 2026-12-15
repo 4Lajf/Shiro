@@ -64,10 +64,10 @@ export function topWindow (windows, zOf) {
 export function entryControl (root, active, controls, isShown = () => true) {
   if (!root) return null
   const list = controls || []
-  const onControl = !!active && root.contains(active) && list.includes(active)
+  const onControl = !!active && root.contains(active) && list.includes(active) && isShown(active)
   if (onControl) return null
   // Inside the window but on something the arrows do not list (a row the pointer clicked): the normal move starts from there.
-  if (active && root.contains(active) && active !== root && !isFrame(active)) return null
+  if (active && root.contains(active) && active !== root && !isFrame(active) && isShown(active)) return null
   // A window may name its main control (data-dpad-entry: Show details' Watch Now): the first press lands there, not on the close
   // button in the top corner, from where Down passed the main control by (TV walk of 3 Dec).
   return list.find((c) => c?.dataset?.dpadEntry !== undefined && isShown(c)) ?? list.find((c) => isShown(c)) ?? null

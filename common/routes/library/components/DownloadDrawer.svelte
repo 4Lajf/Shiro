@@ -3,9 +3,10 @@
   import { writable } from 'simple-store-svelte'
   import { toast } from 'svelte-sonner'
   import { click } from '@/modules/lib/click.js'
-  import { matchPhrase } from '@/modules/util.js'
+  import { matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { smoothSlide, prefersReducedMotion } from '@/modules/motion.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority } from '@/modules/torrent.js'
@@ -16,7 +17,7 @@
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { applyRowSelection, pruneSelection } from '@/modules/library/downloadSelection.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
-  import { page } from '@/modules/navigation.js'
+  import { page, registerBackOverlay } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
@@ -27,6 +28,7 @@
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { waitingShows, removeWaitingShow } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { bulkDownloadJobs, cancelBulkDownloadJob } from '@/modules/seasonal/grab/bulkQueue.js'
   import { declineGrabs } from '@/modules/seasonal/grab/client.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { windowControls } from '@/modules/lib/windowFocus.js'
@@ -65,6 +67,35 @@
   let showAdvanced = false
   let scanning = false
   let scanErrors = []
+  /** @type {{ free: number, total: number } | null} */
+  let drawerDiskSpace = null
+  let lastDiskCheckAt = 0
+
+  async function refreshDrawerDiskSpace () {
+    if (SUPPORTS.isAndroid || SUPPORTS.isTV) return
+    const now = Date.now()
+    if (now - lastDiskCheckAt < 5000 && drawerDiskSpace) return
+    lastDiskCheckAt = now
+    try {
+      const target = String($settings.torrentPathNew || '').trim() || await COMMON.defaultDownloadFolder()
+      if (!target) return
+      const info = await COMMON.diskSpaceFor(target)
+      if (info && Number.isFinite(info.free) && info.free >= 0) drawerDiskSpace = info
+    } catch {}
+  }
+
+  $: pausableActiveStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && !t.paused && (t.progress ?? 0) < 1)
+  $: resumablePausedStaging = ($stagingTorrents || []).filter((t) => t?.infoHash && t.paused && (t.progress ?? 0) < 1)
+  $: hasNoSpace = ($stagingTorrents || []).some((t) => t?.noSpace)
+  $: hasBulkJobs = ($bulkDownloadJobs || []).length > 0
+
+  function pauseAllDownloads () {
+    for (const t of pausableActiveStaging) pause(t.infoHash)
+  }
+
+  function resumeAllDownloads () {
+    for (const t of resumablePausedStaging) resume(t.infoHash)
+  }
 
   // Opened from the Library's "Other downloads" figure: temporarily sort biggest first until the bar is folded again (or the user picks another sort).
   let overrideSort = null
@@ -193,18 +224,23 @@
     clearTimeout(hideDrawerTimer)
     if (appLevel) downloadDrawerVisible.value = false
   })
-  $: heading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
+  $: baseHeading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
+  $: bulkPendingTotal = ($bulkDownloadJobs || []).reduce((sum, j) => sum + Math.max(0, (j.total || 0) - (j.done || 0)), 0)
+  $: heading = hasNoSpace && activeDownloads === 0
+    ? 'Paused: not enough free space'
+    : (hasBulkJobs && baseHeading === 'No downloads' ? `Queueing ${bulkPendingTotal || 1} episode${bulkPendingTotal === 1 ? '' : 's'}…` : baseHeading)
   // Always docked on the Library page on PC; on phones, only dock above the Bottombar when something is active/present or expanded
   // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar).
   $: onLibrary = $page === page.TORRENT_MANAGER
-  $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded
-  $: visible = SUPPORTS.isPhone ? (activeDownloads > 0 || expanded || (onLibrary && hasAnyDownloadRows)) : (onLibrary || activeDownloads > 0)
+  $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded || hasBulkJobs || hasNoSpace
+  $: visible = $phoneLayout ? (activeDownloads > 0 || hasNoSpace || hasBulkJobs || expanded || (onLibrary && hasAnyDownloadRows)) : (onLibrary || activeDownloads > 0 || hasNoSpace || hasBulkJobs)
+  $: if (expanded) refreshDrawerDiskSpace()
   // On Phone, delay unmounting the drawer bar until its 340ms collapse animation finishes instead of snapping it off mid-close.
   $: if (visible) {
     if (hideDrawerTimer) { clearTimeout(hideDrawerTimer); hideDrawerTimer = null }
     mountedVisible = true
   } else if (mountedVisible) {
-    if (!SUPPORTS.isPhone || prefersReducedMotion()) {
+    if (!$phoneLayout || prefersReducedMotion()) {
       mountedVisible = false
     } else if (!hideDrawerTimer) {
       hideDrawerTimer = setTimeout(() => {
@@ -216,11 +252,12 @@
   $: if (appLevel) downloadDrawerVisible.value = visible
   $: expanded = onLibrary ? libraryOpen : open
 
-  // --- Multi-select (Ctrl/Cmd toggle, Shift range, Ctrl+A, Esc) ---
+  // --- Multi-select (Ctrl/Cmd toggle, Shift range, Ctrl+A, Esc, plus Phone Select toggle) ---
   /** @type {Set<string>} */
   let selectedHashes = new Set()
   /** @type {string | null} */
   let anchorHash = null
+  let touchSelectMode = false
 
   $: visibleEntries = [
     ...(hasLoaded && (!searchText?.length || filteredLoaded) ? [{ data: $loadedTorrent, current: true, completed: false }] : []),
@@ -234,9 +271,10 @@
     if (pruned.selected !== selectedHashes) selectedHashes = pruned.selected
     if (pruned.anchor !== anchorHash) anchorHash = pruned.anchor
   }
-  $: if (!expanded && selectedHashes.size > 0) {
+  $: if (!expanded && (selectedHashes.size > 0 || touchSelectMode)) {
     selectedHashes = new Set()
     anchorHash = null
+    touchSelectMode = false
     closeBulkMenu()
   }
   $: selectedEntries = visibleEntries.filter((entry) => selectedHashes.has(entry.data?.infoHash))
@@ -244,11 +282,12 @@
   function clearSelection () {
     selectedHashes = new Set()
     anchorHash = null
+    touchSelectMode = false
     closeBulkMenu()
   }
 
   function handleRowSelect (hash, e) {
-    const ctrl = !!(e?.ctrlKey || e?.metaKey)
+    const ctrl = !!(e?.ctrlKey || e?.metaKey) || touchSelectMode
     const shift = !!e?.shiftKey
     const next = applyRowSelection(
       { selected: selectedHashes, anchor: anchorHash },
@@ -338,7 +377,7 @@
   let bulkMenuStack = []
 
   function clampBulkMenu (clientX, clientY) {
-    const pos = clampMenuPosition(bulkMenuEl, clientX, clientY, { defaultWidth: 240, defaultHeight: 200 })
+    const pos = clampMenuPosition(bulkMenuEl, bulkMenuLayerEl, clientX, clientY)
     if (!pos) return
     bulkMenuX = pos.x
     bulkMenuY = pos.y
@@ -352,10 +391,9 @@
   // Opened with a mouse, the focus stays where it was.
   let bulkMenuByKeys = false
   const bulkMenuFocus = createMenuFocusKeeper({
-    getFrame: () => bulkMenuEl,
+    frame: () => bulkMenuEl,
     isOpen: () => bulkMenuOpen,
-    byKeys: () => bulkMenuByKeys,
-    tick
+    isByKeys: () => bulkMenuByKeys
   })
   $: bulkMenuFocus(bulkMenuOpen)
   // Into or out of a submenu the focused item is drawn away: the focus goes to the first item now shown, not to the page body
@@ -436,6 +474,7 @@
   function onDrawerKey (e) {
     if (!visible || !expanded) return
     if (bulkMenuOpen && e.key === 'Escape') {
+      e.preventDefault()
       e.stopPropagation()
       closeBulkMenu()
       return
@@ -444,6 +483,7 @@
     const inText = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)
     if (inText) return
     if (e.key === 'Escape' && selectedHashes.size > 0) {
+      e.preventDefault()
       e.stopPropagation()
       clearSelection()
       return
@@ -473,12 +513,39 @@
     toggleOpen()
     barEl?.focus({ preventScroll: true })
   }
+
+  function handleDrawerBack () {
+    if (!visible) return false
+    if (bulkMenuOpen) { closeBulkMenu(); return true }
+    if (touchSelectMode || selectedHashes.size > 0) {
+      touchSelectMode = false
+      clearSelection()
+      return true
+    }
+    if (expanded) { toggleOpen(); return true }
+    return false
+  }
+  let unregDrawerBack = null
+  $: drawerBackActive = visible && (bulkMenuOpen || touchSelectMode || selectedHashes.size > 0 || expanded)
+  $: if (drawerBackActive && !unregDrawerBack) {
+    unregDrawerBack = registerBackOverlay(handleDrawerBack)
+  } else if (!drawerBackActive && unregDrawerBack) {
+    unregDrawerBack()
+    unregDrawerBack = null
+  }
+  onDestroy(() => {
+    unregDrawerBack?.()
+    unregDrawerBack = null
+  })
 </script>
 
 <svelte:window on:keydown|capture={onDrawerKey} on:keydown={onDrawerEscape} />
 
 {#if mountedVisible}
   <div bind:this={drawerEl} transition:smoothSlide={{ duration: 180 }} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
+    {#if $phoneLayout && expanded}
+      <div class='drawer-handle-row' aria-hidden='true'><span class='drawer-handle-pill'></span></div>
+    {/if}
     <div class='drawer-bar-row d-flex align-items-center w-full flex-shrink-0'>
       <button
         type='button'
@@ -508,20 +575,40 @@
       <div class='drawer-panel-inner'>
         <div class='drawer-body overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl}>
           <div class='toolbar d-flex align-items-center mb-10 flex-wrap'>
-            <div class='input-group wm-600 flex-1'>
-              <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-              <input
-                type='search'
-                class='form-control bg-dark-very-light pl-40 rounded-1 filter-input text-truncate'
-                autocomplete='off'
-                spellcheck='false'
-                data-option='search'
-                placeholder={WORDS.filterOrPaste}
-                disabled={$loadingSession}
-                bind:value={searchText}
-              />
+            <div class='toolbar-search-row d-flex align-items-center flex-1 mw-0'>
+              <div class='input-group wm-600 flex-1'>
+                <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+                <input
+                  type='search'
+                  class='form-control bg-dark-very-light pl-40 rounded-1 filter-input text-truncate'
+                  autocomplete='off'
+                  spellcheck='false'
+                  data-option='search'
+                  placeholder={WORDS.filterOrPaste}
+                  disabled={$loadingSession}
+                  bind:value={searchText}
+                />
+              </div>
+              {#if $phoneLayout}
+                <button
+                  type='button'
+                  use:click={rescan}
+                  disabled={scanning || $loadingSession}
+                  class='toolbar-btn muted-btn tv-focus-pill toolbar-icon-btn d-flex align-items-center justify-content-center flex-shrink-0'
+                  class:cursor-wait={scanning || $loadingSession}
+                  title='Check files again'
+                  aria-label='Check files again'
+                >
+                  <RefreshCw size='1.5rem' strokeWidth='2.4' />
+                </button>
+              {/if}
             </div>
             <div class='toolbar-actions d-flex align-items-center flex-wrap'>
+              {#if drawerDiskSpace && !SUPPORTS.isAndroid && !SUPPORTS.isTV}
+                <span class='drawer-space-chip font-size-12' class:low={drawerDiskSpace.free < 5 * 1024 ** 3} title='Free space on your download drive'>
+                  {fastPrettyBytes(drawerDiskSpace.free)} free
+                </span>
+              {/if}
               <div class='sort-wrap d-flex align-items-center' title='Sort downloads'>
                 <ArrowDownWideNarrow size='1.5rem' strokeWidth='2.25' class='sort-icon' />
                 <SelectMenu
@@ -533,21 +620,56 @@
                   on:change={onSortChange}
                 />
               </div>
+              {#if pausableActiveStaging.length > 0}
+                <button
+                  type='button'
+                  use:click={pauseAllDownloads}
+                  class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
+                  title='Pause all active downloads'
+                >
+                  <Pause size='1.4rem' />
+                  <span>Pause all</span>
+                </button>
+              {/if}
+              {#if resumablePausedStaging.length > 0}
+                <button
+                  type='button'
+                  use:click={resumeAllDownloads}
+                  class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
+                  title='Resume all paused downloads'
+                >
+                  <Play size='1.4rem' />
+                  <span>Resume all</span>
+                </button>
+              {/if}
+              {#if $phoneLayout && visibleEntries.length > 0}
+                <button
+                  type='button'
+                  use:click={() => { if (touchSelectMode) clearSelection(); else touchSelectMode = true }}
+                  class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
+                  class:active={touchSelectMode}
+                  aria-pressed={touchSelectMode}
+                >
+                  <span>{touchSelectMode ? 'Done' : 'Select'}</span>
+                </button>
+              {/if}
               <label class='toolbar-btn advanced-toggle' class:on={showAdvanced}>
                 <input type='checkbox' bind:checked={showAdvanced} />
                 <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
                 <span class='toggle-label'>Advanced</span>
               </label>
-              <button
-                type='button'
-                use:click={rescan}
-                disabled={scanning || $loadingSession}
-                class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
-                class:cursor-wait={scanning || $loadingSession}
-              >
-                <RefreshCw size='1.5rem' strokeWidth='2.5' />
-                <span>Check files again</span>
-              </button>
+              {#if !$phoneLayout}
+                <button
+                  type='button'
+                  use:click={rescan}
+                  disabled={scanning || $loadingSession}
+                  class='toolbar-btn muted-btn tv-focus-pill d-flex align-items-center justify-content-center'
+                  class:cursor-wait={scanning || $loadingSession}
+                >
+                  <RefreshCw size='1.5rem' strokeWidth='2.5' />
+                  <span>Check files again</span>
+                </button>
+              {/if}
             </div>
           </div>
           {#if disableRescan}
@@ -588,6 +710,27 @@
                   <X size='1.4rem' />
                 </button>
               </div>
+            </div>
+          {/if}
+          {#if $bulkDownloadJobs.length}
+            <div class='bulk-queue-list mb-10'>
+              {#each $bulkDownloadJobs as job (job.id)}
+                <div class='bulk-queue-row d-flex flex-wrap align-items-center justify-content-between' style='gap: 0.6rem;'>
+                  <div class='d-flex flex-column mw-0 pr-10'>
+                    <span class='font-weight-semi-bold text-truncate'>Queueing {job.displayTitle}: {job.done} of {job.total}</span>
+                    <span class='font-size-12 text-muted'>
+                      {job.enqueued} started{#if job.failed > 0} · {job.failed} unavailable{/if}
+                    </span>
+                  </div>
+                  <button
+                    type='button'
+                    class='toolbar-btn muted-btn tv-focus-pill flex-shrink-0'
+                    use:click={() => cancelBulkDownloadJob(job.id)}
+                  >
+                    Cancel remaining
+                  </button>
+                </div>
+              {/each}
             </div>
           {/if}
           <div class='torrent-list'>
@@ -664,7 +807,7 @@
 <style>
   .download-drawer.global {
     position: relative;
-    box-shadow: 0 -0.4rem 1.6rem rgba(0, 0, 0, 0.25);
+    box-shadow: 0 -0.4rem 1.6rem hsla(var(--black-color-hsl), 0.25);
   }
   .drawer-bar-row {
     gap: 0.6rem;
@@ -673,6 +816,7 @@
     display: none;
   }
   .drawer-bar {
+    color: inherit;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
@@ -684,7 +828,7 @@
     transform: none !important;
   }
   .drawer-bar:hover {
-    background: rgba(255, 255, 255, 0.04) !important;
+    background: hsla(var(--white-color-hsl), 0.04) !important;
   }
   .drawer-bar:active,
   .drawer-bar.pressed {
@@ -693,7 +837,7 @@
     /* A plain lighter fill, no pressed-in shadow (owner 2026-11-02 "prefer just plain highlights"). */
     filter: none !important;
     box-shadow: none !important;
-    background: rgba(255, 255, 255, 0.06) !important;
+    background: hsla(var(--white-color-hsl), 0.06) !important;
   }
   .drawer-label {
     scale: 1 !important;
@@ -747,13 +891,31 @@
   .toolbar {
     gap: 0.75rem 2.25rem;
   }
+  .toolbar-search-row {
+    flex: 1 1 28rem;
+    min-width: 0;
+    gap: 0.6rem;
+  }
+  .toolbar-search-row > .input-group {
+    min-width: 0;
+  }
+  .toolbar-icon-btn {
+    width: 36px;
+    padding: 0;
+  }
   .filter-input {
     height: 3.2rem;
   }
-  /* The filter takes a row of its own before its hint is cut (open work 9.26: at 320 pixels the buttons left it a sliver). */
-  .toolbar > .input-group {
-    flex: 1 1 28rem;
-    min-width: 0;
+  .drawer-handle-row {
+    display: flex;
+    justify-content: center;
+    padding: 7px 0 0;
+  }
+  .drawer-handle-pill {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.22);
   }
   .toolbar-actions {
     gap: 0.75rem;
@@ -766,7 +928,7 @@
   .sort-wrap :global(.sort-icon) {
     position: absolute;
     left: 1rem;
-    color: rgba(232, 232, 234, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     pointer-events: none;
   }
   .toolbar-btn {
@@ -802,7 +964,12 @@
     box-shadow: none;
   }
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:not(:disabled):hover),
-  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select.open),
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select.open) {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+    box-shadow: none;
+    outline: none;
+  }
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
@@ -813,13 +980,39 @@
     gap: 0.8rem;
     padding: 0.75rem 1.1rem;
     border-radius: 0.5rem;
-    background: hsla(42, 74%, 48%, 0.1);
-    color: rgba(232, 232, 234, 0.86);
+    background: hsla(var(--warning-color-hsl), 0.12);
+    color: hsla(var(--white-color-hsl), 0.86);
     font-size: 1.25rem;
     line-height: 1.4;
   }
   .drawer-notice :global(.drawer-notice-icon) {
-    color: hsl(42, 88%, 68%);
+    color: var(--warning-color);
+  }
+  .drawer-space-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 3.2rem;
+    padding: 0 0.9rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .drawer-space-chip.low {
+    background: hsla(var(--warning-color-hsl), 0.14);
+    color: var(--warning-color);
+  }
+  .bulk-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .bulk-queue-row {
+    padding: 0.75rem 1.1rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    gap: 1rem;
   }
   .toolbar-btn:active:not(:disabled) {
     scale: 1 !important;
@@ -842,47 +1035,65 @@
     opacity: 0;
     pointer-events: none;
   }
-  /* Its box is hidden: a keyboard or TV remote on it rings the whole button, as on every other control. */
-  :global(:where(:root:not(.tv))) .advanced-toggle:has(input:focus-visible) {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  /* Its box is hidden: a keyboard on it rings the whole button, as on every other control (plus :focus-within fallback for WebView < 105). */
+  @supports not selector(:has(*)) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .advanced-toggle:focus-within {
+      box-shadow: inset 0 0 0 .4rem var(--white-color);
+    }
+  }
+  :global(:where(:root:not(.tv):not(.gamepad-nav))) .advanced-toggle:has(input:focus-visible) {
+    box-shadow: inset 0 0 0 .4rem var(--white-color);
   }
   /* The sort menu keeps its plain highlight, plus the ring when a keyboard is on it. */
-  :global(:where(:root:not(.tv))) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  :global(:where(:root:not(.tv):not(.gamepad-nav))) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
+    box-shadow: inset 0 0 0 .4rem var(--white-color);
   }
-  /* Native Android TV Tier 2/5 focus for DownloadDrawer controls (no legacy blue ring, works without :has()). */
-  :global(:root.tv) .drawer-bar {
+  /* Native Android TV & gamepad Tier 2/5 focus for DownloadDrawer controls (no legacy blue ring, works without :has()). */
+  :global(:root.tv) .drawer-bar,
+  :global(:root.gamepad-nav) .drawer-bar {
     transition: background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .drawer-bar:focus {
+  :global(:root.tv) .drawer-bar:focus,
+  :global(:root.gamepad-nav) .drawer-bar:focus {
     outline: none !important;
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .advanced-toggle:focus-within {
+  :global(:root.tv) .advanced-toggle:focus-within,
+  :global(:root.gamepad-nav) .advanced-toggle:focus-within {
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .sort-wrap:focus-within :global(.sort-icon) {
+  :global(:root.tv) .sort-wrap:focus-within :global(.sort-icon),
+  :global(:root.gamepad-nav) .sort-wrap:focus-within :global(.sort-icon) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .toolbar-btn.muted-btn,
   :global(:root.tv) .toolbar-btn.danger-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .toolbar-btn.muted-btn:focus {
+  :global(:root.tv) .toolbar-btn.muted-btn:focus,
+  :global(:root.gamepad-nav) .toolbar-btn.muted-btn:focus {
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
-  :global(:root.tv) .toolbar-btn.danger-btn:focus {
-    box-shadow: 0 0 0 0.2rem var(--tv-ink-focus, #0e1015), 0 0 0 0.42rem #ffffff, var(--tv-shadow-pill) !important;
+  :global(:root.tv) .toolbar-btn.danger-btn:focus,
+  :global(:root.gamepad-nav) .toolbar-btn.danger-btn:focus {
+    outline: none !important;
+    background: #e53953 !important;
+    color: #ffffff !important;
+    box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
+  }
+  :global(:root.tv) .toolbar-btn.danger-btn:focus :global(svg),
+  :global(:root.gamepad-nav) .toolbar-btn.danger-btn:focus :global(svg) {
+    color: #ffffff !important;
   }
   .toggle-track {
     position: relative;
     width: 2.6rem;
     height: 1.45rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
     flex-shrink: 0;
     transition: background 0.15s ease;
   }
@@ -896,12 +1107,12 @@
     width: 1.1rem;
     height: 1.1rem;
     border-radius: 50%;
-    background: rgba(232, 232, 234, 0.85);
+    background: hsla(var(--white-color-hsl), 0.85);
     transition: transform 0.15s ease;
   }
   .advanced-toggle.on .toggle-thumb {
     transform: translateX(1.15rem);
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
   }
   .muted-btn {
     gap: 0.45rem;
@@ -917,12 +1128,12 @@
   }
   .danger-btn {
     gap: 0.45rem;
-    background: hsl(352, 68%, 42%);
+    background: var(--danger-fill);
     border: 0;
     color: hsl(var(--white-color-hsl));
   }
   .danger-btn:hover:not(:disabled) {
-    background: hsl(352, 74%, 48%);
+    background: var(--danger-fill-hover);
     color: hsl(var(--white-color-hsl));
   }
   .danger-btn:disabled {
@@ -941,17 +1152,105 @@
   }
   .selection-count {
     font-size: 1.25rem;
-    color: rgba(255, 255, 255, 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
   }
   .selection-actions {
     gap: 0.6rem;
   }
-  /* A touch screen: the filter, sort, Advanced and Check files again are as tall as the app's other touch buttons (28 pixels). */
+  /* A touch screen: the filter, sort, Advanced and Check files again meet --phone-touch-min (36px). */
   @media (pointer: coarse) {
     .filter-input,
     .toolbar-btn,
     .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
       height: var(--button-height, 3.2rem);
+    }
+  }
+  :global(:root.phone:not(.tv)) .download-drawer.expanded {
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+    border-top-color: hsla(var(--white-color-hsl), 0.1) !important;
+  }
+  :global(:root.phone:not(.tv)) .drawer-bar {
+    padding: 10px max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px)) !important;
+    font-size: 13px;
+  }
+  :global(:root.phone:not(.tv)) .download-drawer.expanded .drawer-bar {
+    padding-top: 6px !important;
+    padding-bottom: 8px !important;
+  }
+  @media (max-width: 380px) {
+    :global(:root.phone:not(.tv)) .drawer-label {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      line-height: 1.3;
+    }
+  }
+  :global(:root.phone:not(.tv)) .drawer-body {
+    padding-left: max(14px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(14px, var(--safe-area-right, 0px)) !important;
+    padding-bottom: max(16px, var(--safe-area-gesture-bottom, 0px)) !important;
+    max-height: 68vh;
+    max-height: 68dvh;
+  }
+  :global(:root.phone:not(.tv)) .toolbar {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-search-row {
+    flex: none;
+    width: 100%;
+    gap: 6px;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-actions {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px !important;
+    padding-bottom: 2px;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-actions::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-actions > * {
+    flex-shrink: 0;
+  }
+  :global(:root.phone:not(.tv)) .filter-input {
+    min-height: 36px;
+    height: 36px;
+    font-size: 13.5px;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-btn,
+  :global(:root.phone:not(.tv)) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select),
+  :global(:root.phone:not(.tv)) .waiting-list button {
+    min-height: 34px;
+    height: 34px;
+    font-size: 12px !important;
+    padding-left: 10px;
+    padding-right: 10px;
+    white-space: nowrap;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-icon-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  :global(:root.phone:not(.tv)) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+    padding-left: 30px;
+  }
+  :global(:root.phone:not(.tv)) .toolbar-btn.active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone:not(.tv)) .download-drawer:not(.global) .drawer-body {
+      max-height: 65vh;
+      max-height: 65dvh;
     }
   }
   /* A touch screen: the folded Downloads bar is as tall as the app's other touch buttons (it was 33 pixels on a phone; review of 3 Dec). */

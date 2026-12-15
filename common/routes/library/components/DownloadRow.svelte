@@ -33,7 +33,9 @@
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getId } from '@/modules/anime/animehash.js'
-  import { modal, page, registerBackOverlay } from '@/modules/navigation.js'
+  import { modal, page, requestedSettingsTab, registerBackOverlay } from '@/modules/navigation.js'
+  import { pickDownloadFolder } from '@/modules/downloadFolder.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
   import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
@@ -577,8 +579,8 @@
          everywhere, like the countdown line"): the row around it does not open or close for that click (tipPress.js). -->
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined}>{statusLabel}</span>
-    <span class='row-stat speed'>{downLabel}</span>
-    <span class='row-stat eta'>{etaLabel}</span>
+    <span class='row-stat speed' class:dash-empty={downLabel === '-'}>{downLabel}</span>
+    <span class='row-stat eta' class:dash-empty={etaLabel === '-'}>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
     <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }}>
       {#if canPause || canResume}
@@ -606,6 +608,16 @@
 
   {#if besideLine}
     <div class='row-detail'><p class='row-note'>{besideLine}</p></div>
+  {/if}
+
+  {#if data.noSpace && !completed}
+    <div class='row-detail d-flex flex-wrap align-items-center' style='gap: 0.6rem;' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
+      <p class='episode-warning mb-0'>Free up space on this drive or choose another download folder, then press Resume.</p>
+      {#if !SUPPORTS.isAndroid && !SUPPORTS.isTV}
+        <button type='button' class='btn btn-sm bg-dark-very-light text-white border-0' use:click={() => pickDownloadFolder()}>Change folder</button>
+      {/if}
+      <button type='button' class='btn btn-sm bg-dark-very-light text-white border-0' use:click={() => { requestedSettingsTab.set('Client'); page.navigateTo(page.SETTINGS) }}>Storage settings</button>
+    </div>
   {/if}
 
   <!-- A release its site has removed (most often a fake that was taken down): the row says so; nothing is deleted. -->
@@ -755,21 +767,21 @@
     transition: background 0.15s ease;
   }
   .torrent-card.option:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: hsla(var(--white-color-hsl), 0.05);
   }
   .torrent-card:active:not(.not-reactive),
   .torrent-card.pressed:not(.not-reactive) {
-    background: rgba(255, 255, 255, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .torrent-card.current {
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   /* Plain lighter fill for selected rows (owner 2026-11-02: "prefer just plain highlights", no coloured bar or glow). */
   .torrent-card.selected {
-    background: rgba(255, 255, 255, 0.13);
+    background: hsla(var(--white-color-hsl), 0.13);
   }
   .torrent-card.selected:hover {
-    background: rgba(255, 255, 255, 0.17);
+    background: hsla(var(--white-color-hsl), 0.17);
   }
   .row-line {
     display: flex;
@@ -793,7 +805,7 @@
     border: 0;
     border-radius: 0.3rem;
     background: transparent;
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
@@ -806,8 +818,8 @@
     transform: rotate(90deg);
   }
   .row-toggle:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .row-name {
     flex: 1;
@@ -818,11 +830,11 @@
   }
   .title-text {
     font-weight: 600;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .file-text {
     margin-left: 0.6rem;
-    color: rgba(255, 255, 255, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
   .ep-badge {
     display: inline-flex;
@@ -845,37 +857,37 @@
     font-weight: 600;
   }
   .priority-badge.high {
-    background: hsla(145, 55%, 40%, 0.28);
-    color: #8fdfb0;
+    background: hsla(var(--completed-hsl), 0.2);
+    color: var(--completed-color);
   }
   .priority-badge.low {
-    background: hsla(30, 40%, 40%, 0.28);
-    color: #e0c090;
+    background: hsla(var(--warning-color-hsl), 0.2);
+    color: var(--planning-color);
   }
   .row-track {
     flex-shrink: 0;
     width: 9rem;
     height: 0.4rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     overflow: hidden;
   }
   .row-fill {
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: var(--current-color, #3db4f2);
+    background: var(--current-color);
     transition: width 0.2s ease;
   }
   .row-fill.done {
-    background: var(--completed-color, #67d453);
+    background: var(--completed-color);
   }
   .row-fill.paused {
-    background: #9a9aa3;
+    background: hsla(var(--white-color-hsl), 0.52);
   }
   .row-stat {
     flex-shrink: 0;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -884,7 +896,7 @@
   .row-stat.pct {
     width: 5rem;
     text-align: right;
-    color: rgba(255, 255, 255, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   /* Wide enough for the longer status lines on two rows ("Looking for people who have it"); the short words sit as before. */
   .row-stat.status {
@@ -919,11 +931,11 @@
     width: 2.6rem;
     height: 2.6rem;
     border-radius: 0.4rem;
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .menu-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   /* A finger: Pause, More and the fold arrow are as large as the app's other touch buttons (22 and 17 pixels on a phone; the fold
      arrow was still 31 pixels, review of 3 Dec). A phone's row has the room: its name is on a line of its own. */
@@ -950,7 +962,7 @@
   .row-note {
     margin: 0;
     font-size: 1.2rem;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
   }
   .row-advanced {
     display: flex;
@@ -958,11 +970,11 @@
     gap: 0.3rem 1.6rem;
     padding: 0 0 0.7rem 2.8rem;
     font-size: 1.15rem;
-    color: rgba(255, 255, 255, 0.75);
+    color: hsla(var(--white-color-hsl), 0.75);
     font-variant-numeric: tabular-nums;
   }
   .adv-label {
-    color: rgba(255, 255, 255, 0.4);
+    color: hsla(var(--white-color-hsl), 0.4);
   }
   .adv-after {
     margin-left: 0.4rem;
@@ -971,8 +983,8 @@
     margin: 0;
     padding: 0.4rem 0.55rem;
     border-radius: 0.35rem;
-    background: hsla(30, 60%, 40%, 0.18);
-    color: #e6c48f;
+    background: hsla(var(--warning-color-hsl), 0.18);
+    color: var(--planning-color);
     font-size: 1.1rem;
     line-height: 1.35;
   }
@@ -1015,18 +1027,18 @@
   .episode-track {
     height: 0.4rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     overflow: hidden;
   }
   .episode-fill {
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: var(--current-color, #3db4f2);
+    background: var(--current-color);
     transition: width 0.2s ease;
   }
   .episode-fill.done {
-    background: var(--completed-color, #67d453);
+    background: var(--completed-color);
   }
   .episode-play,
   .episode-fix,
@@ -1038,7 +1050,7 @@
     border: 0;
     border-radius: 0.3rem;
     background: transparent;
-    color: rgba(255, 255, 255, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
@@ -1047,8 +1059,8 @@
   .episode-play:hover,
   .episode-fix:hover,
   .episode-drop:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   /* A finger: the episode lines, notes and numbers read at the app's touch text size, and Play, Change episode, Stop and
      "Download this file too" are as large as its other touch buttons (9.5 pixel text and 17 pixel buttons on a phone;
@@ -1076,36 +1088,31 @@
       min-height: 4.2rem;
     }
   }
+  /* Narrow viewports & phones: stack rows cleanly below 720px so status/progress never vanish between 576px and 720px. */
   @media (max-width: 720px) {
-    .row-track,
-    .row-stat.status {
-      display: none;
-    }
-  }
-  /* A phone: the name takes a line of its own, lined up with the row's other text, and the numbers and buttons go under it; on one
-     line with them it was cut to three letters (look of 3 Dec). */
-  @media (max-width: 575px) {
     .row-line {
       flex-wrap: wrap;
-      row-gap: 0.2rem;
-    }
-    .row-name {
-      order: -1;
-      flex: 1 0 100%;
-      padding-left: 2.8rem;
-    }
-  }
-  /* A phone: two even lines, the name with room above it, and under it the state, the numbers and the buttons at the right edge;
-     the fixed desktop columns pushed the buttons onto a third line and hid whether a row was paused or sharing (look of 3 Dec). */
-  @media (max-width: 575px) {
-    .row-line {
+      row-gap: 0.35rem;
       padding: 0.6rem 0;
     }
     .row-name {
+      order: -1;
+      flex: 1 1 0;
+      min-width: 0;
       padding-left: 0;
     }
     .row-toggle-spacer {
       display: none;
+    }
+    .row-track {
+      order: 10;
+      flex: 1 0 100%;
+      width: 100%;
+      margin-top: 0.25rem;
+    }
+    .row-stat.pct {
+      order: 1;
+      flex-basis: auto;
     }
     .row-stat.pct,
     .row-stat.speed,
@@ -1113,31 +1120,39 @@
       width: auto;
       text-align: left;
     }
+    .row-stat.speed.dash-empty,
+    .row-stat.eta.dash-empty {
+      display: none;
+    }
     .row-stat.status {
+      order: 2;
       display: block;
       width: auto;
-      white-space: nowrap;
+      min-width: 0;
+      white-space: normal;
+    }
+    .row-stat.speed { order: 3; }
+    .row-stat.eta { order: 4; }
+    .row-line::after {
+      content: '';
+      order: 0;
+      flex-basis: 100%;
+      height: 0;
     }
     .menu-slot {
+      order: -1;
       margin-left: auto;
     }
-    /* A row with episodes: its fold arrow sits before the name on the first line, so the second holds only the numbers and
-       the buttons (the arrow there pushed Pause and More onto a third line; look of 3 Dec). */
     .row-toggle {
       order: -2;
     }
-    /* The name takes the rest of the line beside the fold arrow and its gap (the larger touch arrow too; review of 3 Dec). */
     .row-toggle ~ .row-name {
-      flex: 1 1 calc(100% - 5rem);
+      flex: 1 1 0;
     }
-    /* The lines under a row use the whole width, as the name does (review of 4 Dec). */
     .row-detail,
     .row-advanced {
       padding-left: 0;
     }
-    /* An episode line flows instead of the desktop columns: the name as long as it fits, its size and state beside it, the
-       buttons at the right edge, and "Download this file too" on a line of its own; in the columns the name was cut to one
-       letter and the size and state broke over two lines (review of 4 Dec). */
     .episode-row {
       display: flex;
       flex-wrap: wrap;
@@ -1156,13 +1171,79 @@
     .episode-pct {
       white-space: nowrap;
     }
-    /* The first button of the line: Play, or Stop when the file has no Play (its two spacers come before it). */
     .episode-play,
     .episode-drop-spacer + .episode-drop-spacer + .episode-drop {
       margin-left: auto;
     }
     .episode-bring {
       flex: 1 1 100%;
+    }
+  }
+  :global(:root.phone:not(.tv)) .torrent-card {
+    background: var(--dark-color);
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 2px 10px 4px;
+    margin-bottom: 6px;
+  }
+  :global(:root.phone:not(.tv)) .torrent-card.selected {
+    background: var(--gray-color-light);
+  }
+  :global(:root.phone:not(.tv)) .row-line {
+    gap: 6px;
+    row-gap: 4px;
+    min-height: 0;
+    padding: 8px 0 6px;
+    font-size: 13px;
+  }
+  :global(:root.phone:not(.tv)) .row-toggle {
+    width: 22px;
+    height: 22px;
+    margin-left: -4px;
+  }
+  :global(:root.phone:not(.tv)) .row-stat {
+    font-size: 11.5px;
+    color: hsla(var(--white-color-hsl), 0.68);
+  }
+  :global(:root.phone:not(.tv)) .row-stat.pct {
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-weight: 600;
+  }
+  :global(:root.phone:not(.tv)) .row-track {
+    margin-top: 4px;
+    height: 3px;
+  }
+  :global(:root.phone:not(.tv)) .menu-slot {
+    gap: 2px;
+  }
+  :global(:root.phone:not(.tv)) .menu-btn {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  :global(:root.phone:not(.tv)) .episode-bring,
+  :global(:root.phone:not(.tv)) .row-note .btn {
+    min-height: var(--phone-touch-min, 36px);
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone:not(.tv)) .episode-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem 0.8rem;
+    }
+    :global(:root.phone:not(.tv)) .episode-track,
+    :global(:root.phone:not(.tv)) .episode-drop-spacer {
+      display: none;
+    }
+    :global(:root.phone:not(.tv)) .episode-name {
+      flex: 1 1 auto;
+      min-width: 6rem;
+    }
+    :global(:root.phone:not(.tv)) .episode-play,
+    :global(:root.phone:not(.tv)) .episode-drop-spacer + .episode-drop-spacer + .episode-drop {
+      margin-left: auto;
     }
   }
   /* A TV: the download rows read from a sofa (12.5 pixels at 960). */

@@ -17,7 +17,7 @@
     width: calc(var(--spinner-size) * 5 / 6);
     height: calc(var(--spinner-size) * 5 / 6);
     margin: calc(var(--spinner-size) / 12);
-    border: max(2px, calc(var(--spinner-size) / 10)) solid rgba(255, 255, 255, 0.25);
+    border: max(2px, calc(var(--spinner-size) / 10)) solid hsla(var(--white-color-hsl), 0.25);
     border-top-color: currentColor;
     border-radius: 50%;
     vertical-align: middle;

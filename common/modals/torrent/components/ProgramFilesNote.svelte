@@ -11,5 +11,5 @@
 {#if note}
   <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
   <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-  <div class='text-warning-dim d-flex align-items-center program-files' title={note.files} tabindex='0'>{note.line}</div>
+  <div class='text-warning d-flex align-items-center program-files' title={note.files} tabindex='0'>{note.line}</div>
 {/if}

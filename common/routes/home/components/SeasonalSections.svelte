@@ -7,6 +7,7 @@
   import { status } from '@/modules/networking.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
@@ -14,6 +15,7 @@
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
   import TodayTimelineRow from './TodayTimelineRow.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { SIGNED_OUT_PAST_KEEP_MS } from '@/modules/seasonal/missed.js'
   import { openScheduleForDay } from '@/modules/seasonal/scheduleStores.js'
   import { computeHomeRowPlan } from '@/modules/homeLayout.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -42,6 +44,7 @@
     refreshGrabQueue
   } from '@/modules/seasonal/grab/client.js'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+  import { waitingShows } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { backlogNoticeWords } from '@/modules/seasonal/grab/behindBacklog.js'
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
@@ -161,16 +164,30 @@
 
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
+  $: timelineHasScheduleCredit = (() => {
+    const credited = $scheduleCredited
+    if (!credited) return false
+    const now = Date.now()
+    const inTimeline = [
+      ...visibleTodayCards,
+      ...($airingCards || []).filter((c) => signedIn || !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= now - SIGNED_OUT_PAST_KEEP_MS),
+      ...(rowPlan?.combineMode !== 'none' ? ($catchUpCards || []) : [])
+    ]
+    return inTimeline.some((c) => c?.media?.id && !!credited[c.media.id])
+  })()
   $: missedLoaded = $missedStatus === 'ready' || $missedStatus === 'error'
   $: todayLoaded = ($todayStatus === 'ready' || $todayStatus === 'error') && missedLoaded
   $: seasonalLoaded = todayLoaded
-  $: todayIdSet = new Set(($todayCards || []).map((c) => c?.media?.id).filter(Boolean))
-  $: upcomingCount = ($airingCards || []).filter((c) => !todayIdSet.has(c?.media?.id)).length
+  $: visibleTodayCards = signedIn
+    ? ($todayCards || [])
+    : ($todayCards || []).filter((c) => !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= Date.now() - SIGNED_OUT_PAST_KEEP_MS)
+  $: todayIdSet = new Set(visibleTodayCards.map((c) => c?.media?.id).filter(Boolean))
+  $: upcomingCount = ($airingCards || []).filter((c) => !todayIdSet.has(c?.media?.id) && (signedIn || !Number.isFinite(c?.airsAtMs) || c.airsAtMs >= Date.now() - SIGNED_OUT_PAST_KEEP_MS)).length
 
   $: rowPlan = computeHomeRowPlan({
     signedIn,
     airingCount: $airingCards.length,
-    todayCount: $todayCards.length,
+    todayCount: visibleTodayCards.length,
     upcomingCount,
     catchUpCount: $catchUpCards.length,
     loaded: seasonalLoaded,
@@ -251,7 +268,7 @@
   }
 </script>
 
-<svelte:window on:pointerdown={closeBacklogOutside} on:keydown={(e) => { if (e.key === 'Escape') backlogNoteOpen = false }} />
+<svelte:window on:pointerdown={closeBacklogOutside} on:keydown={(e) => { if (e.key === 'Escape' && backlogNoteOpen) { e.preventDefault(); e.stopPropagation(); backlogNoteOpen = false } }} />
 
 <!-- Adaptive top sections under the hero banner: Today, Continue Watching, and slotted New episodes reorder cleanly for seasonal vs non-airing viewers. -->
 <div class="seasonal-sections pt-20">
@@ -363,6 +380,16 @@
                     <span class="state-dot state-dot-active" aria-hidden="true" />
                     <span>Searching…</span>
                   </span>
+                {:else}
+                  <button
+                    type="button"
+                    class="toolbar-state toolbar-state-btn active"
+                    use:click={runGrabCheck}
+                    title="Automatic downloads are active. Click to check for new episodes now."
+                  >
+                    <span class="state-dot state-dot-active" aria-hidden="true" />
+                    <span>Auto-download on{#if $waitingShows.length > 0} · {$waitingShows.length} waiting{/if}</span>
+                  </button>
                 {/if}
                 <!-- A TV keeps nothing it plays, so it offers no downloads (R528, review of 4 Dec). -->
                 {#if !SUPPORTS.isTV}
@@ -398,7 +425,7 @@
             </svelte:fragment>
           </TodayTimelineRow>
 
-          {#if Object.keys($scheduleCredited).length}
+          {#if timelineHasScheduleCredit}
             <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
             <div class="text-muted font-size-12 mb-20 schedule-credit">
               Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="btn btn-link text-muted p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
@@ -423,8 +450,8 @@
                   >
                     <span>More</span>
                   </button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
                 </div>
               {/if}
             </div>
@@ -477,7 +504,7 @@
     text-decoration: none;
   }
   .catchup-title-btn:hover {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .catchup-controls {
     gap: 0.5rem;
@@ -485,20 +512,20 @@
   .more-btn {
     padding: 0.3rem 0.9rem;
     border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
     font-size: 1.25rem;
     font-weight: 600;
     text-decoration: none;
   }
   .more-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff !important;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .quiet-line {
     gap: 0.5rem 1rem;
     padding: 0.8rem 1.2rem;
     border-radius: 0.6rem;
-    background: rgba(255, 255, 255, 0.05);
+    background: hsla(var(--white-color-hsl), 0.05);
     font-size: 1.4rem;
   }
   .signin-dismiss {
@@ -512,13 +539,13 @@
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
     cursor: pointer;
     flex-shrink: 0;
   }
   .signin-dismiss:hover {
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
   @media (pointer: coarse) {
@@ -548,8 +575,8 @@
     align-items: center;
     gap: 0.7rem;
     border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
-    color: #a7a8ac;
+    background: hsla(var(--white-color-hsl), 0.06);
+    color: var(--dm-muted-text-color);
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1;
@@ -564,15 +591,15 @@
     transition: background 0.15s ease, color 0.15s ease;
   }
   .toolbar-state-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl));
   }
   .toolbar-state-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
   }
   .toolbar-state.active {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .state-dot {
     flex: none;
@@ -581,13 +608,13 @@
     border-radius: 50%;
   }
   .state-dot-off {
-    border: 0.15rem solid rgba(255, 255, 255, 0.36);
+    border: 0.15rem solid hsla(var(--white-color-hsl), 0.36);
   }
   .toolbar-state-btn:hover .state-dot-off {
-    border-color: rgba(255, 255, 255, 0.65);
+    border-color: hsla(var(--white-color-hsl), 0.65);
   }
   .state-dot-active {
-    background: var(--current-color, #3db4f2);
+    background: var(--current-color);
   }
 
   /* Backlog guard (Option 3: calm status dot in Shiru's dark chrome + anchored note popover) */
@@ -605,8 +632,8 @@
     gap: 0.7rem;
     border: 0;
     border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.06);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1;
@@ -618,7 +645,7 @@
   }
   .backlog-dot-btn:hover,
   .backlog-dot-btn[aria-expanded='true'] {
-    background: rgba(255, 255, 255, 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
   }
   .backlog-dot-btn:focus:not(:focus-visible),
   .backlog-solid-btn:focus:not(:focus-visible) {
@@ -630,18 +657,18 @@
     width: 0.8rem;
     height: 0.8rem;
     border-radius: 50%;
-    background: #f6c443;
+    background: var(--warning-color);
   }
   .backlog-muted {
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
     font-variant-numeric: tabular-nums;
   }
   .backlog-slot :global(.backlog-chev) {
-    color: #a7a8ac;
-    transition: rotate 0.15s ease;
+    color: var(--dm-muted-text-color);
+    transition: transform 0.15s ease;
   }
   .backlog-slot :global(.backlog-chev.open) {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   .backlog-popover {
     position: absolute;
@@ -649,11 +676,12 @@
     right: 0;
     z-index: 30;
     width: 27.6rem;
+    max-width: calc(100vw - 2.8rem);
     padding: 1.2rem 1.2rem 1.2rem 1.3rem;
     border-radius: 0.75rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.58);
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12);
+    box-shadow: 0 1.2rem 3.4rem hsla(var(--black-color-hsl), 0.58);
     white-space: normal;
   }
   .backlog-popover h4 {
@@ -661,16 +689,16 @@
     font-size: 1.35rem;
     font-weight: 700;
     line-height: 1.25;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .backlog-popover p {
     margin: 0.5rem 0 1.2rem;
     font-size: 1.2rem;
     line-height: 1.45;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
   .backlog-popover p b {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -682,7 +710,7 @@
     gap: 0.6rem;
     border: 0;
     border-radius: 0.45rem;
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
     color: hsl(var(--dark-color-hsl));
     font-size: 1.2rem;
     font-weight: 800;
@@ -692,7 +720,7 @@
     transition: background 0.15s ease;
   }
   .backlog-solid-btn:hover {
-    background: #e6e7ea;
+    background: hsla(var(--white-color-hsl), 0.86);
   }
   :global(:root.tv) .catchup-title-btn {
     border-radius: 0.65rem;
@@ -706,7 +734,8 @@
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
     opacity: 1 !important;
   }
-  :global(:root.tv) .backlog-solid-btn:focus {
+  :global(:root.tv) .backlog-solid-btn:focus,
+  :global(:root.gamepad-nav) .backlog-solid-btn:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -720,6 +749,9 @@
   :global(:root.phone) .seasonal-sections {
     padding-top: 8px !important;
   }
+  :global(:root.phone) .releases-slot-wrap.mb-20 {
+    margin-bottom: 10px !important;
+  }
   :global(:root.phone) .seasonal-sections > .px-20 {
     padding-inline: 14px !important;
   }
@@ -731,18 +763,27 @@
     display: none !important;
   }
   :global(:root.phone) .more-btn {
-    height: 26px !important;
-    min-height: 26px !important;
+    position: relative;
+    height: 28px !important;
+    min-height: 28px !important;
     padding: 0 10px !important;
     border-radius: 0.4rem !important;
     font-size: 12px !important;
+  }
+  :global(:root.phone) .more-btn::after {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: -4px;
+    bottom: -5px;
+    left: -4px;
   }
   :global(:root.phone) .phone-signin-wrap {
     padding-inline: 14px !important;
   }
   :global(:root.phone) .phone-signin-row {
     flex-wrap: nowrap !important;
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 6px 6px 12px;
     margin-bottom: 12px !important;
     border: 0 !important;
@@ -754,22 +795,22 @@
   :global(:root.phone) .signin-text {
     flex: 1 1 auto;
     min-width: 0;
-    color: hsla(0, 0%, 100%, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   :global(:root.phone) .phone-signin-cta {
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 11px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 12px !important;
     border-radius: 0.4rem !important;
     background: var(--dark-color-very-light) !important;
-    color: #fff !important;
+    color: hsl(var(--white-color-hsl)) !important;
     font-weight: 600 !important;
-    font-size: 12px !important;
+    font-size: 12.5px !important;
     flex-shrink: 0;
   }
   :global(:root.phone) .signin-dismiss {
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     margin-left: 0;
   }
   :global(:root.phone) .signin-dismiss :global(svg) {

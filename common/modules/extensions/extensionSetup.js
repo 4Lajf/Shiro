@@ -76,19 +76,43 @@ export function getExtensionSetupSpec (extension) {
 }
 
 /**
- * Determine whether Shiru should automatically open first-time setup for an extension.
+ * Determine whether Shiru should automatically open setup for an extension.
  *
- * - Never opens for extensions without a `setup` block.
- * - Opens only when the extension is enabled and `setupDone` is not yet true.
+ * - Never opens for extensions without a `setup` block or when disabled.
+ * - On explicit enable (`onEnable: true`) for an extension with a supported `localIndex`,
+ *   prompts whenever the search index is not yet downloaded (or downloading) on this device,
+ *   even if the user previously skipped or finished setup without downloading it.
+ * - Never auto-prompts to download the local index when it is already downloaded (`seedReady`)
+ *   or currently downloading (`seedImporting`).
+ * - On passive/startup checks (`onEnable: false`), opens only when `setupDone` is not yet true.
  *
  * @param {Record<string, any> | null | undefined} extension
  * @param {Record<string, any> | null | undefined} extensionState
+ * @param {{
+ *   onEnable?: boolean,
+ *   localIndexSupported?: boolean,
+ *   seedReady?: boolean,
+ *   seedImporting?: boolean
+ * }} [options]
  * @returns {boolean}
  */
-export function shouldPromptExtensionSetup (extension, extensionState) {
-  if (!getExtensionSetupSpec(extension)) return false
+export function shouldPromptExtensionSetup (extension, extensionState, options = {}) {
+  const spec = getExtensionSetupSpec(extension)
+  if (!spec) return false
   if (!extensionState || typeof extensionState !== 'object') return false
   if (!extensionState.enabled) return false
+
+  const hasLocalIndex = !!spec.localIndex && options.localIndexSupported !== false
+  if (!hasLocalIndex && spec.fields.length === 0) return false
+
+  const indexReady = Boolean(options.seedReady)
+  const indexDownloading = Boolean(options.seedImporting)
+
+  if (hasLocalIndex) {
+    if (indexReady || indexDownloading) return false
+    if (options.onEnable) return true
+  }
+
   return extensionState.setupDone !== true
 }
 

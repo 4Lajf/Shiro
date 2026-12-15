@@ -29,7 +29,7 @@
     { token: '--dropped-color', name: 'Dropped', note: 'Dropped show' },
     { token: '--warning-color', name: 'Warning', note: 'Delays, ratings, local disk' },
     { token: '--notify-color', name: 'Notify', note: 'Notification accent' },
-    { token: '--tertiary-color', name: 'Control accent', note: 'Checkboxes, switches, keyboard focus ring' },
+    { token: '--tertiary-color', name: 'Control accent', note: 'Checkboxes, toggle switches' },
     { token: '--accent-color', name: 'Brand accent', note: 'Small active icon accents only' }
   ]
 
@@ -421,20 +421,20 @@
     color: hsl(var(--white-color-hsl));
   }
   .dc-btn-danger-quiet {
-    background: hsla(352, 68%, 42%, 0.16);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.16);
+    color: var(--danger-ink);
   }
   .dc-btn-danger-quiet:not(:disabled):hover,
   .dc-btn-danger-quiet:not(:disabled):focus-visible {
-    background: hsla(352, 68%, 42%, 0.28);
+    background: hsla(var(--danger-fill-hsl), 0.28);
   }
   .dc-btn-danger {
-    background: hsl(352, 68%, 42%);
-    color: #fff;
+    background: var(--danger-fill);
+    color: hsl(var(--white-color-hsl));
   }
   .dc-btn-danger:not(:disabled):hover,
   .dc-btn-danger:not(:disabled):focus-visible {
-    background: hsl(352, 74%, 48%);
+    background: var(--danger-fill-hover);
   }
 
   .dc-tab {
@@ -531,14 +531,14 @@
   @supports (color: color-mix(in srgb, red, blue)) {
     .dc-note-chip {
       background: color-mix(in srgb, var(--note-hue) 16%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+      color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
     }
     .dc-note-chip:hover {
       background: color-mix(in srgb, var(--note-hue) 26%, transparent);
     }
     .dc-note-chip.on {
       background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-      color: #fff;
+      color: hsl(var(--white-color-hsl));
     }
   }
 
@@ -550,9 +550,9 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--chip-hue, #ffffff) 20%, transparent);
-    color: var(--chip-hue, #ffffff);
-    color: color-mix(in srgb, var(--chip-hue, #ffffff) 55%, #ffffff);
+    background: color-mix(in srgb, var(--chip-hue, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: var(--chip-hue, hsl(var(--white-color-hsl)));
+    color: color-mix(in srgb, var(--chip-hue, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
     font-size: 1.15rem;
     font-weight: 700;
     line-height: 1;

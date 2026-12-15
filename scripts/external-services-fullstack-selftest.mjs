@@ -462,10 +462,19 @@ try {
   assert.equal(anilistDb.get(154587).status, 'COMPLETED', 'Final ep marked COMPLETED on AniList')
   assert.equal(malDb.get(52991).status, 'completed', 'Final ep cross-synced as completed on MAL')
 
+  const waitFor = async (fn, ms = 3000) => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (fn()) return true
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    return Boolean(fn())
+  }
+
   // A6. AniList ToggleFavourite + flush executed mutation queue must NOT double-toggle/undo!
   anilistToggleFavCalls = 0
   anilistClient.favourite({ id: 154587, isFavourite: true })
-  await new Promise((r) => setTimeout(r, 150))
+  await waitFor(() => anilistToggleFavCalls >= 1, 2000)
   assert.equal(anilistToggleFavCalls, 1, 'ToggleFavourite sent once')
   assert.equal(mediaCache.value[154587].isFavourite, true)
   // Trigger flush of already-executed favourite mutation: must ONLY update local cache, NEVER send a 2nd ToggleFavourite!
@@ -478,7 +487,7 @@ try {
   anilistClient.mutationQueue.enqueue('favourite', 154587, { id: 154587, isFavourite: true }, true, null, true)
   status.set('offline')
   status.set('online')
-  await new Promise((r) => setTimeout(r, 150))
+  await new Promise((r) => setTimeout(r, 350))
   assert.equal(anilistToggleFavCalls, 1, 'Flushing executed favourite mutation did NOT send a second ToggleFavourite undo mutation!')
 
   // A7. AniList Following, Following Activity, detailsExtra, and listEntry fresh read
@@ -500,15 +509,6 @@ try {
   assert.equal(okDel?.data?.DeleteMediaListEntry?.deleted, true)
   assert.equal(anilistDb.has(154587), false, 'AniList server deleted entry')
   assert.equal(mediaCache.value[154587].mediaListEntry, undefined, 'Local mediaListEntry cleared after real delete')
-
-  const waitFor = async (fn, ms = 3000) => {
-    const end = Date.now() + ms
-    while (Date.now() < end) {
-      if (fn()) return true
-      await new Promise((r) => setTimeout(r, 40))
-    }
-    return Boolean(fn())
-  }
 
   // A9. Offline AniList mutation queue + automatic replay on reconnect
   status.set('offline')

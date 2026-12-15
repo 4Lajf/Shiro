@@ -273,8 +273,11 @@ contextBridge.exposeInMainWorld('torrent', {
   }
 })
 
-const _isDev = process.env.NODE_ENV?.trim() === 'development'
-const _rawEmulate = _isDev ? String(process.env.SHIRU_EMULATE || '').trim().toLowerCase() : ''
+const _argv = Array.isArray(process.argv) ? process.argv : []
+const _isDev = _argv.includes('--shiru-dev')
+const _rawEmulate = _isDev
+  ? String((_argv.find((a) => typeof a === 'string' && a.startsWith('--shiru-emulate=')) || '').slice('--shiru-emulate='.length)).trim().toLowerCase()
+  : ''
 const _emulate = (_rawEmulate === 'mobile' || _rawEmulate === 'tv') ? _rawEmulate : ''
 
 contextBridge.exposeInMainWorld('common', {
@@ -322,11 +325,22 @@ contextBridge.exposeInMainWorld('common', {
     ipcRenderer.on('common:onLibraryFoldersChanged', handler)
     return () => ipcRenderer.removeListener('common:onLibraryFoldersChanged', handler)
   },
+  onPowerSuspend: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on('common:onPowerSuspend', handler)
+    return () => ipcRenderer.removeListener('common:onPowerSuspend', handler)
+  },
+  onPowerResume: (callback) => {
+    const handler = () => callback()
+    ipcRenderer.on('common:onPowerResume', handler)
+    return () => ipcRenderer.removeListener('common:onPowerResume', handler)
+  },
   // The viewer's hand-set date and time patterns (main/datePatterns.js), answered at once: the first dates are written by them.
   datePatterns: () => { try { return ipcRenderer.sendSync('common:datePatterns') } catch (_) { return null } },
   // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
   deleteFiles: (paths) => ipcRenderer.invoke('common:deleteFiles', paths),
   diskSpace: () => ipcRenderer.invoke('common:diskSpace'),
+  diskSpaceFor: (folderPath) => ipcRenderer.invoke('common:diskSpaceFor', folderPath),
   defaultDownloadFolder: () => ipcRenderer.invoke('common:defaultDownloadFolder'),
   revealInFolder: (filePath) => ipcRenderer.invoke('common:revealInFolder', filePath),
   pathExists: (filePath) => ipcRenderer.invoke('common:pathExists', filePath),

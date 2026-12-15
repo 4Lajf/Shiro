@@ -39,6 +39,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
 
   /** The list filter as tabs, all three in view. */
   const LIST_MODES = [
@@ -175,8 +176,9 @@
   }
 
   $: visibleSessions = calendarColumns.reduce((n, c) => n + c.entries.filter((e) => e.state !== 'superseded' && e.state !== 'completed').length, 0)
+  $: airingShowsCredited = $scheduleView === 'airing' && displayColumns.some((c) => c.entries?.some((e) => !!$scheduleCredited[e.media?.id]))
   $: calendarShowsDelayed = $scheduleView === 'calendar' && ($scheduleDelaysByMedia, $dubAiring, $subAiring, calendarColumns.some((c) => c.entries.some((e) => calendarDelayOf(e, { dub: !!$settings.preferDubs })?.via === 'animeschedule')))
-  $: showCredit = Object.keys($scheduleCredited).length > 0 && ($scheduleView === 'airing' || calendarShowsDelayed)
+  $: showCredit = airingShowsCredited || calendarShowsDelayed
 
   function addToCalendar () {
     const day = $selectedScheduleDay != null ? localDateKey($selectedScheduleDay) : localDateKey(nowMs)
@@ -199,7 +201,12 @@
   async function revealFocus (_key, _selected) {
     await tick()
     const target = frame?.querySelector('.week-col.selected') || frame?.querySelector('.week-col.today')
-    if (target && frame.scrollWidth > frame.clientWidth) target.scrollIntoView({ block: 'nearest', inline: 'center' })
+    if (target && frame && frame.scrollWidth > frame.clientWidth) {
+      const targetRect = target.getBoundingClientRect()
+      const frameRect = frame.getBoundingClientRect()
+      const left = frame.scrollLeft + (targetRect.left - frameRect.left) - (frame.clientWidth - targetRect.width) / 2
+      frame.scrollTo({ left: Math.max(0, left), behavior: 'auto' })
+    }
   }
 
   function isColumnSelected (column, selectedMs) {
@@ -212,7 +219,7 @@
   function selectDay (column) {
     if (!column?.date) return
     const ms = startOfLocalDay(column.date).getTime()
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       selectedScheduleDay.value = ms
       if (column.isToday) phonePlaceNonce += 1
       return
@@ -222,14 +229,14 @@
 
   function handleTodayClick () {
     goToThisWeek()
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       selectedScheduleDay.value = startOfLocalDay(Date.now()).getTime()
       phonePlaceNonce += 1
     }
   }
 
   $: phoneActiveColumn = (() => {
-    if (!SUPPORTS.isPhone || !displayColumns.length) return null
+    if (!$phoneLayout || !displayColumns.length) return null
     return displayColumns.find(c => isColumnSelected(c, $selectedScheduleDay))
       || displayColumns.find(c => c.isToday)
       || displayColumns[0]
@@ -266,6 +273,15 @@
     if (!start) return ''
     const end = new Date(start)
     end.setDate(end.getDate() + 6)
+    if ($phoneLayout) {
+      const sameYear = start.getFullYear() === new Date(nowMs).getFullYear() && end.getFullYear() === start.getFullYear()
+      if (sameYear) {
+        const sameMonth = start.getMonth() === end.getMonth()
+        const startText = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+        const endText = sameMonth ? String(end.getDate()) : end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+        return `${startText} – ${endText}`
+      }
+    }
     // "Nov 9 – Nov 15, 2026", in the viewer's own order (humanDate.js).
     return humanDayRange(start, end)
   })()
@@ -273,7 +289,7 @@
 
 <div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
   <!-- One toolbar row, as on the Library: title, the two views, the list tabs, then the week and its arrows. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)}>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!SUPPORTS.isAndroid && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !$phoneLayout && $status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
     <div class='view-tabs d-flex flex-nowrap align-items-center flex-shrink-0' role='tablist' aria-label='Schedule view'>
       {#each VIEWS as view (view.id)}
@@ -288,6 +304,17 @@
         >{view.label}</button>
       {/each}
     </div>
+    {#if $phoneLayout && !airing && !emptyCalendar}
+      <button
+        type='button'
+        class='form-control control pointer bg-dark-light phone-cal-add flex-shrink-0'
+        aria-label='Add to calendar'
+        title='Add to calendar'
+        on:click={addToCalendar}
+      >
+        <Plus size='1.8rem' />
+      </button>
+    {/if}
     <div class='tabs-slot flex-1 mw-0' class:has-tabs={airing && Helper.hasList()}>
       {#if airing && Helper.hasList()}
         <div class='mode-tabs d-flex flex-nowrap align-items-center' role='tablist' aria-label='Which shows'>
@@ -305,21 +332,6 @@
         </div>
       {/if}
     </div>
-    {#if SUPPORTS.isPhone && !airing && !emptyCalendar}
-      <div class='cal-actions d-flex align-items-center'>
-        {#if hasNotedShows}
-          <button type='button' class='form-control control pointer text-nowrap cal-action' class:filter-on={filtered} aria-label={filtered ? `Filter: ${filterLabel}` : 'Filter'} on:click={() => { filterSheetOpen = true }}>
-            <SlidersHorizontal size='1.6rem' /><span class='cal-action-text text-truncate'>{filtered ? filterLabel : 'Filter'}</span>
-          </button>
-        {/if}
-        <button type='button' class='form-control control pointer text-nowrap cal-action' disabled={!visibleSessions} on:click={copyWeek}>
-          <Copy size='1.6rem' /><span class='cal-action-text'>Copy</span>
-        </button>
-        <button type='button' class='form-control control pointer text-nowrap cal-action cal-add' on:click={addToCalendar}>
-          <Plus size='1.6rem' /><span class='cal-action-text'>Add</span>
-        </button>
-      </div>
-    {/if}
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
       <button type='button' class='form-control control pointer bg-dark-light icon-control tv-focus-pill' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
@@ -337,7 +349,18 @@
             <RefreshCw size='1.6rem' />
           {/if}
         </button>
-      {:else if !SUPPORTS.isPhone && !emptyCalendar}
+      {:else if $phoneLayout && !emptyCalendar && hasNotedShows}
+        <button
+          type='button'
+          class='form-control control pointer bg-dark-light icon-control phone-filter-btn'
+          class:filter-on={filtered}
+          aria-label={filtered ? `Filter: ${filterLabel}` : 'Filter by note'}
+          title={filtered ? `Filter: ${filterLabel}` : 'Filter by note'}
+          on:click={() => { filterSheetOpen = true }}
+        >
+          <SlidersHorizontal size='1.6rem' />
+        </button>
+      {:else if !$phoneLayout && !emptyCalendar}
         {#if !SUPPORTS.isTV}
           <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
             <Copy size='1.5rem' /><span>Copy</span>
@@ -350,13 +373,13 @@
     </div>
   </div>
 
-  {#if !airing && !SUPPORTS.isPhone && hasNotedShows && !emptyCalendar}
+  {#if !airing && !$phoneLayout && hasNotedShows && !emptyCalendar}
     <div class='note-bar px-20 pb-10 flex-shrink-0'>
       <CalendarNoteFilters variant='bar' items={noteSummary.items} noNoteCount={noteSummary.noNote} activeFilter={activeNoteFilter} onSelect={chooseNoteFilter} />
     </div>
   {/if}
 
-  {#if SUPPORTS.isPhone && !emptyCalendar}
+  {#if $phoneLayout && !emptyCalendar}
     {#if displayColumns.length}
       <div class='phone-day-strip' role='tablist' aria-label='Day of week'>
         {#each displayColumns as column (column.dayKey)}
@@ -396,7 +419,7 @@
         <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
       </div>
     {:else if airing && $weekStatus === 'loading' && !$weekColumns.length}
-      {#if SUPPORTS.isPhone}
+      {#if $phoneLayout}
         <div class='phone-sched-skeletons' aria-busy='true' aria-label='Loading the week'>
           {#each [0, 1, 2, 3, 4] as idx (idx)}
             <WeekEntrySk index={idx} />
@@ -432,7 +455,7 @@
         <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
         <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
-    {:else if SUPPORTS.isPhone && phoneActiveColumn}
+    {:else if $phoneLayout && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
         <WeekColumn column={phoneActiveColumn} {nowMs} selected={true} onSelect={selectDay} entry={false} placeNonce={phonePlaceNonce} {entryComponent} />
         {#if !phoneActiveColumn.entries?.length}
@@ -480,7 +503,7 @@
   </div>
 </div>
 
-{#if SUPPORTS.isPhone}
+{#if $phoneLayout}
   <BottomSheet open={filterSheetOpen} title='Filter by note' onClose={() => { filterSheetOpen = false }}>
     <CalendarNoteFilters variant='sheet' items={noteSummary.items} noNoteCount={noteSummary.noNote} activeFilter={activeNoteFilter} onSelect={chooseNoteFilter} />
   </BottomSheet>
@@ -492,6 +515,12 @@
   }
   .min-h-0 {
     min-height: 0;
+  }
+  @supports (overflow: clip) {
+    .week-schedule,
+    .content {
+      overflow: clip !important;
+    }
   }
   /* The Library's status tabs (torrent modal .section-tab): a narrow window scrolls them rather than adding a row. */
   .mode-tabs {
@@ -513,7 +542,7 @@
   /* A plain lighter fill, no underline (owner 2026-11-02: plain highlights only). */
   .mode-tab.active {
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .week-nav {
     gap: 0.4rem;
@@ -523,8 +552,18 @@
     align-items: center;
     justify-content: center;
     width: auto;
+    min-width: var(--input-height, 3.2rem);
     aspect-ratio: 1;
     padding: 0;
+  }
+  @supports not (aspect-ratio: 1) {
+    .icon-control {
+      width: var(--button-height, 3.2rem);
+    }
+    :global(:root.phone) .icon-control {
+      width: var(--phone-touch-min, 36px);
+      min-width: var(--phone-touch-min, 36px);
+    }
   }
   .today-btn {
     width: auto;
@@ -540,12 +579,12 @@
     text-align: center;
     font-size: 1.4rem;
     font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
   }
   .week-frame {
     position: relative;
     overflow: auto;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
     transition: opacity 0.15s ease;
   }
@@ -624,7 +663,7 @@
      lighter fill (R6). One day's entries fill the rest and scroll with no scrollbar. */
   :global(:root.phone) .toolbar {
     flex-wrap: wrap;
-    padding-top: max(10px, var(--safe-area-top, 0px)) !important;
+    padding-top: max(10px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) !important;
     padding-left: 14px !important;
     padding-right: 14px !important;
     padding-bottom: 8px !important;
@@ -636,35 +675,36 @@
     line-height: 26px;
   }
   :global(:root.phone) .mode-tab {
-    height: 28px !important;
-    min-height: 28px !important;
-    padding: 0 10px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 11px !important;
     border-radius: 0.4rem !important;
-    font-size: 12px !important;
+    font-size: 12.5px !important;
   }
   :global(:root.phone) .mode-tab:not(.active) {
     background: var(--dark-color-light) !important;
   }
   :global(:root.phone) .week-nav {
     flex: 1 1 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     max-width: 100%;
     margin-left: 0 !important;
-    gap: 6px !important;
+    gap: 5px !important;
   }
   :global(:root.phone) .week-nav .control {
-    height: 32px !important;
-    min-height: 32px !important;
+    height: 36px !important;
+    min-height: 36px !important;
     border: 0 !important;
     border-radius: 0.4rem !important;
     background: var(--dark-color-light) !important;
     box-shadow: none !important;
     font-size: 12.5px !important;
     font-weight: 600;
-    padding: 0 12px !important;
+    padding: 0 10px !important;
+    flex-shrink: 0;
   }
   :global(:root.phone) .week-nav .icon-control {
-    width: 32px !important;
+    width: 36px !important;
     padding: 0 !important;
     flex-shrink: 0;
   }
@@ -678,7 +718,18 @@
     font-size: 13px !important;
     font-weight: 600;
     padding: 0 2px !important;
-    color: hsla(0, 0%, 100%, 0.92);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: hsla(var(--white-color-hsl), 0.92);
+  }
+  @media (max-width: 360px) {
+    :global(:root.phone) .week-nav .control {
+      padding: 0 8px !important;
+      font-size: 12px !important;
+    }
+    :global(:root.phone) .week-label {
+      font-size: 12px !important;
+    }
   }
   :global(:root.phone) .content {
     margin: 0 !important;
@@ -702,7 +753,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -710,11 +761,11 @@
     gap: 1px;
   }
   .phone-day-pill.is-today {
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .phone-day-pill.active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .phone-day-dow {
     font-size: 10.5px;
@@ -735,11 +786,11 @@
     background: transparent;
   }
   .phone-day-dot.has-shows {
-    background: hsla(0, 0%, 100%, 0.3);
+    background: hsla(var(--white-color-hsl), 0.3);
   }
   .phone-day-pill.is-today .phone-day-dot.has-shows,
   .phone-day-pill.active .phone-day-dot.has-shows {
-    background: rgba(255, 255, 255, 0.9);
+    background: hsla(var(--white-color-hsl), 0.9);
   }
   .phone-day-timeline {
     position: relative;
@@ -793,7 +844,7 @@
   }
   .sk-week-col {
     min-width: 0;
-    border-right: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-right: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .sk-week-col:last-child {
     border-right: none;
@@ -808,7 +859,7 @@
     padding: 1rem 1.2rem;
     min-height: 4.1rem;
     background: var(--dark-color-light);
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
   .sk-col-label {
     width: 5.2rem;
@@ -831,13 +882,15 @@
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
   }
-  :global(:root.tv) .today-btn:focus {
+  :global(:root.tv) .today-btn:focus,
+  :global(:root.gamepad-nav) .today-btn:focus {
     opacity: 1 !important;
   }
   :global(:root.tv) .icon-control {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 120ms ease, color 120ms ease;
   }
-  :global(:root.tv) .icon-control:focus {
+  :global(:root.tv) .icon-control:focus,
+  :global(:root.gamepad-nav) .icon-control:focus {
     border-radius: var(--base-border-radius, 0.4rem) !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
@@ -849,7 +902,7 @@
   }
   .tabs-slot.has-tabs {
     padding-left: 1.2rem;
-    border-left: 0.1rem solid hsla(0, 0%, 100%, 0.1);
+    border-left: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
   }
   .cal-copy,
   .cal-add {
@@ -872,7 +925,7 @@
   .cal-empty-title {
     font-size: 1.6rem;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   .cal-empty-btn {
     min-height: 3.8rem;
@@ -914,9 +967,31 @@
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
   }
-  /* A phone: row one the title and the two views; row two the list tabs (Airing) or the calendar's actions; row three the week. */
+  /* A phone: row one the title, view tabs, and Add button; row two optional list tabs; row three the week. */
   :global(:root.phone) .view-tabs {
     margin-left: auto;
+  }
+  :global(:root.phone) .phone-cal-add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px !important;
+    min-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0.4rem !important;
+    background: var(--dark-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+    box-shadow: none !important;
+  }
+  :global(:root.phone) .phone-cal-add:active {
+    background: var(--gray-color-light) !important;
+  }
+  :global(:root.phone) .phone-filter-btn.filter-on {
+    background: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   :global(:root.phone) .tabs-slot {
     order: 2;
@@ -929,47 +1004,8 @@
     padding-left: 0;
     border-left: 0;
   }
-  :global(:root.phone) .cal-actions {
-    order: 2;
-    flex: 1 1 100%;
-    gap: 6px;
-    min-width: 0;
-  }
   :global(:root.phone) .week-nav {
     order: 3;
-  }
-  :global(:root.phone) .cal-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    width: auto;
-    min-width: 44px;
-    height: 44px !important;
-    min-height: 44px !important;
-    padding: 0 12px !important;
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    background: var(--dark-color-light) !important;
-    box-shadow: none !important;
-    font-size: 13px !important;
-    font-weight: 600;
-  }
-  :global(:root.phone) .cal-action:first-child {
-    min-width: 0;
-    flex: 0 1 auto;
-  }
-  :global(:root.phone) .cal-action.filter-on {
-    background: var(--gray-color-light) !important;
-    color: #fff;
-  }
-  :global(:root.phone) .cal-action:disabled {
-    opacity: 0.45;
-  }
-  :global(:root.phone) .cal-action.cal-add {
-    margin-left: auto;
-  }
-  :global(:root.phone) .cal-action-text {
-    min-width: 0;
   }
   /* Tabs keep a finger-sized area (44 pixels) without growing their row. */
   :global(:root.phone) .mode-tab {
@@ -984,14 +1020,34 @@
     left: 0;
   }
   :global(:root.phone) .view-tabs .mode-tab {
-    height: 32px !important;
-    min-height: 32px !important;
-  }
-  :global(:root.phone) .view-tabs .mode-tab::after {
-    top: -6px;
-    bottom: -6px;
+    height: 36px !important;
+    min-height: 36px !important;
   }
   :global(:root.phone) .cal-empty {
     padding-top: 5rem;
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone:not(.tv)) .toolbar {
+      padding-top: max(6px, var(--safe-area-top, 0px)) !important;
+      padding-right: max(14px, var(--safe-area-right, 0px)) !important;
+      padding-bottom: 6px !important;
+      gap: 6px !important;
+    }
+    :global(:root.phone:not(.tv)) .tabs-slot,
+    :global(:root.phone:not(.tv)) .week-nav {
+      flex: 0 1 auto;
+    }
+    :global(:root.phone:not(.tv)) .week-nav {
+      margin-left: auto !important;
+    }
+    :global(:root.phone:not(.tv)) .phone-day-strip {
+      margin: 0 max(14px, var(--safe-area-right, 0px)) 6px 14px;
+    }
+    :global(:root.phone:not(.tv)) .phone-day-pill {
+      min-height: 36px;
+      flex-direction: row;
+      gap: 4px;
+      padding: 4px 2px;
+    }
   }
 </style>

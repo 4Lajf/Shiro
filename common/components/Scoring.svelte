@@ -9,12 +9,11 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import { escapePopover } from '@/modules/lib/popover.js'
-  import { X, Bookmark, PencilLine, Star, Frown, Meh, Smile, Trash2, Check, Lock } from 'lucide-svelte'
+  import { X, Bookmark, PencilLine, Star, Frown, Meh, Smile, Trash2, Check, Lock, Heart } from 'lucide-svelte'
   import NumberStepper from '@/components/NumberStepper.svelte'
   import CalendarPicker from '@/components/CalendarPicker.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
-  import { notesVersion, getKnownNoteLabels, parseAnimeNote, composeAnimeNote } from '@/modules/animeNotes.js'
   import Debug from 'debug'
   const debug = Debug('ui:scoring')
 
@@ -27,6 +26,8 @@
   export let open = false
   /** When true, renders the inline list editor panel directly (replacing Details metadata) instead of the trigger button. */
   export let inline = false
+  /** Optional favourite toggle handler supplied by DetailsModal so local modal state stays in sync. */
+  export let onFavourite = null
 
   /** @type {any} */
   let target = null
@@ -59,11 +60,6 @@
   let privateKnown = false
   let listsKnown = false
   let openCount = 0
-  /** How many notes used before are offered above the notes, one press each. */
-  const NOTE_CHIPS = 6
-  /** The notes used most on the viewer's shows (animeNotes.js), read when the editor opens.
-   * @type {Array<{ label: string, key: string, hue: { hex: string } }>} */
-  let noteChips = []
 
   const scoreName = {
     10: 'Masterpiece',
@@ -172,7 +168,7 @@
 
   function closeEditor () {
     open = false
-    if (SUPPORTS.isTV) {
+    if (SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))) {
       requestAnimationFrame(() => {
         document.getElementById('list-btn')?.focus({ preventScroll: true })
       })
@@ -204,9 +200,7 @@
 
   // Derived editor state MUST sit after `openEditor()` in Svelte 4 source order so initial inline mount
   // sees the populated `target`, `status`, `scoreRaw`, `notes`, and `customLists` immediately (Delete button,
-  // "Edit List Entry" heading, score word, and highlighted note chip).
-  /** The note's first line: the chip that names it is lit. */
-  $: noteKey = parseAnimeNote(notes).key
+  // "Edit List Entry" heading, and score word).
   $: stars = scoreRaw >= 90 ? 5 : scoreRaw >= 70 ? 4 : scoreRaw >= 50 ? 3 : scoreRaw >= 30 ? 2 : scoreRaw > 0 ? 1 : 0
   $: face = scoreRaw >= 61 ? 3 : scoreRaw >= 31 ? 2 : scoreRaw > 0 ? 1 : 0
   $: scoreWord = scoreRaw > 0 ? scoreName[Math.max(1, Math.min(10, Math.round(scoreRaw / 10)))] : 'Not Rated'
@@ -215,12 +209,19 @@
   $: canSave = status !== 'NOT IN LIST' && !datesWrong
   /** Beside the score's name: the score in the viewer's own words. */
   $: scoreNote = scoreFormat === 'POINT_5' ? (stars ? `${stars} of 5` : 'Not Rated') : scoreFormat === 'POINT_3' ? (face ? FACES[face - 1].name : 'Not Rated') : scoreWord
-  $: listCount = customLists.filter((list) => list.enabled).length
-  /** Differentiate the list-entry notes field from the quick in-app Note button based on active list provider. */
-  $: notesProvider = (open, target, Helper.isAniAuth() ? 'anilist' : Helper.isMalAuth() ? 'mal' : 'local')
-  $: notesLabel = notesProvider === 'anilist' ? 'AniList Notes' : notesProvider === 'mal' ? 'MyAnimeList Notes' : 'List Entry Notes'
-  $: notesHint = notesProvider === 'anilist' ? 'Synced to AniList' : notesProvider === 'mal' ? 'Synced to MyAnimeList' : 'Saved with list entry'
-  $: notesPlaceholder = notesProvider === 'anilist' ? 'Add an AniList note...' : notesProvider === 'mal' ? 'Add a MyAnimeList note...' : 'Add a list entry note...'
+  $: isFavourite = Boolean(media?.isFavourite)
+
+  function toggleFavourite () {
+    if (typeof onFavourite === 'function') {
+      onFavourite()
+      return
+    }
+    const item = media ?? target
+    if (!item?.id) return
+    const next = anilistClient.favourite({ id: item.id, isFavourite: !item.isFavourite })
+    if (media) media = { ...media, isFavourite: next }
+    if (target) target = { ...target, isFavourite: next }
+  }
 
   function openEditor () {
     target = media
@@ -229,7 +230,6 @@
     maxEpisodes = getMediaMaxEp(media) || 0
     totalEpisodes = maxEpisodes ? `${maxEpisodes}` : '?'
     hoverStar = 0
-    try { noteChips = getKnownNoteLabels([], { limit: NOTE_CHIPS }) } catch { noteChips = [] }
     fill(media?.mediaListEntry, false)
     // The entry as AniList has it now: its notes, private mark, custom lists, dates and exact score (the app's own copy rounds
     // the score to 10 and, from the list fetch, has no notes).
@@ -288,12 +288,6 @@
     touch('lists')
     list.enabled = !list.enabled
     customLists = customLists
-  }
-
-  /** A note used before becomes the notes' first line; the lines under it stay. @param {string} label */
-  function useNote (label) {
-    touch('notes')
-    notes = composeAnimeNote(label, parseAnimeNote(notes).details)
   }
 
   function togglePrivate () {
@@ -360,8 +354,6 @@
       if (changed) {
         const res = await Helper.entry(media, variables)
         printToast(res, description, true, false)
-        // A note changed here shows at once on every card of the show.
-        if (sendNotes && notes !== original.notes && res?.data?.SaveMediaListEntry) notesVersion.update((n) => n + 1)
         if (sync.value.length > 0) { // handle profile syncing
           for (const profile of profiles.value) {
             if (sync.value.includes(getProfileKey(profile))) {
@@ -456,9 +448,6 @@
     {#if labeled}
       {@const st = media?.mediaListEntry?.status}
       <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='btn scoring-btn scoring-labeled shadow-none d-inline-flex align-items-center justify-content-center' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
-        {#if st}
-          <span class='list-status-dot' class:dot-done={st === 'COMPLETED'} class:dot-watching={st === 'CURRENT' || st === 'REPEATING'} class:dot-plan={st === 'PLANNING'} aria-hidden='true'></span>
-        {/if}
         <PencilLine size='1.5rem' />
         <span>{st ? 'Edit' : 'Add'}</span>
       </button>
@@ -472,21 +461,46 @@
       </button>
     {/if}
   </div>
-{:else if Helper.keepsList() && open && target}
-  <section class='editor-card scoring bg-dark-light' aria-label='Your list entry'>
+{:else if Helper.keepsList() && target}
+  <section class='editor-card scoring bg-dark-light' class:closing={!open} aria-label='Your list entry'>
     <header class='editor-bar d-flex align-items-center'>
-      <span class='editor-bar-title'>{onList ? 'Edit List Entry' : 'Add to List'}</span>
-      <button type='button' class='editor-close not-reactive d-flex align-items-center justify-content-center ml-auto pointer' aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
+      <span class='editor-bar-title text-truncate'>{onList ? 'Edit List Entry' : 'Add to List'}</span>
+      {#if Helper.isAniAuth()}
+        <button
+          type='button'
+          class='favourite-btn not-reactive d-inline-flex align-items-center flex-shrink-0 pointer'
+          class:on={isFavourite}
+          aria-pressed={isFavourite}
+          aria-label={isFavourite ? 'Unfavourite' : 'Favourite'}
+          title={isFavourite ? 'Unfavourite' : 'Favourite'}
+          on:click={toggleFavourite}
+        >
+          <span class='favourite fav-icon d-flex flex-shrink-0' aria-hidden='true'><Heart size='1.35rem' fill={isFavourite ? 'currentColor' : 'transparent'} /></span>
+          <span class='fav-title'>Favourite</span>
+        </button>
+        <button type='button' class='private not-reactive d-inline-flex align-items-center flex-shrink-0 pointer' class:on={isPrivate} role='switch' aria-checked={isPrivate} title='Hide from public profile' on:click={togglePrivate}>
+          <span class='private-icon d-flex flex-shrink-0' aria-hidden='true'><Lock size='1.3rem' /></span>
+          <span class='private-title'>Private</span>
+          <span class='switch flex-shrink-0' aria-hidden='true'></span>
+        </button>
+      {/if}
+      <button type='button' class='editor-close not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' class:ml-auto={!Helper.isAniAuth()} aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
         <X size='1.45rem' strokeWidth='2.25' />
       </button>
     </header>
 
-    <div class='fields-clip split'>
+    <div class='editor-body split'>
       <div class='fields'>
         <div class='field'>
           <div class='label'><span>Status</span></div>
-          <!-- Only auto-focus on TV so D-pad lands inside the editor without painting a keyboard focus ring on mouse/touch. -->
-          <SelectMenu id='le-status' label='Status' placeholder='Choose a status' options={STATUSES} value={status} autofocus={SUPPORTS.isTV} on:change={(event) => { status = event.detail; statusChanged() }} />
+          <!-- Only auto-focus on TV/gamepad so D-pad lands inside the editor without painting a keyboard focus ring on mouse/touch. -->
+          <SelectMenu id='le-status' label='Status' placeholder='Choose a status' options={STATUSES} value={status} autofocus={SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))} on:change={(event) => { status = event.detail; statusChanged() }} />
+        </div>
+        <div class='field'>
+          <div class='label d-flex align-items-center'>
+            <label for='le-episode'>Episode Progress</label>
+          </div>
+          <NumberStepper id='le-episode' label='Episode' value={episode} min={0} max={maxEpisodes || null} suffix='/ {totalEpisodes}' on:change={(event) => { episode = event.detail; episodeChanged() }} />
         </div>
         <div class='field'>
           <div class='label d-flex align-items-center'>
@@ -497,7 +511,7 @@
             <div class='marks d-flex align-items-center' role='group' aria-label='Score in stars'>
               {#each [1, 2, 3, 4, 5] as star (star)}
                 <button type='button' class='mark not-reactive pointer' class:on={(hoverStar || stars) >= star} aria-label='{star} of 5 stars' aria-pressed={stars === star} on:click={() => setScore(stars === star ? 0 : STAR_RAW[star])} on:mouseenter={() => { hoverStar = star }} on:mouseleave={() => { if (hoverStar === star) hoverStar = 0 }}>
-                  <Star size='1.85rem' fill={(hoverStar || stars) >= star ? 'currentColor' : 'transparent'} />
+                  <Star size='1.7rem' fill={(hoverStar || stars) >= star ? 'currentColor' : 'transparent'} />
                 </button>
               {/each}
             </div>
@@ -505,7 +519,7 @@
             <div class='marks d-flex align-items-center' role='group' aria-label='Score'>
               {#each FACES as item (item.value)}
                 <button type='button' class='mark face not-reactive pointer' class:on={face === item.value} title={item.name} aria-label={item.name} aria-pressed={face === item.value} on:click={() => setScore(face === item.value ? 0 : FACE_RAW[item.value])}>
-                  <svelte:component this={item.icon} size='1.85rem' />
+                  <svelte:component this={item.icon} size='1.7rem' />
                 </button>
               {/each}
             </div>
@@ -516,12 +530,6 @@
           {:else}
             <NumberStepper id='le-score' label='Score' value={Math.floor(scoreRaw / 10)} min={0} max={10} step={1} suffix='/ 10' on:change={(event) => setScore(event.detail * 10)} />
           {/if}
-        </div>
-        <div class='field'>
-          <div class='label d-flex align-items-center'>
-            <label for='le-episode'>Episode Progress</label>
-          </div>
-          <NumberStepper id='le-episode' label='Episode' value={episode} min={0} max={maxEpisodes || null} suffix='/ {totalEpisodes}' on:change={(event) => { episode = event.detail; episodeChanged() }} />
         </div>
         <div class='field'>
           <label class='label' for='le-repeat'>Total Rewatches</label>
@@ -539,58 +547,36 @@
           {/if}
         </div>
       </div>
+
+      <div class='notes-col'>
+        <div class='label d-flex align-items-center'>
+          <label for='le-notes'>Notes</label>
+        </div>
+        <textarea class='control notes' id='le-notes' rows='2' placeholder='Add a note...' bind:value={notes} on:input={() => touch('notes')}></textarea>
+      </div>
     </div>
 
-    <div class='editor-section split'>
-      <div class='label d-flex align-items-center'>
-        <label for='le-notes'>{notesLabel}</label>
-        <span class='label-note ml-auto text-truncate'>{notesHint}</span>
-      </div>
-      {#if noteChips.length}
-        <div class='note-chips d-flex flex-wrap' role='group' aria-label='Notes used before'>
-          {#each noteChips as item (item.key)}
-            <button type='button' class='note-chip not-reactive pointer' class:on={item.key === noteKey} style:--note-hue={item.hue.hex} aria-pressed={item.key === noteKey} on:click={() => useNote(item.label)}>
-              <span class='text-truncate'>{item.label}</span>
+    {#if Helper.isAniAuth() && customLists.length}
+      <div class='editor-section split'>
+        <div class='label d-flex align-items-center'>
+          <span>Custom Lists</span>
+        </div>
+        <div class='lists' role='group' aria-label='Custom lists'>
+          {#each customLists as list (list.name)}
+            <button type='button' class='list-box not-reactive d-inline-flex align-items-center pointer' class:on={list.enabled} role='checkbox' aria-checked={list.enabled} on:click={() => toggleList(list)}>
+              <span class='tick d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
+                {#if list.enabled}<Check size='1.15rem' strokeWidth='3.5' />{/if}
+              </span>
+              <span class='text-truncate' title={list.name} data-tip-overflow>{list.name}</span>
             </button>
           {/each}
         </div>
-      {/if}
-      <textarea class='control notes' id='le-notes' rows='2' placeholder={notesPlaceholder} bind:value={notes} on:input={() => touch('notes')}></textarea>
-    </div>
-
-    {#if Helper.isAniAuth()}
-      {#if customLists.length}
-        <div class='editor-section split'>
-          <div class='label d-flex align-items-center'>
-            <span>Custom Lists</span>
-            {#if listCount}<span class='label-note ml-auto text-truncate set'>{listCount} selected</span>{/if}
-          </div>
-          <div class='lists' role='group' aria-label='Custom lists'>
-            {#each customLists as list (list.name)}
-              <button type='button' class='list-box not-reactive d-flex align-items-center pointer' class:on={list.enabled} role='checkbox' aria-checked={list.enabled} on:click={() => toggleList(list)}>
-                <span class='tick d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
-                  {#if list.enabled}<Check size='1.2rem' strokeWidth='3.5' />{/if}
-                </span>
-                <span class='text-truncate' title={list.name} data-tip-overflow>{list.name}</span>
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
-      <div class='editor-section split'>
-        <button type='button' class='private not-reactive d-flex align-items-center pointer' class:on={isPrivate} role='switch' aria-checked={isPrivate} on:click={togglePrivate}>
-          <span class='private-icon d-flex flex-shrink-0' aria-hidden='true'><Lock size='1.45rem' /></span>
-          <span class='private-text d-flex align-items-baseline'>
-            <span class='private-title flex-shrink-0'>Private</span>
-          </span>
-          <span class='switch flex-shrink-0' aria-hidden='true'></span>
-        </button>
       </div>
     {/if}
 
     <footer class='editor-foot split d-flex align-items-center'>
       {#if onList}
-        <button type='button' class='ed-btn danger pointer' on:click={() => toggleModal({ delete: true })}><Trash2 size='1.4rem' /><span>Delete</span></button>
+        <button type='button' class='ed-btn danger pointer' on:click={() => toggleModal({ delete: true })}><Trash2 size='1.35rem' /><span>Delete</span></button>
       {/if}
       <button type='button' class='ed-btn quiet pointer ml-auto' on:click={() => toggleModal({ toggle: false })}>Cancel</button>
       <button type='button' class='ed-btn primary pointer' disabled={!canSave} title={status === 'NOT IN LIST' ? 'Choose a status first' : datesWrong ? 'The finish date is earlier than the start date' : 'Save (Ctrl + Enter)'} on:click={() => toggleModal({ save: true })}>Save</button>
@@ -620,16 +606,6 @@
   .scoring-labeled.is-open {
     background: var(--gray-color-light);
   }
-  .list-status-dot {
-    width: 0.7rem;
-    height: 0.7rem;
-    border-radius: 50%;
-    background: hsla(var(--white-color-hsl), 0.5);
-    flex-shrink: 0;
-  }
-  .list-status-dot.dot-watching { background: var(--current-color, #3db4f2); }
-  .list-status-dot.dot-done { background: var(--completed-color, #67d453); }
-  .list-status-dot.dot-plan { background: var(--planning-color, #f79a63); }
   :global(:root.phone) .scoring-labeled {
     height: 36px;
     min-height: 36px;
@@ -645,15 +621,16 @@
   }
   :global(:root.tv) .scoring-labeled {
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: rgba(255, 255, 255, 0.12) !important;
+    background: hsla(var(--white-color-hsl), 0.12) !important;
     border-color: transparent !important;
     color: #ffffff !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .scoring-labeled.is-open {
-    background: rgba(255, 255, 255, 0.22) !important;
+    background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.2)) !important;
   }
-  :global(:root.tv) .scoring-labeled:focus {
+  :global(:root.tv) .scoring-labeled:focus,
+  :global(:root.gamepad-nav) .scoring-labeled:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -663,52 +640,52 @@
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .scoring-labeled:focus :global(svg),
-  :global(:root.tv) .scoring-labeled:focus span:not(.list-status-dot) {
+  :global(:root.tv) .scoring-labeled:focus span,
+  :global(:root.gamepad-nav) .scoring-labeled:focus :global(svg),
+  :global(:root.gamepad-nav) .scoring-labeled:focus span {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 
-  /* Inline list editor styled directly like Details.svelte (.about): hairline-divided cells, borderless flat controls, shared surfaces. */
+  /* Compact inline list editor: recessed borderless controls, capped 3-column field grid alongside notes on wide screens, plain hover fills with zero hover zoom. */
   .editor-card {
     --field-height: 3.2rem;
     --field-radius: var(--base-border-radius, .4rem);
-    --field-fill: transparent;
-    --field-fill-hover: hsla(var(--white-color-hsl), 0.05);
+    --field-fill: var(--dark-color);
+    --field-fill-hover: var(--dark-color-very-light);
     --field-edge: transparent;
     --field-edge-hover: transparent;
     --field-edge-focus: transparent;
-    --danger-fill: hsl(352, 68%, 42%);
-    --danger-text: hsl(352, 90%, 74%);
+    --danger-text: var(--danger-ink);
     container-type: inline-size;
     container-name: editor;
     display: flex;
     flex-direction: column;
     overflow: hidden;
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: .6rem;
     color: hsla(var(--white-color-hsl), 0.9);
     text-align: left;
-    animation: editor-in .15s cubic-bezier(.2, .8, .2, 1);
   }
-  :global(:root.tv) .editor-card {
-    animation: none !important;
+  .editor-card.closing {
+    pointer-events: none;
   }
-  @keyframes editor-in {
-    from { opacity: 0; transform: translateY(.3rem); }
-    to { opacity: 1; transform: none; }
-  }
-  .editor-card button:hover {
-    scale: 1;
+  /* Beat the high-specificity global button:not(...):hover { scale: 1.04 } rule in common/css.css so form controls never zoom or clip. */
+  .editor-card :global(button),
+  .editor-card :global(button:hover),
+  .editor-card :global(button:active) {
+    scale: 1 !important;
   }
   .split {
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
 
-  /* Top header bar: same compact density as Details.svelte's .stats row. */
+  /* Top header bar: title on left, compact Private toggle and close button on right. */
   .editor-bar {
-    gap: .8rem;
-    padding: .8rem 1.4rem;
+    gap: .6rem;
+    padding: .7rem 1.2rem;
   }
   .editor-bar-title {
+    min-width: 0;
     font-size: 1.3rem;
     font-weight: 700;
     color: hsl(var(--white-color-hsl));
@@ -716,56 +693,87 @@
   .editor-close {
     width: 2.6rem;
     height: 2.6rem;
-    margin: -.3rem -.4rem -.3rem auto;
+    margin: -.2rem -.3rem -.2rem 0;
     padding: 0;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.5);
-    transition: background-color .15s ease, color .15s ease;
+    transition: background-color .14s ease, color .14s ease;
   }
   .editor-close:hover, .editor-close:focus-visible {
     background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
 
-  /* Hairline-divided 2-column cell grid matching Details.svelte's .facts-clip / .facts / .fact. */
-  .fields-clip {
-    overflow: hidden;
+  /* Main body: stacked by default, split into capped 3x2 fields + side-by-side notes on wide desktop containers so controls never stretch across empty space. */
+  .editor-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.1rem;
+    padding: 1.05rem 1.2rem 1.15rem;
   }
   .fields {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin: 0 0 calc(var(--base-border-width, 1px) * -1) calc(var(--base-border-width, 1px) * -1);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .95rem 1rem;
+    align-self: start;
   }
-  @container editor (max-width: 34rem) {
+  .notes-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  @container editor (min-width: 84rem) {
+    .editor-body {
+      grid-template-columns: minmax(0, 60rem) minmax(21rem, 1fr);
+      gap: 1.35rem;
+    }
+    .notes-col .control.notes {
+      flex: 1 1 auto;
+      min-height: 9rem;
+    }
+  }
+  @media (max-width: 576px) {
+    .fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 375px) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container editor (max-width: 54rem) {
+    .fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container editor (max-width: 30rem) {
     .fields {
       grid-template-columns: minmax(0, 1fr);
     }
   }
   .field {
     min-width: 0;
-    padding: .85rem 1.3rem .95rem;
-    border-left: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
-    border-bottom: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
   .editor-section {
-    padding: .95rem 1.3rem 1.05rem;
+    padding: .9rem 1.2rem 1rem;
   }
 
-  /* Micro uppercase labels matching .fact dt, locked to one height so paired columns never drift vertically. */
+  /* Micro uppercase labels locked to one height so adjacent columns stay flush. */
   .label {
     display: flex;
     align-items: center;
-    height: 1.5rem;
-    margin: 0 0 .35rem;
+    height: 1.4rem;
+    margin: 0 0 .4rem;
     font-size: 1.05rem;
     font-weight: 600;
-    letter-spacing: .07em;
+    letter-spacing: .06em;
     line-height: 1;
     text-transform: uppercase;
     white-space: nowrap;
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: hsla(var(--white-color-hsl), 0.48);
   }
   .label label, .label > span:first-child {
     min-width: 0;
@@ -775,14 +783,14 @@
   }
   .label-note {
     min-width: 0;
-    padding-left: .8rem;
-    font-size: 1.1rem;
+    padding-left: .6rem;
+    font-size: 1.05rem;
     font-weight: 500;
     letter-spacing: 0;
     line-height: 1;
     text-transform: none;
-    color: hsla(var(--white-color-hsl), 0.42);
-    transition: color .15s ease;
+    color: hsla(var(--white-color-hsl), 0.44);
+    transition: color .14s ease;
   }
   .label-note.set {
     color: hsla(var(--white-color-hsl), 0.88);
@@ -794,13 +802,13 @@
     color: var(--danger-text);
   }
 
-  /* Scoped flat/borderless treatment for child controls inside metadata-style cells. */
+  /* Compact recessed borderless controls inside the editor grid. */
   .editor-card :global(.menu-main) {
-    width: calc(100% + 1rem);
-    margin: 0 -.5rem;
-    padding: 0 .5rem;
+    width: 100%;
+    margin: 0;
+    padding: 0 .85rem 0 1rem;
     border: 0;
-    font-size: 1.38rem;
+    font-size: 1.3rem;
     font-weight: 600;
   }
   .editor-card :global(.menu-main.empty) {
@@ -808,17 +816,20 @@
     color: hsla(var(--white-color-hsl), 0.44);
   }
   .editor-card :global(.stepper) {
-    padding: 0;
+    padding: 0 .3rem;
     border: 0;
-    background: transparent !important;
   }
   .editor-card :global(.stepper .step) {
-    width: 2.8rem;
-    height: 2.8rem;
+    width: 2.5rem;
+    height: 2.5rem;
     min-height: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
+    border-radius: .3rem;
+    background: hsla(var(--white-color-hsl), 0.08);
     color: hsla(var(--white-color-hsl), 0.84);
+  }
+  .editor-card :global(.stepper .step svg) {
+    width: 1.35rem;
+    height: 1.35rem;
   }
   .editor-card :global(.stepper .step:not([disabled]):hover),
   .editor-card :global(.stepper .step:focus-visible) {
@@ -826,37 +837,46 @@
     color: hsl(var(--white-color-hsl));
   }
   .editor-card :global(.stepper .step[disabled]) {
-    background: var(--dark-color);
+    background: transparent;
     color: hsla(var(--white-color-hsl), 0.22);
+  }
+  .editor-card :global(.stepper .readout) {
+    gap: .35rem;
+    padding: 0 .3rem;
   }
   .editor-card :global(.stepper .sizer::after),
   .editor-card :global(.stepper .number) {
-    font-size: 1.4rem;
-    font-weight: 600;
-  }
-  .editor-card :global(.stepper .suffix) {
-    font-size: 1.25rem;
-    color: hsla(var(--white-color-hsl), 0.44);
-  }
-  .editor-card :global(.cal-main) {
-    width: calc(100% + 1rem);
-    margin: 0 -.5rem;
-    padding: 0 3.2rem 0 .5rem;
-    border: 0;
     font-size: 1.35rem;
     font-weight: 600;
   }
+  .editor-card :global(.stepper .suffix) {
+    font-size: 1.2rem;
+    color: hsla(var(--white-color-hsl), 0.44);
+  }
+  .editor-card :global(.cal-main) {
+    gap: .65rem;
+    width: 100%;
+    margin: 0;
+    padding: 0 3.1rem 0 .9rem;
+    border: 0;
+    font-size: 1.3rem;
+    font-weight: 600;
+  }
+  .editor-card :global(.cal-icon svg) {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
   .editor-card :global(.cal-main.empty) {
-    padding-right: 6.2rem;
+    padding-right: 5.8rem;
     font-weight: 500;
     color: hsla(var(--white-color-hsl), 0.44);
   }
   .editor-card :global(.cal-today) {
-    right: 0;
-    height: 2.5rem;
-    padding: 0 .85rem;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
+    right: .35rem;
+    height: 2.4rem;
+    padding: 0 .75rem;
+    border-radius: .3rem;
+    background: hsla(var(--white-color-hsl), 0.08);
     color: hsla(var(--white-color-hsl), 0.84);
     font-size: 1.15rem;
     font-weight: 600;
@@ -867,19 +887,19 @@
     color: hsl(var(--white-color-hsl));
   }
   .editor-card :global(.cal-clear) {
-    right: 0;
-    width: 2.6rem;
-    height: 2.6rem;
-    border-radius: var(--base-border-radius, .4rem);
+    right: .3rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: .3rem;
   }
 
-  .control, .marks, .list-box, .private {
+  .control, .marks, .list-box, .private, .favourite-btn {
     border: 0;
     border-radius: var(--field-radius);
     background-color: var(--dark-color);
-    transition: background-color .15s ease, color .15s ease;
+    transition: background-color .14s ease, color .14s ease;
   }
-  .control:hover, .list-box:hover, .private:hover {
+  .control:hover, .list-box:hover {
     background-color: var(--dark-color-very-light);
   }
   .control:focus-visible {
@@ -900,10 +920,9 @@
     color: hsla(var(--white-color-hsl), 0.36);
   }
   .control.notes {
-    min-height: 5.8rem;
+    min-height: 5.4rem;
     max-height: 20rem;
-    margin-top: .25rem;
-    padding: .8rem 1rem;
+    padding: .75rem .95rem;
     line-height: 1.45;
     resize: vertical;
   }
@@ -911,42 +930,10 @@
     background: linear-gradient(135deg, transparent 0 52%, hsla(var(--white-color-hsl), 0.22) 52% 60%, transparent 60% 72%, hsla(var(--white-color-hsl), 0.22) 72% 80%, transparent 80%);
   }
 
-  .note-chips {
-    gap: .5rem;
-    margin: .2rem 0 .65rem;
-  }
-  .note-chip {
-    --note-hue: #919eb0;
-    display: inline-flex;
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-    height: 2.5rem;
-    padding: 0 .85rem;
-    border: 0;
-    border-radius: var(--field-radius);
-    background: rgba(148, 163, 184, 0.2);
-    background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-    color: #e2e8f0;
-    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
-    font-family: inherit;
-    font-size: 1.2rem;
-    font-weight: 600;
-    line-height: 1;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .note-chip:hover, .note-chip:focus-visible, .note-chip.on {
-    background: rgba(148, 163, 184, 0.34);
-    background: color-mix(in srgb, var(--note-hue) 34%, transparent);
-    color: #f8fafc;
-    color: color-mix(in srgb, var(--note-hue) 30%, #ffffff);
-  }
-
   .marks {
     height: var(--field-height);
-    gap: .2rem;
-    padding: 0;
-    background: transparent;
+    gap: .15rem;
+    padding: 0 .25rem;
   }
   .mark {
     display: inline-flex;
@@ -954,10 +941,10 @@
     align-items: center;
     justify-content: center;
     min-width: 0;
-    height: 2.8rem;
+    height: 2.6rem;
     padding: 0;
     border: 0;
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: .3rem;
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.34);
     transition: background-color .12s ease, color .12s ease;
@@ -974,79 +961,129 @@
   }
 
   .lists {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: .55rem;
-    margin-top: .25rem;
+    margin-top: .1rem;
   }
   .list-box {
-    gap: .9rem;
+    flex: 0 1 auto;
+    max-width: 100%;
+    gap: .65rem;
     min-width: 0;
-    height: 3.2rem;
-    padding: 0 1rem;
-    color: hsla(var(--white-color-hsl), 0.72);
+    height: 2.9rem;
+    padding: 0 .95rem 0 .7rem;
+    color: hsla(var(--white-color-hsl), 0.76);
     font-family: inherit;
     font-size: 1.25rem;
     font-weight: 500;
-    line-height: 1.3;
+    line-height: 1.25;
     text-align: left;
   }
   .list-box:hover {
     color: hsl(var(--white-color-hsl));
   }
   .list-box.on {
-    background-color: var(--dark-color-very-light);
+    background-color: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
   .tick {
-    width: 1.6rem;
-    height: 1.6rem;
-    border: .15rem solid hsla(var(--white-color-hsl), 0.26);
-    border-radius: .35rem;
-    background: transparent;
-    color: var(--dm-checkbox-checkmark-color, #fff);
-    transition: background-color .12s ease, border-color .12s ease;
+    width: 1.45rem;
+    height: 1.45rem;
+    border: 0;
+    border-radius: .3rem;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: var(--dm-checkbox-checkmark-color, hsl(var(--white-color-hsl)));
+    transition: background-color .12s ease;
   }
   .list-box:hover .tick {
-    border-color: hsla(var(--white-color-hsl), 0.48);
+    background: hsla(var(--white-color-hsl), 0.2);
   }
   .list-box.on .tick {
-    border-color: var(--tertiary-color);
     background: var(--tertiary-color);
   }
 
-  .private {
-    gap: 1rem;
-    width: 100%;
-    min-height: 3.4rem;
-    padding: 0 .6rem;
+  /* Compact Favourite toggle and Private switch in the header bar: never stretch full width and never zoom on hover. */
+  .favourite-btn {
+    margin-left: auto;
+    gap: .5rem;
+    height: 2.6rem;
+    padding: 0 .75rem;
     background: transparent;
-    color: inherit;
+    color: hsla(var(--white-color-hsl), 0.65);
     font-family: inherit;
     text-align: left;
   }
-  .private-icon {
-    color: hsla(var(--white-color-hsl), 0.45);
-    transition: color .15s ease;
+  .favourite-btn:hover, .favourite-btn:focus-visible {
+    background-color: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
   }
+  .favourite-btn.on {
+    color: hsl(var(--white-color-hsl));
+  }
+  .fav-icon {
+    color: hsla(var(--white-color-hsl), 0.48);
+    transition: color .14s ease;
+  }
+  .favourite-btn:hover .fav-icon {
+    color: hsl(var(--white-color-hsl));
+  }
+  .favourite-btn.on .fav-icon {
+    color: var(--tertiary-color);
+  }
+  .fav-title {
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  @container editor (max-width: 38rem) {
+    .favourite-btn {
+      width: 2.6rem;
+      justify-content: center;
+      padding: 0;
+      gap: 0;
+    }
+    .fav-title {
+      display: none;
+    }
+  }
+
+  .private {
+    gap: .55rem;
+    height: 2.6rem;
+    padding: 0 .75rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.65);
+    font-family: inherit;
+    text-align: left;
+  }
+  .private:hover, .private:focus-visible {
+    background-color: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .private.on {
+    color: hsl(var(--white-color-hsl));
+  }
+  .private-icon {
+    color: hsla(var(--white-color-hsl), 0.48);
+    transition: color .14s ease;
+  }
+  .private:hover .private-icon,
   .private.on .private-icon {
     color: hsl(var(--white-color-hsl));
   }
-  .private-text {
-    flex: 1 1 0;
-    min-width: 0;
-  }
   .private-title {
-    font-size: 1.3rem;
+    font-size: 1.2rem;
     font-weight: 600;
-    line-height: 1.3;
-    color: hsl(var(--white-color-hsl));
+    line-height: 1;
+    white-space: nowrap;
   }
   .switch {
     position: relative;
-    width: 3rem;
-    height: 1.7rem;
-    border-radius: 1.7rem;
+    width: 2.7rem;
+    height: 1.55rem;
+    border-radius: 999px;
     background: var(--dark-color);
     box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.16);
     transition: background-color .16s ease, box-shadow .16s ease;
@@ -1054,44 +1091,44 @@
   .switch::after {
     content: '';
     position: absolute;
-    top: .25rem;
-    left: .3rem;
-    width: 1.2rem;
-    height: 1.2rem;
+    top: .22rem;
+    left: .24rem;
+    width: 1.1rem;
+    height: 1.1rem;
     border-radius: 50%;
-    background: hsla(var(--white-color-hsl), 0.45);
-    transition: translate .16s ease, background-color .16s ease;
+    background: hsla(var(--white-color-hsl), 0.5);
+    transition: transform .16s ease, background-color .16s ease;
   }
   .private.on .switch {
     background: var(--tertiary-color);
     box-shadow: none;
   }
   .private.on .switch::after {
-    translate: 1.2rem 0;
-    background: var(--dm-switch-slider-bg-color-checked, #fff);
+    transform: translateX(1.12rem);
+    background: var(--dm-switch-slider-bg-color-checked, hsl(var(--white-color-hsl)));
   }
 
   .editor-foot {
-    gap: .8rem;
-    padding: .85rem 1.3rem;
+    gap: .65rem;
+    padding: .75rem 1.2rem;
   }
   .ed-btn {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    gap: .55rem;
-    height: 3.2rem;
-    padding: 0 1.4rem;
+    gap: .5rem;
+    height: 3rem;
+    padding: 0 1.25rem;
     border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    font-size: 1.3rem;
+    font-size: 1.25rem;
     font-weight: 600;
     line-height: 1;
-    transition: background-color .15s ease, color .15s ease;
+    transition: background-color .14s ease, color .14s ease;
   }
   .ed-btn.primary {
-    min-width: 8.6rem;
+    min-width: 7.2rem;
     background: hsl(var(--white-color-hsl));
     color: hsl(var(--dark-color-hsl));
   }
@@ -1112,128 +1149,198 @@
     color: hsl(var(--white-color-hsl));
   }
   .ed-btn.danger {
-    padding: 0 1.2rem 0 1rem;
-    background: hsla(352, 68%, 42%, 0.16);
+    padding: 0 1.05rem 0 .95rem;
+    background: hsla(var(--danger-fill-hsl), 0.16);
     color: var(--danger-text);
   }
   .ed-btn.danger:hover, .ed-btn.danger:focus-visible {
     background: var(--danger-fill);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .editor-card {
-      animation: none;
-    }
-  }
-
-  /* Android Phone (:root.phone): exact same proportions and borderless flat cells as Details.svelte (.about). */
+  /* Android Phone (:root.phone): touch-friendly >= 36px controls, 2-col grid above 375px and 1-col at <= 375px. */
   :global(:root.phone) .editor-card {
-    --field-height: 28px;
+    --field-height: 36px;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone) .editor-bar {
-    padding: 8px 11px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   :global(:root.phone) .editor-bar-title {
-    font-size: 12.5px;
+    font-size: 13px;
+  }
+  :global(:root.phone) .favourite-btn {
+    width: 36px;
+    height: 36px;
+    justify-content: center;
+    padding: 0;
+    gap: 0;
+  }
+  :global(:root.phone) .fav-title {
+    display: none;
+  }
+  :global(:root.phone) .private {
+    height: 36px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  :global(:root.phone) .private-title {
+    font-size: 12px;
+  }
+  :global(:root.phone) .switch {
+    width: 28px;
+    height: 16px;
+  }
+  :global(:root.phone) .switch::after {
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+  }
+  :global(:root.phone) .private.on .switch::after {
+    transform: translateX(12px);
   }
   :global(:root.phone) .editor-close {
-    width: 24px;
-    height: 24px;
-    margin: -2px -3px -2px auto;
+    width: 36px;
+    height: 36px;
+    margin: -2px -2px -2px 0;
   }
-  :global(:root.phone) .field {
-    padding: 7px 11px 8px;
+  :global(:root.phone) .editor-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 10px 12px;
+  }
+  :global(:root.phone) .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 9px;
+  }
+  @media (max-width: 375px) {
+    :global(:root.phone) .fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   :global(:root.phone) .editor-section {
-    padding: 8px 11px 9px;
+    padding: 9px 10px 10px;
   }
   :global(:root.phone) .label {
-    height: 13px;
+    height: 14px;
     margin: 0 0 4px;
-    font-size: 9.5px;
+    font-size: 10px;
   }
   :global(:root.phone) .label-note {
     font-size: 10.5px;
   }
   :global(:root.phone) .field-hint {
-    font-size: 10.5px;
+    font-size: 11px;
   }
   :global(:root.phone) .editor-card :global(.menu-main) {
-    width: calc(100% + 8px);
-    margin: 0 -4px;
-    padding: 0 4px;
-    font-size: 12.5px;
+    width: 100%;
+    margin: 0;
+    padding: 0 10px;
+    font-size: 13px;
   }
   :global(:root.phone) .editor-card :global(.stepper) {
-    min-height: 28px;
-    padding: 0;
+    min-height: 36px;
+    padding: 0 3px;
   }
   :global(:root.phone) .editor-card :global(.stepper .step) {
-    width: 26px;
-    height: 26px;
-    min-height: 26px;
+    position: relative;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+  :global(:root.phone) .editor-card :global(.stepper .step::after) {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
   }
   :global(:root.phone) .editor-card :global(.stepper .sizer::after),
   :global(:root.phone) .editor-card :global(.stepper .number) {
-    font-size: 12.5px;
+    font-size: 13px;
   }
   :global(:root.phone) .editor-card :global(.stepper .suffix) {
     font-size: 11.5px;
   }
   :global(:root.phone) .editor-card :global(.cal-main) {
-    width: calc(100% + 8px);
-    margin: 0 -4px;
-    padding: 0 28px 0 4px;
+    width: 100%;
+    margin: 0;
+    padding: 0 32px 0 10px;
     font-size: 12.5px;
-    gap: 6px;
+    gap: 5px;
   }
   :global(:root.phone) .editor-card :global(.cal-main.empty) {
-    padding-right: 54px;
+    padding-right: 58px;
   }
   :global(:root.phone) .editor-card :global(.cal-today) {
-    height: 24px;
+    right: 3px;
+    height: 28px;
     padding: 0 8px;
     font-size: 11px;
   }
+  :global(:root.phone) .editor-card :global(.cal-today::after) {
+    content: '';
+    position: absolute;
+    top: -6px;
+    right: -4px;
+    bottom: -6px;
+    left: -4px;
+  }
   :global(:root.phone) .editor-card :global(.cal-clear) {
-    width: 24px;
-    height: 24px;
+    right: 3px;
+    width: 30px;
+    height: 30px;
+  }
+  :global(:root.phone) .editor-card :global(.cal-clear::after) {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
   }
   :global(:root.phone) .control {
-    font-size: 12.5px;
+    font-size: 13px;
   }
   :global(:root.phone) .control.notes {
     min-height: 52px;
-    padding: 7px 9px;
+    padding: 8px 10px;
     resize: none;
   }
+  :global(:root.phone) .mark {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  :global(:root.phone) .list-box {
+    min-height: 36px;
+    height: auto;
+    padding: 4px 10px 4px 8px;
+    font-size: 12.5px;
+  }
   :global(:root.phone) .editor-foot {
-    gap: 6px;
-    padding: 8px 11px;
+    gap: 8px;
+    padding: 8px 10px;
   }
   :global(:root.phone) .ed-btn {
-    height: 30px;
-    min-height: 30px;
-    padding: 0 12px;
-    font-size: 12px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 13px;
+    font-size: 13px;
   }
   :global(:root.phone) .ed-btn.primary {
-    min-width: 72px;
+    min-width: 74px;
   }
 
   /* Real touch devices: keep inline controls comfortable to tap while staying compact and aligned. */
   @media (pointer: coarse) {
     .editor-card { --field-height: 3.4rem; }
-    .editor-card :global(.stepper) { min-height: 3.4rem; padding: 0; }
-    .editor-card :global(.stepper .step) { width: 3.2rem; height: 3.2rem; min-height: 3.2rem; }
+    .editor-card :global(.stepper) { min-height: 3.4rem; padding: 0 .3rem; }
+    .editor-card :global(.stepper .step) { width: 2.8rem; height: 2.8rem; min-height: 2.8rem; }
     .control.notes { resize: none; }
-    .note-chip {
-      height: 3rem;
-      font-size: 1.25rem;
-    }
     .ed-btn {
       height: 3.4rem;
       min-height: 3.4rem;
@@ -1247,9 +1354,6 @@
   :global(:root.tv) .label {
     height: auto;
   }
-  :global(:root.tv) .note-chip {
-    font-size: 1.45rem;
-  }
   @media (hover: none) and (pointer: none) {
     .label, .label-note, .field-hint {
       font-size: 1.35rem;
@@ -1257,16 +1361,13 @@
     .label {
       height: auto;
     }
-    .note-chip {
-      font-size: 1.45rem;
-    }
   }
   :global(:root.tv) .editor-close,
-  :global(:root.tv) .ed-btn,
-  :global(:root.tv) .note-chip {
+  :global(:root.tv) .ed-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 120ms ease, color 120ms ease;
   }
-  :global(:root.tv) .editor-close:focus {
+  :global(:root.tv) .editor-close:focus,
+  :global(:root.gamepad-nav) .editor-close:focus {
     outline: none !important;
     border-radius: 0.4rem !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -1283,14 +1384,15 @@
     opacity: 0.4 !important;
   }
   :global(:root.tv) .ed-btn:not(.primary):not(.danger):focus,
-  :global(:root.tv) .note-chip:focus {
+  :global(:root.gamepad-nav) .ed-btn:not(.primary):not(.danger):focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.05));
   }
-  :global(:root.tv) .ed-btn.danger:focus {
+  :global(:root.tv) .ed-btn.danger:focus,
+  :global(:root.gamepad-nav) .ed-btn.danger:focus {
     outline: none !important;
     background: #e53953 !important;
     color: #ffffff !important;
@@ -1298,10 +1400,13 @@
     transform: scale(var(--tv-scale-btn, 1.05));
   }
   :global(:root.tv) .ed-btn.danger:focus :global(svg),
-  :global(:root.tv) .ed-btn.danger:focus span {
+  :global(:root.tv) .ed-btn.danger:focus span,
+  :global(:root.gamepad-nav) .ed-btn.danger:focus :global(svg),
+  :global(:root.gamepad-nav) .ed-btn.danger:focus span {
     color: #ffffff !important;
   }
-  :global(:root.tv) .ed-btn.primary:focus {
+  :global(:root.tv) .ed-btn.primary:focus,
+  :global(:root.gamepad-nav) .ed-btn.primary:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -1311,7 +1416,12 @@
   }
   :global(:root.tv) .list-box:focus,
   :global(:root.tv) .private:focus,
-  :global(:root.tv) .mark:focus {
+  :global(:root.tv) .favourite-btn:focus,
+  :global(:root.tv) .mark:focus,
+  :global(:root.gamepad-nav) .list-box:focus,
+  :global(:root.gamepad-nav) .private:focus,
+  :global(:root.gamepad-nav) .favourite-btn:focus,
+  :global(:root.gamepad-nav) .mark:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -1319,7 +1429,12 @@
   }
   :global(:root.tv) .list-box:focus *,
   :global(:root.tv) .private:focus *,
-  :global(:root.tv) .mark:focus * {
+  :global(:root.tv) .favourite-btn:focus *,
+  :global(:root.tv) .mark:focus *,
+  :global(:root.gamepad-nav) .list-box:focus *,
+  :global(:root.gamepad-nav) .private:focus *,
+  :global(:root.gamepad-nav) .favourite-btn:focus *,
+  :global(:root.gamepad-nav) .mark:focus * {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 </style>

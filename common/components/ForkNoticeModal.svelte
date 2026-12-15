@@ -54,7 +54,7 @@
       <h3 class='fork-title dialog-title'>{$forkNoticeDialog.title}</h3>
     </div>
     <p class='fork-body dialog-body'>{$forkNoticeDialog.text}</p>
-    <div class='fork-actions'>
+    <div class='fork-actions dialog-actions'>
       <button type='button' class='dialog-btn dialog-btn-cancel' on:click={closeForkNotice} use:focusFirst>
         {$forkNoticeDialog.close}
       </button>
@@ -77,7 +77,7 @@
     width: 3.4rem;
     height: 3.4rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #25282d);
+    background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.9);
     display: inline-flex;
     align-items: center;
@@ -113,6 +113,11 @@
   .fork-btn-support:hover:not(:disabled) {
     background: hsla(var(--white-color-hsl), 0.88);
     color: hsl(var(--dark-color-hsl));
+  }
+  :global(:root.tv) .fork-btn-support,
+  :global(:root.gamepad-nav) .fork-btn-support {
+    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22));
+    color: #ffffff;
   }
 
   :global(:root.phone) .fork-icon {

@@ -130,12 +130,12 @@
   }
   .note-chip.tinted.on {
     background: hsla(var(--white-color-hsl), 0.22);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   @supports (color: color-mix(in srgb, red, blue)) {
     .note-chip.tinted {
       background: color-mix(in srgb, var(--note-hue) 16%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+      color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
     }
     @media (hover: hover) {
       .note-chip.tinted:hover {
@@ -147,7 +147,7 @@
     }
     .note-chip.tinted.on {
       background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-      color: #fff;
+      color: hsl(var(--white-color-hsl));
     }
   }
   .note-chip-label {
@@ -173,6 +173,10 @@
       height: 3.2rem;
     }
   }
+  :global(:root.phone:not(.tv)) .note-chip {
+    min-height: var(--phone-touch-min, 36px);
+    height: 36px;
+  }
   :global(:root.tv) .note-filters {
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
@@ -181,14 +185,16 @@
     font-size: 1.45rem;
     transition: background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .note-chip:focus {
+  :global(:root.tv) .note-chip:focus,
+  :global(:root.gamepad-nav) .note-chip:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .note-chip:focus .note-chip-count {
+  :global(:root.tv) .note-chip:focus .note-chip-count,
+  :global(:root.gamepad-nav) .note-chip:focus .note-chip-count {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 0.8;
   }
@@ -247,7 +253,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .m-sheet-chip.active:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
   .m-sheet-chip.tinted {
     background: hsla(var(--white-color-hsl), 0.08);
@@ -258,19 +264,19 @@
   }
   .m-sheet-chip.tinted.active {
     background: hsla(var(--white-color-hsl), 0.22);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   @supports (color: color-mix(in srgb, red, blue)) {
     .m-sheet-chip.tinted {
       background: color-mix(in srgb, var(--note-hue) 16%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+      color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
     }
     .m-sheet-chip.tinted:active {
       background: color-mix(in srgb, var(--note-hue) 26%, transparent);
     }
     .m-sheet-chip.tinted.active {
       background: color-mix(in srgb, var(--note-hue) 38%, transparent);
-      color: #fff;
+      color: hsl(var(--white-color-hsl));
     }
   }
   .m-sheet-chip-count {

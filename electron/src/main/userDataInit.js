@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const isDev = process.env.NODE_ENV?.trim() === 'development'
+export const isDev = !app.isPackaged && process.env.NODE_ENV?.trim() === 'development'
 
 // Dev-only Mobile (`412x915`, `pointer: coarse`) and TV (`1280x720`, `hover: none`, `pointer: none`) emulation.
 // Never active in packaged production builds.

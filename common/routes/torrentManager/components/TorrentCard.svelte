@@ -58,7 +58,7 @@
   onMount(() => init(true))
   onDestroy(() => init(false, true))
 </script>
-<div role='button' tabindex='0' class='details border-top py-20 text-wrap text-break-word d-flex' class:not-reactive={!$reactive || current || viewOptions} class:bg-error={completed && data.incomplete} class:current={current} class:option={!current} class:pointer={!current} class:not-allowed={current} aria-label={!current ? 'Play Torrent' : 'Currently Playing'} title={!current ? 'Play Torrent' : 'Currently Playing'} use:click={() => { if (!current) add(infoHash, search, infoHash) }} on:contextmenu|preventDefault={altClick}>
+<div role='button' tabindex='0' class='details border-top py-20 text-wrap text-break-word d-flex' class:not-reactive={!$reactive || current || viewOptions} class:bg-error={completed && data.incomplete} class:current={current} class:option={!current} class:pointer={!current} class:not-allowed={current} aria-label={!current ? 'Play Video' : 'Currently Playing'} title={!current ? 'Play Video' : 'Currently Playing'} use:click={() => { if (!current) add(infoHash, search, infoHash) }} on:contextmenu|preventDefault={altClick}>
   <div class='d-flex flex-row w-full load-in mw-0'>
     <div class='p-5 ml-20 name mw-150 flex-1 w-auto d-flex flex-column'>
       {#if resolvedId && $mediaCache[resolvedId]}

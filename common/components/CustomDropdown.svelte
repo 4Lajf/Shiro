@@ -63,7 +63,8 @@
     searchTextInput = ''
     await tick()
     activeIndex = flatOptions.length ? 0 : -1
-    if (searchable && !hasNoHover()) {
+    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+    if (searchable && !hasNoHover() && !gamepadMode) {
       searchEl?.focus({ preventScroll: true })
     } else {
       listEl?.focus({ preventScroll: true })
@@ -71,12 +72,17 @@
     scrollActiveIntoView()
   }
 
-  function close ({ outside = false } = {}) {
+  const isNavMode = () => typeof document !== 'undefined' && (
+    document.documentElement.classList.contains('tv') ||
+    document.documentElement.classList.contains('gamepad-nav')
+  )
+
+  function close ({ outside = false, byPointer = false } = {}) {
     if (!open) return
     open = false
     searchTextInput = ''
     activeIndex = -1
-    if (!outside) triggerEl?.focus({ preventScroll: true })
+    if (!outside && (!byPointer || isNavMode())) triggerEl?.focus({ preventScroll: true })
   }
 
   /** The list closes when the keyboard or a TV remote moves on to another control, so no list is left open behind it (look of 3 Dec). @param {FocusEvent} event */
@@ -105,9 +111,9 @@
     scrollActiveIntoView()
   }
 
-  function toggleOnClick () {
+  function toggleOnClick (event) {
     if (disabled) return
-    if (open) close()
+    if (open) close({ byPointer: event?.detail !== 0 })
     else openMenu()
   }
 
@@ -262,7 +268,7 @@
     })
   }
 
-  function selectOption (option) {
+  function selectOption (option, { byPointer = false } = {}) {
     if (hasValue(value, option)) {
       value = arrayValue ? value.filter(item => item !== option) : null
     } else {
@@ -272,7 +278,7 @@
     }
     searchTextInput = ''
     notifyForm()
-    if (!arrayValue) close()
+    if (!arrayValue) close({ byPointer })
   }
 
   function toggleAltOption (option) {
@@ -379,7 +385,7 @@
                   class:chosen={isSelected}
                   class:alt-chosen={isAltSelected}
                   class:active={flatIndex === activeIndex}
-                  on:click={() => selectOption(option)}
+                  on:click={(e) => selectOption(option, { byPointer: e.detail !== 0 })}
                   on:contextmenu|preventDefault={() => toggleAltOption(option)}
                 >
                   <span class='menu-text text-truncate'>{getOptionDisplay(option)}</span>
@@ -434,14 +440,14 @@
   }
   .dropdown-chevron {
     color: hsla(var(--white-color-hsl), 0.48);
-    transition: color .15s ease, rotate .15s ease;
+    transition: color .15s ease, transform .15s ease;
   }
   .custom-dropdown:hover .dropdown-chevron:not(.disabled),
   .dropdown-chevron.open {
     color: hsla(var(--white-color-hsl), 0.9);
   }
   .dropdown-chevron.open {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   .dropdown-chevron.disabled {
     opacity: 0.35;
@@ -469,20 +475,42 @@
     background: hsla(var(--white-color-hsl), 0.15);
   }
   .menu-item.alt-chosen {
-    background: hsla(352, 68%, 42%, 0.22);
-    color: hsl(352, 90%, 78%);
+    background: hsla(var(--danger-fill-hsl), 0.22);
+    color: var(--danger-ink);
     font-weight: 600;
   }
   .menu-item.alt-chosen:hover,
   .menu-item.alt-chosen.active {
-    background: hsla(352, 68%, 42%, 0.32);
-    color: hsl(352, 90%, 78%);
+    background: hsla(var(--danger-fill-hsl), 0.32);
+    color: var(--danger-ink);
   }
-  :global(:root.tv) .custom-dropdown-trigger {
-    transition: background-color 120ms ease, border-color 120ms ease;
+  :global(:root.tv) .custom-dropdown-trigger,
+  :global(:root.gamepad-nav) .custom-dropdown-trigger {
+    transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
   }
-  :global(:root.tv) .menu-item.alt-chosen.active {
+  :global(:root.tv) .custom-dropdown-trigger:not(:disabled):focus,
+  :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus {
+    outline: none !important;
+    background: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .custom-dropdown-trigger:not(:disabled):focus .dropdown-value,
+  :global(:root.tv) .custom-dropdown-trigger:not(:disabled):focus .dropdown-chevron,
+  :global(:root.tv) .custom-dropdown-trigger:not(:disabled):focus :global(svg),
+  :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus .dropdown-value,
+  :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus .dropdown-chevron,
+  :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .menu-item.alt-chosen.active,
+  :global(:root.gamepad-nav) .menu-item.alt-chosen.active {
     background: #e53953 !important;
     color: #ffffff !important;
+  }
+  :global(:root.phone:not(.tv)) .custom-dropdown-trigger {
+    min-height: var(--phone-touch-min, 36px);
   }
 </style>

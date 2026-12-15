@@ -357,7 +357,7 @@
             {#if SUPPORTS.isTV}
               No active downloads or saved episodes on {label} yet. Pick any episode and choose "Download on {label}".
             {:else}
-              No active downloads or saved episodes on {label} yet. Episodes downloaded on {label} will appear here ready to stream.
+              No downloads or saved episodes on {label} yet.
             {/if}
           </div>
         {/if}
@@ -368,9 +368,9 @@
 
 <style>
   .remote-drawer {
-    background: var(--dark-color, #17191c);
-    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.92);
+    background: var(--dark-color);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.12);
+    color: hsla(var(--white-color-hsl), 0.92);
     width: 100%;
   }
   .remote-bar {
@@ -420,24 +420,37 @@
     height: 0.75rem;
     border-radius: 50%;
     flex-shrink: 0;
-    background: var(--dropped-color, #E85D75);
+    background: var(--dropped-color);
   }
   .remote-status-dot.is-online {
-    background: var(--completed-color, hsl(110, 60%, 58%));
+    background: var(--completed-color);
   }
   .remote-status-dot.is-checking {
-    background: var(--warning-color, hsl(48, 80%, 46%));
+    background: var(--warning-color);
   }
   .remote-bar-summary {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  @media (max-width: 420px) {
+    .remote-row {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    .remote-row-meta {
+      order: 2;
+      flex: 1 0 100%;
+    }
   }
   .remote-bar-toggle:active {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .remote-bar-toggle:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .remote-bar-refresh {
     position: relative;
@@ -448,23 +461,23 @@
     height: 3.6rem;
     border: 0;
     border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
     color: inherit;
     cursor: pointer;
     flex-shrink: 0;
     transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .remote-bar-refresh:active {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    background: hsla(var(--white-color-hsl), 0.14);
   }
   .remote-bar-refresh:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.14);
+    background: hsla(var(--white-color-hsl), 0.14);
   }
   .remote-panel {
     max-height: 38vh;
     overflow-y: auto;
     padding: 0.8rem 1.6rem 1.4rem;
-    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     display: flex;
     flex-direction: column;
     gap: 1.2rem;
@@ -483,7 +496,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65);
+    color: hsla(var(--white-color-hsl), 0.65);
     font-variant-numeric: tabular-nums;
   }
   .remote-head-actions {
@@ -500,7 +513,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1.2;
@@ -515,16 +528,16 @@
     background: var(--dark-color-very-light);
   }
   .remote-head-btn.is-danger {
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
-    background: hsla(352, 68%, 42%, 0.16);
+    color: var(--danger-ink);
+    background: hsla(var(--danger-fill-hsl), 0.16);
   }
   .remote-head-btn.is-danger:active {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--phone-danger-bg, var(--danger-fill));
+    color: hsl(var(--white-color-hsl));
   }
   .remote-head-btn.is-danger:focus-visible {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--phone-danger-bg, var(--danger-fill));
+    color: hsl(var(--white-color-hsl));
   }
   .remote-row {
     display: flex;
@@ -532,7 +545,7 @@
     gap: 1rem;
     padding: 0.7rem 1rem;
     border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.04);
+    background: hsla(var(--white-color-hsl), 0.04);
     font-size: 1.35rem;
   }
   .remote-row-btn {
@@ -543,10 +556,10 @@
     text-align: left;
   }
   .remote-row-btn:active {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
   }
   .remote-row-btn:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
   }
   .remote-row-wrap {
     display: flex;
@@ -561,7 +574,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.88);
+    color: hsla(var(--white-color-hsl), 0.88);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -577,26 +590,26 @@
     background: var(--gray-color-light);
   }
   .remote-action-danger {
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .remote-action-danger:not(:disabled):active {
-    background: var(--phone-danger-bg, hsla(352, 68%, 42%, 0.4));
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--phone-danger-bg, hsla(var(--danger-fill-hsl), 0.4));
+    color: hsl(var(--white-color-hsl));
   }
   .remote-action-danger:focus-visible {
-    background: var(--phone-danger-bg, hsla(352, 68%, 42%, 0.4));
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--phone-danger-bg, hsla(var(--danger-fill-hsl), 0.4));
+    color: hsl(var(--white-color-hsl));
   }
   @media (hover: hover) {
     .remote-head-btn:hover {
       background: var(--dark-color-very-light);
     }
     .remote-head-btn.is-danger:hover {
-      background: hsla(352, 68%, 42%, 0.36);
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+      background: hsla(var(--danger-fill-hsl), 0.36);
+      color: hsl(var(--white-color-hsl));
     }
     .remote-bar-toggle:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+      background: hsla(var(--white-color-hsl), 0.08);
     }
     .remote-bar-refresh:hover {
       background: var(--dark-color-very-light);
@@ -608,8 +621,8 @@
       background: var(--gray-color-light);
     }
     .remote-action-danger:hover {
-      background: hsla(352, 68%, 42%, 0.35);
-      color: var(--danger-ink, hsl(352, 90%, 76%));
+      background: hsla(var(--danger-fill-hsl), 0.35);
+      color: var(--danger-ink);
     }
   }
   .remote-row-name {
@@ -618,12 +631,12 @@
   .remote-row-meta,
   .remote-row-pct {
     font-size: 1.25rem;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.68);
+    color: hsla(var(--white-color-hsl), 0.68);
     font-variant-numeric: tabular-nums;
   }
   .remote-more-note {
     font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
     padding: 0.2rem 0.2rem 0;
     font-variant-numeric: tabular-nums;
   }
@@ -631,12 +644,12 @@
     margin-top: 0.45rem;
     height: 0.45rem;
     border-radius: 999px;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
     overflow: hidden;
   }
   .remote-progress-fill {
     height: 100%;
-    background: var(--tertiary-color, #60a5fa);
+    background: var(--tertiary-color);
     transition: width 0.22s ease;
   }
   .remote-empty {
@@ -740,15 +753,15 @@
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }
   :global(:root.phone) .remote-head-btn.is-danger {
-    background: hsla(352, 68%, 42%, 0.16);
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.16);
+    color: var(--phone-danger-text, var(--danger-ink));
   }
   :global(:root.phone) .remote-head-btn.is-danger:active {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    background: var(--phone-danger-bg, var(--danger-fill));
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .remote-head-btn.is-danger:focus-visible {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    background: var(--phone-danger-bg, var(--danger-fill));
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .remote-head-btn::after {
@@ -806,10 +819,10 @@
     background: var(--gray-color-light);
   }
   :global(:root.phone) .remote-action-danger {
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    color: var(--phone-danger-text, var(--danger-ink));
   }
   :global(:root.phone) .remote-action-danger:not(:disabled):active {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    background: var(--phone-danger-bg, var(--danger-fill));
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .remote-action-btn :global(svg) {
@@ -846,7 +859,9 @@
   }
   /* Native Android TV Tier 5/2/3 focus treatments for RemoteDownloadsDrawer (paired TV). */
   :global(:root.tv) .remote-bar-toggle:focus,
-  :global(:root.tv) .remote-row-btn:focus {
+  :global(:root.tv) .remote-row-btn:focus,
+  :global(:root.gamepad-nav) .remote-bar-toggle:focus,
+  :global(:root.gamepad-nav) .remote-row-btn:focus {
     outline: none !important;
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
@@ -856,7 +871,9 @@
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .remote-bar-refresh:focus,
-  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus {
+  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus,
+  :global(:root.gamepad-nav) .remote-bar-refresh:focus,
+  :global(:root.gamepad-nav) .remote-action-btn:not(.remote-action-danger):focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -864,17 +881,21 @@
     transform: scale(var(--tv-scale-icon, 1.12));
   }
   :global(:root.tv) .remote-bar-refresh:focus :global(svg),
-  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus :global(svg) {
+  :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus :global(svg),
+  :global(:root.gamepad-nav) .remote-bar-refresh:focus :global(svg),
+  :global(:root.gamepad-nav) .remote-action-btn:not(.remote-action-danger):focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .remote-action-btn.remote-action-danger:focus {
+  :global(:root.tv) .remote-action-btn.remote-action-danger:focus,
+  :global(:root.gamepad-nav) .remote-action-btn.remote-action-danger:focus {
     outline: none !important;
     background: #e53953 !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
   }
-  :global(:root.tv) .remote-action-btn.remote-action-danger:focus :global(svg) {
+  :global(:root.tv) .remote-action-btn.remote-action-danger:focus :global(svg),
+  :global(:root.gamepad-nav) .remote-action-btn.remote-action-danger:focus :global(svg) {
     color: #ffffff !important;
   }
 </style>

@@ -14,10 +14,10 @@ import { fetchAnimeThemesGraphQL } from '@/modules/anime/animeThemes.js'
 
 /** How many shows' extras are kept: the page open now and the few opened before it. */
 const KEPT = 8
-/** @type {Map<number, { store: import('simple-store-svelte').Writable<{ malTrailers: Array<{ id: string, title: string }>, animeThemes: Array<any>, full: any }>, askedFull: boolean, fullRetryAt: number, askedMal: boolean, askedThemes: boolean }>} */
+/** @type {Map<number, { store: import('simple-store-svelte').Writable<{ malTrailers: Array<{ id: string, title: string }>, animeThemes: Array<any>, full: any, loadingVideos: boolean, loadingThemes: boolean }>, askedFull: boolean, fullRetryAt: number, askedMal: boolean, askedThemes: boolean, pendingFull: boolean, pendingMal: boolean, pendingThemes: boolean }>} */
 const kept = new Map()
 const FULL_RETRY_COOLDOWN_MS = 60_000
-const NONE = writable({ malTrailers: [], animeThemes: [], full: null })
+const NONE = writable({ malTrailers: [], animeThemes: [], full: null, loadingVideos: false, loadingThemes: false })
 
 /** Whether the copy's related MUSIC entries were read with their trailers (a lean copy's relations have no `trailer` key). @param {any} media */
 export function musicTrailersRead (media) {
@@ -34,7 +34,16 @@ export function showVideoExtras (media) {
   if (!id) return NONE
   let entry = kept.get(id)
   if (!entry) {
-    entry = { store: writable({ malTrailers: [], animeThemes: [], full: null }), askedFull: false, fullRetryAt: 0, askedMal: false, askedThemes: false }
+    entry = {
+      store: writable({ malTrailers: [], animeThemes: [], full: null, loadingVideos: false, loadingThemes: false }),
+      askedFull: false,
+      fullRetryAt: 0,
+      askedMal: false,
+      askedThemes: false,
+      pendingFull: false,
+      pendingMal: false,
+      pendingThemes: false
+    }
     kept.set(id, entry)
     for (const old of kept.keys()) {
       if (kept.size <= KEPT) break
@@ -42,9 +51,18 @@ export function showVideoExtras (media) {
     }
   }
   const { store } = entry
+  const syncLoading = () => {
+    const loadingVideos = entry.pendingFull || entry.pendingMal
+    const loadingThemes = entry.pendingThemes
+    store.update((value) => (value.loadingVideos === loadingVideos && value.loadingThemes === loadingThemes)
+      ? value
+      : { ...value, loadingVideos, loadingThemes })
+  }
   // The page's copy may come from the fallback provider or from the lean list fetch, which have no trailer, links or music trailers.
   if (!entry.askedFull && Date.now() >= entry.fullRetryAt && (!media.trailer?.id || !media.externalLinks?.length || !musicTrailersRead(media))) {
     entry.askedFull = true
+    entry.pendingFull = true
+    syncLoading()
     Promise.resolve(anilistClient.searchIDSingle({ id })).then((res) => {
       const full = res?.data?.Media || null
       if (full && !res?.fromFallback) {
@@ -57,21 +75,34 @@ export function showVideoExtras (media) {
     }).catch(() => {
       entry.askedFull = false
       entry.fullRetryAt = Date.now() + FULL_RETRY_COOLDOWN_MS
+    }).finally(() => {
+      entry.pendingFull = false
+      syncLoading()
     })
   }
   if (!entry.askedMal && media.idMal) {
     entry.askedMal = true
+    entry.pendingMal = true
+    syncLoading()
     Promise.resolve(COMMON.malTrailers?.(media.idMal)).then((list) => {
       if (list === null) { entry.askedMal = false; return }
       if (Array.isArray(list)) store.update((value) => ({ ...value, malTrailers: list }))
-    }).catch(() => { entry.askedMal = false })
+    }).catch(() => { entry.askedMal = false }).finally(() => {
+      entry.pendingMal = false
+      syncLoading()
+    })
   }
   if (!entry.askedThemes && (id || media.idMal)) {
     entry.askedThemes = true
+    entry.pendingThemes = true
+    syncLoading()
     loadAnimeThemes(id, media.idMal).then((list) => {
       if (list === null) { entry.askedThemes = false; return }
       if (Array.isArray(list) && list.length) store.update((value) => ({ ...value, animeThemes: list }))
-    }).catch(() => { entry.askedThemes = false })
+    }).catch(() => { entry.askedThemes = false }).finally(() => {
+      entry.pendingThemes = false
+      syncLoading()
+    })
   }
   return store
 }

@@ -37,7 +37,7 @@
     {#if $confirmDialog.detail}
       <div class='text-muted font-size-13 mt-10 dialog-body'>{$confirmDialog.detail}</div>
     {/if}
-    <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
+    <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
       <button type='button' class='dialog-btn dialog-btn-cancel' on:click={() => resolveConfirm(false)} use:focusFirst>{$confirmDialog.cancelLabel}</button>
       <button type='button' class='dialog-btn' class:dialog-btn-danger={$confirmDialog.danger} class:dialog-btn-primary={!$confirmDialog.danger} on:click={() => resolveConfirm(true)}>{$confirmDialog.confirmLabel}</button>
     </div>

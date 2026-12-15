@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   SIMPLE_SECTION_KEYS,
+  parseRequestedTab,
   resolveInitialAdvancedView,
   requestedTabToSectionKey,
   computeActiveSection
@@ -22,6 +23,9 @@ assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: false }), fal
 assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: true }), true, 'true opens advanced view by default')
 assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: false }, 'Client'), false, 'Client opens in standard single-scroll view')
 assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: false }, 'Seasonal'), false, 'Seasonal opens in standard single-scroll view')
+assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: false }, 'Seasonal:advanced'), true, ':advanced suffix switches to advanced view')
+assert.deepEqual(parseRequestedTab('Seasonal:advanced'), { name: 'Seasonal', forceAdvanced: true }, 'parseRequestedTab strips :advanced suffix')
+assert.deepEqual(parseRequestedTab('Seasonal'), { name: 'Seasonal', forceAdvanced: false }, 'parseRequestedTab keeps plain tab name')
 assert.equal(resolveInitialAdvancedView({ advancedSettingsDefault: false }, 'Changelog'), true, 'advanced-only Changelog tab switches to advanced view')
 
 // 2. Requested tab name -> scrollable section key mapping

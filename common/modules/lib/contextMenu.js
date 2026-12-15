@@ -53,10 +53,11 @@ export function clampMenuPosition (menuEl, menuLayerEl, clientX, clientY, pad = 
   return { x, y }
 }
 
-/** True on TV, or when a keyboard's `:focus-visible` element opened the menu (mouse/touch focus stays put). */
+/** True on TV, gamepad mode, or when a keyboard's `:focus-visible` element opened the menu (mouse/touch focus stays put). */
 export function openedByKeys () {
   try {
     return document.documentElement.classList.contains('tv') ||
+      document.documentElement.classList.contains('gamepad-nav') ||
       matchMedia('(hover: none) and (pointer: none)').matches ||
       !!document.activeElement?.matches(':focus-visible')
   } catch {

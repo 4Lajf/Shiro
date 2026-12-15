@@ -29,13 +29,20 @@ const exclusions = []
  * @param {{ media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, resolution?: string }} opts
  * @returns {Promise<Options>}
  */
-export async function buildTorrentQueryOptions ({ media, episode, resolution = '' }) {
+export async function buildTorrentQueryOptions ({ media, episode, resolution = '', titleOverrides = null, episodeNumbering = null, episodeOffset = null }) {
   const aniDBMeta = await resolveAniMappings(media)
   const { anidb_id: anidbAid, imdb_id: imdbAid, thetvdb_id: tvdbAid, themoviedb_id: mvdbAid } = aniDBMeta?.mappings || {}
   const mappingsE = ((anidbAid || tvdbAid) && (await ALtoAniDBEpisode({ media, episode }, aniDBMeta))) || {}
   const anidbEid = anidbAid && mappingsE?.anidbEid
   const tvdbEid = tvdbAid && mappingsE?.tvdbId
   debug(`AniDB Mapping: ${anidbAid} ${anidbEid}`)
+
+  const baseTitles = createTitles(media)
+  const extraTitles = Array.isArray(titleOverrides) ? titleOverrides.map((t) => String(t || '').trim()).filter(Boolean) : []
+  const titles = extraTitles.length ? [...new Set([...extraTitles, ...baseTitles])] : baseTitles
+  const effEpisode = episodeNumbering === 'offset' && Number.isFinite(Number(episodeOffset)) && Number.isFinite(Number(episode))
+    ? Number(episode) + Number(episodeOffset)
+    : episode
 
   return {
     anilistId: media.id,
@@ -44,7 +51,7 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
     mappingsA: aniDBMeta?.mappings || {},
     mappingsE,
     season: mappingsE?.seasonNumber,
-    episode,
+    episode: effEpisode,
     beforeSeason: mappingsE?.airedBeforeSeasonNumber,
     afterSeason: mappingsE?.airedAfterSeasonNumber,
     absoluteEpisode: mappingsE?.absoluteEpisodeNumber ?? mappingsE?.episodeNumber,
@@ -56,11 +63,34 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
     tvdbEid,
     imdbAid,
     mvdbAid,
-    titles: createTitles(media),
+    titles,
     resolution,
+    ...(episodeNumbering ? { episodeNumbering } : {}),
+    ...(Number.isFinite(Number(episodeOffset)) && Number(episodeOffset) !== 0 ? { episodeOffset: Number(episodeOffset) } : {}),
     exclusions: settings.value.enableExternal ? [] : exclusions,
     isAndroid: SUPPORTS.isAndroid
   }
+}
+
+/**
+ * Lightweight check for whether at least one enabled installed torrent extension implements `list(query)`
+ * (structured release lists for Shiru's local ranker / AutoGrab).
+ */
+export async function hasEnabledListExtension () {
+  if (!installedExtensionsMayRun()) return false
+  await extensionManager.whenReady.promise
+  const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  for (const key of Object.keys(extensionSources)) {
+    const source = extensionSources[key]
+    if ((source?.type ?? 'torrent') !== 'torrent' || (source?.nsfw && settings.value.adult === 'none')) continue
+    if (!settings.value.extensionsNew?.[key]?.enabled) continue
+    const worker = await extensionManager.whenExtensionReady(key)
+    if (!worker || typeof worker.hasList !== 'function') continue
+    try {
+      if (await worker.hasList()) return true
+    } catch {}
+  }
+  return false
 }
 
 /**
@@ -75,7 +105,7 @@ export async function buildTorrentQueryOptions ({ media, episode, resolution = '
  *   onPartial?: ((event: { list: any, sourceKey: string, sourceName: string }) => void) | null }} opts
  * @returns {Promise<{ hasListSource: boolean, list: any, scrapedChecks: Record<string, { seeders: number, at: number }>, sourceKey: string | null, sourceName: string | null, errors: Array<{ message: string }> }>}
  */
-export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, allowedKeys = null, onProgress = null, onPartial = null }) {
+export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, allowedKeys = null, titleOverrides = null, episodeNumbering = null, episodeOffset = null, onProgress = null, onPartial = null }) {
   await extensionManager.whenReady.promise
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   const allowedSet = Array.isArray(allowedKeys) ? new Set(allowedKeys) : null
@@ -93,7 +123,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
   }
   if (!listWorkers.length) return { hasListSource: false, list: null, scrapedChecks: {}, sourceKey: null, sourceName: null, errors: [] }
 
-  const options = await buildTorrentQueryOptions({ media, episode, resolution })
+  const options = await buildTorrentQueryOptions({ media, episode, resolution, titleOverrides, episodeNumbering, episodeOffset })
   const errors = []
   for (const { key, source, worker } of listWorkers) {
     const sourceName = source?.name || source?.id || key
@@ -126,7 +156,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
             const id = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString()
             const scraped = await Promise.race([
               TORRENT.scrape(id, missing),
-              sleep(5_000).then(() => null)
+              sleep(9_000).then(() => null)
             ])
             const now = Date.now()
             for (const row of scraped || []) {
@@ -231,7 +261,7 @@ async function queryExtensions(type, options, queryTypes, processResults, allowe
         name: 'no-sources',
         promise: Promise.resolve({
           results: [],
-          errors: [{ message: status.value !== 'offline' ? `No ${type} sources configured. Add sources in settings.` : 'Sources are inactive.. found no results.' }]
+          errors: [{ message: status.value !== 'offline' ? 'An extension is required to search for episodes.' : 'Sources are inactive.. found no results.' }]
         })
       }]
     ])
@@ -281,7 +311,7 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
 
   const updated = await Promise.race([
     TORRENT.scrape(id, toScrape.map(entry => entry.hash)),
-    sleep(5_000).then(() => { throw new Error('Scrape timed out') })
+    sleep(9_000).then(() => { throw new Error('Scrape timed out') })
   ]).catch(error => {
     debug('Scrape failed:', error.message)
     return null

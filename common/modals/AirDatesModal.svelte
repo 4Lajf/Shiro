@@ -121,7 +121,12 @@
     loading = false
     if (first) {
       await tick()
-      listEl?.querySelector('.open-on')?.scrollIntoView({ block: 'center' })
+      const target = listEl?.querySelector('.open-on')
+      if (listEl && target) {
+        const listRect = listEl.getBoundingClientRect()
+        const rowRect = target.getBoundingClientRect()
+        listEl.scrollTop += (rowRect.top - listRect.top) - (listEl.clientHeight - rowRect.height) / 2
+      }
     }
   }
 
@@ -207,7 +212,7 @@
                   {row.kind === 'none' ? dayShort(row.at) : words.when}{#if row.reason}<span class='air-break-sep' aria-hidden='true'>·</span><span class='air-break-reason'>{row.reason}</span>{/if}
                 </span>
                 {#if row.url}
-                  <button type='button' class='air-break-link d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                  <button type='button' class='air-break-link tv-focus-pill d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
                     <span>{row.urlLabel || 'Announcement'}</span>
                     <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
                   </button>
@@ -248,7 +253,7 @@
   }
   .air-head {
     padding: 1.8rem 1.8rem 1.4rem 1.8rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
   }
   .air-cover {
     width: 4.4rem;
@@ -263,7 +268,7 @@
   }
   /* A plain lighter fill on focus, the same for a click and a key, not the app's blue ring (R6). */
   .air-close {
-    color: rgba(255, 255, 255, 0.7);
+    color: hsla(var(--white-color-hsl), 0.7);
     border-radius: var(--base-border-radius, 0.4rem) !important;
     width: 3.6rem;
     height: 3.6rem;
@@ -271,8 +276,8 @@
   }
   .air-close:hover,
   .air-close:focus-visible {
-    background-color: rgba(255, 255, 255, 0.1) !important;
-    color: #fff;
+    background-color: hsla(var(--white-color-hsl), 0.1) !important;
+    color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
   }
   /* A finger: Close is as large as the app's other touch buttons (31 pixels on a phone; look of 3 Dec). */
@@ -290,14 +295,14 @@
     overscroll-behavior: contain;
   }
   .air-earlier {
-    background: rgba(255, 255, 255, 0.04);
-    color: rgba(255, 255, 255, 0.6);
+    background: hsla(var(--white-color-hsl), 0.04);
+    color: hsla(var(--white-color-hsl), 0.6);
     border-radius: 0.6rem;
   }
   .air-earlier:hover:not(:disabled),
   .air-earlier:focus-visible {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.09);
+    color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
   }
 
@@ -318,7 +323,7 @@
     top: 0;
     bottom: 0;
     width: 1px;
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .air-rows > .air-row:first-child::before { top: 50%; }
   .air-rows > .air-row:last-child::before { bottom: 50%; }
@@ -335,7 +340,7 @@
     height: 0.7rem;
     margin-top: -0.35rem;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.55);
+    background: hsla(var(--white-color-hsl), 0.55);
   }
   .air-main .air-node {
     left: calc(-1.45rem - 0.35rem + 0.5px);
@@ -345,32 +350,32 @@
     font-weight: 600;
   }
   .air-day {
-    color: rgba(255, 255, 255, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
   }
   .air-time {
     width: 7rem;
     text-align: right;
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
 
   .aired {
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .aired .air-what { font-weight: 500; }
-  .aired .air-day { color: rgba(255, 255, 255, 0.45); }
-  .aired .air-time { color: rgba(255, 255, 255, 0.32); }
-  .aired .air-node { background: rgba(255, 255, 255, 0.22); }
+  .aired .air-day { color: hsla(var(--white-color-hsl), 0.45); }
+  .aired .air-time { color: hsla(var(--white-color-hsl), 0.32); }
+  .aired .air-node { background: hsla(var(--white-color-hsl), 0.22); }
 
   .is-next {
-    background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.07);
+    background: hsla(var(--white-color-hsl), 0.075);
+    border-color: hsla(var(--white-color-hsl), 0.07);
     margin: 0.3rem 0;
   }
-  .is-next .air-what { color: #fff; }
-  .is-next .air-day { color: #fff; }
-  .is-next .air-time { color: rgba(255, 255, 255, 0.75); }
+  .is-next .air-what { color: hsl(var(--white-color-hsl)); }
+  .is-next .air-day { color: hsl(var(--white-color-hsl)); }
+  .is-next .air-time { color: hsla(var(--white-color-hsl), 0.75); }
   .is-next .air-main .air-node {
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
     width: 0.9rem;
     height: 0.9rem;
     margin-top: -0.45rem;
@@ -378,10 +383,10 @@
   }
   .air-sep {
     padding: 0 0.6rem;
-    color: rgba(255, 255, 255, 0.3);
+    color: hsla(var(--white-color-hsl), 0.3);
   }
   .air-countdown {
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
     font-weight: 400;
   }
 
@@ -391,39 +396,39 @@
     padding-left: 11rem;
     font-size: 1.2rem;
     line-height: 1.3;
-    color: rgba(255, 255, 255, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
-  .aired .air-note { color: rgba(255, 255, 255, 0.36); }
+  .aired .air-note { color: hsla(var(--white-color-hsl), 0.36); }
   .is-next .air-note {
     margin-top: 0.4rem;
-    color: rgba(255, 255, 255, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
   }
 
   /* A week without an episode: its own dashed row, set in from the episodes, so the gap is seen at a glance. */
   .air-break {
     margin: 0.3rem 0 0.3rem 1.6rem;
     padding-left: 1rem;
-    border: 1px dashed rgba(255, 255, 255, 0.16);
-    color: rgba(255, 255, 255, 0.55);
+    border: 1px dashed hsla(var(--white-color-hsl), 0.16);
+    color: hsla(var(--white-color-hsl), 0.55);
     font-size: 1.35rem;
   }
   .air-break::before { left: -0.45rem; }
   .air-break .air-main .air-node {
     left: calc(-1.45rem - 0.35rem + 0.5px);
     background: transparent;
-    border: 1px dashed rgba(255, 255, 255, 0.35);
+    border: 1px dashed hsla(var(--white-color-hsl), 0.35);
   }
   .air-break .air-what {
     font-weight: 500;
     font-style: italic;
   }
-  .air-break .air-day { color: rgba(255, 255, 255, 0.52); }
+  .air-break .air-day { color: hsla(var(--white-color-hsl), 0.52); }
   .air-break-sep {
     padding: 0 0.6rem;
-    color: rgba(255, 255, 255, 0.28);
+    color: hsla(var(--white-color-hsl), 0.28);
   }
   .air-break-reason {
-    color: rgba(255, 255, 255, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .air-break-link {
     background: transparent;
@@ -431,7 +436,7 @@
     border-radius: 0.45rem;
     padding: 0.2rem 0.6rem;
     margin: -0.2rem -0.6rem -0.2rem 1rem;
-    color: rgba(255, 255, 255, 0.58);
+    color: hsla(var(--white-color-hsl), 0.58);
     font-size: 1.2rem;
     font-weight: 500;
     line-height: 1.3;
@@ -440,8 +445,8 @@
   }
   .air-break-link:hover,
   .air-break-link:focus-visible {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
   }
   @media (max-width: 480px) {
@@ -489,11 +494,13 @@
     text-align: center;
   }
   /* Native Android TV Tier 5 row focus (button focus uses shared .tv-focus-pill in common/css.css). */
-  :global(:root.tv) .air-row:focus-within {
+  :global(:root.tv) .air-row:focus-within,
+  :global(:root.gamepad-nav) .air-row:focus-within {
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .air-day:focus { box-shadow: none !important; outline: none !important; }
+  :global(:root.tv) .air-day:focus,
+  :global(:root.gamepad-nav) .air-day:focus { box-shadow: none !important; outline: none !important; }
   .sk-air-what,
   .sk-air-day,
   .sk-air-time {
@@ -505,4 +512,14 @@
   .sk-air-what { width: 7.4rem; }
   .sk-air-day { width: min(14rem, 72%); }
   .sk-air-time { width: 4.4rem; }
+  :global(:root.phone:not(.tv)) .air-earlier,
+  :global(:root.phone:not(.tv)) .air-break-link {
+    min-height: 36px;
+  }
+  @media (max-height: 500px) {
+    :global(:root.phone:not(.tv)) .air-shell {
+      max-height: 90vh;
+      max-height: 90dvh;
+    }
+  }
 </style>

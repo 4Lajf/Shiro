@@ -189,6 +189,7 @@
 <article
   class='m-card'
   class:selected
+  class:has-downloads={hasFiles || offlineEpisodeSet?.size > 0}
   class:is-checked={selectable && checked}
   on:contextmenu={openMenu}
   data-held-menu
@@ -255,6 +256,7 @@
         <div class='m-meta'>
           {#if formatLabel}<span class='m-meta-item'>{formatLabel}</span>{/if}
           {#if seasonLabel}<span class='m-meta-item'>{seasonLabel}</span>{/if}
+          {#if media?.status}<span class='m-meta-item text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>{/if}
           {#if userScoreLabel != null}
             <span class='m-meta-item m-score' role='img' aria-label='Score {userScoreLabel}'>
               <Star size='11' strokeWidth='2.2' fill='currentColor' aria-hidden='true' />
@@ -367,9 +369,12 @@
     transition: background-color 0.12s ease;
     -webkit-tap-highlight-color: transparent;
   }
+  .m-card.has-downloads {
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+  }
   .m-card.selected,
   .m-card.is-checked {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
+    background: var(--gray-color-light);
   }
   .m-card-main {
     position: relative;
@@ -404,8 +409,8 @@
   .m-card.selected .m-card-hit:active {
     background: var(--gray-color-light);
   }
-  .m-card-hit:focus-visible {
-    box-shadow: inset 0 0 0 2px hsla(var(--white-color-hsl), 0.42) !important;
+  :global(:root:not(.tv):not(.gamepad-nav)) .m-card-hit:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--white-color) !important;
   }
   .m-check-wrap {
     position: relative;
@@ -557,7 +562,7 @@
     position: relative;
     height: 7px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    background: hsla(var(--white-color-hsl), 0.1);
     overflow: hidden;
   }
   .m-fill-aired {
@@ -565,7 +570,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    background: rgba(255, 255, 255, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
     transition: width 0.2s ease;
   }
   .m-fill-watched {
@@ -573,7 +578,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    background: var(--current-color, #3db4f2);
+    background: var(--current-color);
     transition: width 0.2s ease;
   }
   .m-lane-cells-wrap {
@@ -589,19 +594,19 @@
     background: transparent;
   }
   .m-disk-cell {
-    fill: rgba(255, 255, 255, 0.24);
+    fill: hsla(var(--white-color-hsl), 0.24);
   }
   .m-disk-cell.unaired {
-    fill: rgba(255, 255, 255, 0.07);
+    fill: hsla(var(--white-color-hsl), 0.07);
   }
   .m-disk-cell.on-disk {
-    fill: var(--disk-color, #f2c12e);
+    fill: var(--disk-color, var(--warning-color));
   }
   .m-lane-disk {
     position: relative;
     height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
     overflow: hidden;
   }
   .m-disk-aired {
@@ -609,13 +614,13 @@
     top: 0;
     bottom: 0;
     left: 0;
-    background: rgba(255, 255, 255, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .m-fill-disk {
     position: absolute;
     top: 0;
     bottom: 0;
-    background: var(--disk-color, #f2c12e);
+    background: var(--disk-color, var(--warning-color));
     transition: width 0.2s ease;
   }
   .m-ep-nums {
@@ -684,7 +689,7 @@
     flex-shrink: 0;
   }
   .m-play-btn.is-ready .m-play-icon {
-    color: var(--disk-color, #f2c12e);
+    color: var(--disk-color, var(--warning-color));
   }
   .m-play-label {
     overflow: hidden;
@@ -702,11 +707,13 @@
     bottom: -4px;
     left: -4px;
   }
-  .m-card.selected .m-play-btn:not(.is-ready) {
+  .m-card.selected .m-play-btn:not(.is-ready),
+  .m-card.has-downloads .m-play-btn:not(.is-ready) {
     background: var(--phone-surface-1, var(--dark-color-light));
   }
   .m-play-btn:active,
-  .m-card.selected .m-play-btn:not(.is-ready):active {
+  .m-card.selected .m-play-btn:not(.is-ready):active,
+  .m-card.has-downloads .m-play-btn:not(.is-ready):active {
     background: var(--gray-color-light);
   }
   .m-play-btn.is-ready {
@@ -714,7 +721,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .m-play-btn.is-ready:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
   .m-play-btn.is-quiet {
     color: hsla(var(--white-color-hsl), 0.72);

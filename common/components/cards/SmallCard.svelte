@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { listStatusName } from '@/modules/listStatusNames.js'
   import { airingAt, getAiringInfo, formatMap, formatMapShort, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { baseFontSize, resizeObserver, minuteClock } from '@/modules/util.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -14,6 +14,8 @@
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import FitWords from '@/components/FitWords.svelte'
+  import { compactAiringLabel, compactCountdown, compactDelayBanner } from '@/modules/shortWords.js'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { CalendarDays, Tv, Clock } from 'lucide-svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -107,15 +109,18 @@
 <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' use:hoverClick={[viewMedia, setHoverState, openMenu]} data-held-menu>
   <div class='item load-in small-card d-flex flex-column pointer' class:airing={airingInfo?.episode.match(/came out/i)}>
     {#if airingInfo}
-      <div class='w-full text-center pb-10 text-nowrap' title={airingInfo.date}>
-        {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/came out/i) ? `text-success` : `text-light`}'>{airingInfo.time}</span>
+      {@const airingEpText = $phoneLayout ? compactAiringLabel(airingInfo.episode) : airingInfo.episode}
+      {@const airingTimeText = $phoneLayout ? compactCountdown(airingInfo.time) : airingInfo.time}
+      <div class='w-full text-center pb-10 text-nowrap airing-line' title={airingInfo.date}>
+        <FitWords text={airingEpText} let:words><span>{words}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/came out/i) ? `text-success` : `text-light`}'>{airingTimeText}</span></span></FitWords>
       </div>
     {/if}
     <div use:trackWidth class='poster-box d-inline-block position-relative mb-5'>
-      <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
+      <span class='airing-badge rounded font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
       <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full rounded' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
       {#if delayNotice}
-        <div class='delay-banner'>{posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}</div>
+        {@const fullDelayText = posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
+        <div class='delay-banner' title={fullDelayText}><FitWords text={$phoneLayout ? compactDelayBanner(fullDelayText) : fullDelayText} /></div>
       {/if}
       {#if (type && !Number.isInteger(type)) || (Number.isInteger(type) && type !== 0)}
         {@const isVotes = Number.isInteger(type)}
@@ -150,7 +155,7 @@
           <span class='line-height-1'>{airingClock}</span>
           <Clock class='pl-5' size='2.6rem' />
         {:else}
-          <span class='line-height-1'>{(SUPPORTS.isPhone ? formatMapShort : formatMap)[media.format]}</span>
+          <span class='line-height-1'>{($phoneLayout ? formatMapShort : formatMap)[media.format]}</span>
           <Tv class='pl-5' size='2.6rem' />
         {/if}
       </div>
@@ -163,7 +168,10 @@
   .airing::before {
     content: '';
     position: absolute;
-    inset: -1.3rem;
+    top: -1.3rem;
+    right: -1.3rem;
+    bottom: -1.3rem;
+    left: -1.3rem;
     border-radius: .4rem;
     pointer-events: none;
     box-shadow: 0 0 0 .5rem var(--success-color);
@@ -187,11 +195,27 @@
     font-weight: 700;
     line-height: 1.25;
     text-align: center;
-    color: rgba(255, 255, 255, 0.96);
-    background: color-mix(in srgb, #c9a227 72%, rgba(0, 0, 0, 0.55));
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.96);
+    background: hsla(var(--warning-color-hsl), 0.86);
+    background: color-mix(in srgb, var(--warning-color) 72%, hsla(var(--black-color-hsl), 0.55));
     border-radius: 0.4rem 0.4rem 0 0;
     pointer-events: none;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px hsla(var(--black-color-hsl), 0.35);
+  }
+  :global(:root.phone) .delay-banner {
+    font-size: 10px;
+    line-height: 14px;
+    padding: 3px 4px;
+  }
+  :global(:root.phone) .airing-line {
+    font-size: 11px;
+    line-height: 14px;
+    padding-bottom: 4px !important;
+    overflow: hidden;
   }
   .airing-badge {
     position: absolute;
@@ -231,12 +255,12 @@
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.95);
-    background: rgba(0, 0, 0, 0.72);
+    color: hsla(var(--white-color-hsl), 0.95);
+    background: hsla(var(--black-color-hsl), 0.72);
     border: 0;
   }
   .context-pill.negative {
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   /* A touch screen: the relation ("sequel", "side story") and the votes on a show page's card readable on a phone (11.2 pixels
      instead of 9.9, review of 4 Dec). */
@@ -279,14 +303,31 @@
     align-items: stretch;
   }
   :global(:root.phone) .item {
-    overflow: hidden;
+    overflow: visible;
     aspect-ratio: auto !important;
     height: auto;
     align-self: stretch;
   }
+  :global(:root.phone) .airing-badge {
+    top: 4px;
+    right: 4px;
+    font-size: 10px;
+    padding: 2px 5px;
+  }
   :global(:root.phone) .item :global(.cover-img) {
     aspect-ratio: 161 / 230;
     border-radius: 0.4rem !important;
+  }
+  @supports not (aspect-ratio: 1) {
+    .item {
+      min-height: 27rem;
+    }
+    :global(:root.phone) .item {
+      min-height: 0;
+    }
+    :global(:root.phone) .item :global(.cover-img) {
+      height: 164px !important;
+    }
   }
   /* Two lines of room whatever the title's length (2 x 17px); with a note, one line each. */
   :global(:root.phone) .title {

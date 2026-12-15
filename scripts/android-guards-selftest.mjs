@@ -207,4 +207,28 @@ assert.match(mpvKt, /if\s*\(isTelevisionDevice\(\)\)\s*return/, 'MpvPlayer.kt mu
 const w2gPageSrc = fs.readFileSync(path.join(ROOT, 'common/routes/w2g/WatchTogetherPage.svelte'), 'utf8')
 assert.match(w2gPageSrc, /ensureTorrentEngineStarted[\s\S]{0,220}openDirectStream/, 'WatchTogetherPage must wake dormant Android TV nodejs-mobile via ensureTorrentEngineStarted before openDirectStream')
 
-console.log(`android-guards-selftest: ok (${graphFiles.length} graph files scanned, shortcuts ${releasePkg} / ${debugPkg}, phone isolation & TV compat guards ok)`)
+// 5. WebView 80-84 JS syntax guard: ES2021 logical assignment operators (??=, ||=, &&=) require Chrome 85+ and fail at parse time on WebView 80-84.
+const logicalAssignOffenders = []
+function scanCommonForLogicalAssign (dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name)
+    if (ent.isDirectory()) {
+      if (ent.name === 'node_modules') continue
+      scanCommonForLogicalAssign(full)
+    } else if (/\.(js|mjs|svelte)$/.test(ent.name) && !/\.selftest\.mjs$/.test(ent.name)) {
+      const src = fs.readFileSync(full, 'utf8')
+      const lines = src.split(/\r?\n/)
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        if (/^\s*\/\//.test(line)) continue
+        if (/(\?\?=|\|\|=|&&=)/.test(line)) {
+          logicalAssignOffenders.push(`${path.relative(ROOT, full)}:${i + 1}: ${line.trim()}`)
+        }
+      }
+    }
+  }
+}
+scanCommonForLogicalAssign(path.join(ROOT, 'common'))
+assert.deepEqual(logicalAssignOffenders, [], `ES2021 logical assignment (??=, ||=, &&=) fails to parse on Android WebView 80-84:\n${logicalAssignOffenders.join('\n')}`)
+
+console.log(`android-guards-selftest: ok (${graphFiles.length} graph files scanned, shortcuts ${releasePkg} / ${debugPkg}, phone isolation & TV/WebView-80 compat guards ok)`)

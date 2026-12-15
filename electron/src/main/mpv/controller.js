@@ -7,6 +7,7 @@ import { app, sharedTexture } from 'electron'
 import Mpv from 'electron-libmpv'
 import * as libraryFs from '../libraryFs.js'
 import { createShaderManager } from './shaders.js'
+import { isActiveMpvAudio51 } from '../../../../common/modules/player/audioChannels.js'
 
 const MODULE_DIR = typeof __dirname !== 'undefined'
   ? __dirname
@@ -139,6 +140,7 @@ export class ElectronMpvController {
   #loadSeq = 0
   #audioNormCfg = { mode: 'off', dialogueBoost: false }
   #audioEqPreset = 'flat'
+  #is51AudioTrack = false
   #tempFiles = new Set()
   #destroyed = false
 
@@ -218,6 +220,7 @@ export class ElectronMpvController {
     this.#player.observeProperty('track-list', 'node')
     this.#player.observeProperty('chapter-list', 'node')
     this.#player.observeProperty('video-params', 'node')
+    this.#player.observeProperty('audio-params', 'node')
 
     this.#log?.info?.(`[mpv] initialized backend=${res.backend} sharedTexture=${res.sharedTexture} hdr=${res.hdrSupported} lib=${res.libmpvPath}`)
     return res
@@ -319,11 +322,25 @@ export class ElectronMpvController {
       if (now - this.#lastTimeEmitAt < 200) return
       this.#lastTimeEmitAt = now
     }
+    if (ev.type === 'property-change' && ev.name === 'track-list') {
+      if (this.#refreshActiveAudio51(ev.value) && this.#audioNormCfg.dialogueBoost) {
+        this.#rebuildAudioFilterChain()
+      }
+    }
+    if (ev.type === 'property-change' && ev.name === 'audio-params') {
+      if (this.#refreshActiveAudio51(undefined, ev.value) && this.#audioNormCfg.dialogueBoost) {
+        this.#rebuildAudioFilterChain()
+      }
+      return
+    }
     if (ev.type === 'file-loaded' && this.#player) {
       const duration = Number(this.#player.getRawProperty('duration', 'node')) || 0
       const vp = this.#player.getRawProperty('video-params', 'node') || {}
       const trackList = this.#player.getRawProperty('track-list', 'node') || []
       const chapterList = this.#player.getRawProperty('chapter-list', 'node') || []
+      if (this.#refreshActiveAudio51(trackList) && this.#audioNormCfg.dialogueBoost) {
+        this.#rebuildAudioFilterChain()
+      }
       const loadedPath = String(this.#player.getRawProperty('path', 'node') || '')
       const reportedPath = (loadedPath && loadedPath === this.#lastLoadedTarget && this.#lastRequestedTarget)
         ? this.#lastRequestedTarget
@@ -338,6 +355,12 @@ export class ElectronMpvController {
         chapterList: Array.isArray(chapterList) ? chapterList : []
       })
       return
+    }
+    if (ev.type === 'end-file') {
+      if (this.#is51AudioTrack) {
+        this.#is51AudioTrack = false
+        if (this.#audioNormCfg.dialogueBoost) this.#rebuildAudioFilterChain()
+      }
     }
     if (ev.type === 'playback-restart' && this.#player) {
       const timePos = Number(this.#player.getRawProperty('time-pos', 'node'))
@@ -418,6 +441,7 @@ export class ElectronMpvController {
 
   stop () {
     this.#loadSeq++
+    this.#is51AudioTrack = false
     this.#cleanupTempFiles()
     if (!this.#player || !this.#initialized) return
     this.#player.command('stop')
@@ -604,9 +628,30 @@ export class ElectronMpvController {
     }
   }
 
+  #refreshActiveAudio51 (trackListOverride, audioParamsOverride) {
+    if (!this.#player || !this.#initialized) {
+      const changed = this.#is51AudioTrack
+      this.#is51AudioTrack = false
+      return changed
+    }
+    let trackList = trackListOverride
+    if (!Array.isArray(trackList)) {
+      try { trackList = this.#player.getRawProperty('track-list', 'node') } catch { trackList = null }
+    }
+    let audioParams = audioParamsOverride
+    if (!audioParams || typeof audioParams !== 'object') {
+      try { audioParams = this.#player.getRawProperty('audio-params', 'node') } catch { audioParams = null }
+    }
+    const next = isActiveMpvAudio51(trackList, audioParams)
+    const changed = next !== this.#is51AudioTrack
+    this.#is51AudioTrack = next
+    return changed
+  }
+
   #applyAudioFilters ({ mode = 'off', dialogueBoost = false } = {}) {
     if (!this.#player || !this.#initialized) return -1
     this.#audioNormCfg = { mode: String(mode || 'off'), dialogueBoost: Boolean(dialogueBoost) }
+    this.#refreshActiveAudio51()
     return this.#rebuildAudioFilterChain()
   }
 
@@ -629,7 +674,7 @@ export class ElectronMpvController {
       rc = this.#player.command('af', 'add', eqChain)
       if (this.#audioEqPreset !== 'soft') hasBoost = true
     }
-    if (this.#audioNormCfg.dialogueBoost) {
+    if (this.#audioNormCfg.dialogueBoost && this.#is51AudioTrack) {
       const drc = this.#player.command('af', 'add', '@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]')
       if (drc < 0) this.#log?.warn?.(`[mpv] dialogue boost filter failed to apply (rc=${drc})`)
       else hasBoost = true

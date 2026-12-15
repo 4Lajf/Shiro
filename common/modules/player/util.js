@@ -196,10 +196,10 @@ export function updateDiscordRPC (np, browsing, { hidden, safeduration, targetTi
       activity.state = (activity.state ? activity.state + ' · ' : '') + `Syncplay: ${sp.room}`
     } else {
       activity.buttons = [
-        {
+        ...(np.media?.id ? [{
           label: 'Watch on Shiru',
-          url: `shiru://anime/${np.media?.id}`
-        },
+          url: `shiru://anime/${np.media.id}`
+        }] : []),
         {
           label: 'Download Shiru',
           url: 'https://github.com/4Lajf/Shiru/releases/latest'

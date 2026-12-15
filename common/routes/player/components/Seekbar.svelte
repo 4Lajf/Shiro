@@ -198,7 +198,7 @@
   <div class='thumb-container position-absolute d-flex justify-content-center align-items-center pointer-events-none' style:left='{progress}%'>
     <div class='thumb position-absolute rounded-circle' class:active={isThumbActive(progress, seek)} />
   </div>
-  <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '11rem' : '3rem'} aria-hidden='true'>
+  <div class='hover-container position-absolute d-flex justify-content-center align-items-center pointer-events-none text-nowrap' style:--progress='{seek}%' style:--padding={getThumbnail && thumbnail ? '13rem' : '3rem'} aria-hidden='true'>
     <div class='tooltip-inner position-absolute d-flex flex-column align-items-center'>
       <div class='font-size-16 text-break-word wm-250 text-truncate'>{getChapterTitleAtPosition(seek) || ''}</div>
       {#if getThumbnail && thumbnail}
@@ -342,9 +342,8 @@
     left: 0;
   }
   .tooltip-inner div:first-child {
-    border-left: 2px solid var(--accent);
     padding-left: 6px;
-    border-radius: 0 6px 6px 0;
+    border-radius: 6px;
   }
   .thumbnail {
     border-radius: 8px;
@@ -355,7 +354,8 @@
     box-shadow: 0 4px 24px hsla(var(--black-color-hsl), .4);
   }
   /* Native Android TV Tier 6 Seekbar: zero rectangular box — thicken track, spotlight white thumb, show time bubble, no blur over video. */
-  :global(:root.tv) .seekbar:focus {
+  :global(:root.tv) .seekbar:focus,
+  :global(:root.gamepad-nav) .seekbar:focus {
     outline: none !important;
     background-color: transparent !important;
     box-shadow: none !important;
@@ -368,7 +368,9 @@
     transition: none;
   }
   :global(:root.tv) .seekbar:focus .chapter div,
-  :global(:root.tv) .seekbar:focus .chapter.active div {
+  :global(:root.tv) .seekbar:focus .chapter.active div,
+  :global(:root.gamepad-nav) .seekbar:focus .chapter div,
+  :global(:root.gamepad-nav) .seekbar:focus .chapter.active div {
     height: 0.9rem;
     filter: none;
   }
@@ -381,13 +383,15 @@
     transform: scale(0);
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
   }
-  :global(:root.tv) .seekbar:focus .thumb {
+  :global(:root.tv) .seekbar:focus .thumb,
+  :global(:root.gamepad-nav) .seekbar:focus .thumb {
     transform: scale(1);
     filter: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
-    box-shadow: 0 0 0 0.25rem var(--tv-ink-focus, #0e1015), 0 0.4rem 1.4rem rgba(0, 0, 0, 0.75) !important;
+    box-shadow: 0 0 0 0.25rem var(--tv-ink-focus, #0e1015), 0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.75) !important;
   }
-  :global(:root.tv) .seekbar:focus .hover-container {
+  :global(:root.tv) .seekbar:focus .hover-container,
+  :global(:root.gamepad-nav) .seekbar:focus .hover-container {
     opacity: 1;
     visibility: visible;
     transform: translate3d(0, 0, 0);
@@ -396,7 +400,7 @@
     bottom: 3rem;
   }
   :global(:root.tv) .tooltip-inner div {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     padding: 0.25rem 0.9rem;

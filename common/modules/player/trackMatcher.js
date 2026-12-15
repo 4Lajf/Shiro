@@ -131,6 +131,10 @@ export function normalizeMpvTrackList (rawList) {
       name: title,
       label: title,
       codec,
+      ...(type === 'audio' ? {
+        channels: String(raw['demux-channels'] || '').trim(),
+        channelCount: Number(raw['demux-channel-count']) || 0
+      } : {}),
       isDefault: !!raw.default,
       isForced: !!raw.forced,
       isExternal: !!raw.external,

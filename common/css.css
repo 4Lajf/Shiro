@@ -906,21 +906,21 @@ img[src=''], img[src=' '] {
 /* Keyboard focus shows a clear ring, so the focused item can be found; a mouse click shows none (owner
    2026-11-03: "it still has a weird outline when clicked"). tabindex -1 targets (modals, the seekbar) are focused by
    code, not moved to, and stay plain. */
-:root:not(.tv):not(.phone) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
+:root:not(.tv):not(.phone):not(.gamepad-nav) :where(*:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1'])) {
   border-radius: .5rem;
-  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  box-shadow: inset 0 0 0 .4rem var(--white-color) !important;
 }
 :root.phone:not(.tv) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
-  box-shadow: inset 0 0 0 2px hsla(var(--white-color-hsl), 0.42);
+  box-shadow: inset 0 0 0 2px var(--white-color);
 }
 /* A text field or list counts as keyboard-focused even when it was clicked, so with a mouse it shows only its caret.
-   On non-phone coarse pointers it gets the ring too; phones rely on subtle surface/border focus rather than a heavy blue ring on touch. */
+   On non-phone coarse pointers it gets the ring too; phones rely on subtle surface/border focus rather than a heavy ring on touch. */
 @media (hover: none), (pointer: coarse) {
-  :root:not(.tv):not(.phone) input:focus-visible,
-  :root:not(.tv):not(.phone) textarea:focus-visible,
-  :root:not(.tv):not(.phone) select:focus-visible {
+  :root:not(.tv):not(.phone):not(.gamepad-nav) input:focus-visible,
+  :root:not(.tv):not(.phone):not(.gamepad-nav) textarea:focus-visible,
+  :root:not(.tv):not(.phone):not(.gamepad-nav) select:focus-visible {
     border-radius: .5rem;
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+    box-shadow: inset 0 0 0 .4rem var(--white-color) !important;
   }
 }
 /* On a TV, text fields use a clean fill-only highlight with zero box outline and zero zoom (R256).
@@ -939,20 +939,39 @@ img[src=''], img[src=' '] {
   color: rgba(255, 255, 255, 0.72) !important;
   opacity: 1 !important;
 }
-:root:not(.tv):not(.phone) .btn-secondary:focus-visible {
-  box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
+/* Solid-white primary buttons need a dark gap + white outer ring so the white focus ring is clearly visible against their white fill. */
+:root:not(.tv):not(.phone):not(.gamepad-nav) :is(
+  .btn-secondary,
+  .hero-btn-primary,
+  .ed-btn.primary,
+  .dialog-btn-primary,
+  .note-btn.primary,
+  .plan-btn.primary,
+  .setup-btn-primary,
+  .prompt-btn-primary,
+  .fork-btn-support,
+  .backlog-solid-btn,
+  .lib-empty-onboarding-primary,
+  .dc-btn-primary,
+  .sp-cta,
+  .wt-cta,
+  .cal-day.chosen,
+  .cal-pick.chosen,
+  .time-opt.chosen
+):focus-visible {
+  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .45rem var(--white-color) !important;
 }
 @media (hover: none) and (pointer: none) {
-  :where(:root:not(.tv)) .btn-secondary:focus-visible {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  :root:not(.tv):not(.gamepad-nav) .btn-secondary:focus-visible {
+    box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .45rem var(--white-color) !important;
   }
 }
 /* A switch or tick box hides its real box: the ring goes on the drawn one (a TV remote landing on a switch in Settings showed
    nothing, 3 Dec). */
-.custom-switch input[type='checkbox']:focus-visible + label::before,
-.custom-checkbox input[type='checkbox']:focus-visible + label::before {
-  /* A dark gap between the switch and the ring: on a switch that is on (blue) the ring alone ran into it. */
-  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
+:root:not(.tv):not(.gamepad-nav) .custom-switch input[type='checkbox']:focus-visible + label::before,
+:root:not(.tv):not(.gamepad-nav) .custom-checkbox input[type='checkbox']:focus-visible + label::before {
+  /* A dark gap between the switch and the white focus ring so it reads clearly against the switch track. */
+  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--white-color) !important;
 }
 /* Native Android TV 6-tier focus & elevation system:
    - Replaces the old blanket 2.5px white box and 10px wrapper outline+halo with native TV zoom,
@@ -980,7 +999,7 @@ img[src=''], img[src=' '] {
 :root.tv [data-shiru-tip-stop]:focus {
   background-color: rgba(255, 255, 255, 0.2) !important;
   border-radius: var(--base-border-radius, 0.4rem);
-  box-shadow: 0 0 0 0.4rem rgba(255, 255, 255, 0.2) !important;
+  box-shadow: none !important;
 }
 :root.tv [tabindex='-1']:focus,
 :root.tv [role='listbox']:focus,
@@ -1019,7 +1038,7 @@ img[src=''], img[src=' '] {
 }
 
 /* Tier 1 — Artwork & Card Wrappers: NEVER ring or scale the padded wrapper; elevate stacking only.
-   Inner visual surfaces (.item, .poster-box, .image, .full-card) handle zoom, hairline, and shadow. */
+   Inner visual surfaces (.item, .poster-box, .image, .full-card) handle zoom and deep floating shadow without heavy white borders. */
 :root.tv .small-card-ct:focus,
 :root.tv .small-card-ct:focus-within,
 :root.tv .seasonal-card-ct:focus,
@@ -1034,6 +1053,35 @@ img[src=''], img[src=' '] {
   background-color: transparent !important;
   box-shadow: none !important;
   transform: none !important;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct) > .item,
+:root.tv .episode-card.zoom-hover > .item {
+  transition: transform var(--tv-out) var(--tv-ease-out);
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus > .item,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within > .item,
+:root.tv .episode-card.zoom-hover:focus > .item,
+:root.tv .episode-card.zoom-hover:focus-within > .item {
+  transition: transform var(--tv-in) var(--tv-ease);
+  transform: scale(var(--tv-scale-poster, 1.08));
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus .poster-box,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within .poster-box,
+:root.tv .episode-card.zoom-hover:focus .item .image,
+:root.tv .episode-card.zoom-hover:focus-within .item .image {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct) .title,
+:root.tv .episode-card.zoom-hover .title {
+  color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
+  transition: color 130ms ease;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus .title,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within .title,
+:root.tv .episode-card.zoom-hover:focus .title,
+:root.tv .episode-card.zoom-hover:focus-within .title {
+  color: var(--tv-lit-text, #ffffff) !important;
 }
 :root.tv .poster-hitbox:focus {
   outline: none !important;
@@ -1219,20 +1267,29 @@ img[src=''], img[src=' '] {
   opacity: 1 !important;
 }
 
-/* Tier 6 — Switches, Checkboxes & Range Sliders (uses box-shadow so WebView < 94 follows pill border-radius). */
+/* Tier 6 — Switches, Checkboxes & Range Sliders: border-free fill & knob highlight (zero thick white outer ring). */
 :root.tv .custom-switch label::after {
   transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
 }
 :root.tv .custom-switch input[type='checkbox']:focus + label::before,
 :root.tv .custom-checkbox input[type='checkbox']:focus + label::before {
   outline: none !important;
-  box-shadow: 0 0 0 0.28rem #ffffff, var(--tv-shadow-disc) !important;
+  background-color: var(--tv-surface-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .custom-switch input[type='checkbox']:checked:focus + label::before,
+:root.tv .custom-checkbox input[type='checkbox']:checked:focus + label::before {
+  background-color: var(--tertiary-color) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
 }
 :root.tv .custom-switch input[type='checkbox']:focus + label::after {
-  transform: translate3d(0, -50%, 0) scale(1.14);
+  background-color: var(--tv-ink-focus) !important;
+  transform: translate3d(0, -50%, 0) scale(1.16);
 }
 :root.tv .custom-switch input[type='checkbox']:checked:focus + label::after {
-  transform: translate3d(1.8rem, -50%, 0) scale(1.14);
+  background-color: #ffffff !important;
+  transform: translate3d(1.8rem, -50%, 0) scale(1.16);
 }
 :root.tv .custom-switch input[type='checkbox']:focus,
 :root.tv .custom-checkbox input[type='checkbox']:focus {
@@ -1270,7 +1327,7 @@ img[src=''], img[src=' '] {
   backdrop-filter: blur(8px) !important;
 }
 :root.tv .modal-soft-ellipse {
-  background: rgba(8, 10, 14, 0.86) !important;
+  background: hsla(var(--black-color-hsl), 0.86) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -1363,19 +1420,16 @@ body.window-minimized *::after {
   width: 100%;
   aspect-ratio: 230/331;
 }
+@supports not (aspect-ratio: 1) {
+  .cover-ratio {
+    height: 0;
+    padding-top: 143.91%;
+  }
+}
 
 .hidden {
   opacity: 0;
   visibility: hidden;
-}
-
-.option {
-  border: .1rem solid var(--dark-color-dim) !important;
-}
-@media (hover: hover) and (pointer: fine) {
-  .option:hover {
-    border: .1rem solid var(--highlight-color) !important;
-  }
 }
 
 .bt-10 {
@@ -1578,7 +1632,7 @@ body.window-minimized *::after {
   top: 50%;
   left: 0.3rem;
   transform: translate3d(1.8rem, -50%, 0);
-  background-color: #ffffff;
+  background-color: hsl(var(--white-color-hsl));
 }
 .custom-switch input[type='checkbox']:disabled + label {
   opacity: 0.55;
@@ -1643,20 +1697,20 @@ input[type='range']:not(.custom-range)::-webkit-slider-thumb {
   height: 14px;
   margin-top: -5px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.35);
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  border: 1px solid hsla(var(--black-color-hsl), 0.35);
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.55);
   transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 @media (hover: hover) {
   input[type='range']:not(.custom-range):hover::-webkit-slider-thumb {
-    background: #ffffff;
-    box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px rgba(0, 0, 0, 0.6);
+    background: hsl(var(--white-color-hsl));
+    box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px hsla(var(--black-color-hsl), 0.6);
   }
 }
 input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
-  background: #ffffff;
-  box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px rgba(0, 0, 0, 0.6);
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px hsla(var(--black-color-hsl), 0.6);
 }
 input[type='range']:not(.custom-range)::-moz-range-track {
   height: 4px;
@@ -1672,9 +1726,9 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.35);
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  border: 1px solid hsla(var(--black-color-hsl), 0.35);
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.55);
 }
 @media (pointer: coarse) {
   input[type='range']:not(.custom-range) {
@@ -1692,6 +1746,9 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
    Strictly scoped to :root.phone — PC (Electron) and Android TV (:root.tv)
    are never affected.
    ========================================================================== */
+:root.phone.desktop-window:not(.tv) {
+  --safe-area-top: var(--titlebar-height, 28px);
+}
 :root.phone:not(.tv) {
   /* The phone's names for the app's own surfaces, so they follow the theme (Dark or AMOLED). */
   --phone-bg: var(--dark-color);
@@ -1699,10 +1756,10 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   --phone-surface-2: var(--dark-color-very-light);
   --phone-sheet: var(--dark-color-light);
   --phone-press-filled: hsl(212, 8%, 36%);
-  --phone-danger-text: hsl(352, 90%, 76%);
-  --phone-danger-bg: hsl(352, 68%, 42%);
-  --phone-danger-bg-press: hsl(352, 74%, 50%);
-  --disk-color: #f2c12e;
+  --phone-danger-text: var(--danger-ink);
+  --phone-danger-bg: var(--danger-fill);
+  --phone-danger-bg-press: var(--danger-fill-hover);
+  --disk-color: var(--warning-color);
   --phone-hairline: hsla(var(--white-color-hsl), 0.07);
   --phone-glass: hsla(var(--dark-color-hsl), 0.84);
   --phone-gutter: 14px;
@@ -1719,8 +1776,8 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   --dark-color-dim-hsl: 220deg, 12%, 5%;
   --default-bottombar-height: 54px;
   --bottombar-height: 54px;
-  --button-height: 32px;
-  --input-height: 34px;
+  --button-height: var(--phone-touch-min);
+  --input-height: var(--phone-touch-min);
   --nav-button-size: 20px;
 }
 /* Wide Capacitor tablets / unfolded foldables (>= 769px wide) hide the bottom bar via .d-md-none and render the desktop .sidebar,
@@ -1771,15 +1828,43 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   display: none !important;
 }
 
-/* Crisp PC-style rounded-rectangle controls on phones (compact proportions matching desktop) */
+/* Crisp PC-style rounded-rectangle controls on phones (meeting >= 36px touch-target floor) */
 :root.phone:not(.tv) .btn:not(.btn-sm) {
-  min-height: 32px;
+  min-height: var(--phone-touch-min, 36px);
   border-radius: 0.4rem;
 }
 :root.phone:not(.tv) .form-control:not(textarea) {
-  min-height: 34px;
+  min-height: var(--phone-touch-min, 36px);
   border-radius: 0.4rem;
   font-size: 13px !important;
+}
+:root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
+  top: auto !important;
+  bottom: calc(var(--phone-bottombar-height, 56px) + max(8px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
+    bottom: max(10px, var(--safe-area-bottom, 0px)) !important;
+  }
+}
+:root.phone:not(.tv) [data-sonner-toast] > button[data-close-button] {
+  width: var(--phone-touch-min, 36px) !important;
+  height: var(--phone-touch-min, 36px) !important;
+  min-width: var(--phone-touch-min, 36px) !important;
+  min-height: var(--phone-touch-min, 36px) !important;
+  margin-left: 0 !important;
+  left: auto !important;
+  right: 4px !important;
+  top: 4px !important;
+  margin-top: 0 !important;
+  transform: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] > button[data-button] {
+  min-height: var(--phone-touch-min, 36px) !important;
+  height: auto !important;
 }
 /* A phone scrolls by touch: no scrollbar track, thumb or arrows anywhere (lists, sheets, the Schedule's day). */
 :root.phone:not(.tv),
@@ -1894,33 +1979,39 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   }
 }
 
-/* Shared Design Canvas TV focus & plain hover primitives (see docs/design-canvas.md; WebView 80-106 safe). */
-:root.tv .tv-focus-pill:not(:disabled):focus {
+/* Shared Design Canvas TV & Gamepad focus & plain hover primitives (see docs/design-canvas.md; WebView 80-106 safe). */
+:root.tv .tv-focus-pill:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-pill:not(:disabled):focus {
   outline: none !important;
   border-color: transparent !important;
   background: var(--tv-surface-focus, #f4f6fb) !important;
   color: var(--tv-ink-focus, #0e1015) !important;
   box-shadow: var(--tv-shadow-pill) !important;
 }
-:root.tv .tv-focus-pill:not(:disabled):focus svg {
+:root.tv .tv-focus-pill:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-pill:not(:disabled):focus svg {
   color: var(--tv-ink-focus, #0e1015) !important;
 }
-:root.tv .tv-focus-flat:not(:disabled):focus {
+:root.tv .tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-flat:not(:disabled):focus {
   outline: none !important;
   border-color: transparent !important;
   background: var(--tv-surface-focus, #f4f6fb) !important;
   color: var(--tv-ink-focus, #0e1015) !important;
   box-shadow: none !important;
 }
-:root.tv .tv-focus-flat:not(:disabled):focus svg {
+:root.tv .tv-focus-flat:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-flat:not(:disabled):focus svg {
   color: var(--tv-ink-focus, #0e1015) !important;
 }
-:root.tv .tv-focus-cta {
+:root.tv .tv-focus-cta,
+:root.gamepad-nav .tv-focus-cta {
   background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
   color: #ffffff !important;
-  border-color: var(--tv-primary-rest-border, rgba(255, 255, 255, 0.14)) !important;
+  border-color: var(--tv-primary-rest-border, transparent) !important;
 }
-:root.tv .tv-focus-cta:not(:disabled):focus {
+:root.tv .tv-focus-cta:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-cta:not(:disabled):focus {
   outline: none !important;
   border-color: transparent !important;
   opacity: 1 !important;
@@ -1928,23 +2019,28 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
   color: var(--tv-ink-focus, #0e1015) !important;
   box-shadow: var(--tv-shadow-pill) !important;
 }
-:root.tv .tv-focus-cta:not(:disabled):focus svg {
+:root.tv .tv-focus-cta:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-cta:not(:disabled):focus svg {
   color: var(--tv-ink-focus, #0e1015) !important;
 }
-:root.tv .tv-focus-danger:not(:disabled):focus {
+:root.tv .tv-focus-danger:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-danger:not(:disabled):focus {
   outline: none !important;
   border-color: transparent !important;
-  background: var(--danger-color-light, #e53953) !important;
+  background: #e53953 !important;
   color: #ffffff !important;
   box-shadow: var(--tv-shadow-pill) !important;
 }
-:root.tv .tv-focus-danger:not(:disabled):focus svg {
+:root.tv .tv-focus-danger:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-danger:not(:disabled):focus svg {
   color: #ffffff !important;
 }
-:root.tv .tv-focus-danger.tv-focus-flat:not(:disabled):focus {
+:root.tv .tv-focus-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-danger.tv-focus-flat:not(:disabled):focus {
   box-shadow: none !important;
 }
-:root.tv .tv-focus-input:focus {
+:root.tv .tv-focus-input:focus,
+:root.gamepad-nav .tv-focus-input:focus {
   outline: none !important;
   background-color: rgba(255, 255, 255, 0.28) !important;
   border-color: transparent !important;
@@ -1961,11 +2057,213 @@ input[type='range']:not(.custom-range)::-moz-range-thumb {
     color: hsl(var(--white-color-hsl));
   }
 }
-:root:not(.tv) .hover-fill:not(:disabled):focus-visible {
+:root:not(.tv):not(.gamepad-nav) .hover-fill:not(:disabled):focus-visible {
   background: var(--gray-color-light);
   color: hsl(var(--white-color-hsl));
 }
-:root:not(.tv) .hover-fill-soft:not(:disabled):focus-visible {
+:root:not(.tv):not(.gamepad-nav) .hover-fill-soft:not(:disabled):focus-visible {
   background: hsla(var(--white-color-hsl), 0.08);
   color: hsl(var(--white-color-hsl));
+}
+
+/* Native TV-grade focus highlights when navigating with a physical gamepad on Desktop (:root.gamepad-nav).
+   Shares the exact border-free 6-tier visual hierarchy of :root.tv (zero thick white outline rings, zero clipped seams,
+   solid-white leaf controls, clean fill-only rows & fields, floating-shadow artwork zoom).
+   Automatically turns off and blurs focus the instant the user moves/clicks/scrolls the mouse (R54 preserved). */
+:root.gamepad-nav:not(.tv) {
+  --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tv-ease-out: cubic-bezier(0.4, 0, 1, 1);
+  --tv-in: 160ms;
+  --tv-out: 110ms;
+  --tv-color-dur: 110ms;
+  --tv-radius-card: var(--base-border-radius, 0.4rem);
+  --tv-scale-poster: 1.07;
+  --tv-scale-full: 1.035;
+  --tv-scale-cta: 1.04;
+  --tv-scale-btn: 1.035;
+  --tv-scale-icon: 1.08;
+  --tv-surface-focus: #f4f6fb;
+  --tv-ink-focus: #0e1015;
+  --tv-primary-rest-bg: rgba(255, 255, 255, 0.2);
+  --tv-primary-rest-border: transparent;
+  --tv-fill-row: rgba(255, 255, 255, 0.2);
+  --tv-dim-text: rgba(255, 255, 255, 0.68);
+  --tv-lit-text: #ffffff;
+  --tv-shadow-pill: 0 0.8rem 2rem -0.4rem rgba(0, 0, 0, 0.68), 0 0.25rem 0.6rem rgba(0, 0, 0, 0.42);
+  --tv-shadow-disc: 0 0.7rem 1.8rem -0.35rem rgba(0, 0, 0, 0.72), 0 0.2rem 0.55rem rgba(0, 0, 0, 0.45);
+  --tv-shadow-card: 0 1.6rem 3rem -0.5rem rgba(0, 0, 0, 0.85), 0 0.45rem 1.1rem rgba(0, 0, 0, 0.58);
+  --tv-z-focus: 15;
+}
+:root.gamepad-nav:not(.tv).tv-fast-nav {
+  --tv-in: 0ms;
+  --tv-out: 0ms;
+  --tv-color-dur: 0ms;
+}
+/* Quiet fill-only fallback for uncategorized focusable controls (zero web-style outlines or thick white boxes;
+   wrapped in :where() so specificity stays at (0,1,0) strictly below every tier & component rule). */
+:where(:root.gamepad-nav:not(.tv)) *:focus {
+  outline: none !important;
+  background-color: rgba(255, 255, 255, 0.2);
+  box-shadow: none !important;
+}
+:root.gamepad-nav:not(.tv) *:focus-visible {
+  outline: none !important;
+}
+:root.gamepad-nav:not(.tv) :is([tabindex='-1'], [role='listbox'], .modal, .modal-soft, .modal-soft-dialog, .poster-hitbox):focus {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+/* Golden Rule of Native TV ("Solid White = Focus, only one white surface on screen at a time"):
+   Primary white CTAs rest in elevated slate while in gamepad mode so the single focused control pops in pure white. */
+:root.gamepad-nav:not(.tv) :is(.hero-btn-primary, .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger), .dialog-btn.dialog-btn-primary, .prompt-btn.prompt-btn-primary, .sp-cta, .wt-cta):not(:focus) {
+  background: var(--tv-primary-rest-bg) !important;
+  color: #ffffff !important;
+}
+:root.gamepad-nav:not(.tv) :is(.hero-btn-primary, .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger), .dialog-btn.dialog-btn-primary, .prompt-btn.prompt-btn-primary, .sp-cta, .wt-cta):not(:focus) :is(svg, span:not(.badge)) {
+  color: #ffffff !important;
+}
+/* Leaf controls: buttons, nav links, menu items, tabs, list options (explicitly excluding non-leaf containers, artwork, spines, and fill-only rows — never excluding `.not-reactive`). */
+:root.gamepad-nav:not(.tv) :is(
+  button:not(.poster-hitbox):not(.divider-arrow-btn):not(.hero-spine):not(.hero-logo-hit):not(.mobile-dash):not(.library-show-card):not(.library-ep-card):not(.library-row):not(.ep-main):not(.m-card-hit):not(.calendar-entry):not(.cal-entry):not(.week-entry):not(.remote-row-btn):not(.episode-card):not(.poster):not(.fg-node):not(.theme-row):not(.person):not(.half):not(.raw-row):not(.torrent-card):not(.episode-row):not(.qa-tile):not(.setup-choice-card):not(.row-hit):not(.empty-today-box):not(.tab-label):not(.scroll-nav-label):not(.popover):not(.avatar):not(.profile-safe-area):not(.scale),
+  a.btn,
+  .nav-link,
+  .card-menu-item,
+  .menu-item,
+  [role='tab']:not(.hero-spine):not(.tab-label),
+  .schedule-seg-btn
+):not(:disabled):focus {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  border-radius: var(--base-border-radius, 0.4rem);
+}
+:root.gamepad-nav:not(.tv) :is(
+  button:not(.poster-hitbox):not(.divider-arrow-btn):not(.hero-spine):not(.hero-logo-hit):not(.mobile-dash):not(.library-show-card):not(.library-ep-card):not(.library-row):not(.ep-main):not(.m-card-hit):not(.calendar-entry):not(.cal-entry):not(.week-entry):not(.remote-row-btn):not(.episode-card):not(.poster):not(.fg-node):not(.theme-row):not(.person):not(.half):not(.raw-row):not(.torrent-card):not(.episode-row):not(.qa-tile):not(.setup-choice-card):not(.row-hit):not(.empty-today-box):not(.tab-label):not(.scroll-nav-label):not(.popover):not(.avatar):not(.profile-safe-area):not(.scale),
+  a.btn,
+  .nav-link,
+  .card-menu-item,
+  .menu-item,
+  [role='tab']:not(.hero-spine):not(.tab-label),
+  .schedule-seg-btn
+):not(:disabled):focus > :is(svg, span:not(.badge):not(.list-status-dot):not(.status-dot), label, .nav-link-text, .menu-icon, .menu-chevron, .menu-label),
+:root.gamepad-nav:not(.tv) :is(.btn-square, button.close):not(:disabled):focus svg,
+:root.gamepad-nav:not(.tv) .nav-link:not(:disabled):focus > span > svg {
+  color: var(--tv-ink-focus) !important;
+}
+:root.gamepad-nav:not(.tv) .empty-schedule-btn:not(:disabled):focus {
+  padding: 0.35rem 0.7rem !important;
+}
+:root.gamepad-nav:not(.tv) .nav-link:not(:disabled):focus > span:not(.nav-link-text) {
+  box-shadow: none !important;
+}
+:root.gamepad-nav:not(.tv) .nav-link.stacked-label:not(:disabled):focus {
+  padding: 0.55rem 0.35rem !important;
+}
+:root.gamepad-nav:not(.tv) .title-btn:not(:disabled):focus {
+  padding: 0.25rem 0.85rem !important;
+  margin-left: -0.85rem;
+}
+:root.gamepad-nav:not(.tv) .card-menu-item:not(:disabled):focus :is(.menu-gesture, .menu-item-value) {
+  color: rgba(14, 16, 21, 0.68) !important;
+}
+:root.gamepad-nav:not(.tv) :is(.btn-danger, .btn-danger-dim, .text-danger, .card-menu-item.danger, .dialog-btn-danger, .tv-focus-danger):not(:disabled):focus {
+  background: #e53953 !important;
+  color: #ffffff !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.gamepad-nav:not(.tv) :is(.btn-danger, .btn-danger-dim, .text-danger, .card-menu-item.danger, .dialog-btn-danger, .tv-focus-danger):not(:disabled):focus :is(svg, span, .menu-icon, .menu-chevron, .menu-label) {
+  color: #ffffff !important;
+}
+/* Poster & episode artwork cards (SmallCard, MissedPosterCard, EpisodeCard): clean scale + deep floating shadow + lit title, zero heavy white frame. */
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct, .full-card-ct):focus,
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct, .full-card-ct):focus-within {
+  position: relative;
+  z-index: var(--tv-z-focus, 15);
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct) > .item {
+  transition: transform var(--tv-out) var(--tv-ease-out);
+}
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct):focus > .item,
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct):focus-within > .item {
+  transition: transform var(--tv-in) var(--tv-ease);
+  transform: scale(var(--tv-scale-poster, 1.07));
+}
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct):focus :is(.poster-box, .poster-hitbox),
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct):focus-within :is(.poster-box, .poster-hitbox) {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+  background-color: transparent !important;
+}
+:root.gamepad-nav:not(.tv) :is(.episode-card.zoom-hover, .episode-card-ct):focus .item .image,
+:root.gamepad-nav:not(.tv) :is(.episode-card.zoom-hover, .episode-card-ct):focus-within .item .image {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+}
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct) .title {
+  color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
+  transition: color 130ms ease;
+}
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct):focus .title,
+:root.gamepad-nav:not(.tv) :is(.small-card-ct, .seasonal-card-ct, .episode-card.zoom-hover, .episode-card-ct):focus-within .title {
+  color: var(--tv-lit-text, #ffffff) !important;
+}
+/* Rich multi-line cards & split rows without bespoke inverted-white component rules: clean fill-only surface highlight (zero outer ring, zero clipped seams). */
+:root.gamepad-nav:not(.tv) :is(.library-show-card, .library-ep-card, .library-row, .m-card-hit, .remote-row-btn, .half, .row-hit, .poster):focus {
+  background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+  box-shadow: none !important;
+  position: relative;
+  z-index: 6;
+}
+/* Text fields, textareas & native selects: clean fill-only highlight matching :root.tv (zero box outline, zero zoom, R256).
+   Uses :where() so component-specific field focus overrides (e.g. SearchBar .title-input) always win cleanly. */
+:root.gamepad-nav:not(.tv) :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select):focus {
+  outline: none !important;
+  background-color: rgba(255, 255, 255, 0.26) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+:root.gamepad-nav:not(.tv) :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea):focus::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+  opacity: 1 !important;
+}
+/* Switches, checkboxes & range sliders: border-free fill & knob highlight matching :root.tv (zero thick white outer ring, zero legacy blue rings). */
+:root.gamepad-nav:not(.tv) .custom-switch input[type='checkbox']:focus + label::before,
+:root.gamepad-nav:not(.tv) .custom-checkbox input[type='checkbox']:focus + label::before {
+  outline: none !important;
+  background-color: var(--tv-surface-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav:not(.tv) .custom-switch input[type='checkbox']:checked:focus + label::before,
+:root.gamepad-nav:not(.tv) .custom-checkbox input[type='checkbox']:checked:focus + label::before {
+  background-color: var(--tertiary-color) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav:not(.tv) .custom-switch input[type='checkbox']:focus + label::after {
+  background-color: var(--tv-ink-focus) !important;
+  transform: translate3d(0, -50%, 0) scale(1.16);
+}
+:root.gamepad-nav:not(.tv) .custom-switch input[type='checkbox']:checked:focus + label::after {
+  background-color: #ffffff !important;
+  transform: translate3d(1.8rem, -50%, 0) scale(1.16);
+}
+:root.gamepad-nav:not(.tv) .custom-switch input[type='checkbox']:focus,
+:root.gamepad-nav:not(.tv) .custom-checkbox input[type='checkbox']:focus,
+:root.gamepad-nav:not(.tv) input[type='range']:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+:root.gamepad-nav:not(.tv) input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+  background: var(--tv-surface-focus);
+  border-color: var(--tv-surface-focus);
+  transform: scale(1.28);
+  box-shadow: 0 0 0 0.22rem var(--tv-ink-focus), 0 0.4rem 1.2rem rgba(0, 0, 0, 0.65);
+}
+:root.gamepad-nav:not(.tv) .tv-pressed {
+  transform: scale(0.96) !important;
 }

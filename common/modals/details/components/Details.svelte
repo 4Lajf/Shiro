@@ -2,18 +2,20 @@
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { settings } from '@/modules/settings.js'
-  import { formatMap, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { formatMap, formatMapShort, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
   import { click } from '@/modules/lib/click.js'
   import { COMMON } from '@/modules/bridge.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
-  import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
+  import { EyeOff, ChevronDown, Heart, TrendingUp, Users } from 'lucide-svelte'
 
-  /** The show's facts, genres and tags in one panel under the hero: the facts as equal cells across its whole width (a small
-   * label over the value: season, studio, source, start date), then a single non-wrapping row of filled genre chips, recessed
-   * preview tags and a "+N" expander that reveals the full ranked tag grid with share bars. Under them, "More details" opens
-   * the remaining non-duplicate AniList facts: episode duration, end date, country, distinct mean score, favourites, hashtag,
-   * producers, synonyms, rankings and official links. */
+  /** The show's facts, genres and tags in one panel under the hero: the headline stats bar (score, format, episodes/length,
+   * status, popularity, favourites), the facts as equal cells across its whole width (a small label over the value: season,
+   * studio, source, start date), then a single non-wrapping row of filled genre chips, recessed preview tags and a "+N"
+   * expander that reveals the full ranked tag grid with share bars. Under them, "More details" opens the remaining
+   * non-duplicate AniList facts: episode duration, end date, country, distinct mean score, hashtag, producers, synonyms,
+   * rankings and official links. */
   export let media = null
   export let alt = null
   export let hasSpoiler = false
@@ -65,9 +67,11 @@
   let allTags = false
   let revealedSpoilers = new Set()
   let tagsFor = null
-  /** How many genres + preview tags fit on the single collapsed row alongside "+N". */
+  /** How many genres + preview tags fit on the single row alongside the right-pinned toggle. */
   let genreFit = null
   let tagFit = 0
+  let moreBtnMinPx = 0
+  let panelWidthPx = 0
   $: if (media?.id !== tagsFor) {
     tagsFor = media?.id
     allTags = false
@@ -76,13 +80,31 @@
     tagFit = 0
   }
   $: previewableTags = tags.filter((t) => completed || !(t.isGeneralSpoiler || t.isMediaSpoiler))
-  $: shownGenres = allTags || genreFit == null ? genres : genres.slice(0, genreFit)
-  $: shownInlineTags = allTags ? [] : previewableTags.slice(0, tagFit)
-  $: hiddenChipCount = Math.max(0, (genres.length - shownGenres.length) + (tags.length - shownInlineTags.length))
+  $: shownGenres = genreFit == null ? genres : genres.slice(0, genreFit)
+  $: hiddenGenres = genres.slice(shownGenres.length)
+  $: shownInlineTags = previewableTags.slice(0, tagFit)
+  $: hiddenChipCount = Math.max(0, hiddenGenres.length + (tags.length - shownInlineTags.length))
+
+  /** Track `.about` width so wide screens show 5-6 balanced top facts while smaller screens stay at 4. */
+  function watchAboutWidth (node) {
+    const measure = () => {
+      const w = Math.floor(node.getBoundingClientRect().width || node.clientWidth)
+      if (w > 0 && w !== panelWidthPx) panelWidthPx = w
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return {
+      destroy () {
+        observer.disconnect()
+      }
+    }
+  }
 
   /**
-   * Measures the single collapsed Genres + Tags row so genres, preview tags (in a recessed style),
-   * and the "+N" expander always fit strictly on ONE line without wrapping across PC, TV, and phone.
+   * Measures the single Genres + Tags row so genres, as many preview tags as fit across the full width,
+   * and the right-pinned expand toggle stay strictly on ONE stationary line (never jumping when expanded).
    */
   function watchMetaChips (row, params) {
     let current = params
@@ -98,7 +120,7 @@
 
       const style = getComputedStyle(row)
       const gap = parseFloat(style.columnGap) || 6
-      const scope = [...row.classList].filter((c) => c !== 'meta-chip-row' && c !== 'expanded' && c !== 'position-relative')
+      const scope = [...row.classList].filter((c) => c !== 'meta-chip-row' && c !== 'position-relative')
       const probe = document.createElement('div')
       probe.setAttribute('aria-hidden', 'true')
       probe.style.cssText = `position:absolute;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap;display:flex;gap:${gap}px`
@@ -112,17 +134,21 @@
       }
 
       const genreEls = genreList.map((g) => makeChip(['genre-chip'], g))
-      const tagEls = previewTags.slice(0, 12).map((t) => makeChip(['inline-tag-chip'], t.name))
-      const moreEl = makeChip(['chip-more'], `+${Math.max(1, allCount)}`)
-      const chevProbe = document.createElement('span')
-      chevProbe.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
-      moreEl.append(chevProbe)
+      const tagEls = previewTags.map((t) => makeChip(['inline-tag-chip'], t.name))
+      const plusEl = makeChip(['chip-more'], `+${Math.max(1, allCount)}`)
+      const lessEl = makeChip(['chip-more'], 'Less')
+      for (const btn of [plusEl, lessEl]) {
+        const chevProbe = document.createElement('span')
+        chevProbe.style.cssText = 'flex:none;width:1.3rem;height:1.3rem'
+        btn.append(chevProbe)
+      }
 
       let gFit = 0
       let tFit = 0
+      let btnW = 0
       try {
         row.append(probe)
-        const moreW = Math.ceil(moreEl.getBoundingClientRect().width) + 2
+        btnW = Math.ceil(Math.max(plusEl.getBoundingClientRect().width, lessEl.getBoundingClientRect().width)) + 2
         const gWidths = genreEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
         const tWidths = tagEls.map((el) => Math.ceil(el.getBoundingClientRect().width))
 
@@ -132,18 +158,18 @@
         for (let i = 0; i < gWidths.length; i += 1) {
           const next = used + (count > 0 ? gap : 0) + gWidths[i]
           const remainingAfter = (gWidths.length - 1 - i) + totalAllTags
-          const reserve = remainingAfter > 0 ? gap + moreW : 0
+          const reserve = remainingAfter > 0 ? gap + btnW : 0
           if (count > 0 && next + reserve > width) break
           used = next
           count += 1
           gFit += 1
         }
-        // Only add inline preview tags if all genres fit on the row.
+        // Fill the rest of the full row with preview tags once all genres fit.
         if (gFit === gWidths.length) {
           for (let i = 0; i < tWidths.length; i += 1) {
             const next = used + (count > 0 ? gap : 0) + tWidths[i]
             const remainingAfter = totalAllTags - (i + 1)
-            const reserve = remainingAfter > 0 ? gap + moreW : 0
+            const reserve = remainingAfter > 0 ? gap + btnW : 0
             if (next + reserve > width) break
             used = next
             count += 1
@@ -153,6 +179,7 @@
       } finally {
         probe.remove()
       }
+      if (btnW !== moreBtnMinPx) moreBtnMinPx = btnW
       if (gFit !== genreFit) genreFit = gFit
       if (tFit !== tagFit) tagFit = tFit
     }
@@ -179,8 +206,9 @@
     revealedSpoilers = new Set([...revealedSpoilers, name])
   }
 
-  // The rest of AniList's facts, behind "More details". What the page's copy of the show has is shown at once; the rest (mean
-  // score, favourites, producers, rankings, hashtag, links) joins it when the extra details arrive.
+  // The rest of AniList's facts, behind "More details" (plus favourites for cached shows in the headline bar). What the page's
+  // copy of the show has is shown at once; the rest (mean score, favourites, producers, rankings, hashtag, links) joins it when
+  // the extra details arrive.
   let more = false
   let extraData = null
   let extraFor = null
@@ -211,16 +239,31 @@
     return [`#${ranking.rank}`, titleWords(ranking.context), ...when].join(' ')
   }
 
-  // Score, format, episodes or length, and popularity on one headline bar at the top of the metadata panel; spoiler settings
-  // hide the score (strict, hermit) and, on popularity hover, how many people scored the show (moderate, strict, hermit).
-  $: stats = statsFor(media, hasSpoiler, spoilers)
-  function statsFor (show, spoiler, level) {
+  /** Compact count for phone headline bar (e.g. 342559 -> "342.6K", 19216 -> "19.2K"). */
+  function formatCompactCount (n) {
+    const num = Number(n)
+    if (!Number.isFinite(num)) return ''
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+    if (num >= 10_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+    return num.toLocaleString()
+  }
+
+  // Score, format, episodes or length, popularity, and favourites on one headline bar at the top of the metadata panel; spoiler
+  // settings hide the score (strict, hermit) and, on popularity hover, how many people scored the show (moderate, strict, hermit).
+  // On phone layout, compact counts let all stats sit cleanly on one row; only trailing stats that cannot fit spill to "More details".
+  let phoneHiddenStatKeys = new Set()
+  $: allStats = statsFor(media, extraData, hasSpoiler, spoilers, $phoneLayout)
+  $: stats = $phoneLayout && phoneHiddenStatKeys.size
+    ? allStats.filter((s) => !phoneHiddenStatKeys.has(s.key))
+    : allStats
+  function statsFor (show, extraInfo, spoiler, level, compact) {
     if (!show) return []
     const list = []
     if (show.averageScore && (!spoiler || !['strict', 'hermit'].includes(level))) {
       list.push({ key: 'score', icon: TrendingUp, text: Helper.formatScore(show.averageScore), title: 'Average score', strong: true })
     }
-    if (show.format) list.push({ key: 'format', text: formatMap[show.format] })
+    if (show.format) list.push({ key: 'format', text: (compact ? formatMapShort : formatMap)[show.format] || formatMap[show.format] })
     if (show.episodes !== 1) {
       const maxEp = getMediaMaxEp(show)
       list.push({ key: 'episodes', text: maxEp ? `${maxEp} ep` : 'Ep. unknown' })
@@ -232,9 +275,64 @@
     }
     if (show.popularity != null) {
       const scorers = show.averageScore && show.stats?.scoreDistribution && (!spoiler || !['moderate', 'strict', 'hermit'].includes(level))
-      list.push({ key: 'popularity', icon: Users, text: Number(show.popularity).toLocaleString(), title: scorers ? `Popularity\n${anilistClient.reviews(show)} people scored it` : 'Popularity' })
+      const popText = compact ? formatCompactCount(show.popularity) : Number(show.popularity).toLocaleString()
+      list.push({ key: 'popularity', icon: Users, text: popText, title: scorers ? `Popularity: ${Number(show.popularity).toLocaleString()}\n${anilistClient.reviews(show)} people scored it` : `Popularity: ${Number(show.popularity).toLocaleString()}` })
+    }
+    const favourites = extraInfo?.favourites ?? show.favourites
+    if (favourites != null) {
+      const favText = compact ? formatCompactCount(favourites) : Number(favourites).toLocaleString()
+      list.push({ key: 'favourites', icon: Heart, text: favText, title: `Favourites: ${Number(favourites).toLocaleString()}` })
     }
     return list
+  }
+
+  /** On phone, measure headline stats and spill only trailing stats (favourites, then popularity) if they would overflow one row. */
+  function watchPhoneStats (node, dep) {
+    let raf = 0
+    const measure = () => {
+      if (!dep.compact) {
+        if (phoneHiddenStatKeys.size) phoneHiddenStatKeys = new Set()
+        return
+      }
+      const available = node.clientWidth
+      if (!available) return
+      const spillOrder = ['favourites', 'popularity']
+      const items = [...node.querySelectorAll(':scope > li[data-stat-key]')]
+      const style = getComputedStyle(node)
+      const gap = parseFloat(style.columnGap) || 10
+      const padL = parseFloat(style.paddingLeft) || 0
+      const padR = parseFloat(style.paddingRight) || 0
+      const usable = Math.max(0, available - padL - padR)
+      const widths = new Map()
+      for (const el of items) widths.set(el.dataset.statKey, el.getBoundingClientRect().width)
+      const hidden = new Set()
+      const fits = () => {
+        let total = 0
+        let count = 0
+        for (const s of dep.list) {
+          if (hidden.has(s.key)) continue
+          const w = widths.get(s.key)
+          if (w == null) continue
+          total += w + (count > 0 ? gap : 0)
+          count++
+        }
+        return total <= usable + 1
+      }
+      for (const k of spillOrder) {
+        if (fits()) break
+        if (widths.has(k)) hidden.add(k)
+      }
+      const same = hidden.size === phoneHiddenStatKeys.size && [...hidden].every((k) => phoneHiddenStatKeys.has(k))
+      if (!same) phoneHiddenStatKeys = hidden
+    }
+    const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(measure) }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null
+    ro?.observe(node)
+    schedule()
+    return {
+      update (next) { dep = next; schedule() },
+      destroy () { cancelAnimationFrame(raf); ro?.disconnect() }
+    }
   }
 
   // The scores, and the rankings made from them, are hidden exactly where the page hides the show's score.
@@ -248,23 +346,31 @@
   $: producers = [...new Set(studioEdges.filter(edge => !edge?.isMain && edge?.node?.name && !topStudios.includes(edge.node.name)).map(edge => edge.node.name))]
   $: ({ shortRomaji: shortSynonyms, other: otherSynonyms } = splitSynonyms(media))
 
-  // 4 core facts form a balanced single row on desktop and a clean symmetric 2x2 grid on mobile (zero orphan blank space).
-  $: facts = [
+  // Balance top facts to the panel width: 4 on narrow/phone (symmetric 2x2), 5 on 1080p, 6 on 1440p+ wide monitors.
+  // Any unpromoted facts move automatically into "More details" so nothing is duplicated or lost.
+  $: topFactCap = panelWidthPx >= 1120 ? 6 : panelWidthPx >= 820 ? 5 : 4
+  $: baseFacts = [
     { label: 'Season', value: season },
     { label: topStudios.length > 1 ? 'Studios' : 'Studio', value: topStudios.join(', ') },
     { label: 'Source', value: media?.source && words(media.source) },
-    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null }
-  ].filter(fact => fact.value)
-
-  $: moreFacts = [
-    { label: 'Episode Duration', value: media?.episodes !== 1 && media?.duration ? `${media.duration} min` : null },
+    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null },
+    { label: 'Duration', value: media?.episodes !== 1 && media?.duration ? `${media.duration} min` : null },
     { label: 'End Date', value: endDate && endDate !== startDate ? endDate : null },
-    { label: 'Country', value: countryMap[media?.countryOfOrigin] },
+    { label: 'Country', value: countryMap[media?.countryOfOrigin] }
+  ].filter(fact => fact.value)
+  $: facts = baseFacts.slice(0, topFactCap)
+  $: extraOnlyFacts = [
+    ...($phoneLayout && phoneHiddenStatKeys.has('popularity')
+      ? [{ label: 'Popularity', value: media?.popularity != null ? Number(media.popularity).toLocaleString() : null }]
+      : []),
+    ...($phoneLayout && phoneHiddenStatKeys.has('favourites')
+      ? [{ label: 'Favourites', value: (extraData?.favourites ?? media?.favourites) != null ? Number(extraData?.favourites ?? media?.favourites).toLocaleString() : null }]
+      : []),
     { label: 'Rated', value: media?.isAdult === true ? '18+' : null },
     { label: 'Mean Score', value: !scoreHidden && extraData?.meanScore && extraData.meanScore !== media?.averageScore ? Helper.formatScore(extraData.meanScore) : null },
-    { label: 'Favourites', value: extraData?.favourites != null ? Number(extraData.favourites).toLocaleString() : null },
     { label: 'Hashtag', value: extraData?.hashtag }
   ].filter(fact => fact.value)
+  $: moreFacts = [...baseFacts.slice(topFactCap), ...extraOnlyFacts]
   $: rankings = (extraData?.rankings || []).filter(ranking => ranking?.rank && ranking.context && !(scoreHidden && ranking.type === 'RATED'))
   $: links = infoLinks(extraData?.externalLinks || media?.externalLinks)
   /** The show's external links (official, social, info, and official streams), one per URL. @param {any[] | undefined} list */
@@ -289,21 +395,21 @@
 </script>
 
 {#if hasTop || hasMore}
-  <div class='about bg-dark-light'>
-    {#if stats.length}
-      <ul class='stats d-flex flex-row flex-wrap align-items-center m-0'>
-        {#each stats as stat (stat.key)}
-          <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} title={stat.title}>
+  <div class='about bg-dark-light' use:watchAboutWidth>
+    {#if allStats.length}
+      <ul class='stats d-flex flex-row flex-wrap align-items-center m-0' use:watchPhoneStats={{ compact: $phoneLayout, list: allStats }}>
+        {#each allStats as stat (stat.key)}
+          <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} class:stat-hidden={$phoneLayout && phoneHiddenStatKeys.has(stat.key)} data-stat-key={stat.key} title={stat.title}>
             {#if stat.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}
             {#if stat.icon}<svelte:component this={stat.icon} size='1.4rem' class='mr-5 stat-icon' />{/if}
-            <span class:text-white={stat.strong || stat.airing} class:font-weight-bold={stat.strong} class:font-weight-semi-bold={stat.airing}>{stat.text}</span>
+            <span class:text-white={stat.strong} class:font-weight-bold={stat.strong}>{stat.text}</span>
           </li>
         {/each}
       </ul>
     {/if}
     {#if facts.length}
       <div class='facts-clip' class:split={stats.length}>
-        <dl class='facts'>
+        <dl class='facts' style:--fact-cols={facts.length}>
           {#each facts as fact (fact.label)}
             <div class='fact'>
               <dt>{fact.label}</dt>
@@ -314,11 +420,10 @@
       </div>
     {/if}
     {#if genres.length || tags.length}
-      <!-- Genres and preview tags share ONE single row (genres filled, tags recessed), with "+N" expanding the ranked tag grid below. -->
+      <!-- Genres and preview tags fill ONE full stationary row with a right-pinned toggle that never jumps when expanded. -->
       <div class='meta-chips-wrap' class:split={stats.length || facts.length}>
         <div
           class='meta-chip-row position-relative'
-          class:expanded={allTags}
           use:watchMetaChips={{ id: media?.id, genres, previewTags: previewableTags, totalTags: tags.length }}
         >
           {#each shownGenres as genre (genre)}
@@ -331,6 +436,7 @@
             <button
               type='button'
               class='chip-more not-reactive pointer'
+              style:min-width={moreBtnMinPx ? `${moreBtnMinPx}px` : undefined}
               aria-expanded={allTags}
               on:click={() => { allTags = !allTags }}
             >
@@ -339,23 +445,34 @@
             </button>
           {/if}
         </div>
-        {#if allTags && tags.length}
-          <div class='tag-grid' transition:slide={{ duration: 160 }}>
-            {#each tags as tag (tag.name)}
-              {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
-              {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
-              {#if blurred}
-                <button type='button' class='tag-row spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
-                  <EyeOff size='1.25rem' class='spoiler-icon' />
-                  <span class='tag-name text-spoiler'>{tag.name}</span>
-                </button>
-              {:else}
-                <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%' title={spoiler ? 'Spoiler tag' : undefined}>
-                  <span class='tag-name'>{tag.name}</span>
-                  {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
-                </div>
-              {/if}
-            {/each}
+        {#if allTags && (hiddenGenres.length || tags.length)}
+          <div class='tag-tray' transition:slide={{ duration: 160 }}>
+            {#if hiddenGenres.length}
+              <div class='extra-genres'>
+                {#each hiddenGenres as genre (genre)}
+                  <span class='genre-chip select-all'>{genre}</span>
+                {/each}
+              </div>
+            {/if}
+            {#if tags.length}
+              <div class='tag-grid'>
+                {#each tags as tag (tag.name)}
+                  {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
+                  {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
+                  {#if blurred}
+                    <button type='button' class='tag-row spoiler pointer' title='Spoiler tag' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+                      <EyeOff size='1.25rem' class='spoiler-icon' />
+                      <span class='tag-name text-spoiler'>{tag.name}</span>
+                    </button>
+                  {:else}
+                    <div class='tag-row select-all' style='--share: {tag.rank ?? 0}%' title={spoiler ? 'Spoiler tag' : undefined}>
+                      <span class='tag-name'>{tag.name}</span>
+                      {#if tag.rank != null}<span class='tag-share'>{tag.rank}%</span>{/if}
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
           </div>
         {/if}
       </div>
@@ -415,7 +532,7 @@
     border-radius: .6rem;
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
-  /* Compact headline stats bar: score badge + format, episodes, airing status, popularity on one tight line. */
+  /* Compact headline stats bar: score badge + format, episodes, airing status, popularity, favourites on one tight line. */
   .stats {
     list-style: none;
     row-gap: .4rem;
@@ -448,6 +565,27 @@
   .stat.score + .stat::before {
     display: none;
   }
+  :global(:root.phone) .stats {
+    flex-wrap: nowrap !important;
+    column-gap: 1rem;
+    row-gap: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  :global(:root.phone) .stat {
+    flex-shrink: 0;
+  }
+  .stat.stat-hidden {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  :global(:root.phone) .stat + .stat::before {
+    display: none;
+  }
+  :global(:root.phone) .stat.score + .stat {
+    margin-left: 0;
+  }
   .stats :global(.stat-icon) {
     opacity: .72;
   }
@@ -457,7 +595,7 @@
   }
   .facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(var(--fact-cols, 4), minmax(0, 1fr));
     margin: 0 0 calc(var(--base-border-width, 1px) * -1) calc(var(--base-border-width, 1px) * -1);
   }
   @media (max-width: 576px) {
@@ -492,11 +630,12 @@
   /* A show that is airing now. */
   .airing-dot {
     flex: none;
-    width: .65rem;
-    height: .65rem;
-    margin-right: .55rem;
+    width: .55rem;
+    height: .55rem;
+    margin-right: .45rem;
     border-radius: 50%;
-    background: var(--success-color);
+    background: var(--completed-color);
+    opacity: .85;
   }
   /* A hairline over a part of the panel that has another part above it. */
   .split {
@@ -513,9 +652,11 @@
     gap: .6rem;
     overflow: hidden;
   }
-  .meta-chip-row.expanded {
+  .extra-genres {
+    display: flex;
     flex-wrap: wrap;
-    overflow: visible;
+    gap: .6rem;
+    margin-top: 1rem;
   }
   .genre-chip {
     display: inline-flex;
@@ -525,7 +666,7 @@
     padding: 0 1.05rem;
     border-radius: var(--base-border-radius, .4rem);
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1;
@@ -548,8 +689,10 @@
   .chip-more {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: .35rem;
     flex-shrink: 0;
+    margin-left: auto;
     height: 2.7rem;
     padding: 0 .95rem;
     border: 0;
@@ -568,7 +711,7 @@
   .chip-more:hover,
   .chip-more:focus-visible {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .chip-more:focus:not(:focus-visible) {
     outline: none;
@@ -576,10 +719,10 @@
   }
   .chip-more :global(.chip-chev) {
     opacity: 0.72;
-    transition: rotate 0.16s ease;
+    transition: transform 0.16s ease;
   }
   .chip-more :global(.chip-chev.up) {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   .tag-grid {
     display: grid;
@@ -636,7 +779,7 @@
   .tag-row.spoiler:hover,
   .tag-row.spoiler:focus-visible {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .tag-row.spoiler :global(.spoiler-icon) {
     flex: none;
@@ -722,10 +865,10 @@
     background: hsla(var(--white-color-hsl), 0.04);
   }
   .chevron {
-    transition: rotate .2s ease;
+    transition: transform .2s ease;
   }
   .chevron.up {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   /* A TV: the small capitals over each fact read from a sofa (10.6 pixels at 960). */
   :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label { font-size: 1.3rem; }
@@ -778,7 +921,11 @@
   :global(:root.tv) .chip-more:focus,
   :global(:root.tv) .tag-row.spoiler:focus,
   :global(:root.tv) .link:focus,
-  :global(:root.tv) .more-toggle:focus {
+  :global(:root.tv) .more-toggle:focus,
+  :global(:root.gamepad-nav) .chip-more:focus,
+  :global(:root.gamepad-nav) .tag-row.spoiler:focus,
+  :global(:root.gamepad-nav) .link:focus,
+  :global(:root.gamepad-nav) .more-toggle:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -788,7 +935,11 @@
   :global(:root.tv) .chip-more:focus :global(svg),
   :global(:root.tv) .tag-row.spoiler:focus :global(svg),
   :global(:root.tv) .link:focus :global(svg),
-  :global(:root.tv) .more-toggle:focus :global(svg) {
+  :global(:root.tv) .more-toggle:focus :global(svg),
+  :global(:root.gamepad-nav) .chip-more:focus :global(svg),
+  :global(:root.gamepad-nav) .tag-row.spoiler:focus :global(svg),
+  :global(:root.gamepad-nav) .link:focus :global(svg),
+  :global(:root.gamepad-nav) .more-toggle:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 1;
   }
@@ -848,22 +999,32 @@
     font-size: 11.5px;
   }
   :global(:root.phone) .chip-more {
+    position: relative;
     gap: 3px;
-    height: 25px;
-    min-height: 25px;
+    height: 28px;
+    min-height: 28px;
     padding: 0 8px;
     border-radius: 0.4rem;
     font-size: 11.5px;
   }
+  :global(:root.phone) .chip-more::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
+  }
   :global(:root.phone) .tag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+    gap: 6px;
     margin-top: 8px;
   }
   :global(:root.phone) .tag-row {
     gap: 6px;
-    height: 28px;
-    padding: 0 8px;
+    min-height: 36px;
+    height: auto;
+    padding: 4px 8px;
     border-radius: 0.4rem;
     font-size: 11.5px;
   }
@@ -875,16 +1036,16 @@
     gap: 10px;
   }
   :global(:root.phone) .more-toggle {
-    height: 32px;
-    min-height: 32px;
-    font-size: 12px;
+    height: 36px;
+    min-height: 36px;
+    font-size: 12.5px;
   }
   :global(:root.phone) .rank,
   :global(:root.phone) .link {
-    min-height: 26px;
-    padding: 3px 8px;
+    min-height: 36px;
+    padding: 4px 10px;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
-    font-size: 11.5px;
+    font-size: 12px;
   }
 </style>

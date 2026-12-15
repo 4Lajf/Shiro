@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { fetchAnimeThemesGraphQL, parseAnimeThemes, pickBestVideo, videoUrlOf } from './animeThemes.js'
+import { ANISONGDB_MAL_URL, enrichThemesWithAnisongDb, fetchAnimeThemesGraphQL, parseAnimeThemes, pickBestVideo, videoUrlOf } from './animeThemes.js'
 import { showVideoSources } from './showVideos.js'
 
 // Video URL resolution + scoring prefers NC 1080p BD over subbed 720p WEB.
@@ -230,6 +230,67 @@ assert.equal(fetched.length, 2)
   } finally {
     globalThis.fetch = savedFetch
   }
+}
+
+// AnisongDB fallback fills missing artists without touching themes that already have AnimeThemes artist credits.
+{
+  const missingArtistPayload = {
+    data: {
+      findAnimeByExternalSite: [{
+        id: 8407,
+        slug: 'sora_no_otoshimono_forte',
+        animethemes: [
+          {
+            type: 'OP',
+            sequence: 1,
+            slug: 'OP1',
+            song: { title: { romaji: 'Ring My Bell' }, performances: [] },
+            animethemeentries: [{ version: 1, episodes: '1', spoiler: false, nsfw: true, videos: { nodes: [{ basename: 'Forte-OP1.webm', resolution: 1080, nc: true }] } }]
+          },
+          {
+            type: 'OP',
+            sequence: 2,
+            slug: 'OP2',
+            song: { title: { romaji: 'Heart no Kakuritsu (Main Vocal Hitomi)' }, performances: [{ artist: { name: { main: 'Saori Hayami' } } }] },
+            animethemeentries: [{ version: 1, episodes: '2-10', spoiler: false, nsfw: false, videos: { nodes: [{ basename: 'Forte-OP2.webm', resolution: 1080, nc: true }] } }]
+          },
+          {
+            type: 'ED',
+            sequence: 4,
+            slug: 'ED4',
+            song: { title: { romaji: 'Miracle Guy' }, performances: [] },
+            animethemeentries: [{ version: 1, episodes: '4', spoiler: false, nsfw: true, videos: { nodes: [{ basename: 'Forte-ED4.webm', resolution: 1080, nc: true }] } }]
+          }
+        ]
+      }]
+    }
+  }
+  const anisongRows = [
+    { songType: 'Opening 1', songName: 'Ring My Bell', songArtist: 'Dub Singer', isDub: true },
+    { songType: 'Opening 1', songName: 'Ring My Bell', songArtist: 'Soichiro Hoshi', isDub: false },
+    { songType: 'Opening 2', songName: 'Heart no Kakuritsu', songArtist: 'blue drops', isDub: false },
+    { songType: 'Ending 4', songName: 'Miracle Guy', songArtist: 'Kaori Fukuhara', isDub: false }
+  ]
+  const parsed = parseAnimeThemes(missingArtistPayload)
+  const enriched = enrichThemesWithAnisongDb(parsed, anisongRows)
+  assert.deepEqual(enriched.map((t) => [t.tag, t.artistText, t.fullLabel]), [
+    ['OP 1', 'Soichiro Hoshi', 'OP 1 · Ring My Bell · by Soichiro Hoshi'],
+    ['ED 4', 'Kaori Fukuhara', 'ED 4 · Miracle Guy · by Kaori Fukuhara'],
+    ['OP 2', 'Saori Hayami', 'OP 2 · Heart no Kakuritsu (Main Vocal Hitomi) · by Saori Hayami']
+  ], 'fills missing artists from AnisongDB, prefers non-dub, preserves existing AnimeThemes artists')
+
+  let anisongFetched = 0
+  const fetchedEnriched = await fetchAnimeThemesGraphQL(8407, 8407, {
+    fetchImpl: async (url) => {
+      if (url === ANISONGDB_MAL_URL) {
+        anisongFetched++
+        return { ok: true, status: 200, json: async () => anisongRows }
+      }
+      return { ok: true, status: 200, json: async () => missingArtistPayload }
+    }
+  })
+  assert.equal(anisongFetched, 1, 'calls AnisongDB once when any AnimeThemes entry lacks artistText')
+  assert.equal(fetchedEnriched.find((t) => t.tag === 'OP 1')?.artistText, 'Soichiro Hoshi')
 }
 
 console.log('animeThemes selftest: ok')

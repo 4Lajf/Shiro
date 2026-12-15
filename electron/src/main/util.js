@@ -6,10 +6,10 @@ import { join } from 'path'
 import Store from './store.js'
 import { makeOpener } from './windowGuard.js'
 import { keepingTheSandbox } from './sandboxSwitches.js'
-import { emulateMode } from './userDataInit.js'
+import { emulateMode, isDev } from './userDataInit.js'
 
 export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default' })
-export const development = process.env.NODE_ENV?.trim() === 'development'
+export const development = isDev
 
 const flags = [
   // Wayland GPU workaround that targeted Intel Iris.

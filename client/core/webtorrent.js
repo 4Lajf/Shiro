@@ -15,8 +15,8 @@ import { LocalDiskFile, LocalFileServer, VirtualDirectFile, findSiblingSubtitles
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
-import { basename, dirname, resolve as resolvePath, sep as pathSep } from 'node:path'
-import { realpath } from 'node:fs/promises'
+import { basename, dirname, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path'
+import { realpath, readdir, copyFile, mkdir } from 'node:fs/promises'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk, diskPath } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
@@ -426,6 +426,7 @@ export default class TorrentClient extends WebTorrent {
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
           activePaths: currentTorrent ? this.activeFilePaths(currentTorrent) : [],
+          incompletePaths: currentTorrent ? this.incompleteFilePaths(currentTorrent) : [],
           ...this.otherFiles(currentTorrent),
           ...this.downloadState(currentTorrent),
           wholePackFallback: !!currentTorrent?._wholePackFallback
@@ -457,6 +458,7 @@ export default class TorrentClient extends WebTorrent {
             // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
             episodes: this.episodeRows(torrent),
             activePaths: this.activeFilePaths(torrent),
+            incompletePaths: this.incompleteFilePaths(torrent),
             ...this.otherFiles(torrent),
             ...this.downloadState(torrent),
             wholePackFallback: !!torrent._wholePackFallback
@@ -485,6 +487,7 @@ export default class TorrentClient extends WebTorrent {
             // a fast line) was never reported while it downloaded, and its opened row then showed the other files alone.
             episodes: this.episodeRows(torrent),
             activePaths: this.activeFilePaths(torrent),
+            incompletePaths: this.incompleteFilePaths(torrent),
             ...this.otherFiles(torrent),
             ...this.downloadState(torrent)
           }
@@ -918,7 +921,7 @@ export default class TorrentClient extends WebTorrent {
     this.turnPeersAwayQuietly(torrent)
     torrent.current = current
     torrent.staging = !current
-    torrent._downloadPriority = torrent._downloadPriority || 'normal'
+    torrent._downloadPriority = torrent._downloadPriority || (typeof cache?.downloadPriority === 'string' ? cache.downloadPriority : (cache?.downloadPriority ? cacheText(cache.downloadPriority) : 'normal')) || 'normal'
     torrent._userPaused = paused
     torrent._noSpace = paused && !shelved && !!cache?.noSpace
     torrent._restoringFinished = !!shelved && !current && episodes == null && !opts
@@ -943,8 +946,24 @@ export default class TorrentClient extends WebTorrent {
     torrent.date = new Date(torrent._cachedAt).toUTCString()
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
-    // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
-    if (torrent.staging && torrent.infoHash && !torrent._restoringFinished) this.dispatch('staging', torrent.infoHash)
+    // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve. Also write a lightweight
+    // pending magnet record so restarting before metadata resolves does not permanently untrack it.
+    if (torrent.staging && torrent.infoHash && !torrent._restoringFinished) {
+      this.dispatch('staging', torrent.infoHash)
+      if (!torrent.info && torrent.magnetURI) {
+        this.savePendingTorrent(torrent).catch(() => {})
+      }
+    }
+    // Mid-download ENOSPC/EDQUOT emitted by UnsafeFileGuardStore: pause cleanly instead of destroying the torrent.
+    torrent.on('noSpace', async () => {
+      if (this.destroyed || torrent.destroyed || torrent._noSpace) return
+      torrent._noSpace = true
+      try {
+        await this.setPaused(torrent, true)
+        await this.saveTorrent(torrent)
+      } catch (_) {}
+      this.dispatchError(`Not enough free space for ${torrent.name || 'this download'}: paused until there is room on disk.`)
+    })
     const timeout = setTimeout(() => {
       this.timeouts.delete(timeout)
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
@@ -1094,6 +1113,7 @@ export default class TorrentClient extends WebTorrent {
       ...(played.length ? { playedFileIndexes: played } : {}),
       ...(broughtIn.length ? { broughtInFileIndexes: broughtIn } : {}),
       streamOnly: torrent?._streamOnly ? 1 : 0,
+      ...(torrent?._downloadPriority && torrent._downloadPriority !== 'normal' ? { downloadPriority: torrent._downloadPriority } : {}),
       ...(torrent?._userPaused ? { paused: 1 } : {}),
       ...(torrent?._userPaused && torrent?._noSpace ? { noSpace: 1 } : {}),
       ...(torrent?.path ? { downloadPath: String(torrent.path) } : {})
@@ -1151,8 +1171,20 @@ export default class TorrentClient extends WebTorrent {
     const { progress, done, size: wantedSize } = wantedProgress(files, wanted, { broughtIn })
     const verified = await filesOnDisk(this.folderOf(cache), files, wanted)
     const other = otherFileRows(files, wanted, { broughtIn })
+    const broughtSet = new Set(broughtIn)
+    const baseDir = this.folderOf(cache)
+    const incompletePaths = []
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i]
+      if (!f?.path || !videoRx.test(f.path)) continue
+      const isWanted = wanted.has(i) || broughtSet.has(i)
+      if (!isWanted || !f.done) {
+        const onDisk = baseDir ? diskPath(baseDir, f.path) : f.path
+        if (onDisk) incompletePaths.push(onDisk)
+      }
+    }
     const addedAt = Number(cache?.cachedAt) || 0
-    const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, addedAt, date: addedAt ? new Date(addedAt).toUTCString() : new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified, otherFiles: other.rows, ...(other.more ? { otherFilesMore: other.more } : {}) }
+    const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, addedAt, date: addedAt ? new Date(addedAt).toUTCString() : new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified, incompletePaths, otherFiles: other.rows, ...(other.more ? { otherFilesMore: other.more } : {}) }
     return { stats, done, verified, wantedSize }
   }
 
@@ -1190,9 +1222,29 @@ export default class TorrentClient extends WebTorrent {
     return Math.max(0, size - downloaded)
   }
 
+  /** Normalize a folder path to its physical drive/volume root so multi-folder same-drive downloads share disk budgets. */
+  driveRootOf (folder) {
+    const raw = String(folder || this.torrentPath || '').trim()
+    if (!raw) return ''
+    try {
+      const parsed = parsePath(resolvePath(raw))
+      const root = parsed.root || ''
+      return process.platform === 'win32' ? root.toLowerCase() : root
+    } catch {
+      return raw
+    }
+  }
+
+  /** Effective seeding limit for ephemeral played-only streams when Persist Files is off (0/unset means 1, i.e. discard on leave; FinishedShelf treats 0 as unlimited for kept downloads). */
+  effectiveSeedingLimit () {
+    const raw = Number(this.settings.seedingLimit)
+    if (!Number.isFinite(raw) || raw <= 0) return 1
+    return Math.min(SUPPORTS.maxSeeding, raw)
+  }
+
   /**
    * A download whose wanted files do not fit in its folder is not started: it is paused, and the viewer is told why and what
-   * to do. What the other downloads in the same folder still have to fetch counts against the free space.
+   * to do. What the other downloads on the same drive still have to fetch counts against the free space.
    * @returns {Promise<boolean>} true when it was paused for lack of space
    */
   async pauseIfNoSpace (torrent, { quiet = false } = {}) {
@@ -1202,8 +1254,9 @@ export default class TorrentClient extends WebTorrent {
     if (!need) return false
     const free = await this.freeSpace(torrent.path)
     if (free == null || this.destroyed || torrent.destroyed) return false
+    const myDrive = this.driveRootOf(torrent.path)
     const others = this.torrents.reduce((sum, other) =>
-      other === torrent || other.destroyed || other._userPaused || other.path !== torrent.path ? sum : sum + this.bytesLeft(other), 0)
+      other === torrent || other.destroyed || other._userPaused || (myDrive ? this.driveRootOf(other.path) !== myDrive : other.path !== torrent.path) ? sum : sum + this.bytesLeft(other), 0)
     if (need + others <= free) return false
     // The app's own pause, not the viewer's (owner 2026-11-11: "doing anything as final is scary"): it is looked at again at
     // every start and every few minutes, and the download goes on by itself once the space is there (`recheckNoSpace`).
@@ -1229,8 +1282,9 @@ export default class TorrentClient extends WebTorrent {
       const free = need ? await this.freeSpace(torrent.path) : Infinity
       if (this.destroyed || torrent.destroyed || !torrent._noSpace || !torrent._userPaused) continue
       if (free == null) continue
+      const myDrive = this.driveRootOf(torrent.path)
       const others = need ? this.torrents.reduce((sum, other) =>
-        other === torrent || other.destroyed || other._userPaused || other.path !== torrent.path ? sum : sum + this.bytesLeft(other), 0) : 0
+        other === torrent || other.destroyed || other._userPaused || (myDrive ? this.driveRootOf(other.path) !== myDrive : other.path !== torrent.path) ? sum : sum + this.bytesLeft(other), 0) : 0
       if (need + others > free) continue
       debug(`There is room for ${torrent.name} now: it goes on`)
       torrent._noSpace = false
@@ -1342,9 +1396,26 @@ export default class TorrentClient extends WebTorrent {
     return 'This torrent is already queued and downloading in the background...'
   }
 
+  /** Persist a lightweight pre-metadata record so magnets closed before `ready` can resume on restart. */
+  async savePendingTorrent (torrent) {
+    if (!torrent?.infoHash || torrent.destroyed || torrent.info || !torrent.magnetURI) return
+    torrent._cachedAt ||= Date.now()
+    await (torrent._torrentCache || this.torrentCache).set(torrent.infoHash, {
+      pendingMagnet: torrent.magnetURI,
+      infoHash: torrent.infoHash,
+      ...this.savedRecord(torrent),
+      cachedAt: torrent._cachedAt,
+      updatedAt: Date.now()
+    })
+  }
+
   /** Write a loaded torrent's saved entry now, so a restart finds it as it is: a narrow request stays narrow. */
   async saveTorrent (torrent) {
-    if (!torrent?.infoHash || torrent.destroyed || !torrent.info) return
+    if (!torrent?.infoHash || torrent.destroyed) return
+    if (!torrent.info) {
+      if (torrent.magnetURI) await this.savePendingTorrent(torrent)
+      return
+    }
     torrent._cachedAt ||= Date.now()
     // The release's own trackers only. The list from Settings is added when the download is loaded, as it is then: a tracker
     // the viewer has taken out of Settings since is not asked again.
@@ -1371,7 +1442,7 @@ export default class TorrentClient extends WebTorrent {
    */
   async seedTorrent(torrent) {
     if (!torrent || torrent.destroyed) return
-    if (!this.keepsFiles(torrent) && !(this.settings.seedingLimit > 1)) return this.completeTorrent(torrent)
+    if (!this.keepsFiles(torrent) && !(this.effectiveSeedingLimit() > 1)) return this.completeTorrent(torrent)
     torrent._restoringFinished = false
     if (!torrent.seeding) {
       torrent.current = false
@@ -1395,7 +1466,7 @@ export default class TorrentClient extends WebTorrent {
   async promoteTorrent(torrent, loaded = false, swapping = false) {
     if (this.destroyed || torrent.destroyed) return
     if (torrent.current) {
-      const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
+      const seedingLimit = this.effectiveSeedingLimit()
       if (!this.wantedDone(torrent)) {
         if (this.keepsFiles(torrent) || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + (!swapping ? 1 : 0) < seedingLimit))) {
           torrent.current = false
@@ -1720,6 +1791,49 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
+   * Video paths inside `torrent` that are NOT complete episodes on disk: either unwanted pack neighbors
+   * (which may still exist on disk as sparse boundary-piece stubs!) or wanted files still downloading.
+   * Library scanning excludes these so partial stubs never appear as "On disk" or make AutoGrab skip episodes.
+   */
+  incompleteFilePaths(torrent) {
+    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return []
+    const baseDir = torrent.path || this.torrentPath || ''
+    const keep = torrent._wantedFileIndexes instanceof Set ? torrent._wantedFileIndexes : null
+    const broughtIn = torrent._broughtInFileIndexes instanceof Set ? torrent._broughtInFileIndexes : null
+    const paths = []
+    for (let i = 0; i < torrent.files.length; i++) {
+      const f = torrent.files[i]
+      if (!f?.path || !videoRx.test(f.path)) continue
+      const isWanted = !keep || keep.has(i) || (broughtIn?.has(i) ?? false)
+      const isDone = f.done === true || (Number(f.progress) >= 1 && torrent.done === true)
+      if (!isWanted || !isDone) {
+        const onDisk = baseDir ? diskPath(baseDir, f.path) : f.path
+        if (onDisk) paths.push(onDisk)
+      }
+    }
+    return paths
+  }
+
+  /** Copy shiru-cache metadata entries when the viewer changes their download folder so prior downloads stay tracked. */
+  async migrateTorrentCache (fromCache, toCache) {
+    if (!fromCache?.cacheDir || !toCache?.cacheDir || fromCache.cacheDir === toCache.cacheDir) return
+    try {
+      const names = await readdir(fromCache.cacheDir).catch(() => [])
+      if (!names.length) return
+      await mkdir(toCache.cacheDir, { recursive: true })
+      for (const name of names) {
+        if (!name || name.endsWith('.tmp')) continue
+        const src = resolvePath(fromCache.cacheDir, name)
+        const dst = resolvePath(toCache.cacheDir, name)
+        // Copy without clobbering newer files already in the destination cache.
+        await copyFile(src, dst, 1).catch(() => {}) // COPYFILE_EXCL = 1
+      }
+    } catch (e) {
+      debug('Migrating shiru-cache across folder change failed:', e?.message || e)
+    }
+  }
+
+  /**
    * Marks the torrent as complete, handles persistence or cache removal, and removes it from the client.
    *
    *  @param torrent the torrent to complete
@@ -1806,9 +1920,22 @@ export default class TorrentClient extends WebTorrent {
         }
         const nextPath = this._resolveAllowedDownloadDir(requestedDir, defaultDir)
         if (nextPath !== this.torrentPath) {
+          const prevCache = this.torrentCache
+          const nextCache = new Cache(nextPath)
           this.torrentPath = nextPath
-          this.torrentCache = new Cache(this.torrentPath)
+          this.torrentCache = nextCache
           if (this.diskProof) this.diskProof.memory = null
+          // Migrate existing shiru-cache records to the new folder so downloads in the previous folder
+          // are never untracked on next restart, and re-bind live torrents to the new cache directory
+          // while preserving each torrent's own `torrent.path` (stored in `downloadPath`).
+          await this.migrateTorrentCache(prevCache, nextCache)
+          for (const t of this.torrents) {
+            if (!t.destroyed) {
+              t._torrentCache = nextCache
+              this.saveTorrent(t).catch(() => {})
+            }
+          }
+          this.finished.saveSoon()
         }
         // "Streamed Download" decides what a played torrent wants, the seeding limit which finished downloads share.
         this.applySelectionAll()
@@ -2011,7 +2138,12 @@ export default class TorrentClient extends WebTorrent {
       } case 'stage_all': {
         for (const hash of data.data) {
           const cache = await this.torrentCache.get(hash)
-          if (cache) this.addTorrent(cache, cache)
+          if (cache?.info) this.addTorrent(cache, cache)
+          else if (cache?.pendingMagnet) {
+            const magnet = cacheText(cache.pendingMagnet)
+            if (magnet) this.addTorrent(magnet, cache)
+            else this.dispatch('untrack', hash)
+          }
           // Its saved entry cannot be read because its folder cannot be reached: kept, and asked again at the next start.
           else if (await savedEntryState(this.torrentCache, hash) === 'away') this.noteAway(hash)
           else this.dispatch('untrack', hash)
@@ -2084,7 +2216,7 @@ export default class TorrentClient extends WebTorrent {
           const current = this.torrents.find(torrent => torrent.current)
           await this.saveTorrent(current)
           const cache = await this.torrentCache.get(current.infoHash)
-          const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
+          const seedingLimit = this.effectiveSeedingLimit()
           if (this.keepsFiles(current) || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + 1 < seedingLimit))) {
             await this.unloadTorrent(current)
             if (cache) {
@@ -2117,6 +2249,7 @@ export default class TorrentClient extends WebTorrent {
       } case 'pause': {
         // The torrent stays where it is, paused (`setPaused`). One that is not loaded is already stopped.
         const torrent = this.torrents.find(t => t.infoHash === data.data)
+        this.finished.unpin(data.data)
         if (torrent) torrent._noSpace = false // the viewer's own pause now
         if (torrent && !torrent.destroyed) await this.setPaused(torrent, true)
         else if (this.finished.has(data.data)) {
@@ -2130,13 +2263,20 @@ export default class TorrentClient extends WebTorrent {
         if (torrent && !torrent.destroyed) {
           torrent._userPaused = false
           torrent._noSpace = false
+          if (torrent.seeding) this.finished.pin(hash)
           if (!(await this.pauseIfNoSpace(torrent))) await this.setPaused(torrent, false)
         } else {
           // Not loaded (past the seeding limit, or the app started without loading its downloads): load it again.
+          this.finished.pin(hash)
           this.finished.setPaused(hash, false)
           const cache = await this.torrentCache.get(hash)
           // It counts as added now, so a seeding limit lets it share.
-          if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
+          if (cache?.info) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
+          else if (cache?.pendingMagnet) {
+            const magnet = cacheText(cache.pendingMagnet)
+            if (magnet) await this.addTorrent(magnet, { ...cache, paused: 0, cachedAt: Date.now() })
+            else this.dispatch('untrack', hash)
+          }
           else if (await savedEntryState(this.torrentCache, hash) === 'away') this.dispatchError("This download can't be resumed now: its folder can't be reached.")
           else this.dispatch('untrack', hash)
         }
@@ -2148,6 +2288,7 @@ export default class TorrentClient extends WebTorrent {
         const torrent = this.torrents.find(t => t.infoHash === hash)
         if (!torrent || torrent.destroyed) break
         torrent._downloadPriority = priority
+        this.saveTorrent(torrent).catch(() => {})
         this.applySelectionAll()
         this.reportSoon()
         break
@@ -2525,14 +2666,15 @@ export default class TorrentClient extends WebTorrent {
    */
   destroy() {
     debug('Destroying TorrentClient')
-    if (this.destroyed) {
+    if (this.destroyed || this._destroying) {
       debug('Ooops! TorrentClient is already destroyed!')
-      this.ipc?.send('destroyed')
-      this.ipc?.emit('destroyed')
+      if (this.destroyed) {
+        this.ipc?.send('destroyed')
+        this.ipc?.emit('destroyed')
+      }
       return
     }
-    this.saveDHT() // best effort — the periodic save is what we actually rely on
-    this.finished.destroy()
+    this._destroying = true
     clearTimeout(this._reportTimer)
     clearTimeout(this._awayTimer)
     if (this._onTorrentPort) {
@@ -2554,28 +2696,38 @@ export default class TorrentClient extends WebTorrent {
       this.playerProcess.kill()
       this.playerProcess = null
     }
-    this.tracker?.destroy(() => null)
-    this.currentDirectFile?.close?.('Worker destroyed')
-    this.currentDirectFile = null
-    this.localFileServer?.close?.()
-    this.server?.close?.()
-    const cleanupErrorHandlers = () => {
-      if (errHandler) {
-        process.removeListener('uncaughtException', errHandler)
-        this.removeListener('error', errHandler)
+    // Flush active torrent bitfields, finished shelf summary, and DHT nodes BEFORE super.destroy() marks
+    // torrents as `destroyed = true` (which previously caused `close` -> `saveTorrent()` to bail out).
+    const flushAll = Promise.allSettled([
+      ...this.torrents.filter((t) => !t.destroyed && t.infoHash).map((t) => this.saveTorrent(t)),
+      Promise.resolve(this.finished.destroy()),
+      Promise.resolve(this.saveDHT())
+    ])
+    const finalize = () => {
+      this.tracker?.destroy(() => null)
+      this.currentDirectFile?.close?.('Worker destroyed')
+      this.currentDirectFile = null
+      this.localFileServer?.close?.()
+      this.server?.close?.()
+      const cleanupErrorHandlers = () => {
+        if (errHandler) {
+          process.removeListener('uncaughtException', errHandler)
+          this.removeListener('error', errHandler)
+        }
+      }
+      try {
+        super.destroy(() => {
+          // Remove error & uncaughtException handlers only after async socket/DHT teardown finishes (important on Android reload).
+          cleanupErrorHandlers()
+          this.ipc?.send('destroyed')
+          this.ipc?.emit('destroyed')
+        })
+      } catch (error) {
+        cleanupErrorHandlers()
+        throw error
       }
     }
-    try {
-      super.destroy(() => {
-        // Remove error & uncaughtException handlers only after async socket/DHT teardown finishes (important on Android reload).
-        cleanupErrorHandlers()
-        this.ipc?.send('destroyed')
-        this.ipc?.emit('destroyed')
-      })
-    } catch (error) {
-      cleanupErrorHandlers()
-      throw error
-    }
+    Promise.race([flushAll, sleep(2_500)]).then(finalize, finalize)
   }
 
   _clearLocalOrDirectFile () {
@@ -2607,7 +2759,7 @@ export default class TorrentClient extends WebTorrent {
         await this.saveTorrent(currentTorrent)
         if (this.destroyed || this._localOpenSeq !== openSeq) return
         const cache = await this.torrentCache.get(currentTorrent.infoHash)
-        const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
+        const seedingLimit = this.effectiveSeedingLimit()
         if (this.keepsFiles(currentTorrent) || (seedingLimit > 1 && (this.torrents.filter(_t => (_t.seeding || _t.staging) && !_t.destroyed)?.length + 1 < seedingLimit))) {
           await this.unloadTorrent(currentTorrent)
           if (cache) this.addTorrent(cache, cache)
@@ -2671,7 +2823,7 @@ export default class TorrentClient extends WebTorrent {
         await this.saveTorrent(currentTorrent)
         if (this.destroyed || this._localOpenSeq !== openSeq) return
         const cache = await this.torrentCache.get(currentTorrent.infoHash)
-        const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
+        const seedingLimit = this.effectiveSeedingLimit()
         const canonicalTarget = await realpath(fileInfo.path).catch(() => resolvePath(fileInfo.path))
         const targetNorm = process.platform === 'win32' ? canonicalTarget.toLowerCase() : canonicalTarget
         const torrentBase = currentTorrent.path ? await realpath(currentTorrent.path).catch(() => resolvePath(currentTorrent.path)) : ''

@@ -3,7 +3,7 @@
 		<img src="../.github/docs/assets/logo_filled.svg" width="400" alt="Shiru">
 	</a>
 </p>
-<h4 align="center"><b>A personal anime library manager for watching and tracking your collection in real time. Lightweight, powerful, and paws-itively fast. No waiting required!</b></h4>
+<h4 align="center"><b>A personal anime media server and library app with deep AniList & MyAnimeList integration. Plug in your own anime sources, stream from your home server, and track your collection in real time.</b></h4>
 
 <p align="center">
   <a href="https://github.com/RockinChaos/Shiru/wiki/">📚 Wiki</a> •
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 
 ## 📃 **About**
 
-**Shiru** is a feature-rich anime library manager built around speed, control, and a seamless viewing experience, with full mobile support. Your files play directly for near-instant playback, giving you full native video performance with no transcoding and no compression.
+**Shiru** is a personal anime media server and library app built around speed, control, and seamless anime tracking across Desktop, Android, and Android TV. Play your local collection directly with `libmpv`, connect your home media server (Shiru PC, Jellyfin, Emby, Plex, NAS/WebDAV, or HTTP directory), or plug in your own optional anime source extensions.
 
 > [!IMPORTANT]
 > This application **does not host, distribute, or provide media content**.
@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/3ff100f0-e008-4ff5-88f5-ad4290863f96
 - 🎤 **Dub-first support** - Shiru tracks both dub and sub release schedules independently, with a Prefer Dubs setting that hides series from continue watching until the next dubbed episode is available
 - 🔔 **Real-time release notifications** - instant alerts for new sub, dub, and hentai episode releases, including delayed and batch announcements
 - 💬 **Full subtitle support** - softcoded and external subtitles (VTT, SSA, ASS, SUB, TXT) with per-series subtitle memory, CJK glyph fallback, and in-player track cycling
-- 🌐 **Extension support** - optionally bring your own content sources, such as a personal media server, directly into the app
+- 🌐 **Plug-in media sources & home server** - connect your own home media server (Shiru PC, Jellyfin, Emby, Plex, WebDAV/NAS) or install optional extensions to bring your own anime sources into the app
 - 📱 **Full mobile support** - a complete Android experience with landscape/portrait support, immersive full-screen, external player integration, and progress tracking
 - 🎮 **Fully customizable keybindings** - drag-and-drop keybind editor with extensive default shortcuts for playback, subtitles, navigation, and more
 - 📡 **Offline support** - your library, watch history, and previously loaded media are fully accessible offline, with local file playback and media resolving working entirely without an internet connection
@@ -66,18 +66,17 @@ Shiru has one of the most thorough dub tracking systems available. Each series i
 
 - **Prefer Dubs** - a setting that hides series from continue watching if your progress matches the latest aired dub
 - **Dubbed Audio filter** - filters the search page to only show dubbed series, and toggles the airing schedule to show dub air times instead of sub air times for currently airing dubbed series
-- **Dub, Sub, and Hentai release feeds** - live feeds sorted by newest release so you never miss a drop
+- **Schedule & release tracking** - track upcoming sub and dub episode airings with clear audio labels
 - **Dub and Sub notifications** - separate scheduling and tracking for both, including delayed, indefinitely delayed, and batch release announcements
 - Audio labels on cards, episode lists, and the banner showing Dub, Sub, or Dual Audio status
 
-### 🌐 Extension-Based Content Fetching *(Optional)*
-Out of the box, Shiru plays files you already have locally. Extensions unlock additional content fetching for **legally owned** media, such as accessing your own personal media server remotely.
+### 🌐 Home Media Server & Plug-In Sources *(Optional)*
+Out of the box, Shiru ships with no pre-installed extensions and plays files from your local library or connected home media server. You can optionally connect your own media servers or install extensions for **legally owned** content.
 
+- Built-in Home Media Server mode to stream your library across your PC, phone, and Android TV
+- Native adapters for Jellyfin, Emby, Plex, WebDAV/NAS, and HTTP directory libraries
 - Automatic series and episode detection from file names
-- Support for custom RSS feeds and resolution preferences
-- Adjustable network speeds
-- Dynamic extension loading, with results appearing as each extension completes rather than waiting for all to finish
-- Design and use custom [extensions](https://github.com/RockinChaos/Shiru/wiki/Extensions) to connect your own content sources
+- Optional plug-in [extensions](https://github.com/RockinChaos/Shiru/wiki/Extensions) to connect your own content sources with per-series preferences
 
 ### 🔔 Notifications
 - Real-time alerts for new sub, dub, and hentai episodes

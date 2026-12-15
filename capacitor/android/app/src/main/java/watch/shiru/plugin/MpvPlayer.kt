@@ -49,6 +49,7 @@ import watch.shiru.R
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -64,6 +65,42 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
         private const val MAX_SUBTITLE_CONTENT_BYTES = 15 * 1024 * 1024
         private val HEADER_NAME_RX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+        private val EXPLICIT_51_LAYOUT_RX = Regex("^(?:5\\.1(?:\\(|$|\\s)|fl-fr-fc-lfe-(?:bl-br|sl-sr)$)", RegexOption.IGNORE_CASE)
+        private val EXPLICIT_NON_51_LAYOUT_RX = Regex("^(?:mono|stereo|1\\.0|2\\.0|2\\.1|3\\.0|3\\.1|4\\.0|4\\.1|5\\.0|6\\.0|6\\.1|7\\.0|7\\.1|quad|hexagonal|octagonal)(?:\\(|$|\\s)", RegexOption.IGNORE_CASE)
+
+        @JvmStatic
+        fun is51ChannelSpec(channels: String?, channelCount: Int): Boolean {
+            val layout = channels?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (layout.isNotEmpty()) {
+                if (EXPLICIT_51_LAYOUT_RX.containsMatchIn(layout)) return true
+                if (EXPLICIT_NON_51_LAYOUT_RX.containsMatchIn(layout)) return false
+            }
+            return channelCount == 6
+        }
+
+        private fun isActiveAudioTrack51(trackListNode: MPVNode?, audioParamsNode: MPVNode?): Boolean {
+            if (trackListNode is MPVNode.ArrayNode) {
+                for (item in trackListNode.value) {
+                    if (item !is MPVNode.MapNode) continue
+                    val type = (item.value["type"] as? MPVNode.StringNode)?.value
+                    val selected = (item.value["selected"] as? MPVNode.BooleanNode)?.value == true
+                    if (type == "audio" && selected) {
+                        val rawLayout = (item.value["demux-channels"] as? MPVNode.StringNode)?.value?.trim().orEmpty()
+                        val rawCount = (item.value["demux-channel-count"] as? MPVNode.IntNode)?.value?.toInt() ?: 0
+                        if (rawLayout.isNotEmpty() || rawCount > 0) {
+                            return is51ChannelSpec(rawLayout, rawCount)
+                        }
+                        break
+                    }
+                }
+            }
+            if (audioParamsNode is MPVNode.MapNode) {
+                val layout = (audioParamsNode.value["channels"] as? MPVNode.StringNode)?.value
+                val count = (audioParamsNode.value["channel-count"] as? MPVNode.IntNode)?.value?.toInt() ?: 0
+                return is51ChannelSpec(layout, count)
+            }
+            return false
+        }
         private val ALLOWED_SUB_EXTS = setOf(".ass", ".ssa", ".srt", ".vtt", ".sub", ".sup", ".idx")
         private val ALLOWED_COMMANDS = setOf("seek", "sub-add", "frame-step", "frame-back-step")
         private val ALLOWED_SET_PROPERTIES = setOf(
@@ -201,6 +238,8 @@ vec4 hook() {
     private var audioEqPreset: String = "flat"
     private var audioNormMode: String = "off"
     private var audioDialogueBoost: Boolean = false
+    @Volatile
+    private var activeAudioIs51: Boolean = false
     private val tempSubFiles = mutableListOf<File>()
 
     private fun runMpvAsync(block: (MPV) -> Unit) {
@@ -488,6 +527,7 @@ vec4 hook() {
         player.observeProperty("track-list", MPV.mpvFormat.MPV_FORMAT_NODE)
         player.observeProperty("chapter-list", MPV.mpvFormat.MPV_FORMAT_NODE)
         player.observeProperty("video-params", MPV.mpvFormat.MPV_FORMAT_NODE)
+        player.observeProperty("audio-params", MPV.mpvFormat.MPV_FORMAT_NODE)
         player.observeProperty("container-fps", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
 
         mpv = player
@@ -972,6 +1012,7 @@ vec4 hook() {
         mainHandler.post {
             cleanupTempSubs()
             isPlaying = false
+            activeAudioIs51 = false
             viewportVisible = false
             updateScreenWakeLock(false)
             updateAutoPiP(false)
@@ -1121,6 +1162,7 @@ vec4 hook() {
                                 val obj = raw as? org.json.JSONObject
                                 audioNormMode = obj?.optString("mode", "off") ?: raw?.toString() ?: "off"
                                 audioDialogueBoost = obj?.optBoolean("dialogueBoost", false) ?: false
+                                refreshActiveAudio51(player)
                                 rebuildAudioFilterChain(player)
                                 return@synchronized
                             }
@@ -1604,6 +1646,20 @@ vec4 hook() {
     }
 
     override fun eventProperty(property: String, value: MPVNode) {
+        if (property == "track-list") {
+            runMpvAsync { p ->
+                if (refreshActiveAudio51(p, trackListNode = value) && audioDialogueBoost) {
+                    rebuildAudioFilterChain(p)
+                }
+            }
+        } else if (property == "audio-params") {
+            runMpvAsync { p ->
+                if (refreshActiveAudio51(p, audioParamsNode = value) && audioDialogueBoost) {
+                    rebuildAudioFilterChain(p)
+                }
+            }
+            return
+        }
         emitProperty(property, mpvNodeToJsonValue(value))
     }
 
@@ -1630,14 +1686,26 @@ vec4 hook() {
                 ev.put("duration", player?.getPropertyDouble("duration") ?: 0.0)
                 ev.put("videoWidth", vp?.get("dw")?.asInt() ?: vp?.get("w")?.asInt() ?: 0)
                 ev.put("videoHeight", vp?.get("dh")?.asInt() ?: vp?.get("h")?.asInt() ?: 0)
-                ev.put("trackList", mpvNodeToJsonValue(player?.getPropertyNode("track-list")) ?: JSArray())
+                val trackListNode = player?.getPropertyNode("track-list")
+                ev.put("trackList", mpvNodeToJsonValue(trackListNode) ?: JSArray())
                 ev.put("chapterList", mpvNodeToJsonValue(player?.getPropertyNode("chapter-list")) ?: JSArray())
+                runMpvAsync { p ->
+                    if (refreshActiveAudio51(p, trackListNode = trackListNode) && audioDialogueBoost) {
+                        rebuildAudioFilterChain(p)
+                    }
+                }
             }
             MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 ev.put("type", "playback-restart")
                 mpv?.getPropertyDouble("time-pos")?.let { ev.put("timePos", it) }
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
+                if (activeAudioIs51) {
+                    activeAudioIs51 = false
+                    runMpvAsync { p ->
+                        if (audioDialogueBoost) rebuildAudioFilterChain(p)
+                    }
+                }
                 ev.put("type", "end-file")
                 val reasonCode = data["reason"]?.asInt()?.toInt() ?: -1
                 val reasonStr = when (reasonCode) {
@@ -1984,6 +2052,19 @@ vec4 hook() {
         }
     }
 
+    private fun refreshActiveAudio51(
+        player: MPV,
+        trackListNode: MPVNode? = null,
+        audioParamsNode: MPVNode? = null
+    ): Boolean {
+        val tracks = trackListNode ?: try { player.getPropertyNode("track-list") } catch (_: Exception) { null }
+        val params = audioParamsNode ?: try { player.getPropertyNode("audio-params") } catch (_: Exception) { null }
+        val next = isActiveAudioTrack51(tracks, params)
+        val changed = next != activeAudioIs51
+        activeAudioIs51 = next
+        return changed
+    }
+
     private fun rebuildAudioFilterChain(player: MPV) {
         for (label in listOf("@shiru_eq", "@shiru_dialogue", "@shiru_norm", "@shiru_limiter")) {
             try { player.command("af", "remove", label) } catch (_: Exception) {}
@@ -2006,7 +2087,7 @@ vec4 hook() {
                 player.command("af", "add", "@shiru_eq:lavfi=[equalizer=f=80:width_type=o:width=1.4:g=-3,equalizer=f=6000:width_type=o:width=1.5:g=-3.5]")
             }
         }
-        if (audioDialogueBoost) {
+        if (audioDialogueBoost && activeAudioIs51) {
             player.command("af", "add", "@shiru_dialogue:lavfi=[equalizer=f=1500:width_type=o:width=2:g=3,equalizer=f=3000:width_type=o:width=1.5:g=2.5]")
             hasBoost = true
         }

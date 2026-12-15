@@ -161,7 +161,7 @@ export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Se
       }
       silent = 0
       place.set(btih)
-      const did = answer?.status === 'deleted' ? await onRemoved({ btih, site: 'nyaa' }) : null
+      const did = answer?.status === 'deleted' ? await onRemoved({ btih, site: answer?.site === 'sukebei' ? 'sukebei' : 'nyaa' }) : null
       if (did === 'stopped') stopped++
       if (did !== 'not-stopped') settled++
     }

@@ -5,6 +5,7 @@ import '@fontsource-variable/nunito'
 import { cache, cacheReady, migrationStatus } from '@/modules/cache.js'
 import { ELECTRON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
+import { initPhoneLayoutSync } from '@/modules/layout.js'
 import '@/css.css'
 import '@/themes.css'
 import '@/typography.css'
@@ -13,14 +14,15 @@ import { installTitleTips } from '@/modules/lib/hoverTip.js'
 import { ignoreInterruptedPlay } from '@/modules/lib/playInterrupted.js'
 import '@/modules/humanDateSetup.js' // dates and the clock by the viewer's hand-set Windows patterns, before anything is drawn
 
-// Match capacitor/src/main/main.js platform classes (`:root.tv` / `:root.phone`) before first paint in dev emulation.
+// Match capacitor/src/main/main.js platform classes (`:root.tv` / `:root.phone`) before first paint,
+// and keep `:root.phone` aligned whenever a desktop/webview window enters the mobile viewport (<= 768px).
 if (typeof document !== 'undefined') {
   if (SUPPORTS.isTV) {
     document.documentElement.classList.add('tv')
     document.documentElement.classList.remove('phone')
-  } else if (SUPPORTS.isPhone) {
-    document.documentElement.classList.add('phone')
+  } else {
     document.documentElement.classList.remove('tv')
+    initPhoneLayoutSync()
   }
 }
 

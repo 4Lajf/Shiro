@@ -186,6 +186,8 @@ window.torrent = {
     if (current) send('load', current)
   },
   launchExternal: (current) => send('externalPlay', { current }),
+  proveOnDisk: (req) => sendIfReady('proveOnDisk', req),
+  onSeasonalDiskProof: (callback) => addListener('seasonalDiskProof', callback),
   updateNetwork: (status) => sendIfReady('networking', status),
   updateSettings: (settings) => sendIfReady('settings', settings),
   onNotify: (callback) => {

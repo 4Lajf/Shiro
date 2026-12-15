@@ -1,5 +1,23 @@
 const { join, resolve } = require('path')
 const HtmlWebpackPlugin = require('html-webpack-plugin')
+const userlandPunycode = require.resolve('punycode/')
+
+// Rewrite `punycode` before webpack's node externals preset runs so transitive deps (e.g. tr46)
+// bundle userland `punycode@2.3.1` instead of triggering Node's DEP0040 warning at runtime.
+const useUserlandPunycodePlugin = {
+  apply (compiler) {
+    compiler.hooks.normalModuleFactory.tap('UseUserlandPunycode', (nmf) => {
+      nmf.hooks.factorize.tap({ name: 'UseUserlandPunycode', stage: -100 }, (resolveData) => {
+        const dep = resolveData?.dependencies?.[0]
+        const req = dep?.request || resolveData?.request
+        if (req === 'punycode' || req === 'node:punycode') {
+          resolveData.request = userlandPunycode
+          if (dep) dep.request = userlandPunycode
+        }
+      })
+    })
+  }
+}
 
 const mode = process.env.NODE_ENV?.trim() || 'development'
 
@@ -35,10 +53,14 @@ const backgroundConfig = {
       wrtc: false,
       debug: resolve(__dirname, '../common/modules/lib/debug.cjs'),
       'webrtc-polyfill': resolve('../node_modules/webrtc-polyfill/browser.js'),
-      'http-tracker': resolve('../node_modules/bittorrent-tracker/lib/client/http-tracker.js')
+      'http-tracker': resolve('../node_modules/bittorrent-tracker/lib/client/http-tracker.js'),
+      punycode: require.resolve('punycode/')
     }
   },
-  plugins: [new HtmlWebpackPlugin({ filename: 'background.html' })],
+  plugins: [
+    new HtmlWebpackPlugin({ filename: 'background.html' }),
+    useUserlandPunycodePlugin
+  ],
   target: 'electron45.0-renderer',
   devServer: {
     devMiddleware: {
@@ -79,6 +101,11 @@ const preloadConfig = {
     aliasFields: []
   },
   mode,
+  // Keep runtime `process.env.NODE_ENV` checks intact even after `web:build` (`NODE_ENV=production`)
+  // so dev launchers (`NODE_ENV=development`, `SHIRU_EMULATE=mobile|tv`) work without rebuilding preload.
+  optimization: {
+    nodeEnv: false
+  },
   target: 'electron45.0-preload'
 }
 
@@ -97,10 +124,20 @@ const mainConfig = {
   resolve: {
     aliasFields: [],
     alias: {
-      '@': resolve(__dirname, '..', 'common')
+      '@': resolve(__dirname, '..', 'common'),
+      punycode: userlandPunycode
     }
   },
+  plugins: [
+    useUserlandPunycodePlugin
+  ],
   mode,
+  // Keep runtime `process.env.NODE_ENV` checks intact even after `web:build` (`NODE_ENV=production`)
+  // so dev launchers (`NODE_ENV=development`, `SHIRU_EMULATE=mobile|tv`) work without rebuilding main.
+  // Packaged production builds stay locked out of dev/emulation via `app.isPackaged`.
+  optimization: {
+    nodeEnv: false
+  },
   target: 'electron45.0-main'
 }
 

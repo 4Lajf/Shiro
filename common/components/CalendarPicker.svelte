@@ -365,8 +365,8 @@
     padding-right: 7.6rem;
     color: hsla(var(--white-color-hsl), 0.38);
   }
-  .cal button:hover, .cal-panel button:hover {
-    scale: 1;
+  .cal button, .cal button:hover, .cal-panel button, .cal-panel button:hover {
+    scale: 1 !important;
   }
   .cal:hover .cal-main {
     border-color: var(--field-edge-hover, hsla(var(--white-color-hsl), 0.18));
@@ -377,8 +377,8 @@
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
   .cal.wrong .cal-main {
-    border-color: hsla(352, 85%, 64%, 0.6);
-    background: hsla(352, 68%, 42%, 0.1);
+    border-color: var(--danger-border);
+    background: hsla(var(--danger-fill-hsl), 0.1);
   }
   .cal-icon {
     color: hsla(var(--white-color-hsl), 0.5);
@@ -388,7 +388,7 @@
     color: hsla(var(--white-color-hsl), 0.9);
   }
   .cal.wrong .cal-icon {
-    color: hsl(352, 90%, 74%);
+    color: var(--danger-ink);
   }
   .cal-value {
     min-width: 0;
@@ -464,9 +464,9 @@
     from { opacity: 0; transform: translateY(.4rem) scale(.98); }
     to { opacity: 1; transform: none; }
   }
-  /* The keyboard's place in the calendar is a thin ring in the app's focus colour. */
-  .cal-panel button:focus-visible {
-    box-shadow: inset 0 0 0 .2rem var(--tertiary-color) !important;
+  /* The keyboard's place in the calendar is a thin white focus ring. */
+  :global(:root:not(.tv):not(.gamepad-nav)) .cal-panel button:focus-visible {
+    box-shadow: inset 0 0 0 .2rem var(--white-color) !important;
   }
 
   .cal-head {
@@ -597,8 +597,13 @@
   .cal-day.chosen.outside {
     opacity: .55;
   }
-  .cal-days:focus-visible .cal-day.active, .cal-picks:focus-visible .cal-pick.active {
-    box-shadow: inset 0 0 0 .2rem var(--tertiary-color);
+  :global(:root:not(.tv):not(.gamepad-nav)) .cal-days:focus-visible .cal-day.active,
+  :global(:root:not(.tv):not(.gamepad-nav)) .cal-picks:focus-visible .cal-pick.active {
+    box-shadow: inset 0 0 0 .2rem var(--white-color);
+  }
+  :global(:root:not(.tv):not(.gamepad-nav)) .cal-days:focus-visible .cal-day.chosen.active,
+  :global(:root:not(.tv):not(.gamepad-nav)) .cal-picks:focus-visible .cal-pick.chosen.active {
+    box-shadow: 0 0 0 .15rem var(--dark-color-light), 0 0 0 .35rem var(--white-color);
   }
 
   .cal-foot {
@@ -645,7 +650,10 @@
     .cal-today::after {
       content: '';
       position: absolute;
-      inset: -.7rem;
+      top: -.7rem;
+      right: -.7rem;
+      bottom: -.7rem;
+      left: -.7rem;
     }
     /* The Today chip's word at the phone's reading size, the chip as wide as its word (review of 4 Dec). */
     .cal-today {
@@ -682,14 +690,42 @@
       font-size: 1.25rem;
     }
   }
+  :global(:root.phone:not(.tv)) .cal-nav,
+  :global(:root.phone:not(.tv)) .cal-jump,
+  :global(:root.phone:not(.tv)) .cal-quick,
+  :global(:root.phone:not(.tv)) .cal-clear {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .cal-day {
+    width: 36px;
+    height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .cal-week {
+    grid-template-columns: repeat(7, 36px);
+  }
+  :global(:root.phone:not(.tv)) .cal-days,
+  :global(:root.phone:not(.tv)) .cal-picks {
+    width: auto;
+    height: auto;
+  }
+  :global(:root.phone:not(.tv)) .cal-panel {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
 
-  /* Native Android TV calendar focus (button inversion uses shared .tv-focus-pill in common/css.css). */
+  /* Native Android TV & gamepad calendar focus (button inversion uses shared .tv-focus-pill in common/css.css). */
   :global(:root.tv) .cal-days:focus,
-  :global(:root.tv) .cal-picks:focus {
+  :global(:root.tv) .cal-picks:focus,
+  :global(:root.gamepad-nav) .cal-days:focus,
+  :global(:root.gamepad-nav) .cal-picks:focus {
     outline: none !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .cal-main:focus * {
+  :global(:root.tv) .cal-main:focus *,
+  :global(:root.gamepad-nav) .cal-main:focus * {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .cal-panel button,
@@ -699,12 +735,17 @@
   }
   :global(:root.tv) .cal-panel button:focus,
   :global(:root.tv) .cal-clear:focus,
-  :global(:root.tv) .cal-today:focus {
+  :global(:root.tv) .cal-today:focus,
+  :global(:root.gamepad-nav) .cal-panel button:focus,
+  :global(:root.gamepad-nav) .cal-clear:focus,
+  :global(:root.gamepad-nav) .cal-today:focus {
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
   :global(:root.tv) .cal-days:focus .cal-day.active,
-  :global(:root.tv) .cal-picks:focus .cal-pick.active {
+  :global(:root.tv) .cal-picks:focus .cal-pick.active,
+  :global(:root.gamepad-nav) .cal-days:focus .cal-day.active,
+  :global(:root.gamepad-nav) .cal-picks:focus .cal-pick.active {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: none !important;
@@ -737,6 +778,14 @@
     }
     .cal-day {
       height: 3rem;
+    }
+    :global(:root.phone:not(.tv)) .cal-days,
+    :global(:root.phone:not(.tv)) .cal-picks {
+      height: auto;
+    }
+    :global(:root.phone:not(.tv)) .cal-day {
+      width: 36px;
+      height: 36px;
     }
     .cal-foot {
       margin-top: .6rem;

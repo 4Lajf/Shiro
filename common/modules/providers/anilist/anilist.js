@@ -1011,6 +1011,11 @@ class AnilistClient {
             progress,
             repeat,
             updatedAt,
+            completedAt {
+              year,
+              month,
+              day
+            },
             user {
               id,
               name,

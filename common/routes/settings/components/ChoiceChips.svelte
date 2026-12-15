@@ -86,8 +86,9 @@
   :global(:root.phone) .chip:active {
     background-color: hsla(var(--white-color-hsl), 0.16);
   }
-  .chip:focus-visible {
-    outline: 1px solid hsla(var(--white-color-hsl), 0.4);
+  :global(:root:not(.tv):not(.gamepad-nav)) .chip:focus-visible {
+    outline: 2px solid var(--white-color);
+    box-shadow: none !important;
   }
   .chip.on {
     background-color: hsla(var(--white-color-hsl), 0.12);
@@ -97,7 +98,8 @@
   :global(:root.tv) .chip {
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
   }
-  :global(:root.tv) .chip:focus {
+  :global(:root.tv) .chip:focus,
+  :global(:root.gamepad-nav) .chip:focus {
     position: relative;
     z-index: 6;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
@@ -108,5 +110,11 @@
     .chip {
       height: var(--button-height, 4.2rem);
     }
+  }
+  :global(:root.phone:not(.tv)) .chip {
+    min-height: var(--phone-touch-min, 36px);
+    height: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
   }
 </style>

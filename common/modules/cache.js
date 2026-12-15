@@ -1440,7 +1440,13 @@ class Cache {
       mediaCache.update(current => {
         for (const [id, media] of mediaMap.entries()) {
           // Merge onto any existing entry so lean queries (like userLists) never wipe rich fields (description, tags, stats, studios, etc.) fetched earlier.
-          if (media) current[id] = { ...(current[id] || {}), ...media, cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
+          const prev = current[id]
+          let hasAuth = false
+          try { hasAuth = !!(globalThis.localStorage?.getItem?.('ALviewer') || globalThis.localStorage?.getItem?.('MALviewer')) } catch {}
+          // Signed out (neither AniList nor MAL signed in, and no fillLists): unauthenticated AniList queries return `mediaListEntry: null`,
+          // which must not overwrite an existing local-list entry already attached to this cached media.
+          const preserveLocalEntry = fillLists === undefined && !hasAuth && media?.mediaListEntry == null && prev?.mediaListEntry != null
+          if (media) current[id] = { ...(prev || {}), ...media, ...(preserveLocalEntry ? { mediaListEntry: prev.mediaListEntry } : {}), cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
         }
         return current
       })

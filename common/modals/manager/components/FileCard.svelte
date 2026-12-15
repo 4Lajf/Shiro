@@ -96,22 +96,22 @@
     <div class='rounded-5 d-flex justify-content-center align-items-center overflow-hidden mr-10 z-10 file-icon-container'>
         <SmartImage class='rounded-5 w-auto' images={[file?.media?.media?.coverImage?.medium, file?.media?.media?.coverImage?.extraLarge, (!file?.media?.media ? './404_cover.jpg' : './no_image_cover.jpg')]} color={file?.media?.media?.coverImage?.color || 'var(--tertiary-color)'} style='height: 100%; object-fit: cover; object-position: center;'/>
     </div>
-    <div class='file-content z-10 w-full'>
-        <div class='d-flex'>
-            <p class='file-title overflow-hidden font-weight-bold my-0 mt-10 mr-10 font-scale-18 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
+    <div class='file-content z-10 w-full mw-0'>
+        <div class='d-flex align-items-start gap-5'>
+            <p class='file-title overflow-hidden font-weight-bold my-0 mt-5 mr-5 font-scale-18 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
             <button type='button' tabindex='-1' class='position-absolute f-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {file?.locked || file?.media?.locked || !episode?.length ? `w-50` : `w-90`}' use:click={() => {}}/>
-            <button type='button' class='ml-auto verify-btn btn btn-square d-none align-items-center justify-content-center mr-5 px-5 z-1' class:d-flex={!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))} title='Confirm' use:click={() => { prompt = false; verifySeries() } }><SquareCheckBig color='var(--tertiary-color)' size='1.7rem' strokeWidth='3'/></button>
-            <button type='button' class='ml-auto edit-btn btn btn-square d-flex align-items-center justify-content-center px-5 z-1' class:ml-auto={!(!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1)))} title='Change' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.7rem' strokeWidth='3'/></button>
+            <button type='button' class='ml-auto verify-btn btn btn-square border-0 d-none align-items-center justify-content-center mr-5 px-5 z-1 flex-shrink-0' class:d-flex={!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))} title='Confirm' aria-label='Confirm show' use:click={() => { prompt = false; verifySeries() } }><SquareCheckBig color='var(--tertiary-color)' size='1.7rem' strokeWidth='3'/></button>
+            <button type='button' class='ml-auto edit-btn btn btn-square border-0 d-flex align-items-center justify-content-center px-5 z-1 flex-shrink-0' class:ml-auto={!(!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1)))} title='Change' aria-label='Change show' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.7rem' strokeWidth='3'/></button>
         </div>
-        <p class='font-scale-12 my-5 mr-40 text-muted text-break-word overflow-hidden line-2' title={file?.name || undefined} data-tip-overflow>{file?.name || '-'}</p>
-        <div class='d-flex align-items-center mt-5'>
-            {#if playing}<span class='badge text-dark bg-duodenary'>Now Playing</span>{/if}
-            {#if file?.locked || file?.media?.locked}<span class='badge text-dark bg-success' class:ml-5={playing}>Set by you</span>{/if}
-            {#if failed}<span class='badge text-dark bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Show not recognised from the file name'>Not recognised</span>{/if}
+        <p class='font-scale-12 my-5 text-muted text-break-word overflow-hidden line-2' title={file?.name || undefined} data-tip-overflow>{file?.name || '-'}</p>
+        <div class='d-flex align-items-center flex-wrap mt-5 file-badges'>
+            {#if playing}<span class='badge border-0 text-dark bg-duodenary'>Now Playing</span>{/if}
+            {#if file?.locked || file?.media?.locked}<span class='badge border-0 text-white bg-success' class:ml-5={playing}>Set by you</span>{/if}
+            {#if failed}<span class='badge border-0 text-white bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Show not recognised from the file name'>Not recognised</span>{/if}
             {#if file?.media?.media?.format === 'MOVIE' && (file?.media?.media?.episodes ?? 0) <= 1}
-                <span class='badge text-dark bg-undenary h-27 mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>Movie</span>
+                <span class='badge border-0 text-dark bg-undenary h-27 mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>Movie</span>
             {:else if episode && (file?.media?.media?.episodes !== 1 || episode !== 1) || episode === 0 || file?.media?.media?.episodes > 1 || (!file?.media?.media && failed)}
-                <span class='badge text-dark bg-undenary mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>
+                <span class='badge border-0 text-dark bg-undenary mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>
                     <span class='mr-5'>Episode</span>
                     <button type='button' tabindex='-1' class='position-absolute f-safe-area bottom-0 right-0 h-40 bg-transparent border-0 shadow-none not-reactive z-1' style='margin-bottom: -.5rem; margin-right: -1rem; width: calc(5.5rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important' use:click={() => {}}/>
                     <input
@@ -134,8 +134,10 @@
                             updateEpisode(file, event)
                           }
                         }}
-                        class='episode-input input form-control h-20 text-left text-dark text-truncate font-weight-semi-bold font-size-12 justify-content-center z-1'
-                        style='background-color: {failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1 ? `var(--danger-color-dim)` : `var(--undenary-color-dim)`}; width: calc(1.8rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important'
+                        class='episode-input input form-control h-20 text-left text-truncate font-weight-semi-bold font-size-12 justify-content-center z-1'
+                        class:text-white={failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1}
+                        class:text-dark={!(failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1)}
+                        style='background-color: {failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1 ? `var(--danger-fill)` : `var(--undenary-color-dim)`}; width: calc(1.8rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important'
                         aria-label='Episode'/>
                 </span>
             {/if}
@@ -171,11 +173,35 @@
         transform: scale(1.025);
     }
     .playing {
-        border: .2rem solid var(--highlight-color);
+        border: 0;
+        background-color: hsla(var(--white-color-hsl), 0.08);
+    }
+    .file-badges {
+        gap: 0.4rem;
     }
     .file-item {
         background-color: var(--dark-color-light);
-        border-radius: .75rem;
+        border-radius: var(--base-border-radius, 0.4rem);
+    }
+    :global(:root.phone:not(.tv)) .file-item {
+        margin-left: 10px !important;
+        margin-right: 10px !important;
+    }
+    :global(:root.phone:not(.tv)) .verify-btn,
+    :global(:root.phone:not(.tv)) .edit-btn {
+        width: 36px;
+        height: 36px;
+        min-height: 36px;
+    }
+    :global(:root.phone:not(.tv)) .episode-input {
+        height: var(--phone-touch-min, 36px) !important;
+        min-height: var(--phone-touch-min, 36px) !important;
+        font-size: 13px !important;
+    }
+    :global(:root.phone:not(.tv)) .cnt-button {
+        min-height: 36px !important;
+        height: auto !important;
+        max-width: calc(100% - 20px);
     }
     .file-title {
         display: -webkit-box;

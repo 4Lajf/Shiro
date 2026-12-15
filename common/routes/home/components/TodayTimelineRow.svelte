@@ -9,10 +9,11 @@
    * Both Today and upcoming cards use the same top line layout (`previewMode="show"`) so every poster
    * aligns on the exact same vertical baseline.
    */
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-svelte'
   import { click, dragScroll } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { humanDay } from '@/modules/humanDate.js'
   import { SIGNED_OUT_PAST_KEEP_MS } from '@/modules/seasonal/missed.js'
   import MissedPosterCard from '@/routes/seasonal/components/MissedPosterCard.svelte'
@@ -84,6 +85,7 @@
   $: hasCombinedCatchUp = combinedCatchUpCards.length > 0
   $: catchUpLeadActive = isCatchUpLead && hasCombinedCatchUp
   $: hasAny = visibleTodayCards.length > 0 || hasUpcoming || hasCombinedCatchUp
+  $: allAiredToday = !signedIn && isToday && (todayCards || []).length > 0 && visibleTodayCards.length === 0
   $: showEmptyTodayChrome = !catchUpLeadActive && !visibleTodayCards.length && !todayLoading && hasUpcoming
   $: catchUpCaption = `${combinedCatchUpCards.length} show${combinedCatchUpCards.length === 1 ? '' : 's'}`
   function localDayKey (ms) {
@@ -146,15 +148,54 @@
     return Math.max(1, Math.floor((scroller?.clientWidth || window.innerWidth) / (CARD_REM * rem)))
   }
 
+  function growLimits () {
+    const step = perView() + EXTRA
+    let grew = false
+    if (upcomingLimit < upcomingCards.length) {
+      upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + step)
+      grew = true
+    }
+    if (catchUpLimit < combinedCatchUpCards.length) {
+      catchUpLimit = Math.min(combinedCatchUpCards.length, catchUpLimit + step)
+      grew = true
+    }
+    return grew
+  }
+
   function updateScrollState () {
     if (!scroller) return
-    const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < scroller.clientWidth
-    if (nearEnd) {
-      if (upcomingLimit < upcomingCards.length) {
-        upcomingLimit = Math.min(upcomingCards.length, upcomingLimit + perView() + EXTRA)
-      }
-      if (catchUpLimit < combinedCatchUpCards.length) {
-        catchUpLimit = Math.min(combinedCatchUpCards.length, catchUpLimit + perView() + EXTRA)
+    const threshold = Math.max(scroller.clientWidth * 1.5, 900)
+    const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < threshold
+    if (nearEnd) growLimits()
+  }
+
+  function loadAheadOfFocus (e) {
+    if (!scroller) return
+    const children = scroller.children
+    if (!children?.length) return
+    let at = -1
+    for (let i = 0; i < children.length; i++) {
+      if (children[i].contains(/** @type {Node} */ (e.target))) { at = i; break }
+    }
+    if (at < 0) return
+    if (at >= children.length - 4 || (scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft) < Math.max(scroller.clientWidth * 1.5, 900)) {
+      const grew = growLimits()
+      if (grew) {
+        tick().then(() => {
+          const active = document.activeElement
+          if (!scroller || !active || !scroller.contains(active)) return
+          const cl = document.documentElement?.classList
+          if (!cl?.contains('tv') && !cl?.contains('gamepad-nav')) return
+          const card = active.closest?.('.small-card-ct, .seasonal-card-ct') ?? active
+          const rowRect = scroller.getBoundingClientRect()
+          const cardRect = card.getBoundingClientRect()
+          const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
+          const anchorX = Math.max(24, Math.round(rowRect.width * 0.04))
+          if (cardRect.right > rowRect.right - 90 && maxLeft > scroller.scrollLeft + 2) {
+            const desired = Math.min(maxLeft, Math.max(0, scroller.scrollLeft + (cardRect.left - (rowRect.left + anchorX))))
+            scroller.scrollTo({ left: desired, behavior: 'smooth' })
+          }
+        })
       }
     }
   }
@@ -268,8 +309,8 @@
       {/if}
       {#if hasAny}
         <div class='d-flex align-items-center row-arrows'>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || SUPPORTS.isPhone} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
         </div>
       {/if}
     </div>
@@ -284,15 +325,15 @@
       </div>
     </div>
   {:else if hasAny || (!catchUpLeadActive && visibleTodayCards.length === 0 && hasUpcoming)}
-    {#if showEmptyTodayChrome}
+    {#if showEmptyTodayChrome && $phoneLayout}
       <div class='mobile-empty-today-bar'>
         <img class='mobile-sleep-thumb' src='./today_empty_sleep.png' alt='' draggable='false' />
         <div class='mobile-empty-copy'>
-          <div class='mobile-empty-title'>Nothing airing today</div>
+          <div class='mobile-empty-title'>{allAiredToday ? 'All aired for today' : 'Nothing airing today'}</div>
           <div class='mobile-empty-sub'>Airing next: {nextDayCaption}</div>
         </div>
-        {#if onNextDay}
-          <button type='button' class='mobile-schedule-chip' use:click={onNextDay}>
+        {#if allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
+          <button type='button' class='mobile-schedule-chip' use:click={allAiredToday ? (onTodayClick || onNextDay) : onNextDay}>
             <span>Schedule</span>
             <ChevronRight size='1.4rem' />
           </button>
@@ -306,6 +347,7 @@
         use:fit
         use:dragScroll
         on:scroll={updateScrollState}
+        on:focusin={loadAheadOfFocus}
       >
         {#if catchUpLeadActive}
           {#each shownCatchUp as card (`catchup-${card.media.id}`)}
@@ -362,16 +404,16 @@
                   aria-hidden='true'
                   use:click={() => onNextDay?.()}
                 >
-                  Nothing is airing today
+                  {allAiredToday ? 'All aired for today' : 'Nothing is airing today'}
                 </div>
-                {#if onNextDay}
+                {#if allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
                   <button
                     type='button'
                     class='empty-schedule-btn d-flex flex-row align-items-center mt-auto w-full font-weight-medium text-muted'
-                    use:click={onNextDay}
+                    use:click={allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
                   >
                     <CalendarDays class='pr-5 flex-shrink-0' size='2.6rem' />
-                    <span class='line-height-1 text-truncate'>Tomorrow in Schedule</span>
+                    <span class='line-height-1 text-truncate'>{allAiredToday ? 'Today in Schedule' : 'Tomorrow in Schedule'}</span>
                   </button>
                 {/if}
               </div>
@@ -443,19 +485,19 @@
     text-decoration: none;
   }
   .catchup-lead-title-btn:hover {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .combined-more-btn {
     padding: 0.3rem 0.9rem;
     border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
     font-size: 1.25rem;
     font-weight: 600;
     text-decoration: none;
   }
   .combined-more-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff !important;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .timeline-header {
     min-height: 3.4rem;
@@ -500,13 +542,15 @@
     margin-top: -0.3rem !important;
     margin-bottom: -0.3rem !important;
   }
-  :global(:root.tv) section:focus-within .timeline-header {
+  :global(:root.tv) section:focus-within .timeline-header,
+  :global(:root.gamepad-nav) section:focus-within .timeline-header {
     color: var(--tv-lit-text, #ffffff);
   }
   :global(:root.tv) .empty-today-item {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
   }
-  :global(:root.tv) .empty-today-card:focus-within .empty-today-item {
+  :global(:root.tv) .empty-today-card:focus-within .empty-today-item,
+  :global(:root.gamepad-nav) .empty-today-card:focus-within .empty-today-item {
     transform: scale(var(--tv-scale-poster, 1.075));
   }
   :global(:root.tv) .empty-schedule-btn {
@@ -514,17 +558,20 @@
     border-radius: 0.55rem;
     transition: background-color 120ms ease, color 120ms ease;
   }
-  :global(:root.tv) .empty-schedule-btn:focus {
+  :global(:root.tv) .empty-schedule-btn:focus,
+  :global(:root.gamepad-nav) .empty-schedule-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .divider-arrow-btn:focus {
+  :global(:root.tv) .divider-arrow-btn:focus,
+  :global(:root.gamepad-nav) .divider-arrow-btn:focus {
     outline: none !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .divider-arrow-btn:focus .divider-arrow-body {
+  :global(:root.tv) .divider-arrow-btn:focus .divider-arrow-body,
+  :global(:root.gamepad-nav) .divider-arrow-btn:focus .divider-arrow-body {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     transform: scale(1.06);
@@ -571,8 +618,8 @@
     padding: 1.4rem 1.8rem;
     box-sizing: border-box;
     border-radius: 0.45rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 0.1rem dashed rgba(255, 255, 255, 0.12);
+    background: hsla(var(--white-color-hsl), 0.03);
+    border: 0.1rem dashed hsla(var(--white-color-hsl), 0.12);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -581,12 +628,13 @@
     transition: background 0.15s ease, border-color 0.15s ease;
   }
   .empty-today-card.clickable:hover .empty-today-box {
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(255, 255, 255, 0.22);
+    background: hsla(var(--white-color-hsl), 0.05);
+    border-color: hsla(var(--white-color-hsl), 0.22);
   }
-  .empty-today-box:focus-visible {
-    outline: 0.2rem solid rgba(255, 255, 255, 0.4);
+  :global(:root:not(.tv):not(.gamepad-nav)) .empty-today-box:focus-visible {
+    outline: 0.2rem solid var(--white-color);
     outline-offset: -0.2rem;
+    box-shadow: none !important;
   }
   .empty-sleep-img {
     max-width: 100%;
@@ -597,7 +645,7 @@
     user-select: none;
     pointer-events: none;
     opacity: 0.92;
-    filter: drop-shadow(0 0.6rem 1.2rem rgba(0, 0, 0, 0.35));
+    filter: drop-shadow(0 0.6rem 1.2rem hsla(var(--black-color-hsl), 0.35));
     transition: opacity 0.15s ease;
   }
   .empty-today-card.clickable:hover .empty-sleep-img {
@@ -625,16 +673,17 @@
   .empty-schedule-btn:hover,
   .empty-schedule-btn:focus-visible,
   .empty-today-card.clickable:hover .empty-schedule-btn {
-    color: #fff !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .empty-schedule-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none;
   }
-  .empty-schedule-btn:focus-visible {
-    outline: 0.2rem solid rgba(255, 255, 255, 0.4);
+  :global(:root:not(.tv):not(.gamepad-nav)) .empty-schedule-btn:focus-visible {
+    outline: 0.2rem solid var(--white-color);
     outline-offset: 0.2rem;
     border-radius: 0.3rem;
+    box-shadow: none !important;
   }
   /* Timeline separator between Today and upcoming Airing shows: centered in the poster band. */
   .timeline-divider {
@@ -657,10 +706,10 @@
     transform: translateX(-50%);
     background: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0) 0%,
-      rgba(255, 255, 255, 0.16) 22%,
-      rgba(255, 255, 255, 0.16) 78%,
-      rgba(255, 255, 255, 0) 100%
+      hsla(var(--white-color-hsl), 0) 0%,
+      hsla(var(--white-color-hsl), 0.16) 22%,
+      hsla(var(--white-color-hsl), 0.16) 78%,
+      hsla(var(--white-color-hsl), 0) 100%
     );
     pointer-events: none;
   }
@@ -684,8 +733,8 @@
     align-items: center;
     justify-content: center;
     padding: 0.65rem 1.8rem 0.65rem 1.1rem;
-    background: rgba(255, 255, 255, 0.1);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 700;
     letter-spacing: 0.01em;
@@ -693,20 +742,20 @@
     white-space: nowrap;
     clip-path: polygon(0 0, calc(100% - 1.1rem) 0, 100% 50%, calc(100% - 1.1rem) 100%, 0 100%);
     border-radius: 0.45rem 0 0 0.45rem;
-    filter: drop-shadow(0 0.2rem 0.8rem rgba(0, 0, 0, 0.35));
+    filter: drop-shadow(0 0.2rem 0.8rem hsla(var(--black-color-hsl), 0.35));
     transition: background 0.15s ease, transform 0.15s ease;
   }
   .divider-arrow-btn:hover .divider-arrow-body {
-    background: rgba(255, 255, 255, 0.18);
+    background: hsla(var(--white-color-hsl), 0.18);
     transform: translateX(0.2rem);
   }
   .divider-sub {
     padding: 0.15rem 0.45rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color, #191c20);
+    background: var(--dark-color);
     font-size: 1.05rem;
     font-weight: 500;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     white-space: nowrap;
   }
   /* "Airing next", the day under it, and "Tomorrow in Schedule" stay legible and easy to tap on phones (2.52). */
@@ -759,13 +808,22 @@
     line-height: 22px;
   }
   :global(:root.phone) .timeline-header .btn-square {
-    width: 26px !important;
-    height: 26px !important;
-    min-height: 26px !important;
+    position: relative;
+    width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
     padding: 0 !important;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  :global(:root.phone) .timeline-header .btn-square::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    bottom: -4px;
+    left: -4px;
   }
   :global(:root.phone) .timeline-header .btn-square :global(svg) {
     width: 16px !important;
@@ -775,11 +833,72 @@
     display: none !important;
   }
   :global(:root.phone) .combined-more-btn {
-    height: 26px !important;
-    min-height: 26px !important;
+    position: relative;
+    height: 28px !important;
+    min-height: 28px !important;
     padding: 0 10px !important;
     border-radius: 0.4rem !important;
     font-size: 12px !important;
+  }
+  :global(:root.phone) .combined-more-btn::after {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: -4px;
+    bottom: -5px;
+    left: -4px;
+  }
+  .mobile-empty-today-bar {
+    display: none;
+  }
+  :global(:root.phone) .mobile-empty-today-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    margin: 4px 0 8px;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--phone-surface-1, var(--dark-color-light));
+  }
+  :global(:root.phone) .mobile-sleep-thumb {
+    width: 36px;
+    height: 36px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .mobile-empty-copy {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  :global(:root.phone) .mobile-empty-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 18px;
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .mobile-empty-sub {
+    font-size: 12px;
+    line-height: 16px;
+    color: hsla(var(--white-color-hsl), 0.64);
+  }
+  :global(:root.phone) .mobile-schedule-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--phone-surface-2, var(--dark-color-very-light));
+    color: hsla(var(--white-color-hsl), 0.92);
+    font-size: 12px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .timeline-track.mobile-today-empty > .empty-today-card,
+  :global(:root.phone) .timeline-track.mobile-today-empty > .timeline-divider {
+    display: none !important;
   }
   :global(:root.phone) .seasonal-gallery {
     margin: 0 -14px;
@@ -806,6 +925,11 @@
     background: var(--dark-color-light);
     border: 0;
   }
+  @supports not (aspect-ratio: 1) {
+    :global(:root.phone) .empty-today-box {
+      height: 189px;
+    }
+  }
   :global(:root.phone) .empty-today-title {
     font-size: 13px !important;
     line-height: 17px !important;
@@ -813,12 +937,21 @@
     margin-top: 5px !important;
   }
   :global(:root.phone) .empty-schedule-btn {
-    height: 14px !important;
-    min-height: 14px !important;
+    position: relative;
+    height: 18px !important;
+    min-height: 18px !important;
     padding: 0 !important;
     font-size: 11px !important;
-    line-height: 14px !important;
+    line-height: 16px !important;
     margin-top: 4px !important;
+  }
+  :global(:root.phone) .empty-schedule-btn::after {
+    content: '';
+    position: absolute;
+    top: -10px;
+    right: -6px;
+    bottom: -10px;
+    left: -6px;
   }
   :global(:root.phone) .empty-schedule-btn :global(svg) {
     width: 12px !important;
@@ -828,8 +961,8 @@
   }
   /* Mobile separation: slim vertical rail locked to the exact poster band (10px card pad + 19px airing line = 29px top, 189px tall). */
   :global(:root.phone) .timeline-divider {
-    width: 28px;
-    margin: 29px 2px 0;
+    width: 36px;
+    margin: 29px 0 0;
     padding: 0;
     height: 189px;
   }
@@ -856,7 +989,7 @@
     padding: 8px 4px;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    color: hsla(0, 0%, 100%, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;

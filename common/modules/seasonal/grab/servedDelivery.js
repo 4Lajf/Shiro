@@ -324,10 +324,19 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
   const dangerous = dangerousIn(selectedFiles, usenet ? null : pick.file)
   if (dangerous.length) return { decision: 'refuse', reason: 'unsafe_torrent', detail: { cause: 'ranked_selection_dangerous', dangerousFiles: dangerous, ranked: true } }
   const matched = Number(answer?.pick?.winner?.matchedEpisode)
+  const rowDelivery = !servedSame && row?.delivery && typeof row.delivery === 'object' ? row.delivery : null
+  const fallbackHandoff = rowDelivery
+    ? {
+        deliveryPlan: rowDelivery,
+        ...(Array.isArray(rowDelivery.wantedEpisodes) ? { wantedEpisodes: rowDelivery.wantedEpisodes } : {}),
+        ...(rowDelivery.seasonHint != null ? { seasonHint: rowDelivery.seasonHint } : {}),
+        ...(rowDelivery.extrasTarget ? { extrasTarget: true, extrasKind: rowDelivery.extrasKind ?? null } : {})
+      }
+    : null
   return {
     decision: 'take',
     item,
-    handoff: servedSame ? answer.handoff || null : null,
+    handoff: servedSame ? answer.handoff || null : fallbackHandoff,
     selectedFiles,
     group: row?.group || item.releaseGroup || (servedSame ? answer.group ?? answer.pick?.winner?.group ?? null : null),
     matchedEpisode: servedSame && Number.isFinite(matched) ? matched : null,

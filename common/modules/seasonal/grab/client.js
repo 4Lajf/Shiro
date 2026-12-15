@@ -1,4 +1,7 @@
 import { writable } from 'simple-store-svelte'
+import { cache } from '@/modules/cache.js'
+import { status as networkStatus } from '@/modules/networking.js'
+import { COMMON } from '@/modules/bridge.js'
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
@@ -14,7 +17,7 @@ import { missingEpisodeList, runMissingSequence, withManualPicker } from './runM
 import { entireAnimeEpisodeList } from './groupEpisodes.js'
 import { airingWindowState } from './airing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
-import { startStatusBridge } from './statusBridge.js'
+import { startStatusBridge, onPowerSuspend as bridgePowerSuspend, onPowerResume as bridgePowerResume } from './statusBridge.js'
 import { afterCheck } from './pollRetry.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
@@ -39,6 +42,7 @@ import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import { adultAllowed } from './sukebei.js'
 import { wrongHashesFor } from './wrongMarks.js'
 import { confirmBulkGrab, needsBulkConfirm, isBulkConfirmUiMounted } from './bulkConfirm.js'
+import { gatherDownloadContext, resumePendingBulkJobs } from './bulkQueue.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -74,6 +78,8 @@ export const grabMeta = writable({ lastPollAt: null, nextPollAt: null, quiet: fa
 
 let pollTimer = null
 let sweepPromise = null
+let sweepQueue = Promise.resolve()
+let activeSweepGeneric = false
 /** Automatic checks that failed in a row (pollRetry.js). */
 let failedChecks = 0
 let started = false
@@ -151,7 +157,8 @@ async function processTarget (target, settings, opts, stats) {
   // the sweep ended at a skip or a failed delivery — whose reason the ledger row now holds.
   if (opts.manual && stats.matched === before.matched && stats.enqueued === before.enqueued) {
     const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
-    ;(stats.misses ||= []).push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
+    if (!stats.misses) stats.misses = []
+    stats.misses.push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
   }
 }
 
@@ -275,6 +282,47 @@ async function processTargetBody (target, settings, opts, stats) {
     return
   }
 
+  // Context-menu / Grab next / library download: user asked for this episode. Trust is a rule for every automatic
+  // download; a hand pick may take untrusted rows (and still honour autoGrabSize). Set before BOTH extension and
+  // custom-index branches so manual extension grabs are never held by `lastGroupHold` or automatic trust rules.
+  if (opts.manual) {
+    target = { ...target, userInitiated: true }
+  }
+  if (opts.strictGroup) {
+    target = { ...target, strictGroup: true }
+  }
+  if (Array.isArray(opts.wantedEpisodes) && opts.wantedEpisodes.length) {
+    target = { ...target, wantedEpisodes: opts.wantedEpisodes }
+  }
+  const effectiveSettings = opts.sizeOverride != null ? { ...settings, autoGrabSize: opts.sizeOverride } : settings
+
+  // Shared exclusions, group continuity, and Usenet readiness used by both extension-list and release-index paths.
+  /** @type {string[]} */
+  const baseTried = []
+  if (!opts.manual) {
+    const stuck = ['dead_swarm', 'nyaa_deleted'].includes(flags?.grabReason) ? String(flags.grabHash || '').toLowerCase() : ''
+    if (stuck && !baseTried.includes(stuck)) baseTried.push(stuck)
+    for (const h of [...lostHashes({ besideLost: flags?.besideLost }), String(opts.beside?.hash || '').toLowerCase()]) {
+      if (h && !baseTried.includes(h)) baseTried.push(h)
+    }
+  }
+  for (const h of wrongHashesFor(target.anilistId, target.nextEpisode)) if (!baseTried.includes(h)) baseTried.push(h)
+
+  const allowAdult = adultAllowed(appSettings.value)
+  const groupPrefs = groupPreferencesFor(target, effectiveSettings)
+  const lastUsed = groupPrefs.lastPlayedGroup
+    ? {
+        group: groupPrefs.lastPlayedGroup,
+        resolution: groupPrefs.lastPlayedLine?.resolution,
+        bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode,
+        episode: lastGroupFor(target.anilistId)?.episode
+      }
+    : null
+  const notThis = notThisPostsFor(target.anilistId, target.nextEpisode)
+  const nzbBlocked = (/** @type {any} */ item) => (failedPosts.includes(postOf(item)) || notThis.includes(postOf(item)) ? 'nzb_failed' : nzbBlockedReason(item, effectiveSettings.usenet))
+  const excludedNzbPosts = [...new Set([...failedPosts, ...notThis].filter(Boolean))]
+  target = { ...target, excludeNzbPosts: excludedNzbPosts }
+
   // When the custom release index source is off, allow an enabled installed `list(query)` extension to drive AutoGrab
   // using Shiru's local `chooseExtensionListDownload` ranker; otherwise record that a release source is needed.
   if (!shiruSourceEnabled()) {
@@ -284,37 +332,74 @@ async function processTargetBody (target, settings, opts, stats) {
           import('@/modules/extensions/handler.js'),
           import('@/modules/extensions/extensionList.js')
         ])
+        const fullMedia = target.media?.id
+          ? target.media
+          : (cache.getMedia(target.anilistId) || { id: target.anilistId, title: { userPreferred: target.displayTitle || '' } })
+        const perShow = effectiveSettings.perShow?.[target.anilistId] || {}
         const ext = await getExtensionListResults({
-          media: target.media || { id: target.anilistId, title: { userPreferred: target.displayTitle || '' } },
+          media: fullMedia,
           episode: target.nextEpisode,
-          resolution: settings.resolution || '',
-          fresh: !!opts.manual
+          resolution: effectiveSettings.resolution || '',
+          fresh: !!opts.manual,
+          titleOverrides: perShow.titleOverrides || null,
+          episodeNumbering: perShow.episodeNumbering || null,
+          episodeOffset: perShow.episodeOffset ?? null
         })
         if (ext?.hasListSource && ext.list) {
           if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
           stats.searched++
-          const allowAdult = adultAllowed(appSettings.value)
-          const groupPrefs = groupPreferencesFor(target, settings)
-          const lastUsed = groupPrefs.lastPlayedGroup
-            ? { group: groupPrefs.lastPlayedGroup, resolution: groupPrefs.lastPlayedLine?.resolution, bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode, episode: lastGroupFor(target.anilistId)?.episode }
-            : null
-          const excludeHashes = wrongHashesFor(target.anilistId, target.nextEpisode)
-          const dlBody = chooseExtensionListDownload(ext.list, {
+          const extTried = [...baseTried]
+          if (!opts.manual && Array.isArray(ext.list?.releases)) {
+            const hashes = new Set(ext.list.releases.map((r) => String(r?.hash || r?.infoHash || '').toLowerCase()).filter(Boolean))
+            for (const h of hashes) {
+              const f = await SEASONAL.ledgerFlags({ infoHash: h, anilistId: target.anilistId, episode: target.nextEpisode })
+              if (f?.seenHash && !extTried.includes(h)) extTried.push(h)
+            }
+          }
+          const usenetPref = usenetStateOf(effectiveSettings.usenet, effectiveSettings.usenet)
+          const usenetOverride = opts.beside ? { ...usenetPref, enabled: false } : usenetPref
+          const pickOpts = {
             anilistId: target.anilistId,
             episode: target.nextEpisode,
-            seasonal: settings,
+            seasonal: effectiveSettings,
             app: { ...appDefaults, ...appSettings.value },
             lastUsed,
-            excludeHashes,
+            excludeHashes: extTried,
+            excludeNzbPosts: excludedNzbPosts,
             seederChecks: ext.scrapedChecks || {},
-            userInitiated: !!opts.manual
-          })
-          if (dlBody) {
-            const picked = rankedDeliveryFor({ body: dlBody, answer: null, rows: [], allowAdult })
-            if (picked.decision === 'take') return preflightAndTake(target, picked, stats, null, { privatelyAvailable: servedPrivatelyAvailable({ body: dlBody }) })
-            return recordRefusal(target, picked, stats, { foreign: foreignOnlyMatches({ body: dlBody }), privatelyAvailable: servedPrivatelyAvailable({ body: dlBody }) })
+            userInitiated: !!target.userInitiated,
+            strictGroup: !!target.strictGroup,
+            airedAt: target.airedAt ?? null,
+            usenetOverride
           }
-          return recordRefusal(target, { reason: 'no_result', detail: { cause: 'extension_list_empty' } }, stats)
+          let dlBody = chooseExtensionListDownload(ext.list, pickOpts)
+          if (dlBody) {
+            let picked = rankedDeliveryFor({ body: dlBody, answer: null, rows: [], allowAdult })
+            const blocked = picked.decision === 'take' && picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
+            if (blocked && usenetOverride.enabled !== false) {
+              const badPost = postOf(picked.item)
+              const nextExcl = badPost && !excludedNzbPosts.includes(badPost) ? [...excludedNzbPosts, badPost] : excludedNzbPosts
+              // First try another unblocked Usenet post; if still blocked, fall back to torrents.
+              let retryBody = chooseExtensionListDownload(ext.list, { ...pickOpts, excludeNzbPosts: nextExcl })
+              let retryPicked = retryBody ? rankedDeliveryFor({ body: retryBody, answer: null, rows: [], allowAdult }) : null
+              if (!retryPicked || (retryPicked.decision === 'take' && retryPicked.item?.kind === 'nzb' && nzbBlocked(retryPicked.item))) {
+                retryBody = chooseExtensionListDownload(ext.list, { ...pickOpts, excludeNzbPosts: nextExcl, usenetOverride: { ...usenetOverride, enabled: false } })
+                retryPicked = retryBody ? rankedDeliveryFor({ body: retryBody, answer: null, rows: [], allowAdult }) : null
+              }
+              if (retryBody && retryPicked) {
+                dlBody = retryBody
+                picked = retryPicked
+              }
+            }
+            const privatelyAvailable = servedPrivatelyAvailable({ body: dlBody })
+            const held = picked.decision === 'refuse' ? heldUsenetReason(dlBody, blocked, nzbBlocked) : null
+            if (held) return await recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, { privatelyAvailable })
+            if (picked.decision === 'refuse') return await recordRefusal(target, picked, stats, { foreign: foreignOnlyMatches({ body: dlBody }), privatelyAvailable })
+            const stillBlocked = picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
+            if (stillBlocked) return await recordRefusal(target, { reason: stillBlocked, detail: { cause: `ranked_nzb_${stillBlocked}`, ranked: true, transient: true } }, stats, { privatelyAvailable })
+            return await preflightAndTake(target, picked, stats, null, { privatelyAvailable })
+          }
+          return await recordRefusal(target, { reason: 'no_result', detail: { cause: 'extension_list_empty' } }, stats)
         }
       } catch (error) {
         debug('Extension list AutoGrab failed:', error)
@@ -325,12 +410,6 @@ async function processTargetBody (target, settings, opts, stats) {
 
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
-
-  // Context-menu / Grab next / library download: user asked for this episode. Trust is a rule for every automatic
-  // download; a hand pick may take untrusted rows (and still honour autoGrabSize).
-  if (opts.manual) {
-    target = { ...target, userInitiated: true }
-  }
 
   // The index server picks (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the
   // API"); the app searches, picks and walks nothing itself, and has no fallback of its own.
@@ -343,10 +422,8 @@ async function processTargetBody (target, settings, opts, stats) {
   if (!indexClient) return recordIndexUnavailable(target, stats, { status: 'unreachable', cause: 'no_index_connected' })
   await indexClient.prefetch(target)
   const answer = indexClient.answer(target)
-  const allowAdult = adultAllowed(appSettings.value)
   const rows = releaseIndexSearchRows(target, { primary: true, allowAdult })
   // The releases this viewer already tried (the run ledger's seen hashes: a dead swarm, a failed download). A hand grab may retry them.
-  /** @type {string[]} */
   const tried = []
   if (!opts.manual) {
     for (const h of new Set(rows.map((r) => String(r?.infoHash || '').toLowerCase()).filter(Boolean))) {
@@ -354,35 +431,15 @@ async function processTargetBody (target, settings, opts, stats) {
       const f = await SEASONAL.ledgerFlags({ infoHash: h, anilistId: target.anilistId, episode: target.nextEpisode })
       if (f?.seenHash) tried.push(h)
     }
-    // The release whose download just moved nothing, also when the episode's rows do not list it (a /rank pick from outside them):
-    // without this the same stuck release would be picked again. Likewise a pick Nyaa confirmed deleted: until the server judged
-    // the episode again it stayed its pick, and every check refused it (AutoGrab leftovers, 2026-11-10).
-    const stuck = ['dead_swarm', 'nyaa_deleted'].includes(flags?.grabReason) ? String(flags.grabHash || '').toLowerCase() : ''
-    if (stuck && !tried.includes(stuck)) tried.push(stuck)
-    // A download that lost to a second one within the last day, and the silent download a second is asked for beside.
-    for (const h of [...lostHashes({ besideLost: flags?.besideLost }), String(opts.beside?.hash || '').toLowerCase()]) if (h && !tried.includes(h)) tried.push(h)
   }
-  // A download the viewer marked as the wrong episode ("Wrong episode: get another download", wrongMarks.js) is never
-  // taken for this episode again, by a download by hand either.
-  for (const h of wrongHashesFor(target.anilistId, target.nextEpisode)) if (!tried.includes(h)) tried.push(h)
-  // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
-  const groupPrefs = groupPreferencesFor(target, settings)
-  const lastUsed = groupPrefs.lastPlayedGroup
-    ? { group: groupPrefs.lastPlayedGroup, resolution: groupPrefs.lastPlayedLine?.resolution, bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode,
-        episode: lastGroupFor(target.anilistId)?.episode }
-    : null
-  const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
+  for (const h of baseTried) if (!tried.includes(h)) tried.push(h)
+  const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: effectiveSettings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
     lastUsed, excludeHashes: tried })
-  prefs.usenet = usenetStateOf(prefs.usenet, settings.usenet)
+  prefs.usenet = usenetStateOf(prefs.usenet, effectiveSettings.usenet)
   // A second download is a torrent: the app can see its bytes arrive. (A post goes to the viewer's Usenet program, which it cannot watch.)
   if (opts.beside) prefs.usenet = { ...prefs.usenet, enabled: false }
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
-  // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
-  // Nor is a post the viewer's download program already failed on (`failedPosts`): the torrent is asked for instead.
-  // And a post the viewer marked "Not this Usenet post" for this episode (notThisPost.js, R471), by hand or not.
-  const notThis = notThisPostsFor(target.anilistId, target.nextEpisode)
-  const nzbBlocked = (/** @type {any} */ item) => (failedPosts.includes(postOf(item)) || notThis.includes(postOf(item)) ? 'nzb_failed' : nzbBlockedReason(item, settings.usenet))
-  const served = picksDifferently(prefs, profile)
+  const served = (picksDifferently(prefs, profile) || target.strictGroup)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })
   if (served.decision === 'take') {
@@ -465,8 +522,11 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
         lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}) } : null,
         lastSelected: selected?.hash ?? null,
         excludeHashes: left || [],
+        excludeNzbPosts: target.excludeNzbPosts || [],
         seederChecks: {},
         userInitiated: byHand === true || !!target.userInitiated,
+        strictGroup: !!target.strictGroup,
+        ...(Number(target.airedAt) > 0 ? { airedAt: Number(target.airedAt) } : {}),
         now: Date.now()
       }
       let choice = null
@@ -502,8 +562,10 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
 async function preflightAndTake (target, delivery, stats, indexClient, extra) {
   const held = lastGroupHold(target, delivery, getSeasonalSettings())
   if (held) return recordRefusal(target, held, stats, { privatelyAvailable: extra.privatelyAvailable })
-  const pre = await servedPreflight({ item: delivery.item, rows: indexClient.rows(target), existence: (btih) => indexClient.existence(btih) })
-  if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, { privatelyAvailable: extra.privatelyAvailable })
+  if (indexClient) {
+    const pre = await servedPreflight({ item: delivery.item, rows: indexClient.rows(target), existence: (btih) => indexClient.existence(btih) })
+    if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, { privatelyAvailable: extra.privatelyAvailable })
+  }
   return takeServedDelivery(target, delivery, stats, extra)
 }
 
@@ -631,10 +693,30 @@ async function takeServedDelivery (target, served, stats, { privatelyAvailable =
     ...airedAtField(target),
     updatedAt: Date.now()
   }
+  // When a multi-episode caller (`grabEntireAnime` / bulk queue) requested several episodes and the picked release
+  // is a batch pack covering multiple episodes, expand `wantedEpisodes` so the pack stages all requested episodes in
+  // one pass instead of re-searching episode by episode.
+  const episodesCovered = Number(served.episodesCovered || item.episodesCovered) || 1
+  const isBatch = episodesCovered > 1
+  let effectiveServed = served
+  if (isBatch && Array.isArray(target.wantedEpisodes) && target.wantedEpisodes.length > 1) {
+    effectiveServed = {
+      ...served,
+      handoff: {
+        ...(served.handoff || {}),
+        wantedEpisodes: target.wantedEpisodes
+      },
+      // Let the worker select all wanted episodes by filename rather than pinning only episode 1's single fileIndexHint.
+      selectedFiles: []
+    }
+  }
   await SEASONAL.upsertGrab(event)
-  const enq = await enqueueCandidate({ item, target, event, matchedEpisode: served.matchedEpisode, served })
+  const enq = await enqueueCandidate({ item, target, event, matchedEpisode: served.matchedEpisode, served: effectiveServed })
   if (enq.ok) {
     stats.enqueued++
+    stats.hash = item.infoHash || undefined
+    stats.episodesCovered = episodesCovered
+    stats.batch = isBatch
     if (served.group) {
       stats.group = served.group
       // The line it was taken in, for the next episode's continuity: its resolution, and its size per episode when the episodes it
@@ -721,7 +803,7 @@ async function takeBeside (target, served) {
 export async function secondBeside ({ anilistId, episode, hash, kept, since }) {
   const beside = { hash: String(hash || '').toLowerCase(), kept: Number(kept) || 0, since: Number(since) || Date.now(), took: false }
   try {
-    await checkEpisode({ anilistId, episode, beside })
+    await checkEpisode({ anilistId, episode, beside, statuses: WAITED_STATUSES, askedMedia: cache.getMedia(anilistId) || null, recovery: true })
   } catch (e) {
     debug('asking for a second download failed', e)
   }
@@ -826,26 +908,42 @@ async function targetWouldSearch (target, { decides, everyShow, event }) {
 
 /**
  * One work-queue sweep: search → match → enqueue.
- * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string }} [opts]
+ * Generic periodic polls coalesce if one is already running; targeted, manual, recovery, and event sweeps are
+ * serialized in a FIFO queue so user actions and retries are never silently dropped behind a background sweep.
+ * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string, statuses?: string[] | null, askedMedia?: any, event?: boolean, eventEpisode?: number | null, everyShow?: boolean, beside?: any, recovery?: boolean, strictGroup?: boolean, sizeOverride?: string | null, wantedEpisodes?: number[] | null }} [opts]
  */
 export async function checkNow (opts = {}) {
-  if (sweepPromise) return sweepPromise
-  sweepPromise = runSweep(opts).finally(() => { sweepPromise = null })
-  // A job the Usenet app failed, found by this check for a show that is not among today's: its episode is picked again now
-  // (one after the other), not on the day the show next airs.
-  sweepPromise.then(async () => {
-    const again = jobsFailed.splice(0)
-    for (const ep of again) await checkEpisode({ anilistId: ep.anilistId, episode: ep.episode }).catch(() => {})
-  }, () => {})
-  return sweepPromise
+  const isGenericPoll = !opts.manual && !opts.everyShow && opts.anilistId == null && opts.episode == null && !opts.beside && !opts.askedMedia && !opts.recovery
+  if (isGenericPoll && sweepPromise && activeSweepGeneric) return sweepPromise
+  const run = async () => {
+    activeSweepGeneric = isGenericPoll
+    const current = runSweep(opts).finally(() => {
+      if (sweepPromise === current) {
+        sweepPromise = null
+        activeSweepGeneric = false
+      }
+    })
+    sweepPromise = current
+    // A job the Usenet app failed, found by this check for a show that is not among today's: its episode is picked again now
+    // (one after the other), not on the day the show next airs.
+    current.then(async () => {
+      const again = jobsFailed.splice(0)
+      for (const ep of again) await checkEpisode({ anilistId: ep.anilistId, episode: ep.episode }).catch(() => {})
+    }, () => {})
+    return current
+  }
+  const queued = sweepQueue.then(run, run)
+  sweepQueue = queued.then(() => {}, () => {})
+  return queued
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, eventEpisode = null, everyShow = false, beside = null } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, eventEpisode = null, everyShow = false, beside = null, recovery = false, strictGroup = false, sizeOverride = null, wantedEpisodes = null } = {}) {
   const settings = getSeasonalSettings()
   const asked = !!askedMedia
   // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
   // consent for that show: it is checked with automatic downloads off and signed out too, from the app's stored data of the show.
-  if (!settings.autoGrab && !manual && !asked && !everyShow) {
+  // `recovery` (3-min besideRace or 12-min dead_swarm fallback for an already-started download): also runs when autoGrab is off.
+  if (!settings.autoGrab && !manual && !asked && !everyShow && !recovery) {
     debug('skip: autoGrab off')
     return { ok: false, reason: 'disabled' }
   }
@@ -854,14 +952,14 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     debug('skip: a TV keeps nothing')
     return { ok: false, reason: 'disabled' }
   }
-  if (!Helper.hasList() && !asked) {
+  if (!Helper.hasList() && !asked && !recovery) {
     debug('skip: not authorized')
     return { ok: false, reason: 'unauthorized' }
   }
 
   const quiet = inQuietHours(Date.now(), settings.quietHours)
   grabMeta.value = { ...grabMeta.value, quiet }
-  if (quiet && !manual && !everyShow) {
+  if (quiet && !manual && !everyShow && !recovery) {
     debug('skip: quiet hours')
     // Not lost: one episode's check is made when the quiet hours end, with the catch-up of every waited-for episode.
     if (anilistId != null && episode != null) stoppedByQuiet.set(`${anilistId}:${episode}`, { anilistId, episode, statuses, askedMedia })
@@ -870,7 +968,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     return { ok: false, reason: 'quiet_hours' }
   }
 
-  const unattended = !manual && !asked && !everyShow && !beside
+  const unattended = !manual && !asked && !everyShow && !beside && !recovery
   if (unattended && isBacklogPaused()) {
     debug('skip: paused due to heavy backlog')
     return { ok: true, reason: 'backlog_paused', matched: 0, skipped: 0, searched: 0, enqueued: 0 }
@@ -961,26 +1059,36 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     // Before starting 5 or more downloads at once from an explicit "Download missing episodes" click (`everyShow`),
     // ask the user which episodes to download. Unattended automatic sweeps are governed by the heavy-backlog guard
     // and never pop repeating modal prompts.
-    if (decides && everyShow && anilistId == null && isBulkConfirmUiMounted() && needsBulkConfirm(targets)) {
+    if (decides && everyShow && anilistId == null && isBulkConfirmUiMounted()) {
       const eligible = []
       for (const target of targets) {
         if (await targetWouldSearch(target, { decides, everyShow, event })) eligible.push(target)
       }
-      if (needsBulkConfirm(eligible)) {
-        const batch = eligible.slice(0, MAX_ENQUEUES_PER_SWEEP)
-        const overflowCount = Math.max(0, eligible.length - batch.length)
-        const confirmed = await confirmBulkGrab(batch, { overflowCount, source: 'manual' })
-        if (!confirmed.length) {
-          grabStatus.value = 'idle'
-          grabMeta.value = {
-            ...grabMeta.value,
-            running: false,
-            nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000
+      if (eligible.length) {
+        const ctx = await gatherDownloadContext().catch(() => ({}))
+        const lowSpace = ctx.diskSpace?.free != null && ctx.diskSpace.free < 10 * 1024 * 1024 * 1024
+        if (needsBulkConfirm(eligible) || (lowSpace && eligible.length >= 2)) {
+          const batch = eligible.slice(0, MAX_ENQUEUES_PER_SWEEP)
+          const overflowCount = Math.max(0, eligible.length - batch.length)
+          const confirmed = await confirmBulkGrab(batch, {
+            overflowCount,
+            source: 'manual',
+            forcePrompt: lowSpace && !needsBulkConfirm(eligible),
+            ...ctx
+          })
+          if (!confirmed.length) {
+            grabStatus.value = 'idle'
+            grabMeta.value = {
+              ...grabMeta.value,
+              running: false,
+              nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000
+            }
+            await refreshGrabQueue()
+            return { ok: true, cancelled: true, ...stats }
           }
-          await refreshGrabQueue()
-          return { ok: true, cancelled: true, ...stats }
+          if (confirmed.sizeOverride != null) sizeOverride = confirmed.sizeOverride
+          targets = confirmed
         }
-        targets = confirmed
       }
     }
 
@@ -992,11 +1100,12 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
       const startedBefore = stats.enqueued
+      const matchedBefore = stats.matched
       // "The server has something new" holds for the episode the notice named, not for whichever one the show gets.
-      await processTarget(targets[i], settings, { manual, event: event && (eventEpisode == null || Number(targets[i].nextEpisode) === Number(eventEpisode)), beside }, stats)
-      // A show that is still airing, was given an episode and has a later aired one is looked at again by the next timed check,
-      // so it catches up at one episode per check. A finished show gets one episode per report, as before.
-      if (decides) byItself.looked(targets[i].anilistId, { given: stats.enqueued > startedBefore, episode: targets[i].nextEpisode, more: !!targets[i].airing && Number(targets[i].latestAired) > Number(targets[i].nextEpisode) })
+      await processTarget(targets[i], settings, { manual, event: event && (eventEpisode == null || Number(targets[i].nextEpisode) === Number(eventEpisode)), beside, strictGroup, sizeOverride, wantedEpisodes }, stats)
+      // A show that is still airing, was given an episode (or already had it locally) and has a later aired one is looked at
+      // again by the next timed check, so it catches up at one episode per check.
+      if (decides) byItself.looked(targets[i].anilistId, { given: stats.enqueued > startedBefore || stats.matched > matchedBefore, episode: targets[i].nextEpisode, more: !!targets[i].airing && Number(targets[i].latestAired) > Number(targets[i].nextEpisode) })
     }
 
     await refreshGrabQueue()
@@ -1048,13 +1157,45 @@ export function startGrabClient () {
   started = true
   refreshGrabQueue()
   // A download given up because it moved nothing: its episode is looked at again at once, so the next release starts without
-  // waiting for the timer (which only covers shows airing today).
-  startStatusBridge({ onGaveUp: checkEpisode, onSilent: secondBeside })
+  // waiting for the timer (which only covers shows airing today). Pass `askedMedia` + `recovery: true` so manual grabs and
+  // signed-out/non-Watching downloads recover cleanly too.
+  startStatusBridge({
+    onGaveUp: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: cache.getMedia(ep.anilistId) || null, recovery: true }),
+    onSilent: secondBeside
+  })
   // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
   startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null, event: true }), report: (ep) => reportShow(ep.anilistId, { eventEpisode: ep.episode }), grabQueue })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
+  })
+
+  // Trigger a prompt catch-up sweep when returning from offline -> online instead of waiting up to 5 minutes.
+  let wasOnline = null
+  networkStatus.subscribe((value) => {
+    const online = value !== 'offline'
+    if (online && wasOnline === false && getSeasonalSettings().autoGrab) {
+      setTimeout(() => {
+        if (getSeasonalSettings().autoGrab && networkStatus.value !== 'offline') {
+          checkNow({ manual: false }).catch((e) => debug('reconnect sweep failed', e))
+        }
+      }, 3_000)
+    }
+    wasOnline = online
+  })
+
+  // Protect active downloads across PC sleep/wake and trigger wake catch-up.
+  COMMON.onPowerSuspend?.(() => {
+    bridgePowerSuspend()
+  })
+  COMMON.onPowerResume?.(() => {
+    bridgePowerResume()
+    setTimeout(() => {
+      catchUpWaiting({ force: true }).catch((e) => debug('wake catch-up failed', e))
+      if (getSeasonalSettings().autoGrab && networkStatus.value !== 'offline') {
+        checkNow({ manual: false }).catch((e) => debug('wake sweep failed', e))
+      }
+    }, 5_000)
   })
 
   // The store follows the whole settings object: only a change to what the timer depends on re-arms it, so an unrelated settings
@@ -1076,6 +1217,8 @@ export function startGrabClient () {
     }
   })
   connectReleaseIndexEventStream()
+  // Resume any multi-episode bulk download jobs interrupted by app close/crash.
+  setTimeout(() => { resumePendingBulkJobs() }, 4_000)
 }
 
 /**
@@ -1119,22 +1262,18 @@ const WAITED_STATUSES = CHECKED_STATUSES
  * @returns {Promise<{ ok: boolean, reason?: string, error?: string, matched?: number, skipped?: number, searched?: number, enqueued?: number }>}
  */
 export async function checkMissingNow () {
-  // A check already running is waited for first: `checkNow` would hand back that one, which may be today's shows only.
-  for (let running = sweepPromise; running; running = sweepPromise) await running.catch(() => {})
   return checkNow({ manual: false, everyShow: true })
 }
 /** How many downloads one check may start (Home says "press again for more" at it). */
 export const DOWNLOADS_PER_CHECK = MAX_ENQUEUES_PER_SWEEP
 
 /**
- * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
- * would not be looked at.
- * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any, event?: boolean, beside?: any }} o
+ * Look at one episode now (serialized via `checkNow` FIFO queue so concurrent requests never drop).
+ * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any, event?: boolean, beside?: any, recovery?: boolean }} o
  *   `beside`: the silent download a second one is asked for beside (`secondBeside`)
  */
-async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null, event = false, beside = null }) {
-  while (sweepPromise) await sweepPromise.catch(() => {})
-  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia, event, beside })
+async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null, event = false, beside = null, recovery = false }) {
+  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia, event, beside, recovery })
 }
 
 /**
@@ -1148,9 +1287,6 @@ async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia =
 export async function reportShow (anilistId, { eventEpisode = null } = {}) {
   const said = byItself.report(anilistId)
   if (said !== 'now') return said
-  while (sweepPromise) await sweepPromise.catch(() => {})
-  // A check that ran meanwhile has looked at it.
-  if (!byItself.isReported(anilistId)) return 'checked'
   await checkNow({ manual: false, anilistId: Number(anilistId), event: eventEpisode != null, eventEpisode })
   return 'checked'
 }
@@ -1200,70 +1336,110 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
  *
  * @param {{ anilistId: number, episode?: number, preferredGroup?: string, media?: any }} opts
  */
-export async function grabShow ({ anilistId, episode, preferredGroup = '', media = null } = {}) {
+export async function grabShow ({ anilistId, episode, preferredGroup = '', media = null, strictGroup = false, sizeOverride = null, wantedEpisodes = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const useAskedMedia = !Helper.isAuthorized() || !Helper.hasList() || !media?.mediaListEntry
+  const resolvedMedia = media?.id ? media : cache.getMedia(anilistId)
+  const useAskedMedia = !Helper.isAuthorized() || !Helper.hasList() || !resolvedMedia?.mediaListEntry
   const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
     preferredGroup,
-    askedMedia: useAskedMedia && episode != null && Number(media?.id) === Number(anilistId) ? media : null
+    strictGroup,
+    sizeOverride,
+    wantedEpisodes,
+    askedMedia: useAskedMedia && episode != null && Number(resolvedMedia?.id) === Number(anilistId) ? resolvedMedia : null
   })
   return withManualPicker(res, anilistId, episode)
 }
 
 /**
- * Grab every missing aired episode from progress+1 … latestAired (capped).
+ * Grab missing aired episodes from progress+1 … latestAired (or an explicit episode list).
  *
  * A deliberate, user-initiated download rather than a sweep: each episode goes through `grabShow` as a hand grab.
+ * The group is strictly locked to whatever the first episode settles on.
  *
- * The group is locked to whatever the first episode settles on. Downloading a season one
- * episode at a time otherwise picks each independently, and a run can easily end up as a
- * patchwork of groups with mismatched subtitle styling, naming and timing — the thing the
- * user was avoiding by asking for the whole set at once. The lock only applies to episodes
- * *after* the first, so the first is still chosen on merit.
- *
- * @param {{ anilistId: number, progress: number, latestAired: number, max?: number, media?: any }} opts
+ * @param {{ anilistId: number, progress?: number, latestAired?: number, max?: number, episodes?: number[], media?: any, sizeOverride?: string | null, signal?: AbortSignal | null, onProgress?: ((p: { done: number, total: number, episode: number, enqueued: number, group: string }) => void) | null }} opts
  */
-export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, media = null } = {}) {
+export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, episodes = null, media = null, sizeOverride = null, signal = null, onProgress = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const eps = missingEpisodeList(progress, latestAired, max)
-  const { results, group } = await runMissingSequence(eps, (episode, { preferredGroup }) =>
-    grabShow({ anilistId, episode, preferredGroup, media })
-  )
-  const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
-  // The run's first miss opens the picker; the rest stay on the ledger for the banner.
+  const eps = Array.isArray(episodes) && episodes.length
+    ? episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 1)
+    : missingEpisodeList(progress, latestAired, max)
+  if (!eps.length) return { ok: false, reason: 'no_aired_episodes', episodes: [], results: [], enqueued: 0, group: '' }
+  let lockedGroup = ''
+  const results = []
+  let enqueued = 0
+  for (let index = 0; index < eps.length; index++) {
+    if (signal?.aborted) break
+    const episode = eps[index]
+    const remaining = eps.slice(index)
+    const res = await grabShow({
+      anilistId,
+      episode,
+      preferredGroup: lockedGroup,
+      strictGroup: !!lockedGroup,
+      sizeOverride,
+      wantedEpisodes: remaining.length > 1 ? remaining : null,
+      media
+    })
+    results.push(res)
+    if (!lockedGroup && res?.group) lockedGroup = String(res.group)
+    if (res?.ok && (res.enqueued > 0 || res.matched > 0)) enqueued++
+    onProgress?.({ done: index + 1, total: eps.length, episode, enqueued, group: lockedGroup })
+    const covered = Number(res?.episodesCovered) || 0
+    if (res?.ok && res.enqueued > 0 && res.batch === true && covered >= remaining.length) {
+      enqueued = eps.length
+      break
+    }
+  }
   const picker = results.find((r) => r?.picker)?.picker
-  return { ok: true, episodes: eps, results, enqueued, group, ...(picker ? { picker } : {}) }
+  return { ok: enqueued > 0, cancelled: !!signal?.aborted, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
 }
 
 /**
- * Download the best release for the entire anime (episodes 1..totalEpisodes) while staying
+ * Download the best release for the entire anime (episodes 1..totalEpisodes or explicit `episodes`) while staying
  * strictly within a single release group (never jumping across groups).
- * Episode 1 settles on the best group on merit (or takes a full-series batch if that wins);
- * every subsequent episode is locked to that exact group via `preferredGroup`.
+ * Episode 1 settles on the best group on merit (or takes a full-series batch covering all requested episodes);
+ * every subsequent episode is locked to that exact group via `preferredGroup` + `strictGroup: true`.
  *
- * @param {{ anilistId: number, totalEpisodes: number, media?: any, preferredGroup?: string, max?: number }} opts
+ * @param {{ anilistId: number, totalEpisodes?: number, episodes?: number[], media?: any, preferredGroup?: string, max?: number, sizeOverride?: string | null, signal?: AbortSignal | null, onProgress?: ((p: { done: number, total: number, episode: number, enqueued: number, group: string }) => void) | null }} opts
  */
-export async function grabEntireAnime ({ anilistId, totalEpisodes = 0, media = null, preferredGroup = '', max = 100 } = {}) {
+export async function grabEntireAnime ({ anilistId, totalEpisodes = 0, episodes = null, media = null, preferredGroup = '', max = 100, sizeOverride = null, signal = null, onProgress = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const eps = entireAnimeEpisodeList(totalEpisodes, max)
+  const eps = Array.isArray(episodes) && episodes.length
+    ? episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 1)
+    : entireAnimeEpisodeList(totalEpisodes, max)
   if (!eps.length) return { ok: false, reason: 'no_aired_episodes' }
   let lockedGroup = String(preferredGroup || '').trim()
   const results = []
+  let enqueued = 0
   for (let index = 0; index < eps.length; index++) {
+    if (signal?.aborted) break
     const episode = eps[index]
-    const res = await grabShow({ anilistId, episode, preferredGroup: lockedGroup, media })
+    const remaining = eps.slice(index)
+    const res = await grabShow({
+      anilistId,
+      episode,
+      preferredGroup: lockedGroup,
+      strictGroup: !!lockedGroup,
+      sizeOverride,
+      wantedEpisodes: remaining.length > 1 ? remaining : null,
+      media
+    })
     results.push(res)
     if (!lockedGroup && res?.group) lockedGroup = String(res.group)
-    // If episode 1 (or an earlier grab) already queued a full-series batch covering every episode, stop cleanly.
+    if (res?.ok && (res.enqueued > 0 || res.matched > 0)) enqueued++
+    onProgress?.({ done: index + 1, total: eps.length, episode, enqueued, group: lockedGroup })
+    // If episode 1 (or an earlier grab) already queued a full-series batch covering every remaining episode, stop cleanly.
     const covered = Number(res?.episodesCovered) || 0
-    if (res?.ok && (res.batch === true || covered >= eps.length)) break
+    if (res?.ok && res.enqueued > 0 && res.batch === true && covered >= remaining.length) {
+      enqueued = eps.length
+      break
+    }
   }
-  const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
   const picker = results.find((r) => r?.picker)?.picker
-  return { ok: enqueued > 0, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
+  return { ok: enqueued > 0, cancelled: !!signal?.aborted, episodes: eps, results, enqueued, group: lockedGroup, ...(picker ? { picker } : {}) }
 }
 
 /**

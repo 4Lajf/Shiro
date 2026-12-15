@@ -113,7 +113,7 @@
 
 <style>
   .notify-env {
-    background: rgba(0, 0, 0, 0.3);
+    background: hsla(var(--black-color-hsl), 0.3);
   }
   .panel {
     max-width: 64rem;

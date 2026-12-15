@@ -46,6 +46,7 @@ export const extensionSetupRequest = writable(null)
 
 let initialized = false
 const promptedThisSession = new Set()
+const pendingEnablePromptKeys = new Set()
 
 export function openExtensionSetup (key, extension, { manual = true } = {}) {
   if (!key || !extension || !getExtensionSetupSpec(extension)) return
@@ -125,24 +126,69 @@ async function handleBuildRequest (req) {
 }
 
 /**
- * Check if any currently enabled extension declares first-time setup and hasn't been set up yet.
+ * Check if any currently enabled extension needs setup (first-time setup on startup, or
+ * local search index download prompt whenever enabled and the index is not yet downloaded).
+ *
+ * @param {string} [preferredKey]
+ * @param {{ onEnable?: boolean }} [options]
  */
-export function checkPendingExtensionSetup (preferredKey = '') {
+export async function checkPendingExtensionSetup (preferredKey = '', { onEnable = false } = {}) {
   if (extensionSetupRequest.value) return
-  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-  const extSettings = settings.value.extensionsNew || {}
+  if (!onEnable && preferredKey && pendingEnablePromptKeys.has(preferredKey)) return
 
+  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   const candidates = preferredKey && available[preferredKey]
     ? [[preferredKey, available[preferredKey]]]
     : Object.entries(available)
+  if (!candidates.length) return
 
-  for (const [key, extension] of candidates) {
-    if (promptedThisSession.has(key)) continue
-    if (shouldPromptExtensionSetup(extension, extSettings[key])) {
-      promptedThisSession.add(key)
-      extensionSetupRequest.set({ key, extension, manual: false })
-      return
+  let st = localIndexStatus.value
+  const trackedKeys = []
+  const shouldRefreshStatus = onEnable && LOCAL_INDEX.supported && candidates.some(([, ext]) => !!getExtensionSetupSpec(ext)?.localIndex)
+
+  try {
+    if (shouldRefreshStatus) {
+      for (const [key] of candidates) {
+        pendingEnablePromptKeys.add(key)
+        trackedKeys.push(key)
+      }
+      try {
+        const fresh = await LOCAL_INDEX.getStatus()
+        if (fresh && typeof fresh === 'object') {
+          localIndexStatus.set(fresh)
+          if (fresh.importProgress) localIndexProgress.set(fresh.importProgress)
+          st = fresh
+        }
+      } catch (err) {
+        debug('failed to refresh local index status on enable:', err)
+      }
+      if (extensionSetupRequest.value) return
     }
+
+    const latestAvailable = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const latestExtSettings = settings.value.extensionsNew || {}
+    const latestCandidates = preferredKey && latestAvailable[preferredKey]
+      ? [[preferredKey, latestAvailable[preferredKey]]]
+      : Object.entries(latestAvailable)
+
+    for (const [key, extension] of latestCandidates) {
+      if (!onEnable && pendingEnablePromptKeys.has(key)) continue
+      const spec = getExtensionSetupSpec(extension)
+      const recheckLocalIndex = onEnable && !!spec?.localIndex && !!LOCAL_INDEX.supported
+      if (!recheckLocalIndex && promptedThisSession.has(key)) continue
+      if (shouldPromptExtensionSetup(extension, latestExtSettings[key], {
+        onEnable,
+        localIndexSupported: !!LOCAL_INDEX.supported,
+        seedReady: !!st?.seedReady,
+        seedImporting: !!st?.seedImporting
+      })) {
+        promptedThisSession.add(key)
+        extensionSetupRequest.set({ key, extension, manual: false })
+        return
+      }
+    }
+  } finally {
+    for (const key of trackedKeys) pendingEnablePromptKeys.delete(key)
   }
 }
 
@@ -152,6 +198,25 @@ export function checkPendingExtensionSetup (preferredKey = '') {
 export async function initLocalIndexBridge () {
   if (initialized) return
   initialized = true
+
+  // Watch for newly enabled extensions synchronously before any async bridge calls.
+  let lastEnabled = new Set(
+    Object.entries(settings.value.extensionsNew || {})
+      .filter(([, v]) => v?.enabled)
+      .map(([k]) => k)
+  )
+  settings.subscribe((val) => {
+    const extMap = val?.extensionsNew || {}
+    for (const key of [...lastEnabled]) {
+      if (!extMap[key]?.enabled) lastEnabled.delete(key)
+    }
+    for (const [key, state] of Object.entries(extMap)) {
+      if (state?.enabled && !lastEnabled.has(key)) {
+        lastEnabled.add(key)
+        checkPendingExtensionSetup(key, { onEnable: true })
+      }
+    }
+  })
 
   if (LOCAL_INDEX.supported) {
     LOCAL_INDEX.onStatus((status) => {
@@ -191,24 +256,6 @@ export async function initLocalIndexBridge () {
       }
     })
   }
-
-  // Watch for newly enabled extensions that declare first-time setup.
-  let lastEnabled = new Set(
-    Object.entries(settings.value.extensionsNew || {})
-      .filter(([, v]) => v?.enabled)
-      .map(([k]) => k)
-  )
-  settings.subscribe((val) => {
-    const extMap = val?.extensionsNew || {}
-    for (const [key, state] of Object.entries(extMap)) {
-      if (state?.enabled && !lastEnabled.has(key)) {
-        lastEnabled.add(key)
-        checkPendingExtensionSetup(key)
-      } else if (!state?.enabled && lastEnabled.has(key)) {
-        lastEnabled.delete(key)
-      }
-    }
-  })
 
   // Also check shortly after startup in case an enabled extension hasn't run setup yet.
   setTimeout(() => checkPendingExtensionSetup(), 1500)

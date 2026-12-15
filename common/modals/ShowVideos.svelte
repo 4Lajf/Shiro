@@ -1,16 +1,17 @@
 <script>
+  import { tick, onDestroy } from 'svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { X, ChevronDown, EyeOff } from 'lucide-svelte'
+  import { X, ChevronDown, EyeOff, Play, Check } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
+  import { portal, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
-  import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
 
   // The info page's one video area: AniList's trailer, MyAnimeList's trailers, AnimeThemes openings & endings,
-  // and the related music entries' videos, with a switcher between them.
+  // and the related music entries' videos, with a clean grouped 2-line switcher between them.
   export let staticMedia
   export let hasSpoiler = false
 
@@ -20,6 +21,19 @@
   let loading = true
   let lastOpenToken = null
   let revealedSpoilers = new Set()
+  let menuOpen = false
+  let menuByKeys = false
+  let triggerEl = null
+  let menuEl = null
+  let menuStyle = ''
+  let unregBack = null
+
+  const focusKeeper = createMenuFocusKeeper({
+    frame: () => menuEl,
+    isOpen: () => menuOpen,
+    isByKeys: () => menuByKeys
+  })
+
   $: if (staticMedia?.id !== mediaId) reset(staticMedia)
   $: extras = showVideoExtras(staticMedia)
   $: sources = videoSourcesFor(staticMedia, $extras)
@@ -29,6 +43,7 @@
   $: currentNsfw = Boolean(current?.nsfw)
   $: currentLocked = Boolean((currentSpoiler || currentNsfw) && !revealedSpoilers.has(current.key))
   $: trailerState = $modal[modal.TRAILER]
+  $: if (!trailerState && menuOpen) closeMenu()
   $: if (trailerState && trailerState.openedAt !== lastOpenToken) {
     lastOpenToken = trailerState.openedAt
     const wantKey = trailerState.data?.key
@@ -41,34 +56,118 @@
       }
     }
   }
-  // One dropdown instead of a row of tabs, which ran off the header once MAL listed a handful of PVs (owner 2026-11-04). Trailers
-  // first, then AnimeThemes OP/EDs, music videos, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
-  $: videoMenuItems = menuItems(sources, selected, completed)
+  $: groups = groupSources(sources, staticMedia)
 
-  /** @param {typeof sources} list @param {number} chosen @param {boolean} isCompleted */
-  function menuItems (list, chosen, isCompleted) {
-    const seen = new Map()
-    const row = (source, i) => {
-      const raw = source.fullLabel || source.label || '–'
-      const flags = [source.spoiler && !isCompleted && 'Spoiler', source.nsfw && 'NSFW'].filter(Boolean)
-      const base = flags.length ? `${raw} · ${flags.join(' · ')}` : raw
-      const count = (seen.get(base) || 0) + 1
-      seen.set(base, count)
-      return {
-        label: count > 1 ? `${base} (${count})` : base,
-        icon: flags.length ? EyeOff : undefined,
-        value: i === chosen ? '✓' : undefined,
-        valueCSS: 'text-white font-weight-very-bold',
-        close: true,
-        onSelect: () => choose(i)
-      }
-    }
-    const rows = list.map(row)
-    // A separator before AnimeThemes and music videos (rows are added from the end so the indexes hold).
-    const groupStarts = ['music', 'animethemes'].map((kind) => list.findIndex((source) => source.source === kind))
-    for (const at of groupStarts.sort((a, b) => b - a)) if (at > 0) rows.splice(at, 0, { type: 'separator' })
-    return rows
+  /** Format AnimeThemes episode ranges ("1-2, 4-" -> "1–2, 4–12" or "4–?"). @param {string | undefined} raw @param {any} show */
+  function formatEpisodes (raw, show) {
+    const text = String(raw || '').trim()
+    if (!text) return ''
+    const knownEnd = show?.status === 'FINISHED' && Number(show?.episodes) > 0 ? Number(show.episodes) : null
+    return text
+      .split(/\s*,\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        if (/^\d+\s*-\s*$/.test(part)) {
+          const start = Number(part.replace(/\s*-\s*$/, ''))
+          if (knownEnd && start <= knownEnd) return start === knownEnd ? `${start}` : `${start}–${knownEnd}`
+          return `${start}–?`
+        }
+        return part.replace(/\s*-\s*/g, '–')
+      })
+      .join(', ')
   }
+
+  /** Group sources into Trailers, Openings (sorted), Endings (sorted), and Music Videos while keeping original source indices. */
+  function groupSources (list, show) {
+    const trailers = []
+    const ops = []
+    const eds = []
+    const music = []
+    list.forEach((source, index) => {
+      const epText = source.source === 'animethemes' ? formatEpisodes(source.episodes, show) : ''
+      const entry = {
+        source,
+        index,
+        isTheme: source.source === 'animethemes',
+        title: source.source === 'animethemes' ? (source.songTitle || source.tag || source.label) : (source.label || 'Video'),
+        artist: source.artistText || '',
+        epText,
+        meta: [source.artistText || null, epText ? `EP ${epText}` : null].filter(Boolean).join(' · ')
+      }
+      if (source.source === 'animethemes') {
+        if (source.themeType === 'ED') eds.push(entry)
+        else ops.push(entry)
+      } else if (source.source === 'music') {
+        music.push(entry)
+      } else {
+        trailers.push(entry)
+      }
+    })
+    ops.sort((a, b) => (a.source.sequence || 0) - (b.source.sequence || 0))
+    eds.sort((a, b) => (a.source.sequence || 0) - (b.source.sequence || 0))
+    return [
+      { id: 'trailers', label: 'Trailers & Videos', items: trailers },
+      { id: 'ops', label: 'Openings', items: ops },
+      { id: 'eds', label: 'Endings', items: eds },
+      { id: 'music', label: 'Music Videos', items: music }
+    ].filter((g) => g.items.length > 0)
+  }
+
+  function positionMenu () {
+    if (!menuOpen || !triggerEl || !menuEl) return
+    const rect = triggerEl.getBoundingClientRect()
+    const pad = 12
+    const w = Math.min(menuEl.offsetWidth || 420, window.innerWidth - pad * 2)
+    const h = menuEl.offsetHeight || 300
+    const left = Math.min(Math.max(pad, rect.right - w), Math.max(pad, window.innerWidth - w - pad))
+    const belowTop = rect.bottom + 6
+    const fitsBelow = belowTop + h <= window.innerHeight - pad
+    const top = fitsBelow ? belowTop : Math.max(pad, rect.top - h - 6)
+    menuStyle = `left: ${Math.round(left)}px; top: ${Math.round(top)}px;`
+  }
+
+  async function openMenu () {
+    if (menuOpen) return
+    menuByKeys = openedByKeys()
+    menuOpen = true
+    unregBack?.()
+    unregBack = registerBackOverlay(() => {
+      if (!menuOpen) return false
+      closeMenu()
+      return true
+    })
+    await tick()
+    positionMenu()
+    menuEl?.querySelector('.vm-row.active')?.scrollIntoView({ block: 'nearest' })
+    focusKeeper.sync()
+  }
+
+  function closeMenu () {
+    if (!menuOpen) return
+    menuOpen = false
+    unregBack?.()
+    unregBack = null
+    focusKeeper.sync()
+  }
+
+  function toggleMenu () {
+    if (menuOpen) closeMenu()
+    else openMenu()
+  }
+
+  function onMenuKeydown (event) {
+    if (event.key === 'Escape' && menuOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMenu()
+    }
+  }
+
+  onDestroy(() => {
+    unregBack?.()
+    unregBack = null
+  })
 
   /** @param {any} media */
   function reset (media) {
@@ -76,6 +175,7 @@
     selected = 0
     loading = true
     revealedSpoilers = new Set()
+    closeMenu()
   }
 
   function revealCurrent () {
@@ -84,28 +184,44 @@
   }
 
   function close () {
+    closeMenu()
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     modal.close(modal.TRAILER)
   }
 
   /** @param {number} index */
   function choose (index) {
+    closeMenu()
     if (index === selected) return
     selected = index
     loading = Boolean(sources[index]?.youtubeId)
   }
 </script>
+
+<svelte:window on:resize={positionMenu} on:keydown={onMenuKeydown} />
+
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
     <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
-      <div class='d-flex align-items-center ml-auto mr-5 mw-0 flex-shrink-0'>
-        <NestedDropdown direction='bottom' compact panelWidth={46} items={videoMenuItems}>
-          <span class='form-control video-select bg-dark-very-light d-flex align-items-center text-nowrap text-start pointer'>
-            <span class='text-truncate mw-0'>{current?.fullLabel || current?.label || '–'}</span>
-            <ChevronDown size='1.4rem' class='ml-5 flex-shrink-0 text-muted' />
-          </span>
-        </NestedDropdown>
+      <div class='d-flex align-items-center ml-auto mr-5 mw-0 video-select-wrap'>
+        <button
+          type='button'
+          class='video-select tv-focus-flat not-reactive d-flex align-items-center text-nowrap text-left pointer'
+          aria-haspopup='listbox'
+          aria-expanded={menuOpen}
+          bind:this={triggerEl}
+          use:click={toggleMenu}
+        >
+          {#if current?.source === 'animethemes'}
+            <span class='trigger-tag flex-shrink-0' class:op={current.themeType === 'OP'} class:ed={current.themeType === 'ED'}>{current.tag || current.label}</span>
+            <span class='trigger-label text-truncate mw-0'>{current.songTitle || current.tag || current.label}</span>
+          {:else}
+            <Play size='1.25rem' fill='currentColor' class='trigger-play flex-shrink-0' />
+            <span class='trigger-label text-truncate mw-0'>{current?.label || 'Video'}</span>
+          {/if}
+          <ChevronDown size='1.45rem' class='trigger-chev flex-shrink-0' />
+        </button>
       </div>
     {/if}
     <button type='button' class='btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
@@ -167,6 +283,61 @@
   </div>
 </SoftModal>
 
+{#if menuOpen}
+  <div class='vm-layer' use:portal>
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div class='vm-backdrop' on:click={closeMenu}></div>
+    <div class='vm-panel' role='listbox' aria-label='Select video' style={menuStyle} bind:this={menuEl}>
+      {#each groups as group, gi (group.id)}
+        {#if groups.length > 1}
+          <div class='vm-group-head' class:split={gi > 0}>{group.label}</div>
+        {/if}
+        {#each group.items as item (item.source.key)}
+          {@const active = item.index === selected}
+          {@const rowSpoiler = Boolean(item.source.spoiler && !completed)}
+          {@const rowNsfw = Boolean(item.source.nsfw)}
+          {@const rowLocked = Boolean((rowSpoiler || rowNsfw) && !revealedSpoilers.has(item.source.key))}
+          <button
+            type='button'
+            role='option'
+            aria-selected={active}
+            class='vm-row tv-focus-flat not-reactive pointer text-left'
+            class:active
+            on:click={() => choose(item.index)}
+          >
+            {#if item.isTheme}
+              <span class='vm-tag text-nowrap' class:op={item.source.themeType === 'OP'} class:ed={item.source.themeType === 'ED'}>
+                {item.source.tag || item.source.label}
+              </span>
+            {:else}
+              <span class='vm-play d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
+                <Play size='1.2rem' fill='currentColor' />
+              </span>
+            {/if}
+            <span class='vm-copy mw-0'>
+              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.title}</span>
+              {#if item.meta}
+                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.meta}</span>
+              {/if}
+            </span>
+            <span class='vm-right flex-shrink-0'>
+              {#if rowSpoiler}
+                <span class='vm-badge spoiler'>Spoiler</span>
+              {/if}
+              {#if rowNsfw}
+                <span class='vm-badge nsfw'>NSFW</span>
+              {/if}
+              {#if active}
+                <Check size='1.5rem' strokeWidth={2.5} class='vm-check' />
+              {/if}
+            </span>
+          </button>
+        {/each}
+      {/each}
+    </div>
+  </div>
+{/if}
+
 <style>
   .rounded-top-5 {
     border-radius: .5rem .5rem 0 0;
@@ -185,7 +356,45 @@
     max-width: 100%;
   }
   .video-select {
-    max-width: 28rem;
+    gap: .7rem;
+    max-width: 30rem;
+    height: 3.4rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.3rem;
+    font-weight: 500;
+    line-height: 1;
+    scale: 1 !important;
+    transition: background-color .15s ease;
+  }
+  .video-select:hover, .video-select:focus-visible {
+    background: var(--gray-color-light);
+  }
+  .trigger-tag {
+    padding: .2rem .55rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: .03em;
+    font-variant-numeric: tabular-nums;
+  }
+  .trigger-tag.op {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .video-select :global(.trigger-play) {
+    opacity: .75;
+  }
+  .trigger-label {
+    flex: 1 1 auto;
+  }
+  .video-select :global(.trigger-chev) {
+    opacity: .65;
   }
   .theme-video {
     background: #000;
@@ -204,5 +413,203 @@
   }
   .spoiler-title {
     font-size: 1.7rem;
+  }
+
+  /* Portaled grouped 2-line video switcher popover. */
+  .vm-layer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 100002;
+  }
+  .video-select-wrap {
+    flex-shrink: 0;
+  }
+  @media (max-width: 576px) {
+    .video-select-wrap {
+      flex-shrink: 1;
+      max-width: 56vw;
+    }
+    .video-select {
+      max-width: 100%;
+      min-height: 36px;
+      height: 36px;
+    }
+    .stream-panel {
+      overflow-y: auto;
+      padding: 12px !important;
+      justify-content: flex-start !important;
+    }
+    .spoiler-title {
+      font-size: 14px;
+    }
+    .spoiler-warning :global(.btn-lg) {
+      margin-top: 10px !important;
+      min-height: 36px;
+      height: 36px;
+      font-size: 13px;
+    }
+  }
+  :global(:root.phone:not(.tv)) .video-select {
+    min-height: 36px;
+    height: 36px;
+  }
+  .vm-backdrop {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+  .vm-panel {
+    position: fixed;
+    width: min(44rem, calc(100vw - 2.4rem));
+    max-height: min(68vh, 48rem);
+    overflow-y: auto;
+    padding: .6rem;
+    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.1));
+    border-radius: var(--ctx-menu-radius, .8rem);
+    background: var(--tip-bg);
+    box-shadow: var(--tip-shadow, 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.65));
+  }
+  .vm-group-head {
+    padding: .55rem .8rem .35rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: hsla(var(--white-color-hsl), 0.44);
+  }
+  .vm-group-head.split {
+    margin-top: .45rem;
+    padding-top: .85rem;
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.07);
+  }
+  .vm-row {
+    display: grid;
+    grid-template-columns: 4.4rem minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 1rem;
+    width: 100%;
+    min-height: 4.2rem;
+    padding: .6rem .85rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: transparent;
+    color: hsl(var(--white-color-hsl));
+    scale: 1 !important;
+    transition: background-color .14s ease;
+  }
+  @media (hover: hover) {
+    .vm-row:hover {
+      background: hsla(var(--white-color-hsl), 0.07);
+    }
+  }
+  .vm-row:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.1);
+  }
+  .vm-row.active {
+    background: var(--gray-color-light);
+  }
+  .vm-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 4.4rem;
+    height: 2.3rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.78);
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: .03em;
+    font-variant-numeric: tabular-nums;
+  }
+  .vm-tag.op {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .vm-row.active .vm-tag {
+    background: hsla(var(--white-color-hsl), 0.16);
+    color: hsl(var(--white-color-hsl));
+  }
+  .vm-play {
+    width: 4.4rem;
+    height: 2.6rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.78);
+  }
+  .vm-row.active .vm-play {
+    background: hsla(var(--white-color-hsl), 0.16);
+    color: hsl(var(--white-color-hsl));
+  }
+  .vm-copy {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+  }
+  .vm-title {
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: hsl(var(--white-color-hsl));
+  }
+  .vm-sub {
+    font-size: 1.15rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.56);
+  }
+  .vm-row.active .vm-sub {
+    color: hsla(var(--white-color-hsl), 0.78);
+  }
+  .vm-right {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+  }
+  .vm-badge {
+    padding: .18rem .55rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: var(--dark-color-very-light);
+    color: hsla(var(--white-color-hsl), 0.76);
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .vm-badge.nsfw {
+    background: hsla(var(--danger-fill-hsl), 0.24);
+    color: var(--danger-ink);
+  }
+  .vm-right :global(.vm-check) {
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.tv) .vm-row:focus .vm-title,
+  :global(:root.tv) .vm-row:focus .vm-tag,
+  :global(:root.tv) .vm-row:focus .vm-play,
+  :global(:root.tv) .vm-row:focus .vm-badge,
+  :global(:root.tv) .vm-row:focus :global(.vm-check),
+  :global(:root.gamepad-nav) .vm-row:focus .vm-title,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-tag,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-play,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-badge,
+  :global(:root.gamepad-nav) .vm-row:focus :global(.vm-check) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .vm-row:focus .vm-sub,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-sub {
+    color: rgba(14, 16, 21, 0.72) !important;
+  }
+  :global(:root.tv) .vm-row:focus .vm-tag,
+  :global(:root.tv) .vm-row:focus .vm-play,
+  :global(:root.tv) .vm-row:focus .vm-badge,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-tag,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-play,
+  :global(:root.gamepad-nav) .vm-row:focus .vm-badge {
+    background: rgba(14, 16, 21, 0.12) !important;
   }
 </style>

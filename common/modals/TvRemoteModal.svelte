@@ -164,7 +164,6 @@
       {#if !connected}
         <div class='rm-context rm-empty'>
           <div class='rm-empty-copy'>
-            <div class='rm-empty-title'>No TV connected</div>
             <div class='rm-empty-hint'>Open Shiru on your TV, then refresh.</div>
           </div>
           <button type='button' class='rm-refresh' title='Refresh' aria-label='Refresh' disabled={refreshing} on:click={refresh}>
@@ -250,27 +249,39 @@
     --rm-face: hsl(var(--white-color-hsl));
     --rm-face-ink: hsl(var(--dark-color-hsl));
     --rm-face-press: hsla(var(--white-color-hsl), 0.74);
-    --rm-led-on: var(--completed-color, hsl(145, 63%, 49%));
+    --rm-led-on: var(--completed-color);
     --rm-led-off: hsla(var(--white-color-hsl), 0.26);
-    --rm-lift: inset 0 1px 0 hsla(var(--white-color-hsl), 0.05), 0 2px 4px hsla(0, 0%, 0%, 0.45);
+    --rm-lift: inset 0 1px 0 hsla(var(--white-color-hsl), 0.05), 0 2px 4px hsla(var(--black-color-hsl), 0.45);
     --rm-tap: var(--phone-tap, 95ms);
 
     /* Sizes scale with the screen so a 360x640 phone and a 412x915 phone both fit without scrolling. */
-    --rm-dpad: clamp(176px, min(62vw, 30dvh), 248px);
-    --rm-key-size: clamp(46px, 6.6dvh, 58px);
-    --rm-play-size: clamp(60px, 8.8dvh, 76px);
-    --rm-chip-h: clamp(36px, 5dvh, 42px);
+    --rm-dpad: clamp(176px, min(62vw, 30vh), 248px);
+    --rm-key-size: clamp(46px, 6.6vh, 58px);
+    --rm-play-size: clamp(60px, 8.8vh, 76px);
+    --rm-chip-h: clamp(36px, 5vh, 42px);
     --rm-cols: min(100%, 312px);
 
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100%;
-    height: 100dvh;
+    height: 100vh;
     z-index: 1050;
     display: flex;
     align-items: stretch;
     justify-content: center;
     background: var(--rm-bg);
+  }
+  @supports (height: 100dvh) {
+    .rm-scrim {
+      --rm-dpad: clamp(176px, min(62vw, 30dvh), 248px);
+      --rm-key-size: clamp(46px, 6.6dvh, 58px);
+      --rm-play-size: clamp(60px, 8.8dvh, 76px);
+      --rm-chip-h: clamp(36px, 5dvh, 42px);
+      height: 100dvh;
+    }
   }
 
   /* ---------- Shell: full-bleed handset (phone / narrow window) ---------- */
@@ -308,9 +319,10 @@
     touch-action: manipulation;
   }
   .rm-shell button:disabled { cursor: default; }
-  .rm-shell button:focus-visible {
-    outline: 2px solid hsla(var(--white-color-hsl), 0.9);
+  :global(:root:not(.tv):not(.gamepad-nav)) .rm-shell button:focus-visible {
+    outline: 2px solid var(--white-color);
     outline-offset: 2px;
+    box-shadow: none !important;
   }
 
   /* ---------- Header ---------- */
@@ -395,7 +407,8 @@
   }
   .rm-targets::-webkit-scrollbar { display: none; }
   .rm-target {
-    height: 30px;
+    height: 36px;
+    min-height: 36px;
     padding: 0 12px !important;
     flex-shrink: 0;
     border-radius: var(--base-border-radius, 0.4rem);
@@ -439,7 +452,7 @@
     align-items: center;
     gap: 12px;
     padding: 10px 8px 10px 16px;
-    border-radius: 16px;
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--rm-key);
     border: 1px solid var(--rm-edge);
   }
@@ -483,15 +496,18 @@
     border: 1px solid var(--rm-edge-strong);
     box-shadow:
       inset 0 1px 0 hsla(var(--white-color-hsl), 0.06),
-      0 2px 4px hsla(0, 0%, 0%, 0.4),
-      0 14px 30px hsla(0, 0%, 0%, 0.5);
+      0 2px 4px hsla(var(--black-color-hsl), 0.4),
+      0 14px 30px hsla(var(--black-color-hsl), 0.5);
     overflow: hidden;
     isolation: isolate;
   }
   .rm-dir {
     --pad: calc(var(--rm-dpad) * 0.075);
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: flex;
     color: var(--rm-ink-dim) !important;
     transition: background-color var(--rm-tap) ease, color var(--rm-tap) ease;
@@ -512,7 +528,10 @@
 
   .rm-ok {
     position: absolute;
-    inset: 25%;
+    top: 25%;
+    right: 25%;
+    bottom: 25%;
+    left: 25%;
     z-index: 1;
     border-radius: 50%;
     border: calc(var(--rm-dpad) * 0.028) solid var(--rm-well) !important; /* the recess around the disc */
@@ -556,7 +575,7 @@
     background: var(--rm-face) !important;
     color: var(--rm-face-ink) !important;
     border-color: transparent !important;
-    box-shadow: 0 6px 16px hsla(0, 0%, 0%, 0.45);
+    box-shadow: 0 6px 16px hsla(var(--black-color-hsl), 0.45);
   }
   .rm-play:active:not(:disabled) { background: var(--rm-face-press) !important; }
   .rm-pp { display: inline-flex; align-items: center; }
@@ -645,22 +664,30 @@
     :global(:root:not(.phone)) .rm-scrim {
       align-items: center;
       padding: 24px;
-      background: hsla(0, 0%, 0%, 0.78);
+      background: hsla(var(--black-color-hsl), 0.78);
     }
     :global(:root:not(.phone)) .rm-shell {
-      --rm-dpad: clamp(176px, 28dvh, 236px);
-      --rm-key-size: clamp(46px, 6dvh, 56px);
-      --rm-play-size: clamp(60px, 8dvh, 72px);
+      --rm-dpad: clamp(176px, 28vh, 236px);
+      --rm-key-size: clamp(46px, 6vh, 56px);
+      --rm-play-size: clamp(60px, 8vh, 72px);
       width: 392px;
       max-width: 100%;
-      height: min(880px, calc(100dvh - 48px));
+      height: min(880px, calc(100vh - 48px));
       padding: 20px 22px 26px;
       border-radius: 48px;
       background: var(--rm-shell);
       border: 1px solid var(--rm-edge-strong);
       box-shadow:
         inset 0 1px 0 hsla(var(--white-color-hsl), 0.06),
-        0 30px 80px hsla(0, 0%, 0%, 0.6);
+        0 30px 80px hsla(var(--black-color-hsl), 0.6);
+    }
+    @supports (height: 100dvh) {
+      :global(:root:not(.phone)) .rm-shell {
+        --rm-dpad: clamp(176px, 28dvh, 236px);
+        --rm-key-size: clamp(46px, 6dvh, 56px);
+        --rm-play-size: clamp(60px, 8dvh, 72px);
+        height: min(880px, calc(100dvh - 48px));
+      }
     }
     :global(:root:not(.phone)) .rm-targets { margin: -4px -22px 0; padding: 0 22px; }
   }

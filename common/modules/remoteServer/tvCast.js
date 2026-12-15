@@ -8,7 +8,7 @@
  */
 import { writable, derived } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
-import { page, modal, goBack } from '@/modules/navigation.js'
+import { page, modal, triggerBackButton } from '@/modules/navigation.js'
 import { settings } from '@/modules/settings.js'
 import { setAnimeProgress } from '@/modules/anime/animeprogress.js'
 import {
@@ -66,8 +66,8 @@ function dispatchRemoteDpadKey (keyName) {
   }
   const spec = map[keyName]
   if (!spec) return
-  if (keyName === 'back' && typeof goBack === 'function') {
-    goBack()
+  if (keyName === 'back' && typeof triggerBackButton === 'function') {
+    triggerBackButton()
     return
   }
   const target = document.activeElement && document.activeElement !== document.body

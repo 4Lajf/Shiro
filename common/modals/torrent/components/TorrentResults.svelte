@@ -588,6 +588,10 @@
   .controls {
     box-shadow: 0 1rem 1rem var(--dark-color-dim);
   }
+  :global(:root.phone) .controls {
+    background: var(--phone-bg, var(--dark-color)) !important;
+    box-shadow: 0 1rem 1rem var(--phone-bg, var(--dark-color));
+  }
   .title {
     display: inline-block;
     white-space: nowrap;

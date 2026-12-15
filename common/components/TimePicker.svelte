@@ -47,10 +47,15 @@
     hour?.focus({ preventScroll: true })
   }
 
-  function close ({ outside = false } = {}) {
+  const isNavMode = () => typeof document !== 'undefined' && (
+    document.documentElement.classList.contains('tv') ||
+    document.documentElement.classList.contains('gamepad-nav')
+  )
+
+  function close ({ outside = false, byPointer = false } = {}) {
     if (!open) return
     open = false
-    if (!outside) main?.focus({ preventScroll: true })
+    if (!outside && (!byPointer || isNavMode())) main?.focus({ preventScroll: true })
   }
 
   function setTime (hour, minute) {
@@ -73,7 +78,7 @@
   aria-haspopup='dialog'
   aria-expanded={open}
   aria-label='{label}: {formatted}'
-  on:click={() => (open ? close() : openPicker())}
+  on:click={(e) => (open ? close({ byPointer: e.detail !== 0 }) : openPicker())}
 >
   <span class='time-icon d-flex flex-shrink-0' aria-hidden='true'><Clock size='1.5rem' /></span>
   <span class='time-value text-truncate'>{formatted}</span>
@@ -151,12 +156,14 @@
     transition: background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .time-main:focus .time-icon,
-  :global(:root.tv) .time-main:focus .time-chevron {
+  :global(:root.tv) .time-main:focus .time-chevron,
+  :global(:root.gamepad-nav) .time-main:focus .time-icon,
+  :global(:root.gamepad-nav) .time-main:focus .time-chevron {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   .time-icon, .time-chevron {
     color: hsla(var(--white-color-hsl), 0.48);
-    transition: color .15s ease, rotate .15s ease;
+    transition: color .15s ease, transform .15s ease;
   }
   .time-main:not(:disabled):hover .time-icon,
   .time-main:not(:disabled):hover .time-chevron,
@@ -165,7 +172,7 @@
     color: hsla(var(--white-color-hsl), 0.9);
   }
   .time-main.open .time-chevron {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   .time-value {
     flex: 1 1 0;
@@ -265,11 +272,16 @@
       font-size: 1.25rem;
     }
   }
+  :global(:root.phone:not(.tv)) .time-main,
+  :global(:root.phone:not(.tv)) .time-opt {
+    min-height: var(--phone-touch-min, 36px);
+  }
   /* The Hour and Min heads were 10 pixels on a TV (review of 4 Dec). */
   :global(:root.tv) .time-head {
     font-size: 1.3rem;
   }
-  :global(:root.tv) .time-opt.chosen:focus {
+  :global(:root.tv) .time-opt.chosen:focus,
+  :global(:root.gamepad-nav) .time-opt.chosen:focus {
     background: #ffffff !important;
   }
   @media (hover: none) and (pointer: none) {

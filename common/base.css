@@ -426,6 +426,12 @@ html, body {
   height: 100%;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+}
+@supports (overflow: clip) {
+  html, body {
+    overflow: clip;
+  }
 }
 
 body {
@@ -493,6 +499,7 @@ button, input, optgroup, select, textarea {
   margin: 0;
 }
 button, input { overflow: visible; }
+button { color: inherit; }
 button, select { text-transform: none; }
 button, [type="button"], [type="reset"], [type="submit"] { -webkit-appearance: button; }
 textarea { overflow: auto; }
@@ -1547,6 +1554,7 @@ select.form-control[multiple] {
 .h-half { height: 50% !important; }
 .h-full { height: 100% !important; }
 .mh-full { max-height: 100% !important; }
+.min-h-0 { min-height: 0 !important; }
 
 /* Position & Placement */
 .position-static { position: static !important; }
@@ -1650,9 +1658,11 @@ select.form-control[multiple] {
 .font-italic { font-style: italic !important; }
 
 .text-monospace { font-family: SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace !important; }
-.text-left { text-align: left !important; }
+.text-left,
+.text-start { text-align: left !important; }
 .text-center { text-align: center !important; }
-.text-right { text-align: right !important; }
+.text-right,
+.text-end { text-align: right !important; }
 .text-justify { text-align: justify !important; }
 .text-wrap { white-space: normal !important; }
 .text-nowrap { white-space: nowrap !important; }

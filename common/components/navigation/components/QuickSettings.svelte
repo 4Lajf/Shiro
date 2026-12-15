@@ -249,7 +249,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .quick-seg-opt.active:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
 
   /* Native Android TV: crisp sofa-readable sizes and solid-white inverted focus pills. */
@@ -266,7 +266,8 @@
     font-size: 1.38rem;
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .quick-seg-opt:focus {
+  :global(:root.tv) .quick-seg-opt:focus,
+  :global(:root.gamepad-nav) .quick-seg-opt:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;

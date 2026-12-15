@@ -6,7 +6,7 @@
  * proofs. Here the app performs 100% pure local ordering, sectioning, card-label updates, and AutoGrab picking for the
  * viewer's settings — ZERO searching, ZERO remote lookups, ZERO file-list fetching (Red Line 6).
  */
-import { foldGroupFamily, groupsMatch } from './groupFold.js'
+import { foldGroup, foldGroupFamily, groupsMatch } from './groupFold.js'
 import { detectResolution, detectStreamingService } from './releaseQuality.js'
 import { sizeBand, bytesPerEpisode, SIZE_BAND_NAMES } from './releaseFacts.js'
 import { lineContinuityRank } from './releaseLine.js'
@@ -742,8 +742,10 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
  */
 function canUseFileDefault (file, viewer) {
   if (!file?.default?.sections || !file?.profile) return false
-  if (viewer?.lastUsed || viewer?.lastSelected || viewer?.userInitiated) return false
+  if (viewer?.lastUsed || viewer?.lastSelected || viewer?.userInitiated || viewer?.strictGroup) return false
+  if (viewer?.settings?.groupPriority === 'ladder') return false
   if (Array.isArray(viewer?.excludeHashes) && viewer.excludeHashes.length > 0) return false
+  if (Array.isArray(viewer?.excludeNzbPosts) && viewer.excludeNzbPosts.length > 0) return false
   if (normJson(viewer?.settings) !== normJson(file.profile)) return false
   const checks = viewer?.seederChecks
   if (checks && typeof checks === 'object' && Object.keys(checks).length > 0) {
@@ -827,7 +829,7 @@ export function orderListFile (file, viewer = {}) {
 
   // 3. Full client-side ordering over `file.releases`.
 
-  const blacklist = new Set((Array.isArray(settings.blacklist) ? settings.blacklist : []).map((g) => foldGroupFamily(g)).filter(Boolean))
+  const blacklist = new Set((Array.isArray(settings.blacklist) ? settings.blacklist : []).map((g) => foldGroup(g)).filter(Boolean))
   const trustedGroups = Array.isArray(settings.trustedGroups) ? settings.trustedGroups : []
   const usenetOn = settings.usenet?.enabled === true
   const policy = untrustedPolicyFor(settings, !!viewer.userInitiated)
@@ -863,7 +865,8 @@ export function orderListFile (file, viewer = {}) {
     const seeders = Number.isSafeInteger(seedProbe.seeders) ? seedProbe.seeders : null
     const group = groupOf(r)
     const groupFolded = foldGroupFamily(group)
-    if (groupFolded && blacklist.has(groupFolded)) continue
+    const groupExact = foldGroup(group)
+    if (groupExact && blacklist.has(groupExact)) continue
 
     const trust = effectiveTrust(r, file, trustedGroups)
     const parsed = r.judged?.parseObject || r.parseObject || null
@@ -1169,7 +1172,8 @@ export function chooseListFileDownload (file, viewer = {}) {
   }
 
   const excluded = new Set((viewer.excludeHashes || []).map((h) => String(h).toLowerCase()))
-  const blacklist = new Set((Array.isArray(settings.blacklist) ? settings.blacklist : []).map((g) => foldGroupFamily(g)).filter(Boolean))
+  const excludedNzb = new Set((viewer.excludeNzbPosts || []).map((p) => String(p || '').toLowerCase()).filter(Boolean))
+  const blacklist = new Set((Array.isArray(settings.blacklist) ? settings.blacklist : []).map((g) => foldGroup(g)).filter(Boolean))
   const trustedGroups = Array.isArray(settings.trustedGroups) ? settings.trustedGroups : []
   const policy = untrustedPolicyFor(settings, !!viewer.userInitiated)
   const untrustedOk = policy !== 'never'
@@ -1183,13 +1187,46 @@ export function chooseListFileDownload (file, viewer = {}) {
   const lastUsedLine = viewer.lastUsed && (viewer.lastUsed.resolution || viewer.lastUsed.bytesPerEpisode)
     ? { resolution: viewer.lastUsed.resolution ? String(viewer.lastUsed.resolution) : null, bytesPerEpisode: viewer.lastUsed.bytesPerEpisode || null }
     : null
-  const pinnedGroupKey = foldGroupFamily(settings.show?.autoGrabGroup || settings.show?.preferredGroup || '')
+  const pinnedGroupKey = foldGroupFamily(settings.show?.autoGrabGroup || '')
+  // Strict single-group lock (e.g. "Download entire anime" / "Download missing" multi-episode run):
+  // when set, never jump to another group on the user's behalf.
+  const strictGroupKey = typeof viewer.strictGroup === 'string' && viewer.strictGroup.trim()
+    ? foldGroupFamily(viewer.strictGroup)
+    : (viewer.strictGroup ? (lastUsedKey || pinnedGroupKey) : '')
+  // "Always wait" (groupPriority: 'ladder') for unattended AutoGrab: only listed preferred groups (or the show's
+  // pinned autoGrabGroup) are admissible, unlocking one rung every `groupLadderStepMins` after broadcast.
+  const ladderGroups = !viewer.userInitiated && settings.groupPriority === 'ladder' && Array.isArray(settings.groups)
+    ? settings.groups.map((g) => foldGroupFamily(g)).filter(Boolean)
+    : []
+  const ladderActive = ladderGroups.length > 0
+  const nowMs = Number(viewer.now) || Date.now()
+  const airedAtMs = Number(viewer.airedAt ?? targetMeta.airedAt ?? file.airedAt) || 0
+  const ladderStepMins = Math.max(1, Number(settings.groupLadderStepMins) || 180)
+  const maxLadderRung = !ladderActive
+    ? Infinity
+    : (airedAtMs > 0
+        ? (nowMs >= airedAtMs ? Math.min(ladderGroups.length - 1, Math.floor((nowMs - airedAtMs) / (ladderStepMins * 60_000))) : 0)
+        : ladderGroups.length - 1)
+  const ladderRungOf = (gFold) => {
+    if (!ladderActive) return 0
+    if (pinnedGroupKey && gFold === pinnedGroupKey) return -1
+    const idx = gFold ? ladderGroups.indexOf(gFold) : -1
+    return idx >= 0 && idx <= maxLadderRung ? idx : null
+  }
+  const groupGateRejects = (gFold) => {
+    if (strictGroupKey && gFold !== strictGroupKey) return true
+    if (ladderActive && ladderRungOf(gFold) === null) return true
+    return false
+  }
   const privateHashes = new Set([
     ...(file.answer?.privatelyAvailable || []).map((p) => hashOf(p)),
     ...releases.filter((r) => r?.wideSection === 'private' || r?.private === true).map((r) => hashOf(r))
   ].filter(Boolean))
 
-  // Check available Usenet posts (answer.usenetAnswer, outside.usenet, or releases nzb rows).
+  const hdReading = episodeUpscaleReading(releases.length ? releases : rawDownloadRows)
+  let hadGroupRejected = false
+
+  // Check available Usenet posts (answer.usenetAnswer, outside.usenet, or releases nzb rows), ranked rather than raw-first.
   const usenetPosts = []
   const seenNzb = new Set()
   const addPost = (p) => {
@@ -1198,22 +1235,62 @@ export function chooseListFileDownload (file, viewer = {}) {
     const idKey = nzb?.indexer && nzb?.id ? `${nzb.indexer}:${nzb.id}` : String(p.key || p.guid || '')
     if (!idKey || seenNzb.has(idKey)) return
     seenNzb.add(idKey)
+    if (excludedNzb.has(idKey.toLowerCase())) return
     const ph = hashOf(p)
     if (ph && file.existence?.[ph] === 'deleted') return
     if (isBlockedAdult(p)) return
-    const gFold = foldGroupFamily(groupOf(p))
-    if (gFold && blacklist.has(gFold)) return
+    const group = groupOf(p)
+    const gFold = foldGroupFamily(group)
+    const gExact = foldGroup(group)
+    if (gExact && blacklist.has(gExact)) return
+    if (groupGateRejects(gFold)) { hadGroupRejected = true; return }
     const trust = effectiveTrust(p, file, trustedGroups)
     if (!untrustedOk && !trust.trusted) return
     const files = Array.isArray(p.nzbSelectedFiles) ? p.nzbSelectedFiles : Array.isArray(p.files) ? p.files : []
     if (findDangerousTorrentFiles(files.map((f) => (typeof f === 'string' ? f : f?.path)).filter(Boolean)).length) return
-    usenetPosts.push({ row: p, files, trust, groupFolded: gFold })
+    const parsed = p.judged?.parseObject || p.parseObject || null
+    const lineRow = {
+      title: p.title || p.name,
+      parseObject: parsed,
+      size: p.size,
+      sizeIsPerFile: p.sizeIsPerFile,
+      episodesCovered: modalPackSpan(p, media)
+    }
+    const bpe = bytesPerEpisode(lineRow)
+    const rowSizeBand = sizeBand(bpe, episodeMinutes, 'megabytes')
+    const sizeRank = sizePref && SIZE_BAND_NAMES.includes(sizePref) ? sizeBandRank(rowSizeBand, sizePref) : 0
+    const resRung = rowResolutionRung(p, wanted, hdReading)
+    const entry = {
+      row: p,
+      files,
+      trust,
+      trusted: trust.trusted,
+      trustedBy: trust.trustedBy,
+      group,
+      groupFolded: gFold,
+      ladderRung: ladderRungOf(gFold) ?? 0,
+      isFansub: isFansubRow(p),
+      standing: standingOf(p),
+      weakSwarm: 0,
+      wrongSeason: contradictsSeason(p, targetMeta) ? 1 : 0,
+      resRung,
+      bpe,
+      sizeRank,
+      seeders: null,
+      alive: 1,
+      version: releaseVersionOf(p.title || p.name, parsed),
+      uploadedMs: Date.parse(String(p.uploaded || '')) || 0,
+      uncensoredSource: false,
+      lineRow,
+      score: { total: 0, rows: [] }
+    }
+    entry.score = modalScoreOf(entry, { settings, wanted, media, episodeMinutes })
+    usenetPosts.push(entry)
   }
   if (file.answer?.usenetAnswer) addPost({ ...file.answer.usenetAnswer, kind: 'nzb' })
   for (const u of file.outside?.usenet || []) addPost({ ...u, kind: 'nzb' })
   for (const r of releases) if (r?.kind === 'nzb') addPost(r)
 
-  const hdReading = episodeUpscaleReading(releases.length ? releases : rawDownloadRows)
   const candidates = []
   let hadDeadOnly = false
 
@@ -1247,7 +1324,9 @@ export function chooseListFileDownload (file, viewer = {}) {
 
     const group = groupOf(merged)
     const groupFolded = foldGroupFamily(group)
-    if (groupFolded && blacklist.has(groupFolded)) continue
+    const groupExact = foldGroup(group)
+    if (groupExact && blacklist.has(groupExact)) continue
+    if (groupGateRejects(groupFolded)) { hadGroupRejected = true; continue }
 
     const trust = effectiveTrust(merged, file, trustedGroups)
     if (!untrustedOk && !trust.trusted) continue
@@ -1255,7 +1334,8 @@ export function chooseListFileDownload (file, viewer = {}) {
     const fact = file.facts?.[h] || null
     if (Array.isArray(fact?.dangerousFiles) && fact.dangerousFiles.length > 0) continue
 
-    // Swarm status from file.facts[h] (falls back to row seeders only when fact.swarm is absent).
+    // Swarm status from file.facts[h] (falls back to row seeders when fact.swarm is absent),
+    // then overlaid with fresh native `TORRENT.scrape` checks (`viewer.seederChecks`).
     const swarm = fact?.swarm && typeof fact.swarm === 'object' ? fact.swarm : null
     let seeders = null
     let measuredZero = false
@@ -1278,6 +1358,14 @@ export function chooseListFileDownload (file, viewer = {}) {
         ? fact.seeders
         : (Number.isSafeInteger(rel?.seeders) ? rel.seeders : (Number.isSafeInteger(raw?.seeders) ? raw.seeders : null))
       measuredZero = seeders === 0
+    }
+    if (viewer.seederChecks && Object.keys(viewer.seederChecks).length) {
+      const probe = { hash: h, seeders }
+      applySeederCheck(probe, viewer.seederChecks, nowMs)
+      if (Number.isSafeInteger(probe.seeders)) {
+        seeders = probe.seeders
+        measuredZero = seeders === 0
+      }
     }
     if (measuredZero) { hadDeadOnly = true; continue }
 
@@ -1309,6 +1397,7 @@ export function chooseListFileDownload (file, viewer = {}) {
       alive: 1,
       group,
       groupFolded,
+      ladderRung: ladderRungOf(groupFolded) ?? 0,
       trusted: trust.trusted,
       trustedBy: trust.trustedBy,
       isFansub: isFansubRow(merged),
@@ -1330,20 +1419,7 @@ export function chooseListFileDownload (file, viewer = {}) {
     candidates.push(entry)
   }
 
-  // Prefer Usenet when viewer explicitly chose preferDelivery === 'usenet' and Usenet is enabled.
-  if (usenetOn && preferDelivery === 'usenet' && usenetPosts.length) {
-    const p = usenetPosts[0]
-    return {
-      pick: null,
-      pickRow: p.row,
-      pickFiles: p.files,
-      rows: rawDownloadRows,
-      usenetHeld: false
-    }
-  }
-
-  if (candidates.length) {
-    const hasHealthy = candidates.some((c) => c.seeders == null || c.seeders >= 4)
+  const sortRanked = (list, hasHealthy) => {
     const cmpCtx = {
       settings,
       wanted,
@@ -1358,7 +1434,9 @@ export function chooseListFileDownload (file, viewer = {}) {
       preferredKey: pinnedGroupKey,
       lastSelected: ''
     }
-    candidates.sort((a, b) => {
+    list.sort((a, b) => {
+      // 0. Ladder rung priority when "Always wait" is active
+      if (ladderActive && a.ladderRung !== b.ladderRung) return a.ladderRung - b.ladderRung
       // 1. Target season contradiction
       if (a.wrongSeason !== b.wrongSeason) return a.wrongSeason - b.wrongSeason
       // 2. Resolution rung (wanted resolution / native SD on upscale show)
@@ -1401,6 +1479,24 @@ export function chooseListFileDownload (file, viewer = {}) {
       // 8. Remaining comparator (standing, weak swarm, quality score, date, seeders)
       return compareListEntries(a, b, cmpCtx)
     })
+  }
+  if (usenetPosts.length > 1) sortRanked(usenetPosts, true)
+
+  // Prefer Usenet when viewer explicitly chose preferDelivery === 'usenet' and Usenet is enabled.
+  if (usenetOn && preferDelivery === 'usenet' && usenetPosts.length) {
+    const p = usenetPosts[0]
+    return {
+      pick: null,
+      pickRow: p.row,
+      pickFiles: p.files,
+      rows: rawDownloadRows,
+      usenetHeld: false
+    }
+  }
+
+  if (candidates.length) {
+    const hasHealthy = candidates.some((c) => c.seeders == null || c.seeders >= 4)
+    sortRanked(candidates, hasHealthy)
 
     const win = candidates[0]
     // Under 'auto' delivery with Usenet enabled: if the best torrent has a weak swarm (<=2 seeders) and a Usenet post exists, take Usenet.
@@ -1432,7 +1528,15 @@ export function chooseListFileDownload (file, viewer = {}) {
     }
   }
 
-  // Nothing deliverable: check if only foreign releases exist.
+  // Nothing deliverable: check if group gating held everything back, or if only foreign releases exist.
+  if (hadGroupRejected) {
+    return {
+      pick: null,
+      reason: 'wrong_group',
+      usenetHeld: false,
+      rows: rawDownloadRows
+    }
+  }
   const hasForeign = releases.some((r) => !isBlockedAdult(r) && (r?.language?.foreign === true || r?.wideSection === 'foreign'))
   const reason = hasForeign ? 'foreign_only' : (hadDeadOnly ? 'no_seeders' : (file.answer?.reason || 'no_match'))
   return {

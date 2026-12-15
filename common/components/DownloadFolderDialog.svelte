@@ -27,7 +27,7 @@
     }
     busy = true
     try {
-      if (await pickDownloadFolder()) $folderQuestion?.done()
+      if (await pickDownloadFolder()) $folderQuestion?.done(true)
     } finally {
       busy = false
     }
@@ -39,7 +39,7 @@
       return
     }
     keepTemporaryFolder()
-    $folderQuestion?.done()
+    $folderQuestion?.done(true)
   }
   function close () {
     if (isBusy) return
@@ -48,7 +48,7 @@
       return
     }
     dismissFolderQuestion()
-    $folderQuestion?.done()
+    $folderQuestion?.done(false)
   }
 
   let unregBack = null
@@ -75,12 +75,12 @@
     scrimLabel='Close'
     onScrimClick={close}
   >
-    <div class='font-size-18 font-weight-semi-bold mb-10'>Where should downloads go?</div>
-    <div class='text-muted font-size-14'>
-      Without a chosen folder, downloads go to a temporary folder{#if tempPath}&nbsp;(<span class='text-white path'>{tempPath}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them. You can choose a folder later in Settings.
+    <div class='font-size-18 font-weight-semi-bold mb-10 dialog-title'>Where should downloads go?</div>
+    <div class='text-muted font-size-14 dialog-body'>
+      Without a chosen folder, downloads go to a temporary folder{#if tempPath}&nbsp;(<span class='text-white path'>{tempPath}</span>){/if} that your system may clear. You can change this later in Settings.
     </div>
-    <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
-      <button type='button' class='dialog-btn dialog-btn-ghost' disabled={isBusy} on:click={temporary}>Use the temporary folder for now</button>
+    <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
+      <button type='button' class='dialog-btn dialog-btn-cancel' disabled={isBusy} on:click={temporary}>Use temporary folder</button>
       <button type='button' class='dialog-btn dialog-btn-primary' disabled={isBusy} on:click={choose} use:focusFirst={!isKit}>Choose folder…</button>
     </div>
   </DialogShell>

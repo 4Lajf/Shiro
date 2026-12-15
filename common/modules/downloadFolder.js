@@ -20,8 +20,8 @@ import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { COMMON } from '@/modules/bridge.js'
 
-/** The question on screen, if any: `done()` closes it and lets the waiting download go on. */
-export const folderQuestion = writable(/** @type {{ done: () => void } | null} */ (null))
+/** The question on screen, if any: `done(proceed)` closes it; `true` lets the waiting download proceed, `false` cancels it. */
+export const folderQuestion = writable(/** @type {{ done: (proceed?: boolean) => void } | null} */ (null))
 
 /** The app's temporary download folder, for the texts that name it (asked from the main process once; null on Android). */
 export const temporaryFolder = writable(/** @type {string | null} */ (null))
@@ -35,15 +35,22 @@ let waiting = null
 let dismissed = false
 
 /**
- * Before a download the viewer started: asks where downloads should go, once. Resolves at once when a folder is set, the question
- * was answered before, or on Android (which asks for file access in its own way); otherwise when the question is closed.
- * @returns {Promise<void>}
+ * Before a download the viewer started: asks where downloads should go, once. Resolves to `true` when
+ * a folder is set, the question was answered before, or on Android; resolves to `false` if the user
+ * dismissed/cancelled the dialog without choosing.
+ * @returns {Promise<boolean>}
  */
 export function askDownloadFolderOnce () {
-  if (!usesTemporaryFolder() || settings.value.downloadFolderAsked || dismissed) return Promise.resolve()
+  if (!usesTemporaryFolder() || settings.value.downloadFolderAsked || dismissed) return Promise.resolve(true)
   if (!waiting) {
     waiting = new Promise((resolve) => {
-      folderQuestion.value = { done: () => { folderQuestion.value = null; waiting = null; resolve() } }
+      folderQuestion.value = {
+        done: (proceed = true) => {
+          folderQuestion.value = null
+          waiting = null
+          resolve(proceed !== false)
+        }
+      }
     })
   }
   return waiting
@@ -64,6 +71,7 @@ export function automaticDownloadMay ({ ownFolder = '', holdsDownloads = false, 
 }
 
 let heldForPlayer = false
+let cachedPage = null
 
 /**
  * A download the app started by itself asks where downloads should go: the same question, once per start, never over the player
@@ -74,8 +82,12 @@ let heldForPlayer = false
  */
 export async function askForAutomaticDownload (page = null) {
   if (!usesTemporaryFolder() || settings.value.downloadFolderAsked || dismissed || waiting || heldForPlayer) return
+  if (page && !cachedPage) cachedPage = page
   if (!page) {
-    try { page = (await import('@/modules/navigation.js')).page } catch { page = null }
+    if (cachedPage) page = cachedPage
+    else {
+      try { page = cachedPage = (await import('@/modules/navigation.js')).page } catch { page = null }
+    }
   }
   const watching = () => !!page && page.value === page.PLAYER
   if (!watching()) { askDownloadFolderOnce(); return }

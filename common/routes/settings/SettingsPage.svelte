@@ -3,6 +3,7 @@
   import { cache, caches } from '@/modules/cache.js'
   import { hideSecrets, collectExtensionSecretKeys } from '@/modules/settingsSecrets.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { capitalize, debounce } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
   import { ANDROID, COMMON, ELECTRON } from '@/modules/bridge.js'
@@ -66,6 +67,7 @@
   import SettingsModeBanner from '@/routes/settings/components/SettingsModeBanner.svelte'
   import {
     SIMPLE_SECTION_KEYS,
+    parseRequestedTab,
     resolveInitialAdvancedView,
     requestedTabToSectionKey,
     computeActiveSection
@@ -74,7 +76,7 @@
   import { modal, requestedSettingsTab } from '@/modules/navigation.js'
   import { waitingQuestions } from '@/modules/extensions/extensionQuestions.js'
   import semver from 'semver'
-  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, LayoutDashboard, CalendarDays, SlidersHorizontal } from 'lucide-svelte'
+  import { AppWindow, Puzzle, Heart, Logs, Play, Rss, LayoutDashboard, CalendarDays, SlidersHorizontal } from 'lucide-svelte'
 
   export let statusTransition = false
 
@@ -102,11 +104,6 @@
     seasonal: {
       name: 'Seasonal',
       icon: CalendarDays
-    },
-    login: {
-      name: 'Profiles',
-      icon: User,
-      action: () => modal.open(modal.PROFILE),
     },
     app: {
       name: 'App',
@@ -165,9 +162,10 @@
 
   $: if ($requestedSettingsTab) {
     const requested = $requestedSettingsTab
-    if (resolveInitialAdvancedView($settings, requested) && !advancedView) {
-      pendingAdvancedTab = requested
-      advancedView = true
+    const parsed = parseRequestedTab(requested)
+    if (resolveInitialAdvancedView($settings, requested)) {
+      pendingAdvancedTab = parsed.name
+      if (!advancedView) advancedView = true
       clearPendingAdvancedTab()
     } else if (!advancedView) {
       const targetKey = requestedTabToSectionKey(requested, groups)
@@ -281,27 +279,27 @@
 
 {#key advancedView}
 <Tabs>
-  <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column'>
+  <div class='d-flex w-full h-full position-relative bg-dark settings root flex-md-row flex-column'>
     <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
       <div class='d-flex flex-column flex-lg-shrink-0 h-lg-full w-full w-lg-300 bb-10 tab-column'>
-        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>{SUPPORTS.isPhone ? activeGroupName : 'Settings'}</div>
+        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>{$phoneLayout ? activeGroupName : 'Settings'}</div>
         <!-- An arrow move into the tab row from the settings lands on the open tab, not the one nearest by place (review of 4 Dec). -->
         <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start tab-row' data-dpad-tabs on:wheel|nonpassive={scrollTabRow}>
           {#if advancedView}
             {#each Object.values(groups) as group}
-              <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={($requestedSettingsTab || pendingAdvancedTab) === group.name} on:active={(e) => { activeGroupName = e.detail }} let:active>
-                {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
+              <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={parseRequestedTab($requestedSettingsTab || pendingAdvancedTab).name === group.name} on:active={(e) => { activeGroupName = e.detail }} let:active>
+                {@const isActive = (!$modal || !modal.length) && active}
                 <!-- A tab that is not open is dimmed by a class instead of a fixed colour, so on a TV the one the remote is on can turn bright
                      (review of 3 Dec). -->
                 <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
                   <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
-                  {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                  {#if $phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
                     <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
                   {/if}
                 </span>
                 <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
                   {group.name}
-                  {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                  {#if !$phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
                     <span class='ext-update-dot ml-5' title='Extension update available' />
                   {/if}
                 </div>
@@ -310,7 +308,7 @@
           {:else}
             {#each simpleNavEntries as [key, group] (key)}
               {@const isSection = SIMPLE_SECTION_KEYS.includes(key)}
-              {@const isActive = (isSection && (!$modal || !modal.length) && activeSimpleSection === key) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
+              {@const isActive = isSection && (!$modal || !modal.length) && activeSimpleSection === key}
               <div
                 data-dpad-active={isActive ? '' : undefined}
                 data-dpad-entry={isActive ? '' : undefined}
@@ -323,13 +321,13 @@
                 <span class='d-flex align-items-center rounded'>
                   <span class='tab-icon-wrap position-relative d-inline-flex align-items-center justify-content-center flex-shrink-0'>
                     <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
-                    {#if SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                    {#if $phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
                       <span class='ext-update-dot ext-update-dot-phone' title='Extension update available' />
                     {/if}
                   </span>
                   <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
                     {group.name}
-                    {#if !SUPPORTS.isPhone && group.name === 'Extensions' && $waitingQuestions.length}
+                    {#if !$phoneLayout && group.name === 'Extensions' && $waitingQuestions.length}
                       <span class='ext-update-dot ml-5' title='Extension update available' />
                     {/if}
                   </div>
@@ -339,7 +337,7 @@
           {/if}
         </div>
         <div class='d-none d-lg-block mt-auto settings-foot'>
-          <p class='text-muted px-20 py-10 m-0'>Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.</p>
+          <p class='text-muted px-20 py-10 m-0'>Some settings require a restart.</p>
           <p class='text-muted px-20 m-0 mb-lg-20'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</p>
         </div>
       </div>
@@ -396,7 +394,6 @@
             </div>
           </div>
         </Tab>
-        <Tab/> <!-- Skip Profile Tab -->
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
             <div class='page pb-100'>
@@ -459,17 +456,7 @@
                 </div>
               </section>
             {/each}
-            <div class='simple-end-banner bg-dark-light rounded px-20 py-15 mt-20 wm-1200 w-full d-flex flex-wrap align-items-center justify-content-between'>
-              <div class='text-muted'>Looking for a more detailed setting?</div>
-              <button
-                type='button'
-                class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap simple-end-btn'
-                use:click={() => openAdvancedView('player')}
-              >
-                <SlidersHorizontal size='1.5rem' />
-                <span>Open advanced settings</span>
-              </button>
-            </div>
+            <SettingsModeBanner mode='simple' class='mt-20 mb-0' bind:settings={$settings} onOpenAdvanced={() => openAdvancedView('player')} />
           </div>
         </div>
       {/if}
@@ -493,27 +480,27 @@
     transition: background-color 0.16s ease, color 0.16s ease;
   }
   .scroll-nav-label[data-dpad-active] > span {
-    background: rgba(255, 255, 255, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .scroll-nav-label:active > span {
-    background: rgba(255, 255, 255, 0.16);
+    background: hsla(var(--white-color-hsl), 0.16);
     color: var(--highlight-color);
   }
   @media (hover: hover) and (pointer: fine) {
     .scroll-nav-label:hover > span {
-      background: rgba(255, 255, 255, 0.08);
+      background: hsla(var(--white-color-hsl), 0.08);
       color: var(--highlight-color);
     }
     .scroll-nav-label[data-dpad-active]:hover > span {
-      background: rgba(255, 255, 255, 0.13);
+      background: hsla(var(--white-color-hsl), 0.13);
     }
   }
-  .scroll-nav-label:focus-visible > span {
-    background: rgba(255, 255, 255, 0.12);
+  :global(:root:not(.tv):not(.gamepad-nav)) .scroll-nav-label:focus-visible > span {
+    background: hsla(var(--white-color-hsl), 0.12);
     color: var(--highlight-color);
-    box-shadow: inset 0 0 0 2px var(--tertiary-color);
+    box-shadow: inset 0 0 0 2px var(--white-color) !important;
   }
-  .scroll-nav-label:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .scroll-nav-label:focus-visible {
     outline: none !important;
     box-shadow: none !important;
   }
@@ -528,10 +515,11 @@
     width: 0.65rem;
     height: 0.65rem;
     border-radius: 50%;
-    background: var(--highlight-color, var(--accent-color, #8aa4ff));
+    background: var(--highlight-color, var(--accent-color));
     opacity: 0.85;
   }
-  :global(:root.tv) :global(.tab-label:focus) .ext-update-dot {
+  :global(:root.tv) :global(.tab-label:focus) .ext-update-dot,
+  :global(:root.gamepad-nav) :global(.tab-label:focus) .ext-update-dot {
     background: var(--tv-ink-focus, #0e1015) !important;
     opacity: 1;
   }
@@ -556,7 +544,7 @@
     color: var(--dm-base-text-color) !important;
   }
   .page :global(.btn.btn-danger) {
-    color: hsl(0, 75%, 78%) !important;
+    color: var(--danger-ink) !important;
   }
   .page :global(.btn.btn-primary:not(:disabled):hover),
   .page :global(.btn.btn-secondary:not(:disabled):hover) {
@@ -565,12 +553,14 @@
   }
   .page :global(.btn.btn-danger:not(:disabled):hover) {
     background-color: hsla(var(--white-color-hsl), 0.12) !important;
-    color: hsl(0, 85%, 82%) !important;
+    color: var(--danger-ink) !important;
   }
-  /* Native Android TV: Settings buttons use quiet dark fills at rest, so primary/secondary invert to crisp solid-white pills
+  /* Native Android TV & gamepad: Settings buttons use quiet dark fills at rest, so primary/secondary invert to crisp solid-white pills
      on focus while destructive buttons (.btn-danger / .btn-danger-dim / .text-danger) turn crisp red with white ink & icons. */
   :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus) {
+  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus) {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -578,7 +568,9 @@
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
   :global(:root.tv) .page :global(.btn.btn-square.btn-primary:not(.btn-danger-dim):not(.text-danger):focus),
-  :global(:root.tv) .page :global(.btn.btn-square.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus) {
+  :global(:root.tv) .page :global(.btn.btn-square.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-primary:not(.btn-danger-dim):not(.text-danger):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus) {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -587,7 +579,10 @@
   }
   :global(:root.tv) .page :global(.btn.btn-danger:not(.btn-square):focus),
   :global(:root.tv) .page :global(.btn.btn-danger-dim:not(.btn-square):focus),
-  :global(:root.tv) .page :global(.btn.text-danger:not(.btn-square):focus) {
+  :global(:root.tv) .page :global(.btn.text-danger:not(.btn-square):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-danger:not(.btn-square):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-danger-dim:not(.btn-square):focus),
+  :global(:root.gamepad-nav) .page :global(.btn.text-danger:not(.btn-square):focus) {
     outline: none !important;
     background: #e53953 !important;
     color: #ffffff !important;
@@ -596,7 +591,10 @@
   }
   :global(:root.tv) .page :global(.btn.btn-square.btn-danger:focus),
   :global(:root.tv) .page :global(.btn.btn-square.btn-danger-dim:focus),
-  :global(:root.tv) .page :global(.btn.btn-square.text-danger:focus) {
+  :global(:root.tv) .page :global(.btn.btn-square.text-danger:focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-danger:focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-danger-dim:focus),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-square.text-danger:focus) {
     outline: none !important;
     background: #e53953 !important;
     color: #ffffff !important;
@@ -608,16 +606,27 @@
   :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
   :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
   :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)) {
+  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus svg),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus svg),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus .text-muted) {
+  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus .text-muted) {
     color: rgba(14, 16, 21, 0.7) !important;
   }
   :global(:root.tv) .page :global(.btn.btn-danger:focus svg),
   :global(:root.tv) .page :global(.btn.btn-danger-dim:focus svg),
-  :global(:root.tv) .page :global(.btn.text-danger:focus svg) {
+  :global(:root.tv) .page :global(.btn.text-danger:focus svg),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-danger:focus svg),
+  :global(:root.gamepad-nav) .page :global(.btn.btn-danger-dim:focus svg),
+  :global(:root.gamepad-nav) .page :global(.btn.text-danger:focus svg) {
     color: #ffffff !important;
   }
   /* Every tab's section headings get the same room above them. */
@@ -625,28 +634,7 @@
     margin-top: 3rem;
   }
   .settings :global(input:not(:focus):invalid) {
-    box-shadow: 0 0 0 0.2rem var(--danger-color) !important;
-  }
-  .tab-container::before {
-    content: '';
-    position: absolute;
-    bottom: -9px;
-    left: 0;
-    right: 0;
-    height: 1.2rem;
-    background: linear-gradient(to bottom, var(--dark-color), transparent);
-    pointer-events: none;
-    z-index: 100;
-  }
-  .scroll-container::before {
-    content: '';
-    position: absolute;
-    top: 28px;
-    left: 0;
-    right: 0;
-    height: 1.2rem;
-    background: linear-gradient(to bottom, var(--dark-color), transparent);
-    pointer-events: none;
+    box-shadow: 0 0 0 0.2rem var(--danger-fill) !important;
   }
   @media (min-width: 993px) {
     .bb-10 {
@@ -710,15 +698,17 @@
       margin: 0 !important;
     }
   }
-  /* Crisp, consistent surface borders on Settings inputs and unit-suffix groups. */
+  /* Crisp, consistent surface borders on Settings inputs, selects, time pickers, and unit-suffix groups. */
   .page :global(.form-control),
-  .page :global(.menu-main.menu-control) {
+  .page :global(.menu-main.menu-control),
+  .page :global(.time-main) {
     border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
     border-radius: 0.6rem;
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
   .page :global(.form-control:focus),
-  .page :global(.menu-main.menu-control:focus) {
+  .page :global(.menu-main.menu-control:focus),
+  .page :global(.time-main:focus) {
     border-color: hsla(var(--white-color-hsl), 0.28) !important;
   }
   .page :global(.input-group) {
@@ -751,17 +741,28 @@
     }
   }
 
-  /* Android Phone Settings: Active section title + scrollable icon-only tab buttons (clean R6 fill for active tab). */
+  /* Android Phone Settings: always stack column (including 844x390 landscape!) and enforce >= 36px touch targets. */
+  :global(:root.phone:not(.tv)) .settings {
+    flex-direction: column !important;
+  }
+  :global(:root.phone:not(.tv)) .settings-pages {
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+  }
+  :global(:root.phone:not(.tv)) .page :global(.btn) {
+    min-height: var(--phone-touch-min, 36px);
+  }
+  :global(:root.phone:not(.tv)) .page :global(.btn-square) {
+    min-width: var(--phone-touch-min, 36px);
+    min-height: var(--phone-touch-min, 36px);
+  }
   :global(:root.phone) .tab-container {
     position: relative !important;
     padding-top: max(8px, var(--safe-area-top, 0px)) !important;
+    padding-right: max(0px, var(--safe-area-right, 0px)) !important;
     padding-bottom: 0 !important;
     border-right: 0 !important;
     background: var(--dark-color) !important;
-  }
-  :global(:root.phone) .tab-container::before,
-  :global(:root.phone) .scroll-container::before {
-    display: none !important;
   }
   :global(:root.phone) .tab-column {
     border-bottom: 0 !important;
@@ -773,13 +774,13 @@
     font-size: 21px !important;
     line-height: 25px !important;
     font-weight: 800 !important;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
   }
   :global(:root.phone) .tab-row {
     justify-content: flex-start !important;
     overflow-x: auto !important;
     flex-wrap: nowrap !important;
-    padding: 0 14px 10px !important;
+    padding: 0 max(14px, var(--safe-area-right, 0px)) 10px 14px !important;
     gap: 6px !important;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -804,11 +805,21 @@
     justify-content: center;
     transition: background-color 0.16s ease, color 0.16s ease, transform var(--phone-tap, 95ms) ease;
   }
+  @media (max-width: 360px) {
+    :global(:root.phone) .tab-row {
+      padding: 0 max(10px, var(--safe-area-right, 0px)) 10px 10px !important;
+      gap: 5px !important;
+    }
+    :global(:root.phone) .tab-row > :global(.tab-label > span) {
+      width: 36px;
+      height: 36px;
+    }
+  }
   :global(:root.phone) .tab-row > :global(.tab-label[data-dpad-active] > span),
   :global(:root.phone) .tab-row > :global(.tab-label[aria-selected='true'] > span),
   :global(:root.phone) .tab-row > :global(.tab-label.active > span) {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .tab-row > :global(.tab-label:active > span) {
     transform: scale(0.96);
@@ -834,7 +845,7 @@
     padding-top: 0 !important;
   }
   :global(:root.phone) .settings-pages :global(.root) {
-    padding: 14px 16px !important;
+    padding: 14px max(16px, var(--safe-area-right, 0px)) max(14px, var(--safe-area-bottom, 0px)) 16px !important;
   }
   /* A tab that is not open shows its icon and name dim. */
   .tab-row :global(.tab-dim) {
@@ -843,13 +854,14 @@
   /* A TV: raise inactive tab contrast for sofa readability, give the active tab a clear pill fill even when focus moves
      into the right-hand settings cards, and turn the focused tab crisp white (review of 3 Dec + council review). */
   :global(:root.tv) .tab-row :global(.tab-dim) {
-    color: rgba(255, 255, 255, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   :global(:root.tv) .tab-row :global(.tab-label[data-dpad-active] > span) {
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.6rem;
   }
-  :global(:root.tv) .tab-row :global(.tab-label:focus .tab-dim) {
+  :global(:root.tv) .tab-row :global(.tab-label:focus .tab-dim),
+  :global(:root.gamepad-nav) .tab-row :global(.tab-label:focus .tab-dim) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   /* A list of tabs that runs taller than the screen scrolls, so its last tabs stay in reach. */
@@ -887,9 +899,6 @@
     flex: 0 0 28rem !important;
     height: 100% !important;
     border-right: .10rem var(--border-color-sp) solid !important;
-  }
-  :global(:root.tv) .tab-container::before {
-    display: none !important;
   }
   :global(:root.tv) .tab-container.pt-safe-area {
     padding-top: 2rem !important;
@@ -947,9 +956,6 @@
       height: 100% !important;
       border-right: .10rem var(--border-color-sp) solid !important;
     }
-    .tab-container::before {
-      display: none !important;
-    }
     .tab-container.pt-safe-area {
       padding-top: 2rem !important;
     }
@@ -993,11 +999,13 @@
       height: 100% !important;
     }
   }
-  /* TV Tier 4 focus for scroll-nav items (matching TabLabel). */
-  :global(:root.tv) .scroll-nav-label > span {
+  /* TV & gamepad Tier 4 focus for scroll-nav items (matching TabLabel). */
+  :global(:root.tv) .scroll-nav-label > span,
+  :global(:root.gamepad-nav) .scroll-nav-label > span {
     border-radius: var(--base-border-radius, 0.4rem) !important;
   }
-  :global(:root.tv) .scroll-nav-label:focus > span {
+  :global(:root.tv) .scroll-nav-label:focus > span,
+  :global(:root.gamepad-nav) .scroll-nav-label:focus > span {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     outline: none !important;
@@ -1005,10 +1013,13 @@
     border-radius: var(--base-border-radius, 0.4rem) !important;
   }
   :global(:root.tv) .scroll-nav-label:focus > span :global(svg),
-  :global(:root.tv) .scroll-nav-label:focus > span :global(div) {
+  :global(:root.tv) .scroll-nav-label:focus > span :global(div),
+  :global(:root.gamepad-nav) .scroll-nav-label:focus > span :global(svg),
+  :global(:root.gamepad-nav) .scroll-nav-label:focus > span :global(div) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .scroll-nav-label:focus {
+  :global(:root.tv) .scroll-nav-label:focus,
+  :global(:root.gamepad-nav) .scroll-nav-label:focus {
     outline: none !important;
     background-color: transparent !important;
     box-shadow: none !important;
@@ -1039,13 +1050,6 @@
   }
   .settings-section-body > :global(h4:first-child) {
     margin-top: 0.4rem;
-  }
-  .simple-end-banner {
-    gap: 1.2rem;
-    border: 1px solid hsla(var(--white-color-hsl), 0.08);
-  }
-  .simple-end-btn {
-    gap: 0.6rem;
   }
   :global(:root.phone) .settings-section:not(.first-section) {
     margin-top: 22px;

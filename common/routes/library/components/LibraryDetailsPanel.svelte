@@ -7,6 +7,7 @@
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { status } from '@/modules/networking.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, playRemoteEpisode, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { isOfflineCacheSupported, offlineDownloads, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
@@ -451,7 +452,7 @@
       // Asked for by hand, so search the way the torrent modal does — every host, waited
       // on, extended mirrors if nothing turns up. The library is mostly finished shows,
       // where the fast unattended path is the wrong trade.
-      const res = await grabShow({ anilistId: media.id, episode: ep, thorough: true })
+      const res = await grabShow({ anilistId: media.id, episode: ep, media })
       if (res?.picker) {
         // Nothing was taken (the group it waits for is absent, or no release would do): the
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
@@ -525,7 +526,7 @@
     .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
 
   function onEpClick (ep) {
-    if (SUPPORTS.isPhone && (available?.has?.(ep) || offlineEpisodeSet?.has?.(ep) || isRemoteAvailable(ep))) {
+    if ($phoneLayout && (available?.has?.(ep) || offlineEpisodeSet?.has?.(ep) || isRemoteAvailable(ep))) {
       onPlay(card, ep)
       return
     }
@@ -753,8 +754,8 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    background: var(--dark-color, #17191c);
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    background: var(--dark-color);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
     overflow: hidden;
   }
@@ -764,7 +765,7 @@
   .details.drawer {
     border-radius: 0;
     border: 0;
-    border-left: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-left: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
   /* Below the window's menu bar (Menubar.svelte), which spans the top of the drawer and takes its clicks. */
   .close-btn {
@@ -823,12 +824,17 @@
     width: 9rem;
     border-radius: 0.4rem;
     overflow: hidden;
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.5);
+    box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.5);
   }
   .poster :global(img) {
     aspect-ratio: 152 / 220;
     object-fit: cover;
     display: block;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster :global(img) {
+      height: 13.03rem;
+    }
   }
   .title {
     line-height: 1.2;
@@ -921,21 +927,23 @@
     }
   }
   .action-danger:not(:disabled) {
-    background: hsla(352, 68%, 42%, 0.16);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.16);
+    color: var(--danger-ink);
   }
   @media (hover: hover) {
     .action-danger:not(:disabled):hover {
-      background: hsl(352, 68%, 42%);
+      background: var(--danger-fill);
       color: hsl(var(--white-color-hsl));
     }
   }
-  :global(:root.tv) .action-danger:not(:disabled):focus {
+  :global(:root.tv) .action-danger:not(:disabled):focus,
+  :global(:root.gamepad-nav) .action-danger:not(:disabled):focus {
     background: #e53953 !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
   }
-  :global(:root.tv) .action-danger:not(:disabled):focus :global(svg) {
+  :global(:root.tv) .action-danger:not(:disabled):focus :global(svg),
+  :global(:root.gamepad-nav) .action-danger:not(:disabled):focus :global(svg) {
     color: #ffffff !important;
   }
   .action-danger:disabled {
@@ -970,7 +978,7 @@
   .episodes {
     flex: 1 1 45%;
     min-height: 16rem;
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     padding-top: 1rem;
   }
   .episodes-head {
@@ -1062,6 +1070,15 @@
   }
   :global(:root.tv) .synopsis {
     display: block;
+  }
+  :global(:root.phone:not(.tv)) .synopsis {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 17px;
   }
   :global(:root.tv) .episodes {
     flex: 0 0 auto;
@@ -1245,8 +1262,8 @@
     flex: 1 1 0;
     width: auto;
     min-width: 0;
-    height: 34px;
-    min-height: 34px;
+    height: 36px;
+    min-height: 36px;
     padding: 0 8px;
     gap: 6px;
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
@@ -1255,9 +1272,9 @@
     font-weight: 600;
   }
   :global(:root.phone) .action-icons button.btn-square::after {
-    top: -5px;
+    top: -4px;
     right: -2px;
-    bottom: -5px;
+    bottom: -4px;
     left: -2px;
   }
   :global(:root.phone) .action-icons button.btn-square :global(svg) {
@@ -1273,11 +1290,11 @@
     white-space: nowrap;
   }
   :global(:root.phone) .actions button.action-danger:not(:disabled) {
-    background: hsla(352, 68%, 42%, 0.16) !important;
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.16) !important;
+    color: var(--phone-danger-text, var(--danger-ink));
   }
   :global(:root.phone) .actions button.action-danger:not(:disabled):active {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%)) !important;
+    background: var(--phone-danger-bg, var(--danger-fill)) !important;
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .actions > .action-primary {

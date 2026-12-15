@@ -38,35 +38,37 @@
     transition: background-color 0.16s ease, color 0.16s ease;
   }
   .tab-label[data-dpad-active] > span {
-    background: rgba(255, 255, 255, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .tab-label:active > span {
-    background: rgba(255, 255, 255, 0.16);
+    background: hsla(var(--white-color-hsl), 0.16);
     color: var(--highlight-color);
   }
   @media (hover: hover) and (pointer: fine) {
     .tab-label:hover > span {
-      background: rgba(255, 255, 255, 0.08);
+      background: hsla(var(--white-color-hsl), 0.08);
       color: var(--highlight-color);
     }
     .tab-label[data-dpad-active]:hover > span {
-      background: rgba(255, 255, 255, 0.13);
+      background: hsla(var(--white-color-hsl), 0.13);
     }
   }
-  .tab-label:focus-visible > span {
-    background: rgba(255, 255, 255, 0.12);
+  :global(:root:not(.tv):not(.gamepad-nav)) .tab-label:focus-visible > span {
+    background: hsla(var(--white-color-hsl), 0.12);
     color: var(--highlight-color);
-    box-shadow: inset 0 0 0 2px var(--tertiary-color);
+    box-shadow: inset 0 0 0 2px var(--white-color) !important;
   }
-  .tab-label:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .tab-label:focus-visible {
     outline: none !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .tab-label > span {
+  :global(:root.tv) .tab-label > span,
+  :global(:root.gamepad-nav) .tab-label > span {
     border-radius: var(--base-border-radius, 0.4rem) !important;
   }
-  /* Native Android TV Tier 4 rail focus: cohesive solid white rectangle + dark ink (shadow-free inside scrolling tab rail). */
-  :global(:root.tv) .tab-label:focus > span {
+  /* Native Android TV & gamepad Tier 4 rail focus: cohesive solid white rectangle + dark ink (shadow-free inside scrolling tab rail). */
+  :global(:root.tv) .tab-label:focus > span,
+  :global(:root.gamepad-nav) .tab-label:focus > span {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     outline: none !important;
@@ -74,10 +76,13 @@
     border-radius: var(--base-border-radius, 0.4rem) !important;
   }
   :global(:root.tv) .tab-label:focus > span :global(svg),
-  :global(:root.tv) .tab-label:focus > span :global(div) {
+  :global(:root.tv) .tab-label:focus > span :global(div),
+  :global(:root.gamepad-nav) .tab-label:focus > span :global(svg),
+  :global(:root.gamepad-nav) .tab-label:focus > span :global(div) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .tab-label:focus {
+  :global(:root.tv) .tab-label:focus,
+  :global(:root.gamepad-nav) .tab-label:focus {
     outline: none !important;
     background-color: transparent !important;
     box-shadow: none !important;

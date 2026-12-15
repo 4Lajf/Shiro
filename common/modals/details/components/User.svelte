@@ -3,9 +3,11 @@
   const activePopover = writable(null)
 </script>
 <script>
+  import { Check, Pause, RotateCw, X } from 'lucide-svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { statusColorMap } from '@/modules/anime/anime.js'
+  import { followingActivityDate, followingAvatarVisual, formatFollowingActivityMeta } from '@/modules/anime/following.js'
   import { onDestroy } from 'svelte'
   import { since, capitalize, fadeIn, fadeOut, clampToViewport } from '@/modules/util.js'
   import { click, hover, focus } from '@/modules/lib/click.js'
@@ -15,8 +17,12 @@
 
   export let user = {}
   export let style = ''
+  /** Render status progress ring + compact episode/completion badge on the avatar (used in the hero strip). */
+  export let showStatus = false
+  /** Known total episode count for progress arc calculation and popover copy. */
+  export let totalEpisodes = null
 
-  const avatar = user.avatar?.large || user.avatar?.medium
+  $: avatar = user.avatar?.large || user.avatar?.medium
   // Key activePopover per component instance so the same user in the hero strip and Following rows never opens two cards at once.
   const instance = Symbol('user-popover')
   let hideTimeout
@@ -60,35 +66,106 @@
     { label: 'Mean Score', value: Helper.formatScore(statistics?.meanScore) ?? '–' },
     { label: 'Time Watched', value: watchedTime(statistics?.minutesWatched) }
   ]
+  $: activityDate = followingActivityDate(user)
+  $: updatedAgo = activityDate ? since(activityDate) : null
   $: meta = [
-    user.updatedAt ? `Last activity ${since(new Date(user.updatedAt * 1000))}` : null,
+    formatFollowingActivityMeta(user, updatedAgo),
     user.isFollower ? 'Follows you' : null
   ].filter(Boolean)
   $: statusBadge = {
     text: user.status ? Helper.statusName[user.status] : 'Not on List',
     color: user.status ? statusColorMap[user.status] : null
   }
+  $: progressBadge = user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0
+    ? (totalEpisodes > 0 ? `${user.progress}/${totalEpisodes}` : (!updatedAgo ? `Episode ${user.progress}` : null))
+    : null
   $: extraBadges = [
-    user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0 ? `Episode ${user.progress}` : null,
+    progressBadge,
+    user.status === 'COMPLETED' && user.repeat > 0 ? `${user.repeat}×` : null,
     user.status !== 'CURRENT' && user.score > 0 ? `Score ${Helper.formatListScore(user.score) ?? user.score}` : null
   ].filter(Boolean)
+  $: visual = showStatus ? followingAvatarVisual(user, totalEpisodes) : null
+  $: ringStyle = (() => {
+    if (!visual) return ''
+    if (visual.ringPercent >= 100) return 'background: var(--status-color, hsla(var(--white-color-hsl), 0.22));'
+    if (visual.ringPercent > 0) {
+      const deg = Math.round((visual.ringPercent / 100) * 360)
+      return `background: conic-gradient(var(--status-color, hsla(var(--white-color-hsl), 0.5)) 0deg ${deg}deg, hsla(var(--white-color-hsl), 0.14) ${deg}deg 360deg);`
+    }
+    return 'background: hsla(var(--white-color-hsl), 0.14);'
+  })()
+  $: faceAriaLabel = showStatus
+    ? [
+        user.name,
+        statusBadge.text,
+        user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0
+          ? (totalEpisodes > 0 ? `Episode ${user.progress} of ${totalEpisodes}` : `Episode ${user.progress}`)
+          : null
+      ].filter(Boolean).join(', ')
+    : undefined
 
   onDestroy(() => {
     clearTimeout(hideTimeout)
     if ($activePopover === instance) activePopover.set(null)
   })
 </script>
-<div class='popover face d-inline-block not-reactive rounded-circle {$$restProps.class}' style={style} use:hover={handleHover} use:focus={(state) => activePopover.set(state ? instance : null)}>
-  <button class='avatar face align-items-center justify-content-center p-0 rounded-circle bg-dark-light overflow-hidden pointer not-reactive flex-shrink-0' tabindex='-1' style='border: .2rem solid hsl(var(--dark-color-hsl));'>
-    {#if avatar}
-      <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
-    {:else}
-      <div class='align-items-center justify-content-center font-weight-bold text-white font-size-12'>{initials(user.name)}</div>
+<div
+  class='popover not-reactive {$$restProps.class || ''}'
+  class:d-inline-block={!showStatus}
+  class:d-inline-flex={showStatus}
+  class:face={!showStatus}
+  class:rounded-circle={!showStatus}
+  class:with-status={showStatus}
+  class:is-dropped={showStatus && visual?.dimmed}
+  style={style}
+  style:--status-color={showStatus ? statusBadge.color : null}
+  aria-label={faceAriaLabel}
+  use:hover={handleHover}
+  use:focus={(state) => activePopover.set(state ? instance : null)}
+>
+  <button
+    type='button'
+    class='avatar face d-flex align-items-center justify-content-center p-0 rounded-circle pointer not-reactive flex-shrink-0'
+    class:ringed={showStatus}
+    class:bg-dark-light={!showStatus}
+    class:overflow-hidden={!showStatus}
+    tabindex='-1'
+  >
+    {#if showStatus}
+      <span
+        class='ring-track rounded-circle'
+        class:muted={visual?.ringMuted}
+        style={ringStyle}
+        aria-hidden='true'
+      ></span>
     {/if}
-    {#if user.isBlocked}
-      <div class='position-absolute text-white font-size-8 font-weight-bold blocked-banner' style='top: 40%; left: -34%;'>BLOCKED</div>
-    {/if}
+    <span class='avatar-crop rounded-circle overflow-hidden d-flex align-items-center justify-content-center' class:ring-inner={showStatus}>
+      {#if avatar}
+        <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
+      {:else}
+        <span class='d-flex align-items-center justify-content-center font-weight-bold text-white font-size-12'>{initials(user.name)}</span>
+      {/if}
+      {#if user.isBlocked}
+        <span class='position-absolute text-white font-size-8 font-weight-bold blocked-banner' style='top: 40%; left: -34%;'>BLOCKED</span>
+      {/if}
+    </span>
   </button>
+  {#if showStatus && visual?.badge}
+    <span class='face-caption' class:done={visual.badge.kind === 'check'} aria-hidden='true'>
+      {#if visual.badge.kind === 'check'}
+        <Check size='1.15rem' strokeWidth={2.8} />
+      {:else if visual.badge.kind === 'repeat'}
+        <RotateCw size='0.95rem' strokeWidth={2.4} />
+      {:else if visual.badge.kind === 'pause'}
+        <Pause size='0.95rem' strokeWidth={2.4} />
+      {:else if visual.badge.kind === 'drop'}
+        <X size='1rem' strokeWidth={2.6} />
+      {/if}
+      {#if visual.badge.text}
+        <span>{visual.badge.text}</span>
+      {/if}
+    </span>
+  {/if}
   {#if $activePopover === instance}
     <!-- A long rectangle under the face: the banner with the person on it, then one line of four figures. It is moved sideways
          just enough to stay inside the window. -->
@@ -150,23 +227,112 @@
     width: var(--face-size, 3.2rem);
     height: var(--face-size, 3.2rem);
   }
+  .popover.with-status {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    width: var(--face-size, 4.4rem);
+  }
   .avatar {
+    position: relative;
+    border: .2rem solid hsl(var(--dark-color-hsl));
     transition: transform 0.2s ease;
   }
+  .avatar.ringed {
+    border: 0;
+    background: transparent;
+    overflow: hidden;
+  }
+  .ring-track {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+  .ring-track.muted {
+    opacity: 0.48;
+  }
+  .avatar-crop {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transition: opacity 0.15s ease;
+  }
+  .avatar-crop.ring-inner {
+    width: calc(100% - 0.44rem);
+    height: calc(100% - 0.44rem);
+    border: 0.18rem solid hsl(var(--dark-color-hsl));
+    background: var(--dark-color-light);
+  }
+  .popover.is-dropped .avatar-crop {
+    opacity: 0.66;
+  }
+  .popover.is-dropped:hover .avatar-crop,
+  .popover.is-dropped:focus-within .avatar-crop {
+    opacity: 1;
+  }
+  .face-caption {
+    margin-top: 0.35rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.22rem;
+    max-width: calc(var(--face-size, 4.4rem) + 0.6rem);
+    color: hsla(var(--white-color-hsl), 0.68);
+    font-size: 1.08rem;
+    font-weight: 500;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    transition: color 0.15s ease;
+  }
+  .face-caption.done {
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .popover.is-dropped .face-caption {
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .popover:hover .face-caption,
+  .popover:focus-within .face-caption {
+    color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone) .avatar-crop.ring-inner {
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    border-width: 1.5px;
+  }
+  :global(:root.phone) .face-caption {
+    margin-top: 3px;
+    font-size: 10px;
+  }
   .avatar:hover {
-    transform: translateY(-0.3rem);
+    transform: translateY(-0.25rem);
   }
-  .popover:focus-visible {
-    box-shadow: 0 0 0 .4rem var(--tertiary-color) !important;
+  :global(:root:not(.tv):not(.gamepad-nav)) .popover:not(.with-status):focus-visible {
+    box-shadow: 0 0 0 .4rem var(--white-color) !important;
   }
-  :global(:root.tv) .popover:focus {
+  :global(:root:not(.tv):not(.gamepad-nav)) .popover.with-status:focus-visible {
     outline: none !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .avatar {
+  :global(:root:not(.tv):not(.gamepad-nav)) .popover.with-status:focus-visible .avatar {
+    box-shadow: 0 0 0 .35rem var(--white-color) !important;
+  }
+  :global(:root.tv) .popover:focus,
+  :global(:root.gamepad-nav) .popover:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  :global(:root.tv) .avatar,
+  :global(:root.gamepad-nav) .avatar {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
   }
-  :global(:root.tv) .popover:focus .avatar {
+  :global(:root.tv) .popover:focus .avatar,
+  :global(:root.gamepad-nav) .popover:focus .avatar {
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(1.1);
   }
@@ -308,6 +474,39 @@
     line-height: 1.3;
     text-transform: uppercase;
     color: hsla(var(--white-color-hsl), 0.5);
+  }
+  @media (max-width: 576px) {
+    .head {
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 14px;
+      min-height: 0;
+    }
+    .portrait {
+      width: 48px;
+      height: 48px;
+    }
+    .name {
+      font-size: 17px;
+    }
+    .figures {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .figure {
+      padding: 8px 10px;
+    }
+    .figure:nth-child(odd) {
+      border-left: 0;
+    }
+    .figure:nth-child(n + 3) {
+      border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+    }
+    .figure dd {
+      font-size: 14px;
+    }
+    .figure dt {
+      font-size: 10px;
+    }
   }
   .blocked-banner {
     transform: rotate(-45deg);

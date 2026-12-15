@@ -197,15 +197,37 @@ export async function onWaitedChange (ep) {
 }
 
 let catchingUp = null
+const EXT_CATCHUP_COOLDOWN_MS = 15 * 60_000
+const EXT_CATCHUP_MAX_PER_ROUND = 8
+let extCatchUpTimer = null
+
 /**
- * Read each waited-for episode's own answer file once (no search) and act on one now delivered. At start and when the connection
- * comes back (after the PC wakes from sleep it usually does): the server keeps its change entries for days, not forever.
+ * Check whether an installed `list(query)` extension is available to handle catch-up and
+ * "Download when available" when no custom release index server is connected.
  */
-export function catchUpWaiting () {
+async function extensionListAvailable () {
+  if (typeof document === 'undefined') return false
+  try {
+    const { hasEnabledListExtension } = await import('@/modules/extensions/handler.js')
+    return await hasEnabledListExtension()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Read each waited-for episode's own answer file once (no search) when a custom release index is connected,
+ * or run paced extension-backed catch-up when a `list(query)` extension is enabled instead.
+ * Runs at start, on offline -> online reconnect, on PC wake, and periodically in extension mode.
+ * @param {{ force?: boolean }} [opts]
+ */
+export function catchUpWaiting ({ force = false } = {}) {
   if (catchingUp) return catchingUp
   catchingUp = (async () => {
+    if (!deps) return 0
     const client = releaseIndexClient()
-    if (!deps || !client) return 0
+    const useExt = !client && await extensionListAvailable()
+    if (!client && !useExt) return 0
     const entries = await listEntries()
     if (automaticDownloads()) {
       const settings = getSeasonalSettings()
@@ -228,6 +250,45 @@ export function catchUpWaiting () {
     const now = Date.now()
     const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, minEpisode: minAutoEpisode, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
     let acted = 0
+
+    if (useExt) {
+      // Extension-backed catch-up (Release Matcher etc.): report airing Watching shows to `byItself`
+      // so prior-day missed seasonal episodes are picked up even under `todayOnly: true`, and check
+      // explicitly asked ("Download when available") / opened-empty-window episodes on a 15-min cooldown.
+      const autoOn = automaticDownloads()
+      const autoPaused = isBacklogPaused()
+      let checkedCount = 0
+      for (const ep of episodes) {
+        if (checkedCount >= EXT_CATCHUP_MAX_PER_ROUND) break
+        const key = waitingKey(ep.anilistId, ep.episode)
+        const lastRead = Number(stored.readAt?.[key]) || 0
+        if (!force && lastRead > 0 && now - lastRead < EXT_CATCHUP_COOLDOWN_MS) continue
+        const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
+        if (adultRefused(ep.anilistId, entryOf?.media)) continue
+        const byHand = asked(ep.anilistId) != null
+        const waited = waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing, minEpisode: minAutoEpisode })
+        if (!waited) continue
+        if (waited === 'list' && !byHand && (!autoOn || autoPaused)) continue
+        stored = load()
+        save({ ...stored, readAt: { ...stored.readAt, [key]: now } })
+        checkedCount++
+        try {
+          if (waited === 'list' && !byHand && deps?.report) {
+            const res = await deps.report(ep)
+            if (res !== 'ignored') acted++
+          } else {
+            await deps.check({ ...ep, asked: byHand, media: byHand ? cache.getMedia(ep.anilistId) : null })
+            acted++
+          }
+        } catch (e) {
+          debug('extension catch-up episode failed', key, e)
+        }
+      }
+      debug(`extension catch-up: ${checkedCount} checked, ${acted} acted on`)
+      await refreshWaitingShows()
+      return acted
+    }
+
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
       await client.peek(target)
@@ -263,4 +324,13 @@ export function startWaitingForRelease (d) {
     if (online && wasOnline !== true) setTimeout(() => { catchUpWaiting().catch((e) => debug('catch-up failed', e)) }, wasOnline === null ? 15_000 : 5_000)
     wasOnline = online
   })
+  // Periodic extension catch-up (every 15 min) while online when no release-index event stream is connected,
+  // so "Download when available" and prior-day missed seasonal episodes continue polling continuously.
+  if (!extCatchUpTimer) {
+    extCatchUpTimer = setInterval(() => {
+      if (networkStatus.value === 'offline' || releaseIndexClient()) return
+      catchUpWaiting().catch((e) => debug('periodic extension catch-up failed', e))
+    }, EXT_CATCHUP_COOLDOWN_MS)
+    extCatchUpTimer.unref?.()
+  }
 }

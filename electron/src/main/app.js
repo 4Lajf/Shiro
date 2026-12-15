@@ -142,7 +142,11 @@ export default class App {
       allowRunningInsecureContent: false,
       enableBlinkFeatures: 'FontAccess, AudioVideoTracks',
       backgroundThrottling: false,
-      preload: join(__dirname, '/preload.js')
+      preload: join(__dirname, '/preload.js'),
+      additionalArguments: [
+        ...(development ? ['--shiru-dev'] : []),
+        ...(emulateMode ? [`--shiru-emulate=${emulateMode}`] : [])
+      ]
     },
     icon: this.icon,
     show: false
@@ -367,6 +371,24 @@ export default class App {
       if (this.destroyed) return
       e.preventDefault()
       this.destroy()
+    })
+
+    powerMonitor.on('suspend', () => {
+      if (this.destroyed) return
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.webContents.send('common:onPowerSuspend')
+        }
+      } catch (_) {}
+    })
+
+    powerMonitor.on('resume', () => {
+      if (this.destroyed) return
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.webContents.send('common:onPowerResume')
+        }
+      } catch (_) {}
     })
 
     this.createTray()
@@ -636,6 +658,10 @@ export default class App {
     // Open AniList / MyAnimeList OAuth in the user's real system browser so saved logins,
     // Google/Apple OAuth, and MAL's Google reCAPTCHA work natively; the redirect comes back
     // via the registered `shiru://alauth` / `shiru://malauth` protocol handler (guarded by signInGate).
+    // When running with an isolated `--user-data-dir=` (e.g. Mobile/TV emulation or dev profiles),
+    // `registerDefaultProtocols()` intentionally skips touching the OS `shiru://` handler, so open
+    // an isolated in-app auth window that captures the `shiru://alauth` / `shiru://malauth` redirect
+    // and returns it directly to this window.
     ipcMain.handle('common:linkAccount', async (event, url) => {
       if (!fromMainApp(event)) {
         throw new Error('common:failedAccount')
@@ -650,8 +676,50 @@ export default class App {
       if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
         throw new Error('common:failedAccount')
       }
-      await shell.openExternal(parsedUrl.toString())
-      return null
+      const isIsolatedProfile = process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
+      if (!isIsolatedProfile) {
+        await shell.openExternal(parsedUrl.toString())
+        return null
+      }
+      return await new Promise((resolve, reject) => {
+        let settled = false
+        const finish = (tokenUri, err) => {
+          if (settled) return
+          settled = true
+          try { if (!authWin.isDestroyed()) authWin.close() } catch {}
+          if (err) reject(err)
+          else resolve(tokenUri)
+        }
+        const authWin = new BrowserWindow({
+          parent: this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : undefined,
+          width: 520,
+          height: 740,
+          show: true,
+          autoHideMenuBar: true,
+          backgroundColor: '#111317',
+          title: 'Sign in',
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            partition: 'persist:shiru-oauth'
+          }
+        })
+        const cleanUa = authWin.webContents.getUserAgent()
+          .replace(/\s*Electron\/[^\s]+/gi, '')
+          .replace(/\s*Shiru\/[^\s]+/gi, '')
+        authWin.webContents.setUserAgent(cleanUa)
+        const handleCallback = (e, targetUrl) => {
+          if (typeof targetUrl === 'string' && /^shiru:\/\/(?:alauth|malauth)(?:[/?#]|$)/i.test(targetUrl)) {
+            e.preventDefault()
+            finish(targetUrl, null)
+          }
+        }
+        authWin.webContents.on('will-redirect', handleCallback)
+        authWin.webContents.on('will-navigate', handleCallback)
+        authWin.on('closed', () => finish(null, new Error('common:failedAccount')))
+        authWin.loadURL(parsedUrl.toString()).catch(() => finish(null, new Error('common:failedAccount')))
+      })
     })
 
     ipcMain.on('common:quitAndInstall', async (event) => {

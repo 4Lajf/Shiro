@@ -153,8 +153,8 @@
 <style>
   .controls-wrap {
     padding: 1.8rem 2.2rem 3rem;
-    --field-bg: rgba(255, 255, 255, 0.05);
-    --field-border: rgba(255, 255, 255, 0.12);
+    --field-bg: hsla(var(--white-color-hsl), 0.05);
+    --field-border: hsla(var(--white-color-hsl), 0.12);
     --field-radius: 0.5rem;
     --field-height: 4rem;
   }
@@ -165,7 +165,7 @@
     margin: 0 0 1.2rem;
     font-size: 1.6rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .ctrl-grid {
     display: grid;
@@ -178,22 +178,28 @@
     flex-direction: column;
     gap: 0.7rem;
     padding: 1.3rem 1.4rem;
-    border-radius: 0.65rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    border: 0;
+  }
+  :global(:root.phone:not(.tv)) .controls-wrap {
+    padding: 12px 14px 24px;
+  }
+  :global(:root.phone:not(.tv)) .ctrl-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .ctrl-label {
     margin: 0;
     font-size: 1.25rem;
     font-weight: 600;
-    color: rgba(232, 232, 234, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
   }
   .ctrl-meta {
     font-size: 1.15rem;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .ctrl-meta code {
-    color: rgba(232, 232, 234, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
     font-size: 1.15rem;
   }
 </style>

@@ -1,7 +1,8 @@
 <script>
   import { onDestroy } from 'svelte'
-  import { Trash2, Server } from 'lucide-svelte'
+  import { Trash2, Server, MoreVertical } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
 
   export let episode = 1
   export let title = ''
@@ -43,7 +44,7 @@
 
   function handleClick () {
     if (blank || !aired) return
-    if (SUPPORTS.isPhone || SUPPORTS.isTV) {
+    if ($phoneLayout || SUPPORTS.isTV) {
       onSelect()
       return
     }
@@ -55,7 +56,7 @@
   }
 
   function handleDblClick () {
-    if (blank || !aired || SUPPORTS.isPhone) return
+    if (blank || !aired || $phoneLayout) return
     if (clickTimer) {
       clearTimeout(clickTimer)
       clickTimer = null
@@ -165,6 +166,16 @@
       <Trash2 size='1.4rem' />
     </button>
   {/if}
+  {#if $phoneLayout && !blank && !notAired}
+    <button
+      type='button'
+      class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-more'
+      aria-label='More options for episode {episode}'
+      on:click={handleContextMenu}
+    >
+      <MoreVertical size='1.5rem' />
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -176,18 +187,18 @@
     width: 100%;
     padding-right: 0.5rem;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.03);
-    color: rgba(255, 255, 255, 0.9);
+    background: hsla(var(--white-color-hsl), 0.03);
+    color: hsla(var(--white-color-hsl), 0.9);
     min-height: 3.8rem;
     transition: background-color 0.12s ease, opacity 0.14s ease;
   }
   @media (hover: hover) {
     .ep-card:hover:not(.disabled) {
-      background: hsla(0, 0%, 100%, 0.07);
+      background: hsla(var(--white-color-hsl), 0.07);
     }
   }
   :global(:root.phone) .ep-card:active:not(.disabled) {
-    background: hsla(0, 0%, 100%, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .ep-card.blank {
     background: transparent;
@@ -220,12 +231,14 @@
     transform: none !important;
   }
   /* Native Android TV Tier 5 episode row inside LibraryDetailsPanel (lifts dimmed rows to full opacity on focus). */
-  :global(:root.tv) .ep-card:focus-within {
+  :global(:root.tv) .ep-card:focus-within,
+  :global(:root.gamepad-nav) .ep-card:focus-within {
     opacity: 1 !important;
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
     box-shadow: none;
   }
-  :global(:root.tv) .ep-main:focus {
+  :global(:root.tv) .ep-main:focus,
+  :global(:root.gamepad-nav) .ep-main:focus {
     outline: none !important;
     box-shadow: none !important;
   }
@@ -236,10 +249,10 @@
     font-size: 1.4rem;
     text-align: right;
     font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
   }
   .ep-card.watched .ep-num {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   .ep-title {
     font-size: 1.3rem;
@@ -248,14 +261,14 @@
   }
   .ep-title-missing {
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.35);
+    color: hsla(var(--white-color-hsl), 0.35);
   }
   .ep-delete {
     width: 2.8rem;
     height: 2.8rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   /* A finger: taller episode rows and a bigger delete button, easy to hit apart (phone look of 3 Dec; rows were 33 pixels). */
@@ -270,29 +283,31 @@
   }
   @media (hover: hover) {
     .ep-delete:hover {
-      background: hsl(352, 68%, 42%);
+      background: var(--danger-fill);
       color: hsl(var(--white-color-hsl));
     }
   }
-  :global(:root.tv) .ep-delete:focus {
+  :global(:root.tv) .ep-delete:focus,
+  :global(:root.gamepad-nav) .ep-delete:focus {
     background: #e53953 !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
   }
-  :global(:root.tv) .ep-delete:focus :global(svg) {
+  :global(:root.tv) .ep-delete:focus :global(svg),
+  :global(:root.gamepad-nav) .ep-delete:focus :global(svg) {
     color: #ffffff !important;
   }
   .ep-progress {
     margin-top: 0.35rem;
     height: 0.3rem;
     border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.1);
+    background: hsla(var(--white-color-hsl), 0.1);
     overflow: hidden;
   }
   .ep-progress-fill {
     height: 100%;
     border-radius: inherit;
-    background: var(--disk-color, #f2c12e);
+    background: var(--disk-color, var(--warning-color));
     transition: width 0.25s ease;
   }
   /* The progress bar's colours (EpisodeBar): amber on disk, the aired track's grey for an empty slot. */
@@ -301,11 +316,11 @@
     height: 0.9rem;
     margin: 0 0.5rem;
     border-radius: 50%;
-    background: var(--disk-color, #f2c12e);
+    background: var(--disk-color, var(--warning-color));
   }
   .ep-dot-empty {
     background: transparent;
-    box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 0 0 0.15rem hsla(var(--white-color-hsl), 0.24);
   }
   .ep-remote-pill {
     display: inline-flex;
@@ -319,19 +334,19 @@
     line-height: 1;
     white-space: nowrap;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--current-color, #3db4f2) 20%, transparent);
-    color: var(--current-color, #3db4f2);
-    color: color-mix(in srgb, var(--current-color, #3db4f2) 55%, #ffffff);
+    background: color-mix(in srgb, var(--current-color) 20%, transparent);
+    color: var(--current-color);
+    color: color-mix(in srgb, var(--current-color) 55%, hsl(var(--white-color-hsl)));
   }
   .ep-note {
     font-size: 1.1rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    color: rgba(255, 255, 255, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
   .ep-note-warn {
-    color: var(--disk-color, #f2c12e);
+    color: var(--disk-color, var(--warning-color));
   }
   /* A finger: "Not aired" readable on a phone (it was 9.5 pixels; review of 4 Dec). */
   @media (pointer: coarse) {
@@ -389,7 +404,7 @@
     color: hsla(var(--white-color-hsl), 0.6);
   }
   :global(:root.phone) .ep-card.watched .ep-num {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   :global(:root.phone) .ep-title {
     font-size: 13px;
@@ -405,37 +420,53 @@
     color: hsla(var(--white-color-hsl), 0.56);
   }
   :global(:root.phone) .ep-progress-fill {
-    background: var(--disk-color, #f2c12e);
+    background: var(--disk-color, var(--warning-color));
   }
   :global(:root.phone) .ep-note-warn {
-    color: var(--disk-color, #f2c12e);
+    color: var(--disk-color, var(--warning-color));
   }
-  :global(:root.phone) .ep-delete {
+  :global(:root.phone) .ep-delete,
+  :global(:root.phone) .ep-more {
     position: relative;
     width: 36px;
     height: 36px;
-    margin-left: 4px;
+    margin-left: 2px;
     border-radius: 0.4rem !important;
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    background: transparent !important;
     scale: 1 !important;
     transition: background-color 0.12s ease, transform 95ms ease;
   }
-  :global(:root.phone) .ep-delete :global(svg) {
+  :global(:root.phone) .ep-delete {
+    color: var(--phone-danger-text, var(--danger-ink));
+  }
+  :global(:root.phone) .ep-more {
+    color: hsla(var(--white-color-hsl), 0.65);
+  }
+  :global(:root.phone) .ep-delete :global(svg),
+  :global(:root.phone) .ep-more :global(svg) {
     width: 16px;
     height: 16px;
   }
-  :global(:root.phone) .ep-delete:active {
+  :global(:root.phone) .ep-delete:active,
+  :global(:root.phone) .ep-more:active {
     background: var(--gray-color-light) !important;
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
     transform: scale(0.9);
+  }
+  :global(:root.phone) .ep-delete:active {
+    color: var(--phone-danger-text, var(--danger-ink));
+  }
+  :global(:root.phone) .ep-more:active {
+    color: hsl(var(--white-color-hsl));
   }
   @media (prefers-reduced-motion: reduce) {
     :global(:root.phone) .ep-main:not(:disabled):active,
-    :global(:root.phone) .ep-delete:active {
+    :global(:root.phone) .ep-delete:active,
+    :global(:root.phone) .ep-more:active {
       transform: none;
     }
   }
-  :global(:root.phone) .ep-delete::after {
+  :global(:root.phone) .ep-delete::after,
+  :global(:root.phone) .ep-more::after {
     content: '';
     position: absolute;
     top: -4px;

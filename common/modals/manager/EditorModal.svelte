@@ -56,15 +56,29 @@
     modal.open(modal.FILE_EDITOR, writable(search))
   }
 </script>
-<SoftModal class='w-full mt-safe-area mx-20 h-full rounded scrollbar-none bg-very-dark' bind:showModal={$modal[modal.FILE_EDITOR]} {close} id={modal.FILE_EDITOR}>
-  <div class='d-flex mt-10'>
-    <div class='details'>
-      <h3 class='mb-0 font-weight-bold text-white title font-size-24 ml-20 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
-      <h4 class='mb-0 text-muted title font-size-12 ml-20 line-height-1'>{$asked?.fileEditNote ?? 'The series that is currently playing.'}</h4>
+<SoftModal class='file-editor-sheet w-full mt-safe-area mx-20 h-full rounded scrollbar-none bg-very-dark' bind:showModal={$modal[modal.FILE_EDITOR]} {close} id={modal.FILE_EDITOR}>
+  <div class='d-flex align-items-start mt-10 px-15 px-md-20 gap-10'>
+    <div class='details flex-1 mw-0'>
+      <h3 class='mb-0 font-weight-bold text-white title font-size-24 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
+      <h4 class='mb-0 mt-5 text-muted title font-size-12 line-height-1'>{$asked?.fileEditNote ?? 'The series that is currently playing.'}</h4>
     </div>
-    <button type='button' class='btn btn-square ml-auto mr-20 d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square ml-auto d-flex align-items-center justify-content-center rounded flex-shrink-0 fe-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
   {#if asked}
     <SearchPage {key} search={asked}/>
   {/if}
 </SoftModal>
+
+<style>
+  :global(:root.phone:not(.tv)) :global(.file-editor-sheet) {
+    margin: 0 !important;
+    border-radius: 0 !important;
+    padding-top: max(8px, var(--safe-area-top, 0px)) !important;
+    padding-bottom: max(0px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .fe-close-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+</style>

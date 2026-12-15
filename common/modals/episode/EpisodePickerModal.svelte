@@ -110,17 +110,17 @@
   }
 </script>
 
-<SoftModal class='m-0 w-full wm-600 rounded bg-very-dark mx-20' bind:showModal={$modal[modal.EPISODE_PICKER]} {close} id={modal.EPISODE_PICKER}>
+<SoftModal class='episode-picker-sheet m-0 w-full wm-600 rounded bg-very-dark mx-20' bind:showModal={$modal[modal.EPISODE_PICKER]} {close} id={modal.EPISODE_PICKER}>
   {#if target}
-    <div class='d-flex align-items-start mt-10 mb-10'>
-      <div class='ml-20 mw-0'>
+    <div class='d-flex align-items-start mt-10 mb-10 px-15 px-md-20 gap-10'>
+      <div class='flex-1 mw-0'>
         <h3 class='mb-0 font-weight-bold text-white font-size-20 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
         <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name} data-tip-overflow>{target.name}</p>
         {#if media}
           <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
         {/if}
       </div>
-      <button type='button' class='btn btn-square ml-auto mr-20 d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={close}>
+      <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square ml-auto d-flex align-items-center justify-content-center rounded flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
         <X size='1.7rem' strokeWidth='3' />
       </button>
     </div>
@@ -205,5 +205,25 @@
   .episode-choice.current {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
+  }
+  :global(:root.phone:not(.tv)) :global(.episode-picker-sheet) {
+    margin: 0 12px !important;
+    max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
+    max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
+  }
+  :global(:root.phone:not(.tv)) .ep-close-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .episode-choice {
+    min-height: 40px;
+    height: 40px;
+    font-size: 13.5px;
+  }
+  :global(:root.phone:not(.tv)) .picker-body {
+    padding-left: 15px !important;
+    padding-right: 15px !important;
+    padding-bottom: max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
   }
 </style>

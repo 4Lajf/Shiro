@@ -3,23 +3,48 @@
   export let description = ''
   /** When true, title/description stack above the controls (full-width forms). */
   export let stacked = false
+  /** Set false to hide an optional `below` slot without leaving empty vertical spacing. */
+  export let showBelow = true
 </script>
-<div class='setting-card bg-dark-light rounded px-20 py-10 d-flex mb-15 wm-1200 w-full {stacked ? "stacked" : ""} {$$restProps.class || ""}'>
-  <div class='setting-copy'>
-    <div class='font-size-16 font-weight-semi-bold'>
-      {title}
+<div class='setting-card bg-dark-light rounded px-20 py-10 d-flex mb-15 wm-1200 w-full {stacked ? "stacked" : ""} {$$slots.below && showBelow && !stacked ? "has-below" : ""} {$$restProps.class || ""}'>
+  {#if $$slots.below && showBelow && !stacked}
+    <div class='setting-head'>
+      <div class='setting-copy'>
+        <div class='font-size-16 font-weight-semi-bold'>
+          {title}
+        </div>
+        {#if description}
+          <div class='text-muted pre-wrap'>
+            {description}
+          </div>
+        {/if}
+      </div>
+      <div class='setting-control flex-shrink-0'>
+        <slot />
+      </div>
     </div>
-    <div class='text-muted pre-wrap'>
-      {description}
+    <div class='setting-below'>
+      <slot name='below' />
     </div>
-  </div>
-  {#if stacked}
-    <slot />
   {:else}
-    <!-- Every card's control sits in one column of the same width, and fills it (owner 2026-11-09: no uneven inputs). -->
-    <div class='setting-control flex-shrink-0'>
-      <slot />
+    <div class='setting-copy'>
+      <div class='font-size-16 font-weight-semi-bold'>
+        {title}
+      </div>
+      {#if description}
+        <div class='text-muted pre-wrap'>
+          {description}
+        </div>
+      {/if}
     </div>
+    {#if stacked}
+      <slot />
+    {:else}
+      <!-- Every card's control sits in one column of the same width, and fills it (owner 2026-11-09: no uneven inputs). -->
+      <div class='setting-control flex-shrink-0'>
+        <slot />
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -29,6 +54,19 @@
     align-items: stretch;
     justify-content: space-between;
     min-width: 0;
+  }
+  .setting-head {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    min-width: 0;
+    width: 100%;
+  }
+  .setting-below {
+    margin-top: 1.1rem;
+    min-width: 0;
+    width: 100%;
   }
   .setting-copy {
     min-width: 0;
@@ -42,12 +80,31 @@
     width: 100%;
     min-width: 0;
   }
+  @supports not (container-type: inline-size) {
+    @media (min-width: 700px) {
+      .setting-card:not(.stacked):not(.has-below),
+      .setting-head {
+        flex-direction: row;
+        align-items: center;
+      }
+      .setting-card:not(.stacked):not(.has-below) > .setting-copy,
+      .setting-head > .setting-copy {
+        margin-bottom: 0;
+      }
+      .setting-control {
+        width: 28rem;
+        margin-left: 3rem;
+      }
+    }
+  }
   @container (min-width: 560px) {
-    .setting-card:not(.stacked) {
+    .setting-card:not(.stacked):not(.has-below),
+    .setting-head {
       flex-direction: row;
       align-items: center;
     }
-    .setting-card:not(.stacked) > .setting-copy {
+    .setting-card:not(.stacked):not(.has-below) > .setting-copy,
+    .setting-head > .setting-copy {
       margin-bottom: 0;
     }
     .setting-control {
@@ -80,6 +137,14 @@
     width: 100%;
     max-width: 100%;
   }
+  @supports not (container-type: inline-size) {
+    @media (min-width: 700px) {
+      .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
+      .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+        width: 28rem;
+      }
+    }
+  }
   @container (min-width: 560px) {
     .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
     .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
@@ -91,15 +156,18 @@
     border-radius: var(--base-border-radius, 0.4rem) !important;
     transition: background-color 120ms ease;
   }
-  :global(:root.tv) .setting-card:focus-within {
+  :global(:root.tv) .setting-card:focus-within,
+  :global(:root.gamepad-nav) .setting-card:focus-within {
     background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .setting-card:focus-within .setting-copy > .font-size-16 {
+  :global(:root.tv) .setting-card:focus-within .setting-copy > .font-size-16,
+  :global(:root.gamepad-nav) .setting-card:focus-within .setting-copy > .font-size-16 {
     color: var(--tv-lit-text, #ffffff) !important;
   }
-  :global(:root.tv) .setting-card:focus-within .setting-copy > .text-muted {
-    color: rgba(255, 255, 255, 0.8) !important;
+  :global(:root.tv) .setting-card:focus-within .setting-copy > .text-muted,
+  :global(:root.gamepad-nav) .setting-card:focus-within .setting-copy > .text-muted {
+    color: hsla(var(--white-color-hsl), 0.8) !important;
   }
 
   /* Android Phone: compact PC-styled cards with inline right-aligned switches (no dangling On/Off text). */
@@ -114,52 +182,63 @@
     font-size: 14px !important;
     line-height: 19px !important;
     font-weight: 600 !important;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
   }
   :global(:root.phone) .setting-card .setting-copy > .text-muted {
     font-size: 12px !important;
     line-height: 16.5px !important;
     margin-top: 2px;
-    color: hsla(0, 0%, 100%, 0.56) !important;
+    color: hsla(var(--white-color-hsl), 0.56) !important;
   }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) {
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
+  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) {
     flex-direction: row !important;
     align-items: center !important;
     gap: 12px;
   }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy {
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
+  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
     flex: 1 1 auto;
     margin-bottom: 0 !important;
   }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control {
+  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
+  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
     width: auto !important;
     flex-shrink: 0;
   }
-  /* Only hide redundant "On"/"Off" text on direct-child toggle cards, never on nested labeled switches inside multi-control cards. */
-  :global(:root.phone) .setting-control > :global(.custom-switch > label) {
-    font-size: 0 !important;
-    padding-left: 36px !important;
-    min-height: 20px !important;
-    line-height: 20px !important;
+  /* Only hide redundant "On"/"Off" text when :has() puts the switch inline (protects WebView 80-104 from bare unlabeled toggles). */
+  @supports selector(:has(*)) {
+    :global(:root.phone) .setting-control > :global(.custom-switch > label) {
+      font-size: 0 !important;
+      padding-left: 36px !important;
+      min-height: 36px !important;
+      line-height: 36px !important;
+    }
   }
   @media (max-width: 575px) {
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) {
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
+    .setting-head:has(> .setting-control > .custom-switch) {
       flex-direction: row;
       align-items: center;
       gap: 12px;
     }
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy {
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
+    .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
       flex: 1 1 auto;
       margin-bottom: 0;
     }
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control {
+    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
+    .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
       width: auto;
       flex-shrink: 0;
     }
-    .setting-control > :global(.custom-switch > label) {
-      font-size: 0 !important;
-      padding-left: 38px !important;
-      min-height: 22px;
+    @supports selector(:has(*)) {
+      .setting-control > :global(.custom-switch > label) {
+        font-size: 0 !important;
+        padding-left: 38px !important;
+        min-height: 36px;
+        line-height: 36px;
+      }
     }
   }
 </style>

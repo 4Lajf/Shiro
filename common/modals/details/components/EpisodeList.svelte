@@ -4,6 +4,7 @@
   import { humanDay, windowsDate } from '@/modules/humanDate.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { createListener, past } from '@/modules/util.js'
 
   const episodeRx = /Episode (\d+) - (.*)/
@@ -385,7 +386,7 @@
           return null
         }
         const zeroEpMatch = findZeroEpisode(title, mappings?.episodes)
-        zeroSummary = zeroEpMatch?.summary || zeroEpMatch?.[0]?.summary || zeroEpMatch?.overview || zeroEpMatch?.[0]?.overview || 'Episode 0: a prequel, prologue or teaser that may matter to the story.'
+        zeroSummary = zeroEpMatch?.summary || zeroEpMatch?.[0]?.summary || zeroEpMatch?.overview || zeroEpMatch?.[0]?.overview || null
         lastDuration = zeroEpMatch?.length || zeroEpMatch?.[0]?.length || lastDuration
       }
       if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || newTitle?.['x-jat'] || (typeof oldTitle === 'string' ? oldTitle : ''))) {
@@ -507,7 +508,8 @@
     }, 120)
   }
   function stayOnCard (event) {
-    if (!SUPPORTS.isTV || event.key !== 'ArrowRight' || event.target !== event.currentTarget) return
+    const spatial = SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))
+    if (!spatial || event.key !== 'ArrowRight' || event.target !== event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
   }
@@ -528,7 +530,7 @@
   }
   /** Long-press on Phone opens the same episode action sheet as the three-dot button; PC/TV right-click keeps release search. */
   function handleEpisodeContextMenu (episode, zeroEpisode, name, unreleased) {
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       if (unreleased) return
       try { navigator.vibrate?.(18) } catch {}
       openEpisodeSheet(episode, zeroEpisode, name)
@@ -640,7 +642,7 @@
                       : (media.status === 'FINISHED' ? 'Released' : '–')))))}
             {@const largeCard = Boolean(image)}
             {@const thumbImages = [...new Set([image, media?.bannerImage, media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_episode.jpg'].filter(Boolean))]}
-            {#if SUPPORTS.isPhone}
+            {#if $phoneLayout}
               <div class='ep-item content-visibility-auto' class:is-completed={completed} class:is-target={target} class:is-unreleased={unreleased}>
                 <div
                   role='button'
@@ -659,7 +661,7 @@
                     <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages} />
                     {#if resolvedHash}
                       <div class='ep-torrent-overlay torrent-button-container'>
-                        <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-30 w-30' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
+                        <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent ep-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
                       </div>
                     {/if}
                   </div>
@@ -687,6 +689,11 @@
                         </button>
                       {/if}
                     </div>
+                    {#if cleanSummary}
+                      <div class='ep-phone-summary' class:text-spoiler={!unreleased && isSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)} class:is-unreleased={unreleased}>
+                        {cleanSummary}
+                      </div>
+                    {/if}
                     <div class='ep-track' aria-hidden='true'>
                       <div class='ep-thumb-progress-fill' style='width: {completed ? 100 : (progress || 0)}%'></div>
                     </div>
@@ -716,9 +723,7 @@
                   class:not-reactive={!$reactive}
                   class:smallCard={!largeCard}
                   class:android={SUPPORTS.isAndroid}
-                  class:border={hasFiller}
-                  class:bg-black={completed}
-                  class:border-secondary={hasFiller}
+                  class:bg-dark-dim={completed}
                   class:bg-dark-light={!completed && !target}
                   class:bg-dark-very-light={!completed && target}
                   use:click={() => play(media, episode)}
@@ -737,7 +742,7 @@
                       {#if resolvedHash}
                         <div class='position-relative torrent-button-container'>
                           <div class='position-absolute top-0 right-0 text-danger icon-padding icon-shadow'>
-                            <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                            <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                           </div>
                         </div>
                       {/if}
@@ -749,13 +754,13 @@
                     </div>
                   {/if}
                   {#if hasFiller}
-                    <div class='position-absolute bottom-0 right-0 bg-secondary py-5 px-10 text-dark rounded-top rounded-left font-weight-bold'>
+                    <div class='ep-filler-badge position-absolute bottom-0 right-0 py-5 px-10 font-weight-bold'>
                       {filler?.filler ? 'Filler' : 'Recap'}
                     </div>
                   {/if}
                   {#if !image && resolvedHash}
                     <div class='position-absolute bottom-0 right-0 mr-5 mb-5 text-danger icon-shadow torrent-button-container' class:mb-30={hasFiller}>
-                      <TorrentButton class='btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                      <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                     </div>
                   {/if}
                   <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>
@@ -784,10 +789,10 @@
                     <div class='ep-date font-size-12 mt-auto' class:mb-5={dubAiring} class:mb-10={!dubAiring}>
                       {#if dubAiring}
                         <div class='d-inline-flex flex-row date-row align-items-center' class:lg-label={image}>
-                          <div class='mr-5 py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
+                          <div class='mr-5 py-5 px-10 text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:text-white={dubAiring.delayed} class:text-dark={!dubAiring.delayed} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
                             Dub: {dubAiring.text}
                           </div>
-                          <div class='py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
+                          <div class='py-5 px-10 text-white text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
                             Sub: {subDateText}
                           </div>
                         </div>
@@ -841,7 +846,7 @@
   {/await}
 </div>
 
-{#if SUPPORTS.isPhone}
+{#if $phoneLayout}
   <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={() => { sheetFor = null }}>
     {#if sheetFor}
       <div class='ep-sheet'>
@@ -918,17 +923,20 @@
     opacity: 1;
   }
   /* The focus ring is drawn above the episode picture, which otherwise covered its left side (review of 4 Dec). */
-  .episode-card:focus-visible::after {
+  :global(:root:not(.tv):not(.gamepad-nav)) .episode-card:focus-visible::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border-radius: inherit;
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    box-shadow: inset 0 0 0 .4rem var(--white-color);
     pointer-events: none;
     z-index: 2;
   }
   .border {
-    --dm-border-color: white;
+    --dm-border-color: hsl(var(--white-color-hsl));
   }
   .progress {
     height: .2rem;
@@ -1025,20 +1033,29 @@
     .ep-summary { font-size: 1.4rem !important; }
     .ep-date { font-size: 1.3rem !important; }
   }
-  :global(:root.tv) .scale {
+  :global(:root.tv) .scale,
+  :global(:root.gamepad-nav) .scale {
     content-visibility: visible;
   }
-  :global(:root.tv) .scale.opacity-half:focus-within {
+  :global(:root.tv) .scale:focus-within,
+  :global(:root.gamepad-nav) .scale:focus-within {
+    position: relative;
+    z-index: 6;
+  }
+  :global(:root.tv) .scale.opacity-half:focus-within,
+  :global(:root.gamepad-nav) .scale.opacity-half:focus-within {
     opacity: 1 !important;
   }
-  :global(:root.tv) .episode-card:focus::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 .4rem var(--tv-surface-focus, #f4f6fb);
-    pointer-events: none;
-    z-index: 2;
+  /* Border-free native episode card focus highlight (no heavy white outline ring). */
+  :global(:root.tv) .episode-card:focus,
+  :global(:root.gamepad-nav) .episode-card:focus {
+    outline: none !important;
+    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: var(--tv-shadow-card) !important;
+  }
+  :global(:root.tv) .episode-card:focus::after,
+  :global(:root.gamepad-nav) .episode-card:focus::after {
+    content: none !important;
   }
   :global(:root.tv) .ep-summary, :global(:root.tv) .ep-date { font-size: 1.4rem !important; }
   @media (hover: none) and (pointer: none) {
@@ -1138,13 +1155,15 @@
     border-radius: .3rem;
     background: var(--dark-color-very-light);
   }
-  :global(:root.tv) button.pg:focus {
+  :global(:root.tv) button.pg:focus,
+  :global(:root.gamepad-nav) button.pg:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) button.pg:focus :global(svg) {
+  :global(:root.tv) button.pg:focus :global(svg),
+  :global(:root.gamepad-nav) button.pg:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 
@@ -1186,8 +1205,8 @@
   .ep-thumb {
     position: relative;
     flex: none;
-    width: 120px;
-    min-width: 120px;
+    width: clamp(92px, 30vw, 120px);
+    min-width: clamp(92px, 30vw, 120px);
     height: auto;
     min-height: 68px;
     align-self: stretch;
@@ -1208,12 +1227,31 @@
     object-position: center 22%;
     display: block;
   }
-  .ep-torrent-overlay {
+  .episode-card .ep-torrent-overlay.torrent-button-container {
     position: absolute;
-    top: .3rem;
-    right: .3rem;
+    top: 4px;
+    right: 4px;
     z-index: 2;
     opacity: 1;
+  }
+  .ep-torrent-overlay :global(.ep-torrent-btn) {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  .ep-phone-summary {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 11.5px;
+    line-height: 15px;
+    color: hsla(var(--white-color-hsl), 0.68);
+  }
+  .ep-phone-summary.is-unreleased {
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-weight: 600;
   }
   .ep-body {
     flex: 1 1 0;
@@ -1251,7 +1289,7 @@
     padding: .15rem .55rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-size: 10.5px;
     font-weight: 700;
     line-height: 1.2;
@@ -1266,6 +1304,11 @@
     line-height: 1.2;
     color: hsla(var(--white-color-hsl), 0.52);
     font-variant-numeric: tabular-nums;
+  }
+  .ep-filler-badge {
+    background: var(--warning-color);
+    color: hsl(var(--dark-color-hsl));
+    border-radius: var(--base-border-radius, 0.4rem) 0 0 0;
   }
   .ep-chip-sub,
   .ep-chip-dub {
@@ -1285,19 +1328,18 @@
     background: var(--gray-color-light);
   }
   .ep-chip-dub.is-delayed {
-    color: #f8b4be;
-    color: color-mix(in srgb, var(--danger-color) 40%, #fff);
+    color: var(--danger-ink);
   }
   .phone-ep-picker-btn {
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
-    margin: -6px -2px -6px 0;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    margin: -6px -4px -6px 0;
     padding: 0;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.65);
+    color: hsla(var(--white-color-hsl), 0.65);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1305,7 +1347,7 @@
   }
   .phone-ep-picker-btn:active {
     background: var(--gray-color-light);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .ep-track {
     height: 3px;
@@ -1316,7 +1358,7 @@
   }
   .ep-thumb-progress-fill {
     height: 100%;
-    background: var(--tertiary-color, #4e84eb);
+    background: var(--tertiary-color);
   }
   .ep-meta-dur::before {
     content: '·';
@@ -1335,7 +1377,7 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
     font-size: 13.5px;
     font-weight: 500;
     text-align: left;
@@ -1347,7 +1389,7 @@
     background: var(--gray-color-light);
   }
   .ep-sheet-row :global(.ep-sheet-icon) {
-    color: hsla(0, 0%, 100%, 0.65);
+    color: hsla(var(--white-color-hsl), 0.65);
     flex-shrink: 0;
   }
 
@@ -1377,8 +1419,12 @@
     }
   }
   :global(:root.phone) .ep-pager {
-    --pg-size: 28px;
+    --pg-size: 36px;
     padding: 0;
+  }
+  :global(:root.phone) .ep-pager .pg {
+    min-width: 36px;
+    height: 36px;
   }
   :global(:root.phone) .pager-bar {
     border: 0;

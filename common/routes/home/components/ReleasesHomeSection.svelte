@@ -6,6 +6,7 @@
   import { search } from '@/modules/sections.js'
   import { click, dragScroll } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { settings } from '@/modules/settings.js'
   import {
     CAROUSEL_LOADABLE_LENGTH as loadableLength,
@@ -46,7 +47,7 @@
         observer.unobserve(element)
         ensureLoaded(activeSection)
       }
-    }, { threshold: 0, rootMargin: '200px' })
+    }, { threshold: 0, rootMargin: '500px' })
     observer.observe(element)
     return { destroy () { observer.disconnect() } }
   }
@@ -85,12 +86,12 @@
   })
 </script>
 
-<span class='d-flex px-20 align-items-center text-decoration-none release-head' use:deferredLoad>
+<span class='d-flex px-20 align-items-center text-decoration-none release-head' use:deferredLoad on:focusin={() => { sectionVisible = true; ensureLoaded(activeSection) }}>
   <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !SUPPORTS.isPhone} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
+  <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
 </span>
 
 <div class='position-relative isRSS'>
@@ -149,7 +150,8 @@
     margin: -0.3rem -0.9rem;
     transition: background-color 120ms ease, color 120ms ease;
   }
-  :global(:root.tv) .title-btn:focus {
+  :global(:root.tv) .title-btn:focus,
+  :global(:root.gamepad-nav) .title-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -161,14 +163,20 @@
     gap: 8px;
   }
   :global(:root.phone) .title-btn {
+    position: relative;
     font-size: 16px !important;
     line-height: 22px;
-    color: rgba(255, 255, 255, 0.92) !important;
+    color: hsla(var(--white-color-hsl), 0.92) !important;
     padding: 0 !important;
     margin: 0 !important;
   }
   :global(:root.phone) .title-btn::after {
-    display: none;
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -6px;
+    bottom: -8px;
+    left: -6px;
   }
   :global(:root.phone) .release-carousel-arrow {
     display: none !important;
@@ -177,6 +185,7 @@
     min-height: 0;
     padding-left: 9px !important;
     padding-right: 14px !important;
+    padding-bottom: 0 !important;
   }
   :global(:root.phone) .gallery::after {
     width: 36px;

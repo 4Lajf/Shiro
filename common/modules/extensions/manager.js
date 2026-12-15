@@ -12,7 +12,15 @@ import { wrap } from 'comlink'
 import { parse } from 'tldts'
 import Debug from 'debug'
 import { SHIRU_SOURCE_KEY } from '@/modules/extensions/shiruSource.js'
-import { DEFAULT_EXTENSION_SOURCES, SEEDED_DEFAULT_SOURCES_KEY, normalizeDefaultSourceUrl, pendingDefaultSources } from '@/modules/extensions/defaultSources.js'
+import {
+  ANIME_INDEX_EXTENSION_REPO,
+  DEFAULT_EXTENSION_SOURCES,
+  SEEDED_DEFAULT_SOURCES_KEY,
+  hasExtensionFromSource,
+  keysForExtensionSource,
+  normalizeDefaultSourceUrl,
+  pendingDefaultSources
+} from '@/modules/extensions/defaultSources.js'
 const debug = Debug('ui:extension-manager')
 
 /** @type {RegExp} */
@@ -457,8 +465,6 @@ class ExtensionManager {
   loadingExtensions = new Map()
   /** @type {Map<string, {source: string, generation: object}>} */
   #loadingExtensionSources = new Map()
-  /** @type {boolean} */
-  #defaultSourcesEnabled = false
   /** @type {Promise<boolean> | null} */
   #seedingDefaultSources = null
 
@@ -538,7 +544,6 @@ class ExtensionManager {
       }
       if (value === 'offline' || value === 'online') _status = value
       if (status.value === 'online') {
-        if (this.#defaultSourcesEnabled) this.seedDefaultSources().catch(() => {})
         const elapsed = Date.now() - this.#lastUpdateCheckAt
         if (elapsed >= 4 * 60 * 60 * 1_000) this.checkForUpdates().catch(() => {})
       }
@@ -890,14 +895,65 @@ class ExtensionManager {
   }
 
   /**
-   * Pre-adds built-in default extension repository links once (disabled by default).
+   * Explicitly installs (and optionally enables) the optional anime source extension when the user opts in.
+   * Never invoked automatically on startup or while logged out.
+   *
+   * @param {{ url?: string, enable?: boolean }} [opts]
+   * @returns {Promise<{ ok: boolean, keys?: string[], error?: string }>}
+   */
+  async installDefaultExtension({ url = ANIME_INDEX_EXTENSION_REPO, enable = true } = {}) {
+    const targetUrl = normalizeDefaultSourceUrl(url)
+    if (!targetUrl) return { ok: false, error: 'Invalid extension source address.' }
+    if (status.value === 'offline') return { ok: false, error: 'No internet connection.' }
+    const { installedExtensionsMayRun, canEnableSource } = await import('./sourceConflict.js')
+    if (!installedExtensionsMayRun(settings.value)) {
+      return { ok: false, error: 'Disable the custom release index source before enabling an extension.' }
+    }
+    const existingSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    if (!hasExtensionFromSource(existingSources, targetUrl)) {
+      const err = await this.addSource(targetUrl, { quiet: true })
+      const afterAdd = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+      if (err && !hasExtensionFromSource(afterAdd, targetUrl)) {
+        return { ok: false, error: String(err) }
+      }
+    }
+    const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const keys = keysForExtensionSource(extensionSources, targetUrl)
+    if (!keys.length) {
+      return { ok: false, error: 'No extension was found at that address.' }
+    }
+    if (enable) {
+      const enabledKeys = []
+      for (const key of keys) {
+        const check = canEnableSource(key, settings.value)
+        if (check.ok) enabledKeys.push(key)
+      }
+      if (enabledKeys.length) {
+        settings.update(value => {
+          const extensionsNew = { ...(value.extensionsNew || {}) }
+          for (const key of enabledKeys) {
+            const ext = extensionSources[key]
+            const defaults = Object.fromEntries((ext?.settings || []).map(setting => [setting.key, setting.default ?? null]))
+            const prev = extensionsNew[key] || { enabled: false, settings: defaults }
+            extensionsNew[key] = { ...prev, enabled: true, settings: prev.settings || defaults }
+          }
+          return { ...value, extensionsNew }
+        })
+        await Promise.all(enabledKeys.map(key => this.enableExtension(key)))
+      }
+    }
+    await cache.flush?.()
+    return { ok: true, keys }
+  }
+
+  /**
+   * Explicitly adds optional default extension repository links (disabled by default) when requested.
    * Respects prior user installation, removal, offline state, and source conflict rules (R26).
    *
    * @param {readonly string[]} [defaults]
    * @returns {Promise<boolean>} True if at least one default source was newly added.
    */
   async seedDefaultSources(defaults = DEFAULT_EXTENSION_SOURCES) {
-    this.#defaultSourcesEnabled = true
     if (this.#seedingDefaultSources) return this.#seedingDefaultSources
     const run = (async () => {
       const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}

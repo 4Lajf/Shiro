@@ -153,11 +153,11 @@
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.08);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 4px 16px hsla(var(--black-color-hsl), 0.28);
   }
   .wake-banner {
     flex-wrap: nowrap;
-    border-color: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.28);
+    border-color: hsla(var(--warning-color-hsl), 0.28);
   }
   .handoff-banner {
     border-color: hsla(var(--white-color-hsl), 0.12);

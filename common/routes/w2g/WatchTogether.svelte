@@ -22,6 +22,7 @@
   import SyncplayPage from '@/routes/w2g/SyncplayPage.svelte'
   import { syncplayState } from '@/modules/syncplay/session.js'
   import { page } from '@/modules/navigation.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { onDestroy, tick } from 'svelte'
   import { status } from '@/modules/networking.js'
   import { ArrowRightLeft, Shield, Link2, DoorOpen } from 'lucide-svelte'
@@ -79,7 +80,7 @@
 </script>
 
 <!-- The title-bar space of every page toolbar (.pt-28px, shiru.css), so the title never sits under the window buttons. -->
-<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !SUPPORTS.isPhone && $status.match(/offline/i)} bind:this={pageRoot}>
+<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!SUPPORTS.isAndroid && !$phoneLayout && !$status.match(/offline/i)} class:pt-15={!SUPPORTS.isAndroid && !$phoneLayout && $status.match(/offline/i)} bind:this={pageRoot}>
   <WatchTogetherLobby
     client={$lobbyState}
     showSyncplayTab={!SUPPORTS.isAndroid && !SUPPORTS.isPhone}

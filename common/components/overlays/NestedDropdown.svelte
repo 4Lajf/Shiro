@@ -603,7 +603,7 @@
   }
 
   function isKeyFocus (el) {
-    if (SUPPORTS.isTV) return true
+    if (SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))) return true
     try {
       return !!el?.matches?.(':focus-visible')
     } catch {
@@ -754,7 +754,7 @@
   }
   :global(:root.tv) .nd-card,
   :global(:root.phone) .nd-card {
-    box-shadow: 0 1.2rem 3.2rem rgba(0, 0, 0, 0.72);
+    box-shadow: 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.72);
   }
   .nd-card {
     background: var(--panel-color);
@@ -804,7 +804,8 @@
     border-radius: var(--base-border-radius, 0.4rem) !important;
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .nd-back:focus {
+  :global(:root.tv) .nd-back:focus,
+  :global(:root.gamepad-nav) .nd-back:focus {
     border-radius: var(--base-border-radius, 0.4rem) !important;
     transform: scale(var(--tv-scale-icon, 1.12)) !important;
   }
@@ -856,16 +857,21 @@
     box-shadow: none !important;
     background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
   }
-  /* Native Android TV Tier 5 menu row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
-  :global(:root.tv) .nd-item:focus {
-    border-radius: 0.65rem;
+  /* Native Android TV & gamepad Tier 5 menu row focus: crisp solid white inverted row (replaces legacy 0.4rem blue ring). */
+  :global(:root.tv) .nd-item:focus,
+  :global(:root.gamepad-nav) .nd-item:focus {
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.tv) .nd-item:focus .text-dropdown,
   :global(:root.tv) .nd-item:focus :global(.text-white),
-  :global(:root.tv) .nd-item:focus .nd-icon {
+  :global(:root.tv) .nd-item:focus .nd-icon,
+  :global(:root.gamepad-nav) .nd-item:focus .text-dropdown,
+  :global(:root.gamepad-nav) .nd-item:focus :global(.text-white),
+  :global(:root.gamepad-nav) .nd-item:focus .nd-icon {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .nd-item:focus .text-muted {
+  :global(:root.tv) .nd-item:focus .text-muted,
+  :global(:root.gamepad-nav) .nd-item:focus .text-muted {
     color: rgba(14, 16, 21, 0.68) !important;
   }
   /* On a TV the rows stop short of the menu's right edge, so the focused row's ring is whole there ("External Player" lost its right
@@ -920,6 +926,10 @@
   .nd-compact .nd-back {
     width: 3.4rem;
     height: 3.4rem;
+  }
+  :global(:root.phone) .nd-compact .nd-back {
+    width: var(--phone-touch-min, 36px);
+    height: var(--phone-touch-min, 36px);
   }
   .nd-compact .nd-separator {
     margin: 0.45rem 0.6rem !important;

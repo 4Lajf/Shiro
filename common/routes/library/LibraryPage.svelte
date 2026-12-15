@@ -1,7 +1,7 @@
 <script context='module'>
   import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Search, ChevronUp, ChevronDown, Shuffle, SlidersHorizontal, Download, MoreVertical, RefreshCw, X, ArrowUpDown, CheckSquare } from 'lucide-svelte'
+  import { Search, ChevronUp, ChevronDown, Shuffle, SlidersHorizontal, Download, MoreVertical, RefreshCw, X, ArrowUpDown, CheckSquare, HardDrive } from 'lucide-svelte'
   import Fuse from 'fuse.js'
   import { status } from '@/modules/networking.js'
   import { ensureAniListScoreFormat } from '@/modules/settings.js'
@@ -19,6 +19,7 @@
   import { closedPopover } from '@/modules/lib/popover.js'
   import { portal } from '@/modules/lib/contextMenu.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { scrimFade, drawerSlide, smoothSlide } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
@@ -323,7 +324,7 @@
   // At 0.64vw (156rem wide), Android TVs (960px CSS width on 1080p @ 320dpi) have full desktop width
   // and use the PC split Library + Details side-panel layout. Phones always use the drawer, even in wide landscape.
   function isNarrowNow () {
-    return SUPPORTS.isPhone || (typeof window !== 'undefined' && window.innerWidth < 960)
+    return $phoneLayout || (typeof window !== 'undefined' && window.innerWidth < 960)
   }
   let narrow = isNarrowNow()
   function updateNarrow () {
@@ -443,7 +444,7 @@
     genreFilter = ''
     yearFilter = ''
     noteFilter = 'all'
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       availability = 'all'
       offlineOnly = false
       if (selectMode) {
@@ -555,26 +556,6 @@
   // Which torrents the client has, not their progress: the torrent lists are rewritten every second with fresh speeds, and
   // rebuilding every row on each one froze the page for 1.7 s (owner 2026-11-09: "Switching views in library takes a long time").
   $: torrentSet = [$loadedTorrent?.infoHash || '', ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map((list) => (list || []).map((t) => t?.infoHash).join(','))].join('|')
-  // A note saved anywhere in the app is on its row at once: the rows take the note the app's show data has now, and the
-  // index below (search, the note filter, the Note order) is built again with it.
-  let seenNotesVersion = notesVersion.value
-  $: if ($notesVersion !== seenNotesVersion) {
-    seenNotesVersion = $notesVersion
-    let changed = false
-    const next = Object.fromEntries(Object.entries(lists).map(([key, mediaList]) => [key, (mediaList || []).map((item) => {
-      if (!item?.mediaListEntry) return item
-      const notes = liveNoteOf(item)
-      if ((item.mediaListEntry.notes || '') === notes) return item
-      changed = true
-      return { ...item, mediaListEntry: { ...item.mediaListEntry, notes } }
-    })]))
-    if (changed) {
-      lists = next
-      if (!listSource && !destroyed && !hasLeftPage && currentAccountKey() === mountAccountKey) {
-        setCachedLibraryLists(pendingRebucket ? rebalanceLibraryListsByStatus(lists) : lists, mountAccountKey)
-      }
-    }
-  }
   $: cardIndex = buildCardIndex(allMedia, $libraryDiskMap, torrentSet, $notesVersion)
   $: cardById = cardIndex.byId
   $: cardMeta = cardIndex.metaById
@@ -752,11 +733,11 @@
     pendingRestoreScrollTop = 0
     tick().then(() => {
       if (scrollEl) {
-        const clamped = SUPPORTS.isPhone
+        const clamped = $phoneLayout
           ? targetTop
           : Math.min(targetTop, Math.max(0, filteredCards.length * rowHeight - viewportHeight))
         scrollEl.scrollTop = clamped
-        scrollTop = SUPPORTS.isPhone ? scrollEl.scrollTop : clamped
+        scrollTop = $phoneLayout ? scrollEl.scrollTop : clamped
       }
     })
   }
@@ -781,7 +762,7 @@
   /** @type {Array<{ drive: string, free: number, total: number, library: number }>} */
   let drives = []
   async function refreshDrives () {
-    if (SUPPORTS.isTV || SUPPORTS.isPhone) return
+    if (SUPPORTS.isTV || $phoneLayout) return
     try { drives = driveUsage(await COMMON.diskSpace(), allCards) } catch { drives = [] }
   }
   $: if (allCards.length) refreshDrives()
@@ -809,7 +790,7 @@
   let lastChecked = null
   $: checkedCards = allCards.filter((c) => checked.has(c.media.id))
   $: checkedBytes = checkedCards.reduce((sum, c) => sum + showBytes(c), 0)
-  $: watchedFinishedCount = watchedAndFinished(SUPPORTS.isPhone ? filteredCards : allCards).length
+  $: watchedFinishedCount = watchedAndFinished($phoneLayout ? filteredCards : allCards).length
   function onCheck (card, on, e) {
     const next = new Set(checked)
     const ids = filteredCards.map((c) => c.media.id)
@@ -822,7 +803,7 @@
   }
   function selectWatchedFinished () {
     // On phone Select mode lists only visible downloaded shows, so never tick hidden shows outside the current view.
-    checked = new Set([...checked, ...watchedAndFinished(SUPPORTS.isPhone ? filteredCards : allCards)])
+    checked = new Set([...checked, ...watchedAndFinished($phoneLayout ? filteredCards : allCards)])
   }
   // The Select bar and the storage line replace each other, taking the pressed button with them: when toggled from the
   // keyboard or a remote, move focus to the matching button in the bar that appears instead of losing it (without
@@ -950,7 +931,7 @@
   $: if (!loadingLists && genreFilter && !facetOptions.genres.includes(genreFilter)) genreFilter = ''
   $: if (!loadingLists && yearFilter && !facetOptions.years.includes(Number(yearFilter))) yearFilter = ''
   // The tab's notes, the most used first, each with the number of shows that carry it.
-  $: tabNotes = collectKnownNoteLabels(tabCards.map((c) => ({ id: c.media.id, mediaListEntry: { notes: cardMeta.get(c.media.id)?.note || '' } })), { limit: tabCards.length || 1 })
+  $: tabNotes = collectKnownNoteLabels(tabCards.map((c) => ({ id: c.media.id, text: cardMeta.get(c.media.id)?.note || '' })), { limit: tabCards.length || 1 })
   $: tabHasNotes = tabNotes.length > 0
   // A filter that names a note the tab does not hold (another tab was chosen, or the note was changed) goes back to All.
   $: if (!loadingLists && noteFilter !== 'all' && !(noteFilter.startsWith('label:') ? tabNotes.some((n) => `label:${n.key}` === noteFilter) : tabHasNotes)) noteFilter = 'all'
@@ -984,8 +965,8 @@
     + (formatFilter ? 1 : 0)
     + (genreFilter ? 1 : 0)
     + (yearFilter ? 1 : 0)
-    + (SUPPORTS.isPhone && offlineOnly ? 1 : 0)
-    + (SUPPORTS.isPhone && noteFilter !== 'all' ? 1 : 0)
+    + ($phoneLayout && offlineOnly ? 1 : 0)
+    + ($phoneLayout && noteFilter !== 'all' ? 1 : 0)
   $: hasAnyFilter = !!(searchText.trim() || noteFilter !== 'all' || (!SUPPORTS.isTV && availability !== 'all') || behindOnly || finishedOnly || formatFilter || genreFilter || yearFilter || offlineOnly)
   $: isContinueWatchingOnlyFilter = isContinueWatchingActive && !searchText.trim() && !formatFilter && !genreFilter && !yearFilter && noteFilter === 'all' && availability === 'all' && !offlineOnly
   function clearBehindOnly () { behindOnly = false; thawOrder(); restoreFilterFocusIfTV() }
@@ -1030,7 +1011,7 @@
     return `Sort: ${activeSortLabel} (${sortDirectionLabel(sortKey, sortAsc)})`
   })()
   // On desktop/TV skip the Sort chip for column sorts so clicking a column header never spawns a chip row that shifts the table.
-  $: showSortChip = !isDefaultSort && (SUPPORTS.isPhone || !isColumnSort)
+  $: showSortChip = !isDefaultSort && ($phoneLayout || !isColumnSort)
   $: savedCatchUpSort = ($seasonalSettings?.catchUpSort === 'ready' ? 'recent' : $seasonalSettings?.catchUpSort) || 'recent'
   $: mappedCatchUpSort = mapLibrarySortToCatchUp(sortKey)
   $: sortAppliesToHome = activeStatus === 'CURRENT' && !listSource && !!mappedCatchUpSort && sortAsc === defaultSortAsc(sortKey) && mappedCatchUpSort === savedCatchUpSort
@@ -1040,7 +1021,8 @@
     const fallbackTarget = e?.currentTarget?.closest?.('.facet-sort-group, .m-sheet-head-actions')?.querySelector?.('.facet-dir-btn, .m-dir-btn') || filterBtnEl
     let matchesFocusVisible = false
     try { matchesFocusVisible = !!e?.currentTarget?.matches?.(':focus-visible') } catch {}
-    const moveFocus = SUPPORTS.isTV || e?.detail === 0 || matchesFocusVisible
+    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+    const moveFocus = SUPPORTS.isTV || gamepadMode || e?.detail === 0 || matchesFocusVisible
     syncWatchingSortPref(sortKey)
     sortCustomized = false
     if (moveFocus) {
@@ -1060,16 +1042,16 @@
           ...(finishedOnly ? [{ id: 'finished', label: 'Not airing', clear: clearFinishedOnly }] : [])
         ]),
     ...(!SUPPORTS.isTV && availability !== 'all' ? [{ id: 'availability', label: availability === 'downloaded' ? 'Downloaded' : 'Not downloaded', clear: clearAvailability }] : []),
-    ...(SUPPORTS.isPhone && offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
+    ...($phoneLayout && offlineOnly ? [{ id: 'offline', label: 'Saved on this device', clear: clearOfflineOnly }] : []),
     ...(formatFilter ? [{ id: 'format', label: formatMap[formatFilter] || formatFilter, clear: clearFormatFilter }] : []),
     ...(genreFilter ? [{ id: 'genre', label: genreFilter, clear: clearGenreFilter }] : []),
     ...(yearFilter ? [{ id: 'year', label: yearFilter, clear: clearYearFilter }] : []),
-    ...(SUPPORTS.isPhone && noteFilter !== 'all' ? [{ id: 'note', label: `Note: ${activeNoteLabel}`, clear: clearNoteFilter }] : [])
+    ...($phoneLayout && noteFilter !== 'all' ? [{ id: 'note', label: `Note: ${activeNoteLabel}`, clear: clearNoteFilter }] : [])
   ]
 
   $: baseSearchedCards = filterCards(facetedCards, searchText, cardMeta)
   $: sortedFilteredCards = (() => {
-    const phoneSelect = SUPPORTS.isPhone && selectMode
+    const phoneSelect = $phoneLayout && selectMode
     const narrowed = phoneSelect ? baseSearchedCards.filter((c) => (cardMeta.get(c.media.id)?.bytes || 0) > 0) : baseSearchedCards
     const sorted = narrowed.slice().sort((a, b) => compareLibraryCards(a, b, {
       key: sortKey,
@@ -1086,7 +1068,7 @@
   })()
   $: filteredCards = sortedFilteredCards
   // In phone Select mode, drop any tick that falls out of the filtered view so hidden shows are never deleted unexpectedly.
-  $: if (SUPPORTS.isPhone && selectMode && checked.size > 0) {
+  $: if ($phoneLayout && selectMode && checked.size > 0) {
     const visibleIds = new Set(filteredCards.map((c) => c.media.id))
     let pruned = false
     const nextChecked = new Set()
@@ -1096,15 +1078,15 @@
     }
     if (pruned) checked = nextChecked
   }
-  $: phoneVisibleCards = SUPPORTS.isPhone ? filteredCards.slice(0, phoneRenderLimit) : filteredCards
+  $: phoneVisibleCards = $phoneLayout ? filteredCards.slice(0, phoneRenderLimit) : filteredCards
   // Compute hidden-by-filters before phone Select-mode narrowing and without counting cards currently held on screen by frozenOrderIds.
-  $: hiddenByFiltersCount = hasAnyFilter && !(SUPPORTS.isPhone && selectMode)
+  $: hiddenByFiltersCount = hasAnyFilter && !($phoneLayout && selectMode)
     ? Math.max(0, tabCards.length - Math.max(baseSearchedCards.length, filteredCards.length))
     : 0
 
   $: maxScrollTop = Math.max(0, filteredCards.length * rowHeight - viewportHeight)
-  $: clampedScrollTop = !SUPPORTS.isPhone ? Math.min(scrollTop, maxScrollTop) : scrollTop
-  $: if (!SUPPORTS.isPhone && scrollTop > maxScrollTop) {
+  $: clampedScrollTop = !$phoneLayout ? Math.min(scrollTop, maxScrollTop) : scrollTop
+  $: if (!$phoneLayout && scrollTop > maxScrollTop) {
     scrollTop = maxScrollTop
     if (scrollEl && scrollEl.scrollTop > maxScrollTop) scrollEl.scrollTop = maxScrollTop
   }
@@ -1150,7 +1132,7 @@
     tick().then(() => {
       if (!showDrawer || windowOver || !drawerDialogEl) return
       if (drawerDialogEl.contains(document.activeElement)) return
-      if (SUPPORTS.isPhone) {
+      if ($phoneLayout) {
         drawerDialogEl.focus({ preventScroll: true })
         return
       }
@@ -1516,7 +1498,7 @@
 <svelte:window on:keydown={onPanelKey} />
 <!-- no-size: a TV's list has one column fewer (owner rule R528, review of 4 Dec). -->
 <div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden' class:no-size={SUPPORTS.isTV}>
-  {#if SUPPORTS.isPhone}
+  {#if $phoneLayout}
     <!-- Native mobile Library header: title (+ filtered count only), 3 predictable actions when loaded, persistent tabs & search. -->
     <header class='m-header flex-shrink-0'>
       <div class='m-top-row'>
@@ -1781,7 +1763,7 @@
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     <RemoteStatusBanner />
-    {#if !SUPPORTS.isPhone && canAccessLibrary() && !loadingLists && !listsError && !isEmptyOnboarding && isOfflineCacheSupported() && offlineMediaIds.size > 0}
+    {#if !$phoneLayout && canAccessLibrary() && !loadingLists && !listsError && !isEmptyOnboarding && isOfflineCacheSupported() && offlineMediaIds.size > 0}
       <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
         <button
           type='button'
@@ -1792,12 +1774,9 @@
         >
           Saved on this device ({offlineList.length} episode{offlineList.length === 1 ? '' : 's'})
         </button>
-        {#if offlineOnly}
-          <span class='font-size-12 text-muted'>Showing shows saved on this device for offline playback.</span>
-        {/if}
       </div>
     {/if}
-    {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isPhone && !SUPPORTS.isTV && usesTemporaryFolder($appSettings)}
+    {#if canAccessLibrary() && !SUPPORTS.isAndroid && !SUPPORTS.isTV && usesTemporaryFolder($appSettings)}
       <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
       <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
         <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
@@ -1806,15 +1785,15 @@
     {/if}
     {#if !canAccessLibrary()}
       <div class='lib-empty-onboarding flex-1 d-flex flex-column align-items-center justify-content-center text-muted py-40 text-center'>
-        <div class='lib-empty-onboarding-title'>Your on-device library</div>
-        <div class='lib-empty-onboarding-sub'>Add anime from Home or Search to track shows and progress locally, or sign in with AniList or MyAnimeList.</div>
+        <div class='lib-empty-onboarding-title'>Local library</div>
+        <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync with AniList or MyAnimeList.</div>
         <div class='lib-empty-onboarding-actions'>
           <button type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
           <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else if loadingLists}
-      {#if SUPPORTS.isPhone}
+      {#if $phoneLayout}
         <div class='m-card-list' aria-busy='true' aria-label='Loading your library'>
           {#each [0, 1, 2, 3, 4] as idx (idx)}
             <div class='m-skeleton-card' aria-hidden='true'>
@@ -1874,8 +1853,8 @@
       </div>
     {:else if isEmptyOnboarding}
       <div class='lib-empty-onboarding text-muted py-40 text-center flex-1 d-flex flex-column align-items-center justify-content-center'>
-        <div class='lib-empty-onboarding-title'>Your on-device library is empty</div>
-        <div class='lib-empty-onboarding-sub'>Shows you watch or add from Home and Search are saved locally with no account needed, and synced automatically with Shiru on your network.</div>
+        <div class='lib-empty-onboarding-title'>Your library is empty</div>
+        <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync a list.</div>
         <div class='lib-empty-onboarding-actions'>
           <button type='button' bind:this={onboardingPrimaryEl} class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
           <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
@@ -1883,8 +1862,8 @@
       </div>
     {:else}
       <!-- Active filter chips on desktop/TV when facet bar is collapsed (and on phone above empty/list states so chips remain removable even at zero results). -->
-      {#if ((!SUPPORTS.isPhone && !filtersBarOpen) || SUPPORTS.isPhone) && activeFilterChips.length > 0}
-        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!SUPPORTS.isPhone} class:m-top-chips={SUPPORTS.isPhone} role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
+      {#if ((!$phoneLayout && !filtersBarOpen) || $phoneLayout) && activeFilterChips.length > 0}
+        <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!$phoneLayout} class:m-top-chips={$phoneLayout} role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
           {#each activeFilterChips as chip (chip.id)}
             <button type='button' class='active-chip' on:click={chip.clear}>
               <span>{chip.label}</span>
@@ -1898,7 +1877,7 @@
       {/if}
 
       <!-- Phone select-mode bar (replaces desktop storage line on phone; Downloads & Select live in header/More sheet outside select mode). -->
-      {#if SUPPORTS.isPhone && selectMode}
+      {#if $phoneLayout && selectMode}
         <div class='m-select-bar flex-shrink-0' bind:this={storageLine} transition:smoothSlide|local={{ duration: 170 }}>
           <span class='m-select-summary'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <div class='m-select-actions'>
@@ -1910,11 +1889,10 @@
       {/if}
 
       <!-- Space on disk on desktop (non-TV, non-phone). -->
-      {#if !SUPPORTS.isTV && !SUPPORTS.isPhone}
+      {#if !SUPPORTS.isTV && !$phoneLayout}
       <div class='storage-line d-flex align-items-center flex-wrap text-muted mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
-          <span class='storage-hint'>Hold Shift and click to select everything in between.</span>
           <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Select watched and finished</button>
           <button type='button' class='btn btn-sm delete-action-btn shadow-none' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
           <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
@@ -1930,7 +1908,7 @@
             <button
               type='button'
               class='btn btn-link btn-sm text-muted p-0 other-link'
-              title='Downloads in the Downloads bar not tied to a show in your Library (unfinished, paused, or not on your list). Click to open Downloads.'
+              title='Downloads not tied to a show in your Library (unfinished, paused, or not on your list).'
               on:click={() => { drawerRequest.value = { sort: 'size' } }}
             >Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
@@ -1940,7 +1918,7 @@
         {/if}
       </div>
       {/if}
-      {#if !SUPPORTS.isPhone && tabHasNotes}
+      {#if !$phoneLayout && tabHasNotes}
         <NoteFilterChips
           items={noteChips}
           showHasNote={true}
@@ -1954,7 +1932,7 @@
         <!-- The torrent modal's Raw list table on desktop/TV; dedicated mobile card stream on phone. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
-            {#if SUPPORTS.isPhone && selectMode}
+            {#if $phoneLayout && selectMode}
               <div class='lib-empty-filter text-muted py-40 text-center'>
                 {#if hasAnyFilter}
                   <div class='mb-10'>No downloaded shows match your filters.</div>
@@ -1965,7 +1943,7 @@
                 {/if}
               </div>
             {:else if hasAnyFilter}
-              {#if !SUPPORTS.isPhone}
+              {#if !$phoneLayout}
                 <div class='library-list w-full flex-shrink-0'>
                   <div class='library-head' role='row'>
                     {#each VISIBLE_COLUMNS as column (column.key)}
@@ -2001,7 +1979,7 @@
                 {/if}
               </div>
             {/if}
-          {:else if SUPPORTS.isPhone}
+          {:else if $phoneLayout}
             <div class='m-card-scroll flex-1 min-h-0 overflow-y-auto' bind:this={scrollEl}>
               {#key activeStatus}
               <div class='m-card-list'>
@@ -2109,7 +2087,7 @@
     {/if}
   </div>
 
-  {#if SUPPORTS.isPhone}
+  {#if $phoneLayout}
     <BottomSheet open={filterSheetOpen && !hasLeftPage && $page === ownPage} title='Sort and filter' onClose={() => { filterSheetOpen = false }}>
       <div class='m-sheet-section'>
         <div class='m-sheet-section-head'>
@@ -2125,7 +2103,7 @@
           </div>
         </div>
         <div class='m-chip-grid-2'>
-          {#each BASE_SORT_CHOICES as opt (opt.value)}
+          {#each sortChoices as opt (opt.value)}
             <button
               type='button'
               class='m-sheet-chip'
@@ -2308,6 +2286,17 @@
           <span class='m-action-row-label'>Select files to delete</span>
           <span class='m-action-row-meta'>{usedBytes ? formatBytes(usedBytes) : (offlineMediaIds.size > 0 ? ($remoteServerEnabled ? `Manage in ${$remoteServerLabel} bar` : 'Saved offline copies') : 'No local files')}</span>
         </button>
+        {#if otherBytes > 0}
+          <button
+            type='button'
+            class='m-action-row'
+            on:click={() => { moreSheetOpen = false; drawerRequest.value = { sort: 'size' } }}
+          >
+            <HardDrive size='18' strokeWidth='2' />
+            <span class='m-action-row-label'>Other downloads</span>
+            <span class='m-action-row-meta'>{formatBytes(otherBytes)}</span>
+          </button>
+        {/if}
         <button
           type='button'
           class='m-action-row'
@@ -2318,6 +2307,9 @@
           <span class='m-action-row-label'>Refresh library</span>
           <span class='m-action-row-meta'>{refreshing ? 'Refreshing…' : ''}</span>
         </button>
+        <div class='m-action-placed'>
+          <PlacedFiles />
+        </div>
       </div>
     </BottomSheet>
   {/if}
@@ -2414,7 +2406,7 @@
   }
   .list-pane {
     min-width: 0;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
   }
   .details-pane {
@@ -2459,7 +2451,7 @@
     bottom: 0;
     left: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: hsla(var(--black-color-hsl), 0.5);
     padding: 0;
     scale: 1 !important;
   }
@@ -2468,7 +2460,7 @@
     z-index: 1;
     width: min(42rem, 92vw);
     height: 100%;
-    box-shadow: -1.2rem 0 3.2rem rgba(0, 0, 0, 0.45);
+    box-shadow: -1.2rem 0 3.2rem hsla(var(--black-color-hsl), 0.45);
     will-change: transform;
   }
   /* A phone: the panel takes the whole width, so its buttons keep their whole labels (360-pixel phone look of 3 Dec). */
@@ -2501,17 +2493,17 @@
     z-index: 5;
     /* Opaque: the rows scroll under it. */
     background: var(--dark-color-light);
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
   .head-cell {
     padding: 0 1rem;
     font-size: 1.25rem;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
     min-width: 0;
   }
   .head-cell.sorted {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .sort-btn {
     display: inline-flex;
@@ -2527,7 +2519,7 @@
     scale: 1 !important;
   }
   .sort-btn:hover {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .sk-sort-head {
     cursor: default;
@@ -2547,10 +2539,10 @@
   .sort-note {
     flex: none;
     width: auto;
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
   }
   .sort-note.active {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .sort-center {
     justify-content: center;
@@ -2684,7 +2676,7 @@
       color: hsl(var(--white-color-hsl));
     }
     .lib-filter-btn.is-open:not(:disabled):hover {
-      background: var(--phone-press-filled, hsl(212, 8%, 36%));
+      background: var(--phone-press-filled, var(--gray-color-light));
     }
   }
   .lib-filter-btn {
@@ -2735,7 +2727,7 @@
       color: hsl(var(--white-color-hsl));
     }
     .lib-offline-btn.active:hover {
-      background: var(--phone-press-filled, hsl(212, 8%, 36%));
+      background: var(--phone-press-filled, var(--gray-color-light));
     }
   }
   .lib-offline-btn.active {
@@ -2811,13 +2803,15 @@
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
-  :global(:root.tv) .avail-tab:focus {
+  :global(:root.tv) .avail-tab:focus,
+  :global(:root.gamepad-nav) .avail-tab:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .avail-tab:focus :global(svg) {
+  :global(:root.tv) .avail-tab:focus :global(svg),
+  :global(:root.gamepad-nav) .avail-tab:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   .select-filters {
@@ -2864,7 +2858,7 @@
   }
   @media (hover: hover) {
     .active-chip:hover {
-      background: var(--phone-press-filled, hsl(212, 8%, 36%));
+      background: var(--phone-press-filled, var(--gray-color-light));
     }
   }
   .active-chip-clear {
@@ -2919,7 +2913,8 @@
       background: var(--dark-color-very-light);
     }
   }
-  :global(:root.tv) .hidden-recovery-btn:focus {
+  :global(:root.tv) .hidden-recovery-btn:focus,
+  :global(:root.gamepad-nav) .hidden-recovery-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -3035,7 +3030,9 @@
     color: #ffffff !important;
   }
   :global(:root.tv) .lib-empty-onboarding-primary:focus,
-  :global(:root.tv) .lib-empty-onboarding-secondary:focus {
+  :global(:root.tv) .lib-empty-onboarding-secondary:focus,
+  :global(:root.gamepad-nav) .lib-empty-onboarding-primary:focus,
+  :global(:root.gamepad-nav) .lib-empty-onboarding-secondary:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -3166,7 +3163,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .m-head-btn.is-active:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
   .m-head-badge {
     position: absolute;
@@ -3334,11 +3331,11 @@
     background: var(--gray-color-light);
   }
   .m-select-btn.is-danger {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    background: var(--phone-danger-bg, var(--danger-fill));
     color: hsl(var(--white-color-hsl));
   }
   .m-select-btn.is-danger:active:not(:disabled) {
-    background: hsl(352, 74%, 48%);
+    background: var(--danger-fill-hover);
   }
   .m-select-btn.is-quiet {
     background: transparent;
@@ -3628,7 +3625,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .m-sheet-chip.active:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
   .m-sheet-chip-count {
     flex: none;
@@ -3688,11 +3685,11 @@
     background: var(--gray-color-light);
   }
   .m-sheet-btn.is-primary {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+    background: hsl(var(--white-color-hsl));
+    color: hsl(var(--dark-color-hsl));
   }
   .m-sheet-btn.is-primary:active:not(:disabled) {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: hsla(var(--white-color-hsl), 0.86);
   }
   .m-sheet-btn:disabled {
     opacity: 0.35;
@@ -3761,7 +3758,7 @@
     left: -4px;
   }
   :global(:root.phone) .active-chip:active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%));
+    background: var(--phone-press-filled, var(--gray-color-light));
   }
   :global(:root.phone) .active-chip-clear {
     height: 32px;
@@ -3897,13 +3894,13 @@
     height: 0.6rem;
     border-radius: 0.3rem;
     overflow: hidden;
-    background: hsla(0, 0%, 100%, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .drive-lib {
-    background: hsla(0, 0%, 100%, 0.55);
+    background: hsla(var(--white-color-hsl), 0.55);
   }
   .drive-other {
-    background: hsla(0, 0%, 100%, 0.22);
+    background: hsla(var(--white-color-hsl), 0.22);
   }
   .storage-hint {
     font-size: 1.2rem;
@@ -3925,13 +3922,13 @@
   }
   .delete-action-btn {
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsl(352, 68%, 42%);
+    background: var(--danger-fill);
     border: 0;
     color: hsl(var(--white-color-hsl));
     font-weight: 600;
   }
   .delete-action-btn:hover:not(:disabled) {
-    background: hsl(352, 74%, 48%);
+    background: var(--danger-fill-hover);
     color: hsl(var(--white-color-hsl));
   }
   @media (pointer: coarse) {
@@ -4006,23 +4003,29 @@
     transition: none !important;
     opacity: 1 !important;
   }
-  :global(:root.tv) .lib-filter-btn:focus .lib-filter-count {
+  :global(:root.tv) .lib-filter-btn:focus .lib-filter-count,
+  :global(:root.gamepad-nav) .lib-filter-btn:focus .lib-filter-count {
     background: rgba(14, 16, 21, 0.14) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .active-chip:focus,
   :global(:root.tv) .active-chip-clear:focus,
-  :global(:root.tv) .sort-btn:focus {
+  :global(:root.tv) .sort-btn:focus,
+  :global(:root.gamepad-nav) .active-chip:focus,
+  :global(:root.gamepad-nav) .active-chip-clear:focus,
+  :global(:root.gamepad-nav) .sort-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .sort-btn:focus {
+  :global(:root.tv) .sort-btn:focus,
+  :global(:root.gamepad-nav) .sort-btn:focus {
     border-radius: 0.5rem;
   }
-  :global(:root.tv) .sort-btn:focus :global(svg) {
+  :global(:root.tv) .sort-btn:focus :global(svg),
+  :global(:root.gamepad-nav) .sort-btn:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 0.8;
   }
@@ -4030,12 +4033,17 @@
   .m-select-btn,
   .m-sheet-chip,
   .m-action-row,
-  .m-sheet-primary,
-  .m-sheet-secondary,
+  .m-sheet-btn,
   .active-chip,
   .hidden-recovery-btn,
   .lib-empty-btn {
     transition: background-color 0.12s ease, color 0.12s ease, transform 95ms ease;
+  }
+  .m-action-placed:empty {
+    display: none;
+  }
+  .m-action-placed {
+    padding: 6px 4px 0;
   }
   .m-head-btn:active {
     transform: scale(0.92);
@@ -4049,8 +4057,7 @@
   .lib-empty-btn:active {
     transform: scale(0.96);
   }
-  .m-sheet-primary:active,
-  .m-sheet-secondary:active {
+  .m-sheet-btn:not(:disabled):active {
     transform: scale(0.97);
   }
   .m-action-row:not(:disabled):active {
@@ -4063,8 +4070,7 @@
     .m-sheet-chip:active,
     .hidden-recovery-btn:active,
     .lib-empty-btn:active,
-    .m-sheet-primary:active,
-    .m-sheet-secondary:active,
+    .m-sheet-btn:not(:disabled):active,
     .m-action-row:not(:disabled):active {
       transform: none;
     }

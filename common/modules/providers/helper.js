@@ -313,11 +313,14 @@ export default class Helper {
       if (progress === videoEpisode && videoEpisode !== mediaEpisode && !singleEpisode) return
 
       debug(`Updating entry for ${cachedMedia.title.userPreferred}`)
+      const rawAniScore = cachedMedia.mediaListEntry?.scoreRaw != null
+        ? Math.round(Number(cachedMedia.mediaListEntry.scoreRaw))
+        : (cachedMedia.mediaListEntry?.score ? Math.round(Number(cachedMedia.mediaListEntry.score) * 10) : 0)
       const variables = {
         repeat: cachedMedia.mediaListEntry?.repeat || 0,
         id: cachedMedia.id,
         status,
-        score: (cachedMedia.mediaListEntry?.score ? (this.isAniAuth() ? (cachedMedia.mediaListEntry?.score * 10) : cachedMedia.mediaListEntry?.score) : 0),
+        score: this.isAniAuth() ? rawAniScore : (cachedMedia.mediaListEntry?.score || 0),
         episode: videoEpisode,
         lists
       }
@@ -351,7 +354,9 @@ export default class Helper {
             if (sync.value.includes(getProfileKey(profile))) {
               let res
               if (profile.viewer?.data?.Viewer?.avatar) {
-                const profileScore = cachedMedia.mediaListEntry?.score ? (cachedMedia.mediaListEntry?.score * 10) : 0
+                const profileScore = cachedMedia.mediaListEntry?.scoreRaw != null
+                  ? Math.round(Number(cachedMedia.mediaListEntry.scoreRaw))
+                  : (cachedMedia.mediaListEntry?.score ? Math.round(Number(cachedMedia.mediaListEntry.score) * 10) : 0)
                 const lists = (await anilistClient.getUserLists({ userID: profile.viewer.data.Viewer.id, token: profile.token }))?.data?.MediaListCollection?.lists?.flatMap(list => list.entries).find(({ media: listMedia }) => listMedia.id === cachedMedia.id)?.media?.mediaListEntry?.customLists?.filter(list => list.enabled).map(list => list.name) || []
                 res = await anilistClient.entry({ ...variables, score: profileScore, lists, token: profile.token })
               } else {
@@ -364,6 +369,27 @@ export default class Helper {
         }
       } else {
         debug(`No entry changes detected for ${cachedMedia.title.userPreferred}`)
+      }
+    }
+  }
+
+  /** Sync a status/progress update to any linked secondary profiles enabled in `sync`. */
+  static async syncLinkedProfiles (media, variables) {
+    if (!media?.id || !sync.value?.length) return
+    const rawAniScore = media.mediaListEntry?.scoreRaw != null
+      ? Math.round(Number(media.mediaListEntry.scoreRaw))
+      : (media.mediaListEntry?.score ? Math.round(Number(media.mediaListEntry.score) * 10) : 0)
+    const malScore = media.mediaListEntry?.score ? Math.round(Number(media.mediaListEntry.score)) : 0
+    for (const profile of profiles.value || []) {
+      if (!sync.value.includes(getProfileKey(profile))) continue
+      try {
+        if (profile.viewer?.data?.Viewer?.avatar) {
+          await anilistClient.entry({ ...variables, score: rawAniScore, token: profile.token })
+        } else {
+          await malClient.malEntry(media, { ...variables, score: malScore, token: profile.token, refresh_in: profile.refresh_in })
+        }
+      } catch (err) {
+        debug('Linked profile sync failed in setStatus', err)
       }
     }
   }

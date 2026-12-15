@@ -24,6 +24,7 @@ let started = false
 let syncTimer = null
 let syncInFlight = false
 let syncPending = false
+let powerSuspended = false
 /** The last sync saw a row whose state depends on time (queued, downloading, matched): the quiet tick then runs every 5 s. */
 let timeSensitive = true
 let lastSyncAt = 0
@@ -263,7 +264,7 @@ async function syncOnce () {
   // Only what the engine is downloading can be stuck: the staging list. A paused download sits in the completed list, a playing
   // one is the loaded torrent, and one queued behind higher-priority downloads (`priorityPaused`) is waiting, not stuck. With the
   // computer offline nothing can arrive for any release, so nothing is judged and every wait starts again once it is back.
-  const offline = stores.network?.value === 'offline'
+  const offline = stores.network?.value === 'offline' || powerSuspended
   const staged = new Map((stores.stagingTorrents.value || []).map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   // `waiting`: held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection).
   // `paused` / `noSpace`: a paused staging download (by the user or for low disk space) is not actively fetching; holding its
@@ -479,6 +480,19 @@ async function runScheduledSync () {
 
 /** Request a serialized status reconciliation after an exact-file proof changes. */
 export function requestStatusBridgeSync () {
+  scheduleSync()
+}
+
+/** Freeze stall clocks while the PC is suspended so sleep time never counts toward 3-min/12-min stall timeouts. */
+export function onPowerSuspend () {
+  powerSuspended = true
+  stallClock.clear()
+}
+
+/** Resume stall clocks cleanly from the wake timestamp and trigger a sync. */
+export function onPowerResume () {
+  powerSuspended = false
+  stallClock.clear()
   scheduleSync()
 }
 

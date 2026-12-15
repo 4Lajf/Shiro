@@ -10,7 +10,12 @@ import {
   registerBulkConfirmUi,
   isBulkConfirmUiMounted,
   needsBulkConfirm,
+  needsMissingConfirm,
+  needsPackConfirm,
+  estimateBulkDownloadBytes,
+  assessDiskFit,
   confirmBulkGrab,
+  confirmDownloadPlan,
   resolveBulkGrab
 } from './bulkConfirm.js'
 
@@ -66,6 +71,50 @@ assert.equal(isBulkConfirmUiMounted(), true)
   assert.equal(bulkGrabPrompt.value?.source, 'manual')
   resolveBulkGrab([])
   assert.deepEqual(await pending, [])
+}
+
+// Storage-aware estimation and disk fit checks.
+{
+  const GB = 1024 ** 3
+  const eps = [
+    { anilistId: 1, nextEpisode: 1, duration: 24 },
+    { anilistId: 1, nextEpisode: 2, duration: 48 },
+    { anilistId: 1, nextEpisode: 3, exactBytes: 2 * GB }
+  ]
+  const estStandard = estimateBulkDownloadBytes(eps, { sizeBand: 'standard' })
+  assert.ok(estStandard.minBytes > 2 * GB && estStandard.maxBytes > estStandard.minBytes && estStandard.isExact === false && estStandard.count === 3)
+  const estTiny = estimateBulkDownloadBytes(eps, { sizeBand: 'tiny' })
+  const estHuge = estimateBulkDownloadBytes(eps, { sizeBand: 'huge' })
+  assert.ok(estTiny.maxBytes < estStandard.maxBytes && estStandard.maxBytes < estHuge.maxBytes, 'size bands scale estimated episodes')
+
+  assert.equal(assessDiskFit({ minBytes: 4 * GB, maxBytes: 4 * GB, freeBytes: 80 * GB, totalBytes: 500 * GB }).severity, 'ok')
+  assert.equal(assessDiskFit({ minBytes: 4 * GB, maxBytes: 4 * GB, freeBytes: 5 * GB, totalBytes: 500 * GB }).severity, 'low')
+  assert.equal(assessDiskFit({ minBytes: 6 * GB, maxBytes: 6 * GB, freeBytes: 5 * GB, totalBytes: 500 * GB }).severity, 'insufficient')
+  assert.equal(assessDiskFit({ minBytes: 3 * GB, maxBytes: 3 * GB, freeBytes: 5 * GB, totalBytes: 500 * GB, queuedBytes: 3 * GB }).severity, 'insufficient', 'existing queued bytes count against free space')
+  assert.equal(assessDiskFit({ minBytes: 3 * GB, maxBytes: 3 * GB, freeBytes: null }).severity, 'unknown')
+
+  assert.equal(needsMissingConfirm([{ anilistId: 1, nextEpisode: 1 }], { sizeBand: 'standard', freeBytes: 100 * GB }), false)
+  assert.equal(needsMissingConfirm([{ anilistId: 1, nextEpisode: 1 }, { anilistId: 1, nextEpisode: 2 }], { freeBytes: 100 * GB }), true)
+  assert.equal(needsMissingConfirm([{ anilistId: 1, nextEpisode: 1, exactBytes: 3 * GB }], { freeBytes: 100 * GB }), true)
+  assert.equal(needsMissingConfirm([{ anilistId: 1, nextEpisode: 1 }], { freeBytes: 1 * GB }), true)
+  assert.equal(needsPackConfirm(2 * GB, { freeBytes: 100 * GB }), false)
+  assert.equal(needsPackConfirm(6 * GB, { freeBytes: 100 * GB }), true)
+  assert.equal(needsPackConfirm(2 * GB, { freeBytes: 3 * GB }), true)
+}
+
+// Structured confirmDownloadPlan with sizeOverride & cancel.
+{
+  const two = makeTargets(2)
+  const pending = confirmDownloadPlan({
+    mode: 'show',
+    title: 'Download entire anime',
+    targets: two,
+    sizeBand: 'standard'
+  })
+  assert.equal(bulkGrabPrompt.value?.mode, 'show')
+  resolveBulkGrab({ confirmed: true, targets: [two[0]], sizeOverride: 'tiny' })
+  const decision = await pending
+  assert.deepEqual(decision, { confirmed: true, targets: [two[0]], sizeOverride: 'tiny' })
 }
 
 unregister()

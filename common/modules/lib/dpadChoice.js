@@ -208,7 +208,7 @@ export function chooseNext (current, candidates, direction, layer, floating) {
 function inSightFirst (current, usable, picked, direction) {
   if (picked === -1) return picked
   const far = usable.find((c) => c.i === picked)
-  if (!far || far.inViewport) return picked
+  if (!far || far.inViewport || far.inOwnRow) return picked
   const near = pickAmong(current, usable.filter((c) => c.inViewport && c.layer === far.layer), direction)
   return near !== -1 ? near : picked
 }

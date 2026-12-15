@@ -8,6 +8,14 @@ import { writable } from 'simple-store-svelte'
  */
 export const firstLaunchSetupRequest = writable(null)
 
+/**
+ * Whether `FirstLaunchSetupModal` is currently open.
+ * Used by secondary startup dialogs (like the post-login extension prompt) to avoid overlapping modals.
+ *
+ * @type {import('simple-store-svelte').Writable<boolean>}
+ */
+export const firstLaunchSetupOpen = writable(false)
+
 let reqCounter = 0
 
 /**

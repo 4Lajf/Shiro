@@ -7,6 +7,7 @@
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { RESOLUTION_OPTIONS } from '@/modules/settingsOptions.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
 
   const SIZE_OPTIONS = [
     { value: 'standard', label: 'Standard, up to 1500 MB' },
@@ -62,8 +63,8 @@
 {#if !simple}
   <h4 class="mb-10 font-weight-bold">Download choice</h4>
 {/if}
-<p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
-<SettingCard title="Preferred resolution" description="The resolution automatic downloads look for first.">
+<p class="text-muted mb-15 wm-1200">{KEEPS_DOWNLOAD_RECORDS ? 'Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.' : 'Which release of an episode Shiru picks for you, and the order releases are listed in.'}</p>
+<SettingCard title="Preferred resolution" description={KEEPS_DOWNLOAD_RECORDS ? 'The resolution automatic downloads look for first.' : 'The resolution Shiru looks for first.'}>
   <SelectMenu
     variant="control"
     class="bg-dark w-160 mw-full"
@@ -94,15 +95,15 @@
 <SettingCard
   title="Preferred groups"
   description={settings.seasonal.groupPriority === 'ladder'
-    ? 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas, best first.'
-    : 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas. Other groups rank lower but are still downloaded.'}
+    ? 'Release groups are the tag at the start of a file name, like [GroupA]. List the ones you prefer, separated by commas, best first.'
+    : 'Release groups are the tag at the start of a file name, like [GroupA]. List the ones you prefer, separated by commas. Other groups rank lower but can still be selected.'}
 >
   <input
     class="form-control bg-dark w-md-400 w-full"
     type="text"
     aria-label="Preferred groups"
     spellcheck="false"
-    placeholder="e.g. SubsPlease, Erai-raws"
+    placeholder="e.g. GroupA, GroupB"
     value={settings.seasonal.groups.join(', ')}
     on:change={(e) => {
       settings.seasonal.groups = e.currentTarget.value
@@ -120,11 +121,11 @@
        "Prefer" waits `lastGroupWaitMins` (default 1 hour) for the last group, then takes any good download. -->
   <!-- On a narrow screen "Wait" and its hours drop under the choice together, flush left; the row's gap gives the same
        space the label's left margin gave on one line (review of 4 Dec). -->
-  <div class="d-flex flex-wrap align-items-center last-group-row">
+  <div class="last-group-row" class:has-wait={(settings.seasonal.groupPriority || 'equivalent') !== 'ladder'}>
     <SelectMenu
       variant="control"
       id="group-priority-mode"
-      class="bg-dark w-160 mw-full"
+      class="bg-dark w-full"
       label="Last group"
       options={GROUP_PRIORITY_OPTIONS}
       value={settings.seasonal.groupPriority || 'equivalent'}
@@ -134,29 +135,29 @@
       }}
     />
     {#if (settings.seasonal.groupPriority || 'equivalent') !== 'ladder'}
-      <div class="d-flex align-items-center">
-      <label class="mb-0 mr-10" for="last-group-wait">Wait</label>
-      <div class="input-group w-150 mw-full">
-        <input
-          id="last-group-wait"
-          class="form-control text-right bg-dark"
-          type="number"
-          min="0"
-          max="168"
-          step="0.5"
-          value={(settings.seasonal.lastGroupWaitMins ?? DEFAULT_SEASONAL.lastGroupWaitMins) / 60}
-          on:change={(e) => {
-            const n = Number(e.currentTarget.value)
-            settings.seasonal.lastGroupWaitMins = Number.isFinite(n) && n >= 0
-              ? Math.min(10080, Math.round(n * 60))
-              : DEFAULT_SEASONAL.lastGroupWaitMins
-            persist()
-          }}
-        />
-        <div class="input-group-append">
-          <span class="input-group-text bg-dark">h</span>
+      <div class="last-group-wait">
+        <label class="mb-0 text-muted font-size-13 text-nowrap" for="last-group-wait">Wait</label>
+        <div class="input-group flex-nowrap wait-input-group">
+          <input
+            id="last-group-wait"
+            class="form-control text-right bg-dark"
+            type="number"
+            min="0"
+            max="168"
+            step="0.5"
+            value={(settings.seasonal.lastGroupWaitMins ?? DEFAULT_SEASONAL.lastGroupWaitMins) / 60}
+            on:change={(e) => {
+              const n = Number(e.currentTarget.value)
+              settings.seasonal.lastGroupWaitMins = Number.isFinite(n) && n >= 0
+                ? Math.min(10080, Math.round(n * 60))
+                : DEFAULT_SEASONAL.lastGroupWaitMins
+              persist()
+            }}
+          />
+          <div class="input-group-append">
+            <span class="input-group-text bg-dark">h</span>
+          </div>
         </div>
-      </div>
       </div>
     {/if}
   </div>
@@ -198,14 +199,14 @@
   </SettingCard>
 {/if}
 
-<SettingCard title="Blocked groups" description="Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.">
+<SettingCard title="Blocked groups" description={KEEPS_DOWNLOAD_RECORDS ? 'Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.' : 'Groups that Shiru avoids when picking releases, separated by commas. A group you chose for one show in Fix the search is still used for that show.'}>
   <input
     class="form-control bg-dark w-md-400 w-full"
     type="text"
     aria-label="Blacklisted groups"
     spellcheck="false"
     value={(settings.seasonal.blacklistGroups || []).join(', ')}
-    placeholder="e.g. HorribleSubs, FFF"
+    placeholder="e.g. GroupC, GroupD"
     on:change={(e) => {
       settings.seasonal.blacklistGroups = e.currentTarget.value
         .split(',')
@@ -215,12 +216,11 @@
     }}
   />
 </SettingCard>
-{/if}
 
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download. &quot;Untrusted downloads&quot; decides when automatic downloads take the rest.">
+<SettingCard title="Trusted downloads" description={KEEPS_DOWNLOAD_RECORDS ? 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every download. "Untrusted downloads" decides when automatic downloads take the rest.' : 'Trusted means the release is marked as trusted by your source, listed as curated, or matches a group name you add here. A group you add is matched by its name in the file name; safety checks run on every release. "Untrusted downloads" decides when Shiru picks the rest.'}>
   <div class="d-flex flex-column fields w-md-400 w-full">
     <div class="field">
       <label class="field-label mb-0" for="seasonal-trusted-groups">Trusted groups</label>
@@ -230,7 +230,7 @@
         id="seasonal-trusted-groups"
         spellcheck="false"
         value={(settings.seasonal.trustedGroups || []).join(', ')}
-        placeholder="e.g. ASW, Judas"
+        placeholder="e.g. GroupA, GroupB"
         on:change={(e) => setTrustedGroups(e.currentTarget.value)}
       />
     </div>
@@ -252,7 +252,6 @@
   </div>
 </SettingCard>
 
-{#if !simple}
 <!-- Shown, never changeable (owner 2026-07-20: "expose this as an option in the settings but make it always on and you cant turn
      it off it is htere purerly for information purposes"). The check itself is the download engine's and the Usenet
      downloader's (torrentSafety.js); nothing here can reach it. -->
@@ -280,11 +279,44 @@
 {/if}
 
 <style>
-  /* The Last group row: the space between the choice and "Wait" on one line, and between the lines when it wraps
-     (review of 4 Dec). */
+  /* The Last group row fits cleanly on one flush line in the 28rem column when Wait is shown. */
   .last-group-row {
-    column-gap: 1.5rem;
-    row-gap: 0.8rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+    align-items: center;
+    width: 100%;
+  }
+  .last-group-row.has-wait {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .last-group-wait {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-shrink: 0;
+  }
+  .wait-input-group {
+    width: 9rem !important;
+    max-width: 9rem !important;
+  }
+  @media (max-width: 420px) {
+    .last-group-row.has-wait {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .wait-input-group {
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+  }
+  @container (max-width: 360px) {
+    .last-group-row.has-wait {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .wait-input-group {
+      width: 100% !important;
+      max-width: 100% !important;
+    }
   }
   .fields {
     gap: 1rem;

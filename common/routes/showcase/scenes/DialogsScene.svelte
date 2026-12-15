@@ -100,37 +100,49 @@
     align-items: flex-start;
     gap: 0.45rem;
     padding: 1.35rem 1.5rem;
-    border-radius: 0.65rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 0;
+    background: var(--dark-color-light);
     color: inherit;
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.14s ease, border-color 0.14s ease;
+    transition: background-color 0.14s ease;
   }
   .dialog-launch-card:hover {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.16);
+    background: var(--dark-color-very-light);
   }
   .dialog-launch-card.active {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.22);
+    background: var(--gray-color-light);
   }
   .dialog-launch-card:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }
+  :global(:root.phone:not(.tv)) .dialogs-body {
+    padding: 12px 14px 20px;
+  }
+  :global(:root.phone:not(.tv)) .dialogs-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  :global(:root.phone:not(.tv)) .dialog-launch-card {
+    padding: 12px 14px;
+  }
+  :global(:root.phone:not(.tv)) .dialog-launch-card:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
   .dialog-launch-title {
     font-size: 1.4rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.25;
   }
   .dialog-launch-desc {
     font-size: 1.22rem;
     line-height: 1.4;
-    color: rgba(232, 232, 234, 0.58);
+    color: hsla(var(--white-color-hsl), 0.58);
   }
 </style>

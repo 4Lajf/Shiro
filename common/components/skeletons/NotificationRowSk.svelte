@@ -21,7 +21,7 @@
   .notification-item {
     gap: 1.1rem;
     padding: 0.55rem 1rem;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .notification-item:last-child {
     border-bottom: 0;
@@ -30,6 +30,11 @@
     width: 3.6rem;
     aspect-ratio: 152 / 220;
     border-radius: 0.3rem;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct {
+      height: 5.21rem;
+    }
   }
   .title-line {
     gap: 0.6rem;

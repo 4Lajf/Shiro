@@ -15,6 +15,7 @@
   import { page } from '@/modules/navigation.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { ANDROID } from '@/modules/bridge.js'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
@@ -98,12 +99,22 @@
     }
     searchTags.tags = []
     searchTags.tags_not = []
-    if (!SUPPORTS.isPhone) searchTextInput?.focus?.()
+    if (!$phoneLayout) searchTextInput?.focus?.()
     form?.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
   let phoneFilterOpen = false
-  $: phoneActiveFilterCount = sanitisedSearch.filter(b => b.key !== 'search' && b.key !== 'hideStatus' && b.key !== 'showStatus' && (search.userList || b.key !== 'title') && !(b.key === 'sort' && b.value === 'TRENDING_DESC')).length
+  $: phoneFilteredBadges = sanitisedSearch.filter(b => b.key !== 'search' && b.key !== 'hideStatus' && b.key !== 'showStatus' && (search.userList || b.key !== 'title') && !(b.key === 'sort' && b.value === 'TRENDING_DESC'))
+  $: phoneActiveFilterCount = phoneFilteredBadges.length
+
+  function phoneBadgeLabel (badge) {
+    if (badge.key === 'sort') return getSortDisplayName(badge.value)
+    if (badge.key === 'format' || badge.key === 'format_not') return getFormatDisplayName(badge.value)
+    if (badge.key === 'hideMyAnime') return 'Hide my anime'
+    if (badge.key === 'showMyAnime') return 'My anime only'
+    if (badge.key === 'hideSubs') return 'Dubbed'
+    return String(badge.value).replace(/_/g, ' ')
+  }
 
   function triggerSearchInput () {
     form?.dispatchEvent(new Event('input', { bubbles: true }))
@@ -129,66 +140,29 @@
     triggerSearchInput()
   }
 
-  const PHONE_FORMAT_OPTIONS = [
-    { value: '', label: 'Any', empty: true },
-    ...Object.entries(formatOptions).map(([value, label]) => ({ value, label }))
-  ]
-  const PHONE_STATUS_OPTIONS = [
-    { value: '', label: 'Any', empty: true },
+  const PHONE_FORMAT_CHIPS = Object.entries(formatOptions).map(([value, label]) => ({ value, label }))
+  const PHONE_STATUS_CHIPS = [
     { value: 'RELEASING', label: 'Releasing' },
     { value: 'FINISHED', label: 'Finished' },
     { value: 'NOT_YET_RELEASED', label: 'Not yet released' },
     { value: 'CANCELLED', label: 'Cancelled' }
   ]
 
-  /** One pick from a sheet's list for a filter the PC bar keeps as a list ('' clears it and any stale exclusions). */
-  function setPhoneListFilter (key, val) {
-    search[key] = val ? [val] : []
-    search[`${key}_not`] = []
-    triggerSearchInput()
-  }
-
-  let phoneYearDraft = search.year ? String(search.year) : ''
-  let lastSyncedPhoneYear = search.year || ''
-  $: if ((search.year || '') !== lastSyncedPhoneYear) {
-    lastSyncedPhoneYear = search.year || ''
-    phoneYearDraft = lastSyncedPhoneYear ? String(lastSyncedPhoneYear) : ''
-  }
-
-  function onPhoneYearInput (e) {
-    const raw = String(e.currentTarget.value || '').replace(/[^0-9]/g, '').slice(0, 4)
-    phoneYearDraft = raw
-    if (!raw) {
-      if (search.year) {
-        search.year = ''
-        lastSyncedPhoneYear = ''
-        triggerSearchInput()
-      }
-      return
-    }
-    if (raw.length === 4) {
-      const yr = Number(raw)
-      if (yr >= 1940 && yr <= currentYear + 1) {
-        search.year = yr
-        lastSyncedPhoneYear = yr
-        triggerSearchInput()
-      }
-    }
-  }
-
-  function onPhoneYearBlur () {
-    if (!phoneYearDraft) return
-    const yr = Number(phoneYearDraft)
-    if (Number.isFinite(yr) && yr >= 1940 && yr <= currentYear + 1) {
-      phoneYearDraft = String(yr)
-      if (search.year !== yr) {
-        search.year = yr
-        lastSyncedPhoneYear = yr
-        triggerSearchInput()
-      }
+  /** Cycle a multi-select include/exclude filter chip (matching PC CustomDropdown include/exclude parity). */
+  function cyclePhoneListFilter (key, val) {
+    const incKey = key
+    const excKey = `${key}_not`
+    const inc = Array.isArray(search[incKey]) ? search[incKey] : []
+    const exc = Array.isArray(search[excKey]) ? search[excKey] : []
+    if (!inc.includes(val) && !exc.includes(val)) {
+      search[incKey] = [...inc, val]
+    } else if (inc.includes(val)) {
+      search[incKey] = inc.filter(v => v !== val)
+      search[excKey] = [...exc, val]
     } else {
-      phoneYearDraft = search.year ? String(search.year) : ''
+      search[excKey] = exc.filter(v => v !== val)
     }
+    triggerSearchInput()
   }
 
   let phoneGenresOpen = false
@@ -295,7 +269,7 @@
 
   $: useMyAnimeCycle = !!search.scheduleList
   $: myAnimeMode = search.showMyAnime ? 'show' : search.hideMyAnime ? 'hide' : 'all'
-  $: myAnimeTooltip = myAnimeMode === 'show' ? 'Show My Anime' : myAnimeMode === 'hide' ? 'Hide My Anime' : 'Show All'
+  $: myAnimeTooltip = myAnimeMode === 'show' ? 'Show my anime' : myAnimeMode === 'hide' ? 'Hide my anime' : 'Show all'
   $: myAnimeIcon = myAnimeMode === 'show' ? Hourglass : myAnimeMode === 'hide' ? EyeOff : Eye
 
   function toggleSubs() {
@@ -365,8 +339,8 @@
   ]
 </script>
 
-{#if SUPPORTS.isPhone && !search.fileEdit}
-  <form class='phone-search-shell position-sticky top-0 z-40 w-full' on:input on:submit|preventDefault={() => searchTextInput?.blur?.()} bind:this={form}>
+{#if $phoneLayout}
+  <form class='phone-search-shell position-sticky top-0 z-40 w-full' class:bg-very-dark={search.fileEdit} on:input on:submit|preventDefault={() => searchTextInput?.blur?.()} bind:this={form}>
     <div class='phone-search-row'>
       <div class='phone-search-box'>
         <Search size='18' strokeWidth='2.4' class='phone-search-icon' />
@@ -417,6 +391,21 @@
         </button>
       {/if}
     </div>
+    {#if phoneFilteredBadges.length > 0}
+      <div class='phone-active-chips' role='list' aria-label='Active filters'>
+        {#each phoneFilteredBadges as badge (`${badge.key}:${badge.value}`)}
+          <button
+            type='button'
+            class='phone-active-chip'
+            class:excluded={badge.key.includes('_not')}
+            on:click={() => removeBadge(badge)}
+          >
+            <span class='text-truncate'>{phoneBadgeLabel(badge)}</span>
+            <X size='13' strokeWidth='2.5' />
+          </button>
+        {/each}
+      </div>
+    {/if}
   </form>
 
   <BottomSheet open={phoneFilterOpen} title='Filters' maxHeight='82dvh' onClose={() => { phoneFilterOpen = false; phoneGenreQuery = ''; phoneAllTagsOpen = false }}>
@@ -433,34 +422,6 @@
               value={sortMenuOptions.some(o => o.value === (search.sort || '')) ? (search.sort || '') : ''}
               disabled={search.disableSearch}
               on:change={(e) => { search.sort = e.detail; clearTags(); triggerSearchInput() }}
-            />
-          </div>
-        {/if}
-        <div class='phone-fs-field'>
-          <span class='phone-fs-label'>Format</span>
-          <SelectMenu
-            variant='control'
-            class='phone-fs-menu'
-            label='Format'
-            placeholder='Any'
-            options={PHONE_FORMAT_OPTIONS}
-            value={(Array.isArray(search.format) && search.format[0]) || ''}
-            disabled={search.disableSearch}
-            on:change={(e) => setPhoneListFilter('format', e.detail)}
-          />
-        </div>
-        {#if !search.scheduleList}
-          <div class='phone-fs-field'>
-            <span class='phone-fs-label'>Status</span>
-            <SelectMenu
-              variant='control'
-              class='phone-fs-menu'
-              label='Status'
-              placeholder='Any'
-              options={PHONE_STATUS_OPTIONS}
-              value={(Array.isArray(search.status) && search.status[0]) || ''}
-              disabled={search.disableSearch}
-              on:change={(e) => setPhoneListFilter('status', e.detail)}
             />
           </div>
           <div class='phone-fs-field'>
@@ -582,26 +543,59 @@
         {/if}
       </div>
 
+      <div class='phone-fs-block phone-fs-chips-block'>
+        <div class='phone-fs-chips-section'>
+          <span class='phone-fs-label'>Format</span>
+          <div class='phone-fs-chip-wrap'>
+            {#each PHONE_FORMAT_CHIPS as opt (opt.value)}
+              {@const inc = Array.isArray(search.format) && search.format.includes(opt.value)}
+              {@const exc = Array.isArray(search.format_not) && search.format_not.includes(opt.value)}
+              <button
+                type='button'
+                class='phone-fs-chip'
+                class:selected={inc}
+                class:excluded={exc}
+                disabled={search.disableSearch}
+                on:click={() => cyclePhoneListFilter('format', opt.value)}
+              >
+                <span>{opt.label}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+        {#if !search.scheduleList}
+          <div class='phone-fs-chips-section'>
+            <span class='phone-fs-label'>Status</span>
+            <div class='phone-fs-chip-wrap'>
+              {#each PHONE_STATUS_CHIPS as opt (opt.value)}
+                {@const inc = Array.isArray(search.status) && search.status.includes(opt.value)}
+                {@const exc = Array.isArray(search.status_not) && search.status_not.includes(opt.value)}
+                <button
+                  type='button'
+                  class='phone-fs-chip'
+                  class:selected={inc}
+                  class:excluded={exc}
+                  disabled={search.disableSearch}
+                  on:click={() => cyclePhoneListFilter('status', opt.value)}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+
       <div class='phone-fs-block'>
         {#if Helper.hasList()}
-          {#if useMyAnimeCycle}
-            <div class='phone-fs-row'>
-              <span class='phone-fs-row-label'>My anime</span>
-              <div class='phone-fs-seg' role='radiogroup' aria-label='My anime'>
-                {#each [['all', 'All'], ['hide', 'Hide'], ['show', 'Only']] as [mode, label] (mode)}
-                  <button type='button' role='radio' class='phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
-                {/each}
-              </div>
+          <div class='phone-fs-row'>
+            <span class='phone-fs-row-label'>My anime</span>
+            <div class='phone-fs-seg' role='radiogroup' aria-label='My anime'>
+              {#each [['all', 'All'], ['hide', 'Hide'], ['show', 'Only']] as [mode, label] (mode)}
+                <button type='button' role='radio' class='phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
+              {/each}
             </div>
-          {:else}
-            <div class='phone-fs-row'>
-              <label class='phone-fs-row-label' for='phone-fs-hide-mine'>Hide my anime</label>
-              <div class='custom-switch phone-fs-switch'>
-                <input type='checkbox' id='phone-fs-hide-mine' checked={!!search.hideMyAnime} disabled={search.disableHide || search.disableSearch} on:change={toggleHideMyAnime} />
-                <label for='phone-fs-hide-mine' aria-label='Hide my anime'></label>
-              </div>
-            </div>
-          {/if}
+          </div>
         {/if}
         <div class='phone-fs-row'>
           <span class='phone-fs-row-label'>Card size</span>
@@ -615,13 +609,13 @@
 
     <svelte:fragment slot='footer' let:close>
       <div class='phone-fs-footer'>
-        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; phoneYearDraft = ''; searchClear() }}>Reset all</button>
+        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; searchClear() }}>Reset all</button>
         <button type='button' class='phone-fs-btn-primary' on:click={close}>Show results</button>
       </div>
     </svelte:fragment>
   </BottomSheet>
 {:else}
-<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:search-desktop-top={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-10={SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
+<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:search-desktop-top={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-10={SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} on:input bind:this={form}>
   <div class='row align-items-end'>
     <div class='col-lg col-sm-4 col-6 p-10 d-flex flex-column justify-content-end' class:d-advanced-title={advancedSearch}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center {advancedSearch} font-scale-24'>
@@ -675,7 +669,7 @@
           variant='control'
           class='bg-dark-light'
           label='Season'
-          placeholder='Season'
+          placeholder='Any season'
           options={SEASON_OPTIONS}
           value={search.season || ''}
           disabled={search.disableSearch}
@@ -857,7 +851,7 @@
     background: var(--dark-color-light);
   }
   :global(.phone-search-icon) {
-    color: hsla(0, 0%, 100%, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     flex-shrink: 0;
   }
   .phone-search-input {
@@ -866,28 +860,63 @@
     height: 100%;
     border: 0;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
     font-size: 13px;
     outline: none;
     box-shadow: none !important;
   }
   .phone-search-input::placeholder {
-    color: hsla(0, 0%, 100%, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
   .phone-search-input::-webkit-search-cancel-button {
     display: none;
   }
   .phone-search-inline-btn {
-    width: 28px;
-    height: 28px;
+    position: relative;
+    width: 36px;
+    height: 36px;
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.68);
+    color: hsla(var(--white-color-hsl), 0.68);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  .phone-active-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .phone-active-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .phone-active-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: var(--phone-touch-min, 36px);
+    max-width: 65vw;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: capitalize;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .phone-active-chip.excluded {
+    background: hsla(var(--danger-fill-hsl), 0.24);
+    color: var(--danger-ink);
+    text-decoration: line-through;
   }
   .phone-filter-btn {
     position: relative;
@@ -896,7 +925,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    color: hsla(0, 0%, 100%, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -904,10 +933,10 @@
   }
   .phone-filter-btn.has-active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .phone-reset-btn {
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .phone-filter-count {
     position: absolute;
@@ -917,7 +946,7 @@
     height: 16px;
     padding: 0 4px;
     border-radius: 0.4rem;
-    background: #ffffff;
+    background: hsl(var(--white-color-hsl));
     color: var(--dark-color);
     font-size: 10px;
     font-weight: 800;
@@ -946,7 +975,7 @@
   .phone-fs-label {
     font-size: 11.5px;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   .phone-fs-field :global(.phone-fs-menu) {
     width: 100%;
@@ -955,32 +984,28 @@
     border: 0 !important;
     border-radius: 0.4rem !important;
     background-color: var(--dark-color-very-light) !important;
-    color: hsla(0, 0%, 100%, 0.92) !important;
+    color: hsla(var(--white-color-hsl), 0.92) !important;
     font-size: 13px !important;
     font-weight: 600 !important;
   }
   .phone-fs-field :global(.phone-fs-menu.empty) {
-    color: hsla(0, 0%, 100%, 0.62) !important;
+    color: hsla(var(--white-color-hsl), 0.62) !important;
   }
-  .phone-fs-input {
-    width: 100%;
-    height: 36px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    color: hsla(0, 0%, 100%, 0.92);
-    font-size: 13px;
-    font-weight: 600;
-    outline: none;
-    box-shadow: none !important;
+  .phone-fs-chips-block {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  .phone-fs-input::placeholder {
-    color: hsla(0, 0%, 100%, 0.48);
-    font-weight: 500;
+  .phone-fs-chips-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
-  .phone-fs-input:disabled {
-    opacity: 0.5;
+  .phone-fs-chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .phone-fs-toggle-box {
     display: flex;
@@ -1001,7 +1026,7 @@
     cursor: pointer;
     font-size: 13px;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1035,20 +1060,20 @@
     margin: 0;
     font-size: 13.5px;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
   }
   .phone-fs-row-value {
     font-size: 12.5px;
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
     white-space: nowrap;
   }
   .phone-fs-block :global(.phone-fs-chev) {
-    color: hsla(0, 0%, 100%, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     flex-shrink: 0;
-    transition: rotate 0.15s ease;
+    transition: transform 0.15s ease;
   }
   .phone-fs-block :global(.phone-fs-chev.open) {
-    rotate: 180deg;
+    transform: rotate(180deg);
   }
   .phone-fs-switch {
     flex-shrink: 0;
@@ -1075,35 +1100,40 @@
   }
   .phone-fs-find {
     width: 100%;
-    height: 34px;
+    height: 36px;
     padding: 0 10px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color);
-    color: hsla(0, 0%, 100%, 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
     font-size: 13px;
     outline: none;
     box-shadow: none !important;
   }
   .phone-fs-find::placeholder {
-    color: hsla(0, 0%, 100%, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .phone-fs-genre-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
+  @media (max-width: 360px) {
+    .phone-fs-genre-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .phone-fs-tags-toggle {
     display: flex;
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    height: 32px;
+    min-height: 36px;
     padding: 0 10px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color);
-    color: hsla(0, 0%, 100%, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
     font-size: 12.5px;
     font-weight: 600;
   }
@@ -1127,12 +1157,12 @@
     justify-content: center;
     gap: 5px;
     min-width: 0;
-    min-height: 30px;
-    padding: 0 9px;
+    min-height: 36px;
+    padding: 0 10px;
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color);
-    color: hsla(0, 0%, 100%, 0.82);
+    color: hsla(var(--white-color-hsl), 0.82);
     font-size: 12px;
     font-weight: 600;
   }
@@ -1148,18 +1178,18 @@
   .phone-fs-picked .phone-fs-chip,
   .phone-fs-chip.selected {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .phone-fs-chip.excluded {
-    background: var(--error-color-light);
-    color: #ffffff;
+    background: hsla(var(--danger-fill-hsl), 0.26);
+    color: var(--danger-ink);
     text-decoration: line-through;
   }
   .phone-fs-hint,
   .phone-fs-none {
     font-size: 11.5px;
     line-height: 15px;
-    color: hsla(0, 0%, 100%, 0.46);
+    color: hsla(var(--white-color-hsl), 0.46);
   }
   .phone-fs-none {
     grid-column: 1 / -1;
@@ -1177,12 +1207,12 @@
     flex-shrink: 0;
   }
   .phone-fs-seg-opt {
-    height: 28px;
+    min-height: 36px;
     padding: 0 10px;
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
@@ -1191,7 +1221,7 @@
   }
   .phone-fs-seg-opt.active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
   .phone-fs-footer {
     display: flex;
@@ -1203,7 +1233,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
-    color: hsla(0, 0%, 100%, 0.88);
+    color: hsla(var(--white-color-hsl), 0.88);
     font-size: 13px;
     font-weight: 700;
   }
@@ -1212,7 +1242,7 @@
     height: 36px;
     border: 0;
     border-radius: 0.4rem;
-    background: #ffffff;
+    background: hsl(var(--white-color-hsl));
     color: var(--dark-color);
     font-size: 13px;
     font-weight: 700;
@@ -1225,7 +1255,7 @@
     color: hsl(var(--white-color-hsl)) !important;
   }
   :global(.voice-active) {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   /* The tag and card-size icons sit in the same square as the icon buttons above, centred on the row (owner 2026-11-03).
      Not d-flex: that utility is !important and would beat the d-none toggles on the card-size icons. */
@@ -1288,24 +1318,12 @@
     }
   }
 
-  form.search-container::after {
-    content: '';
-    position: absolute;
-    bottom: -1.2rem;
-    left: 0;
-    right: 0;
-    height: 1.2rem;
-    background: linear-gradient(to bottom, var(--container-color), transparent);
-    pointer-events: none;
-    z-index: 1;
-  }
-
   .title-input::placeholder {
     text-transform: none;
   }
 
   input:not(:focus):invalid {
-    box-shadow: 0 0 0 0.2rem var(--danger-color) !important;
+    box-shadow: 0 0 0 0.2rem var(--danger-fill) !important;
   }
 
   @media (max-width: 768px), (max-height: 450px), (max-width: 1000px) and (max-height: 540px) {
@@ -1325,7 +1343,6 @@
   /* At 0.64vw (156rem wide), Android TVs show the full PC desktop search bar (Title, Genres, Season, Format, Status, Sort)
      on one clean row, even at 960x540 CSS viewport (< 992px lg breakpoint and <= 540px height). */
   :global(:root.tv) .search-container { position: static !important; }
-  :global(:root.tv) form.search-container::after { display: none; }
   :global(:root.tv) .d-advanced-search.d-flex { display: flex !important; }
   :global(:root.tv) .d-advanced-search-toggle { display: none !important; }
   :global(:root.tv) .search-container > .row > .col-lg,
@@ -1339,7 +1356,6 @@
   }
   @media (hover: none) and (pointer: none) {
     .search-container { position: static !important; }
-    form.search-container::after { display: none; }
     .d-advanced-search.d-flex { display: flex !important; }
     .d-advanced-search-toggle { display: none !important; }
     .search-container > .row > .col-lg,
@@ -1371,7 +1387,29 @@
       min-width: 14rem !important;
     }
   }
-  :global(:root.tv) .badge:focus {
+  /* Unified TV & desktop gamepad Search bar focus: Title input, all dropdowns, icon toggles, filter badges,
+     and small/large card grid buttons share the exact same border-free solid-white highlight (zero focus rings, zero field zoom). */
+  :global(:root.tv) .title-input:focus,
+  :global(:root.gamepad-nav) .title-input:focus {
+    outline: none !important;
+    background-color: var(--tv-surface-focus, #f4f6fb) !important;
+    color: var(--tv-ink-focus, #0e1015) !important;
+    caret-color: var(--tv-ink-focus, #0e1015) !important;
+    border-color: transparent !important;
+    box-shadow: var(--tv-shadow-pill) !important;
+    transform: none !important;
+  }
+  :global(:root.tv) .title-input:focus::placeholder,
+  :global(:root.gamepad-nav) .title-input:focus::placeholder {
+    color: rgba(14, 16, 21, 0.56) !important;
+    opacity: 1 !important;
+  }
+  :global(:root.tv) .input-group:focus-within > :global(svg),
+  :global(:root.gamepad-nav) .input-group:focus-within > :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
+  }
+  :global(:root.tv) .badge:focus,
+  :global(:root.gamepad-nav) .badge:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -1379,21 +1417,28 @@
   }
   :global(:root.tv) .badge:focus :global(svg),
   :global(:root.tv) .badge:focus :global(span),
-  :global(:root.tv) .badge:focus .x-filter {
+  :global(:root.tv) .badge:focus .x-filter,
+  :global(:root.gamepad-nav) .badge:focus :global(svg),
+  :global(:root.gamepad-nav) .badge:focus :global(span),
+  :global(:root.gamepad-nav) .badge:focus .x-filter {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .row-icon.pointer {
+  :global(:root.tv) .row-icon.pointer,
+  :global(:root.gamepad-nav) .row-icon.pointer {
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    padding: 0.45rem;
-    margin: -0.45rem;
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
+    transition: transform var(--tv-in, 160ms) var(--tv-ease, ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
   }
-  :global(:root.tv) .row-icon.pointer:focus {
+  :global(:root.tv) .row-icon.pointer:focus,
+  :global(:root.gamepad-nav) .row-icon.pointer:focus {
     outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-icon, 1.12));
+    transform: none !important;
+  }
+  :global(:root.tv) .row-icon.pointer:focus :global(svg),
+  :global(:root.gamepad-nav) .row-icon.pointer:focus :global(svg) {
+    color: var(--tv-ink-focus, #0e1015) !important;
   }
 </style>

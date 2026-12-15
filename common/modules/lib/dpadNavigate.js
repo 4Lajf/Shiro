@@ -50,8 +50,10 @@ function armTvDeferredEdit (field) {
       field.readOnly = false
       delete field.dataset.tvNavTempRo
     }
+    delete field.dataset.tvNavArmed
     field.removeEventListener('keydown', onActivate, true)
     field.removeEventListener('click', onClick, true)
+    field.removeEventListener('blur', onBlur)
     // Re-focus cleanly now that the user explicitly asked to edit.
     try { field.focus({ preventScroll: true }) } catch { field.focus() }
   }
@@ -68,6 +70,24 @@ function armTvDeferredEdit (field) {
   field.addEventListener('keydown', onActivate, true)
   field.addEventListener('click', onClick, true)
   field.addEventListener('blur', onBlur)
+}
+
+/**
+ * Re-lock an actively edited text field back into deferred TV/gamepad navigation mode on B/Escape
+ * so focus stays right on the field (ready for D-pad moves) instead of kicking the user off the page.
+ * @param {HTMLElement | null | undefined} element
+ */
+export function exitTextFieldEditMode (element) {
+  if (!element || typeof element.matches !== 'function' || !element.matches(TEXT_INPUT_SELECTOR)) return false
+  const field = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element)
+  if (!isTvMode()) {
+    try { field.blur() } catch {}
+    return true
+  }
+  delete field.dataset.tvNavArmed
+  armTvDeferredEdit(field)
+  try { field.setSelectionRange?.(field.value.length, field.value.length) } catch {}
+  return true
 }
 
 /**
@@ -230,6 +250,13 @@ function boxOf (element) {
  * the whole list (the bulk-download question, review of 3 Dec). One `seen` serves one `stop` (one press).
  * @param {Element} element @param {Map<Element, { el: Element | null, floating: boolean }>} seen @param {Element} [stop]
  */
+/** Whether a container is a horizontal card carousel whose overflow-x:scroll forces overflow-y:auto with tiny hover/zoom vertical overhang. */
+function isHorizontalScrollRow (p, style) {
+  if (p.scrollHeight > p.clientHeight + 64) return false
+  if (/auto|scroll/.test(style.overflowX || '') && p.scrollWidth > p.clientWidth + 1) return true
+  return Boolean(p.matches?.('.tv-carousel-row, .seasonal-row, .gallery'))
+}
+
 export function layerInfoOf (element, seen, stop = document.body) {
   const path = []
   let found = { el: null, floating: false }
@@ -238,7 +265,7 @@ export function layerInfoOf (element, seen, stop = document.body) {
     path.push(p)
     const style = getComputedStyle(p)
     if (style.position === 'fixed') { found = { el: p, floating: true }; break }
-    if (/auto|scroll/.test(style.overflowY) && p.scrollHeight > p.clientHeight + 1) { found = { el: p, floating: false }; break }
+    if (!isHorizontalScrollRow(p, style) && /auto|scroll/.test(style.overflowY) && p.scrollHeight > p.clientHeight + 1) { found = { el: p, floating: false }; break }
   }
   for (const p of path) seen.set(p, found)
   if (found.el === null && getComputedStyle(element).position === 'fixed') return { el: element, floating: true }
@@ -273,9 +300,11 @@ export function rememberContentFocus (el) {
   }
 }
 
-/** Whether the page is running in TV mode. */
+/** Whether the page is running in TV mode or active gamepad spatial-nav mode. */
 function isTvMode () {
-  return typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
+  if (typeof document === 'undefined') return false
+  const cl = document.documentElement?.classList
+  return Boolean(cl && (cl.contains('tv') || cl.contains('gamepad-nav')))
 }
 
 let fastNavTimer = null
@@ -473,7 +502,7 @@ function scrollControlIntoView (target, direction, ownRow, targetRow) {
       const curBottom = initialRect.bottom + shiftY
       let nextTop = scroller.scrollTop
       const isCardRowTarget = isOutermost && !inHeroBanner && !!targetRow && !targetRow.matches?.('.week-grid')
-      const sectionBox = isCardRowTarget ? (targetRow.closest?.('.section, .today-timeline, .today-row, .seasonal-section, .releases-slot-wrap') ?? targetRow.parentElement) : null
+      const sectionBox = isCardRowTarget ? (targetRow.closest?.('section, .section, .today-timeline, .today-row, .seasonal-section, .releases-slot-wrap') ?? targetRow.parentElement) : null
       if (inHeroBanner && scroller.contains(visualTarget.closest('.banner-shell'))) {
         nextTop = 0
       } else if (isCardRowTarget && sectionBox && (direction === 'up' || direction === 'down')) {
@@ -532,6 +561,66 @@ export function focusPageEntry (root = null) {
   return true
 }
 
+/** Redundant pointer-only micro-chrome skipped by TV remote & gamepad spatial sweeps while keeping all section titles, More links, and header actions reachable. */
+const SPATIAL_CHROME_SKIP_SELECTOR = [
+  '[data-dpad-skip]',
+  '.home-carousel-arrow',
+  '.signin-dismiss',
+  '.row-arrows button',
+  '.divider-arrow-btn',
+  '.progress-hit',
+  '.grab-mark-wrap'
+].join(', ')
+
+/**
+ * Pick the episode card in DetailsModal's `.ep-side` column to land on when jumping Right from Watch Now
+ * on TV/gamepad: prefer the next-episode target (`.scale-target`) when in view or unscrolled, else the first visible card.
+ * @param {Element} root
+ * @returns {HTMLElement | null}
+ */
+function pickDetailsEpisodeTarget (root) {
+  const epSide = root.querySelector('.ep-side')
+  if (!epSide || !shownByStyle(epSide)) return null
+  const epCards = [...epSide.querySelectorAll('.episode-card')].filter((el) => shownByStyle(el))
+  if (!epCards.length) return null
+  const targetEp = epCards.find((el) => el.closest?.('.scale-target')) ?? null
+  const inView = epCards.filter((el) => inViewport(el.getBoundingClientRect()))
+  const epScroller = epSide.querySelector('.episode-list')
+  const atTop = !epScroller || (epScroller.scrollTop || 0) < 10
+  const picked = targetEp && (inView.includes(targetEp) || atTop)
+    ? targetEp
+    : (inView[0] ?? targetEp ?? epCards[0])
+  return /** @type {HTMLElement | null} */ (picked ?? null)
+}
+
+/**
+ * Pick the rightmost visible hero action button beside Watch Now (Edit, Note, More, etc.) in DetailsModal's `.play` row
+ * so pressing Left from the episode list returns through those buttons before Watch Now.
+ * @param {Element} root
+ * @returns {{ playRow: Element, target: HTMLElement } | null}
+ */
+function pickDetailsHeroActionTarget (root) {
+  const main = root.querySelector('.details-main')
+  const playRow = main?.querySelector('.play')
+  if (!playRow || !shownByStyle(playRow) || !inViewport(playRow.getBoundingClientRect())) return null
+  const playControls = focusableIn(playRow).filter((el) => shownByStyle(el) && inViewport(el.getBoundingClientRect()))
+  if (!playControls.length) return null
+  const otherButtons = playControls.filter((el) => /** @type {HTMLElement} */ (el).dataset?.dpadEntry === undefined)
+  const pool = otherButtons.length ? otherButtons : playControls
+  let best = null
+  let bestRight = -Infinity
+  let bestTop = Infinity
+  for (const el of pool) {
+    const b = boxOf(el)
+    if (b.right > bestRight + 0.5 || (Math.abs(b.right - bestRight) <= 0.5 && b.top < bestTop)) {
+      best = el
+      bestRight = b.right
+      bestTop = b.top
+    }
+  }
+  return best ? { playRow, target: /** @type {HTMLElement} */ (best) } : null
+}
+
 /**
  * Move the focus one step in `direction`: in the focused control's own layer first, a control lined up in that direction, else the
  * nearest centre within a quarter turn; then the same over every layer (dpadChoice.js).
@@ -553,14 +642,18 @@ export function navigateDPad (direction = 'up') {
       return
     }
   }
-  const all = focusableIn(root ?? document.body)
+  const rawAll = focusableIn(root ?? document.body)
   const active = document.activeElement
+  const all = (!root && isTvMode())
+    ? rawAll.filter((el) => el === active || !el.matches?.(SPATIAL_CHROME_SKIP_SELECTOR))
+    : rawAll
   // The focus is on nothing (the app has just opened): the first press shows where it is, on the page's main control (Home's
   // Watch Now, data-dpad-entry), else the page's first control on screen, else any; moving on from the side rail's first item took
   // Left nowhere and every other page's first press to the rail (TV walk of 3 Dec).
-  if (!root && (!active || active === document.body)) {
+  const activeHidden = !active || active === document.body || active.isConnected === false || !shownByStyle(active)
+  if (!root && activeHidden) {
     const shown = (el) => shownByStyle(el) && inViewport(el.getBoundingClientRect())
-    const inPage = (el) => !!el.closest('.router-slot')
+    const inPage = (el) => !!el.closest?.('.router-slot')
     const start = /** @type {HTMLElement | undefined} */ (all.find(el => /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shown(el)) ??
       all.find(el => inPage(el) && shown(el)) ?? all.find(shown))
     if (start) {
@@ -572,7 +665,7 @@ export function navigateDPad (direction = 'up') {
       return
     }
   }
-  const current = !active || active === document.body ? all[0] : active
+  const current = activeHidden ? all[0] : active
   if (!current) return
   // Native TV sidebar return: pressing Right from the left rail moves within the sidebar first (e.g. Back -> Forward),
   // then returns straight to the last focused control on the active page view (or its entry control).
@@ -619,12 +712,49 @@ export function navigateDPad (direction = 'up') {
   }
   // Down or Right from a window's Close in its top corner goes to the window's main control below it (Show details' Watch Now): Down
   // went past Watch Now and its icon buttons to "More details" (review of 4 Dec).
+  // Exception: when pressing Down on a 2-column modal where an in-viewport control sits directly underneath Close and above `entry`
+  // (e.g. DetailsModal's Episode List right under the top-right ×), let normal spatial choice return straight into that column.
   if (root && root.contains(current) && (direction === 'down' || direction === 'right') && current.matches(CLOSE_CONTROL_SELECTOR)) {
     const entry = /** @type {HTMLElement | undefined} */ (all.find(el => el !== current && /** @type {HTMLElement} */ (el).dataset?.dpadEntry !== undefined && shownByStyle(el)))
-    if (entry && closeLeadsToEntry(boxOf(current), boxOf(entry), direction)) {
-      focusControl(entry)
-      scrollControlIntoView(entry, direction, null, null)
-      return
+    if (entry) {
+      const closeBox = boxOf(current)
+      const entryBox = boxOf(entry)
+      const hasDirectBelow = direction === 'down' && all.some((el) => {
+        if (el === current || el === entry || !shownByStyle(el) || !el.closest?.('.ep-side')) return false
+        const rect = el.getBoundingClientRect()
+        if (!inViewport(rect)) return false
+        const b = boxOf(el)
+        return b.top >= closeBox.bottom - 2 && b.top < entryBox.top - 2
+      })
+      if (!hasDirectBelow && closeLeadsToEntry(closeBox, entryBox, direction)) {
+        focusControl(entry)
+        scrollControlIntoView(entry, direction, null, null)
+        return
+      }
+    }
+  }
+  // On TV/gamepad in DetailsModal, pressing Right from Watch Now jumps straight to the episode list,
+  // and pressing Left from the episode list (or Reverse button) returns to the other hero buttons (Edit, Note, More, etc.).
+  if (root && isTvMode() && root.contains(current)) {
+    if (direction === 'right' && /** @type {HTMLElement} */ (current).dataset?.dpadEntry !== undefined && current.closest?.('.details-main') && current.closest?.('.play')) {
+      const epTarget = pickDetailsEpisodeTarget(root)
+      if (epTarget) {
+        focusControl(epTarget)
+        scrollControlIntoView(epTarget, direction, null, null)
+        return
+      }
+    }
+    if (direction === 'left' && current.closest?.('.ep-side') && (current.matches?.('.episode-card') || current.matches?.('.order'))) {
+      const hero = pickDetailsHeroActionTarget(root)
+      if (hero?.target) {
+        const curBox = boxOf(current)
+        const playBox = boxOf(hero.playRow)
+        if (current.matches?.('.order') || curBox.top <= playBox.bottom + 2) {
+          focusControl(hero.target)
+          scrollControlIntoView(hero.target, direction, null, null)
+          return
+        }
+      }
     }
   }
   const others = all.filter(el => el !== current)
@@ -664,6 +794,40 @@ export function navigateDPad (direction = 'up') {
     if (index !== -1) break
   }
   if (index === -1) {
+    // In DetailsModal, pressing Right from the left column (.details-main) when the right-column episodes sit
+    // above the 45-degree cone (e.g. a 1-2 episode movie/OVA) still crosses cleanly into the episode column.
+    if (root && direction === 'right' && current.closest?.('.details-main')) {
+      const epSide = root.querySelector('.ep-side')
+      if (epSide && shownByStyle(epSide)) {
+        const epCards = [...epSide.querySelectorAll('.episode-card')].filter((el) => shownByStyle(el))
+        const epControls = epCards.length ? epCards : focusableIn(epSide).filter((el) => shownByStyle(el))
+        const curY = (boxOf(current).top + boxOf(current).bottom) / 2
+        const inView = epControls.filter((el) => inViewport(el.getBoundingClientRect()))
+        const poolSide = inView.length ? inView : epControls
+        let bestEp = null
+        let bestDy = Infinity
+        for (const el of poolSide) {
+          const b = boxOf(el)
+          const dy = Math.abs((b.top + b.bottom) / 2 - curY)
+          if (dy < bestDy) { bestDy = dy; bestEp = el }
+        }
+        if (bestEp) {
+          focusControl(/** @type {HTMLElement} */ (bestEp))
+          scrollControlIntoView(/** @type {HTMLElement} */ (bestEp), direction, null, null)
+          return
+        }
+      }
+    }
+    // In DetailsModal on TV/gamepad, pressing Left from a lower episode card beside non-focusable copy
+    // still returns cleanly to the visible hero action buttons instead of stalling.
+    if (root && isTvMode() && direction === 'left' && current.closest?.('.ep-side') && current.matches?.('.episode-card')) {
+      const hero = pickDetailsHeroActionTarget(root)
+      if (hero?.target) {
+        focusControl(hero.target)
+        scrollControlIntoView(hero.target, direction, null, null)
+        return
+      }
+    }
     // On TV Settings' vertical tab rail, pressing Right from lower tabs (e.g. Seasonal, App, Changelog)
     // may have no control directly aligned horizontally; fall back to the first visible control in the open panel.
     if (!root && isTvMode() && direction === 'right' && current.closest?.('.tab-container')) {
@@ -676,7 +840,24 @@ export function navigateDPad (direction = 'up') {
         if (first) {
           focusControl(first)
           scrollControlIntoView(first, direction, null, null)
+          return
         }
+      }
+    }
+    // If no focusable control lies further up/down inside a scrollable container that still has
+    // unscrolled content in that direction, scroll the container so lazy rows / long text stay reachable.
+    if ((direction === 'down' || direction === 'up') && own.el && !own.floating) {
+      const scroller = /** @type {HTMLElement} */ (own.el)
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      const step = Math.max(120, Math.round(scroller.clientHeight * 0.45))
+      if (direction === 'down' && scroller.scrollTop < maxTop - 2) {
+        const nextTop = Math.min(maxTop, scroller.scrollTop + step)
+        if (isTvMode()) easeScroll(scroller, scroller.scrollLeft, nextTop, fastNavActive ? 85 : 190, fastNavActive)
+        else scroller.scrollTo({ top: nextTop, behavior: 'smooth' })
+      } else if (direction === 'up' && scroller.scrollTop > 2) {
+        const nextTop = Math.max(0, scroller.scrollTop - step)
+        if (isTvMode()) easeScroll(scroller, scroller.scrollLeft, nextTop, fastNavActive ? 85 : 190, fastNavActive)
+        else scroller.scrollTo({ top: nextTop, behavior: 'smooth' })
       }
     }
     return
@@ -687,6 +868,14 @@ export function navigateDPad (direction = 'up') {
   // Client tab's first setting took "Download choice" (TV Settings, review of 4 Dec), and Left into the side rail lands on the open page (2.52).
   const inSight = (el) => all.includes(el) && shownByStyle(el) && inViewport(el.getBoundingClientRect()) && !outOfSightAcross(el, current, rows)
   const target = /** @type {HTMLElement} */ (openTabFor(current, element, inSight))
+  if (root && isTvMode() && direction === 'left' && current.closest?.('.ep-side') && target.dataset?.dpadEntry !== undefined && target.closest?.('.play')) {
+    const hero = pickDetailsHeroActionTarget(root)
+    if (hero?.target && hero.target !== target) {
+      focusControl(hero.target)
+      scrollControlIntoView(hero.target, direction, ownRow, sideRowOf(hero.target, rows))
+      return
+    }
+  }
   if (!root && current.closest?.('.router-slot') && target.closest?.('.sidebar')) {
     lastContentFocus = /** @type {HTMLElement} */ (current)
   } else if (!root && target.closest?.('.router-slot')) {

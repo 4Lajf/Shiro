@@ -1,5 +1,6 @@
 <script>
   import { status } from '@/modules/networking.js'
+  import { phoneLayout } from '@/modules/layout.js'
 
   /** @type {string} */
   export let title = ''
@@ -15,13 +16,16 @@
 
 <div class='scene h-full w-full d-flex flex-column overflow-hidden'>
   <!-- Clears the window-control strip like the real pages' toolbars (LibraryPage, WeekSchedulePage): the state buttons ran under it. -->
-  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <div class='scene-head mr-auto min-w-0'>
-      <div class='scene-title font-weight-bold'>{title}</div>
-      {#if hint}
-        <div class='scene-hint'>{hint}</div>
-      {/if}
-    </div>
+  {#if !$phoneLayout || states.length}
+  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap status-transition' class:pt-28px={!$phoneLayout && !$status.match(/offline/i)} class:pt-15={!$phoneLayout && $status.match(/offline/i)}>
+    {#if !$phoneLayout}
+      <div class='scene-head mr-auto min-w-0'>
+        <div class='scene-title font-weight-bold'>{title}</div>
+        {#if hint}
+          <div class='scene-hint'>{hint}</div>
+        {/if}
+      </div>
+    {/if}
     {#if states.length}
       <div class='state-row d-flex flex-wrap' role='group' aria-label='Scene state'>
         {#each states as s (s.id)}
@@ -36,6 +40,7 @@
       </div>
     {/if}
   </div>
+  {/if}
   <div class='scene-body flex-grow-1 min-h-0 overflow-hidden position-relative'>
     <slot />
   </div>
@@ -47,8 +52,8 @@
     padding-left: 2rem;
     padding-right: 2rem;
     padding-bottom: 1.2rem;
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
-    background: var(--dark-color, #17191c);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
+    background: var(--dark-color);
   }
   .scene-head {
     display: flex;
@@ -57,21 +62,21 @@
   }
   .scene-title {
     font-size: 1.75rem;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.2;
     letter-spacing: -0.01em;
   }
   .scene-hint {
     font-size: 1.22rem;
     line-height: 1.35;
-    color: rgba(232, 232, 234, 0.52);
+    color: hsla(var(--white-color-hsl), 0.52);
   }
   .state-row {
     gap: 0.4rem;
     padding: 0.25rem;
     border-radius: 0.6rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 0.1rem solid rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.03);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
   }
   .state-chip {
     display: inline-flex;
@@ -103,14 +108,46 @@
     outline: none;
     box-shadow: none !important;
   }
-  .state-chip:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .state-chip:focus-visible {
     outline: none;
-    box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.35) !important;
+    box-shadow: inset 0 0 0 0.15rem var(--white-color) !important;
   }
   .min-h-0 {
     min-height: 0;
   }
   .min-w-0 {
     min-width: 0;
+  }
+  :global(:root.phone:not(.tv)) .scene-toolbar {
+    padding: 8px 12px;
+    gap: 8px;
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
+  }
+  :global(:root.phone:not(.tv)) .state-row {
+    width: 100%;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 3px;
+    gap: 4px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+  }
+  :global(:root.phone:not(.tv)) .state-row::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.phone:not(.tv)) .state-chip {
+    flex-shrink: 0;
+    white-space: nowrap;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  :global(:root.phone:not(.tv)) .state-chip:focus {
+    outline: none !important;
+    box-shadow: none !important;
   }
 </style>

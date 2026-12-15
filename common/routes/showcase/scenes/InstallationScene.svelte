@@ -351,11 +351,14 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
   }
   .install-stage.fullscreen {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100vw;
     height: 100vh;
     z-index: 100020;
@@ -364,9 +367,12 @@
   /* Authentic Shiru window canvas behind modals */
   .app-backdrop {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: flex;
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     pointer-events: none;
     user-select: none;
     overflow: hidden;
@@ -379,8 +385,8 @@
     align-items: center;
     gap: 1.6rem;
     padding: 3.4rem 0 2rem;
-    background: var(--dark-color-dim, #131518);
-    border-right: 0.1rem solid rgba(255, 255, 255, 0.05);
+    background: var(--dark-color-dim);
+    border-right: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .app-backdrop.android-frame .backdrop-rail {
     display: none;
@@ -389,17 +395,17 @@
     width: 2.8rem;
     height: 2.8rem;
     border-radius: 0.7rem;
-    background: rgba(255, 255, 255, 0.12);
+    background: hsla(var(--white-color-hsl), 0.12);
     margin-bottom: 1rem;
   }
   .backdrop-dot {
     width: 2.4rem;
     height: 2.4rem;
     border-radius: 0.6rem;
-    background: rgba(255, 255, 255, 0.05);
+    background: hsla(var(--white-color-hsl), 0.05);
   }
   .backdrop-dot.active {
-    background: rgba(255, 255, 255, 0.16);
+    background: hsla(var(--white-color-hsl), 0.16);
   }
   .backdrop-dot.bottom {
     margin-top: auto;
@@ -409,7 +415,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    background: radial-gradient(ellipse 80% 60% at 75% 12%, rgba(78, 128, 184, 0.16), transparent 65%), var(--dark-color, #17191c);
+    background: radial-gradient(ellipse 80% 60% at 75% 12%, hsla(var(--tertiary-color-hsl), 0.14), transparent 65%), var(--dark-color);
   }
   .backdrop-hero {
     padding: 8rem 4rem 3.2rem;
@@ -421,13 +427,13 @@
     width: min(32rem, 55%);
     height: 3.6rem;
     border-radius: 0.6rem;
-    background: rgba(255, 255, 255, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
   }
   .backdrop-hero-line {
     width: min(44rem, 70%);
     height: 1.2rem;
     border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.045);
+    background: hsla(var(--white-color-hsl), 0.045);
   }
   .backdrop-hero-line.short {
     width: min(28rem, 45%);
@@ -441,10 +447,10 @@
     width: 12rem;
     height: 3.8rem;
     border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   .backdrop-btn.primary {
-    background: rgba(255, 255, 255, 0.14);
+    background: hsla(var(--white-color-hsl), 0.14);
   }
   .backdrop-shelf {
     padding: 1.6rem 4rem 3rem;
@@ -456,7 +462,7 @@
     width: 16rem;
     height: 1.6rem;
     border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   .backdrop-cards {
     display: grid;
@@ -466,22 +472,34 @@
   .backdrop-card {
     aspect-ratio: 2 / 3;
     border-radius: 0.6rem;
-    background: rgba(255, 255, 255, 0.04);
-    border: 0.1rem solid rgba(255, 255, 255, 0.04);
+    background: hsla(var(--white-color-hsl), 0.04);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.04);
+  }
+  @supports not (aspect-ratio: 1) {
+    .backdrop-card {
+      height: 0;
+      padding-top: 150%;
+    }
   }
 
   .install-screen-layer {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 2;
   }
 
   /* Extension approval full-stage settings canvas */
   .ext-stage-scroll {
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     overflow-y: auto;
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     padding: 6.4rem 3rem 9rem;
     display: flex;
     justify-content: center;
@@ -501,19 +519,19 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: rgba(232, 232, 234, 0.48);
+    color: hsla(var(--white-color-hsl), 0.48);
   }
   .ext-stage-title {
     margin: 0.35rem 0 0;
     font-size: 2rem;
     font-weight: 800;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.2;
   }
   .ext-stage-sub {
     margin: 0.45rem 0 0;
     font-size: 1.3rem;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
   }
   .ext-empty-card {
     display: flex;
@@ -522,13 +540,13 @@
     gap: 1.4rem;
     padding: 1.8rem 2rem;
     border-radius: 0.7rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
   .ext-empty-text {
     margin: 0;
     font-size: 1.35rem;
-    color: rgba(232, 232, 234, 0.75);
+    color: hsla(var(--white-color-hsl), 0.75);
   }
 
   /* Top bar (non-fullscreen stage mode) */
@@ -544,11 +562,11 @@
     gap: 1.2rem;
     padding: 0.7rem 1rem;
     border-radius: 0.7rem;
-    background: var(--dark-color, #17191c);
-    background: color-mix(in srgb, var(--dark-color, #17191c) 88%, transparent);
+    background: var(--dark-color);
+    background: hsla(var(--dark-color-hsl), 0.88);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
     backdrop-filter: blur(10px);
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.45);
   }
   .stage-meta {
     display: flex;
@@ -561,8 +579,8 @@
     flex-shrink: 0;
     padding: 0.2rem 0.6rem;
     border-radius: 0.4rem;
-    background: rgba(255, 255, 255, 0.1);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.12rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
@@ -571,11 +589,11 @@
     flex-shrink: 0;
     font-size: 1.2rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .stage-when {
     font-size: 1.2rem;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -599,13 +617,13 @@
     max-width: min(52rem, calc(100% - 3.2rem));
     padding: 0.65rem 1.15rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color, #17191c);
-    background: color-mix(in srgb, var(--dark-color, #17191c) 94%, transparent);
+    background: var(--dark-color);
+    background: hsla(var(--dark-color-hsl), 0.94);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 600;
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
+    box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.55);
   }
   .action-toast.in-fullscreen {
     bottom: 8.6rem;
@@ -616,7 +634,7 @@
     width: 0.7rem;
     height: 0.7rem;
     border-radius: 50%;
-    background: var(--current-color, #7ab38a);
+    background: var(--current-color);
     flex-shrink: 0;
   }
 
@@ -634,11 +652,17 @@
     gap: 1.4rem;
     padding: 0.85rem 1.2rem;
     border-radius: 0.8rem;
-    background: var(--dark-color, #17191c);
-    background: color-mix(in srgb, var(--dark-color, #17191c) 90%, transparent);
+    background: var(--dark-color);
+    background: hsla(var(--dark-color-hsl), 0.9);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.13);
     backdrop-filter: blur(12px);
-    box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.65);
+    box-shadow: 0 1.2rem 3.4rem hsla(var(--black-color-hsl), 0.65);
+  }
+  :global(:root.tv) .stage-top-bar,
+  :global(:root.tv) .fs-hud {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--dark-color);
   }
   .fs-hud-main {
     display: flex;
@@ -660,7 +684,7 @@
   .fs-hud-title {
     font-size: 1.32rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -668,7 +692,7 @@
   .fs-hud-when {
     margin-top: 0.2rem;
     font-size: 1.15rem;
-    color: rgba(232, 232, 234, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -691,7 +715,7 @@
     padding: 0 1.1rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: var(--dark-color-light, #1e2024);
+    background: var(--dark-color-light);
     color: hsla(var(--white-color-hsl), 0.88);
     font-size: 1.2rem;
     font-weight: 600;
@@ -700,7 +724,7 @@
     transform: none !important;
   }
   .hud-reveal-btn:hover {
-    background: var(--dark-color-very-light, #282b30);
+    background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
 

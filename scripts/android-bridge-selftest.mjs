@@ -62,6 +62,8 @@ const bridge = globalThis.torrent
 assert.equal(typeof bridge?.stage, 'function', 'the Android bridge file exposed its download calls')
 // The three members the desktop bridge had and Android's did not.
 assert.equal(typeof bridge.onSeasonalFileMappings, 'function', 'Android takes the engine\'s word on which file is which episode')
+assert.equal(typeof bridge.onSeasonalDiskProof, 'function', 'Android receives disk proof replies from the engine')
+assert.equal(typeof bridge.proveOnDisk, 'function', 'Android can ask the engine to verify a finished file on disk')
 assert.equal(typeof bridge.isPortReady, 'function')
 assert.equal(typeof bridge.whenPortReady, 'function')
 assert.equal(bridge.isPortReady(), false, 'not connected before the page asked')
@@ -75,7 +77,7 @@ for (const [name, call] of Object.entries(bridge)) if (/^on[A-Z]/.test(name)) br
 await import('../common/modules/torrent.js')
 for (let waited = 0; waited < 5000 && !registered.includes('onNotify'); waited += 20) await new Promise((resolve) => setTimeout(resolve, 20))
 assert.deepEqual(globalThis.__android.asked, ['torrent:portRequest'], 'the page asked the phone for the engine once')
-assert.deepEqual(registered, ['onCrash', 'onRequest', 'onStats', 'onFiles', 'onSeasonalFileMappings', 'onLoaded', 'onAway', 'onUntrack', 'onUntrackMany', 'onStage', 'onSeed', 'onComplete', 'onCompletedStats', 'onNotify'],
+assert.deepEqual(registered, ['onCrash', 'onRequest', 'onStats', 'onFiles', 'onSeasonalFileMappings', 'onSeasonalDiskProof', 'onLoaded', 'onAway', 'onUntrack', 'onUntrackMany', 'onStage', 'onSeed', 'onComplete', 'onCompletedStats', 'onNotify'],
   'every listener of the page\'s set-up is registered, the ones after the file-to-episode one too')
 assert.equal(bridge.isPortReady(), true)
 assert.equal(await bridge.whenPortReady(30), true)

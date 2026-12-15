@@ -58,26 +58,26 @@
     height: 3.2rem;
     padding: 0 1.1rem;
     border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.04);
-    color: #fff;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
+    background: hsla(var(--white-color-hsl), 0.04);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     outline: none;
   }
   .kit-search:focus {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: hsla(var(--white-color-hsl), 0.07);
+    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
     min-height: 0;
     border-radius: 0.65rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.02);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: hsla(var(--white-color-hsl), 0.02);
   }
   .kit-table {
     border-collapse: collapse;
@@ -87,19 +87,19 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--dark-color-light, #202327);
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.08);
+    background: var(--dark-color-light);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     text-align: left;
     padding: 0.8rem 1.1rem;
     font-size: 1.1rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: rgba(232, 232, 234, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   .kit-table td {
     padding: 0.8rem 1.1rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.05);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
     vertical-align: top;
     line-height: 1.4;
   }
@@ -107,23 +107,23 @@
     border-top: 0;
   }
   .kit-table tbody tr:hover td {
-    background: rgba(255, 255, 255, 0.035);
+    background: hsla(var(--white-color-hsl), 0.035);
   }
   .row-label {
     font-weight: 600;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .row-muted {
-    color: rgba(232, 232, 234, 0.66);
+    color: hsla(var(--white-color-hsl), 0.66);
   }
   .code {
     display: inline-block;
     padding: 0.15rem 0.55rem;
     border-radius: 0.35rem;
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.12rem;
-    color: rgba(232, 232, 234, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
     white-space: nowrap;
   }
 </style>

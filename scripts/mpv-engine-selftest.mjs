@@ -10,6 +10,7 @@
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mpv-engine-selftest.mjs
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { indexedDB } from 'fake-indexeddb'
 
 globalThis.indexedDB = indexedDB
@@ -755,6 +756,64 @@ await engine.destroy()
   assert.ok(readGamepadPressedKeys(mkGp([4]), { inPlayer: true }).includes('PageUp'))
   assert.ok(readGamepadPressedKeys(mkGp([5]), { inPlayer: true }).includes('PageDown'))
   assert.ok(readGamepadPressedKeys(mkGp([], [0.85, 0]), { inPlayer: false }).includes('ArrowRight'))
+}
+
+// 5.1 surround audio detection for Dialogue Boost + normalized track channel fields
+{
+  const { is51ChannelSpec, is51AudioTrack, isActiveMpvAudio51 } = await import('../common/modules/player/audioChannels.js')
+  assert.equal(is51ChannelSpec('5.1', 6), true)
+  assert.equal(is51ChannelSpec('5.1(side)', 6), true)
+  assert.equal(is51ChannelSpec('5.1(back)', 6), true)
+  assert.equal(is51ChannelSpec('fl-fr-fc-lfe-bl-br', 6), true)
+  assert.equal(is51ChannelSpec('fl-fr-fc-lfe-sl-sr', 6), true)
+  assert.equal(is51ChannelSpec('', 6), true)
+  assert.equal(is51ChannelSpec('unknown6', 6), true)
+  assert.equal(is51ChannelSpec('stereo', 2), false)
+  assert.equal(is51ChannelSpec('2.0', 2), false)
+  assert.equal(is51ChannelSpec('mono', 1), false)
+  assert.equal(is51ChannelSpec('5.0(side)', 5), false)
+  assert.equal(is51ChannelSpec('6.0', 6), false)
+  assert.equal(is51ChannelSpec('7.1', 8), false)
+  assert.equal(is51ChannelSpec('', 2), false)
+
+  const tracksWithChannels = normalizeMpvTrackList([
+    { id: 1, type: 'audio', lang: 'jpn', title: 'Japanese 2.0', 'demux-channels': 'stereo', 'demux-channel-count': 2, selected: false },
+    { id: 2, type: 'audio', lang: 'eng', title: 'English 5.1', 'demux-channels': '5.1(side)', 'demux-channel-count': 6, selected: true }
+  ])
+  assert.equal(tracksWithChannels.audio[0].channels, 'stereo')
+  assert.equal(tracksWithChannels.audio[0].channelCount, 2)
+  assert.equal(tracksWithChannels.audio[1].channels, '5.1(side)')
+  assert.equal(tracksWithChannels.audio[1].channelCount, 6)
+  assert.equal(is51AudioTrack(tracksWithChannels.audio[0]), false)
+  assert.equal(is51AudioTrack(tracksWithChannels.audio[1]), true)
+
+  // Raw mpv track-list takes priority over downmixed audio-params
+  assert.equal(isActiveMpvAudio51(
+    [
+      { id: 1, type: 'audio', selected: false, 'demux-channels': 'stereo', 'demux-channel-count': 2 },
+      { id: 2, type: 'audio', selected: true, 'demux-channels': '5.1(side)', 'demux-channel-count': 6 }
+    ],
+    { channels: 'stereo', 'channel-count': 2 }
+  ), true, '5.1 source track stays 5.1 even if downmixed')
+  assert.equal(isActiveMpvAudio51(
+    [
+      { id: 1, type: 'audio', selected: true, 'demux-channels': 'stereo', 'demux-channel-count': 2 },
+      { id: 2, type: 'audio', selected: false, 'demux-channels': '5.1', 'demux-channel-count': 6 }
+    ],
+    { channels: '5.1', 'channel-count': 6 }
+  ), false, 'selected stereo track does not trigger Dialogue Boost')
+  assert.equal(isActiveMpvAudio51(
+    [{ id: 1, type: 'audio', selected: true }],
+    { channels: '5.1', 'channel-count': 6 }
+  ), true, 'falls back to audio-params when demux channel info is missing')
+  assert.equal(isActiveMpvAudio51([], null), false)
+
+  // Dialogue boost is shown in general (simple) settings alongside Night mode
+  const playerTabSrc = readFileSync(new URL('../common/routes/settings/tabs/PlayerTab.svelte', import.meta.url), 'utf8')
+  const nightIdx = playerTabSrc.indexOf("title='Night mode (volume leveling)'")
+  const dialogueIdx = playerTabSrc.indexOf("title='Dialogue boost'")
+  const simpleGateAfterNight = playerTabSrc.indexOf('{#if !simple}', nightIdx)
+  assert.ok(nightIdx > 0 && dialogueIdx > nightIdx && simpleGateAfterNight > dialogueIdx, 'Dialogue boost sits in general settings alongside Night mode')
 }
 
 console.log('mpv-engine-selftest: ok')

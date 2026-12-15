@@ -10,8 +10,11 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
-  import { grabShow, grabMissing, grabEntireAnime, grabQueue } from '@/modules/seasonal/grab/client.js'
-  import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
+  import { grabShow, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { confirmDownloadPlan, needsMissingConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
+  import { gatherDownloadContext, startBulkDownloadJob } from '@/modules/seasonal/grab/bulkQueue.js'
+  import { localDiskMap, countBehindDisk, countOnDiskEpisodes, isOnDisk } from '@/modules/seasonal/grab/localDisk.js'
+  import { libraryHasEpisode } from '@/modules/library/diskMap.js'
   import { waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
@@ -26,6 +29,7 @@
   import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
   import { effectivePreferredGroup, clearGroup, clearedGroupNotice, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { getOfflineEpisode, offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { status as networkStatus } from '@/modules/networking.js'
@@ -165,7 +169,7 @@
     for (const item of Object.values(offlineEpisodes.value || {})) {
       if (Number(item?.anilistId) !== Number(mediaId)) continue
       const ep = Number(item?.episode)
-      if (Number.isFinite(ep) && ep > 0) set.add(ep)
+      if (Number.isFinite(ep) && ep >= 0) set.add(ep)
     }
     return set.size ? set : null
   }
@@ -257,15 +261,15 @@
     // Whether the show is on "My calendar", read when the menu opens.
     try { hasSchedule = hasWatchPlan(media?.id) } catch { hasSchedule = false }
     menuByKeys = openedByKeys()
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       try { navigator.vibrate?.(18) } catch {}
     }
     menuOpen = true
     menuRendered = true
-    if (lastMenuOpen) syncMenuOpen()
+    if (lastMenuOpen) menuLifecycle.syncOpen()
     await tick()
     ensureBody(menuLayerEl)
-    if (!SUPPORTS.isPhone) {
+    if (!$phoneLayout) {
       clampMenu(clientX, clientY)
     }
   }
@@ -423,32 +427,120 @@
     return runGrab(() => grabShow({ anilistId: media.id, episode: ep, media }), `Episode ${ep} queued`)
   }
 
-  function downloadMissing () {
-    if (!airedCount || effectiveBehind < 1) return
-    const progressForGrab = media?.mediaListEntry ? actualWatched : (signedIn ? watchedCount : 0)
-    const count = effectiveBehind
-    return runGrab(
-      () => grabMissing({ anilistId: media.id, progress: progressForGrab, latestAired: card.latestAired, media }),
-      `Downloading ${count || 1} missing episode${count === 1 ? '' : 's'}`
+  function buildShowEpisodeTargets (startEp, endEp) {
+    const id = Number(media?.id)
+    const title = showName()
+    const cover = media?.coverImage?.large || media?.coverImage?.medium || ''
+    const duration = Number(media?.duration) > 0 ? Number(media.duration) : 24
+    const queuedEps = new Set(
+      ($grabQueue || [])
+        .filter((r) => Number(r?.anilistId) === id && ['queued', 'downloading', 'queued_nzb'].includes(r?.status))
+        .map((r) => Number(r.episode))
     )
+    const list = []
+    for (let ep = startEp; ep <= endEp; ep += 1) {
+      const onDisk = isOnDisk(id, ep) || libraryHasEpisode(id, ep)
+      list.push({
+        anilistId: id,
+        nextEpisode: ep,
+        displayTitle: title,
+        cover,
+        duration,
+        onDisk,
+        queued: !onDisk && queuedEps.has(ep)
+      })
+    }
+    return list
   }
 
-  function downloadEntireAnime () {
-    if (!airedCount || !media?.id) return
-    const total = airedCount
+  async function runBulkShowDownload ({ startEp, endEp, title, alwaysConfirm = false, allowRangeSelect = false }) {
+    if (!media?.id || endEp < startEp) return
+    close()
+    const targets = buildShowEpisodeTargets(startEp, endEp)
+    const ctx = await gatherDownloadContext()
+    const remaining = targets.filter((t) => !t.onDisk && !t.queued)
+    let chosenTargets = remaining
+    let sizeOverride = null
+
+    const shouldAsk = alwaysConfirm || needsMissingConfirm(remaining, {
+      sizeBand: ctx.sizeBand,
+      freeBytes: ctx.diskSpace?.free ?? null,
+      totalBytes: ctx.diskSpace?.total ?? null,
+      queuedBytes: ctx.queuedBytes
+    })
+
+    if (shouldAsk) {
+      const decision = await confirmDownloadPlan({
+        mode: 'show',
+        title,
+        targets,
+        source: 'manual',
+        allowRangeSelect,
+        ...ctx
+      })
+      if (!decision?.confirmed || !decision.targets?.length) return
+      chosenTargets = decision.targets
+      sizeOverride = decision.sizeOverride ?? null
+    }
+
+    if (!chosenTargets.length) {
+      toast.message(showName(), { description: 'All selected episodes are already on disk.' })
+      return
+    }
+
+    const eps = chosenTargets.map((t) => Number(t.nextEpisode))
     return runGrab(
       async () => {
-        const res = await grabEntireAnime({ anilistId: media.id, totalEpisodes: total, media })
-        if (res?.ok && res?.group) {
+        const res = await startBulkDownloadJob({
+          anilistId: media.id,
+          episodes: eps,
+          media,
+          displayTitle: showName(),
+          cover: media?.coverImage?.large || media?.coverImage?.medium || '',
+          sizeOverride
+        })
+        if (res?.cancelled) {
+          toast.message(showName(), { description: res.enqueued > 0 ? `Cancelled remaining. Queued ${res.enqueued} episode${res.enqueued === 1 ? '' : 's'}.` : 'Download cancelled.' })
+          return { ...res, _toasted: true }
+        }
+        if (res?.ok) {
+          const count = res.enqueued || eps.length
           toast.success(showName(), {
-            description: `Queued ${res.enqueued || total} episode${(res.enqueued || total) === 1 ? '' : 's'} from ${res.group} (single group)`
+            description: res.group
+              ? `Queued ${count} episode${count === 1 ? '' : 's'} from ${res.group}`
+              : `Queued ${count} episode${count === 1 ? '' : 's'}`
           })
           return { ...res, _toasted: true }
         }
         return res
       },
-      `Downloading entire anime (${total} episodes, 1 group)`
+      `Queued ${eps.length} episode${eps.length === 1 ? '' : 's'}`
     )
+  }
+
+  function downloadMissing () {
+    if (!airedCount || effectiveBehind < 1) return
+    const progressForGrab = media?.mediaListEntry ? actualWatched : (signedIn ? watchedCount : 0)
+    const startEp = Math.max(1, progressForGrab + 1)
+    const endEp = Math.max(startEp, Number(card?.latestAired) || airedCount)
+    return runBulkShowDownload({
+      startEp,
+      endEp,
+      title: `Download missing episodes of ${showName()}`,
+      alwaysConfirm: false,
+      allowRangeSelect: endEp - startEp + 1 > 12
+    })
+  }
+
+  function downloadEntireAnime () {
+    if (!airedCount || !media?.id) return
+    return runBulkShowDownload({
+      startEp: 1,
+      endEp: airedCount,
+      title: `Download ${showName()}`,
+      alwaysConfirm: airedCount > 1,
+      allowRangeSelect: true
+    })
   }
 
   async function openDetails () {
@@ -532,11 +624,11 @@
     close()
     if (!media?.id) return
     const res = await saveAnimeNote(media, label)
-    if (res?.ok) toast.success(showName(), { description: res.addedToPlanning ? `Note: ${shortNote(label)}. Added to Planning.` : `Note: ${shortNote(label)}` })
+    if (res?.ok) toast.success(showName(), { description: `Note: ${shortNote(label)}` })
   }
   $: sheetScrimOpacity = dragBackdropOpacity(sheetDragY, 300)
   const sheetDrag = createDragDismiss({
-    canStart: () => SUPPORTS.isPhone,
+    canStart: () => $phoneLayout,
     onUpdate: (s) => { sheetDragging = s.dragging; sheetDragY = s.offsetY },
     onDismiss: close
   })
@@ -547,27 +639,27 @@
 </script>
 
 {#if menuRendered && rows}
-  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={SUPPORTS.isPhone} bind:this={menuLayerEl} use:portal>
+  <div class='menu-layer' class:menu-open={menuShown} class:phone-action-layer={$phoneLayout} bind:this={menuLayerEl} use:portal>
     <button
       type='button'
       class='menu-backdrop not-reactive'
       class:sheet-dragging={sheetDragging}
       aria-label='Close menu'
-      style:opacity={SUPPORTS.isPhone && sheetDragY > 0 ? sheetScrimOpacity : null}
+      style:opacity={$phoneLayout && sheetDragY > 0 ? sheetScrimOpacity : null}
       on:click={close}
       on:contextmenu|preventDefault={close}
     ></button>
     <div
       bind:this={menuEl}
       class='card-menu'
-      class:phone-action-sheet={SUPPORTS.isPhone}
+      class:phone-action-sheet={$phoneLayout}
       class:sheet-dragging={sheetDragging}
-      style:left={!SUPPORTS.isPhone ? `${menuX}px` : null}
-      style:top={!SUPPORTS.isPhone ? `${menuY}px` : null}
-      style:transform={SUPPORTS.isPhone && sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : null}
+      style:left={!$phoneLayout ? `${menuX}px` : null}
+      style:top={!$phoneLayout ? `${menuY}px` : null}
+      style:transform={$phoneLayout && sheetDragY > 0 ? `translate3d(0, ${sheetDragY}px, 0)` : null}
       role='menu'
     >
-      {#if SUPPORTS.isPhone}
+      {#if $phoneLayout}
         <div
           class='phone-sheet-top'
           on:touchstart|passive={onSheetTouchStart}
@@ -581,6 +673,7 @@
             tabindex='-1'
             aria-label='Drag down to close'
             on:click={onSheetHandleClick}
+            on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSheetHandleClick() } }}
           >
             <div class='phone-sheet-handle'></div>
           </div>
@@ -658,7 +751,7 @@
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.play.off && (rows.play.why === 'Completed' || rows.play.why === 'Caught up') ? 'Play next episode' : (rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one')}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
            it offers sending the download there. -->
@@ -666,7 +759,7 @@
         <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
           <Download size='1.8rem' class='menu-icon' />
           <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
-          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
         {#if !SUPPORTS.isTV}
           <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
@@ -678,7 +771,7 @@
             <button type='button' class='card-menu-item' on:click={downloadEntireAnime} disabled={grabbing || isOffline || !airedCount}>
               <Download size='1.8rem' class='menu-icon' />
               <span class='menu-item-text'>Download entire anime</span>
-              <span class='menu-gesture'>{isOffline ? 'Offline' : '1 group'}</span>
+              {#if isOffline}<span class='menu-gesture'>Offline</span>{/if}
             </button>
           {/if}
         {/if}
@@ -689,17 +782,17 @@
       <button type='button' class='card-menu-item phone-hide-placeholder' disabled>
         <MonitorPlay size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>{!SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
+        <span class='menu-gesture'>{!SUPPORTS.isTV && !$phoneLayout && gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
       </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `${SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads'} for episode ${rows.openEpisode}` : (SUPPORTS.isTV && !$remoteServerCanDownload ? 'Find releases' : 'Find downloads')}</span>
-        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
-        {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
+        {#if !SUPPORTS.isTV && !$phoneLayout && gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
       </button>
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>
@@ -758,7 +851,7 @@
 
 <style>
   .phone-action-layer .menu-backdrop {
-    background: rgba(0, 0, 0, 0.62) !important;
+    background: hsla(var(--black-color-hsl), 0.62) !important;
     opacity: 0;
     transition: opacity 210ms ease;
   }
@@ -784,11 +877,11 @@
     max-height: min(76vh, calc(100vh - max(var(--safe-area-top, 0px), 24px))) !important;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    background: var(--phone-sheet, var(--dark-color-light, #191c20)) !important;
+    background: var(--phone-sheet, var(--dark-color-light)) !important;
     border: 0 !important;
     border-radius: 1rem 1rem 0 0 !important;
     padding: 0 calc(16px + max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2))) 0 calc(16px + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2))) !important;
-    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px rgba(0, 0, 0, 0.55) !important;
+    box-shadow: inset 0 1px 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 -10px 30px hsla(var(--black-color-hsl), 0.55) !important;
     gap: 4px !important;
     transform: translate3d(0, 100%, 0);
     transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -828,7 +921,7 @@
     top: 0;
     z-index: 2;
     flex-shrink: 0;
-    background: var(--phone-sheet, var(--dark-color-light, #191c20));
+    background: var(--phone-sheet, var(--dark-color-light));
     touch-action: none;
   }
   .phone-sheet-handle-wrap {
@@ -921,21 +1014,21 @@
   .tv-menu-header {
     padding: 0.5rem 1.2rem 0.9rem;
     margin-bottom: 0.45rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.1);
     max-width: 34rem;
   }
   .tv-menu-title {
     font-size: 1.55rem;
     font-weight: 700;
     line-height: 1.25;
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .tv-menu-sub {
     font-size: 1.25rem;
-    color: rgba(255, 255, 255, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     margin-top: 0.2rem;
   }
   .menu-progress {
@@ -975,9 +1068,9 @@
     height: 100%;
     flex-shrink: 0;
   }
-  .mp-seg.watched { background: var(--current-color, #3db4f2); opacity: 0.85; }
-  .mp-seg.ready { background: var(--disk-color, #f2c12e); }
-  .mp-seg.missing { background: var(--dropped-color, #e85d75); opacity: 0.85; }
+  .mp-seg.watched { background: var(--current-color); opacity: 0.85; }
+  .mp-seg.ready { background: var(--disk-color, var(--warning-color)); }
+  .mp-seg.missing { background: var(--dropped-color); opacity: 0.85; }
   .mp-stats {
     display: flex;
     flex-wrap: wrap;
@@ -1002,7 +1095,7 @@
   }
   .mp-stat strong {
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .mp-stat.is-zero {
     opacity: 0.45;
@@ -1017,9 +1110,9 @@
     width: 6px;
     height: 6px;
   }
-  .mp-dot.watched { background: var(--current-color, #3db4f2); }
-  .mp-dot.ready { background: var(--disk-color, #f2c12e); }
-  .mp-dot.missing { background: var(--dropped-color, #e85d75); }
+  .mp-dot.watched { background: var(--current-color); }
+  .mp-dot.ready { background: var(--disk-color, var(--warning-color)); }
+  .mp-dot.missing { background: var(--dropped-color); }
   .mp-dot.waiting { background: transparent; box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55); }
   .mp-aired {
     margin-left: auto;

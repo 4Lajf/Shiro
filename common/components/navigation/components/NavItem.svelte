@@ -81,7 +81,7 @@
       }
     } else if (Object.values(page).includes(item)) return () => {
       const clickedNav = document.activeElement
-      const wantsSearchFocus = !SUPPORTS.isTV && item === page.SEARCH
+      const wantsSearchFocus = !SUPPORTS.isTV && !document.documentElement?.classList?.contains('gamepad-nav') && item === page.SEARCH
       closeAll()
       page.navigateTo(item)
       if (wantsSearchFocus) {
@@ -157,7 +157,7 @@
   </NavLink>
 {:else if item === 'UPDATE_READY'}
   <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Upgrade' class={$$restProps.class} {drawer} {sidebar}>
-    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--success-color-light)' />
+    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--completed-color)' />
   </NavLink>
 {:else if item === modal.NOTIFICATIONS}
   <NavLink click={getClick(item)} modal={modal.NOTIFICATIONS} text='Inbox' class={$$restProps.class} {drawer} {sidebar} let:active>

@@ -89,9 +89,34 @@ const networkPing = (timeout = 2_000) => pingWith({
 
 // Check the connection at start. The usual 2 s, not 300 ms: at start the window is at its busiest, and a check cut short there left
 // the app offline with the network up. A PC with no network at all still answers at once (navigator.onLine, in pingWith).
+// When starting while already offline (`navigator.onLine === false`), ensure the recovery monitor actually starts instead of
+// early-returning because `status.value` was initialized to `'offline'`.
 networkPing().then(success => {
   if (!success) isOffline({ message: 'failed to fetch: client is offline' })
+  else if (status.value === 'offline') {
+    status.value = 'online'
+    window.dispatchEvent(new CustomEvent('online'))
+  }
 })
+
+// React immediately to browser/Electron OS online/offline transitions so cold-start offline and wake-from-sleep recover promptly.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', () => {
+    if (status.value !== 'offline') return
+    networkPing().then(success => {
+      if (success && status.value === 'offline') {
+        status.value = 'online'
+        window.dispatchEvent?.(new CustomEvent('online'))
+        trace('Browser online event verified, connection restored!')
+      } else if (!success) {
+        isOffline({ message: 'failed to fetch: client is offline' })
+      }
+    })
+  })
+  window.addEventListener('offline', () => {
+    isOffline({ message: 'failed to fetch: client is offline' })
+  })
+}
 
 function isCertificateError(error) {
   if (!error) return false
@@ -206,10 +231,38 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
   let resolvePromise
   let throttleWait = false
 
+  const startMonitor = () => {
+    if (monitor) return
+    monitor = (() => {
+      let stop = false
+      async function checkLoop () {
+        if (stop) return
+        const result = await ping()
+        if (result && status.value === offlineEvent) {
+          status.value = 'online'
+          window.dispatchEvent(new CustomEvent(onlineEvent))
+          trace(`Detected that the ${key} connection restored!`)
+          stop = true
+          monitor = null
+        } else if (!result) {
+          trace(`${key} still offline...`)
+        }
+        if (!stop) {
+          const [min, max] = retryRange
+          setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
+        }
+      }
+      const [min, max] = retryRange
+      setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
+      return () => (stop = true)
+    })()
+  }
+
   // One check at a time and at most one every 5 s; a check that is not run answers "not offline" at once, so a caller waiting on
   // the answer always gets one (two separate 5 s gates could drop a call between them and leave every later caller waiting).
   const runCheck = async (error) => {
     if (status.value === offlineEvent) {
+      startMonitor()
       resolvePromise?.(true)
       return
     }
@@ -239,31 +292,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
           })
         }
       }
-      if (!monitor) {
-        monitor = (() => {
-          let stop = false
-          async function checkLoop () {
-            if (stop) return
-            const result = await ping()
-            if (result && status.value === offlineEvent) {
-              status.value = 'online'
-              window.dispatchEvent(new CustomEvent(onlineEvent))
-              trace(`Detected that the ${key} connection restored!`)
-              stop = true
-              monitor = null
-            } else if (!result) {
-              trace(`${key} still offline...`)
-            }
-            if (!stop) {
-              const [min, max] = retryRange
-              setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
-            }
-          }
-          const [min, max] = retryRange
-          setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
-          return () => (stop = true)
-        })()
-      }
+      startMonitor()
       resolvePromise?.(true)
     } else {
       if (status.value === offlineEvent) {
@@ -285,7 +314,10 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
   }
 
   return async function check(error) {
-    if (status.value === offlineEvent) return true
+    if (status.value === offlineEvent) {
+      startMonitor()
+      return true
+    }
     if (!detect(error)) return false
     if (!promise) {
       promise = new Promise(resolve => { resolvePromise = resolve })

@@ -146,22 +146,35 @@
     border-color: var(--field-edge-hover, hsla(var(--white-color-hsl), 0.18));
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
+  @supports not selector(:has(*)) {
+    .stepper:focus-within {
+      border-color: var(--field-edge-focus, hsla(var(--white-color-hsl), 0.38));
+      background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
+    }
+    @media (pointer: coarse) {
+      :global(:root:not(.tv):not(.gamepad-nav)) .stepper:focus-within {
+        box-shadow: inset 0 0 0 .4rem var(--white-color);
+      }
+    }
+  }
   .stepper:has(.number:focus-visible) {
     border-color: var(--field-edge-focus, hsla(var(--white-color-hsl), 0.38));
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
   @media (pointer: coarse) {
-    .stepper:has(.number:focus-visible) {
-      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    :global(:root:not(.tv):not(.gamepad-nav)) .stepper:has(.number:focus-visible) {
+      box-shadow: inset 0 0 0 .4rem var(--white-color);
     }
   }
-  /* Native Android TV Tier 6 stepper (placed after coarse-pointer block so touch-reporting TV boxes keep white hairline, R256). */
-  :global(:root.tv) .stepper:focus-within {
+  /* Native Android TV & gamepad Tier 6 stepper (placed after coarse-pointer block so touch-reporting TV boxes keep clean highlight, R256). */
+  :global(:root.tv) .stepper:focus-within,
+  :global(:root.gamepad-nav) .stepper:focus-within {
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
     box-shadow: none !important;
     border-color: transparent;
   }
-  :global(:root.tv) .stepper .number:focus {
+  :global(:root.tv) .stepper .number:focus,
+  :global(:root.gamepad-nav) .stepper .number:focus {
     box-shadow: none !important;
     background: transparent !important;
   }
@@ -177,7 +190,7 @@
     transition: background-color .12s ease, color .12s ease;
   }
   .step:not([disabled]):hover, .step:focus-visible {
-    scale: 1;
+    scale: 1 !important;
     background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
   }

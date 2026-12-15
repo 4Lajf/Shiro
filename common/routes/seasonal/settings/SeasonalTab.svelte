@@ -1,5 +1,5 @@
 <script>
-  import { ChevronUp, ChevronDown } from 'lucide-svelte'
+  import { Eraser } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -10,7 +10,7 @@
 
   const DELIVERY_OPTIONS = [
     { value: 'auto', label: 'Automatic' },
-    { value: 'torrent', label: 'Torrent' },
+    { value: 'torrent', label: 'Default source' },
     { value: 'usenet', label: 'Usenet' }
   ]
   const USENET_APP_OPTIONS = [
@@ -33,9 +33,6 @@
   $: quiet = settings.seasonal.quietHours || { start: '01:00', end: '08:00' }
   $: quietEnabled = !!settings.seasonal.quietHours
 
-  // The bar "Set up Usenet" stays where it is whether Usenet is on or off (it used to vanish when Usenet was switched on, and
-  // everything under it jumped up). With Usenet on, the section starts opened.
-  let usenetSetupOpen = !!settings?.seasonal?.usenet?.enabled
   /** The built-in downloader's news-server account (`usenet.provider`). @param {Record<string, any>} patch */
   function setProvider (patch) {
     settings.seasonal.usenet = { ...settings.seasonal.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider, ...(settings.seasonal.usenet.provider || {}), ...patch } }
@@ -107,68 +104,52 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Quiet hours" description="No automatic checks and no download notifications between these times." class={quietEnabled ? 'quiet-open' : ''}>
-  {#if !quietEnabled}
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-quiet-enabled"
-        checked={false}
-        on:change={(e) => {
-          if (e.currentTarget.checked) {
-            settings.seasonal.quietHours = { start: quiet.start || '01:00', end: quiet.end || '08:00' }
-            persist()
-          }
-        }}
-      />
-      <label for="seasonal-quiet-enabled">Off</label>
-    </div>
-  {:else}
-    <div class="quiet on">
-      <div class="custom-switch fit-content">
-        <input
-          type="checkbox"
-          id="seasonal-quiet-enabled"
-          checked={true}
+{#if settings.seasonal.autoGrab}
+<SettingCard title="Quiet hours" description="No automatic checks and no download notifications between these times." showBelow={quietEnabled}>
+  <div class="custom-switch fit-content">
+    <input
+      type="checkbox"
+      id="seasonal-quiet-enabled"
+      checked={quietEnabled}
+      on:change={(e) => {
+        settings.seasonal.quietHours = e.currentTarget.checked
+          ? { start: quiet.start || '01:00', end: quiet.end || '08:00' }
+          : null
+        persist()
+      }}
+    />
+    <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
+  </div>
+  <div slot="below" class="quiet-strip">
+    <div class="quiet-times">
+      <div class="field mb-0">
+        <label class="field-label mb-0" for="seasonal-quiet-start">From</label>
+        <TimePicker
+          id="seasonal-quiet-start"
+          class="bg-dark w-full"
+          label="Quiet hours start"
+          value={quiet.start}
           on:change={(e) => {
-            if (!e.currentTarget.checked) {
-              settings.seasonal.quietHours = null
-              persist()
-            }
+            settings.seasonal.quietHours = { ...quiet, start: e.detail }
+            persist()
           }}
         />
-        <label for="seasonal-quiet-enabled">On</label>
       </div>
-      <div class="quiet-times">
-        <div class="field mb-0">
-          <label class="field-label mb-0" for="seasonal-quiet-start">From</label>
-          <TimePicker
-            id="seasonal-quiet-start"
-            class="bg-dark w-full"
-            label="Quiet hours start"
-            value={quiet.start}
-            on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, start: e.detail }
-              persist()
-            }}
-          />
-        </div>
-        <div class="field mb-0">
-          <label class="field-label mb-0" for="seasonal-quiet-end">To</label>
-          <TimePicker
-            id="seasonal-quiet-end"
-            class="bg-dark w-full"
-            label="Quiet hours end"
-            value={quiet.end}
-            on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, end: e.detail }
-              persist()
-            }}
-          />
-        </div>
+      <div class="field mb-0">
+        <label class="field-label mb-0" for="seasonal-quiet-end">To</label>
+        <TimePicker
+          id="seasonal-quiet-end"
+          class="bg-dark w-full"
+          label="Quiet hours end"
+          value={quiet.end}
+          on:change={(e) => {
+            settings.seasonal.quietHours = { ...quiet, end: e.detail }
+            persist()
+          }}
+        />
       </div>
     </div>
-  {/if}
+  </div>
 </SettingCard>
 
 <SettingCard title="Download notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New episode notifications.">
@@ -186,17 +167,20 @@
   </div>
 </SettingCard>
 
+{#if !simple}
 <SettingCard title="Folder for automatic downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download location in Settings → Client. These episodes are kept after you watch them.">
   <!-- The chosen folder is shown whole, on as many lines as it needs: squeezed between two buttons it had 104 px, about 16
        letters. Both buttons carry their words: the second was an eraser icon whose only name was a hover text. -->
   <div class="folder">
     <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download location'}</div>
     <div class="folder-buttons">
-      <button type="button" use:click={setDownloadPath} class="btn btn-primary">Select Folder</button>
-      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-primary">Clear</button>
+      <button type="button" use:click={setDownloadPath} class="btn btn-secondary border-0 d-flex align-items-center justify-content-center text-nowrap">Select Folder</button>
+      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger d-flex align-items-center justify-content-center gap-5 text-nowrap"><Eraser size='1.5rem' /><span>Clear</span></button>
     </div>
   </div>
 </SettingCard>
+{/if}
+{/if}
 
 {/if}
 
@@ -211,48 +195,33 @@
     <PerShowOverridesPanel mode="embedded" forceOpen={true} />
   </div>
 </SettingCard>
-{/if}
 
-<!-- Usenet shows with Seasonal mode on or off: the release list's "Set up Usenet" opens this page for everyone, and a release
-     list download needs no Seasonal mode. Hidden behind the switch, the button led to a page with nothing to set up. -->
-<div class="usenet-settings">
-  <h4 class="mb-10 font-weight-bold">Usenet</h4>
-  <p class="text-muted mb-15 wm-1200">
-    Optional. Usenet is a paid download network, separate from torrents. With it Shiru can also download episodes from there, both the ones you choose yourself and the automatic ones. With a Usenet provider filled in, Shiru downloads them itself; without one, they go to the app SABnzbd or NZBGet, which is also used for downloads that need repair or unpacking.
-  </p>
+<!-- Usenet shows with Seasonal mode on or off in Advanced settings: its details fold under Enable Usenet like every other toggle-gated section. -->
+<h4 class="mb-10 font-weight-bold">Usenet</h4>
+<SettingCard
+  title="Enable Usenet"
+  description="Optional external download network. With a Usenet provider filled in, Shiru downloads episodes itself; without one, they go to SABnzbd or NZBGet, which also handles repair and unpacking."
+>
+  <div class="custom-switch fit-content">
+    <input
+      type="checkbox"
+      id="seasonal-usenet"
+      checked={!!settings.seasonal.usenet?.enabled}
+      on:change={(e) => {
+        settings.seasonal.usenet = { ...settings.seasonal.usenet, enabled: e.currentTarget.checked }
+        persist()
+      }}
+    />
+    <label for="seasonal-usenet">{settings.seasonal.usenet?.enabled ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 
-  <button
-    type="button"
-    class="btn setup-toggle bg-dark-light rounded px-20 mb-15 wm-1200 w-full d-flex align-items-center font-size-16 font-weight-semi-bold shadow-none border-0"
-    aria-expanded={usenetSetupOpen}
-    use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
-  >
-    <span class="text-left text-truncate">Set up Usenet</span>
-    <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto flex-shrink-0" size="2.2rem" />
-  </button>
-
-  {#if usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Turn on once a provider or an app is filled in below.">
-      <div class="custom-switch fit-content">
-        <input
-          type="checkbox"
-          id="seasonal-usenet"
-          checked={!!settings.seasonal.usenet?.enabled}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, enabled: e.currentTarget.checked }
-            if (e.currentTarget.checked) usenetSetupOpen = true
-            persist()
-          }}
-        />
-        <label for="seasonal-usenet">{settings.seasonal.usenet?.enabled ? 'On' : 'Off'}</label>
-      </div>
-    </SettingCard>
-
-    <SettingCard title="Torrent or Usenet first" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it, Usenet when nobody is.">
+{#if settings.seasonal.usenet?.enabled}
+  <SettingCard title="Preferred delivery method" description="When an episode is available from multiple sources: which one a click uses, and which one automatic downloads prefer when both are equally good. Automatic uses available peers first, or Usenet when none are available.">
       <SelectMenu
         variant="control"
         class="bg-dark w-250 mw-full"
-        label="Torrent or Usenet first"
+        label="Preferred delivery method"
         options={DELIVERY_OPTIONS}
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
         on:change={(e) => {
@@ -396,7 +365,7 @@
 
     <!-- The user's own ameNZB key (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share
          ours"). The app never searches with it: the key downloads the NZB the release index names, from ameNZB only. -->
-    <SettingCard title="ameNZB key" description="Your own key from ameNZB, a Usenet search site. Used only to download what Shiru found there, and never sent anywhere else.">
+    <SettingCard title="ameNZB key" description="Optional API key for compatible external Usenet indexers. Used only to fetch files from that indexer and never sent anywhere else.">
       <input
         type="password"
         class="form-control bg-dark w-300 mw-full text-truncate"
@@ -408,36 +377,29 @@
         }}
       />
     </SettingCard>
-  {/if}
-</div>
+{/if}
+{/if}
 
 <style>
-  .usenet-settings {
-    margin-top: 3rem;
-  }
-  /* Quiet Hours: the switch at the column's right edge; switched on, the two times under it, half the column each. */
-  .quiet {
+  /* Quiet Hours: times sit cleanly in the full-width below strip so the switch stays right-aligned and never jumps. */
+  .quiet-strip {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 1rem;
-  }
-  /* Switched on, the card grows downwards only: its text and its switch stay exactly where they were (in a wide window the
-     card centres its two halves, which moved the switch up by 11 px under the pointer that had just pressed it). The space
-     above the switch is what centring gives it in the closed card: half of (title + one line of description - the switch). */
-  @container (min-width: 560px) {
-    :global(.quiet-open) {
-      align-items: flex-start !important;
-    }
-    .quiet.on {
-      padding-top: 1.35rem;
-    }
+    justify-content: flex-end;
+    width: 100%;
   }
   .quiet-times {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
-    width: 100%;
+    width: min(28rem, 100%);
+  }
+  @container (max-width: 559px) {
+    .quiet-strip {
+      justify-content: stretch;
+    }
+    .quiet-times {
+      width: 100%;
+    }
   }
   /* A card that lays out its own fields ("Fix the search", "Usenet Provider", "Usenet App"): one block of one width, every
      row filling it, so the three end at the same right edge. A narrow window stacks cards, and the block takes the full width
@@ -480,6 +442,24 @@
   }
   .span-2 {
     grid-column: span 2;
+  }
+  @media (max-width: 575px) {
+    .quiet-strip {
+      justify-content: stretch;
+    }
+    .quiet-times,
+    .field-block {
+      width: 100%;
+    }
+    .provider-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .provider-grid .span-2 {
+      grid-column: span 1;
+    }
+    .field-row.app {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   @container (max-width: 559px) {
     .provider-grid {
@@ -530,9 +510,10 @@
   .folder-path {
     display: flex;
     align-items: center;
-    min-height: 3.2rem;
-    padding: 0.5rem 0.8rem;
-    border-radius: 0.4rem;
+    min-height: var(--input-height, 3.2rem);
+    padding: 0.5rem 0.9rem;
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: 0.6rem;
     background-color: var(--dark-color);
     font-size: 1.4rem;
     line-height: 1.3;
@@ -540,24 +521,17 @@
     user-select: text;
   }
   .folder-path.unset {
-    color: hsla(var(--white-color-hsl), 0.45);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .folder-buttons {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
+    width: 100%;
   }
   .folder-buttons .btn {
-    flex: 1 1 0;
+    width: 100%;
     min-width: 0;
-  }
-  .setup-toggle {
-    height: 5rem;
-  }
-  /* A full-width bar: under the pointer it only gets lighter. The app's buttons grow there, which pushed this one 18 px out
-     of both sides of the cards. */
-  .setup-toggle:hover {
-    background-color: var(--dark-color-very-light) !important;
-    scale: 1 !important;
   }
   /* The panel's own "Fix the search" heading would repeat the card's title right above it. */
   :global(.fix-search .ov-embedded .ov-head) {

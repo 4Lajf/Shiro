@@ -11,6 +11,7 @@
   import { mediaCache } from '@/modules/cache.js'
   import { localList } from '@/modules/localList/index.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
   import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -87,7 +88,8 @@
   let weekdays = []
   let date = ''
   let time = DEFAULT_TIME
-  let anytime = false
+  let anytime = true
+  let anyEpisodes = true
   let perSession = 1
   /** @type {'list' | 'plan'} */
   let progressMode = 'list'
@@ -148,6 +150,7 @@
     const slotTime = s.slotTime !== undefined ? s.slotTime : plan?.time
     anytime = mode === 'move' ? slotTime == null : plan?.time == null
     time = isTimeString(mode === 'move' ? slotTime : plan?.time) ? (mode === 'move' ? slotTime : plan.time) : DEFAULT_TIME
+    anyEpisodes = plan?.episodesPerSession === null
     perSession = Math.max(1, Number(plan?.episodesPerSession) || 1)
     if (mode === 'add-extra') {
       // A day after the session the menu was opened from that has none yet.
@@ -170,6 +173,7 @@
       date = kind === 'once' ? plan.date : defaultDate
       anytime = plan.time == null
       time = isTimeString(plan.time) ? plan.time : DEFAULT_TIME
+      anyEpisodes = plan.episodesPerSession === null
       perSession = Math.max(1, Number(plan.episodesPerSession) || 1)
       progressMode = plan.progressMode === 'plan' ? 'plan' : 'list'
       progressTouched = true
@@ -184,7 +188,7 @@
     return getZeroOffsetForMedia(id) === 1 ? 1 : 0
   }
 
-  /** A new schedule for the picked show: when it airs next, one episode at a time, its list's next episode. */
+  /** A new schedule for the picked show: when it airs next, anytime, any episodes, its list's next episode. */
   function fillDefaultsForShow () {
     const single = media ? isSingleSitting(media, null) : false
     const listed = media ? liveListEntryOf(media.id) : null
@@ -194,8 +198,9 @@
     kind = single ? 'once' : 'weekly'
     date = airsKey || defaultDate
     weekdays = [isoWeekday(parseLocalDateKey(airsKey || defaultDate) || new Date())]
-    anytime = false
+    anytime = true
     time = DEFAULT_TIME
+    anyEpisodes = true
     perSession = 1
     nextShown = next - (media ? zeroOffsetOf(media.id) : 0)
     progressMode = defaultProgressMode()
@@ -236,7 +241,7 @@
   $: timeOk = anytime || isTimeString(time)
   $: nextOk = progressMode !== 'plan' || (nextShown !== '' && nextShown != null && Number.isInteger(Number(nextShown)) && Number(nextShown) >= minNext)
   $: formOk = compact
-    ? isDateKey(date) && timeOk && !occupied && perSession >= 1 && perSession <= MAX_EPISODES_PER_SESSION
+    ? isDateKey(date) && timeOk && !occupied && (anyEpisodes || (perSession >= 1 && perSession <= MAX_EPISODES_PER_SESSION))
     : !!media && timeOk && nextOk && (kind === 'weekly' ? weekdays.length > 0 : isDateKey(date))
   $: canSave = !saving && !!owner && formOk
   $: blockedWhy = !open ? '' : !owner ? 'Your account is still loading' : (!compact && kind === 'weekly' && media && !weekdays.length) ? 'Pick at least one day' : ((compact || (kind === 'once' && media)) && !isDateKey(date)) ? 'Pick a day' : (!nextOk ? `The next episode is ${minNext} or later` : '')
@@ -277,6 +282,40 @@
     }
   }
 
+  /** Match already-loaded shows (user's list + mediaCache) synchronously so search feels instant while AniList responds. */
+  function findLocalMatches (q) {
+    const needle = q.toLowerCase()
+    const seen = new Set()
+    const starts = []
+    const contains = []
+    const consider = (m) => {
+      if (!validId(m)) return
+      const id = Number(m.id)
+      if (seen.has(id)) return
+      const titles = [
+        m.title?.userPreferred,
+        m.title?.english,
+        m.title?.romaji,
+        m.title?.native,
+        ...(Array.isArray(m.synonyms) ? m.synonyms : [])
+      ].filter((t) => typeof t === 'string' && t)
+      let hit = 0
+      for (const t of titles) {
+        const lower = t.toLowerCase()
+        if (lower.startsWith(needle)) { hit = 2; break }
+        if (lower.includes(needle)) hit = 1
+      }
+      if (!hit) return
+      seen.add(id)
+      if (hit === 2) starts.push(m)
+      else contains.push(m)
+    }
+    for (const m of quickPicks) consider(m)
+    const cache = mediaCache.value || {}
+    for (const key in cache) consider(cache[key])
+    return [...starts, ...contains].slice(0, 12)
+  }
+
   function onQuery () {
     if (searchTimer) clearTimeout(searchTimer)
     const q = query.trim()
@@ -286,8 +325,9 @@
       searching = false
       return
     }
+    results = findLocalMatches(q)
     searching = true
-    searchTimer = setTimeout(() => runSearch(q), 300)
+    searchTimer = setTimeout(() => runSearch(q), 200)
   }
 
   /** @param {string} q */
@@ -296,10 +336,15 @@
     try {
       const res = await anilistClient.search({ search: q, page: 1, perPage: 12 })
       if (seq !== searchSeq) return
-      results = (res?.data?.Page?.media || []).filter(validId)
+      const remote = (res?.data?.Page?.media || []).filter(validId)
+      if (remote.length) {
+        results = remote
+      } else {
+        results = findLocalMatches(q)
+      }
       if (!Helper.isAuthorized()) ensureLocalListInMediaCache(results.map((m) => m.id))
     } catch {
-      if (seq === searchSeq) results = []
+      if (seq === searchSeq) results = findLocalMatches(q)
     } finally {
       if (seq === searchSeq) searching = false
     }
@@ -351,7 +396,7 @@
       const at = anytime ? null : time
       const res = mode === 'move'
         ? moveSession(plan.id, exKey, date, at)
-        : addExtraSession(plan.id, date, { time: at, episodes: single ? undefined : perSession })
+        : addExtraSession(plan.id, date, { time: at, episodes: single ? undefined : (anyEpisodes ? null : perSession) })
       if (res?.ok) closeWatchPlanEditor()
       return
     }
@@ -367,7 +412,7 @@
         weekdays: kind === 'weekly' ? weekdays : undefined,
         date: kind === 'once' ? date : undefined,
         time: anytime ? null : time,
-        episodesPerSession: single ? 1 : perSession,
+        episodesPerSession: single ? 1 : (anyEpisodes ? null : perSession),
         progressMode,
         nextEpisode: progressMode === 'plan' ? Math.max(1, Number(nextShown) + zeroOffset) : undefined,
         ...(canNote && ownsPlan ? { group: parseAnimeNote(label).people.length > 0 } : {})
@@ -463,7 +508,7 @@
         out:modalPop|global={{ duration: 190, sheetOnPhone: true, out: true }}
         use:focusStart
       >
-        {#if SUPPORTS.isPhone}
+        {#if $phoneLayout}
           <button type='button' class='phone-handle-wrap' tabindex='-1' aria-label='Close' on:click={onScrim}>
             <span class='phone-handle'></span>
           </button>
@@ -501,10 +546,13 @@
             {#if mode === 'add-extra' && !single}
               <div class='plan-section'>
                 <div class='plan-caption'>Episodes</div>
-                <div class='stepper d-inline-flex align-items-center'>
-                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
-                  <span class='step-value'>{perSession}</span>
-                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                <div class='ep-row d-flex align-items-center'>
+                  <div class='stepper d-inline-flex align-items-center' class:disabled={anyEpisodes}>
+                    <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={anyEpisodes || perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
+                    <span class='step-value'>{perSession}</span>
+                    <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={anyEpisodes || perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                  </div>
+                  <button type='button' class='plan-toggle tv-focus-pill pointer' class:on={anyEpisodes} aria-pressed={anyEpisodes} on:click={() => { anyEpisodes = !anyEpisodes }}>Any</button>
                 </div>
               </div>
             {/if}
@@ -562,10 +610,13 @@
             {#if !single}
               <div class='plan-section'>
                 <div class='plan-caption'>Episodes per session</div>
-                <div class='stepper d-inline-flex align-items-center'>
-                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
-                  <span class='step-value'>{perSession}</span>
-                  <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                <div class='ep-row d-flex align-items-center'>
+                  <div class='stepper d-inline-flex align-items-center' class:disabled={anyEpisodes}>
+                    <button type='button' class='step-btn tv-focus-pill pointer' aria-label='Fewer episodes' disabled={anyEpisodes || perSession <= 1} on:click={() => stepPerSession(-1)}><Minus size='1.5rem' /></button>
+                    <span class='step-value'>{perSession}</span>
+                    <button type='button' class='step-btn tv-focus-pill pointer' aria-label='More episodes' disabled={anyEpisodes || perSession >= MAX_EPISODES_PER_SESSION} on:click={() => stepPerSession(1)}><Plus size='1.5rem' /></button>
+                  </div>
+                  <button type='button' class='plan-toggle tv-focus-pill pointer' class:on={anyEpisodes} aria-pressed={anyEpisodes} on:click={() => { anyEpisodes = !anyEpisodes }}>Any</button>
                 </div>
               </div>
 
@@ -894,11 +945,18 @@
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
+  .ep-row {
+    gap: .8rem;
+  }
   .stepper {
     gap: .2rem;
     padding: .3rem;
     border-radius: .6rem;
     background: var(--field-fill);
+    transition: opacity .15s ease;
+  }
+  .stepper.disabled {
+    opacity: .45;
   }
   .step-btn {
     display: inline-flex;
@@ -943,7 +1001,7 @@
     gap: .4rem 1rem;
     margin-top: .8rem;
     font-size: 1.3rem;
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .plan-link {
     padding: .2rem .6rem;
@@ -992,6 +1050,11 @@
     border-radius: .3rem;
     overflow: hidden;
   }
+  @supports not (aspect-ratio: 1) {
+    .pick-cover {
+      height: 4.34rem;
+    }
+  }
   .pick-cover :global(img) {
     width: 100%;
     height: 100%;
@@ -1025,7 +1088,7 @@
     background: hsla(var(--white-color-hsl), 0.12);
     background: color-mix(in srgb, var(--note-hue) 20%, transparent);
     color: hsl(var(--white-color-hsl));
-    color: color-mix(in srgb, var(--note-hue) 55%, #ffffff);
+    color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
     font-family: inherit;
     font-size: 1.3rem;
     font-weight: 600;
@@ -1056,11 +1119,11 @@
   }
   .details-toggle :global(.details-chevron) {
     flex-shrink: 0;
-    rotate: -90deg;
-    transition: rotate .15s ease;
+    transform: rotate(-90deg);
+    transition: transform .15s ease;
   }
   .details-toggle.on :global(.details-chevron) {
-    rotate: 0deg;
+    transform: rotate(0deg);
   }
 
   .plan-foot {
@@ -1111,12 +1174,12 @@
     color: hsl(var(--white-color-hsl));
   }
   .plan-btn.quiet.danger {
-    background: hsla(352, 68%, 42%, 0.16);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.16);
+    color: var(--danger-ink);
   }
   .plan-btn.quiet.danger:not([disabled]):hover, .plan-btn.quiet.danger:not([disabled]):focus-visible {
-    background: hsla(352, 68%, 42%, 0.28);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.28);
+    color: var(--danger-ink);
   }
 
   /* A phone: a sheet along the bottom of the screen, under the thumb. */
@@ -1179,11 +1242,35 @@
       height: 5rem;
     }
   }
+  :global(:root.phone) .plan-layer {
+    align-items: flex-end;
+    padding: max(24px, var(--safe-area-top, 0px)) 0 0;
+  }
   :global(:root.phone) .plan-dialog {
-    background: var(--dark-color-light, #191c20) !important;
+    width: 100%;
+    max-width: 560px;
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    background: var(--dark-color-light) !important;
     border-radius: 1rem 1rem 0 0 !important;
+    padding-bottom: max(var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px), var(--safe-area-bottom, 0px));
     max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
     max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
+  }
+  :global(:root.phone) .plan-foot {
+    flex-wrap: wrap;
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .plan-layer {
+      align-items: flex-start;
+      padding: max(10px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) max(10px, var(--safe-area-bottom, 0px)) max(12px, var(--safe-area-left, 0px));
+    }
+    :global(:root.phone) .plan-dialog {
+      border-radius: 0.75rem !important;
+      max-height: calc(100vh - max(20px, var(--safe-area-top, 0px) + var(--safe-area-bottom, 0px)));
+      max-height: calc(100dvh - max(20px, var(--safe-area-top, 0px) + var(--safe-area-bottom, 0px)));
+    }
   }
   :global(:root.phone) .plan-field {
     font-size: 16px;
@@ -1203,21 +1290,23 @@
     width: 38px;
     height: 4px;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   /* A TV: read from the sofa (button/chip focus uses shared .tv-focus-* classes in common/css.css). */
   :global(:root.tv) .seg-btn, :global(:root.tv) .day-btn, :global(:root.tv) .plan-toggle,
   :global(:root.tv) .suggestion, :global(:root.tv) .details-toggle, :global(:root.tv) .plan-caption {
     font-size: 1.45rem;
   }
-  :global(:root.tv) .plan-field:focus {
+  :global(:root.tv) .plan-field:focus,
+  :global(:root.gamepad-nav) .plan-field:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .plan-field:focus::placeholder {
+  :global(:root.tv) .plan-field:focus::placeholder,
+  :global(:root.gamepad-nav) .plan-field:focus::placeholder {
     color: rgba(14, 16, 21, 0.55) !important;
   }
   @media (prefers-reduced-motion: reduce) {

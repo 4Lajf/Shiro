@@ -93,9 +93,21 @@ export default class FinishedShelf {
     this.rebalanceTimer = null
     /** @type {Set<string>} the downloads chosen to share at the last choice (loaded or still queued to load) */
     this.shared = new Set()
+    /** @type {Set<string>} hashes the viewer explicitly resumed in this session (kept sharing under a seeding limit) */
+    this.pinned = new Set()
     this.lastCountRerank = -Infinity
     /** The clock of the two time rules above (a test gives its own). */
     this.now = () => Date.now()
+  }
+
+  /** Keep a manually resumed finished download inside the active sharing set for this session. */
+  pin (hash) {
+    if (hash) this.pinned.add(hash)
+  }
+
+  /** Unpin a download (when paused or removed). */
+  unpin (hash) {
+    if (hash) this.pinned.delete(hash)
   }
 
   /** How many others share this row's download, for the choice: its last count, or UNKNOWN_COUNTS_AS when none or an old one. */
@@ -203,18 +215,23 @@ export default class FinishedShelf {
       if (torrent.seeding) {
         const paused = torrent._userPaused ? 1 : 0
         const addedAt = Number(torrent._cachedAt) || Date.now()
-        if (row && row.paused === paused && row.addedAt === addedAt) continue
+        const wantedSize = torrent._wantedFileIndexes instanceof Set
+          ? wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes }).size
+          : torrent.length
+        const folder = String(torrent.path || '')
+        const streamOnly = torrent._streamOnly ? 1 : 0
+        if (row && row.paused === paused && row.addedAt === addedAt && row.wantedSize === wantedSize && row.folder === folder && row.streamOnly === streamOnly) continue
         const others = othersSharing(torrent)
         this.rows.set(hash, {
           seeders: others ?? row?.seeders ?? null,
           seedersAt: others != null ? this.now() : (row?.seedersAt || 0),
           name: torrent.name,
           size: torrent.length,
-          wantedSize: row?.wantedSize ?? (torrent._wantedFileIndexes instanceof Set ? wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes }).size : torrent.length),
+          wantedSize,
           addedAt,
-          folder: String(torrent.path || ''),
+          folder,
           paused,
-          streamOnly: torrent._streamOnly ? 1 : 0
+          streamOnly
         })
         changed = true
       } else if (row && !torrent._restoringFinished) {
@@ -260,20 +277,21 @@ export default class FinishedShelf {
    * @param {number} limit @param {Map<string, any>} loaded @returns {string[]} their hashes
    */
   rarest (ranked, limit, loaded) {
+    const isPinned = ([hash]) => this.pinned.has(hash)
     const others = ([, row]) => this.othersOf(row)
-    // The fewest others first; the sort keeps the newest first among equals.
-    const rarestFirst = (a, b) => others(a) - others(b)
-    // Sharing now: chosen at the last choice, or in the engine sharing (one that just finished joins here).
-    const inside = ranked.filter(([hash]) => this.shared.has(hash) || loaded.get(hash)?.seeding).sort(rarestFirst)
+    // Manually resumed torrents stay pinned ahead of automated rarest picks; among the rest, fewest others first.
+    const rarestFirst = (a, b) => (isPinned(b) ? 1 : 0) - (isPinned(a) ? 1 : 0) || others(a) - others(b)
+    // Sharing now: chosen at the last choice, or in the engine sharing (one that just finished joins here), or manually resumed.
+    const inside = ranked.filter(([hash]) => this.pinned.has(hash) || this.shared.has(hash) || loaded.get(hash)?.seeding).sort(rarestFirst)
     let outside = ranked.filter(entry => !inside.includes(entry)).sort(rarestFirst)
-    // Too many (a download finished, the limit came down): the ones the most others share leave.
+    // Too many (a download finished, the limit came down): the ones the most others share leave (pinned stay).
     while (inside.length > limit) outside.push(inside.pop())
     outside = outside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
     // Room: the rarest of the rest join.
     while (inside.length < limit && outside.length) inside.push(outside.shift())
     inside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
-    // A place changes hands only for a clear difference.
-    while (outside.length && inside.length && others(outside[0]) + SWAP_MARGIN <= others(inside[inside.length - 1])) {
+    // A place changes hands only for a clear difference (never evict a manually resumed pin).
+    while (outside.length && inside.length && !isPinned(inside[inside.length - 1]) && (isPinned(outside[0]) || others(outside[0]) + SWAP_MARGIN <= others(inside[inside.length - 1]))) {
       outside.push(inside.pop())
       inside.push(outside.shift())
       inside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
@@ -409,8 +427,8 @@ export default class FinishedShelf {
           eta: 0,
           paused: !!row.paused,
           stopped: true,
-          // Not shared because the limit's places went to rarer downloads (the card says so); a paused one is the viewer's own.
-          stoppedByLimit: !row.paused && !row.away && Number(this.client.settings.seedingLimit) > 0,
+          // Not shared because the limit's places went to rarer downloads (the card says so); a paused one or one queued to load is not.
+          stoppedByLimit: !row.paused && !row.away && !this.shared.has(hash) && Number(this.client.settings.seedingLimit) > 0,
           ...(row.away ? { away: true } : {})
         })
       }
@@ -438,7 +456,8 @@ export default class FinishedShelf {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer)
       this.saveTimer = null
-      this.save()
+      return this.save()
     }
+    return Promise.resolve()
   }
 }

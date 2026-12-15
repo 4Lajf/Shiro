@@ -72,6 +72,68 @@ check('shouldPromptExtensionSetup gates on enabled and setupDone', () => {
   assert.equal(shouldPromptExtensionSetup({ id: 'plain', settings: [] }, { enabled: true }), false)
 })
 
+check('shouldPromptExtensionSetup prompts on enable when local index is not downloaded, and skips when already downloaded', () => {
+  // Enabling when index is NOT downloaded asks even if setupDone was previously set (e.g. skipped or re-enabled).
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
+    onEnable: true,
+    localIndexSupported: true,
+    seedReady: false,
+    seedImporting: false
+  }), true)
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: false }, {
+    onEnable: true,
+    localIndexSupported: true,
+    seedReady: false,
+    seedImporting: false
+  }), true)
+
+  // Enabling when index IS already downloaded or currently downloading must NOT prompt.
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
+    onEnable: true,
+    localIndexSupported: true,
+    seedReady: true,
+    seedImporting: false
+  }), false)
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: false }, {
+    onEnable: true,
+    localIndexSupported: true,
+    seedReady: true,
+    seedImporting: false
+  }), false)
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
+    onEnable: true,
+    localIndexSupported: true,
+    seedReady: false,
+    seedImporting: true
+  }), false)
+
+  // Passive startup check (onEnable: false) does not re-prompt once setupDone is true.
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
+    onEnable: false,
+    localIndexSupported: true,
+    seedReady: false,
+    seedImporting: false
+  }), false)
+
+  // Platforms without localIndex support (e.g. Android) fall back to setupDone for fields, and skip localIndex-only specs.
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
+    onEnable: true,
+    localIndexSupported: false,
+    seedReady: false
+  }), false)
+  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: false }, {
+    onEnable: true,
+    localIndexSupported: false,
+    seedReady: false
+  }), true)
+  const localIndexOnlyExt = { ...sampleExt, setup: { localIndex: sampleExt.setup.localIndex } }
+  assert.equal(shouldPromptExtensionSetup(localIndexOnlyExt, { enabled: true, setupDone: false }, {
+    onEnable: true,
+    localIndexSupported: false,
+    seedReady: false
+  }), false)
+})
+
 check('isOwnLocalIndexUrl matches loopback only and respects optional port', () => {
   assert.equal(isOwnLocalIndexUrl('http://127.0.0.1:8787', 8787), true)
   assert.equal(isOwnLocalIndexUrl('http://localhost:8787', 8787), true)

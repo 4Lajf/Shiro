@@ -51,7 +51,7 @@
     width: 100%;
     height: 6.4rem;
     box-sizing: border-box;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .col {
     min-width: 0;
@@ -64,6 +64,11 @@
     width: 3.6rem;
     aspect-ratio: 152 / 220;
     border-radius: 0.3rem;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct {
+      height: 5.21rem;
+    }
   }
   .sk-title {
     height: 1.4rem;

@@ -64,6 +64,6 @@
   .sk-delivery {
     font-size: 1.15rem;
     line-height: 1.4;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
 </style>

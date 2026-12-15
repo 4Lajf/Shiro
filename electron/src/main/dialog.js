@@ -100,8 +100,9 @@ export default class Dialog {
       }
       return libraryFs.pathExists(filePath)
     })
-    ipcMain.handle('common:diskSpace', () => libraryFs.diskSpace())
-    ipcMain.handle('common:defaultDownloadFolder', () => libraryFs.defaultDownloadFolder())
+    ipcMain.handle('common:diskSpace', (event) => fromAppWindow(event) ? libraryFs.diskSpace() : [])
+    ipcMain.handle('common:diskSpaceFor', (event, folderPath) => fromAppWindow(event) ? libraryFs.diskSpaceFor(folderPath) : null)
+    ipcMain.handle('common:defaultDownloadFolder', (event) => fromAppWindow(event) ? libraryFs.defaultDownloadFolder() : null)
     ipcMain.handle('common:exportLog', async () => {
       try {
         const log = await debug.getLogContents()

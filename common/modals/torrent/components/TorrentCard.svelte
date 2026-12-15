@@ -13,7 +13,7 @@
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
-  import { Database, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast } from 'lucide-svelte'
+  import { Database, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
@@ -29,7 +29,12 @@
    * only: good / recommended, caution, bad, SeaDex, fansub, and one hue per ladder section. Technical terms (source,
    * service, codec, audio, language) share one quiet tone; resolution is graded: 1080p and up good, 720p caution, below bad.
    */
-  export const CHIP_COLORS = Object.freeze({ good: '#4ade80', warn: '#fbbf24', bad: '#f87171', neutral: '#94a3b8' })
+  export const CHIP_COLORS = Object.freeze({
+    good: 'var(--completed-color)',
+    warn: 'var(--warning-color)',
+    bad: 'var(--dropped-color)',
+    neutral: 'hsla(var(--white-color-hsl), 0.72)'
+  })
   // The service last, in its own colour (owner 2026-11-02: "color the services ... put it ... at the end").
   const TERM_ORDER = ['resolution', 'source', 'video', 'audio', 'language', 'service']
   const SERVICE_COLORS = Object.freeze({
@@ -233,7 +238,10 @@
    */
   // Longest key first, so "DTS-HD MA" is found before "DTS" takes its first three letters (a "DTS" chip and "HD MA" left in the name).
   let termKeys = null
-  const termKeysLongestFirst = () => (termKeys ??= Object.keys(termMapping).sort((a, b) => b.length - a.length))
+  const termKeysLongestFirst = () => {
+    if (!termKeys) termKeys = Object.keys(termMapping).sort((a, b) => b.length - a.length)
+    return termKeys
+  }
 
   export async function sanitiseTerms (search, { video_term: vid, audio_term: aud, video_resolution: resolution, file_name: _fileName, release_group: group }) {
     const isEnglishDubbed = await malDubs.isDubMedia(search?.media)
@@ -482,6 +490,7 @@
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
   import { releaseIndexManifest } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -623,6 +632,8 @@
   let menuY = 0
   /** @type {HTMLElement | null} */
   let menuEl = null
+  /** @type {HTMLElement | null} */
+  let menuLayerEl = null
   // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): a click there always plays, and only the episode
   // watched is fetched from a download of several.
   $: clickAction = SUPPORTS.isTV ? 'play' : ($settings.torrentClickAction || 'download')
@@ -645,7 +656,7 @@
     menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
-    const pos = clampMenuPosition(menuEl, menuX, menuY)
+    const pos = clampMenuPosition(menuEl, menuLayerEl, menuX, menuY)
     if (pos) {
       menuX = pos.x
       menuY = pos.y
@@ -656,10 +667,9 @@
   // Opened with a mouse, the focus stays where it was.
   let menuByKeys = false
   const menuFocus = createMenuFocusKeeper({
-    getFrame: () => menuEl,
+    frame: () => menuEl,
     isOpen: () => menuOpen,
-    byKeys: () => menuByKeys,
-    tick
+    isByKeys: () => menuByKeys
   })
   $: menuFocus(menuOpen)
   let unregBack = null
@@ -721,7 +731,7 @@
       return
     }
     let color = 'var(--warning-color)'
-    if (value < 3) color = 'var(--danger-color-dim)'
+    if (value < 3) color = 'var(--danger-fill)'
     card.style.borderColor = color
     card.style.setProperty('color', color)
   }
@@ -729,9 +739,9 @@
 
 <svelte:window on:keydown={onWindowKey} on:keyup={onWindowKey} />
 {#if menuOpen}
-  <div class='menu-layer' use:portal>
+  <div class='menu-layer menu-open' class:phone-action-layer={$phoneLayout} bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
-    <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+    <div bind:this={menuEl} class='card-menu' class:phone-action-sheet={$phoneLayout} style={!$phoneLayout ? `left: ${menuX}px; top: ${menuY}px;` : ''} role='menu'>
       {#if isRemote}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
           <span class='menu-item-text'>Stream from {result.source?.serverLabel || $remoteServerLabel || 'server'}</span>
@@ -880,16 +890,18 @@
           <BadgeCheck size='2.2rem' />
         </div>
       {/if}
-      <div class='font-size-22 font-weight-bold text-nowrap d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
-        {#if type === 'error'}
-          {result.source?.name || '–'}
-        {:else if result.served}
-          {result.served.groupName || '–'}
-        {:else}
-          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '–' : result.parseObject.release_group}
-        {/if}
+      <div class='font-size-22 font-weight-bold d-flex align-items-center mw-0 flex-shrink-1 group-name-wrap' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
+        <span class='text-truncate'>
+          {#if type === 'error'}
+            {result.source?.name || '–'}
+          {:else if result.served}
+            {result.served.groupName || '–'}
+          {:else}
+            {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '–' : result.parseObject.release_group}
+          {/if}
+        </span>
         {#if countdown > -1}
-          <div class='ml-10'>[{countdown}]</div>
+          <div class='ml-10 flex-shrink-0'>[{countdown}]</div>
         {/if}
       </div>
       <!-- The row's actions, apart from its labels (owner 2026-11-01: LINKS sat among the chips and the card took its click).
@@ -928,6 +940,16 @@
               on:click|stopPropagation={() => castToTv(result)}
             >
               <Cast size='1.8rem' strokeWidth='2.2' />
+            </button>
+          {/if}
+          {#if $phoneLayout && !result?.privateTracker}
+            <button
+              type='button'
+              class='torrent-button cast-btn ml-5'
+              aria-label='More release options'
+              on:click|stopPropagation={openMenu}
+            >
+              <MoreVertical size='1.8rem' strokeWidth='2.2' />
             </button>
           {/if}
         </div>
@@ -1044,27 +1066,30 @@
     align-items: center;
     min-height: 2.6rem;
     cursor: pointer;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.05);
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.05);
   }
   .raw-row:nth-child(even) {
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
   }
   .raw-row:hover,
   .raw-row:focus-visible {
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     outline: none;
   }
   /* Native Android TV Tier 5 raw release rows & Tier 1C release cards (clean elevation & inversion, zero boxy border). */
-  :global(:root.tv) .raw-row:focus .raw-cell {
+  :global(:root.tv) .raw-row:focus .raw-cell,
+  :global(:root.gamepad-nav) .raw-row:focus .raw-cell {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .scale {
+  :global(:root.tv) .scale,
+  :global(:root.gamepad-nav) .scale {
     position: relative;
     isolation: isolate;
     border-radius: var(--tv-radius-card, 0.4rem) !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease;
   }
-  :global(:root.tv) .scale::before {
+  :global(:root.tv) .scale::before,
+  :global(:root.gamepad-nav) .scale::before {
     content: '';
     position: absolute;
     top: 0;
@@ -1078,15 +1103,17 @@
     opacity: 0;
     transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
   }
-  :global(:root.tv) .scale:focus {
+  :global(:root.tv) .scale:focus,
+  :global(:root.gamepad-nav) .scale:focus {
     z-index: 8;
     outline: none !important;
-    background-color: rgba(255, 255, 255, 0.18) !important;
+    background-color: var(--tv-fill-row, hsla(var(--white-color-hsl), 0.2)) !important;
     box-shadow: none !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease;
     transform: scale(1.025);
   }
-  :global(:root.tv) .scale:focus::before {
+  :global(:root.tv) .scale:focus::before,
+  :global(:root.gamepad-nav) .scale:focus::before {
     transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
     opacity: 1;
   }
@@ -1098,18 +1125,18 @@
     white-space: nowrap;
   }
   .raw-source {
-    color: var(--dm-muted-color, #aaa);
+    color: var(--dm-muted-text-color);
   }
   .raw-name {
-    color: #e8e8ea;
+    color: var(--dm-base-text-color);
   }
   .raw-num {
     text-align: right;
     font-variant-numeric: tabular-nums;
-    color: var(--dm-muted-color, #bbb);
+    color: var(--dm-muted-text-color);
   }
   .raw-seed {
-    color: hsl(140, 55%, 60%);
+    color: var(--completed-color);
   }
   .raw-dead .raw-name {
     opacity: 0.6;
@@ -1186,50 +1213,59 @@
     border: .1rem solid var(--quaternary-color);
   }
   .seadex-mark {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
-  .trust-mark { color: #9cf2bc; color: color-mix(in srgb, #4ade80 55%, #ffffff); }
-  .seadex-badge { --chip: #60a5fa; }
-  .chip.seadex-badge-best { background: rgba(96, 165, 250, 0.32); background: color-mix(in srgb, var(--chip) 32%, transparent); }
+  .trust-mark { color: var(--completed-color); color: color-mix(in srgb, var(--completed-color) 55%, hsl(var(--white-color-hsl))); }
+  .seadex-badge { --chip: var(--current-color); }
+  .chip.seadex-badge-best { background: hsla(var(--tertiary-color-hsl), 0.32); background: color-mix(in srgb, var(--chip) 32%, transparent); }
   .seeders-pill {
-    font-size: 1.45rem;
-    letter-spacing: 0.02em;
-    padding: 0.15rem 0.55rem;
-    border-radius: 0.35rem;
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    font-variant-numeric: tabular-nums;
   }
   /* The pill as a control: outline-less chip with subtle hover lift. */
   .seed-button {
     border: 0;
     cursor: pointer;
     font-family: inherit;
-    transition: filter 0.14s ease;
+    transition: background-color 0.14s ease, filter 0.14s ease;
   }
   .seed-button:hover {
-    filter: brightness(1.25);
+    filter: brightness(1.18);
   }
-  /* Every label chip: a soft fill of its colour and a light tint of it as text, no outline, the size of the LINKS button
-     (owner 2026-11-01). Each chip sets only `--chip`. */
+  /* Every label chip: subtle borderless Design Canvas pill tinted cleanly by semantic `--chip`. */
   .chip {
-    font-size: 1.2rem;
+    font-size: 1.15rem;
+    font-weight: 600 !important;
     line-height: 1;
+    padding: 0.4rem 0.7rem !important;
     border: 0;
-    background: rgba(255, 255, 255, 0.14);
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: var(--chip, #ffffff);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+    border-radius: var(--base-border-radius, 0.4rem) !important;
+    background: hsla(var(--white-color-hsl), 0.08);
+    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 12%, hsla(var(--white-color-hsl), 0.04));
+    color: var(--chip, hsla(var(--white-color-hsl), 0.85));
+    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 62%, hsl(var(--white-color-hsl)));
   }
   /* One colour per ladder section, so the head of the list reads as its sections. */
-  .chip-good { --chip: #4ade80; }
-  .chip-warn { --chip: #fbbf24; }
-  .chip-bad { --chip: #f87171; }
-  .chip-neutral { --chip: #94a3b8; }
-  .section-recent { --chip: #4ade80; }
-  .section-seadex { --chip: #60a5fa; }
-  .section-fansub { --chip: #f472b6; }
-  .section-disc { --chip: #fb923c; }
-  .section-ripper { --chip: #a78bfa; }
-  .action-btn { --chip: #d1d5db; background: rgba(209, 213, 219, 0.28); background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
-  .action-btn:hover:not(:disabled) { background: rgba(209, 213, 219, 0.4); background: color-mix(in srgb, var(--chip) 40%, transparent); }
+  .chip-good { --chip: var(--completed-color); }
+  .chip-warn { --chip: var(--warning-color); }
+  .chip-bad { --chip: var(--dropped-color); }
+  .chip-neutral {
+    --chip: hsla(var(--white-color-hsl), 0.72);
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.82);
+  }
+  .section-recent { --chip: var(--completed-color); }
+  .section-seadex { --chip: var(--current-color); }
+  .section-fansub { --chip: var(--quattuordenary-color); }
+  .section-disc { --chip: var(--planning-color); }
+  .section-ripper { --chip: var(--notify-color); }
+  .action-btn { background: hsla(var(--white-color-hsl), 0.16); color: hsl(var(--white-color-hsl)); cursor: pointer; }
+  .action-btn:hover:not(:disabled) { background: hsla(var(--white-color-hsl), 0.26); }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
@@ -1247,48 +1283,37 @@
   @container (max-width: 400px) {
     .metadata-container { flex-direction: column; }
     .primary-metadata { flex-wrap: wrap !important; max-width: 100%; }
-    .secondary-metadata { max-width: 100%; }
+    .secondary-metadata { max-width: 100%; margin-left: 0 !important; justify-content: flex-start !important; padding-left: 0; }
     .pack-only { display: contents !important; }
     .pack-words { flex-basis: 100%; }
-    .secondary-metadata { padding-left: 0; }
   }
   @container (max-width: 250px) {
     .primary-metadata { gap: 0.2rem; }
     .meta-dot { margin: 0 -0.2rem; }
     .seeders-pill { padding: 0.15rem 0.3rem; }
   }
-  .kind-fansub { --chip: #f472b6; }
+  .kind-fansub { --chip: var(--quattuordenary-color); }
   .seed-dead {
-    color: #fca5a5;
-    color: color-mix(in srgb, #f87171 60%, #ffffff);
-    background: rgba(248, 113, 113, 0.2);
-    background: color-mix(in srgb, #f87171 20%, transparent);
+    color: var(--danger-ink);
+    color: color-mix(in srgb, var(--dropped-color) 65%, hsl(var(--white-color-hsl)));
+    background: hsla(var(--danger-fill-hsl), 0.14);
+    background: color-mix(in srgb, var(--dropped-color) 13%, hsla(var(--white-color-hsl), 0.04));
   }
   .seed-low {
-    color: #fde68a;
-    color: color-mix(in srgb, #fbbf24 60%, #ffffff);
-    background: rgba(251, 191, 36, 0.2);
-    background: color-mix(in srgb, #fbbf24 20%, transparent);
+    color: var(--warning-color);
+    color: color-mix(in srgb, var(--warning-color) 65%, hsl(var(--white-color-hsl)));
+    background: hsla(var(--warning-color-hsl), 0.14);
+    background: color-mix(in srgb, var(--warning-color) 13%, hsla(var(--white-color-hsl), 0.04));
   }
   .seed-ok {
-    color: rgba(255, 255, 255, 0.85);
-    background: rgba(255, 255, 255, 0.06);
+    color: hsla(var(--white-color-hsl), 0.85);
+    background: hsla(var(--white-color-hsl), 0.07);
   }
   .seed-good {
-    color: #9cf2bc;
-    color: color-mix(in srgb, #4ade80 60%, #ffffff);
-    background: rgba(74, 222, 128, 0.2);
-    background: color-mix(in srgb, #4ade80 20%, transparent);
-  }
-  .seed-badge-dead {
-    background: rgba(229, 32, 76, 0.22);
-    border-color: #e5204c !important;
-    color: #ff8a9a;
-  }
-  .seed-badge-low {
-    background: rgba(245, 180, 72, 0.2);
-    border-color: #f5b448 !important;
-    color: #ffc107;
+    color: var(--completed-color);
+    color: color-mix(in srgb, var(--completed-color) 65%, hsl(var(--white-color-hsl)));
+    background: hsla(var(--completed-hsl), 0.14);
+    background: color-mix(in srgb, var(--completed-color) 13%, hsla(var(--white-color-hsl), 0.04));
   }
   .image-border {
     border-radius: 1.1rem;
@@ -1315,22 +1340,95 @@
     }
   }
 
-  /* Behavior for narrow screens (mobile) */
-  @media (max-width: 35rem) {
+  /* Behavior for narrow screens (mobile & WebView < 105 fallback) */
+  @media (max-width: 575px) {
     .metadata-container {
       flex-direction: column !important;
     }
+    .primary-metadata {
+      flex-wrap: wrap !important;
+      max-width: 100%;
+    }
     .secondary-metadata {
+      max-width: 100%;
       margin-left: 0 !important;
       justify-content: flex-start !important;
+      padding-left: 0;
     }
+    .pack-only { display: contents !important; }
+    .pack-words { flex-basis: 100%; }
+  }
+  .group-name-wrap {
+    min-width: 0;
+    overflow: hidden;
+  }
+  :global(:root.phone) .card {
+    padding: 12px !important;
+  }
+  :global(:root.phone) .card-column {
+    padding-left: 0 !important;
+    min-height: 0 !important;
+    gap: 2px;
+  }
+  :global(:root.phone) .group-name-wrap {
+    font-size: 17px !important;
+  }
+  :global(:root.phone) .seeders-pill {
+    font-size: 11.5px;
+    padding: 3px 6px;
+  }
+  :global(:root.phone) .chip {
+    font-size: 11px;
+    padding: 4px 7px !important;
+  }
+  :global(:root.phone) .raw-row {
+    min-height: 40px;
+  }
+  :global(:root.phone) .mirror-btn {
+    min-height: 36px;
+    padding: 0 10px !important;
+  }
+  :global(:root.phone) .seed-button {
+    position: relative;
+  }
+  :global(:root.phone) .seed-button::after {
+    content: '';
+    position: absolute;
+    top: -8px;
+    right: -4px;
+    bottom: -8px;
+    left: -4px;
+  }
+  :global(.menu-layer.phone-action-layer) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 100020;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  :global(.menu-layer.phone-action-layer .card-menu.phone-action-sheet) {
+    position: relative;
+    left: auto !important;
+    top: auto !important;
+    width: 100%;
+    max-width: 520px;
+    border-radius: 14px 14px 0 0;
+    padding: 8px 8px calc(8px + max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
+  }
+  :global(.menu-layer.phone-action-layer .card-menu-item) {
+    min-height: 44px;
+    font-size: 14px;
   }
   /* An index count over a day old, with no live check since (its age is the hover). */
   .seed-old {
     opacity: 0.55;
   }
   .remote-source-icon {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   .cast-btn {
     position: relative;
@@ -1351,7 +1449,7 @@
   .cast-btn:hover { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
   .cast-btn:active { transform: scale(0.92); background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
   .cast-btn.is-armed { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
-  .cast-btn:focus-visible { outline: 2px solid hsla(0, 0%, 100%, 0.9); outline-offset: 2px; }
+  :global(:root:not(.tv):not(.gamepad-nav)) .cast-btn:focus-visible { outline: 2px solid var(--white-color); outline-offset: 2px; box-shadow: none !important; }
   :global(:root.phone) .cast-btn { width: 36px; height: 36px; }
-  :global(:root.phone) .cast-btn::after { content: ''; position: absolute; inset: -4px; }
+  :global(:root.phone) .cast-btn::after { content: ''; position: absolute; top: -4px; right: -4px; bottom: -4px; left: -4px; }
 </style>

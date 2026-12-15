@@ -47,21 +47,36 @@ export async function isMeteredCellularAsync () {
   return false
 }
 
+const LARGE_CELLULAR_BYTES = 500 * 1024 * 1024 // 500 MB: re-confirm large single/bulk downloads on cellular
+
+/**
+ * Ask before streaming or downloading over cellular data when `warnOnCellular` is enabled on mobile.
+ * Returns `true` to proceed, `false` if the user cancelled.
+ * @param {{ action?: 'stream' | 'download', sizeBytes?: number }} [opts]
+ */
+export async function confirmCellularMedia ({ action = 'stream', sizeBytes = 0 } = {}) {
+  if (!SUPPORTS.isAndroid || SUPPORTS.isTV) return true
+  if (settings.value?.warnOnCellular === false) return true
+  const isLarge = Number(sizeBytes) >= LARGE_CELLULAR_BYTES
+  if (cellularApprovedThisSession && !isLarge) return true
+  if (!(await isMeteredCellularAsync())) return true
+  const isDownload = action === 'download'
+  const ok = await askConfirm({
+    title: isDownload ? 'Download on mobile data?' : 'Stream on mobile data?',
+    message: isDownload
+      ? 'You are on a cellular connection. Downloading anime episodes can use 500 MB to 1.5 GB per episode.'
+      : 'You are on a cellular connection. Streaming anime can use 500 MB to 1.5 GB per episode.',
+    confirmLabel: isDownload ? 'Download anyway' : 'Stream anyway',
+    cancelLabel: 'Cancel'
+  })
+  if (ok && !isLarge) cellularApprovedThisSession = true
+  return !!ok
+}
+
 /**
  * Ask once per session before streaming over cellular data when `warnOnCellular` is enabled on mobile.
  * Returns `true` to proceed with playback, `false` if the user cancelled.
  */
 export async function confirmCellularStream () {
-  if (!SUPPORTS.isAndroid || SUPPORTS.isTV) return true
-  if (settings.value?.warnOnCellular === false) return true
-  if (cellularApprovedThisSession) return true
-  if (!(await isMeteredCellularAsync())) return true
-  const ok = await askConfirm({
-    title: 'Stream on mobile data?',
-    message: 'You are on a cellular connection. Streaming anime can use 500 MB–1.5 GB per episode.',
-    confirmLabel: 'Stream anyway',
-    cancelLabel: 'Cancel'
-  })
-  if (ok) cellularApprovedThisSession = true
-  return !!ok
+  return confirmCellularMedia({ action: 'stream' })
 }

@@ -17,7 +17,7 @@ const ROUND_REST_MS = 30_000
 let watch = null
 
 function theWatch () {
-  watch ??= (async () => {
+  if (watch == null) watch = (async () => {
     const torrent = await import('@/modules/torrent.js')
     const { toast } = await import('svelte-sonner')
     const { storedMarks } = await import('./removedMarks.js')
@@ -47,7 +47,36 @@ function theWatch () {
 
 /** A removal (or restoration) the server's change file announced. @param {{ btih: string, site: string, restored: boolean }} removed */
 export async function onRemovedRelease (removed) {
-  return (await theWatch()).onRemoved(removed)
+  const outcome = await (await theWatch()).onRemoved(removed)
+  if (outcome === 'stopped' && removed?.btih) {
+    // If AutoGrab was actively downloading this removed release, unblock the episode as `nyaa_deleted`
+    // (preserving the hash so `stuck` excludes it) and trigger a replacement pick.
+    try {
+      const h = String(removed.btih).toLowerCase()
+      const { SEASONAL } = await import('@/modules/bridgeShiru.js')
+      const queue = await SEASONAL.getQueue()
+      const matching = (Array.isArray(queue) ? queue : []).filter((row) =>
+        String(row?.hash || '').toLowerCase() === h && ['queued', 'downloading'].includes(row?.status)
+      )
+      for (const row of matching) {
+        await SEASONAL.upsertGrab({
+          anilistId: row.anilistId,
+          episode: row.episode,
+          status: 'failed',
+          reason: 'nyaa_deleted',
+          hash: h,
+          updatedAt: Date.now()
+        })
+      }
+      if (matching.length) {
+        const { checkNow } = await import('./client.js')
+        for (const row of matching) {
+          checkNow({ manual: false, anilistId: row.anilistId, episode: row.episode, recovery: true }).catch(() => {})
+        }
+      }
+    } catch {}
+  }
+  return outcome
 }
 
 let timer = null

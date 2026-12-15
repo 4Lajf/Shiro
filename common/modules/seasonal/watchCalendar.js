@@ -550,7 +550,7 @@ const titleOf = (plan) => {
 function notify (title, plan, undo) {
   const description = titleOf(plan) || undefined
   try {
-    toast(title, {
+    toast.success(title, {
       description,
       ...(undo ? { action: { label: 'Undo', onClick: () => { undo() } } } : {})
     })
@@ -600,7 +600,7 @@ function clearOrphanedExceptions (prevPlan, nextPlan, now) {
  * schedules edits that schedule.
  * @param {{
  *   id?: string, mediaId?: number, media?: any, kind: 'weekly' | 'once', weekdays?: number[], date?: string,
- *   time?: string | null, episodesPerSession?: number, progressMode: 'list' | 'plan', nextEpisode?: number,
+ *   time?: string | null, episodesPerSession?: number | null, progressMode: 'list' | 'plan', nextEpisode?: number,
  *   startDate?: string, group?: boolean
  * }} input
  * @param {{ now?: number, quiet?: boolean }} [o]
@@ -617,7 +617,9 @@ export function saveWatchPlan (input, { now = Date.now(), quiet = false } = {}) 
   const core = {
     kind: input.kind === 'once' ? 'once' : 'weekly',
     time,
-    episodesPerSession: Math.max(1, Math.min(MAX_EPISODES_PER_SESSION, Math.floor(Number(input.episodesPerSession) || 1))),
+    episodesPerSession: input.episodesPerSession === null
+      ? null
+      : Math.max(1, Math.min(MAX_EPISODES_PER_SESSION, Math.floor(Number(input.episodesPerSession) || 1))),
     progressMode: input.progressMode === 'plan' ? 'plan' : 'list'
   }
   if (core.kind === 'weekly') core.weekdays = [...new Set((input.weekdays || []).map(Number))].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b)
@@ -769,7 +771,7 @@ export function moveSession (planId, exKey, toDate, toTime = undefined, { now = 
     exceptions[toKey] = {
       action: 'add',
       ...(toTime !== undefined ? { toTime } : (prevEx?.toTime !== undefined ? { toTime: prevEx.toTime } : {})),
-      ...(prevEx?.episodes != null ? { episodes: prevEx.episodes } : {}),
+      ...(prevEx?.episodes !== undefined ? { episodes: prevEx.episodes } : {}),
       updatedAt: Math.max(addTs, clearTs)
     }
     undoSteps.push([toKey, prevTo, exceptions[toKey].updatedAt])
@@ -812,7 +814,11 @@ export function addExtraSession (planId, date, { time = undefined, episodes = un
   const ex = {
     action: 'add',
     ...(time !== undefined ? { toTime: time } : {}),
-    ...(Number(episodes) > 0 ? { episodes: Math.max(1, Math.min(MAX_EPISODES_PER_SESSION, Math.floor(Number(episodes)))) } : {}),
+    ...(episodes === null
+      ? { episodes: null }
+      : Number(episodes) > 0
+        ? { episodes: Math.max(1, Math.min(MAX_EPISODES_PER_SESSION, Math.floor(Number(episodes)))) }
+        : {}),
     updatedAt
   }
   commit(withPlan({ ...plan, exceptions: { ...plan.exceptions, [key]: ex } }))
@@ -1068,116 +1074,21 @@ function toastError (title, description) {
 
 function toastInfo (title, description) {
   try {
-    toast(title, { description })
+    toast.info(title, { description })
   } catch {}
 }
 
 /**
- * Save a show's note from the calendar with the list entry read fresh, so a list changed elsewhere (or a show removed
- * from it) is never overwritten with old status, progress or score.
+ * Save a show's in-app note from the calendar. In-app notes are kept locally in Shiru,
+ * completely separate from AniList/MAL/LocalList list-entry notes, so saving never alters
+ * remote list entries or blocks when offline.
  * @param {any} resolvedMedia @param {string} nextNote
  * @returns {Promise<{ ok: boolean, notes?: string, reason?: string }>}
  */
 export async function syncFreshEntryForNoteSave (resolvedMedia, nextNote) {
   const id = Number(resolvedMedia?.id)
   if (!Number.isInteger(id) || id <= 0) return { ok: false, reason: 'media' }
-  const title = resolvedMedia?.title?.userPreferred || resolvedMedia?.title?.romaji || undefined
-
-  if (!Helper.isAuthorized()) {
-    const localEntry = localList.get(id)
-    const presentBefore = hasCachedMedia(id)
-    if (localEntry && !isHydrated(id) && !isOffline()) {
-      // Best-effort hydration bounded so a slow or rate-limited AniList response never stalls saving a local note.
-      try {
-        let timer = null
-        await Promise.race([
-          Promise.resolve(cache.requestMedia(id)).catch(() => {}),
-          new Promise((resolve) => { timer = setTimeout(resolve, 1500); timer.unref?.() })
-        ])
-        if (timer) clearTimeout(timer)
-      } catch {}
-    }
-    ensureLocalListInMediaCache([id])
-    const media = mediaCache?.value?.[id] || attachLocalListEntry(resolvedMedia, localEntry)
-    try {
-      return (await saveAnimeNote(media, nextNote)) || { ok: false }
-    } finally {
-      dropUnhydratedStub(id, presentBefore)
-    }
-  }
-
-  if (!resolvedMedia?.mediaListEntry?.status) return (await saveAnimeNote(resolvedMedia, nextNote)) || { ok: false }
-
-  if (isOffline()) {
-    toastError('Could not save the note', 'You are offline. Try again when you are back online.')
-    return { ok: false, reason: 'offline' }
-  }
-  if (Helper.isAniAuth() && !aniListsReady.value) {
-    toastError('Could not save the note', 'Your list is still loading. Try again in a moment.')
-    return { ok: false, reason: 'loading' }
-  }
-  const fresh = await fetchFreshListEntry(resolvedMedia)
-  if (!fresh.ok) {
-    toastError('Could not save the note', 'Could not read your list. Check your connection and try again.')
-    return { ok: false, reason: 'read' }
-  }
-  if (fresh.entry === null) {
-    // Removed from the list elsewhere: the note is kept on this device and the show is never put back on the list.
-    patchCachedListEntry(id, null)
-    return (await saveAnimeNote({ ...resolvedMedia, mediaListEntry: null }, nextNote)) || { ok: false }
-  }
-  const presentBefore = hasCachedMedia(id)
-  if (!isHydrated(id)) {
-    try {
-      await cache.requestMedia(id)
-    } catch {}
-  }
-  const isAni = Boolean(Helper.isAniAuth())
-  const existingEntry = mediaCache?.value?.[id]?.mediaListEntry || resolvedMedia?.mediaListEntry || {}
-  const freshMerged = {
-    ...(existingEntry.startedAt && !fresh.entry.startedAt ? { startedAt: existingEntry.startedAt } : {}),
-    ...(existingEntry.completedAt && !fresh.entry.completedAt ? { completedAt: existingEntry.completedAt } : {}),
-    ...fresh.entry
-  }
-  // The note save rebuilds the AniList score from `score` on 10: from the exact score on 100, 87 stays 87.
-  const freshEntryForSave = { ...freshMerged, ...(isAni && fresh.entry.scoreRaw != null ? { score: Number(fresh.entry.scoreRaw) / 10 } : {}) }
-  patchCachedListEntry(id, freshEntryForSave)
-  const freshMedia = { ...(mediaCache?.value?.[id] || resolvedMedia), mediaListEntry: freshEntryForSave }
-  let res = null
-  try {
-    res = await saveAnimeNote(freshMedia, nextNote)
-  } catch (err) {
-    console.warn('[watchCalendar] note save failed', err?.message || err)
-  }
-  if (res?.ok) {
-    dropUnhydratedStub(id, presentBefore)
-    return res
-  }
-  const cleanNote = String(nextNote || '').slice(0, 2000)
-  if (isAni) {
-    try {
-      const live = await anilistClient.listEntry({ id })
-      const entry = live?.data?.MediaList
-      if (entry && !live?.errors?.length && String(entry.notes || '') === cleanNote) {
-        if (!dropUnhydratedStub(id, presentBefore)) patchCachedListEntry(id, entry)
-        if (hasCachedMedia(id)) {
-          try {
-            await anilistClient.updateListEntry(id, entry)
-          } catch {}
-        }
-        notesVersion?.update?.((n) => n + 1)
-        return { ok: true, notes: cleanNote }
-      }
-    } catch {}
-  }
-  if (!dropUnhydratedStub(id, presentBefore)) patchCachedListEntry(id, freshMerged)
-  if (isAni && hasCachedMedia(id)) {
-    try {
-      await anilistClient.updateListEntry(id, freshMerged)
-    } catch {}
-  }
-  if (!res) toastError(title || 'Could not save the note', 'Could not save the note right now. Try again in a moment.')
-  return res || { ok: false, reason: 'write' }
+  return (await saveAnimeNote(resolvedMedia, nextNote)) || { ok: false }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1604,7 +1515,7 @@ function fireDesktopReminder (item) {
     }
   }
   try {
-    toast(item.title, {
+    toast.info(item.title, {
       description: item.body,
       duration: 15_000,
       action: { label: 'Open', onClick: () => openRemindedShow(item.mediaId, media) }

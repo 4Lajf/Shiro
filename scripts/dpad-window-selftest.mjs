@@ -14,7 +14,7 @@ import { CLOSE_CONTROL_SELECTOR } from '../common/modules/lib/dpadChoice.js'
 // A stand-in page: just what dpadNavigate.js reads.
 class El {
   constructor (name, { kind = 'box', box = [0, 0, 0, 0], classes = [], style = {}, scrollHeight = 0, clientHeight = 0, scrollWidth = 0, clientWidth = 0, dataset = {}, close = false } = {}) {
-    Object.assign(this, { name, kind, classes, style, scrollHeight, clientHeight, scrollWidth, clientWidth, dataset, close, hidden: false, children: [], parentElement: null, readOnly: false })
+    Object.assign(this, { name, kind, classes, style, scrollHeight, clientHeight, scrollWidth, clientWidth, scrollTop: 0, scrollLeft: 0, dataset, close, hidden: false, children: [], parentElement: null, readOnly: false })
     this.box = { left: box[0], top: box[1], right: box[0] + box[2], bottom: box[1] + box[3] }
   }
 
@@ -22,8 +22,9 @@ class El {
   * all () { for (const c of this.children) { yield c; yield * c.all() } }
   contains (el) { for (let p = el; p; p = p.parentElement) if (p === this) return true; return false }
   querySelectorAll (sel) {
-    if (sel === CONTROL_SELECTOR) return [...this.all()].filter((e) => e.kind === 'control')
+    if (sel === CONTROL_SELECTOR) return [...this.all()].filter((e) => e.kind === 'control' || e.kind === 'input')
     if (sel === OPEN_WINDOW_SELECTOR) return [...this.all()].filter((e) => e.kind === 'window' && e.classes.includes('show'))
+    if (sel.startsWith('.')) return [...this.all()].filter((e) => e.classes.includes(sel.slice(1)))
     throw new Error('the stand-in page does not know ' + sel)
   }
 
@@ -31,8 +32,14 @@ class El {
   matches (sel) {
     // A window's close control (the Close in its top corner) is marked `close` on the stand-in.
     if (sel === CLOSE_CONTROL_SELECTOR) return this.close
+    if (sel.includes('textarea')) return this.kind === 'input'
+    if (sel.startsWith('.')) return this.classes.includes(sel.slice(1))
     return /modal-soft/.test(sel) ? this.kind === 'window' : false
   }
+  closest (sel) { for (let p = this; p; p = p.parentElement) if (p.matches(sel)) return p; return null }
+  addEventListener (type, fn) { (this._listeners ??= new Map()).set(type, [...(this._listeners.get(type) || []), fn]) }
+  removeEventListener (type, fn) { if (this._listeners?.has(type)) this._listeners.set(type, this._listeners.get(type).filter((f) => f !== fn)) }
+  dispatch (type, ev = {}) { for (const fn of [...(this._listeners?.get(type) || [])]) fn({ preventDefault () {}, stopPropagation () {}, ...ev }) }
 
   getAttribute () { return null }
   getBoundingClientRect () { const b = this.box; return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top } }
@@ -44,15 +51,19 @@ class El {
 
 const body = new El('body', { box: [0, 0, 1280, 800] })
 globalThis.window = { innerWidth: 1280, innerHeight: 800 }
+globalThis.requestAnimationFrame = () => 0
+globalThis.cancelAnimationFrame = () => {}
+const rootClasses = new Set()
 globalThis.document = {
   body,
+  documentElement: { classList: { contains: (c) => rootClasses.has(c), add: (c) => rootClasses.add(c), remove: (c) => rootClasses.delete(c) } },
   activeElement: body,
   querySelector: (sel) => body.querySelector(sel),
   querySelectorAll: (sel) => body.querySelectorAll(sel)
 }
 globalThis.getComputedStyle = (el) => ({ zIndex: el.style.zIndex ?? 'auto', position: el.style.position ?? 'static', overflowY: el.style.overflowY ?? 'visible', overflowX: el.style.overflowX ?? 'visible' })
 
-const { navigateDPad } = await import('../common/modules/lib/dpadNavigate.js')
+const { navigateDPad, exitTextFieldEditMode } = await import('../common/modules/lib/dpadNavigate.js')
 const focused = () => globalThis.document.activeElement.name
 
 // The page: Watch Now on Home, and controls of the page that sit under where the window will be.
@@ -132,6 +143,21 @@ navigateDPad('down')
 assert.equal(focused(), 'More details', 'Watch Now hidden: the normal move')
 detailsWatchNow.hidden = false
 
+// 2-column Show details with an Episode List (.ep-side) directly below the top-right Close ×:
+// Down from × returns straight to Episode 1 instead of jumping across to Watch Now on the left.
+body.children.length = 0
+const details2 = new El('Show details 2-col', { kind: 'window', classes: ['modal-soft', 'show'], style: { zIndex: '50', position: 'fixed' }, box: [0, 0, 1280, 800] })
+const close2 = new El('Close 2-col', { kind: 'control', box: [1200, 20, 40, 40], close: true })
+const watchNow2 = new El('Watch Now 2-col', { kind: 'control', box: [100, 480, 250, 50], dataset: { dpadEntry: '' } })
+const epSide = new El('ep-side', { classes: ['ep-side'], box: [700, 100, 560, 680] })
+const ep1 = new El('Episode 1', { kind: 'control', box: [720, 110, 520, 120] })
+epSide.add(ep1)
+details2.add(close2, watchNow2, epSide)
+body.add(details2)
+close2.focus()
+navigateDPad('down')
+assert.equal(focused(), 'Episode 1', '2-column DetailsModal: Down from × lands on Episode 1 below it')
+
 // Home on a 1280-wide TV (review of 4 Dec). Trending walked right, its first card scrolled off to the left behind the side rail:
 // Left from the rail's Schedule does not jump to it, and Right still reaches the card in sight. In "New episodes", the fourth card
 // sits just past the screen's edge: Right from the third reaches it; with it gone, Right takes nothing off screen in another row
@@ -166,4 +192,95 @@ episode3.focus()
 navigateDPad('right')
 assert.equal(focused(), 'New episodes card 3', 'nothing more in the row: not another row\'s card or a control off screen elsewhere')
 
-console.log('dpad-window selftest: 16 checks passed')
+// Gamepad text-field deferred-edit cycle: D-pad lands readOnly -> Enter unlocks for typing -> B calls exitTextFieldEditMode
+// which re-arms readOnly -> D-pad moves cleanly to the next field (and Enter can unlock again).
+body.children.length = 0
+rootClasses.add('gamepad-nav')
+const leftField = new El('Title input', { kind: 'input', box: [100, 100, 220, 36] })
+leftField.value = 'test'
+const rightField = new El('Genres trigger', { kind: 'control', box: [360, 100, 200, 36] })
+body.add(leftField, rightField)
+rightField.focus()
+navigateDPad('left')
+assert.equal(focused(), 'Title input', 'D-pad lands on text field')
+assert.equal(leftField.readOnly, true, 'D-pad arms deferred edit (readOnly=true)')
+leftField.dispatch('keydown', { key: 'Enter', code: 'Enter' })
+assert.equal(leftField.readOnly, false, 'Enter unlocks text field for editing')
+assert.equal(leftField.dataset.tvNavArmed, undefined, 'unlockForEdit clears tvNavArmed so re-arming works')
+assert.equal(exitTextFieldEditMode(leftField), true, 'exitTextFieldEditMode re-arms deferred edit')
+assert.equal(leftField.readOnly, true, 'field is readOnly again after exitTextFieldEditMode')
+leftField.dispatch('keydown', { key: 'Enter', code: 'Enter' })
+assert.equal(leftField.readOnly, false, 'Enter can unlock the field a second time after exiting edit mode')
+assert.equal(exitTextFieldEditMode(leftField), true, 'exitTextFieldEditMode re-arms a second time')
+navigateDPad('right')
+assert.equal(focused(), 'Genres trigger', 'D-pad Right leaves field cleanly after exitTextFieldEditMode')
+rootClasses.clear()
+
+// TV/gamepad DetailsModal: Right from Watch Now jumps straight to the episode list (preferring .scale-target),
+// and Left from the episode list (or Reverse Episodes) returns to the other hero buttons (More/Note/Edit) before Watch Now.
+// Desktop without tv/gamepad-nav keeps normal Right -> Edit order.
+body.children.length = 0
+const dm = new El('DetailsModal', { kind: 'window', classes: ['modal-soft', 'show'], style: { zIndex: '50', position: 'fixed' }, box: [0, 0, 1280, 800] })
+const dmMain = new El('details-main', { classes: ['details-main'], box: [100, 120, 630, 680] })
+const dmPlay = new El('play', { classes: ['play'], box: [300, 340, 420, 44] })
+const dmWatch = new El('Watch Now', { kind: 'control', classes: ['cta'], box: [300, 340, 220, 44], dataset: { dpadEntry: '' } })
+const dmEdit = new El('Edit', { kind: 'control', box: [530, 340, 80, 44] })
+const dmNote = new El('Note', { kind: 'control', box: [620, 340, 40, 44] })
+const dmMore = new El('More', { kind: 'control', box: [668, 340, 40, 44] })
+const dmBelow = new El('Below button', { kind: 'control', box: [300, 520, 400, 44] })
+dmPlay.add(dmWatch, dmEdit, dmNote, dmMore)
+dmMain.add(dmPlay, dmBelow)
+const dmSide = new El('ep-side', { classes: ['ep-side'], box: [750, 120, 430, 680] })
+const dmOrder = new El('Reverse Episodes', { kind: 'control', classes: ['order'], box: [700, 190, 40, 40] })
+const dmEpList = new El('episode-list', { classes: ['episode-list'], box: [770, 120, 410, 680], style: { overflowY: 'auto' }, scrollHeight: 1200, clientHeight: 680 })
+const dmEp1 = new El('Episode 1', { kind: 'control', classes: ['episode-card'], box: [770, 140, 390, 150] })
+const dmEp2Wrap = new El('ep2-target', { classes: ['scale-target'], box: [770, 310, 390, 150] })
+const dmEp2 = new El('Episode 2', { kind: 'control', classes: ['episode-card'], box: [770, 310, 390, 150] })
+dmEp2Wrap.add(dmEp2)
+const dmEp3 = new El('Episode 3', { kind: 'control', classes: ['episode-card'], box: [770, 490, 390, 150] })
+dmEpList.add(dmEp1, dmEp2Wrap, dmEp3)
+dmSide.add(dmOrder, dmEpList)
+dm.add(dmMain, dmSide)
+body.add(dm)
+
+// Desktop keyboard (not TV/gamepad): Right from Watch Now still moves to Edit
+rootClasses.clear()
+dmWatch.focus()
+navigateDPad('right')
+assert.equal(focused(), 'Edit', 'Desktop non-gamepad: Right from Watch Now goes to Edit')
+
+// TV and gamepad-nav modes: Right from Watch Now jumps straight to target episode; Left returns to other hero buttons
+for (const mode of ['tv', 'gamepad-nav']) {
+  rootClasses.clear()
+  rootClasses.add(mode)
+  dmWatch.focus()
+  navigateDPad('right')
+  assert.equal(focused(), 'Episode 2', `${mode}: Right from Watch Now jumps instantly to target episode`)
+  navigateDPad('left')
+  assert.equal(focused(), 'More', `${mode}: Left from episode list returns to rightmost other hero button`)
+  navigateDPad('left')
+  assert.equal(focused(), 'Note', `${mode}: continuing Left walks through Note`)
+  navigateDPad('left')
+  assert.equal(focused(), 'Edit', `${mode}: continuing Left reaches Edit`)
+  navigateDPad('left')
+  assert.equal(focused(), 'Watch Now', `${mode}: continuing Left returns to Watch Now`)
+  // Episode 1 (above .play, with .order beside it): Left still returns directly to hero buttons
+  dmEp1.focus()
+  navigateDPad('left')
+  assert.equal(focused(), 'More', `${mode}: Left from Episode 1 returns to hero buttons instead of skipping them`)
+  // Reverse Episodes (.order): Left also returns to hero buttons instead of jumping over them to Watch Now
+  dmOrder.focus()
+  navigateDPad('left')
+  assert.equal(focused(), 'More', `${mode}: Left from Reverse Episodes returns to hero buttons`)
+  // Lower episode card lined up with a control below .play: Left reaches that control normally
+  dmEp3.focus()
+  navigateDPad('left')
+  assert.equal(focused(), 'Below button', `${mode}: Left from lower episode enters aligned left-column control`)
+  // Right from Edit still walks normally across other hero buttons
+  dmEdit.focus()
+  navigateDPad('right')
+  assert.equal(focused(), 'Note', `${mode}: Right from Edit walks normally to Note`)
+}
+rootClasses.clear()
+
+console.log('dpad-window selftest: all checks passed')

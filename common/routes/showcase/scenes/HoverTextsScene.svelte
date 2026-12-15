@@ -54,31 +54,31 @@
     height: 3.2rem;
     padding: 0 1.1rem;
     border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.04);
-    color: #fff;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
+    background: hsla(var(--white-color-hsl), 0.04);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     outline: none;
   }
   .kit-search:focus {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: hsla(var(--white-color-hsl), 0.07);
+    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
     min-height: 0;
     border-radius: 0.65rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.02);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: hsla(var(--white-color-hsl), 0.02);
   }
   .kit-row {
     gap: 1rem;
     padding: 0.9rem 1.2rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.05);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
     font-size: 1.3rem;
     transition: background-color 0.12s ease;
   }
@@ -86,7 +86,7 @@
     border-top: 0;
   }
   .kit-row:hover {
-    background: rgba(255, 255, 255, 0.035);
+    background: hsla(var(--white-color-hsl), 0.035);
   }
   .kit-action-btn {
     height: 2.7rem;
@@ -111,14 +111,14 @@
     box-shadow: none !important;
   }
   .row-text {
-    color: rgba(232, 232, 234, 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
     line-height: 1.4;
   }
   .where {
     margin-top: 0.3rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.1rem;
-    color: rgba(232, 232, 234, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .min-w-0 { min-width: 0; }
 </style>

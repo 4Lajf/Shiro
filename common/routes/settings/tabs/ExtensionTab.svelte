@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -50,6 +50,10 @@
   import DOMPurify from 'dompurify'
   import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap, SlidersHorizontal } from 'lucide-svelte'
   import { getExtensionSetupSpec } from '@/modules/extensions/extensionSetup.js'
+  import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
+  import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
+  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { localIndexStatus, localIndexProgress, openExtensionSetup, stopLocalIndexAndUnwire } from '@/modules/extensions/localIndex.js'
   export let settings
@@ -183,11 +187,6 @@
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => { copiedSource = '' }, 1500)
   }
-  onMount(() => {
-    extensionManager.seedDefaultSources().then((added) => {
-      if (added) updateAvailable()
-    }).catch(() => {})
-  })
   onDestroy(() => clearTimeout(copiedTimer))
 </script>
 
@@ -205,7 +204,7 @@
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Live seeder counts' description='Count how many people are sharing each download when the list opens. Slower, but the numbers are current.'>
+<SettingCard title='Live peer counts' description='Check how many peers are sharing each source when the list opens. Slower, but the numbers are current.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
@@ -222,29 +221,29 @@
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Preferred audio' options={AUDIO_LANGUAGE_OPTIONS} bind:value={settings.audioLanguage} />
 </SettingCard>
 {#if !simple}
-<SettingCard title='Preferred streaming services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
-  <div>
+<SettingCard title='Preferred source tags' description='Releases tagged with these streaming services (for example Crunchyroll) are preferred when Shiru chooses the best match.'>
+  <div class='d-flex flex-column' style='gap: 0.5rem;'>
     {#each settings.torrentProvider as _, i}
-      <div class='input-group mb-10 w-200 mw-full'>
-        <input id='torrent-provider-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
+      <div class='input-group flex-nowrap mw-full'>
+        <input id='torrent-provider-{i}' type='text' class='form-control mw-0 bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
         <div class='input-group-append'>
-          <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
+          <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Service</span></button>
+    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Service</span></button>
   </div>
 </SettingCard>
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Extensions</h4>
 <div class='d-flex flex-wrap align-items-stretch gap-10 mb-20'>
-  <div class='ext-tabs d-flex bg-dark-light rounded-3 p-4'>
-    <button type='button' class='ext-tab btn rounded-2 shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} class:text-muted={!mainTab} use:click={()=> { mainTab = true }}>Installed</button>
-    <button type='button' class='ext-tab btn rounded-2 shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:bg-dark-very-light={!mainTab} class:text-white={!mainTab} class:bg-transparent={mainTab} class:text-muted={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+  <div class='ext-tabs d-flex bg-dark-light p-4'>
+    <button type='button' class='ext-tab btn shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:active={mainTab} use:click={()=> { mainTab = true }}>Installed</button>
+    <button type='button' class='ext-tab btn shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:active={!mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
   </div>
   {#if Object.keys(availableExtensions || {}).length}
-    <button type='button' class='ext-updates-btn btn bg-dark-light rounded-3 shadow-none border-0 d-inline-flex align-items-center justify-content-center font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
+    <button type='button' class='ext-updates-btn btn bg-dark-light shadow-none border-0 d-inline-flex align-items-center justify-content-center font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
       <RefreshCw size='1.6rem' class={checkingUpdates ? 'ext-spin' : ''} />
       <span>{checkingUpdates ? 'Checking…' : 'Check for updates'}</span>
     </button>
@@ -265,7 +264,7 @@
             <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || [extension?.update].flat()[0])} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
               {#if enabled && isInactive}
                 <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
-                  <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-color)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
+                  <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-ink)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
                 </button>
               {:else if enabled && !isActive}
                 <div class='position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 rounded-circle bg-transparent icon-container' class:cursor-wait={pendingSource}>
@@ -278,24 +277,24 @@
                 {:else}
                   <FileQuestion size='4.3rem' />
                 {/if}
-                <div class='ml-10 mb-5 mb-md-0 w-full'>
-                  <div class='d-flex'>
-                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word' title={extension?.name?.length > 25 ? extension.name : undefined}>
+                <div class='ml-10 mb-5 mb-md-0 w-full mw-0'>
+                  <div class='d-flex align-items-center'>
+                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word mw-0 flex-1' title={extension?.name?.length > 25 ? extension.name : undefined}>
                       {extensionName}
                     </div>
-                    <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
+                    <div class='d-flex ml-auto pl-10 align-items-center gap-10 ext-card-actions'>
                       {#if getExtensionSetupSpec(extension)}
-                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' title='Run setup' use:click={() => openExtensionSetup(key, extension, { manual: true })}><SlidersHorizontal size='1.9rem'/></button>
+                        <button type='button' class='btn ext-icon-btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' title='Run setup' aria-label='Run setup' use:click={() => openExtensionSetup(key, extension, { manual: true })}><SlidersHorizontal size='1.9rem'/></button>
                       {/if}
                       {#if extension?.settings?.length}
-                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} title='Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
+                        <button type='button' class='btn ext-icon-btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} title='Settings' aria-label='Extension settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
                       {/if}
                       {#if extension?.deprecated}
                         <div class='d-flex align-items-center' title='No longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
                       {/if}
                       {#if settings.extensionsNew[key]}
                         <div class='custom-switch fit-content'>
-                          <input type='checkbox' id={`extension-${key}`} bind:checked={settings.extensionsNew[key].enabled}
+                          <input type='checkbox' id={`extension-${key}`} checked={Boolean(settings.extensionsNew[key].enabled)}
                             on:change={(event) => {
                               viewSettings = {}
                               if (event.target.checked) {
@@ -306,8 +305,12 @@
                                   toast.warning('Source conflict', { description: check.message || 'Disable the custom release index source before enabling another extension.' })
                                   return
                                 }
+                                settings.extensionsNew[key].enabled = true
+                                settings = settings
                                 extensionManager.enableExtension(key)
                               } else {
+                                settings.extensionsNew[key].enabled = false
+                                settings = settings
                                 extensionManager.disableExtension(key)
                               }
                             }}
@@ -477,6 +480,25 @@
             </div>
           {/if}
         {/each}
+      {:else}
+        <div class='card m-0 p-20 mb-10 bg-dark-light border-0'>
+          <div class='font-size-18 font-weight-bold mb-5'>No extensions installed</div>
+          <div class='text-muted font-size-14 mb-15'>
+            {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
+              Add your own media source in the Sources tab, or enable the optional anime source extension.
+            {:else}
+              Plug in your own media source in the Sources tab to search for episodes.
+            {/if}
+          </div>
+          <div class='d-flex flex-wrap align-items-center gap-10'>
+            {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
+              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={openExtensionPrompt}>Enable extension</button>
+              <button type='button' class='btn border-0' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
+            {:else}
+              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
+            {/if}
+          </div>
+        </div>
       {/if}
     </div>
   </div>
@@ -491,12 +513,12 @@
       <span class='ml-10'>{failedSource}</span>
     </div>
   {/if}
-  <div class='input-group wm-1200 mb-20'>
+  <div class='input-group ext-source-group wm-1200 mb-20'>
     <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     {#if typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function'}
-      <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
+      <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap ext-source-btn' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
     {/if}
-    <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
+    <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16 ext-source-btn ext-add-btn' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>
     {#if Object.values(availableExtensions)?.length}
@@ -517,7 +539,7 @@
           <button
             type='button'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            title={`Click to copy ${sourceCopyValue(sourcePath)}`}
+            title={`Copy ${sourceCopyValue(sourcePath)}`}
             use:click={() => copySourcePath(sourcePath)}
           >
             <span class='overflow-hidden text-truncate'>{sourcePath.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -556,7 +578,7 @@
           <button
             type='button'
             class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-            title={`Click to copy ${sourceCopyValue(sourceUrl)}`}
+            title={`Copy ${sourceCopyValue(sourceUrl)}`}
             use:click={() => copySourcePath(sourceUrl)}
           >
             <span class='overflow-hidden text-truncate'>{sourceUrl.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -603,7 +625,7 @@
               <button
                 type='button'
                 class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
-                title={`Click to copy ${sourceCopyValue(source)}`}
+                title={`Copy ${sourceCopyValue(source)}`}
                 use:click={() => copySourcePath(source)}
               >
                 <span class='overflow-hidden text-truncate'>{source.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
@@ -615,7 +637,7 @@
                   {/if}
                 </span>
               </button>
-              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='btn btn-square d-flex align-items-center justify-content-center ml-10 bg-transparent shadow-none border-0 ml-auto' title='Add Source' style='color: var(--success-color)' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
+              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='btn btn-square d-flex align-items-center justify-content-center ml-10 bg-transparent shadow-none border-0 ml-auto text-success' title='Add Source' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
             </div>
           {/each}
         </div>
@@ -636,17 +658,29 @@
     max-width: 100%;
     height: 4rem;
     gap: 0.4rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .ext-tab {
     flex: 1 1 0;
     min-width: 0;
     height: 3.2rem;
     line-height: 1;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: transparent;
+    color: var(--dm-muted-text-color);
     scale: 1 !important;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
+  .ext-tab.active {
+    background: var(--gray-color-light);
+    color: var(--white-color);
+  }
   .ext-tab:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
     color: var(--white-color) !important;
+  }
+  .ext-tab.active:hover {
+    background: var(--gray-color-light);
   }
   /* A touch screen: Installed and Sources are as tall as the app's other buttons, so a finger hits them (review of 3 Dec). */
   @media (pointer: coarse) {
@@ -657,16 +691,44 @@
       height: var(--button-height);
     }
   }
+  :global(:root.phone:not(.tv)) .ext-tab {
+    min-height: var(--phone-touch-min, 36px);
+    height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .ext-tabs {
+    height: auto;
+  }
+  :global(:root.phone:not(.tv)) .ext-icon-btn {
+    min-width: 36px;
+    min-height: 36px;
+    height: 36px !important;
+  }
+  @media (max-width: 575px) {
+    .ext-source-group {
+      flex-wrap: wrap;
+      gap: 0.6rem;
+    }
+    .ext-source-group > input {
+      flex: 1 0 100%;
+    }
+    .ext-source-btn {
+      margin-left: 0 !important;
+      flex: 1 1 auto;
+      width: auto !important;
+    }
+  }
   .ext-updates-btn {
     height: 4rem;
     line-height: 1;
     padding: 0 1.6rem;
     gap: 0.75rem;
+    border-radius: var(--base-border-radius, 0.4rem);
     color: var(--dm-muted-text-color);
     scale: 1 !important;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
   .ext-updates-btn:not(:disabled):hover {
+    background: var(--gray-color-light);
     color: var(--white-color);
   }
   .ext-updates-btn :global(.ext-spin) {
@@ -692,6 +754,9 @@
     scale: 1 !important;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
+  :global(:root.phone:not(.tv)) .source-path-btn {
+    min-height: var(--phone-touch-min, 36px);
+  }
   .source-path-btn:hover {
     background-color: hsla(var(--white-color-hsl), 0.08);
     color: var(--white-color);
@@ -710,7 +775,7 @@
   }
   .source-copy-icon.copied {
     opacity: 1;
-    color: var(--success-color);
+    color: var(--completed-color);
   }
   .sourceIcon {
     width: 2.2rem;
@@ -728,7 +793,7 @@
   }
   .extension-error {
     opacity: .7;
-    background: var(--danger-color-very-dim) !important;
+    background: hsla(var(--danger-fill-hsl), 0.16) !important;
   }
   .icon-container {
     top: -1.2rem;
@@ -751,9 +816,9 @@
     flex-wrap: wrap;
     gap: 0.8rem;
     padding: 0.85rem 1.1rem;
-    border-radius: 0.5rem;
-    background: rgba(255, 255, 255, 0.04);
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color);
+    border: 0;
   }
   .local-index-main {
     display: flex;
@@ -764,10 +829,10 @@
     font-weight: 600;
   }
   :global(.local-index-icon-on) {
-    color: #5eead4;
+    color: var(--completed-color);
   }
   .local-index-text {
-    color: #d5d6da;
+    color: var(--dm-base-text-color);
   }
   .local-index-chip {
     display: inline-flex;
@@ -776,15 +841,15 @@
     padding: 0.25rem 0.7rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: rgba(27, 208, 214, 0.12);
-    color: #5eead4;
+    background: hsla(var(--completed-hsl), 0.14);
+    color: var(--completed-color);
     font-size: 1.18rem;
     font-weight: 700;
     cursor: pointer;
     scale: 1 !important;
   }
   .local-index-chip:hover {
-    background: rgba(27, 208, 214, 0.2);
+    background: hsla(var(--completed-hsl), 0.24);
   }
   .local-index-actions {
     display: flex;
@@ -795,23 +860,23 @@
     padding: 0.45rem 0.95rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 700;
     cursor: pointer;
     scale: 1 !important;
   }
   .local-index-btn:hover {
-    background: rgba(255, 255, 255, 0.16);
+    background: hsla(var(--white-color-hsl), 0.16);
   }
   .local-index-btn-muted {
     background: transparent;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
   .local-index-btn-muted:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   @keyframes wiggle {
     0% { transform: rotate(0deg); }

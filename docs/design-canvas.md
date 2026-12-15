@@ -55,7 +55,7 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 
 | Token | Role |
 |---|---|
-| `hsl(var(--white-color-hsl))` / `var(--white-color)` | Primary headings, active text, primary button fill |
+| `hsl(var(--white-color-hsl))` / `var(--white-color)` | Primary headings, active text, primary button fill, keyboard focus rings |
 | `hsla(var(--white-color-hsl), 0.9)` / `var(--dm-base-text-color)` | Body copy, quiet button labels |
 | `hsla(var(--white-color-hsl), 0.6–0.72)` / `var(--dm-muted-text-color)` | Secondary labels, captions, metadata |
 | `hsl(var(--dark-color-hsl))` | Dark ink on solid-white primary CTAs |
@@ -68,8 +68,8 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 | `var(--base-border-radius, 0.4rem)` | `0.4rem` | Standard radius for buttons, chips, inputs, cards, badges |
 | `0.6rem` – `0.75rem` | — | Modal / dialog / floating panel containers |
 | `var(--ctx-menu-radius)` / `var(--ctx-menu-item-radius)` | `0.8rem` / `0.5rem` | Context menus and menu items |
-| `var(--button-height)` | Desktop default / `4.2rem` TV / `32px` Phone | Standard control height |
-| `var(--input-height)` | Desktop default / `4.2rem` TV / `34px` Phone | Standard input height |
+| `var(--button-height)` | Desktop default / `4.2rem` TV / `36px` Phone | Standard control height |
+| `var(--input-height)` | Desktop default / `4.2rem` TV / `36px` Phone | Standard input height |
 | `var(--titlebar-clearance)` | `calc(var(--titlebar-height) + 1rem)` | Top clearance for page toolbars (`.pt-28px`) |
 | `font-variant-numeric: tabular-nums` | — | All counters, clocks, episode numbers, countdowns, sizes |
 
@@ -78,7 +78,7 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 | Token | Value | Use for |
 |---|---|---|
 | `var(--accent-color)` | `#e5204c` (AMOLED: `#DA0101`) | Brand accent / active icon indicator only — never full-bleed buttons |
-| `var(--tertiary-color)` | `hsl(217, 77%, 54%)` | Checkboxes, toggle switches (`accent-color`), keyboard focus rings |
+| `var(--tertiary-color)` | `hsl(217, 77%, 54%)` | Checkboxes, toggle switches (`accent-color`) |
 | `var(--current-color)` | `#3DB4F2` | Watching status, watched chip, remote/active indicators |
 | `var(--completed-color)` | `hsl(110, 60%, 58%)` | Completed status, Ready/Connected/Offline-saved state |
 | `var(--planning-color)` | `#F79A63` | Planning status |
@@ -86,7 +86,7 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 | `var(--dropped-color)` | `#E85D75` | Dropped status |
 | `var(--warning-color)` | `hsl(48, 80%, 46%)` | Warnings, delays, star ratings, local-disk indicators |
 | `var(--notify-color)` | `#Af68FA` | Notification accents |
-| `hsl(352, 68%, 42%)` + `var(--danger-ink)` | Crimson + soft rose ink | Destructive actions (solid fill for final confirm, `0.16` tint for quiet delete) |
+| `var(--danger-fill)` / `hsla(var(--danger-fill-hsl), 0.16)` + `var(--danger-ink)` | Crimson + soft rose ink | Destructive actions (solid fill for final confirm, `0.16` tint for quiet delete) |
 
 ### Anime Note Palette (`NOTE_HUES` in `common/modules/animeNotesCore.js`)
 
@@ -166,20 +166,20 @@ Or scoped CSS:
 ```css
 /* Quiet destructive (e.g. Remove in an editor footer) */
 .my-btn.danger-quiet {
-  background: hsla(352, 68%, 42%, 0.16);
-  color: var(--danger-ink, hsl(352, 90%, 76%));
+  background: hsla(var(--danger-fill-hsl), 0.16);
+  color: var(--danger-ink);
 }
 .my-btn.danger-quiet:not(:disabled):hover {
-  background: hsla(352, 68%, 42%, 0.28);
+  background: hsla(var(--danger-fill-hsl), 0.28);
 }
 
 /* Solid destructive confirm (e.g. ConfirmDialog / DeleteFilesDialog) */
 .my-btn.danger {
-  background: hsl(352, 68%, 42%);
-  color: #fff;
+  background: var(--danger-fill);
+  color: hsl(var(--white-color-hsl));
 }
 .my-btn.danger:not(:disabled):hover {
-  background: hsl(352, 74%, 48%);
+  background: var(--danger-fill-hover);
 }
 ```
 
@@ -218,14 +218,14 @@ Or scoped CSS:
 @supports (color: color-mix(in srgb, red, blue)) {
   .tinted-chip {
     background: color-mix(in srgb, var(--chip-hue) 16%, transparent);
-    color: color-mix(in srgb, var(--chip-hue) 55%, #ffffff);
+    color: color-mix(in srgb, var(--chip-hue) 55%, hsl(var(--white-color-hsl)));
   }
   .tinted-chip:hover {
     background: color-mix(in srgb, var(--chip-hue) 26%, transparent);
   }
   .tinted-chip.on {
     background: color-mix(in srgb, var(--chip-hue) 38%, transparent);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
 }
 ```

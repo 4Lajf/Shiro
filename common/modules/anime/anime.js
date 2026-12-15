@@ -809,18 +809,25 @@ export async function playMedia (media) {
   media = null
 }
 
-export function setStatus (status, other = {}, media) {
+export async function setStatus (status, other = {}, media) {
   const fuzzyDate = Helper.getFuzzyDate(media, status)
+  const aniScore = media.mediaListEntry?.scoreRaw != null
+    ? Math.round(Number(media.mediaListEntry.scoreRaw))
+    : (media.mediaListEntry?.score ? Math.round(Number(media.mediaListEntry.score) * 10) : 0)
   const variables = {
     id: media.id,
     idMal: media.idMal,
     status,
-    score: media.mediaListEntry?.score ? Helper.isAniAuth() ? (media.mediaListEntry?.score * 10) : media.mediaListEntry?.score : 0, // AniList score scale is out of 100, others use a scale of 10,
+    score: Helper.isAniAuth() ? aniScore : (media.mediaListEntry?.score || 0), // AniList score scale is out of 100 (preserve exact scoreRaw), others use a scale of 10
     repeat: media.mediaListEntry?.repeat || 0,
     ...fuzzyDate,
     ...other
   }
-  return Helper.entry(media, variables)
+  const res = await Helper.entry(media, variables)
+  if (res && !res.errors?.length && !res.error && (res?.data?.SaveMediaListEntry || res?.data?.mediaListEntry)) {
+    Helper.syncLinkedProfiles?.(media, variables)?.catch?.(() => {})
+  }
+  return res
 }
 
 // TODO: If data exists from ani.zip but we are lacking some important info, pull from kitsu and merge.

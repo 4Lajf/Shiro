@@ -75,7 +75,7 @@
     display: grid !important;
     grid-template-columns: repeat(7, minmax(19rem, 1fr));
     min-height: 100%;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
   }
   .cal-empty {
@@ -85,6 +85,6 @@
   .cal-empty-title {
     font-size: 1.6rem;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
 </style>

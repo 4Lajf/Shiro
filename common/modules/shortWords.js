@@ -39,3 +39,45 @@ export function wordingThatFits (widths, room) {
   for (let i = 0; i < widths.length; i++) if (widths[i] <= room + 0.5) return { index: i, fits: true }
   return { index: Math.max(0, widths.length - 1), fits: false }
 }
+
+/**
+ * Compact countdown for narrow phone poster headers: drops trailing minutes once a day count is present
+ * ("4d 10h 55m" -> "4d 10h"), keeping sub-day precision ("15h 50m", "2m 05s") intact.
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
+export function compactCountdown (text) {
+  const s = String(text ?? '')
+  return s.replace(/^(\d+d)\s+(\d+h)\s+\d+m(\b.*)$/, '$1 $2$3')
+}
+
+/**
+ * Compact airing label for narrow phone posters ("Episode 11 airs in" -> "Ep 11 in",
+ * "Episode 11 came out" -> "Ep 11 ·").
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
+export function compactAiringLabel (text) {
+  const s = withoutExpected(shortSubtitles(shortEpisode(String(text ?? ''))))
+  return s
+    .replace(/\s+airs\s+in$/i, ' in')
+    .replace(/\s+came\s+out$/i, ' ·')
+}
+
+/**
+ * Compact delay banner for narrow phone posters ("Delayed · Episode 3 · in 15d 3h" -> "Delayed · Ep 3 · 15d").
+ * Keeps the full wording available for tooltips/desktop.
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
+export function compactDelayBanner (text) {
+  const s = String(text ?? '')
+  if (!s || s === 'Delayed') return s
+  return s
+    .replace(/\bNext episode\b/gi, 'Next')
+    .replace(/\b(E|e)pisode\b/g, (_, e) => `${e}p`)
+    .replace(/\b(Ep \d+)\s+(?:subs|subtitles|dub)\b/gi, '$1')
+    .replace(/·\s*in\s+(\d+d)(?:\s+\d+h)?\b/i, '· $1')
+    .replace(/·\s*in\s+(\d+h)(?:\s+\d+m)?\b/i, '· $1')
+    .replace(/·\s*in\s+(\d+m)\b/i, '· $1')
+}

@@ -371,6 +371,9 @@ await check('watchCalendar: permanent id validated against the show, owner may d
   assert.equal(clean.time, null)
   assert.equal('extra' in clean, false)
   assert.deepEqual(Object.keys(clean.exceptions), ['2026-12-08'])
+  const anyPlan = sanitizeWatchPlan(calPlan({ episodesPerSession: null, exceptions: { 'add:2026-12-10': { action: 'add', episodes: null, updatedAt: 1500 } } }))
+  assert.equal(anyPlan.episodesPerSession, null)
+  assert.equal(anyPlan.exceptions['add:2026-12-10'].episodes, null)
   assert.equal(sanitizeWatchPlan(calPlan({ progressMode: 'list' })).nextEpisode, undefined, 'list schedules carry no next episode')
 })
 

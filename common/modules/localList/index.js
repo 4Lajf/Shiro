@@ -120,10 +120,26 @@ const anilistIdOf = (v) => {
   return found ? found.mediaId : null
 }
 
+/** Listeners subscribed to `localClient.userLists`, notified whenever the local list mutates. */
+const listSubscribers = new Set()
+localList.onChange?.(() => {
+  if (!listSubscribers.size) return
+  const next = answer()
+  for (const fn of listSubscribers) { try { fn(next) } catch {} }
+})
+
 /** Answers as a list site's client does (the calls `Helper` makes of `getClient()`). */
 export const localClient = {
-  // Read afresh each time (the show data may load after this module): nothing subscribes to it, `Helper.userLists` reads `.value`.
-  userLists: { get value () { return answer() }, set value (_) {}, subscribe (fn) { fn(answer()); return () => {} } },
+  // Read afresh each time (the show data may load after this module); subscribers are notified on mutations.
+  userLists: {
+    get value () { return answer() },
+    set value (_) {},
+    subscribe (fn) {
+      fn(answer())
+      listSubscribers.add(fn)
+      return () => { listSubscribers.delete(fn) }
+    }
+  },
   /** The lists in MyAnimeList's shape (above); a sort asked for is left to the caller. */
   getUserLists () {
     return answer()

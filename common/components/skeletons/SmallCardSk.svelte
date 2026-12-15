@@ -97,6 +97,16 @@
     aspect-ratio: 161 / 230;
     border-radius: 0.4rem !important;
   }
+  @supports not (aspect-ratio: 1) {
+    .img {
+      height: 0;
+      padding-top: 143.91%;
+    }
+    :global(:root.phone) .img {
+      height: 0;
+      padding-top: 142.86%;
+    }
+  }
   :global(:root.phone) .sk-titles {
     margin-top: 5px;
     padding-top: 2px;

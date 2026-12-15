@@ -46,7 +46,7 @@
     border-radius: 0.6rem;
     background: hsl(var(--dark-color-very-light-hsl));
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
-    box-shadow: 0 10px 28px hsla(0, 0%, 0%, 0.5);
+    box-shadow: 0 10px 28px hsla(var(--black-color-hsl), 0.5);
     color: hsla(var(--white-color-hsl), 0.94);
   }
   .cast-bar-text {
@@ -74,8 +74,8 @@
     transition: background-color 0.12s ease, transform var(--phone-tap, 95ms) ease;
   }
   .cast-bar-btn:active { transform: scale(0.94); }
-  .cast-bar-btn.is-remote { padding: 0 14px; background: var(--gray-color-light); color: #fff; }
-  .cast-bar-btn.is-remote:active { background: var(--phone-press-filled, hsl(212, 8%, 36%)); }
+  .cast-bar-btn.is-remote { padding: 0 14px; background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
+  .cast-bar-btn.is-remote:active { background: var(--phone-press-filled, var(--gray-color-light)); }
   .cast-bar-btn.is-icon {
     width: 36px;
     display: inline-flex;
@@ -85,15 +85,23 @@
     color: hsla(var(--white-color-hsl), 0.62);
   }
   .cast-bar-btn.is-icon:hover { background: hsla(var(--white-color-hsl), 0.08); color: hsla(var(--white-color-hsl), 0.94); }
-  .cast-bar-btn:focus-visible { outline: 2px solid hsla(var(--white-color-hsl), 0.9); outline-offset: 2px; }
+  :global(:root:not(.tv):not(.gamepad-nav)) .cast-bar-btn:focus-visible { outline: 2px solid var(--white-color); outline-offset: 2px; box-shadow: none !important; }
 
   :global(:root.phone) .cast-bar-dock {
-    bottom: calc(var(--default-bottombar-height, 54px) + var(--safe-area-bottom, 0px) + 10px);
+    bottom: calc(var(--bottombar-height, 0px) + max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) + 10px);
   }
   :global(:root.phone) .cast-bar {
     width: 100%;
     max-width: none;
     background: var(--phone-surface-2);
     border-color: var(--phone-hairline);
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open)) .cast-bar-dock {
+      left: calc(64px + var(--safe-area-left, 0px));
+    }
+    :global(:root.phone:not(.tv)) .cast-bar {
+      max-width: 460px;
+    }
   }
 </style>

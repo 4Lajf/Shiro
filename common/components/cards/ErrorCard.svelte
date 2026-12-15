@@ -1,6 +1,7 @@
 <script>
   import ErrorLine from '@/components/cards/ErrorLine.svelte'
   import { isOwnShownLine, plainShownError } from '@/modules/plainWords.js'
+  import { isAuthorized } from '@/modules/settings.js'
   export let promise
 </script>
 
@@ -15,10 +16,10 @@
               No results found.
             {:else if JSON.stringify(errors)?.match(/will be released on|hasn't released yet/i)}
               <!-- The message below says when it airs. -->
-            {:else if (JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length) || JSON.stringify(errors)?.match(/sources configured/i)}
-              No Extensions Installed
             {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
               {errors[0].message[0]}
+            {:else if (JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length) || JSON.stringify(errors)?.match(/sources configured|extension is required/i)}
+              {isAuthorized() ? 'No Extensions Active' : 'Extension Required'}
             {:else if errors && !errors.every((error) => /^Something went wrong/.test(plainShownError(error?.message)))}
               <!-- Left out when every line below already begins this way (seen in a build 2026-11-12, said twice). -->
               Something went wrong.
@@ -28,14 +29,14 @@
         <div class='font-size-20 text-center text-muted'>
           {#if !res?.errors}
             Nothing here.
-          {:else if JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length}
-            Add an extension source in Settings → Extensions.
-          {:else if JSON.stringify(errors)?.match(/found no results/i)}
-            <!-- "No results found." above says it all. -->
           {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
            {#each errors[0].message.slice(1) as message}
              <div>{message}</div>
            {/each}
+          {:else if (JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length) || JSON.stringify(errors)?.match(/sources configured|extension is required/i)}
+            {isAuthorized() ? 'Enable a media source extension to search for episodes.' : 'An extension is required to search for episodes.'}
+          {:else if JSON.stringify(errors)?.match(/found no results/i)}
+            <!-- "No results found." above says it all. -->
           {:else}
             {#each errors?.filter(error => !error.message.match(/found no results|extension is not enabled/i)) as error}
               <ErrorLine message={error.message} />

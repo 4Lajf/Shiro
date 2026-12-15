@@ -21,6 +21,37 @@ import { rememberedAnswer, nextUnmatched } from './scanMemory.js'
 import { provenFileLookup } from '@/modules/anime/animehash.js'
 const debug = Debug('ui:library:scan')
 
+/** Normalize a filesystem path for case-insensitive cross-slash matching against torrent incomplete-path sets. */
+function normIncompletePath (p) {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase()
+}
+
+/**
+ * Collect normalized paths of files that belong to known torrents and are NOT complete on disk
+ * (unwanted sparse boundary-piece pack neighbors + actively downloading files).
+ * Skipping these stops Library from counting sparse stubs as "On disk" and prevents AutoGrab from
+ * skipping undownloaded neighbor episodes as `already_local`.
+ */
+async function collectIncompleteTorrentPaths () {
+  const out = new Set()
+  try {
+    const mod = await import('@/modules/torrent.js')
+    const pools = [
+      mod.loadedTorrent?.value,
+      ...(mod.stagingTorrents?.value || []),
+      ...(mod.seedingTorrents?.value || []),
+      ...(mod.completedTorrents?.value || [])
+    ]
+    for (const t of pools) {
+      for (const p of t?.incompletePaths || []) {
+        const n = normIncompletePath(p)
+        if (n) out.add(n)
+      }
+    }
+  } catch {}
+  return out
+}
+
 const UPSERT_BATCH_SIZE = 50
 /** The GENERAL store's entry for files a scan looked up and matched to nothing (scanMemory.js). */
 const UNMATCHED_ENTRY = 'libraryScanUnmatched'
@@ -112,8 +143,12 @@ function isPathUnderRoot (filePath, root) {
  */
 export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   const roots = getLibraryRoots()
-  const { files, errors } = await COMMON.listVideoFiles(roots)
-  debug(`Scanning ${files.length} video file(s) across ${roots.length} root(s)`)
+  const { files: rawFiles, errors } = await COMMON.listVideoFiles(roots)
+  const incompletePaths = await collectIncompleteTorrentPaths()
+  const files = incompletePaths.size
+    ? rawFiles.filter((file) => !incompletePaths.has(normIncompletePath(file.path)))
+    : rawFiles
+  debug(`Scanning ${files.length} video file(s) across ${roots.length} root(s) (${rawFiles.length - files.length} incomplete/unwanted torrent file(s) excluded)`)
 
   let matched = 0
   let unmatched = 0
@@ -186,7 +221,7 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
       folderFailed: folderResolved?.failed
     })
     // Also no answer: a lookup AniList answered with an error page or nothing at all while the app counted as online.
-    uncertain ||= lookupUncertain() || unanswered() !== unansweredBefore
+    uncertain = uncertain || lookupUncertain() || unanswered() !== unansweredBefore
     if (uncertain) noAnswer++
     if (!match) {
       unmatched++

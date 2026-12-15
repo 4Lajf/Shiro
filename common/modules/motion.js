@@ -1,6 +1,7 @@
 import { cubicIn, cubicOut } from 'svelte/easing'
 import { slide } from 'svelte/transition'
 import { SUPPORTS } from '@/modules/support.js'
+import { phoneLayout } from '@/modules/layout.js'
 
 /** Returns true when the user or OS requests reduced motion. */
 export function prefersReducedMotion () {
@@ -73,7 +74,7 @@ export function drawerSlide (node, { delay = 0, duration = 260, side = 'right', 
  */
 export function modalPop (node, { delay = 0, duration = 180, y = 10, startScale = 0.96, sheetOnPhone = false, easing = cubicOut, out = false } = {}) {
   if (prefersReducedMotion() || SUPPORTS.isTV) return { delay: 0, duration: 0, css: () => '' }
-  if (sheetOnPhone && SUPPORTS.isPhone) {
+  if (sheetOnPhone && phoneLayout.value) {
     return sheetSlide(node, { delay, duration: out ? 210 : 290, easing: out ? cubicIn : cubicOut, out })
   }
   const effectiveEasing = out ? cubicIn : easing
@@ -101,4 +102,16 @@ export function popoverPop (node, { delay = 0, duration = 140, y = -4, startScal
 export function smoothSlide (node, params = {}) {
   if (prefersReducedMotion() || SUPPORTS.isTV) return { delay: 0, duration: 0, css: () => '' }
   return slide(node, { duration: 190, easing: cubicOut, ...params })
+}
+
+/** Compositor-only crossfade + subtle vertical shift for in-place panel swaps. Disabled on TV/reduced-motion. */
+export function panelSwap (node, { delay = 0, duration = 180, y = 6, easing = cubicOut, out = false } = {}) {
+  if (prefersReducedMotion() || SUPPORTS.isTV) return { delay: 0, duration: 0, css: () => '' }
+  const effectiveEasing = out ? cubicIn : easing
+  return {
+    delay,
+    duration,
+    easing: effectiveEasing,
+    css: (t, u) => `${out ? 'pointer-events: none; ' : ''}opacity: ${t.toFixed(3)}; transform: translate3d(0, ${(u * y).toFixed(2)}px, 0);`
+  }
 }

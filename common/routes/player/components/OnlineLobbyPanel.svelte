@@ -77,7 +77,7 @@
       previousFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null
-      if (SUPPORTS.isTV) focusPanelFirstControl(panelEl)
+      if (SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))) focusPanelFirstControl(panelEl)
     }
     wasOpen = isOpen
   }
@@ -516,7 +516,7 @@
 
     <div class='ol-chat-log' bind:this={chatEl}>
       {#if !messages.length}
-        <div class='ol-chat-empty'>No messages yet. Share the invite link so friends can join.</div>
+        <div class='ol-chat-empty'>No messages yet.</div>
       {/if}
       {#each groupMessages(messages) as group, groupIndex (groupIndex)}
         {#if group.type === 'notice'}
@@ -577,10 +577,10 @@
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    background: var(--dark-color, #17191c);
-    border-left: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: var(--dark-color);
+    border-left: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     padding-top: var(--titlebar-clearance, 4.2rem);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
     white-space: normal;
     user-select: text;
     cursor: default;
@@ -599,7 +599,7 @@
       min-width: 0;
       height: 50%;
       border-left: none;
-      border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+      border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
       padding-top: 0;
     }
   }
@@ -614,8 +614,8 @@
     justify-content: space-between;
     gap: 0.8rem;
     padding: 1rem 1.2rem 1rem 1.4rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
-    background: var(--dark-color-light, #202327);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: var(--dark-color-light);
     flex-shrink: 0;
   }
   .ol-head-info {
@@ -633,11 +633,11 @@
     width: 0.7rem;
     height: 0.7rem;
     border-radius: 50%;
-    background: var(--completed-color, #67d453);
+    background: var(--completed-color);
     flex-shrink: 0;
   }
   .ol-live-dot.is-connecting {
-    background: var(--warning-color, #d4b017);
+    background: var(--warning-color);
   }
   .ol-title {
     font-size: 1.5rem;
@@ -646,10 +646,10 @@
   }
   .ol-sub {
     font-size: 1.2rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
   }
   .ol-sub.is-warn {
-    color: var(--warning-color, #d4b017);
+    color: var(--warning-color);
   }
   .ol-head-actions {
     display: flex;
@@ -666,7 +666,7 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     cursor: pointer;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
@@ -676,17 +676,17 @@
   }
   @media (hover: hover) {
     .ol-icon-btn:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl));
     }
     .ol-icon-btn.ol-icon-danger:hover {
       background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
-      color: var(--danger-ink, hsl(352, 90%, 76%));
+      color: var(--danger-ink);
     }
   }
 
   .ol-section {
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     flex-shrink: 0;
   }
   .ol-section-head {
@@ -696,20 +696,20 @@
     padding: 0.75rem 1.4rem;
     font-size: 1.25rem;
     font-weight: 600;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84);
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.025);
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07);
+    color: hsla(var(--white-color-hsl), 0.84);
+    background: hsla(var(--white-color-hsl), 0.025);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     flex-shrink: 0;
   }
   .ol-count {
     font-variant-numeric: tabular-nums;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
     margin-left: 0.35rem;
   }
   .ol-status {
     padding: 0.65rem 1.4rem 0;
     font-size: 1.2rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
   }
   .ol-members {
     max-height: 18rem;
@@ -720,7 +720,7 @@
     align-items: center;
     gap: 0.85rem;
     padding: 0.8rem 1.4rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .ol-member:last-child {
     border-bottom: 0;
@@ -740,8 +740,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--dark-color-very-light, #26282e);
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: var(--dark-color-very-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     font-size: 1.2rem;
     font-weight: 700;
   }
@@ -760,7 +760,7 @@
   }
   .ol-member-file {
     font-size: 1.12rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.58));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.58));
   }
   .ol-file-tag {
     display: inline-block;
@@ -769,12 +769,12 @@
     font-size: 1.05rem;
     font-weight: 600;
     line-height: 1.15;
-    background: var(--dark-color-very-light, #26282e);
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+    background: var(--dark-color-very-light);
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.72));
     flex-shrink: 0;
   }
   .ol-file-tag.is-warn {
-    color: var(--warning-color, hsl(48, 80%, 46%));
+    color: var(--warning-color);
   }
   .ol-head-tools {
     display: flex;
@@ -784,15 +784,15 @@
     justify-content: flex-end;
   }
   .ol-small-btn.is-active {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
   }
   .ol-lib-picker {
     display: flex;
     flex-direction: column;
     gap: 0.55rem;
     padding: 0.75rem 1.2rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07);
-    background: var(--dark-color-light, #202327);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
+    background: var(--dark-color-light);
   }
   .ol-lib-search-row {
     position: relative;
@@ -802,7 +802,7 @@
   .ol-lib-search-row :global(.ol-lib-ico) {
     position: absolute;
     left: 0.85rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.55));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.55));
     pointer-events: none;
   }
   .ol-lib-input {
@@ -811,9 +811,9 @@
     padding: 0 0.85rem 0 2.8rem;
     font-size: 1.25rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color, #17191c) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background-color: var(--dark-color) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(var(--white-color-hsl));
   }
   .ol-lib-list {
     max-height: 14rem;
@@ -831,14 +831,14 @@
     padding: 0.55rem 0.75rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
     text-align: left;
     cursor: pointer;
   }
   @media (hover: hover) {
     .ol-lib-row:hover:not(:disabled) {
-      background: var(--gray-color-light, #3a3d44);
+      background: var(--gray-color-light);
     }
   }
   .ol-lib-title {
@@ -849,13 +849,13 @@
   .ol-lib-sub {
     width: 100%;
     font-size: 1.08rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.58));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.58));
   }
   .ol-lib-empty {
     padding: 0.65rem 0.4rem;
     font-size: 1.18rem;
     text-align: center;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.55));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.55));
   }
   .ol-member-name {
     font-size: 1.3rem;
@@ -868,8 +868,8 @@
     font-size: 1.1rem;
     font-weight: 600;
     line-height: 1.15;
-    background: hsla(var(--tertiary-color-hsl, 217deg, 77%, 54%), 0.18);
-    color: var(--tertiary-color-very-light, #b7d7fd);
+    background: hsla(var(--tertiary-color-hsl), 0.18);
+    color: var(--tertiary-color-very-light);
     flex-shrink: 0;
   }
   .ol-member-actions {
@@ -883,8 +883,8 @@
     padding: 0 0.85rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.15rem;
     font-weight: 600;
     cursor: pointer;
@@ -899,7 +899,7 @@
     flex-direction: column;
     gap: 0.65rem;
     padding: 0.85rem 1.4rem;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
   }
   .ol-direct-row {
     display: flex;
@@ -918,17 +918,17 @@
   .ol-direct-name {
     font-size: 1.25rem;
     font-weight: 600;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .ol-direct-state {
     font-size: 1.15rem;
-    color: var(--warning-color, hsl(48, 80%, 46%));
+    color: var(--warning-color);
   }
   .ol-direct-state.is-ok {
-    color: var(--completed-color, hsl(110, 60%, 58%));
+    color: var(--completed-color);
   }
   .ol-direct-state.is-fail {
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .ol-direct-actions {
     flex-shrink: 0;
@@ -939,7 +939,7 @@
   .ol-direct-error {
     font-size: 1.15rem;
     line-height: 1.35;
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .ol-direct-notice {
     display: flex;
@@ -947,19 +947,19 @@
     gap: 0.55rem;
     padding: 0.65rem 0.8rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     font-size: 1.12rem;
     line-height: 1.4;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.72));
   }
   .ol-direct-notice :global(.ol-direct-warn-ico) {
     flex-shrink: 0;
     margin-top: 0.1rem;
-    color: var(--warning-color, hsl(48, 80%, 46%));
+    color: var(--warning-color);
   }
   @media (hover: hover) {
     .ol-small-btn:hover {
-      background: var(--gray-color-light, #3a3d44);
+      background: var(--gray-color-light);
     }
   }
 
@@ -978,12 +978,12 @@
     text-align: center;
     font-size: 1.25rem;
     line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.55));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.55));
   }
   .ol-notice {
     text-align: center;
     font-size: 1.2rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.58));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.58));
     padding: 0.2rem 0.6rem;
   }
   .ol-msg {
@@ -1018,21 +1018,21 @@
   .ol-msg-time {
     font-size: 1.1rem;
     font-variant-numeric: tabular-nums;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.52));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.52));
   }
   .ol-msg-bubble {
     padding: 0.6rem 0.95rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     font-size: 1.28rem;
     line-height: 1.4;
     white-space: pre-wrap;
     word-break: break-word;
   }
   .ol-msg.outgoing .ol-msg-bubble {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     border: 0;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .ol-declined {
     display: flex;
@@ -1041,10 +1041,10 @@
     gap: 0.8rem;
     padding: 0.75rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     font-size: 1.2rem;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84);
+    color: hsla(var(--white-color-hsl), 0.84);
   }
 
   .ol-chat-form {
@@ -1052,8 +1052,8 @@
     align-items: center;
     gap: 0.65rem;
     padding: 0.95rem 1.2rem 1.1rem;
-    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
-    background: var(--dark-color-light, #202327);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: var(--dark-color-light);
     flex-shrink: 0;
   }
   .ol-chat-input {
@@ -1062,12 +1062,12 @@
     min-width: 0;
     font-size: 1.3rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color, #17191c) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background-color: var(--dark-color) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(var(--white-color-hsl));
   }
   .ol-chat-input:focus {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3) !important;
+    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .ol-send-btn {
     width: 3.6rem;
@@ -1077,14 +1077,14 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    background-color: var(--dark-color-very-light, #26282e);
+    background-color: var(--dark-color-very-light);
     border: 0 !important;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ol-send-btn.is-ready {
-    background-color: var(--gray-color-light, #3a3d44) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    background-color: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .ol-send-btn:disabled {
     opacity: 0.45;
@@ -1092,11 +1092,11 @@
   }
   @media (hover: hover) {
     .ol-send-btn:hover:not(:disabled) {
-      background-color: var(--gray-color-light, #3a3d44) !important;
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+      background-color: var(--gray-color-light) !important;
+      color: hsl(var(--white-color-hsl)) !important;
     }
     .ol-send-btn.is-ready:hover:not(:disabled) {
-      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1)) !important;
+      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
     }
   }
 
@@ -1109,14 +1109,30 @@
     :global(:root.phone:not(.tv)) .ol-panel {
       padding-top: 0;
       padding-right: 0;
+      overflow-y: auto;
     }
     :global(:root.phone:not(.tv)) .ol-members {
-      max-height: min(11rem, 24vh);
+      max-height: min(10rem, 22vh);
+    }
+    :global(:root.phone:not(.tv)) .ol-lib-list {
+      max-height: 96px;
+    }
+    :global(:root.phone:not(.tv)) .ol-chat-log {
+      min-height: 96px;
     }
   }
   @media (max-height: 500px) {
+    .ol-panel {
+      overflow-y: auto;
+    }
     .ol-members {
-      max-height: min(10rem, 24vh);
+      max-height: min(9rem, 22vh);
+    }
+    .ol-lib-list {
+      max-height: 92px;
+    }
+    .ol-chat-log {
+      min-height: 92px;
     }
   }
   :global(:root.phone:not(.tv)) .ol-icon-btn {

@@ -522,6 +522,36 @@ export async function diskSpace () {
   return out
 }
 
+/**
+ * Free and total space for the specific folder where a download will be written (either a registered root or
+ * the app's default temporary download folder). Returns `null` if the folder is not allowed or `statfs` fails.
+ * @param {string} [folderPath]
+ * @returns {Promise<{ drive: string, path: string, free: number, total: number, isTemp: boolean } | null>}
+ */
+export async function diskSpaceFor (folderPath = '') {
+  const defaultDir = defaultDownloadFolder()
+  const raw = String(folderPath || '').trim()
+  const isTemp = !raw || (defaultDir && path.resolve(raw).toLowerCase() === path.resolve(defaultDir).toLowerCase())
+  let target = isTemp ? defaultDir : path.resolve(raw)
+  if (!target) return null
+  if (!isTemp && !isLexicallyInRegisteredRoots(target)) {
+    const check = await isPathInRegisteredRoots(target).catch(() => ({ allowed: false }))
+    if (!check.allowed) return null
+  }
+  const drive = path.parse(path.resolve(target)).root || target
+  let probe = target
+  while (probe) {
+    try {
+      const st = await fs.statfs(probe)
+      return { drive, path: target, free: st.bavail * st.bsize, total: st.blocks * st.bsize, isTemp: !!isTemp }
+    } catch {}
+    const parent = path.dirname(probe)
+    if (parent === probe) break
+    probe = parent
+  }
+  return null
+}
+
 export async function revealInFolder (filePath) {
   if (!filePath || typeof filePath !== 'string') return false
   const videoCheck = await isAllowedVideoPathReal(filePath)

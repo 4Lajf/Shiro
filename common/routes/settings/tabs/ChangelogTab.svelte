@@ -8,7 +8,7 @@
 </script>
 
 <div class='{$$restProps.class}'>
-  <div class='column px-20 px-sm-0'>
+  <div class='column px-20 px-sm-0 changelog-head'>
     <h4 class='mb-10 font-weight-bold'>Changelog</h4>
     <div class='font-size-14 text-muted'>You have <b>v{version}</b>.</div>
   </div>
@@ -20,7 +20,7 @@
     {#if changelog?.length}
       {#each changelog.slice(0, 5) as { version, date, body }}
         <hr class='my-20' />
-        <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break'>
+        <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break changelog-entry'>
           <div class='col-sm-3 order-first text-white mb-10 mb-sm-0'>
             <div class='position-sticky top-0 pt-20'>
               {windowsDate(date, { long: false }) || new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
@@ -34,7 +34,7 @@
       {/each}
     {:else}
       <hr class='my-20' />
-      <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break'>
+      <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break changelog-entry'>
         <div class='col-sm-3 order-first mb-10 mb-sm-0'></div>
         <div class='col-sm-9 pre-wrap text-muted'>
           <h2 class='mt-0 font-weight-bold text-white font-scale-34'>{version}</h2>
@@ -50,3 +50,11 @@
     {/each}
   {/await}
 </div>
+
+<style>
+  :global(:root.phone:not(.tv)) .changelog-head,
+  :global(:root.phone:not(.tv)) .changelog-entry {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+</style>

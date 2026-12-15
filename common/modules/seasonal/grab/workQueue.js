@@ -3,7 +3,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule, isAiringOrJustFinished, episodeAiredAt } from './airing.js'
-import { nextInOrder } from './byItself.js'
+import { nextInOrder, lastEpisodeOfJustFinished } from './byItself.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -21,7 +21,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  */
 export function workTarget (media, ctx) {
   const { episode, progress, latestAired, perShow = {}, settings } = ctx
-  return /** @type {any} */ ({
+  const target = /** @type {any} */ ({
     anilistId: media.id,
     idMal: media.idMal,
     nextEpisode: episode,
@@ -32,6 +32,7 @@ export function workTarget (media, ctx) {
     cover: media.coverImage?.extraLarge || media.coverImage?.large || '',
     format: media.format || undefined,
     episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
+    duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
     enabled: perShow.enabled !== false,
     resolution: settings.resolution,
     airing: isAiringOrJustFinished(media),
@@ -44,6 +45,9 @@ export function workTarget (media, ctx) {
     preferredGroup: ctx.preferredGroup,
     groupScope: 'autograb'
   })
+  // Attach the media object non-enumerably so extension search can read full titles/synonyms without polluting JSON/deep-equality snapshots.
+  Object.defineProperty(target, 'media', { value: media, enumerable: false, configurable: true, writable: true })
+  return target
 }
 
 /**
@@ -93,20 +97,25 @@ export async function buildGrabWorkQueue (opts = {}) {
     // During an AniList outage the list and its media are the ones the app already holds (the cached user list, mediaCache): the
     // server judges by the AniList id and the episode alone, so a cached show is queued and answered as when AniList is up.
     const windowState = airingWindowState(media)
+    const finaleEp = Number(media.episodes)
+    const finaleGrace = windowState === 'closed' &&
+      opts.forceEpisode?.[media.id] == null &&
+      Number.isInteger(finaleEp) && finaleEp >= 1 &&
+      Number(progress || 0) < finaleEp &&
+      lastEpisodeOfJustFinished(media, finaleEp) &&
+      !(opts.taken?.(media.id, finaleEp))
     /**
-     * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.
+     * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day (and the R439 14-day
+     * grace window for the final episode of a show that recently turned FINISHED).
      *
      * A show flips to FINISHED the moment its last episode airs, and from then on it has no schedule entry `todayIds` can surface,
      * yet that is exactly when the finale is still being subbed and uploaded. Without this branch the last episode of every season
-     * would be unreachable to AutoGrab. The window is that local day and no longer, so the back catalogue never re-enters scope.
-     *
-     * Grace shows are admitted only while they are still behind; once caught up they fall out on the `episodes` check below like
-     * anything else.
+     * would be unreachable to AutoGrab.
      */
-    if (todayIds && !todayIds.has(media.id) && windowState !== 'grace' && !also.has(Number(media.id))) continue
+    if (todayIds && !todayIds.has(media.id) && windowState !== 'grace' && !finaleGrace && !also.has(Number(media.id))) continue
     // Finished shows belong to the search modal, where the user is present to choose. A
-    // forced episode is a user asking for one thing by hand, so it is never swept away.
-    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null) continue
+    // forced episode or a recent finale (R439) is still admitted.
+    if (windowState === 'closed' && !finaleGrace && opts.forceEpisode?.[media.id] == null) continue
     const perShow = settings.perShow?.[media.id] || {}
     if (perShow.enabled === false) continue
 
@@ -122,6 +131,8 @@ export async function buildGrabWorkQueue (opts = {}) {
     const episodes = []
     if (forced != null) {
       episodes.push(forced)
+    } else if (finaleGrace) {
+      episodes.push(finaleEp)
     } else {
       // In episode order: never a later episode while an earlier one is missing, never one the app already has.
       // When heavily behind (backlogGuard.js), `minEpisode` skips older backlog episodes so only the latest download automatically.

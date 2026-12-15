@@ -7,15 +7,14 @@
   export let settings
   export let onOpenAdvanced = () => {}
   export let onOpenSimple = () => {}
+  let className = ''
+  export { className as class }
 </script>
 
 {#if mode === 'simple'}
-  <div class='mode-banner bg-dark-light rounded px-20 py-15 mb-20 wm-1200 w-full'>
+  <div class='mode-banner bg-dark-light rounded px-20 py-15 mb-20 wm-1200 w-full {className}'>
     <div class='mode-banner-copy'>
       <div class='font-size-16 font-weight-semi-bold'>Looking for advanced settings?</div>
-      <div class='text-muted'>
-        This view shows the settings most people configure. Open the full settings page for detailed player, torrent, home screen, and troubleshooting controls.
-      </div>
     </div>
     <div class='mode-banner-actions'>
       <button
@@ -33,7 +32,6 @@
   <div class='mode-banner mode-banner-advanced bg-dark-light rounded px-20 py-15 mb-20 wm-1200 w-full'>
     <div class='mode-banner-copy'>
       <div class='font-size-16 font-weight-semi-bold'>Advanced settings</div>
-      <div class='text-muted'>Showing every setting across all sections.</div>
     </div>
     <div class='mode-banner-actions mode-banner-actions-advanced'>
       <div class='custom-switch fit-content mode-default-switch'>
@@ -92,6 +90,37 @@
     margin-bottom: 0;
   }
 
+  @supports not (container-type: inline-size) {
+    @media (min-width: 820px) {
+      .mode-banner:not(.mode-banner-advanced) {
+        flex-direction: row;
+        align-items: center;
+        gap: 2.4rem;
+      }
+      .mode-banner-actions:not(.mode-banner-actions-advanced) {
+        flex-direction: row;
+        align-items: center;
+      }
+      .mode-banner-actions-advanced {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.2rem;
+      }
+    }
+    @media (min-width: 1080px) {
+      .mode-banner-advanced {
+        flex-direction: row;
+        align-items: center;
+        gap: 2.4rem;
+      }
+      .mode-banner-actions-advanced {
+        justify-content: flex-end;
+        gap: 1.6rem;
+      }
+    }
+  }
   @container (min-width: 680px) {
     .mode-banner:not(.mode-banner-advanced) {
       flex-direction: row;
@@ -126,7 +155,8 @@
     border-radius: var(--base-border-radius, 0.4rem) !important;
     transition: background-color 120ms ease;
   }
-  :global(:root.tv) .mode-banner:focus-within {
+  :global(:root.tv) .mode-banner:focus-within,
+  :global(:root.gamepad-nav) .mode-banner:focus-within {
     background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }

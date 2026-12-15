@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict'
 import {
   noteOf,
-  resolveLiveNote,
   parseAnimeNote,
   composeAnimeNote,
   normalizeNoteKey,
   noteHueFor,
   collectKnownNoteLabels,
-  buildNoteVariables,
   compareByNote,
   matchesNoteFilter
 } from './animeNotesCore.js'
@@ -15,6 +13,7 @@ import { createLocalList, malCall } from './localList/localList.js'
 
 // 1. Parsing & composition
 assert.equal(noteOf(null), '')
+assert.equal(noteOf({ text: 'With Sarah\npaused at ep 4' }), 'With Sarah\npaused at ep 4')
 assert.equal(noteOf({ mediaListEntry: { notes: 'With Sarah\npaused at ep 4' } }), 'With Sarah\npaused at ep 4')
 
 const p1 = parseAnimeNote('With: Alex, Sam & Kai\nWait for weekend')
@@ -60,24 +59,7 @@ assert.equal(labels[0].count, 2)
 assert.equal(labels[1].label, 'With Alex')
 assert.equal(labels[1].count, 1)
 
-// 4. buildNoteVariables preserves existing fields and defaults unlisted shows to PLANNING
-const unlistedVars = buildNoteVariables({ id: 55, idMal: 66 }, 'With Sarah', { isAniAuth: true })
-assert.equal(unlistedVars.status, 'PLANNING')
-assert.equal(unlistedVars.episode, 0)
-assert.equal(unlistedVars.notes, 'With Sarah')
-
-const listedVars = buildNoteVariables({
-  id: 55,
-  idMal: 66,
-  mediaListEntry: { status: 'CURRENT', progress: 4, score: 8.5, repeat: 1, customLists: [{ name: 'Favs', enabled: true }] }
-}, 'With Alex', { isAniAuth: true })
-assert.equal(listedVars.status, 'CURRENT')
-assert.equal(listedVars.episode, 4)
-assert.equal(listedVars.score, 85)
-assert.deepEqual(listedVars.lists, ['Favs'])
-assert.equal(listedVars.notes, 'With Alex')
-
-// 5. compareByNote keeps empty notes strictly last in BOTH ascending & descending order
+// 4. compareByNote keeps empty notes strictly last in BOTH ascending & descending order
 const items = [
   { sortTitle: 'Zeta', noteLabel: '', noteDetails: '' },
   { sortTitle: 'Beta', noteLabel: 'With Sarah', noteDetails: '' },
@@ -142,12 +124,5 @@ assert.equal(list.get(10).notesAt, 360)
 // malCall emits comments only when event includes notes
 assert.equal(malCall({ call: 'SaveMediaListEntry', variables: { status: 'CURRENT', progress: 3, scoreRaw: 80 } }, 99).body.comments, undefined)
 assert.equal(malCall({ call: 'SaveMediaListEntry', variables: { status: 'CURRENT', progress: 3, scoreRaw: 80, notes: 'With Sarah' } }, 99).body.comments, 'With Sarah')
-
-// 8. resolveLiveNote preserves unlisted local notes when a show is later added to a list with empty notes,
-// while still letting an explicit clear override a stale prop without leaking it back.
-assert.equal(resolveLiveNote({ own: '', cachedNotes: '', localText: 'Peak E2E Note' }), 'Peak E2E Note', 'unlisted local note survives adding show to Planning with empty notes')
-assert.equal(resolveLiveNote({ own: 'Stale Old Note', cachedNotes: '', localText: undefined }), '', 'explicit clear does not leak stale prop note')
-assert.equal(resolveLiveNote({ own: '', cachedNotes: 'List Note', localText: 'Peak E2E Note' }), 'List Note', 'non-empty cached list note wins over local fallback')
-assert.equal(resolveLiveNote({ own: '', cachedNotes: undefined, localText: 'Peak E2E Note' }), 'Peak E2E Note', 'unlisted show reads local fallback')
 
 console.log('animeNotes selftest: ok')

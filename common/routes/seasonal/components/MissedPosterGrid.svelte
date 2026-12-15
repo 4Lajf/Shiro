@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import MissedPosterCard from './MissedPosterCard.svelte'
   import { dragScroll } from '@/modules/lib/click.js'
 
@@ -22,8 +23,36 @@
   }
   function grow () {
     if (!row || !scroller) return
-    const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < scroller.clientWidth
+    const threshold = Math.max(scroller.clientWidth * 1.5, 900)
+    const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < threshold
     if (nearEnd && limit < cards.length) limit = Math.min(cards.length, limit + perView() + EXTRA)
+  }
+  function loadAheadOfFocus (e) {
+    if (!row || !scroller || limit >= cards.length) return
+    const children = scroller.children
+    if (!children?.length) return
+    let at = -1
+    for (let i = 0; i < children.length; i++) {
+      if (children[i].contains(/** @type {Node} */ (e.target))) { at = i; break }
+    }
+    if (at >= 0 && (at >= children.length - 4 || (scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft) < Math.max(scroller.clientWidth * 1.5, 900))) {
+      limit = Math.min(cards.length, limit + perView() + EXTRA)
+      tick().then(() => {
+        const active = document.activeElement
+        if (!scroller || !active || !scroller.contains(active)) return
+        const cl = document.documentElement?.classList
+        if (!cl?.contains('tv') && !cl?.contains('gamepad-nav')) return
+        const card = active.closest?.('.small-card-ct, .seasonal-card-ct') ?? active
+        const rowRect = scroller.getBoundingClientRect()
+        const cardRect = card.getBoundingClientRect()
+        const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
+        const anchorX = Math.max(24, Math.round(rowRect.width * 0.04))
+        if (cardRect.right > rowRect.right - 90 && maxLeft > scroller.scrollLeft + 2) {
+          const desired = Math.min(maxLeft, Math.max(0, scroller.scrollLeft + (cardRect.left - (rowRect.left + anchorX))))
+          scroller.scrollTo({ left: desired, behavior: 'smooth' })
+        }
+      })
+    }
   }
   function fit (node) {
     scroller = node
@@ -48,7 +77,7 @@
 {#if cards.length}
   {#if row}
     <div class="position-relative">
-      <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow}>
+      <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow} on:focusin={loadAheadOfFocus}>
         {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
           <MissedPosterCard {card} {previewMode} />
         {/each}

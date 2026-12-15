@@ -8,7 +8,7 @@
   import { writable } from 'simple-store-svelte'
   import SectionsManager from '@/modules/sections.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { settings } from '@/modules/settings.js'
 
   /** @type {any} Reactive key, changing this triggers a fresh search */
@@ -76,7 +76,7 @@
    * @param {any} _container Scroll event or container element
    */
   async function handleScroll(_container) {
-    if (SUPPORTS.isPhone && document.activeElement instanceof HTMLInputElement) {
+    if ($phoneLayout && document.activeElement instanceof HTMLInputElement) {
       document.activeElement.blur()
     }
     const cachedKey = $key
@@ -102,7 +102,7 @@
   })
 </script>
 
-<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!SUPPORTS.isPhone && !$search?.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search?.fileEdit} on:scroll={handleScroll}>
+<div bind:this={container} class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!$phoneLayout && !$search?.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search?.fileEdit} on:scroll={handleScroll}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
   <div
     class='w-full d-grid d-md-flex flex-wrap flex-row px-20 px-md-40 justify-content-center align-content-start pt-10'
@@ -156,10 +156,12 @@
       container-type: inline-size;
     }
   }
-  /* Android Phone: symmetric 14px gutters and clean 3-column poster grid (compact) or 2-column (large). */
+  /* Android Phone: symmetric 14px gutters and clean 3-column poster grid (compact) or 1-col full / responsive episode grid. */
   :global(:root.phone) .d-grid {
-    padding-left: 14px !important;
-    padding-right: 14px !important;
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr)) !important;
+    padding-left: max(14px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(14px, var(--safe-area-right, 0px)) !important;
     padding-top: 10px !important;
     gap: 12px 10px !important;
   }
@@ -168,6 +170,29 @@
   }
   :global(:root.phone) .d-grid:has(.item.small-card) {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  :global(:root.phone) .d-grid.full-cards {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  :global(:root.phone) .d-grid:has(.card.full-card) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  :global(:root.phone) .d-grid :global(.full-card-ct) {
+    padding: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  :global(:root.phone) .d-grid :global(.full-card) {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  :global(:root.phone) .d-grid :global(.episode-card) {
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  :global(:root.phone) .d-grid :global(.episode-card .item) {
+    width: 100% !important;
+    max-width: 100% !important;
   }
   :global(:root.phone) .d-grid :global(.small-card-ct) {
     padding: 0 !important;
@@ -178,6 +203,20 @@
     max-width: 100% !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .d-grid.small-cards {
+      grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
+    }
+    :global(:root.phone) .d-grid:has(.item.small-card) {
+      grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
+    }
+    :global(:root.phone) .d-grid.full-cards {
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)) !important;
+    }
+    :global(:root.phone) .d-grid:has(.card.full-card) {
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)) !important;
+    }
   }
   /* Native Android TV: generous zoom & shadow headroom around Search result grid cards + bottom overscan clearance. */
   :global(:root.tv) .d-grid {

@@ -1,8 +1,9 @@
 <script>
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
 </script>
 
-{#if SUPPORTS.isPhone}
+{#if $phoneLayout}
   <div class='ep-item content-visibility-auto' aria-hidden='true'>
     <div class='ep-card load-in'>
       <div class='ep-thumb skeloader' />

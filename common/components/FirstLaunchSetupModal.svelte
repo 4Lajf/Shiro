@@ -31,7 +31,7 @@
   import { storedSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { scrimFade, modalPop } from '@/modules/motion.js'
   import { shouldShowFirstLaunchSetup, buildFirstLaunchPatch } from '@/modules/firstLaunchSetup.js'
-  import { firstLaunchSetupRequest } from '@/modules/firstLaunchSetupTrigger.js'
+  import { firstLaunchSetupRequest, firstLaunchSetupOpen } from '@/modules/firstLaunchSetupTrigger.js'
   import {
     remoteHostStatus,
     refreshRemoteHostStatus,
@@ -113,7 +113,9 @@
     }
   }
   $: syncBackOverlay(open, !!kit)
+  $: if (!kit && !preview) firstLaunchSetupOpen.set(open)
   onDestroy(() => {
+    if (!kit && !preview) firstLaunchSetupOpen.set(false)
     unregBack?.()
     unregBack = null
     unsubSetupReq?.()
@@ -146,7 +148,7 @@
   let hostPort = 8789
   let hostExpose = 'lan'
   let hostName = ''
-  let hostAllowDelete = false
+  let hostAllowDelete = true
   let wolStatus = null
   let wolBusy = false
 
@@ -188,7 +190,7 @@
   let appliedKitRef = null
 
   $: isKit = !!kit
-  $: supportsHost = kit ? (kit.supportsHost ?? (kit.showFolderRow ?? true)) : REMOTE_HOST.supported
+  $: supportsHost = kit ? (kit.supportsHost ?? (kit.showFolderRow ?? true)) : (REMOTE_HOST.supported && !SUPPORTS.isAndroid)
   $: showTitleLangRow = kit ? (kit.showTitleLangRow ?? true) : !Helper.isAniAuth()
   $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isAndroid
   $: showAutoGrabRow = kit ? (kit.showAutoGrabRow ?? true) : KEEPS_DOWNLOAD_RECORDS
@@ -222,7 +224,7 @@
       label: 'Viewing',
       railSub: 'Language & quality',
       title: 'Viewing preferences',
-      subtitle: 'Pick your preferred languages and video quality.'
+      subtitle: ''
     },
     ...(showFolderRow || showAutoGrabRow
       ? [{
@@ -230,9 +232,7 @@
           label: 'Downloads',
           railSub: showFolderRow && showAutoGrabRow ? 'Folder & auto-grab' : (showFolderRow ? 'Download folder' : 'Automatic downloads'),
           title: showFolderRow ? 'Downloads & storage' : 'Automatic downloads',
-          subtitle: showFolderRow
-            ? 'Choose where episodes are saved and whether new releases download automatically.'
-            : 'Choose whether new episodes on your Watching list download automatically.'
+          subtitle: ''
         }]
       : []),
     {
@@ -240,16 +240,14 @@
       label: hasDesktopExtras ? 'App & extras' : 'Appearance',
       railSub: hasDesktopExtras ? 'Theme & features' : 'Color theme',
       title: hasDesktopExtras ? 'Appearance & extras' : 'Appearance',
-      subtitle: hasDesktopExtras
-        ? 'Choose your theme and optional desktop features.'
-        : 'Choose the look that fits your screen.'
+      subtitle: ''
     },
     {
       id: 'advanced_gate',
       label: 'Advanced',
       railSub: advancedExpanded ? 'Expanded below' : 'Media server & sync',
       title: 'Home media server & devices',
-      subtitle: 'Optional one-time setup for streaming across your PC, phone, TV, or NAS.'
+      subtitle: 'Optional setup for streaming across your PC, phone, TV, or NAS.'
     }
   ]
 
@@ -296,7 +294,7 @@
               label: 'Sync & streaming',
               railSub: 'Settings sync & offline',
               title: 'Sync & streaming preferences',
-              subtitle: 'Choose how paired settings, library sync, streaming quality, and offline caching behave.',
+              subtitle: '',
               advanced: true
             }
           ])
@@ -356,7 +354,7 @@
         hostPort = Number(st.config?.port ?? st.port) || 8789
         hostExpose = st.config?.exposeMode || st.exposeMode || 'lan'
         hostName = st.config?.serverName || st.serverName || ''
-        hostAllowDelete = Boolean(st.config?.allowRemoteDelete)
+        hostAllowDelete = st.config?.allowRemoteDelete !== false
       }).catch(() => {})
       getWolStatus().then((st) => { if (st) wolStatus = st }).catch(() => {})
     }
@@ -942,7 +940,6 @@
           <img class='setup-icon' src='./icon_filled.png' alt='' draggable='false' />
           <div class='setup-brand-text'>
             <h2 class='setup-title'>{isRelaunch ? 'Shiru Setup' : 'Welcome to Shiru'}</h2>
-            <p class='setup-sub'>{isRelaunch ? 'Review or update one-time setup.' : 'Quick setup before you start.'}</p>
           </div>
         </div>
 
@@ -990,7 +987,9 @@
             </div>
           </div>
           <h3 class='setup-step-title'>{currentStep.title}</h3>
-          <p class='setup-step-sub'>{currentStep.subtitle}</p>
+          {#if currentStep.subtitle}
+            <p class='setup-step-sub'>{currentStep.subtitle}</p>
+          {/if}
         </div>
 
         <div class='setup-step-body' bind:this={stepBodyEl}>
@@ -1000,7 +999,6 @@
                 <div class='setup-tile'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Title language</div>
-                    <div class='setup-row-desc'>Choose how anime titles are displayed.</div>
                   </div>
                   <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Title language'>
                     <button
@@ -1026,7 +1024,6 @@
               <div class='setup-tile'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Preferred audio</div>
-                  <div class='setup-row-desc'>Preferred audio track for playback.</div>
                 </div>
                 <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Preferred audio'>
                   <button
@@ -1051,7 +1048,6 @@
               <div class='setup-tile'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Subtitle language</div>
-                  <div class='setup-row-desc'>Default subtitle track when available.</div>
                 </div>
                 <div class='setup-select-wrap'>
                   <SelectMenu
@@ -1068,7 +1064,6 @@
               <div class='setup-tile' class:setup-tile-span={!showTitleLangRow}>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Preferred resolution</div>
-                  <div class='setup-row-desc'>Quality prioritized when finding episodes.</div>
                 </div>
                 <div class='setup-seg setup-seg-fill' role='radiogroup' aria-label='Preferred resolution'>
                   {#each RESOLUTION_OPTIONS as opt (opt.value)}
@@ -1161,7 +1156,6 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Theme</div>
-                  <div class='setup-row-desc'>Choose between standard dark and pure-black AMOLED.</div>
                 </div>
                 <div class='setup-seg' role='radiogroup' aria-label='Theme'>
                   <button
@@ -1220,7 +1214,6 @@
                     <div class='setup-card-group-row setup-subrow'>
                       <div class='setup-row-text'>
                         <div class='setup-row-title'>Start minimized to system tray</div>
-                        <div class='setup-row-desc'>Start quietly in the system tray instead of opening the main window.</div>
                       </div>
                       <div class='setup-seg' role='radiogroup' aria-label='Start minimized to system tray'>
                         <button
@@ -1287,7 +1280,7 @@
                     <SlidersHorizontal size='1.7rem' />
                     <span class='setup-choice-title'>Keep it simple</span>
                   </div>
-                  <div class='setup-choice-desc'>Finish with just this device. You can open this setup again anytime from Settings &gt; App.</div>
+                  <div class='setup-choice-desc'>Use Shiru on this device only.</div>
                 </button>
                 <button
                   type='button'
@@ -1303,16 +1296,11 @@
                   </div>
                   <div class='setup-choice-desc'>
                     {supportsHost
-                      ? 'Expands the steps on the left to set up this PC as a home media server, pair phones/TVs, sync paired settings, and configure Wake-on-LAN.'
-                      : 'Expands the steps on the left to discover and pair a home media server, sync paired device settings, and tune offline streaming.'}
+                      ? 'Host a home media server, pair phones or TVs, sync settings, and configure Wake-on-LAN.'
+                      : 'Connect a home media server, sync paired settings, and configure offline streaming.'}
                   </div>
                 </button>
               </div>
-              {#if advancedExpanded}
-                <div class='setup-inline-note'>
-                  Added {advancedSteps.length} advanced step{advancedSteps.length === 1 ? '' : 's'} to the menu on the left. Click <strong>Next</strong> to walk through them.
-                </div>
-              {/if}
             </div>
           {:else if currentStep.id === 'host_server'}
             <div class='setup-stack'>
@@ -1365,7 +1353,6 @@
                   <div class='setup-card-group-row setup-subrow'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title'>Server name &amp; port</div>
-                      <div class='setup-row-desc'>Name shown on your phone or TV and the port this PC listens on.</div>
                     </div>
                     <div class='setup-inline-inputs'>
                       <input
@@ -1582,7 +1569,6 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Find your home media server</div>
-                    <div class='setup-row-desc'>Scan your home Wi-Fi for Shiru PC, or scan the pairing QR code shown on your PC.</div>
                   </div>
                   <div class='setup-inline-actions'>
                     <button type='button' class='setup-folder-btn' disabled={discoveringBusy} on:click={handleDiscover}>
@@ -1615,7 +1601,6 @@
                 <div class='setup-card-group-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Server type</div>
-                    <div class='setup-row-desc'>Connect Shiru PC, Jellyfin, Emby, Plex, WebDAV NAS, HTTP directory, or custom Shiru server.</div>
                   </div>
                   <div class='setup-inline-control'>
                     <SelectMenu
@@ -1655,15 +1640,11 @@
                   <div class='setup-connect-status'>
                     <span class='setup-row-desc'>
                       {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                        Ready{clientState?.connected ? ` · Connected to ${clientState.serverName || 'server'}` : ' · Ready to connect'}.
+                        {clientState?.connected ? `Connected to ${clientState.serverName || 'server'}.` : 'Ready to connect.'}
                       {:else if clientMode === 'pc'}
                         Enter the 6-digit pairing code shown on your PC or server.
                       {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
                         Sign in above to save a token automatically, or paste an API key later in Settings.
-                      {:else if clientMode === 'plex'}
-                        Enter your X-Plex-Token to connect your Plex library.
-                      {:else}
-                        Enter your server address and credentials to connect.
                       {/if}
                     </span>
                     {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
@@ -1703,7 +1684,7 @@
               <div class='setup-card-row'>
                 <div class='setup-row-text'>
                   <div class='setup-row-title'>Stream saved episodes from server</div>
-                  <div class='setup-row-desc'>Play episodes already saved on your PC or NAS instead of starting a new torrent stream.</div>
+                  <div class='setup-row-desc'>Play episodes already saved on your PC or NAS instead of fetching from an external source.</div>
                 </div>
                 <div class='setup-seg' role='radiogroup' aria-label='Stream saved episodes from server'>
                   <button type='button' role='radio' aria-checked={!chosenPreferRemoteStream} class='seg-opt' class:active={!chosenPreferRemoteStream} on:click={() => { chosenPreferRemoteStream = false }}>Off</button>
@@ -1854,16 +1835,16 @@
     justify-content: center;
     --su: 1rem;
     padding: calc(2 * var(--su));
-    --setup-scrim-bg: rgba(10, 12, 16, 0.58);
-    --setup-bg: var(--dark-color-light, #202327);
-    --setup-rail-bg: var(--dark-color, #17191c);
-    --setup-seg-bg: var(--dark-color, #17191c);
-    --setup-card-bg: rgba(255, 255, 255, 0.03);
-    --setup-card-border: rgba(255, 255, 255, 0.075);
-    --setup-dialog-border: rgba(255, 255, 255, 0.11);
-    --setup-divider: rgba(255, 255, 255, 0.07);
-    --setup-subrow-bg: rgba(0, 0, 0, 0.16);
-    --setup-foot-bg: rgba(0, 0, 0, 0.12);
+    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.62);
+    --setup-bg: var(--dark-color-light);
+    --setup-rail-bg: var(--dark-color);
+    --setup-seg-bg: var(--dark-color);
+    --setup-card-bg: hsla(var(--white-color-hsl), 0.03);
+    --setup-card-border: hsla(var(--white-color-hsl), 0.075);
+    --setup-dialog-border: hsla(var(--white-color-hsl), 0.11);
+    --setup-divider: hsla(var(--white-color-hsl), 0.07);
+    --setup-subrow-bg: hsla(var(--black-color-hsl), 0.16);
+    --setup-foot-bg: hsla(var(--black-color-hsl), 0.12);
   }
   /* Base styles drop root font-size from 62% (>=1920px) to 48-50% on narrower desktop windows,
      shrinking rem-sized dialogs by ~20-23% when non-fullscreen. Floor the setup scale unit to the
@@ -1874,32 +1855,52 @@
     }
   }
   .setup-layer[data-theme-preview='default-dark'] {
-    --dark-color: #17191c;
-    --dark-color-light: #202327;
-    --setup-scrim-bg: rgba(10, 12, 16, 0.58);
-    --setup-bg: #202327;
-    --setup-rail-bg: #17191c;
-    --setup-seg-bg: #17191c;
-    --setup-card-bg: rgba(255, 255, 255, 0.03);
-    --setup-card-border: rgba(255, 255, 255, 0.075);
-    --setup-dialog-border: rgba(255, 255, 255, 0.11);
-    --setup-divider: rgba(255, 255, 255, 0.07);
-    --setup-subrow-bg: rgba(0, 0, 0, 0.16);
-    --setup-foot-bg: rgba(0, 0, 0, 0.12);
+    --dark-color-hsl: 220deg, 10%, 10%;
+    --dark-color-dim-hsl: 220deg, 10%, 8%;
+    --dark-color-light-hsl: 220deg, 10%, 14%;
+    --dark-color-very-light-hsl: 220deg, 10%, 16%;
+    --dark-color: hsl(var(--dark-color-hsl));
+    --dark-color-dim: hsl(var(--dark-color-dim-hsl));
+    --dark-color-light: hsl(var(--dark-color-light-hsl));
+    --dark-color-very-light: hsl(var(--dark-color-very-light-hsl));
+    --white-color-hsl: 0deg, 0%, 100%;
+    --white-color: hsl(var(--white-color-hsl));
+    --dm-base-text-color: hsla(var(--white-color-hsl), 0.8);
+    --dm-muted-text-color: hsla(var(--white-color-hsl), 0.6);
+    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.62);
+    --setup-bg: var(--dark-color-light);
+    --setup-rail-bg: var(--dark-color);
+    --setup-seg-bg: var(--dark-color);
+    --setup-card-bg: hsla(var(--white-color-hsl), 0.03);
+    --setup-card-border: hsla(var(--white-color-hsl), 0.075);
+    --setup-dialog-border: hsla(var(--white-color-hsl), 0.11);
+    --setup-divider: hsla(var(--white-color-hsl), 0.07);
+    --setup-subrow-bg: hsla(var(--black-color-hsl), 0.16);
+    --setup-foot-bg: hsla(var(--black-color-hsl), 0.12);
   }
   .setup-layer[data-theme-preview='default-amoled'] {
-    --dark-color: #000;
-    --dark-color-light: #0c0d0e;
-    --setup-scrim-bg: rgba(0, 0, 0, 0.78);
-    --setup-bg: #000;
-    --setup-rail-bg: #000;
-    --setup-seg-bg: #000;
-    --setup-card-bg: #090a0c;
-    --setup-card-border: rgba(255, 255, 255, 0.1);
-    --setup-dialog-border: rgba(255, 255, 255, 0.14);
-    --setup-divider: rgba(255, 255, 255, 0.09);
-    --setup-subrow-bg: #050607;
-    --setup-foot-bg: #000;
+    --dark-color-hsl: 220deg, 5%, 0%;
+    --dark-color-dim-hsl: 220deg, 5%, 3%;
+    --dark-color-light-hsl: 220deg, 5%, 5%;
+    --dark-color-very-light-hsl: 220deg, 5%, 8%;
+    --dark-color: hsl(var(--dark-color-hsl));
+    --dark-color-dim: hsl(var(--dark-color-dim-hsl));
+    --dark-color-light: hsl(var(--dark-color-light-hsl));
+    --dark-color-very-light: hsl(var(--dark-color-very-light-hsl));
+    --white-color-hsl: 0deg, 0%, 90%;
+    --white-color: hsl(var(--white-color-hsl));
+    --dm-base-text-color: hsla(var(--white-color-hsl), 0.8);
+    --dm-muted-text-color: hsla(var(--white-color-hsl), 0.6);
+    --setup-scrim-bg: hsla(var(--black-color-hsl), 0.78);
+    --setup-bg: var(--dark-color);
+    --setup-rail-bg: var(--dark-color);
+    --setup-seg-bg: var(--dark-color);
+    --setup-card-bg: var(--dark-color-light);
+    --setup-card-border: hsla(var(--white-color-hsl), 0.1);
+    --setup-dialog-border: hsla(var(--white-color-hsl), 0.14);
+    --setup-divider: hsla(var(--white-color-hsl), 0.09);
+    --setup-subrow-bg: var(--dark-color-dim);
+    --setup-foot-bg: var(--dark-color);
   }
   .setup-layer.is-kit {
     position: absolute;
@@ -1917,7 +1918,7 @@
     transition: background-color 0.18s ease;
   }
   :global(:root.tv) .setup-scrim {
-    background: rgba(8, 10, 14, 0.9);
+    background: hsla(var(--black-color-hsl), 0.9);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -1934,7 +1935,7 @@
     background: var(--setup-bg);
     border: calc(0.1 * var(--su)) solid var(--setup-dialog-border);
     border-radius: calc(1.1 * var(--su));
-    box-shadow: 0 calc(2.4 * var(--su)) calc(6 * var(--su)) rgba(0, 0, 0, 0.72);
+    box-shadow: 0 calc(2.4 * var(--su)) calc(6 * var(--su)) hsla(var(--black-color-hsl), 0.72);
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
   :global(:root:not(.tv):not(.phone)) .setup-dialog :global(.menu-main.menu-control) {
@@ -1960,7 +1961,7 @@
   .setup-brand {
     display: flex;
     align-items: center;
-    gap: calc(1.15 * var(--su));
+    gap: calc(0.85 * var(--su));
     padding: 0 calc(0.25 * var(--su));
     flex-shrink: 0;
   }
@@ -1968,19 +1969,20 @@
     min-width: 0;
   }
   .setup-icon {
-    width: calc(3.6 * var(--su));
-    height: calc(3.6 * var(--su));
+    width: calc(2.1 * var(--su));
+    height: calc(2.1 * var(--su));
     flex: none;
   }
   .setup-title {
     margin: 0;
-    font-size: calc(1.75 * var(--su));
-    font-weight: 800;
-    line-height: 1.2;
+    font-size: calc(1.6 * var(--su));
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .setup-sub {
     margin: calc(0.3 * var(--su)) 0 0;
@@ -1989,7 +1991,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #9da0a6;
+    color: hsla(var(--white-color-hsl), 0.62);
   }
 
   .setup-steps {
@@ -2013,7 +2015,7 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #868990;
+    color: hsla(var(--white-color-hsl), 0.54);
   }
   .setup-step-btn {
     display: flex;
@@ -2033,10 +2035,10 @@
     transition: background 0.15s ease, color 0.15s ease;
   }
   .setup-step-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.05);
+    background: hsla(var(--white-color-hsl), 0.05);
   }
   .setup-step-btn.active {
-    background: rgba(255, 255, 255, 0.1);
+    background: hsla(var(--white-color-hsl), 0.1);
   }
   .setup-step-btn:disabled {
     opacity: 0.5;
@@ -2045,7 +2047,7 @@
   .setup-step-badge {
     width: calc(2.4 * var(--su));
     height: calc(2.4 * var(--su));
-    border-radius: 999px;
+    border-radius: 50%;
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -2053,8 +2055,8 @@
     font-size: calc(1.18 * var(--su));
     font-weight: 800;
     font-variant-numeric: tabular-nums;
-    background: rgba(255, 255, 255, 0.08);
-    color: #a7a8ac;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: var(--dm-muted-text-color);
     transition: background 0.15s ease, color 0.15s ease;
   }
   .setup-step-badge :global(svg) {
@@ -2062,12 +2064,12 @@
     height: calc(1.3 * var(--su));
   }
   .setup-step-btn.active .setup-step-badge {
-    background: #fff;
-    color: #17191c;
+    background: hsl(var(--white-color-hsl));
+    color: hsl(var(--dark-color-hsl));
   }
   .setup-step-btn.done .setup-step-badge {
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.16);
+    color: hsl(var(--white-color-hsl));
   }
   .setup-step-meta {
     display: flex;
@@ -2078,23 +2080,23 @@
     font-size: calc(1.32 * var(--su));
     font-weight: 700;
     line-height: 1.2;
-    color: #c7c9ce;
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   .setup-step-btn.active .setup-step-name,
   .setup-step-btn.done .setup-step-name {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .setup-step-rail-sub {
     margin-top: calc(0.18 * var(--su));
     font-size: calc(1.12 * var(--su));
     line-height: 1.25;
-    color: #868990;
+    color: hsla(var(--white-color-hsl), 0.54);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .setup-step-btn.active .setup-step-rail-sub {
-    color: #a9acb2;
+    color: hsla(var(--white-color-hsl), 0.68);
   }
 
   .setup-rail-foot {
@@ -2107,7 +2109,7 @@
     font-size: calc(1.18 * var(--su));
     line-height: 1.4;
     text-wrap: pretty;
-    color: #8e9198;
+    color: hsla(var(--white-color-hsl), 0.56);
   }
 
   .setup-main {
@@ -2133,19 +2135,19 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     font-variant-numeric: tabular-nums;
-    color: #8e9198;
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   .setup-progress-track {
     width: calc(9 * var(--su));
     height: calc(0.35 * var(--su));
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
     overflow: hidden;
   }
   .setup-progress-fill {
     height: 100%;
     border-radius: 999px;
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
     transition: width 0.2s ease;
   }
   .setup-step-title {
@@ -2153,14 +2155,14 @@
     font-size: calc(1.85 * var(--su));
     font-weight: 800;
     line-height: 1.2;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .setup-step-sub {
     margin: calc(0.4 * var(--su)) 0 0;
     font-size: calc(1.26 * var(--su));
     line-height: 1.4;
     text-wrap: pretty;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
 
   .setup-step-body {
@@ -2216,28 +2218,27 @@
     flex-direction: column;
     gap: calc(0.7 * var(--su));
     padding: calc(1.6 * var(--su)) calc(1.7 * var(--su));
-    border-radius: calc(0.75 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--setup-card-bg);
-    border: calc(0.1 * var(--su)) solid var(--setup-card-border);
+    border: 0;
     color: inherit;
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease;
   }
   .setup-choice-card:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .setup-choice-card.active {
-    background: rgba(255, 255, 255, 0.11);
-    border-color: rgba(255, 255, 255, 0.28);
+    background: var(--gray-color-light);
   }
   .setup-choice-head {
     display: flex;
     align-items: center;
     gap: calc(0.75 * var(--su));
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .setup-choice-head :global(svg) {
     width: calc(1.7 * var(--su));
@@ -2250,15 +2251,15 @@
   .setup-choice-desc {
     font-size: calc(1.24 * var(--su));
     line-height: 1.45;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
   .setup-inline-note {
     padding: calc(1 * var(--su)) calc(1.4 * var(--su));
     border-radius: calc(0.6 * var(--su));
-    background: rgba(255, 255, 255, 0.05);
+    background: hsla(var(--white-color-hsl), 0.05);
     border: calc(0.1 * var(--su)) solid var(--setup-card-border);
     font-size: calc(1.24 * var(--su));
-    color: #d5d6da;
+    color: var(--dm-base-text-color);
   }
 
   .setup-card-row {
@@ -2311,10 +2312,10 @@
   .setup-input {
     height: max(calc(3.4 * var(--su)), var(--button-height, calc(3.4 * var(--su))));
     padding: 0 calc(1.1 * var(--su));
-    border: calc(0.1 * var(--su)) solid rgba(255, 255, 255, 0.12);
+    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.12);
     border-radius: calc(0.5 * var(--su));
     background: var(--setup-seg-bg);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-size: calc(1.3 * var(--su));
     flex: 1 1 calc(18 * var(--su));
     min-width: 0;
@@ -2351,8 +2352,8 @@
     flex: none;
     padding: calc(0.25 * var(--su)) calc(0.65 * var(--su));
     border-radius: calc(0.4 * var(--su));
-    background: rgba(255, 255, 255, 0.1);
-    color: #e5e6ea;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: calc(1.1 * var(--su));
     font-weight: 700;
   }
@@ -2363,7 +2364,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: calc(1.22 * var(--su));
-    color: #d5d6da;
+    color: var(--dm-base-text-color);
   }
   .setup-mini-btn {
     flex: none;
@@ -2374,8 +2375,8 @@
     height: calc(3 * var(--su));
     border: 0;
     border-radius: calc(0.4 * var(--su));
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
     cursor: pointer;
     scale: 1 !important;
   }
@@ -2406,7 +2407,7 @@
     font-weight: 800;
     letter-spacing: 0.16em;
     font-variant-numeric: tabular-nums;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .mt-8 {
     margin-top: calc(0.8 * var(--su));
@@ -2435,15 +2436,15 @@
     padding: 0 calc(1.1 * var(--su));
     border: 0;
     border-radius: calc(0.4 * var(--su));
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
     font-size: calc(1.22 * var(--su));
     font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
   }
   .setup-disc-chip.active {
-    background: rgba(255, 255, 255, 0.18);
+    background: hsla(var(--white-color-hsl), 0.18);
   }
 
   .setup-row-text {
@@ -2454,25 +2455,25 @@
     font-size: calc(1.42 * var(--su));
     font-weight: 700;
     line-height: 1.25;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .setup-row-desc {
     margin-top: calc(0.35 * var(--su));
     font-size: calc(1.22 * var(--su));
     line-height: 1.42;
     text-wrap: pretty;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
   .setup-path {
     margin-top: calc(0.45 * var(--su));
     font-size: calc(1.24 * var(--su));
     font-weight: 600;
     line-height: 1.35;
-    color: #d5d6da;
+    color: var(--dm-base-text-color);
     word-break: break-all;
   }
   .setup-path-inline {
-    color: #d5d6da;
+    color: var(--dm-base-text-color);
     word-break: break-all;
   }
 
@@ -2485,8 +2486,8 @@
     gap: calc(0.65 * var(--su));
     border: 0;
     border-radius: calc(0.45 * var(--su));
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
     font-size: calc(1.25 * var(--su));
     font-weight: 700;
     white-space: nowrap;
@@ -2500,7 +2501,7 @@
     height: calc(1.45 * var(--su));
   }
   .setup-folder-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
+    background: hsla(var(--white-color-hsl), 0.13);
   }
 
   /* Plain-fill segmented toggle (matches Sub/Dub switch per R6) */
@@ -2533,7 +2534,7 @@
     border: 0;
     border-radius: calc(0.4 * var(--su));
     background: transparent;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
     font-size: calc(1.25 * var(--su));
     font-weight: 700;
     line-height: 1;
@@ -2555,10 +2556,10 @@
     height: calc(1 * var(--su));
     border-radius: 999px;
     flex: none;
-    border: calc(0.1 * var(--su)) solid rgba(255, 255, 255, 0.25);
+    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.25);
   }
   .theme-dot-dark {
-    background: #24282f;
+    background: hsl(220, 10%, 16%);
   }
   .theme-dot-amoled {
     background: #000;
@@ -2568,11 +2569,11 @@
     width: 100%;
   }
   .seg-opt:hover {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .seg-opt.active {
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.16);
+    color: hsl(var(--white-color-hsl));
   }
 
   .setup-foot {
@@ -2620,27 +2621,27 @@
   }
   .setup-btn-ghost {
     background: transparent;
-    color: #a7a8ac;
+    color: var(--dm-muted-text-color);
   }
   .setup-btn-ghost:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
   }
   .setup-btn-secondary {
-    background: rgba(255, 255, 255, 0.07);
-    color: #e5e6ea;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.9);
     border: 0;
   }
   .setup-btn-secondary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.13);
+    color: hsl(var(--white-color-hsl));
   }
   .setup-btn-primary {
-    background: #fff;
+    background: hsl(var(--white-color-hsl));
     color: hsl(var(--dark-color-hsl));
   }
   .setup-btn-primary:hover:not(:disabled) {
-    background: #e6e7ea;
+    background: hsla(var(--white-color-hsl), 0.86);
   }
 
   .setup-step-btn:focus:not(:focus-visible),
@@ -2664,7 +2665,9 @@
     opacity: 1 !important;
   }
   :global(:root.tv) .setup-btn-secondary:focus,
-  :global(:root.tv) .setup-btn-ghost:focus {
+  :global(:root.tv) .setup-btn-ghost:focus,
+  :global(:root.gamepad-nav) .setup-btn-secondary:focus,
+  :global(:root.gamepad-nav) .setup-btn-ghost:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -2673,7 +2676,9 @@
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
   }
   :global(:root.tv) .setup-folder-btn:focus,
-  :global(:root.tv) .seg-opt:focus {
+  :global(:root.tv) .seg-opt:focus,
+  :global(:root.gamepad-nav) .setup-folder-btn:focus,
+  :global(:root.gamepad-nav) .seg-opt:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -2681,7 +2686,8 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
   }
-  :global(:root.tv) .setup-btn-primary:focus {
+  :global(:root.tv) .setup-btn-primary:focus,
+  :global(:root.gamepad-nav) .setup-btn-primary:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -2689,18 +2695,22 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-cta, 1.07)) !important;
   }
-  :global(:root.tv) .setup-step-btn:focus {
+  :global(:root.tv) .setup-step-btn:focus,
+  :global(:root.gamepad-nav) .setup-step-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .setup-step-btn:focus .setup-step-badge {
+  :global(:root.tv) .setup-step-btn:focus .setup-step-badge,
+  :global(:root.gamepad-nav) .setup-step-btn:focus .setup-step-badge {
     background: rgba(14, 16, 21, 0.14) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .setup-step-btn:focus :global(span),
-  :global(:root.tv) .setup-step-btn:focus :global(svg) {
+  :global(:root.tv) .setup-step-btn:focus :global(svg),
+  :global(:root.gamepad-nav) .setup-step-btn:focus :global(span),
+  :global(:root.gamepad-nav) .setup-step-btn:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 
@@ -2738,11 +2748,23 @@
       flex-direction: column;
     }
     .setup-rail {
-      padding: calc(1.5 * var(--su)) calc(1.6 * var(--su)) calc(1.25 * var(--su));
+      padding: calc(1.4 * var(--su)) calc(1.6 * var(--su)) calc(1.1 * var(--su));
+      background: var(--setup-bg);
       border-right: 0;
       border-bottom: calc(0.1 * var(--su)) solid var(--setup-divider);
     }
-    .setup-title,
+    .setup-brand {
+      gap: calc(0.75 * var(--su));
+      padding: 0;
+    }
+    .setup-icon {
+      width: calc(2 * var(--su));
+      height: calc(2 * var(--su));
+    }
+    .setup-title {
+      font-size: calc(1.55 * var(--su));
+      white-space: normal;
+    }
     .setup-sub {
       white-space: normal;
     }
@@ -2842,13 +2864,27 @@
     flex-direction: column !important;
   }
   :global(:root.phone) .setup-rail {
-    padding: max(10px, var(--safe-area-top, 0px)) 14px 10px !important;
+    padding: max(12px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px)) !important;
+    background: var(--setup-bg) !important;
     border-right: 0 !important;
-    border-bottom: 0 !important;
+    border-bottom: 1px solid var(--setup-divider) !important;
+  }
+  :global(:root.phone) .setup-brand {
+    gap: 8px !important;
+    padding: 0 !important;
+  }
+  :global(:root.phone) .setup-icon {
+    width: 20px !important;
+    height: 20px !important;
+  }
+  :global(:root.phone) .setup-title {
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    line-height: 1.25 !important;
   }
   :global(:root.phone) .setup-steps {
     flex-direction: row !important;
-    margin-top: 8px !important;
+    margin-top: 10px !important;
     gap: 4px !important;
     overflow-x: auto !important;
   }
@@ -2858,10 +2894,35 @@
   :global(:root.phone) .setup-step-btn {
     flex: 0 0 auto !important;
     width: auto !important;
-    padding: 5px 8px !important;
+    min-height: 36px !important;
+    padding: 6px 10px !important;
     gap: 5px !important;
     border-radius: 0.4rem !important;
     font-size: 12px !important;
+  }
+  @media (max-width: 360px) {
+    :global(:root.phone) .setup-rail {
+      padding-left: max(10px, var(--safe-area-left, 0px)) !important;
+      padding-right: max(10px, var(--safe-area-right, 0px)) !important;
+    }
+    :global(:root.phone) .setup-steps {
+      gap: 2px !important;
+    }
+    :global(:root.phone) .setup-step-btn {
+      padding: 6px 7px !important;
+      gap: 4px !important;
+      font-size: 11.5px !important;
+    }
+    :global(:root.phone) .setup-step-badge {
+      width: 20px !important;
+      height: 20px !important;
+      font-size: 11px !important;
+    }
+  }
+  :global(:root.phone) .setup-disc-chip,
+  :global(:root.phone) .setup-mini-btn {
+    min-height: 36px !important;
+    min-width: 36px !important;
   }
   :global(:root.phone) .setup-step-rail-sub,
   :global(:root.phone) .setup-rail-foot {
@@ -2872,11 +2933,11 @@
     min-height: 0 !important;
   }
   :global(:root.phone) .setup-step-head {
-    padding: 12px 14px 8px !important;
+    padding: 12px max(14px, var(--safe-area-right, 0px)) 8px max(14px, var(--safe-area-left, 0px)) !important;
   }
   :global(:root.phone) .setup-step-body {
     flex: 1 1 0 !important;
-    padding: 4px 14px 14px !important;
+    padding: 4px max(14px, var(--safe-area-right, 0px)) 14px max(14px, var(--safe-area-left, 0px)) !important;
   }
   :global(:root.phone) .setup-grid,
   :global(:root.phone) .setup-choice-grid {
@@ -2912,6 +2973,6 @@
     font-size: 13px !important;
   }
   :global(:root.phone) .setup-foot {
-    padding: 10px 14px max(10px, var(--safe-area-bottom, 0px)) !important;
+    padding: 10px max(14px, var(--safe-area-right, 0px)) max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(14px, var(--safe-area-left, 0px)) !important;
   }
 </style>

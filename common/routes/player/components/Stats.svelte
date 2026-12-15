@@ -81,7 +81,7 @@
 
 {#if $stats && !miniplayer}
   <div class='stats-box position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50' in:popoverPop={{ duration: 160, y: -6 }} out:popoverPop={{ duration: 120, y: -6, out: true }}>
-    <button class='close btn btn-square d-inline-flex align-items-center justify-content-center mt-5' type='button' use:click={toggle}>
+    <button class='close btn btn-square d-inline-flex align-items-center justify-content-center mt-5' type='button' aria-label='Close stats' use:click={toggle}>
       <X size='1.4rem' strokeWidth='3'/>
     </button>
     <div>FPS: {$stats.fps}</div>
@@ -148,21 +148,57 @@
   :global(:root.tv) .stats-box.mt-100 {
     margin-top: 9.5rem !important;
   }
-  /* A phone held upright: the title sits lower by the status bar, so the box does too (review of 4 Dec). */
+  /* A phone held upright: clear both the 2-line title + TorrentStats above and the middle transport row below. */
   @media (pointer: coarse) and (orientation: portrait) {
+    .stats-box {
+      max-height: max(calc(50% - 21.5rem), 7rem);
+    }
     .stats-box.mt-100 {
-      margin-top: calc(9.5rem + var(--safe-area-top)) !important;
+      margin-top: calc(13.5rem + var(--safe-area-top, 0px)) !important;
     }
   }
-  /* A phone held sideways: little height, so the box starts higher, as on a short computer screen, and still ends above the
-     middle row (review of 4 Dec). */
-  @media (pointer: coarse) and (max-height: 450px) {
+  /* A phone held sideways: little height, so dock top-right clear of the top-left title and middle transport row. */
+  @media (pointer: coarse) and (max-height: 500px) {
     .stats-box {
-      max-height: max(calc(50% - 13rem), 9rem);
+      left: auto;
+      right: max(14px, var(--safe-area-right, 0px));
+      margin-left: 0 !important;
+      max-width: min(34rem, 46vw);
+      max-height: calc(100% - 11rem);
+      font-size: 1.2rem;
     }
     .stats-box.mt-100 {
-      margin-top: 5rem !important;
+      margin-top: max(10px, var(--safe-area-top, 0px)) !important;
     }
+  }
+  :global(:root.phone:not(.tv)) .stats-box {
+    margin-left: max(14px, var(--safe-area-left, 0px)) !important;
+    max-width: calc(100% - max(14px, var(--safe-area-left, 0px)) - max(14px, var(--safe-area-right, 0px)));
+  }
+  @media (orientation: portrait) {
+    :global(:root.phone:not(.tv)) .stats-box {
+      max-height: max(calc(50% - 21.5rem), 7rem);
+    }
+    :global(:root.phone:not(.tv)) .stats-box.mt-100 {
+      margin-top: calc(13.5rem + var(--safe-area-top, 0px)) !important;
+    }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    :global(:root.phone:not(.tv)) .stats-box {
+      left: auto;
+      right: max(14px, var(--safe-area-right, 0px));
+      margin-left: 0 !important;
+      max-width: min(34rem, 46vw);
+      max-height: calc(100% - 11rem);
+      font-size: 1.2rem;
+    }
+    :global(:root.phone:not(.tv)) .stats-box.mt-100 {
+      margin-top: max(10px, var(--safe-area-top, 0px)) !important;
+    }
+  }
+  :global(:root.phone:not(.tv)) .stats-box .close {
+    min-width: 36px;
+    min-height: 36px;
   }
 
   .bg-tp {
@@ -170,7 +206,7 @@
     backdrop-filter: blur(10px);
   }
   :global(:root.tv) .bg-tp {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }

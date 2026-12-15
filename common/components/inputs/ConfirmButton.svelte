@@ -5,7 +5,7 @@
 
   let _click = () => {}
   export { _click as click }
-  export let confirmClass = 'btn-primary'
+  export let confirmClass = 'btn-secondary text-dark font-weight-bold border-0'
   export let confirmText = 'Confirm'
   export let confirmIcon = Check
   export let cancelClass = ''

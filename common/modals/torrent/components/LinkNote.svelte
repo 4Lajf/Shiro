@@ -22,6 +22,6 @@
   .link-note {
     padding: 0.2rem 0 0.4rem;
     font-size: 1.3rem;
-    color: rgba(255, 255, 255, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
   }
 </style>

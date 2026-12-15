@@ -390,7 +390,7 @@
     toast.message(
       connected
         ? 'Invite received. Leave your current room to join it.'
-        : 'Invite filled in. Check it and press Connect.'
+        : 'Invite filled in'
     )
   }
 
@@ -901,7 +901,7 @@
             bind:value={room}
             bind:inputEl={roomInputEl}
             error={roomError}
-            placeholder='Room name'
+            placeholder='e.g. friday-night'
             options={roomOptions}
             onDelete={deleteRoom}
             onSelect={rememberRoom}
@@ -1340,7 +1340,7 @@
                     </button>
                   </div>
                 {:else}
-                  <p class='episode-empty-copy text-muted'>Open or drop a video file here to play in Shiru and sync with this room.</p>
+                  <p class='episode-empty-copy text-muted'>Drop a video file here, or open one below.</p>
                   <div class='episode-actions'>
                     <button
                       type='button'
@@ -1423,7 +1423,7 @@
                         {/each}
                         {#if matchingLocalEpisodes.length > filteredLocalEpisodes.length}
                           <div class='picker-empty text-muted font-size-12'>
-                            Showing {filteredLocalEpisodes.length} of {matchingLocalEpisodes.length} episodes. Type to filter.
+                            Showing {filteredLocalEpisodes.length} of {matchingLocalEpisodes.length} episodes.
                           </div>
                         {/if}
                       {:else}
@@ -1592,7 +1592,7 @@
   .paste-wrap :global(.paste-icon) {
     position: absolute;
     left: 1rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.56));
     pointer-events: none;
     z-index: 1;
   }
@@ -1600,21 +1600,21 @@
     width: 100%;
     padding-left: 3.2rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color, #17191c) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background-color: var(--dark-color) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(var(--white-color-hsl));
   }
   .paste-field:focus {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3) !important;
+    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .paste-field.is-invalid {
-    border-color: var(--danger-color-light, #e53953) !important;
+    border-color: var(--danger-ink) !important;
   }
   .invite-error {
     font-size: 1.15rem;
     font-weight: 500;
     line-height: 1.35;
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .paste-input {
     width: min(30rem, 30vw);
@@ -1629,7 +1629,7 @@
   .room-name {
     font-size: 1.8rem;
     line-height: 1.2;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .room-submeta {
     gap: 0.8rem;
@@ -1639,20 +1639,20 @@
     gap: 0.55rem;
     font-size: 1.25rem;
     font-weight: 500;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
   }
   .playback-meta.is-playing {
-    color: var(--completed-color, #67d453);
+    color: var(--completed-color);
   }
   .state-dot {
     width: 0.65rem;
     height: 0.65rem;
     border-radius: 50%;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.32);
+    background: hsla(var(--white-color-hsl), 0.32);
     flex-shrink: 0;
   }
   .playback-meta.is-playing .state-dot {
-    background: var(--completed-color, #67d453);
+    background: var(--completed-color);
   }
   .tabular-clock {
     font-variant-numeric: tabular-nums;
@@ -1672,8 +1672,8 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .ready-active {
-    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.16) !important;
-    color: var(--completed-color, #67d453) !important;
+    background: hsla(var(--completed-hsl), 0.16) !important;
+    color: var(--completed-color) !important;
     border: 0 !important;
   }
   .inline-bar {
@@ -1703,8 +1703,8 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .inline-submit-btn.is-ready {
-    background: var(--gray-color-light, #3a3d44) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    background: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .inline-submit-btn:disabled {
     opacity: 0.45;
@@ -1715,21 +1715,21 @@
 
   .recessed-input {
     border-radius: var(--base-border-radius, 0.4rem);
-    background-color: var(--dark-color, #17191c) !important;
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background-color: var(--dark-color) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(var(--white-color-hsl));
     transition: border-color 0.14s ease;
   }
   .recessed-input:focus {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.3) !important;
+    border-color: hsla(var(--white-color-hsl), 0.3) !important;
   }
   .recessed-input.is-invalid {
-    border-color: var(--danger-color-light, #e53953) !important;
+    border-color: var(--danger-ink) !important;
   }
 
   .frame {
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: var(--base-border-radius, 0.4rem);
   }
   .connect {
@@ -1757,7 +1757,7 @@
     display: flex;
     align-items: center;
     gap: 1.2rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.62));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.62));
     font-size: 1.2rem;
     font-weight: 600;
   }
@@ -1766,7 +1766,7 @@
     content: '';
     flex: 1;
     height: 0.1rem;
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .connect.embedded-form {
     display: flex;
@@ -1816,8 +1816,8 @@
     height: max(var(--input-height, 0px), 4rem);
     border: 0 !important;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
-    color: var(--dark-color, #17191c) !important;
+    background: hsl(var(--white-color-hsl)) !important;
+    color: var(--dark-color) !important;
     font-size: 1.4rem;
     font-weight: 700;
     line-height: 1;
@@ -1829,23 +1829,25 @@
   .sp-cta:disabled { opacity: 0.5; cursor: default; }
   @media (hover: hover) {
     .sp-cta:hover:not(:disabled):not([aria-disabled='true']) {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.86) !important;
+      background: hsla(var(--white-color-hsl), 0.86) !important;
     }
   }
   /* Android TV: the white CTA rests in translucent slate and turns solid white only when focused (css.css TV primary rule). */
   :global(:root.tv) .sp-cta {
     background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
     color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, transparent) !important;
+    border: 0 !important;
   }
-  :global(:root.tv) .sp-cta:focus {
+  :global(:root.tv) .sp-cta:focus,
+  :global(:root.gamepad-nav) .sp-cta:focus {
     outline: none !important;
     background: #ffffff !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .sp-cta.embedded-connect-btn:focus {
+  :global(:root.tv) .sp-cta.embedded-connect-btn:focus,
+  :global(:root.gamepad-nav) .sp-cta.embedded-connect-btn:focus {
     transform: none !important;
   }
   .connect-btn[aria-disabled='true'] {
@@ -1859,9 +1861,9 @@
   .connect-error-head {
     gap: 0.7rem;
   }
-  :global(:root:not(.tv):not(.phone)) .connect-btn:focus-visible,
-  :global(:root:not(.tv):not(.phone)) .episode-primary-btn:focus-visible {
-    box-shadow: 0 0 0 0.2rem var(--dark-color-light, #202327), 0 0 0 0.4rem hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84) !important;
+  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .connect-btn:focus-visible,
+  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .episode-primary-btn:focus-visible {
+    box-shadow: 0 0 0 0.2rem var(--dark-color-light), 0 0 0 0.45rem var(--white-color) !important;
   }
   @media (max-width: 1100px) {
     .connect-row {
@@ -1886,7 +1888,7 @@
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1.5;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
     margin-bottom: 0.45rem;
   }
   .hint {
@@ -1916,9 +1918,9 @@
     padding: 0.9rem 1.4rem;
     font-size: 1.3rem;
     font-weight: 600;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.88);
-    background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.025);
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    color: hsla(var(--white-color-hsl), 0.88);
+    background: hsla(var(--white-color-hsl), 0.025);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     flex-shrink: 0;
   }
   .chat-pane-head {
@@ -1929,12 +1931,12 @@
     gap: 0.65rem;
   }
   .pane-room-name {
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
     max-width: 28rem;
   }
   .head-count {
     font-size: 1.2rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
     font-variant-numeric: tabular-nums;
   }
   .log-filters {
@@ -1943,7 +1945,7 @@
   .filter-btn {
     border: 0;
     background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
     font-size: 1.2rem;
     font-weight: 600;
     padding: 0.35rem 0.8rem;
@@ -1952,13 +1954,13 @@
   }
   @media (hover: hover) {
     .filter-btn:hover {
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.06);
+      color: hsl(var(--white-color-hsl));
+      background: hsla(var(--white-color-hsl), 0.06);
     }
   }
   .filter-btn.active {
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
-    background: var(--gray-color-light, #3a3d44);
+    color: hsl(var(--white-color-hsl));
+    background: var(--gray-color-light);
   }
 
   .log-scroll {
@@ -1986,30 +1988,30 @@
     flex-shrink: 0;
   }
   .log-user {
-    color: var(--tertiary-color-very-light, #b7d7fd);
+    color: var(--tertiary-color-very-light);
     flex-shrink: 0;
   }
   .log-row.own-chat .log-user {
-    color: var(--completed-color, #67d453);
+    color: var(--completed-color);
   }
   .log-text {
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
     white-space: pre-wrap;
   }
   .log-sys-text {
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.64));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.64));
     font-size: 1.25rem;
   }
-  .log-sync .log-sys-text { color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.84); }
-  .log-ready .log-sys-text { color: var(--completed-color, #67d453); }
-  .log-unready .log-sys-text { color: var(--danger-ink, hsl(352, 90%, 76%)); }
-  .log-error .log-sys-text { color: var(--danger-ink, hsl(352, 90%, 76%)); }
-  .log-motd .log-sys-text { color: var(--warning-color, #d4b017); }
+  .log-sync .log-sys-text { color: hsla(var(--white-color-hsl), 0.84); }
+  .log-ready .log-sys-text { color: var(--completed-color); }
+  .log-unready .log-sys-text { color: var(--danger-ink); }
+  .log-error .log-sys-text { color: var(--danger-ink); }
+  .log-motd .log-sys-text { color: var(--warning-color); }
 
   .chat-bar {
     gap: 0.8rem;
     padding: 1rem 1.2rem;
-    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     flex-shrink: 0;
   }
   .chat-input {
@@ -2021,12 +2023,12 @@
     padding: 0;
     flex-shrink: 0;
     border: 0 !important;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .send-btn.is-ready {
-    background-color: var(--gray-color-light, #3a3d44) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    background-color: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   .send-btn:disabled {
     opacity: 0.45;
@@ -2035,9 +2037,9 @@
 
   /* Episode focal card */
   .frame.drop-active {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.4);
+    border-color: hsla(var(--white-color-hsl), 0.4);
     border-style: dashed;
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
   }
   .episode-body {
     padding: 1.4rem;
@@ -2051,8 +2053,8 @@
     gap: 1rem;
     padding: 0.9rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.12);
+    background: var(--dark-color-very-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12);
   }
   .match-copy {
     flex: 1;
@@ -2064,11 +2066,11 @@
   .match-label {
     font-size: 1.15rem;
     font-weight: 600;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
   }
   .match-name {
     font-size: 1.25rem;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .match-btn {
     display: inline-flex;
@@ -2078,8 +2080,8 @@
     padding: 0 1.1rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: var(--gray-color-light, #3a3d44);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     font-weight: 600;
     cursor: pointer;
@@ -2087,7 +2089,7 @@
   }
   @media (hover: hover) {
     .match-btn:hover:not(:disabled) {
-      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1));
+      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1));
     }
   }
   .tool-btn:disabled,
@@ -2109,11 +2111,11 @@
   .episode-show {
     font-size: 1.45rem;
     font-weight: 600;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .episode-filename {
     font-size: 1.28rem;
-    color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.86);
+    color: hsla(var(--white-color-hsl), 0.86);
   }
   .episode-empty-copy {
     margin: 0;
@@ -2149,8 +2151,8 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .active-toggle {
-    background: var(--gray-color-light, #3a3d44) !important;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+    background: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
 
   /* Inline Library picker */
@@ -2159,7 +2161,7 @@
     flex-direction: column;
     gap: 0.7rem;
     padding-top: 0.9rem;
-    border-top: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
   }
   .picker-search-row {
     display: flex;
@@ -2170,7 +2172,7 @@
   .picker-search-row :global(.picker-search-icon) {
     position: absolute;
     left: 1rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.5));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.5));
     pointer-events: none;
   }
   .picker-search-input {
@@ -2189,14 +2191,14 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.65));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
     cursor: pointer;
     flex-shrink: 0;
   }
   @media (hover: hover) {
     .picker-close-btn:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.08);
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: hsl(var(--white-color-hsl));
     }
   }
   .picker-list {
@@ -2220,14 +2222,14 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
     cursor: pointer;
     flex: 1;
     min-width: 0;
   }
   @media (hover: hover) {
     .picker-row:hover:not(:disabled) {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.07);
+      background: hsla(var(--white-color-hsl), 0.07);
     }
   }
   .picker-add-btn {
@@ -2239,14 +2241,14 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.6));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.6));
     cursor: pointer;
     flex-shrink: 0;
   }
   @media (hover: hover) {
     .picker-add-btn:hover:not(:disabled) {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.09);
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+      background: hsla(var(--white-color-hsl), 0.09);
+      color: hsl(var(--white-color-hsl));
     }
   }
   .picker-row-title {
@@ -2268,7 +2270,7 @@
   .person {
     gap: 1rem;
     padding: 0.9rem 1.4rem;
-    border-bottom: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .person:last-child {
     border-bottom: 0;
@@ -2278,7 +2280,7 @@
     font-size: 1.35rem;
   }
   .person-name {
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
   }
   .person-file {
     margin-top: 0.15rem;
@@ -2292,22 +2294,22 @@
     border-radius: 50%;
     font-weight: 700;
     font-size: 1.3rem;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
-    background: var(--dark-color-very-light, #26282e);
-    border: 0.1rem solid hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    color: hsl(var(--white-color-hsl));
+    background: var(--dark-color-very-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
   }
   .meta-quiet {
     font-size: 1.15rem;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.56));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.56));
   }
   .status-inline {
     font-size: 1.15rem;
     font-weight: 600;
   }
-  .status-green { color: var(--completed-color, #67d453); }
-  .status-red { color: var(--danger-ink, hsl(352, 90%, 76%)); }
-  .status-blue { color: var(--tertiary-color-very-light, #b7d7fd); }
-  .status-amber { color: var(--warning-color, #d4b017); }
+  .status-green { color: var(--completed-color); }
+  .status-red { color: var(--danger-ink); }
+  .status-blue { color: var(--tertiary-color-very-light); }
+  .status-amber { color: var(--warning-color); }
   .status-flag {
     display: inline-block;
     padding: 0.2rem 0.55rem;
@@ -2315,23 +2317,23 @@
     font-size: 1.15rem;
     font-weight: 600;
     line-height: 1.2;
-    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.18);
-    color: var(--warning-color, #d4b017);
+    background: hsla(var(--warning-color-hsl), 0.18);
+    color: var(--warning-color);
   }
   .peer-open-btn {
     height: 2.8rem;
     padding: 0 0.9rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.2rem;
     font-weight: 600;
     cursor: pointer;
   }
   @media (hover: hover) {
     .peer-open-btn:hover:not(:disabled) {
-      background: var(--gray-color-light, #3a3d44);
+      background: var(--gray-color-light);
     }
   }
 
@@ -2340,8 +2342,8 @@
     padding: 0.85rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
-    border: 0.1rem solid var(--danger-border, hsla(352, 74%, 58%, 0.36));
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    border: 0.1rem solid var(--danger-border);
+    color: var(--danger-ink);
   }
 
   /* Shared playlist */
@@ -2363,7 +2365,7 @@
     padding: 0.25rem 0.45rem;
   }
   .playlist-row.active {
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
   }
   .playlist-row.active .playlist-select {
     font-weight: 600;
@@ -2371,7 +2373,7 @@
   .playlist-select {
     border: 0;
     background: transparent;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
     text-align: left;
     font-size: 1.25rem;
     padding: 0.25rem 0.35rem;
@@ -2405,26 +2407,26 @@
     .inline-submit-btn:hover:not(:disabled),
     .send-btn:hover:not(:disabled),
     .playlist-add-btn:hover:not(:disabled) {
-      background: var(--gray-color-light, #3a3d44) !important;
-      color: hsl(var(--white-color-hsl, 0, 0%, 100%)) !important;
+      background: var(--gray-color-light) !important;
+      color: hsl(var(--white-color-hsl)) !important;
     }
     .inline-submit-btn.is-ready:hover:not(:disabled),
     .send-btn.is-ready:hover:not(:disabled) {
-      background-color: var(--gray-color-light, #3a3d44) !important;
-      background-image: linear-gradient(hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1), hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1)) !important;
+      background-color: var(--gray-color-light) !important;
+      background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
     }
     .ready-active:hover:not(:disabled) {
-      background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.24) !important;
+      background: hsla(var(--completed-hsl), 0.24) !important;
     }
     .leave-btn:hover:not(:disabled) {
       background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72) !important;
-      color: var(--danger-ink, hsl(352, 90%, 76%)) !important;
+      color: var(--danger-ink) !important;
     }
     .playlist-del:hover:not(:disabled) {
-      color: var(--danger-ink, hsl(352, 90%, 76%)) !important;
+      color: var(--danger-ink) !important;
     }
     .playlist-row:hover {
-      background: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.05);
+      background: hsla(var(--white-color-hsl), 0.05);
     }
   }
 

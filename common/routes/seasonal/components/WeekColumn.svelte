@@ -102,19 +102,18 @@
 <style>
   .week-col {
     min-width: 0;
-    border-right: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-right: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
   }
   .week-col:last-child {
     border-right: none;
   }
   /* Today: a plain lighter fill, no coloured text or bar (owner 2026-11-02: plain highlights only). */
   .week-col.today {
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
   }
   /* Pre-selected day (e.g. navigated from Home's < Today > arrows or clicked column header): crisp plain highlight (R6). */
   .week-col.selected {
-    background: hsla(0, 0%, 100%, 0.055);
-    box-shadow: inset 0 0 0 0.1rem hsla(0, 0%, 100%, 0.2);
+    background: hsla(var(--white-color-hsl), 0.065);
   }
   .col-head {
     position: sticky;
@@ -126,13 +125,14 @@
     padding: 1rem 1.2rem;
     /* Opaque: the entries scroll under it. */
     background: var(--dark-color-light);
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     white-space: nowrap;
   }
   .col-head-btn {
     width: 100%;
     border: 0;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    color: inherit;
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
@@ -140,38 +140,42 @@
     transition: background 0.15s ease;
   }
   .col-head-btn:hover {
-    background: hsla(0, 0%, 100%, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   /* Native Android TV: brighten focused day column header and give day-head button a clean Tier 4 solid-white focus pill. */
   :global(:root.tv) .week-col:focus-within .label,
-  :global(:root.tv) .week-col:focus-within .date {
+  :global(:root.tv) .week-col:focus-within .date,
+  :global(:root.gamepad-nav) .week-col:focus-within .label,
+  :global(:root.gamepad-nav) .week-col:focus-within .date {
     color: var(--tv-lit-text, #ffffff);
   }
   :global(:root.tv) .col-head-btn:focus .label,
-  :global(:root.tv) .col-head-btn:focus .date {
+  :global(:root.tv) .col-head-btn:focus .date,
+  :global(:root.gamepad-nav) .col-head-btn:focus .label,
+  :global(:root.gamepad-nav) .col-head-btn:focus .date {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   .label {
     font-size: 1.5rem;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
   }
   .date {
     font-size: 1.35rem;
-    color: rgba(255, 255, 255, 0.48);
+    color: hsla(var(--white-color-hsl), 0.48);
   }
   .today .col-head {
     background: var(--gray-color-light);
   }
   .selected .col-head {
     background: var(--gray-color-light);
-    background: color-mix(in srgb, var(--gray-color-light) 82%, #fff);
+    background: color-mix(in srgb, var(--gray-color-light) 82%, hsl(var(--white-color-hsl)));
   }
   .today .label,
   .today .date,
   .selected .label,
   .selected .date {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .col-body {
     display: flex;
@@ -191,19 +195,19 @@
     width: 0.7rem;
     height: 0.7rem;
     border-radius: 50%;
-    background: var(--danger-color, #e5204c);
+    background: var(--danger-ink);
     flex-shrink: 0;
   }
   .now-line {
     height: 0.15rem;
-    background: var(--danger-color, #e5204c);
+    background: var(--danger-ink);
     opacity: 0.85;
   }
   .now-clock {
     font-size: 1.2rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--danger-color, #e5204c);
+    color: var(--danger-ink);
   }
   /* The now-line's clock readable on a phone and from a sofa (11.2 and 13.4 pixels, review of 4 Dec). */
   @media (pointer: coarse) {

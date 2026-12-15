@@ -7,11 +7,12 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
+  import { formatMap, formatMapShort, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
+  import { compactAiringLabel, compactCountdown, compactDelayBanner } from '@/modules/shortWords.js'
   import { humanDay } from '@/modules/humanDate.js'
   import { airingLabel } from '@/modules/anime/airingEpisode.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
@@ -20,6 +21,7 @@
   import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock, Search, FolderOpen, Wrench } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { portal } from '@/modules/lib/contextMenu.js'
 
   /** The longest note that fits one line across the poster (19rem card, 1rem letters). */
@@ -38,7 +40,7 @@
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { hoverTip, hideHoverTips } from '@/modules/lib/hoverTip.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
-  import { localDiskMap, countBehindDisk, countOnDiskEpisodes, hasEpisodeLocally } from '@/modules/seasonal/grab/localDisk.js'
+  import { localDiskMap, countBehindDisk, hasEpisodeLocally } from '@/modules/seasonal/grab/localDisk.js'
   import { decisionResolved } from '@/modules/seasonal/grab/pendingDecisions.js'
   import { seedingTorrents, completedTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { toast } from 'svelte-sonner'
@@ -158,7 +160,6 @@
   })
   onDestroy(() => {
     clearTimeout(grabHoverTimer)
-    clearTimeout(progressHoverTimer)
     clearTimeout(clickTimer)
     airingClockUnsub?.()
     airingClockUnsub = null
@@ -239,9 +240,6 @@
     }
   }
   onDestroy(() => clearTimeout(waitTimer))
-  $: onDiskCount = card?.media?.id != null
-    ? countOnDiskEpisodes(card.media.id, $localDiskMap)
-    : 0
   // On a TV nothing is kept (R528), so the bar shows only what was watched: no downloaded or missing part (review of 4 Dec).
   $: readyRatio = !SUPPORTS.isTV && airedCount > 0
     ? Math.min(1 - watchedRatio, Math.max(0, diskBehind.ready / airedCount))
@@ -304,8 +302,6 @@
   // 2026-11-13); the letters are never drawn smaller. The mark's box grows by what its shortest words still lack.
   let grabTitleNeed = 0
   let grabHoverTimer = null
-  let progressHover = false
-  let progressHoverTimer = null
 
   function safeInsetPx (name) {
     try {
@@ -349,11 +345,9 @@
   function onPopoverWindowKey (e) {
     if (e.key !== 'Escape') return
     if (grabHover) {
+      e.preventDefault()
       e.stopPropagation()
       grabHover = false
-    } else if (progressHover) {
-      e.stopPropagation()
-      progressHover = false
     }
   }
 
@@ -417,7 +411,7 @@
     // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (Date.now() - keyOpenedAt < 600) return
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -506,21 +500,19 @@
     }
   }
 
+  function onGrabBadgePointerEnter (e) {
+    if (e?.pointerType && e.pointerType !== 'mouse') return
+    onGrabBadgeEnter()
+  }
+
+  function onGrabBadgePointerLeave (e) {
+    if (e?.pointerType && e.pointerType !== 'mouse') return
+    onGrabBadgeLeave()
+  }
+
   function onGrabBadgeLeave () {
     clearTimeout(grabHoverTimer)
     grabHoverTimer = setTimeout(() => { grabHover = false }, 180)
-  }
-
-  function onProgressEnter () {
-    clearTimeout(progressHoverTimer)
-    if (!progressHover && document.querySelector('[role="menu"], [data-popover]')) return
-    hideHoverTips()
-    progressHover = true
-  }
-
-  function onProgressLeave () {
-    clearTimeout(progressHoverTimer)
-    progressHoverTimer = setTimeout(() => { progressHover = false }, 100)
   }
 
   async function onRetryGrab (ev) {
@@ -566,8 +558,10 @@
       </div>
     {/if}
     {#if airingInfo}
+      {@const airingEpText = $phoneLayout ? compactAiringLabel(airingInfo.episode) : airingInfo.episode}
+      {@const airingTimeText = $phoneLayout ? compactCountdown(airingInfo.time) : airingInfo.time}
       <div class="w-full text-center airing-line" class:tight-top={previewMode === 'episode'} title={airingInfo.date}>
-        <FitWords text={airingInfo.episode} let:words><span class="airing-text">{words}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingInfo.time}</span></span></FitWords>
+        <FitWords text={airingEpText} let:words><span class="airing-text">{words}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingTimeText}</span></span></FitWords>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
       <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
@@ -603,8 +597,9 @@
            banner is one line: "Delayed · Episode 1100 subs · in 53d 0h" reads "Ep 1100" where the poster is too narrow. -->
       <div class="poster-top">
       {#if delayNotice}
-        <div class="delay-banner">
-          <FitWords text={posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })} />
+        {@const fullDelayText = posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
+        <div class="delay-banner" title={fullDelayText}>
+          <FitWords text={$phoneLayout ? compactDelayBanner(fullDelayText) : fullDelayText} />
         </div>
       {/if}
 
@@ -620,8 +615,8 @@
           aria-hidden={SUPPORTS.isTV ? 'true' : undefined}
           aria-label={grabLabel}
           aria-expanded={grabHover}
-          on:pointerenter={onGrabBadgeEnter}
-          on:pointerleave={onGrabBadgeLeave}
+          on:pointerenter={onGrabBadgePointerEnter}
+          on:pointerleave={onGrabBadgePointerLeave}
           on:focusin={onGrabBadgeEnter}
           on:focusout={onGrabBadgeFocusOut}
           on:keydown={onGrabBadgeKey}
@@ -770,88 +765,19 @@
         <MediaSourceBadge mediaId={media?.id} variant="poster" includeLocal={false} />
       </div>
 
-      {#if SUPPORTS.isPhone || SUPPORTS.isTV}
-        <div class="progress-hit is-passive" aria-hidden="true">
-          <div class="progress-track">
-            {#if watchedRatio > 0}
-              <div class="progress-watched" style="width: {watchedRatio * 100}%"></div>
-            {/if}
-            {#if readyRatio > 0}
-              <div class="progress-ready" style="width: {readyRatio * 100}%"></div>
-            {/if}
-            {#if missingRatio > 0}
-              <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
-            {/if}
-          </div>
-        </div>
-      {:else}
-        <div
-          class="progress-hit"
-          role="button"
-          tabindex={0}
-          aria-label="Watched, downloaded and missing episodes"
-          aria-expanded={progressHover}
-          data-popover-trigger
-          class:open={progressHover}
-          on:pointerenter={onProgressEnter}
-          on:pointerleave={onProgressLeave}
-          on:focusin={onProgressEnter}
-          on:focusout={onProgressLeave}
-          on:click|stopPropagation
-          on:keydown={(e) => {
-            // Arrow keys go on to the remote-control handler on the page (a TV remote stuck on the bar, 3 Dec); the rest stay here.
-            if (!e.key.startsWith('Arrow')) e.stopPropagation()
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              onProgressEnter()
-            }
-          }}
-        >
-          <div class="progress-track">
-            {#if watchedRatio > 0}
-              <div class="progress-watched" style="width: {watchedRatio * 100}%"></div>
-            {/if}
-            {#if readyRatio > 0}
-              <div class="progress-ready" style="width: {readyRatio * 100}%"></div>
-            {/if}
-            {#if missingRatio > 0}
-              <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
-            {/if}
-          </div>
-          {#if progressHover && airedCount > 0}
-            <div class="progress-tip" role="tooltip">
-              <div class="progress-tip-head">
-                <span class="progress-tip-ratio">{watchedCount} / {airedCount}</span>
-                <span class="progress-tip-aired">aired</span>
-              </div>
-              <div class="progress-tip-grid">
-                <div class="progress-tip-row" class:is-zero={watchedCount === 0}>
-                  <span class="progress-swatch watched"></span>
-                  <span class="progress-tip-label">Watched</span>
-                  <span class="progress-tip-val">{watchedCount}</span>
-                </div>
-                <div class="progress-tip-row" class:is-zero={onDiskCount === 0}>
-                  <span class="progress-swatch ready"></span>
-                  <span class="progress-tip-label">Downloaded</span>
-                  <span class="progress-tip-val">{onDiskCount}</span>
-                </div>
-                <div class="progress-tip-row" class:is-zero={diskBehind.missing === 0}>
-                  <span class="progress-swatch missing"></span>
-                  <span class="progress-tip-label">Missing</span>
-                  <span class="progress-tip-val">{diskBehind.missing}</span>
-                </div>
-                {#if diskBehind.waiting > 0}
-                  <div class="progress-tip-row">
-                    <span class="progress-swatch waiting"></span>
-                    <span class="progress-tip-label">Waiting</span>
-                    <span class="progress-tip-val">{diskBehind.waiting}</span>
-                  </div>
-                {/if}
-              </div>
-            </div>
+      <div class="progress-hit" aria-hidden="true">
+        <div class="progress-track">
+          {#if watchedRatio > 0}
+            <div class="progress-watched" style="width: {watchedRatio * 100}%"></div>
+          {/if}
+          {#if readyRatio > 0}
+            <div class="progress-ready" style="width: {readyRatio * 100}%"></div>
+          {/if}
+          {#if missingRatio > 0}
+            <div class="progress-missing" style="width: {missingRatio * 100}%"></div>
           {/if}
         </div>
-      {/if}
+      </div>
     </div>
     <div
       class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
@@ -867,7 +793,7 @@
       {anilistClient.title(media)}
     </div>
     <div class="note-line" class:d-none={!hasNote}><AnimeNoteBadge {media} compact bind:present={hasNote} /></div>
-    <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
+    <div class="card-meta-row d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
         <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '-'}</span>
@@ -877,7 +803,7 @@
           <span class="line-height-1">{airingClock}</span>
           <Clock class="pl-5" size="2.6rem" />
         {:else}
-          <span class="line-height-1">{formatMap[media?.format]}</span>
+          <span class="line-height-1">{($phoneLayout ? formatMapShort : formatMap)[media?.format]}</span>
           <Tv class="pl-5" size="2.6rem" />
         {/if}
       </div>
@@ -952,9 +878,10 @@
     line-height: 0;
   }
   /* The poster fills its box, so the keyboard focus ring is drawn on top of the image. */
-  :global(:root:not(.phone)) .poster-hitbox:focus-visible {
-    outline: .4rem solid var(--tertiary-color);
+  :global(:root:not(.phone):not(.tv):not(.gamepad-nav)) .poster-hitbox:focus-visible {
+    outline: .4rem solid var(--white-color);
     outline-offset: -.4rem;
+    box-shadow: none !important;
   }
   /* Native Android TV Tier 1A artwork focus: identical pure 1.10x elevation + deep floating shadow to SmallCard (zero boxy border). */
   :global(:root.tv) .seasonal-card-ct {
@@ -969,23 +896,28 @@
     -webkit-backdrop-filter: none !important;
     background: hsla(var(--dark-color-hsl), 0.92);
   }
-  :global(:root.tv) .seasonal-card-ct:focus-within .item {
+  :global(:root.tv) .seasonal-card-ct:focus-within .item,
+  :global(:root.gamepad-nav) .seasonal-card-ct:focus-within .item {
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1));
     transform: scale(var(--tv-scale-poster, 1.1));
   }
-  :global(:root.tv) .poster-hitbox {
+  :global(:root.tv) .poster-hitbox,
+  :global(:root.gamepad-nav) .poster-hitbox {
     isolation: isolate;
     border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
-  :global(:root.tv) .poster-hitbox :global(img) {
+  :global(:root.tv) .poster-hitbox :global(img),
+  :global(:root.gamepad-nav) .poster-hitbox :global(img) {
     border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
-  :global(:root.tv) .poster-hitbox:focus {
+  :global(:root.tv) .poster-hitbox:focus,
+  :global(:root.gamepad-nav) .poster-hitbox:focus {
     outline: none !important;
     background-color: transparent !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .poster-hitbox::before {
+  :global(:root.tv) .poster-hitbox::before,
+  :global(:root.gamepad-nav) .poster-hitbox::before {
     content: '';
     position: absolute;
     top: 0;
@@ -999,7 +931,8 @@
     opacity: 0;
     transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
   }
-  :global(:root.tv) .seasonal-card-ct:focus-within .poster-hitbox::before {
+  :global(:root.tv) .seasonal-card-ct:focus-within .poster-hitbox::before,
+  :global(:root.gamepad-nav) .seasonal-card-ct:focus-within .poster-hitbox::before {
     transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
     opacity: 1;
   }
@@ -1007,7 +940,8 @@
     color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
     transition: color 130ms ease;
   }
-  :global(:root.tv) .seasonal-card-ct:focus-within .title {
+  :global(:root.tv) .seasonal-card-ct:focus-within .title,
+  :global(:root.gamepad-nav) .seasonal-card-ct:focus-within .title {
     color: var(--tv-lit-text, #ffffff) !important;
   }
   /* Same corner family as the behind badge, on the left so the two never overlap. */
@@ -1026,8 +960,8 @@
     font-size: 1rem;
     line-height: 1;
     white-space: nowrap;
-    color: #fcd34d;
-    background: rgba(0, 0, 0, 0.72);
+    color: var(--warning-color);
+    background: hsla(var(--black-color-hsl), 0.72);
     border: 0;
   }
   .private-mark-text {
@@ -1039,8 +973,10 @@
     right: 0.45rem;
     bottom: 0.85rem;
     z-index: 3;
-    width: 2.2rem;
+    min-width: 2.2rem;
+    width: auto;
     height: 2.2rem;
+    padding: 0 0.4rem;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1049,8 +985,8 @@
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.95);
-    background: rgba(0, 0, 0, 0.72);
+    color: hsla(var(--white-color-hsl), 0.95);
+    background: hsla(var(--black-color-hsl), 0.72);
     border: 0;
     pointer-events: none;
   }
@@ -1073,15 +1009,18 @@
     line-height: 1.25;
     text-align: center;
     font-variant-numeric: tabular-nums;
-    color: rgba(255, 255, 255, 0.96);
-    background: rgba(168, 134, 30, 0.88);
+    color: hsla(var(--white-color-hsl), 0.96);
+    background: hsla(var(--warning-color-hsl), 0.88);
     border-radius: 0.4rem 0.4rem 0 0;
     pointer-events: none;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px hsla(var(--black-color-hsl), 0.35);
   }
   @supports (background: color-mix(in srgb, red, blue)) {
     .delay-banner {
-      background: color-mix(in srgb, #c9a227 72%, rgba(0, 0, 0, 0.55));
+      background: color-mix(in srgb, var(--warning-color) 72%, hsla(var(--black-color-hsl), 0.55));
     }
   }
   /* Compact status mark — icon chip, details on hover */
@@ -1103,7 +1042,7 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--base-border-radius, 0.4rem);
-    color: rgba(255, 255, 255, 0.95);
+    color: hsla(var(--white-color-hsl), 0.95);
     background: hsla(var(--dark-color-hsl), 0.78);
     border: 0;
     backdrop-filter: blur(6px);
@@ -1125,11 +1064,11 @@
   }
   .grab-mark.down {
     background: hsla(var(--dark-color-hsl), 0.86);
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   .grab-mark.fail {
-    background: hsla(352, 66%, 24%, 0.88);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.72);
+    color: var(--danger-ink);
   }
   .grab-mark.paused {
     background: hsla(var(--dark-color-light-hsl), 0.88);
@@ -1146,10 +1085,10 @@
     gap: 0.7rem;
     padding: 1.05rem 1.15rem;
     border-radius: 0.75rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.58);
-    color: var(--dm-base-text-color, #e8e8ea);
+    background: var(--dark-color-light);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
+    box-shadow: 0 1.2rem 3.4rem hsla(var(--black-color-hsl), 0.58);
+    color: var(--dm-base-text-color);
     text-align: left;
     overflow: hidden;
     pointer-events: auto;
@@ -1171,23 +1110,23 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    color: rgba(255, 255, 255, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
   }
   .grab-hover-icon.fail {
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .grab-hover-icon.down {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   .grab-hover-icon.paused {
-    color: rgba(232, 232, 234, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   .grab-hover-title {
     min-width: 0;
     flex: 1;
     font-size: 1.25rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.25;
     font-variant-numeric: tabular-nums;
   }
@@ -1200,17 +1139,17 @@
     font-size: 1.22rem;
     font-weight: 700;
     line-height: 1.3;
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    color: var(--danger-ink);
   }
   .grab-hover-summary {
     font-size: 1.18rem;
     line-height: 1.45;
-    color: rgba(232, 232, 234, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
   }
   .grab-hover-meta {
     font-size: 1.12rem;
     line-height: 1.38;
-    color: rgba(232, 232, 234, 0.58);
+    color: hsla(var(--white-color-hsl), 0.58);
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
@@ -1219,7 +1158,7 @@
   .grab-hover-file {
     font-size: 1.12rem;
     line-height: 1.38;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -1232,14 +1171,14 @@
     gap: 0.5rem;
     font-size: 1.12rem;
     line-height: 1.35;
-    color: hsl(44, 88%, 72%);
+    color: var(--warning-color);
   }
   .grab-hover-actions {
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
     padding-top: 0.75rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
   }
   .grab-hover-row {
     display: flex;
@@ -1303,17 +1242,14 @@
     bottom: 0;
     height: 1.35rem;
     z-index: 4;
-    pointer-events: auto;
+    pointer-events: none;
     display: flex;
     align-items: flex-end;
-  }
-  .progress-hit.is-passive {
-    pointer-events: none;
   }
   .progress-track {
     width: 100%;
     height: 0.55rem;
-    background: rgba(0, 0, 0, 0.55);
+    background: hsla(var(--black-color-hsl), 0.55);
     overflow: hidden;
     border-radius: 0 0 .4rem .4rem;
     display: flex;
@@ -1321,123 +1257,29 @@
   }
   .progress-watched {
     height: 100%;
-    background: rgba(61, 180, 242, 0.82);
+    background: var(--current-color);
     flex-shrink: 0;
   }
   .progress-ready {
     height: 100%;
-    background: rgba(230, 180, 34, 0.85);
+    background: var(--disk-color, var(--warning-color));
     flex-shrink: 0;
   }
   .progress-missing {
     height: 100%;
-    background: rgba(232, 93, 117, 0.82);
+    background: var(--dropped-color);
     flex-shrink: 0;
   }
   @supports (background: color-mix(in srgb, red, blue)) {
     .progress-watched {
-      background: color-mix(in srgb, var(--current-color, #3db4f2) 80%, transparent);
+      background: color-mix(in srgb, var(--current-color) 80%, transparent);
     }
     .progress-ready {
-      background: color-mix(in srgb, #e6b422 85%, transparent);
+      background: color-mix(in srgb, var(--disk-color, var(--warning-color)) 85%, transparent);
     }
     .progress-missing {
-      background: color-mix(in srgb, var(--dropped-color, #e85d75) 80%, transparent);
+      background: color-mix(in srgb, var(--dropped-color) 80%, transparent);
     }
-  }
-  .progress-tip {
-    position: absolute;
-    left: 0.45rem;
-    right: 0.45rem;
-    bottom: calc(100% + 0.35rem);
-    z-index: 8;
-    padding: 0.5rem 0.7rem 0.55rem;
-    border-radius: var(--tip-radius, 0.4rem);
-    background: var(--tip-bg, hsla(var(--dark-color-hsl), 0.94));
-    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.09));
-    box-shadow: var(--tip-shadow, 0 0.8rem 2rem rgba(0, 0, 0, 0.5));
-    color: hsla(var(--white-color-hsl), 0.9);
-    pointer-events: none;
-    animation: tip-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  @keyframes tip-in {
-    from { opacity: 0; transform: translateY(0.25rem); }
-    to { opacity: 1; transform: none; }
-  }
-  .progress-tip-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding-bottom: 0.35rem;
-    margin-bottom: 0.35rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  }
-  .progress-tip-ratio {
-    font-size: 1.15rem;
-    font-weight: 700;
-    line-height: 1.2;
-    color: #fff;
-    font-variant-numeric: tabular-nums;
-  }
-  .progress-tip-aired {
-    font-size: 1rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.45);
-  }
-  .progress-tip-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  .progress-tip-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 1.12rem;
-    line-height: 1.35;
-  }
-  .progress-tip-row.is-zero {
-    opacity: 0.46;
-  }
-  .progress-swatch {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .progress-swatch.watched {
-    background: var(--current-color, #3db4f2);
-  }
-  .progress-swatch.ready {
-    background: #e6b422;
-  }
-  .progress-swatch.missing {
-    background: var(--dropped-color, #e85d75);
-  }
-  @supports (background: color-mix(in srgb, red, blue)) {
-    .progress-swatch.watched {
-      background: color-mix(in srgb, var(--current-color, #3db4f2) 92%, white);
-    }
-    .progress-swatch.missing {
-      background: color-mix(in srgb, var(--dropped-color, #e85d75) 92%, white);
-    }
-  }
-  .progress-swatch.waiting {
-    background: transparent;
-    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.55);
-  }
-  .progress-tip-label {
-    flex: 1 1 auto;
-    min-width: 0;
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .progress-tip-val {
-    font-weight: 700;
-    color: #fff;
-    font-variant-numeric: tabular-nums;
   }
   /* One line, never cut off: its words give way to shorter ones where they have no room (FitWords.svelte). */
   .airing-line {
@@ -1565,15 +1407,42 @@
     min-height: 15px;
   }
   :global(:root.phone) .behind-badge {
-    width: 22px;
+    min-width: 22px;
+    width: auto;
     height: 22px;
+    padding: 0 4px;
     font-size: 11px;
     border-radius: 0.4rem;
   }
+  :global(:root.phone) .card-meta-row {
+    flex-shrink: 0;
+    justify-content: space-between !important;
+    align-items: center !important;
+    font-size: 11px !important;
+    line-height: 14px !important;
+    margin-top: 4px !important;
+    gap: 6px;
+    overflow: hidden;
+  }
+  :global(:root.phone) .card-meta-row :global(svg) {
+    display: inline-block !important;
+    width: 12px !important;
+    height: 12px !important;
+    padding: 0 !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .card-meta-row > div {
+    padding: 0 !important;
+    gap: 3px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   :global(:root.phone) .delay-banner {
-    font-size: 11px;
+    font-size: 10px;
     line-height: 14px;
-    padding: 3px 5px;
+    padding: 3px 4px;
   }
   :global(:root.phone) .private-mark {
     font-size: 11px;

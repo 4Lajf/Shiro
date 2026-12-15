@@ -149,7 +149,7 @@ export async function anitomyscript (...args) {
   for (let idx = 0; idx < indicesToProcess.length; idx++) {
     const i = indicesToProcess[idx]
     const obj = parseObjs[i]
-    obj.anime_title ??= ''
+    if (obj.anime_title == null) obj.anime_title = ''
     batchDashRange(obj, inputs[i] || obj.file_name || '')
     preferClosingEpisodeMarker(obj, inputs[i] || obj.file_name || '')
     const seasonMatch = obj.anime_title.match(/S(\d{2})E(\d{2})|S(\d{2})|season-(\d+)/i)
@@ -162,7 +162,7 @@ export async function anitomyscript (...args) {
         const tail = obj.anime_title.slice(seasonMatch.index + seasonMatch[0].length).replace(/^[\s._-]+|[\s._-]+$/g, '')
         if (/\p{L}/u.test(head) && tail) {
           obj.anime_title = head
-          obj.episode_title ||= tail.replace(/\./g, ' ')
+          if (!obj.episode_title) obj.episode_title = tail.replace(/\./g, ' ')
         } else obj.anime_title = obj.anime_title.replace(/S(\d{2})E(\d{2})/, '')
       } else if (seasonMatch[3]) {
         obj.anime_season = Number(seasonMatch[3])

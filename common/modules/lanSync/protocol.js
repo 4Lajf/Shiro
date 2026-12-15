@@ -431,6 +431,7 @@ const calEp = (v) => {
   return Number.isSafeInteger(n) && n >= 1 && n <= 100000 ? n : null
 }
 const calSpan = (v) => {
+  if (v === null) return null
   const n = Math.floor(Number(v))
   return Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 1
 }
@@ -445,7 +446,8 @@ function sanitizeCalendarException (raw) {
   if (toDate) out.toDate = toDate
   if (raw.toTime === null) out.toTime = null
   else if (typeof raw.toTime === 'string' && CAL_TIME_RX.test(raw.toTime)) out.toTime = raw.toTime
-  if (raw.episodes != null && Number.isFinite(Number(raw.episodes))) out.episodes = calSpan(raw.episodes)
+  if (raw.episodes === null) out.episodes = null
+  else if (raw.episodes != null && Number.isFinite(Number(raw.episodes))) out.episodes = calSpan(raw.episodes)
   const epStart = calEp(raw.epStart)
   const epEnd = calEp(raw.epEnd)
   if (epStart != null && epEnd != null && epEnd >= epStart) {

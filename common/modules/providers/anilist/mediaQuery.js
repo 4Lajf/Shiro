@@ -48,6 +48,7 @@ isAdult,
 bannerImage,
 synonyms,
 popularity,
+favourites,
 stats {
   scoreDistribution {
     score,

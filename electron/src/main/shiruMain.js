@@ -3,11 +3,13 @@
 // Moved here as they were in util.js; their handlers register when util.js loads, as before.
 import { ipcMain, net as electronNet } from 'electron'
 import { parseMalTrailers } from '@/modules/anime/showVideos.js'
-import { ANIMETHEMES_GRAPHQL_URL, ANIMETHEMES_GRAPHQL_QUERY, parseAnimeThemes } from '@/modules/anime/animeThemes.js'
+import { ANIMETHEMES_GRAPHQL_URL, ANIMETHEMES_GRAPHQL_QUERY, parseAnimeThemes, fetchAnisongDbSongs, enrichThemesWithAnisongDb } from '@/modules/anime/animeThemes.js'
 import { parseMalEpisodePage, MAL_EPISODES_PER_PAGE } from '@/modules/anime/malEpisodePage.js'
 import net from 'node:net'
 
-const development = process.env.NODE_ENV?.trim() === 'development'
+import { isDev } from './userDataInit.js'
+
+const development = isDev
 
 /** Shared wait so main + background windows share one TCP probe. */
 let devServerReady = null
@@ -154,6 +156,13 @@ ipcMain.handle('common:animeThemes', async (event, idAnilist, idMal) => {
         const res = await animeThemesQuery('MAL', validMal)
         if (!res.ok) hadFailure = true
         else if (res.data) themes = parseAnimeThemes(res.data)
+      }
+      if (themes.length && validMal && themes.some((t) => !t.artistText)) {
+        const anisongRows = await fetchAnisongDbSongs(validMal, {
+          fetchImpl: electronNet.fetch.bind(electronNet),
+          extraHeaders: { 'user-agent': 'Shiru (+https://github.com/RockinChaos/Shiru)' }
+        })
+        themes = enrichThemesWithAnisongDb(themes, anisongRows)
       }
       const answeredCleanly = themes.length > 0 || (!hadFailure && Date.now() >= animeThemesBlockedUntil)
       if (answeredCleanly) {

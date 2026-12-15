@@ -5,7 +5,24 @@ import log from 'electron-log'
 import { autoUpdater } from 'electron-updater'
 import { hideTokens, hideTokensInMessage } from '@/modules/logSecrets.js'
 
-log.initialize({ spyRendererConsole: true })
+// Use Electron 45+'s single-object `console-message` listener instead of electron-log's
+// deprecated multi-arg `spyRendererConsole`, and ignore internal DevTools frontend noise.
+log.initialize({ spyRendererConsole: false })
+const CONSOLE_LEVELS = { verbose: 'debug', debug: 'debug', info: 'info', warning: 'warn', warn: 'warn', error: 'error' }
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('console-message', (details) => {
+    if (contents.isDestroyed() || contents.getType() === 'devtools') return
+    if (typeof details?.sourceId === 'string' && details.sourceId.startsWith('devtools://')) return
+    const message = details?.message ?? ''
+    if (!message) return
+    const level = CONSOLE_LEVELS[details?.level] || 'info'
+    log.processMessage({
+      data: [message],
+      level,
+      variables: { processType: 'renderer' }
+    })
+  })
+})
 log.transports.file.level = 'debug'
 log.transports.file.maxSize = 10_000_000 // 10MB
 // No sign-in token, key or password value is written to the log, whatever line prints it (common/modules/logSecrets.js; security audit 2026-11-11).

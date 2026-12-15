@@ -55,19 +55,33 @@
     margin-top: 0.6rem;
     padding: 0.4rem 1rem;
     border-radius: 0.5rem;
-    background: rgba(255, 255, 255, 0.04);
+    background: hsla(var(--white-color-hsl), 0.04);
   }
   .placed-row {
     padding: 0.5rem 0;
     gap: 1rem;
   }
   .placed-row + .placed-row {
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.06);
   }
   .flex-1 {
     flex: 1 1 0;
   }
   .mw-0 {
     min-width: 0;
+  }
+  :global(:root.phone:not(.tv)) .placed-link,
+  :global(:root.phone:not(.tv)) .placed-row .btn {
+    min-height: var(--phone-touch-min, 36px);
+    height: auto;
+  }
+  @media (max-width: 420px) {
+    :global(:root.phone:not(.tv)) .placed-row {
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    :global(:root.phone:not(.tv)) .placed-row .btn {
+      margin-left: 0 !important;
+    }
   }
 </style>

@@ -82,10 +82,14 @@ const commonDefaults = {
   listVideoFiles: async () => ({ files: [], errors: [] }),
   watchLibraryFolders: async () => 0,
   onLibraryFoldersChanged: noopVoid,
+  onPowerSuspend: noopVoid,
+  onPowerResume: noopVoid,
   datePatterns: () => null,
   deleteFiles: async () => ({ deleted: [], failed: [] }),
   /** Free/total space per drive holding a picked folder; none where the platform cannot tell (the storage line hides). */
   diskSpace: async () => [],
+  /** Free/total space for a specific download folder (including the temporary folder when unset). */
+  diskSpaceFor: async () => null,
   defaultDownloadFolder: async () => null,
   revealInFolder: noopAsyncVoid,
   pathExists: noopAsyncBool,

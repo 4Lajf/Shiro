@@ -1,8 +1,8 @@
 appId: com.github.rockinchaos.shiru
 productName: Shiru
 extraMetadata:
-  _synopsis: &synopsis "A personal anime library manager."
-  _description: &description "A personal anime library manager for watching and tracking your collection in real time. Lightweight, powerful, and paws-itively fast. No waiting required!"
+  _synopsis: &synopsis "A personal anime media server and library app."
+  _description: &description "A personal anime media server and library app with AniList and MyAnimeList integration. Play local files, connect your home server, or plug in your own anime sources."
 publish:
   - provider: github
     owner: 4Lajf
@@ -19,7 +19,7 @@ protocols:
 fileAssociations:
   - ext: torrent
     name: Torrent File
-    description: Play and manage your personal torrent media
+    description: Open media link file with Shiru
     role: Viewer
 files:
   - build/**/*

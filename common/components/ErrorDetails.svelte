@@ -28,7 +28,7 @@
   .error-details {
     font-size: 1.3rem;
     line-height: 1.4;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     text-align: left;
   }
   .error-details-text {

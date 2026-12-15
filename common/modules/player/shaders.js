@@ -190,7 +190,7 @@ export const SHADER_PRESETS = Object.freeze([
     costDots: '○○○',
     requiresAnime4K: false,
     summary: 'Original untouched picture with no extra sharpening or upscaling.',
-    bestFor: 'Best for battery life or keeping the exact original look.',
+    bestFor: 'Battery life or keeping the exact original look.',
     sharpen: 0,
     builtinFiles: [],
     anime4kFiles: []

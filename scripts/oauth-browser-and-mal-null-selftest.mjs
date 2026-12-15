@@ -10,7 +10,8 @@ import { register } from 'node:module'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const commonRoot = pathToFileURL(join(ROOT, 'common') + '/').href
 
-// 1. Desktop app.js must open AniList & MyAnimeList OAuth in the real system browser (shell.openExternal), never an embedded authWindow
+// 1. Desktop app.js must open AniList & MyAnimeList OAuth in the real system browser (shell.openExternal)
+//    on normal desktop runs; any embedded fallback BrowserWindow may only be reached for isolated `--user-data-dir=` runs.
 const appSrc = readFileSync(join(ROOT, 'electron', 'src', 'main', 'app.js'), 'utf8')
 const linkBlock = appSrc.match(/ipcMain\.handle\('common:linkAccount'[\s\S]*?^\s{4}\}\)/m)?.[0] || ''
 assert.ok(linkBlock.length > 0, 'common:linkAccount handler present in electron/src/main/app.js')
@@ -18,7 +19,15 @@ assert.match(linkBlock, /allowedHosts\s*=\s*new Set\(\['anilist\.co',\s*'www\.an
 assert.match(linkBlock, /parsedUrl\.protocol\s*!==\s*'https:'/, 'enforces https:// only')
 assert.match(linkBlock, /shell\.openExternal\(parsedUrl\.toString\(\)\)/, 'opens OAuth in system browser via shell.openExternal')
 assert.match(linkBlock, /return null/, 'returns null so signInGate stays armed for shiru:// callback')
-assert.equal(/new BrowserWindow|partitionName|authWindow/.test(linkBlock), false, 'must not spawn embedded Electron authWindow (breaks MAL reCAPTCHA & Google/Apple login)')
+const openIdx = linkBlock.indexOf('shell.openExternal(')
+const bwIdx = linkBlock.indexOf('new BrowserWindow')
+if (bwIdx !== -1) {
+  assert.ok(openIdx > 0 && openIdx < bwIdx, 'normal desktop runs must open external browser and return before any fallback BrowserWindow')
+  assert.match(linkBlock.slice(0, bwIdx), /--user-data-dir=/, 'fallback BrowserWindow must be strictly gated behind --user-data-dir= isolated profiles')
+  assert.match(linkBlock.slice(bwIdx), /sandbox:\s*true/, 'isolated fallback auth BrowserWindow keeps sandbox: true')
+  assert.match(linkBlock.slice(bwIdx), /contextIsolation:\s*true/, 'isolated fallback auth BrowserWindow keeps contextIsolation: true')
+  assert.match(linkBlock.slice(bwIdx), /nodeIntegration:\s*false/, 'isolated fallback auth BrowserWindow keeps nodeIntegration: false')
+}
 
 // 2. protocol.js protocolRx must accept both shiru://malauth/?code=... and shiru://malauth?code=... (and alauth with or without '/')
 //    and must register OS protocols only inside Protocol's constructor (never at top-level import in secondary instances or --user-data-dir runs)

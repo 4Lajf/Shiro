@@ -84,16 +84,22 @@ export function nzbWithoutUnsafeFiles (manifest) {
  * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
  * @returns {number[] | null}
  */
-export function automaticNzbFiles (manifest) {
+export function automaticNzbFiles (manifest, selection = null) {
   if (!manifest || manifest.archive) return null
-  if (!manifest.files.some((file) => !isDangerousTorrentFileName(file.path) && isVideoFilePath(file.path))) return null
+  const safeVideos = manifest.files.filter((file) => !isDangerousTorrentFileName(file.path) && isVideoFilePath(file.path))
+  if (!safeVideos.length) return null
+  // When an automatic download names the target episode(s) and the NZB holds multiple videos (a season/cour pack),
+  // narrow to the requested episode(s) rather than downloading the whole multi-GB pack.
+  if (safeVideos.length > 1 && Array.isArray(selection?.episodes) && selection.episodes.length) {
+    return nzbSelectionByEpisodes(manifest, selection)
+  }
   return episodeOnlyNzbFiles(manifest, [...manifest.files, ...manifest.par2].map((file) => file.nzbIndex))
 }
 
 /**
  * What of a fetched NZB downloads for a caller's `selection` (the main process's `seasonal:enqueueNzb` / `seasonal:downloadNzbDirect`):
  * - none: the whole post, without the files the app never downloads (`nzbWithoutUnsafeFiles`); `refused` when nothing else is in it;
- * - an automatic download with no proven files (`{ automatic: true }`): `automaticNzbFiles`; a post that names no video is `refused`;
+ * - an automatic download with no proven files (`{ automatic: true, episodes? }`): `automaticNzbFiles`; a post that names no video (or a multi-video pack not matching `episodes`) is `refused`;
  * - the asked episode (`{ episodes }`, a hand queue the server proved no files for): `nzbSelectionByEpisodes`, else the whole post
  *   without the files the app never downloads;
  * - the proven files by name (`{ files }` / `{ archive }`): `nzbSelectionByNames`; a post that no longer holds them is `refused`.
@@ -103,7 +109,7 @@ export function automaticNzbFiles (manifest) {
 export function nzbSelectionFor (manifest, selection) {
   const whole = () => { const keep = nzbWithoutUnsafeFiles(manifest); return { keep, refused: Array.isArray(keep) && !keep.length } }
   if (!selection || typeof selection !== 'object') return whole()
-  if (selection.automatic === true) { const keep = automaticNzbFiles(manifest); return { keep, refused: !keep } }
+  if (selection.automatic === true) { const keep = automaticNzbFiles(manifest, selection); return { keep, refused: !keep } }
   if (Array.isArray(selection.episodes)) { const keep = nzbSelectionByEpisodes(manifest, selection); return keep ? { keep, refused: false } : whole() }
   const keep = episodeOnlyNzbFiles(manifest, nzbSelectionByNames(manifest, selection))
   return { keep, refused: !keep }

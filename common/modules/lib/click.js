@@ -502,14 +502,15 @@ if (typeof window !== 'undefined') {
 // hacky, but make sure keybinds system loads first so it can prevent this from running
 queueMicrotask(() => {
   document.addEventListener('keydown', e => {
-    if (e.key === 'ContextMenu' && SUPPORTS.isAndroid) {
+    if (e.key === 'ContextMenu') {
       if (openFocusedContextMenu()) {
         e.preventDefault()
         e.stopPropagation()
       }
       return
     }
-    if (e.key === 'Enter' && !e.repeat && document.documentElement?.classList?.contains('tv')) {
+    const spatialVisual = document.documentElement?.classList?.contains('tv') || document.documentElement?.classList?.contains('gamepad-nav')
+    if (e.key === 'Enter' && !e.repeat && spatialVisual) {
       const pressedEl = document.activeElement
       if (pressedEl instanceof HTMLElement && !pressedEl.matches('input, textarea, select')) {
         pressedEl.classList.add('tv-pressed')

@@ -123,16 +123,21 @@ export function rankExtensionList (payload, { anilistId, episode, resolution = n
  * @param {any} payload
  * @param {{ anilistId: number, episode: number, seasonal?: any, app?: any, lastUsed?: any, excludeHashes?: string[], seederChecks?: Record<string, any>, userInitiated?: boolean, now?: number }} o
  */
-export function chooseExtensionListDownload (payload, { anilistId, episode, seasonal = {}, app = {}, lastUsed = null, excludeHashes = [], seederChecks = {}, userInitiated = false, now = Date.now() }) {
+export function chooseExtensionListDownload (payload, { anilistId, episode, seasonal = {}, app = {}, lastUsed = null, excludeHashes = [], excludeNzbPosts = [], seederChecks = {}, userInitiated = false, strictGroup = false, airedAt = null, usenetOverride = null, sizeOverride = null, now = Date.now() }) {
   if (!isListFilePayload(payload)) return null
-  const prefs = rankPrefsFor({ anilistId, seasonal, app, lastUsed })
+  const seasonalWithOverrides = sizeOverride != null ? { ...seasonal, autoGrabSize: sizeOverride } : seasonal
+  const prefs = rankPrefsFor({ anilistId, seasonal: seasonalWithOverrides, app, lastUsed })
+  if (usenetOverride && typeof usenetOverride === 'object') prefs.usenet = { ...(prefs.usenet || {}), ...usenetOverride }
   const { lastUsed: used, lastSelected: _sel, excludeHashes: _ex, userInitiated: _ui, ...settings } = prefs
   const viewer = {
     settings,
     lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}), ...(used.episode != null ? { episode: used.episode } : {}) } : null,
     excludeHashes: Array.isArray(excludeHashes) ? excludeHashes : [],
+    excludeNzbPosts: Array.isArray(excludeNzbPosts) ? excludeNzbPosts : [],
     seederChecks: seederChecks && typeof seederChecks === 'object' ? seederChecks : {},
     userInitiated: userInitiated === true,
+    strictGroup: strictGroup === true,
+    ...(Number(airedAt) > 0 ? { airedAt: Number(airedAt) } : {}),
     now
   }
   let choice = null

@@ -366,73 +366,12 @@ class HistoryManager {
   /** @type {Writable<boolean>} */
   canGoForward = writable(false)
 
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  minimizeAppTimer = null
+
   constructor() {
-    let minimizeApp = null
     ANDROID.onBackButton(() => {
-      debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: minimizeApp, currentIndex: this.currentIndex, historyLength: this.history.length }))
-      if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
-        debug('Android back ignored, fixed modal prompts are open')
-        return
-      }
-      if (runBackOverlayHandlers()) return
-      if (quickSettingsOpen.value) {
-        quickSettingsOpen.set(false)
-        return
-      }
-      if (drawerOpen.value) {
-        drawerOpen.set(false)
-        return
-      } else if (sidePanelClose.value && !modal.length) {
-        // Back closes Library's side panel before leaving the page; a window open over it (Delete files?) is closed first, by goBack.
-        sidePanelClose.value()
-        return
-      }
-      if (document.fullscreenElement && !modal.length) {
-        debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
-        document.exitFullscreen()
-        return
-      }
-      // Native Android TV Back ergonomics: when deep inside non-player page content (no modal, no history to pop),
-      // pressing Back remembers focus and returns cleanly to the left navigation rail instead of immediately threatening to exit.
-      const isTv = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
-      if (isTv && !modal.length && !canGoBack.value && page.value !== page.PLAYER) {
-        const active = document.activeElement
-        if (active && active.closest?.('.router-slot')) {
-          rememberContentFocus(active)
-          const activeNav = /** @type {HTMLElement | null} */ (
-            document.querySelector('.sidebar [data-dpad-active]') ??
-            document.querySelector('.sidebar .nav-link')
-          )
-          if (activeNav) {
-            activeNav.focus({ preventScroll: true })
-            return
-          }
-        }
-      }
-
-      // Native Android Phone Back ergonomics: on a non-Home root tab with no modals/overlays open,
-      // pressing Back returns cleanly to Home instead of replaying every historical tab hop.
-      const isPhone = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('phone')
-      if (isPhone && !modal.length && page.value !== page.HOME && page.value !== page.PLAYER) {
-        page.navigateTo(page.HOME)
-        return
-      }
-
-      if (canGoBack.value) this.goBack()
-      else if (minimizeApp) {
-        debug('Second back press detected, minimizing app')
-        clearTimeout(minimizeApp)
-        minimizeApp = null
-        ANDROID.minimize()
-      } else {
-        debug('First back press, setting minimize timeout')
-        ANDROID.toast('Press back again to exit')
-        minimizeApp = setTimeout(() => {
-          debug('Resetting minimize timeout it has been 1000ms')
-          minimizeApp = null
-        }, 2_000)
-        minimizeApp?.unref?.()
-      }
+      this.handleAndroidBack({ allowMinimize: true })
     })
     window.addEventListener('mouseup', (event) => {
       if (event.button === 3) {
@@ -456,6 +395,93 @@ class HistoryManager {
         this.goForward()
       }
     })
+  }
+
+  /** Return a shallow copy of modal state excluding fixed system prompts. */
+  filteredModals(value = modal.value) {
+    const out = { ...(value || {}) }
+    delete out[modal.MINIMIZE_PROMPT]
+    delete out[modal.UPDATE_PROMPT]
+    return out
+  }
+
+  /**
+   * Shared Android / TV remote Back handler (hardware Back button and Phone-as-Remote Back).
+   * @param {{ allowMinimize?: boolean }} [opts]
+   */
+  handleAndroidBack({ allowMinimize = true } = {}) {
+    debug('Android back button pressed', JSON.stringify({ canGoBack: canGoBack.value, minimizeApp: !!this.minimizeAppTimer, currentIndex: this.currentIndex, historyLength: this.history.length }))
+    if (modal.exists(modal.UPDATE_PROMPT) || modal.exists(modal.MINIMIZE_PROMPT)) {
+      debug('Android back ignored, fixed modal prompts are open')
+      return
+    }
+    if (runBackOverlayHandlers()) return
+    if (quickSettingsOpen.value) {
+      quickSettingsOpen.set(false)
+      return
+    }
+    if (drawerOpen.value) {
+      drawerOpen.set(false)
+      return
+    } else if (sidePanelClose.value && !modal.length) {
+      // Back closes Library's side panel before leaving the page; a window open over it (Delete files?) is closed first, by goBack.
+      sidePanelClose.value()
+      return
+    }
+    if (document.fullscreenElement && !modal.length) {
+      debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
+      document.exitFullscreen()
+      return
+    }
+    const openModals = this.filteredModals(modal.value)
+    const hasOpenModal = Object.keys(openModals).length > 0
+    if (hasOpenModal && !canGoBack.value) {
+      if (modal.focused) modal.close(modal.focused)
+      else modal.clear()
+      return
+    }
+    // Native Android TV Back ergonomics: when deep inside non-player page content (no modal, no history to pop),
+    // pressing Back remembers focus and returns cleanly to the left navigation rail instead of immediately threatening to exit.
+    const isTv = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('tv')
+    if (isTv && !hasOpenModal && !canGoBack.value && page.value !== page.PLAYER) {
+      const active = document.activeElement
+      if (active && active.closest?.('.router-slot')) {
+        rememberContentFocus(active)
+        const activeNav = /** @type {HTMLElement | null} */ (
+          document.querySelector('.sidebar [data-dpad-active]') ??
+          document.querySelector('.sidebar .nav-link')
+        )
+        if (activeNav) {
+          activeNav.focus({ preventScroll: true })
+          return
+        }
+      }
+    }
+
+    // Native Android Phone Back ergonomics: on a non-Home root tab with no modals/overlays open,
+    // pressing Back returns cleanly to Home instead of replaying every historical tab hop.
+    const isPhone = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('phone')
+    if (isPhone && !hasOpenModal && page.value !== page.HOME && page.value !== page.PLAYER) {
+      page.navigateTo(page.HOME)
+      return
+    }
+
+    if (canGoBack.value) this.goBack()
+    else if (!allowMinimize) return
+    else if (this.minimizeAppTimer) {
+      debug('Second back press detected, minimizing app')
+      clearTimeout(this.minimizeAppTimer)
+      this.minimizeAppTimer = null
+      ANDROID.minimize()
+    } else {
+      debug('First back press, setting minimize timeout')
+      ANDROID.toast('Press back again to exit')
+      this.minimizeAppTimer = setTimeout(() => {
+        debug('Resetting minimize timeout it has been 2000ms')
+        this.minimizeAppTimer = null
+      }, 2_000)
+      this.minimizeAppTimer?.unref?.()
+    }
   }
 
   /**
@@ -535,23 +561,33 @@ class HistoryManager {
       this.lockNavigation()
     }
     const current = this.history[this.currentIndex]
+    const liveModals = this.filteredModals(modal.value)
+    const hasOpenModal = Object.keys(liveModals).length > 0
     let skipNavigation = false
-    if (current) {
-      if (current.type === 'modal') {
-        const differs = JSON.stringify(modal.value) !== JSON.stringify(current.value)
-        if (differs && this.currentIndex === this.history.length - 1 && !current.isTemp) {
-          const tempState = { type: 'modal', value: modal.value, timestamp: Date.now(), isTemp: true }
-          this.history.splice(this.currentIndex + 1, 0, tempState)
-          debug('Temp entry added for forward navigation', JSON.stringify(tempState))
-          this.setIgnoreNext(() => modal.set(current.value))
-          skipNavigation = true
-          debug('Modal restored without moving history', current.value)
-          this.syncState()
-        }
+    if (current && current.type === 'modal') {
+      const currentModals = this.filteredModals(current.value)
+      const differs = JSON.stringify(liveModals) !== JSON.stringify(currentModals)
+      if (differs && hasOpenModal && this.currentIndex === this.history.length - 1 && !current.isTemp) {
+        const tempState = { type: 'modal', value: liveModals, timestamp: Date.now(), isTemp: true }
+        this.history.splice(this.currentIndex + 1, 0, tempState)
+        debug('Temp entry added for forward navigation', JSON.stringify(tempState))
+        this.setIgnoreNext(() => modal.set(current.value))
+        skipNavigation = true
+        debug('Modal restored without moving history', current.value)
+        this.syncState()
       }
     }
     if (this.currentIndex > 0 && !skipNavigation) {
-      this.navigateTo(this.currentIndex - 1, true)
+      let targetIndex = this.currentIndex - 1
+      while (targetIndex > 0 && this.history[targetIndex]?.type === 'modal' && Object.keys(this.filteredModals(this.history[targetIndex].value)).length === 0) {
+        targetIndex--
+      }
+      if (!hasOpenModal && page.value !== page.PLAYER && this.history[targetIndex]?.type === 'modal') {
+        while (targetIndex > 0 && this.history[targetIndex]?.type === 'modal') {
+          targetIndex--
+        }
+      }
+      this.navigateTo(targetIndex, true)
       this.syncState()
       debug('goBack finished', JSON.stringify({ currentIndex: this.currentIndex, historyLength: this.history.length }))
     }
@@ -659,23 +695,49 @@ class HistoryManager {
       debug('Page change detected, adding history entry', JSON.stringify(value))
       this.addHistoryEntry(type, value)
     } else if (type === 'modal') {
-      const filteredValue = { ...value }
-      delete filteredValue[modal.MINIMIZE_PROMPT]
-      delete filteredValue[modal.UPDATE_PROMPT]
-      const previousEntry = this.history[this.currentIndex]
-      const previousValue = previousEntry?.type === 'modal' ? { ...previousEntry.value } : {}
-      if (previousEntry?.type === 'modal' && JSON.stringify(filteredValue) === JSON.stringify(previousValue)) {
-        debug('Modal state unchanged after filtering (minimize/update prompt), skipping')
+      const filteredValue = this.filteredModals(value)
+      if (this.ignoreNext || this.isNavigating) {
+        debug(`Skipping modal history change due to ${this.ignoreNext ? 'ignoreNext' : 'isNavigating'}`, JSON.stringify(filteredValue))
         this.ignoreNext = false
         return
       }
-      if ((Object.keys(filteredValue).length > 0) || (Object.keys(previousValue).length > 0)) {
-        debug('Modal state changed, adding history entry', JSON.stringify(filteredValue))
-        this.addHistoryEntry('modal', filteredValue)
-      } else {
-        debug('Skipping empty modal state (no previous modals or only excluded modals)')
-        this.ignoreNext = false
+      const previousEntry = this.history[this.currentIndex]
+      const previousValue = previousEntry?.type === 'modal' ? this.filteredModals(previousEntry.value) : {}
+      const filteredJson = JSON.stringify(filteredValue)
+      if (previousEntry?.type === 'modal' && filteredJson === JSON.stringify(previousValue)) {
+        debug('Modal state unchanged after filtering (minimize/update prompt), skipping')
+        return
       }
+      // Closing all modals (via Close button, Escape, backdrop, or picking an item) rewinds past
+      // trailing modal entries instead of pushing an empty `{}` entry that makes Back re-open the modal.
+      if (Object.keys(filteredValue).length === 0) {
+        let targetIndex = this.currentIndex
+        while (targetIndex > 0 && this.history[targetIndex]?.type === 'modal') {
+          targetIndex--
+        }
+        if (targetIndex !== this.currentIndex) {
+          this.history = this.history.slice(0, targetIndex + 1)
+          this.currentIndex = targetIndex
+          this.syncState()
+          debug('Closed modals rewound history to index', this.currentIndex)
+        }
+        return
+      }
+      // Closing a child modal back to an already-recorded parent modal state rewinds instead of
+      // pushing a duplicate entry, so Back closes the parent instead of re-opening the closed child.
+      for (let i = this.currentIndex - 1; i >= 0; i--) {
+        const entry = this.history[i]
+        if (entry?.type !== 'modal') break
+        if (JSON.stringify(this.filteredModals(entry.value)) === filteredJson) {
+          this.history = this.history.slice(0, i + 1)
+          this.currentIndex = i
+          this.syncState()
+          debug('Closed stacked modal rewound history to index', this.currentIndex)
+          return
+        }
+      }
+      debug('Modal state changed, adding history entry', filteredJson)
+      this.addHistoryEntry('modal', filteredValue)
     }
   }
 
@@ -806,5 +868,7 @@ export const enableHistory = () => historyManager.initialize()
 export const destroyHistory = () => historyManager.destroy()
 /** @type {() => void} Navigates back one step in history. */
 export const goBack = () => historyManager.goBack()
+/** @type {() => void} Runs the full Android/TV Back behavior (overlays, fullscreen, sidebar focus, history). */
+export const triggerBackButton = () => historyManager.handleAndroidBack({ allowMinimize: false })
 /** @type {() => void} Navigates forward one step in history. */
 export const goForward = () => historyManager.goForward()

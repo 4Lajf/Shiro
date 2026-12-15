@@ -344,7 +344,7 @@
     height: 6.4rem;
     box-sizing: border-box;
     cursor: pointer;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
     background: transparent;
     outline: none;
     transition: background 0.12s ease;
@@ -352,30 +352,32 @@
   /* A show with downloaded episodes: a lighter fill, the same shows the list puts first (owner 2026-07-20: "shows with
      downloaded episodes highlighted and listed first"). Plain, like every highlight here; the selected row's fill is stronger. */
   .library-row.has-downloads {
-    background: hsla(0, 0%, 100%, 0.035);
+    background: hsla(var(--white-color-hsl), 0.035);
   }
   .library-row:hover {
-    background: hsla(0, 0%, 100%, 0.04);
+    background: hsla(var(--white-color-hsl), 0.04);
   }
   .library-row.has-downloads:hover {
-    background: hsla(0, 0%, 100%, 0.065);
+    background: hsla(var(--white-color-hsl), 0.065);
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .library-row:focus-visible {
-    background: hsla(0, 0%, 100%, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
   /* Native Android TV Tier 5 library row: elevated fill + inset white hairline + internal poster zoom. */
-  :global(:root.tv) .library-row:focus {
+  :global(:root.tv) .library-row:focus,
+  :global(:root.gamepad-nav) .library-row:focus {
     outline: none !important;
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .library-row:focus .poster-ct :global(img) {
+  :global(:root.tv) .library-row:focus .poster-ct :global(img),
+  :global(:root.gamepad-nav) .library-row:focus .poster-ct :global(img) {
     transform: scale(1.08);
   }
   .library-row.selected,
   .library-row.selected:hover {
-    background: hsla(0, 0%, 100%, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .col {
     min-width: 0;
@@ -404,7 +406,7 @@
     margin: 0;
     border: 1px solid hsla(var(--white-color-hsl), 0.28);
     border-radius: 0.35rem;
-    background: var(--dark-color, #181a1f);
+    background: var(--dark-color);
     cursor: pointer;
     transition: background-color 0.12s ease, border-color 0.12s ease;
   }
@@ -412,8 +414,8 @@
     border-color: hsla(var(--white-color-hsl), 0.5);
   }
   .row-check:checked {
-    background: var(--tertiary-color, #3db4f2);
-    border-color: var(--tertiary-color, #3db4f2);
+    background: var(--tertiary-color);
+    border-color: var(--tertiary-color);
   }
   .row-check:checked::after {
     content: '';
@@ -443,6 +445,11 @@
     pointer-events: none;
     transition: transform 0.18s ease;
   }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct :global(img) {
+      height: 5.21rem;
+    }
+  }
   /* The home page's hover: the poster zooms, nothing pops up. */
   @media (hover: hover) and (pointer: fine) {
     .library-row:hover .poster-ct :global(img) {
@@ -450,7 +457,7 @@
     }
   }
   :global(:root.phone) .library-row:active {
-    background: var(--phone-surface-2, hsl(220, 10%, 16%)) !important;
+    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
   }
   .title-line {
     gap: 0.6rem;
@@ -472,7 +479,7 @@
   .title {
     font-size: 1.4rem;
     line-height: 1.25;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     min-width: 0;
   }
   .meta {

@@ -223,21 +223,21 @@
   .lane-main {
     height: 1rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    background: hsla(var(--white-color-hsl), 0.1);
   }
   .lane-disk {
     height: 0.4rem;
     gap: 1px;
     border-radius: 999px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
   }
   .bar-fill {
     transition: width 0.2s ease;
   }
   .bar-aired,
   .disk-aired {
-    background: rgba(255, 255, 255, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .lane-cells {
     display: block;
@@ -247,18 +247,18 @@
     line-height: 0;
   }
   .disk-cell {
-    fill: rgba(255, 255, 255, 0.24);
+    fill: hsla(var(--white-color-hsl), 0.24);
   }
   .disk-cell.unaired {
-    fill: rgba(255, 255, 255, 0.07);
+    fill: hsla(var(--white-color-hsl), 0.07);
   }
   .bar-watched {
-    background: var(--current-color, #3db4f2);
+    background: var(--current-color);
   }
   .bar-disk {
-    background: #f2c12e;
+    background: var(--disk-color, var(--warning-color));
   }
   .disk-cell.on-disk {
-    fill: #f2c12e;
+    fill: var(--disk-color, var(--warning-color));
   }
 </style>

@@ -8,6 +8,7 @@
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
   import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
 
@@ -63,7 +64,7 @@
   export async function open (e) {
     e?.preventDefault?.()
     e?.stopPropagation?.()
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       try { navigator?.vibrate?.(12) } catch {}
     }
     menuX = e?.clientX ?? 0
@@ -72,7 +73,7 @@
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
-    if (!SUPPORTS.isPhone) clampMenu(e?.clientX ?? 0, e?.clientY ?? 0)
+    if (!$phoneLayout) clampMenu(e?.clientX ?? 0, e?.clientY ?? 0)
   }
   export function close () {
     menuOpen = false
@@ -86,28 +87,28 @@
     isOpen: () => menuOpen,
     isByKeys: () => menuByKeys
   })
-  $: if (!SUPPORTS.isPhone) menuFocus(menuOpen)
+  $: if (!$phoneLayout) menuFocus(menuOpen)
   function run (action) {
     close()
     tick().then(() => onAction(action))
   }
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
     // On phone, BottomSheet already handles Escape for this sheet.
-    if (!SUPPORTS.isPhone && menuOpen && e.key === 'Escape' && !e.defaultPrevented) {
+    if (!$phoneLayout && menuOpen && e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault()
       e.stopImmediatePropagation()
       close()
     }
   }
 
-  $: if (!SUPPORTS.isPhone && menuOpen && ($modal[modal.UPDATE_PROMPT] || $modal[modal.MINIMIZE_PROMPT])) {
+  $: if (!$phoneLayout && menuOpen && ($modal[modal.UPDATE_PROMPT] || $modal[modal.MINIMIZE_PROMPT])) {
     close()
   }
 
   let unregisterBack = null
-  $: if (!SUPPORTS.isPhone && menuOpen && !unregisterBack) {
+  $: if (!$phoneLayout && menuOpen && !unregisterBack) {
     unregisterBack = registerBackOverlay(() => { close(); return true })
-  } else if ((!menuOpen || SUPPORTS.isPhone) && unregisterBack) {
+  } else if ((!menuOpen || $phoneLayout) && unregisterBack) {
     unregisterBack()
     unregisterBack = null
   }
@@ -115,15 +116,15 @@
     menuLifecycle.destroy()
     unregisterBack?.()
     unregisterBack = null
-    if (!SUPPORTS.isPhone) menuFocus(false)
+    if (!$phoneLayout) menuFocus(false)
   })
 
   $: playDisabled = offline && !isLocal
-  $: label = (action) => (SUPPORTS.isTV || SUPPORTS.isPhone ? '' : (gestures[action] || []).join(', '))
+  $: label = (action) => (SUPPORTS.isTV || $phoneLayout ? '' : (gestures[action] || []).join(', '))
 </script>
 
 <svelte:window on:keydown|capture={onWindowKey} />
-{#if SUPPORTS.isPhone}
+{#if $phoneLayout}
   <BottomSheet open={menuOpen} title={episode != null ? `Episode ${episode}` : 'Episode actions'} onClose={close}>
     <div class='ep-phone-sheet-actions' role='menu'>
       <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('torrentSearch') }}>
@@ -256,7 +257,7 @@
     color: hsla(var(--white-color-hsl), 0.56);
   }
   .ep-sheet-item.is-danger {
-    color: var(--phone-danger-text, hsl(352, 90%, 76%));
+    color: var(--phone-danger-text, var(--danger-ink));
   }
   .ep-sheet-item :global(svg) {
     flex-shrink: 0;

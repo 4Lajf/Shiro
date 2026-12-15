@@ -43,6 +43,7 @@ export type Media = {
   bannerImage?: string
   synonyms?: string[]
   popularity: number
+  favourites?: number
   stats: {
     scoreDistribution: {
       score: number
@@ -136,6 +137,13 @@ export type Following = {
   score?: number
   status?: string
   progress?: number
+  repeat?: number
+  updatedAt?: number
+  completedAt?: {
+    year?: number | null
+    month?: number | null
+    day?: number | null
+  }
   user: {
     id: number
     name: string

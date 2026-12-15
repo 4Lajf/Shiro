@@ -560,7 +560,7 @@ try {
           const r = b.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) return false;
           const t = (b.textContent || '').trim().toLowerCase();
-          return t === 'skip' || t === 'got it' || t === 'continue' || t === 'dismiss';
+          return t === 'skip' || t === 'got it' || t === 'continue' || t === 'dismiss' || t === 'not now';
         });
         if (!btn) return false;
         btn.click();
@@ -613,16 +613,16 @@ try {
   // Verify Following rendered FriendA from local AniList GraphQL
   await until('Following FriendA rendered in DetailsModal', () => cdp.ev(`(document.querySelector('.modal.show')?.textContent || '').includes('FriendA')`), 15000)
 
-  // Click Favourite heart -> verify real ToggleFavourite hit local server
-  await cdp.clickSelector('.modal.show button:has(.favourite)')
-  await until('ToggleFavourite sent to local AniList server', () => mock.state.toggleFavCalls === 1, 10000)
-  const favTitleAfter = await cdp.ev(`(() => { const b = document.querySelector('.modal.show button:has(.favourite)'); return b?.getAttribute('title') || b?.getAttribute('data-shiru-tip') || ''; })()`)
-  assert.equal(favTitleAfter, 'Unfavourite', 'Favourite heart flipped to Unfavourite in UI')
-  console.log('PASS 2: DetailsModal Following Activity + ToggleFavourite mutation verified in live Electron GUI')
-
-  // Step 3: Open Scoring inline editor -> Status: Watching, Score: 9, Episode: 4, Note: With Friends, Private: ON -> Save!
+  // Step 2 & 3: Open Scoring inline editor -> toggle Favourite inside Edit menu, then set Status: Watching, Score: 9, Episode: 4, Note: With Friends, Private: ON -> Save!
   await cdp.clickSelector('.modal.show .scoring-labeled')
   await until('Inline Scoring editor open', () => cdp.ev(`Boolean(document.querySelector('.editor-card.scoring'))`), 10000)
+
+  // Click Favourite button inside the Edit menu -> verify real ToggleFavourite hit local server
+  await cdp.clickSelector('.editor-card.scoring button:has(.favourite)')
+  await until('ToggleFavourite sent to local AniList server', () => mock.state.toggleFavCalls === 1, 10000)
+  const favTitleAfter = await cdp.ev(`(() => { const b = document.querySelector('.editor-card.scoring button:has(.favourite)'); return b?.getAttribute('title') || b?.getAttribute('data-shiru-tip') || ''; })()`)
+  assert.equal(favTitleAfter, 'Unfavourite', 'Favourite heart flipped to Unfavourite in UI')
+  console.log('PASS 2: DetailsModal Following Activity + ToggleFavourite mutation (inside Edit menu) verified in live Electron GUI')
 
   // Select Status -> Watching
   await cdp.clickSelector('#le-status')
@@ -654,6 +654,7 @@ try {
     const nt = document.querySelector('#le-notes')?.value;
     return { disabled: btn?.disabled, statusText: st, scoreVal: sc, epVal: ep, noteVal: nt };
   `)
+  await sleep(180)
   await cdp.clickSelector('.editor-card.scoring .ed-btn.primary')
 
   await until('AniList SaveMediaListEntry + MAL cross-sync PUT completed', () => (
@@ -703,6 +704,7 @@ try {
     `).catch(() => ({}))
     throw new Error(`${e.message} diag=${JSON.stringify(diag)} reqs=${JSON.stringify(mock.state.reqLog.slice(-10))}`)
   })
+  await sleep(180)
   await cdp.clickSelector('.editor-card.scoring .ed-btn.danger')
 
   await until('AniList DeleteMediaListEntry + MAL DELETE completed', () => (
@@ -724,8 +726,8 @@ try {
 
   // Wait for reload into MAL primary
   await until('Reloaded with MALviewer active', () => cdp.ev(`Boolean(localStorage.getItem('MALviewer')) && !localStorage.getItem('ALviewer') && document.querySelectorAll('.sidebar .nav-link').length > 2`).catch(() => false), 25000, 250)
-  await cdp.clickText('button', 'Skip').catch(() => {})
-  await sleep(500)
+  await dismissStartupModals()
+  await sleep(300)
 
   // Go to Library -> verify Cowboy Bebop loaded from MAL REST v2
   await cdp.clickSidebar('Library')
@@ -749,6 +751,7 @@ try {
     setVal('#le-episode', 6);
     setVal('#le-notes', 'MAL Direct Note');
   `)
+  await sleep(180)
   await cdp.clickSelector('.editor-card.scoring .ed-btn.primary')
   await until('MAL primary PUT saved', () => mock.state.malPutCalls.length > malPutBefore, 15000)
   assert.equal(mock.state.malDb.get(1).num_episodes_watched, 6, 'MAL primary saved progress=6')
@@ -773,6 +776,7 @@ try {
     `).catch(() => ({}))
     throw new Error(`${e.message} diag=${JSON.stringify(diag)} reqs=${JSON.stringify(mock.state.reqLog.slice(-10))}`)
   })
+  await sleep(180)
   await cdp.clickSelector('.editor-card.scoring .ed-btn.danger')
   await until('MAL 401 auto-refresh + DELETE retry completed', () => mock.state.malRefreshCalls >= 1 && mock.state.malDeleteCalls.length > malDelBefore, 15000)
   assert.equal(mock.state.malDb.has(1), false, 'MAL primary deleted Cowboy Bebop cleanly after 401 auto-refresh')

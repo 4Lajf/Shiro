@@ -20,7 +20,7 @@ const DEFAULT_CONFIG = Object.freeze({
   exposeMode: 'lan',
   serverName: '',
   token: '',
-  allowRemoteDelete: false
+  allowRemoteDelete: true
 })
 
 const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
@@ -189,7 +189,7 @@ export function attachRemoteHost (appCtx) {
     exposeMode: config.exposeMode,
     serverName: config.serverName,
     token: config.token,
-    allowRemoteDelete: config.allowRemoteDelete === true,
+    allowRemoteDelete: config.allowRemoteDelete !== false,
     isPathInRegisteredRoots: (p) => libraryFs.isLexicallyInRegisteredRoots(p),
     isAllowedVideoPath: (p) => libraryFs.isAllowedVideoPathReal(p),
     onDownloadRequest: forwardDownloadToRenderer,

@@ -27,7 +27,7 @@ export function makeApprovalStore ({ remote, legacyRead, legacyWrite }) {
     /** Resolves once the answers can be read. Asked before every read that decides something. */
     ready () {
       if (!remote) return Promise.resolve()
-      loading ||= (async () => {
+      if (!loading) loading = (async () => {
         let loaded = await remote.load()
         if (loaded && !loaded.moved) {
           // The one-time move. What the page's storage holds is handed over; the main process takes each record only where it

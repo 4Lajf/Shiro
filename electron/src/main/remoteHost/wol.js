@@ -480,10 +480,23 @@ export async function autoConfigureWol () {
       `if ($adapter) {`,
       `  Set-NetAdapterPowerManagement -Name $adapter.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue`,
       `  Set-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -ErrorAction SilentlyContinue`,
+      `  Set-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword 'ShutdownWake' -RegistryValue 1 -ErrorAction SilentlyContinue`,
+      `  if ($adapter.InterfaceGuid) {`,
+      `    $regKey = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}\\*' -ErrorAction SilentlyContinue | Where-Object { $_.NetCfgInstanceId -eq $adapter.InterfaceGuid } | Select-Object -First 1`,
+      `    if ($regKey) {`,
+      `      $cur = 0; if ($null -ne $regKey.PnPCapabilities) { $cur = [int]$regKey.PnPCapabilities }`,
+      `      Set-ItemProperty -Path $regKey.PSPath -Name 'PnPCapabilities' -Type DWord -Value (($cur -band (-bnot 0x18)) -bor 0x100) -ErrorAction SilentlyContinue`,
+      `    }`,
+      `  }`,
+      `  if ($adapter.PnPDeviceID) {`,
+      `    $pnp = $adapter.PnPDeviceID`,
+      `    Get-CimInstance -Namespace root\\wmi -ClassName MSPower_DeviceWakeEnable -ErrorAction SilentlyContinue | Where-Object { $_.InstanceName -like "$pnp*" } | Set-CimInstance -Property @{ Enable = $true } -ErrorAction SilentlyContinue`,
+      `    Get-CimInstance -Namespace root\\wmi -ClassName MSNdis_DeviceWakeOnMagicPacketOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceName -like "$pnp*" } | Set-CimInstance -Property @{ EnableWakeOnMagicPacketOnly = $true } -ErrorAction SilentlyContinue`,
+      `  }`,
       `  if ($adapter.InterfaceDescription) { & powercfg /deviceenablewake $adapter.InterfaceDescription }`,
       `}`,
       `Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power' -Name 'HiberbootEnabled' -Value 0 -ErrorAction SilentlyContinue`
-    ].join('; ')
+    ].join('\n')
 
     try {
       const encoded = Buffer.from(elevatedCmd, 'utf16le').toString('base64')

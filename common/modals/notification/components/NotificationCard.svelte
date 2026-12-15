@@ -194,9 +194,6 @@
   :global(:root.tv) .notification-item {
     animation: none !important;
   }
-  .notification-item {
-    border-left: .4rem solid var(--status-color);
-  }
   .notification-item.read {
     opacity: .5;
   }

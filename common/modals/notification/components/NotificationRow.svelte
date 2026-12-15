@@ -152,7 +152,7 @@
   .notification-item {
     gap: 1.1rem;
     padding: 0.55rem 1rem;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
     background: transparent;
     outline: none;
     transition: background 0.12s ease;
@@ -161,11 +161,11 @@
     border-bottom: 0;
   }
   .notification-item.unread {
-    background: hsla(0, 0%, 100%, 0.045);
+    background: hsla(var(--white-color-hsl), 0.045);
   }
   .notification-item:hover,
   .notification-item:focus-visible {
-    background: hsla(0, 0%, 100%, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
   }
   .poster-ct {
     width: 3.6rem;
@@ -178,6 +178,11 @@
     display: block;
     pointer-events: none;
     transition: transform 0.18s ease;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct :global(img) {
+      height: 5.21rem;
+    }
   }
   .notification-item:hover .poster-ct :global(img) {
     transform: scale(1.08);
@@ -192,13 +197,13 @@
     line-height: 1.25;
     font-weight: 600;
     min-width: 0;
-    color: hsla(0, 0%, 100%, 0.6);
+    color: hsla(var(--white-color-hsl), 0.6);
   }
   .notification-message {
     font-size: 1.2rem;
     line-height: 1.3;
     margin-top: 0.2rem;
-    color: hsla(0, 0%, 100%, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -206,24 +211,24 @@
     word-wrap: break-word;
   }
   .unread .notification-title {
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     font-weight: 700;
   }
   .unread .notification-message {
-    color: hsla(0, 0%, 100%, 0.7);
+    color: hsla(var(--white-color-hsl), 0.7);
   }
   .notification-time {
     font-size: 1.15rem;
     white-space: nowrap;
-    color: hsla(0, 0%, 100%, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .actions {
     gap: 0.2rem;
-    color: hsla(0, 0%, 100%, 0.7);
+    color: hsla(var(--white-color-hsl), 0.7);
   }
   .actions :global(.btn:hover) {
-    background: hsla(0, 0%, 100%, 0.08) !important;
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08) !important;
+    color: hsl(var(--white-color-hsl));
   }
   .n-safe-area {
     top: -0.5rem;
@@ -244,13 +249,13 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
-    background: rgba(255, 255, 255, 0.14);
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: var(--chip, #ffffff);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.14);
+    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: var(--chip, hsl(var(--white-color-hsl)));
+    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
-  .chip-warn { --chip: #fbbf24; }
-  .chip-neutral { --chip: #94a3b8; }
+  .chip-warn { --chip: var(--warning-color); }
+  .chip-neutral { --chip: hsla(var(--white-color-hsl), 0.72); }
 
   .prompt {
     left: 0;
@@ -259,12 +264,14 @@
   }
   /* A TV: the message and its time read from a sofa (11.5 pixels at 960),
   plus Tier 5 inset row focus. */
-  :global(:root.tv) .notification-item:focus {
+  :global(:root.tv) .notification-item:focus,
+  :global(:root.gamepad-nav) .notification-item:focus {
     outline: none !important;
     background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .notification-item:focus .poster-ct :global(img) {
+  :global(:root.tv) .notification-item:focus .poster-ct :global(img),
+  :global(:root.gamepad-nav) .notification-item:focus .poster-ct :global(img) {
     transform: scale(1.06);
   }
   :global(:root.tv) .notification-message { font-size: 1.4rem; }
@@ -278,12 +285,57 @@
     .notification-time { font-size: 1.35rem; }
     .chip { font-size: 1.35rem; }
   }
-  /* A finger: the read and download buttons as large as the app's other touch buttons (30 pixels). */
+  /* A finger: the read and download buttons as large as the app's other touch buttons. */
   @media (pointer: coarse) {
     .read-button, .actions :global(.torrent-button) { width: 4.2rem !important; height: 4.2rem !important; }
     /* The message, its time and the Sub/Dub chip readable on a phone (11-12 pixels instead of 9.5-10.4, review of 4 Dec). */
     .notification-message { font-size: 1.35rem; }
     .notification-time { font-size: 1.3rem; }
     .chip { font-size: 1.3rem; }
+  }
+  @media (max-width: 576px) {
+    .notification-item {
+      display: grid !important;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      align-items: center;
+      column-gap: 10px;
+      row-gap: 3px;
+      padding: 8px 10px;
+    }
+    .poster-ct {
+      grid-column: 1;
+      grid-row: 1 / -1;
+    }
+    .notification-content {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .notification-time {
+      grid-column: 2;
+      grid-row: 2;
+      justify-self: start;
+    }
+    .actions {
+      grid-column: 3;
+      grid-row: 1 / -1;
+    }
+    .title-line {
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .prompt {
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px 10px;
+    }
+    .prompt p {
+      margin-right: 0 !important;
+    }
+  }
+  :global(:root.phone:not(.tv)) .read-button,
+  :global(:root.phone:not(.tv)) .actions :global(.torrent-button) {
+    min-width: 36px;
+    min-height: 36px;
   }
 </style>

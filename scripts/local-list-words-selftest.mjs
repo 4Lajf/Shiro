@@ -78,7 +78,7 @@ assert.match(profiles, /async function confirmAnilist\(\) \{\r?\n(?:\s*if \(SUPP
 assert.match(profiles, /async function confirmMAL\(\) \{\r?\n(?:\s*if \(SUPPORTS\.isTV\) return\r?\n)?    if \(!await askBeforeSignIn\('MyAnimeList'\)\) return\r?\n/)
 assert.match(profiles, /\n  <LocalListSignInWarning \/>\n/)
 const appTab = read('common/routes/settings/tabs/AppTab.svelte')
-assert.match(appTab, /<\/SettingCard>\n\n<LocalListCard \/>\n/, 'the card beside the list settings')
+assert.match(appTab, /\n<LocalListCard \/>\n/, 'the card is wired into AppTab')
 
 // The components say nothing but the words above (no literal text of their own).
 for (const file of ['common/components/localList/LocalListSignInWarning.svelte', 'common/components/localList/LocalListCard.svelte']) {

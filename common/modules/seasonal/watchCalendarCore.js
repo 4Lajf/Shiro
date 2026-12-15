@@ -449,8 +449,11 @@ function buildSlot (plan, key, ex) {
   const dayStartMs = localDateTimeMs(dateKey)
   const origTime = isTimeString(plan.time) ? plan.time : null
   const origSlotMs = isExtra ? (slotMs ?? dayStartMs) : (origTime ? localDateTimeMs(origDateKey, origTime) : localDateTimeMs(origDateKey))
-  const perSession = clampSpan(plan.episodesPerSession)
-  const span = isExtra && Number(ex?.episodes) > 0 ? clampSpan(ex.episodes) : perSession
+  const perSession = plan.episodesPerSession === null ? null : clampSpan(plan.episodesPerSession)
+  const span = isExtra && ex?.episodes !== undefined
+    ? (ex.episodes === null ? null : clampSpan(ex.episodes))
+    : perSession
+  const anyEpisodes = span === null
   return {
     exKey: key,
     ex: ex || null,
@@ -468,6 +471,7 @@ function buildSlot (plan, key, ex) {
     evalMs: slotMs ?? localDateTimeMs(dateKey, '23:59'),
     sortMs: slotMs ?? dayStartMs,
     span,
+    anyEpisodes,
     epStart: ex && Number(ex.epStart) > 0 ? Number(ex.epStart) : null,
     epEnd: ex && Number(ex.epEnd) > 0 ? Number(ex.epEnd) : null
   }
@@ -509,7 +513,7 @@ export function lastResolvedMs (plan, refMs, excludeKey = null) {
 
 /** Grace while a timed session is still "now": the length of its episodes. */
 function graceMsOf (slot, media) {
-  return slot.span * (Number(media?.duration) || 24) * MINUTE_MS
+  return (slot.span || 1) * (Number(media?.duration) || 24) * MINUTE_MS
 }
 
 /**
@@ -574,7 +578,7 @@ export function walkPlan (plan, { media = null, cursorInfo, nowMs, fromKey, unti
   let missedSlot = null
   pastCandidates.forEach(({ slot, phase, start }, i) => {
     if (i === pastCandidates.length - 1) {
-      const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : slot.span
+      const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : (slot.span || 1)
       const ready = readyCountFrom(media, start, maxSpan, totalEps, slot.evalMs, nowMs)
       missedSlot = {
         ...slot,
@@ -612,7 +616,7 @@ export function walkPlan (plan, { media = null, cursorInfo, nowMs, fromKey, unti
       continue
     }
     const start = slot.action === 'partial' && slot.epStart != null ? Math.max(slot.epStart, cursor) : cursor
-    const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : slot.span
+    const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : (slot.span || 1)
     const ready = readyCountFrom(media, start, maxSpan, totalEps, slot.evalMs, nowMs)
     const entry = {
       ...slot,
@@ -621,11 +625,11 @@ export function walkPlan (plan, { media = null, cursorInfo, nowMs, fromKey, unti
       epStart: start,
       epEnd: ready > 0 ? start + ready - 1 : start,
       readyCount: ready,
-      consumed: ready,
+      consumed: slot.anyEpisodes ? 0 : ready,
       episodeAirsAtMs: episodeAirsAtMs(media, start, nowMs)
     }
     out.push(entry)
-    if (ready > 0) cursor = Math.max(cursor, entry.epEnd + 1)
+    if (ready > 0 && !slot.anyEpisodes) cursor = Math.max(cursor, entry.epEnd + 1)
   }
   if (finishedAt(cursor)) finished = true
 
@@ -739,6 +743,7 @@ export function projectCalendarRange (o) {
         chip: s.state === 'missed' ? 'missed' : null,
         epStart: s.epStart ?? null,
         epEnd: s.epEnd ?? null,
+        anyEpisodes: Boolean(s.anyEpisodes),
         readyCount: s.readyCount || 0,
         airedBySlot: (s.readyCount || 0) > 0,
         airedNow,
@@ -800,7 +805,7 @@ export function carrySlotMeta (ex, key, action, plan) {
     out.toTime = ex?.toTime !== undefined ? ex.toTime : (plan?.time ?? null)
   } else if (action === 'partial') {
     if (ex?.toTime !== undefined) out.toTime = ex.toTime
-    if (String(key).startsWith('add:') && ex?.episodes != null) out.episodes = ex.episodes
+    if (String(key).startsWith('add:') && ex?.episodes !== undefined) out.episodes = ex.episodes
   }
   return out
 }
@@ -834,6 +839,7 @@ export function listProgressTransition ({ plan, media = null, liveProgress, prev
   if (source === 'remote' || prevSeen == null || live <= Number(prevSeen)) return { lastSeen: live }
   const prev = Number(prevSeen)
   const at = Number(eventMs) > 0 ? Number(eventMs) : nowMs
+  const atKey = localDateKey(at)
   const exceptions = plan.exceptions || {}
   for (const [key, ex] of Object.entries(exceptions)) {
     if (!ex || (ex.action !== 'done' && ex.action !== 'partial')) continue
@@ -841,6 +847,13 @@ export function listProgressTransition ({ plan, media = null, liveProgress, prev
     const exEnd = Number(ex.epEnd)
     if (ex.action === 'done') {
       if (exStart <= live && exEnd >= live) return { lastSeen: live }
+      const doneSlot = buildSlot(plan, key, ex)
+      if (doneSlot?.anyEpisodes && doneSlot.dateKey === atKey && exStart > 0 && live > exEnd && exStart <= live) {
+        return {
+          lastSeen: live,
+          stamp: { exKey: key, exception: { ...carrySlotMeta(ex, key, 'done', plan), epStart: exStart, epEnd: live, updatedAt: nextFieldTimestamp(plan, ex.updatedAt, nowMs) } }
+        }
+      }
       continue
     }
     if (prev < exEnd && live >= exEnd) {
@@ -853,12 +866,13 @@ export function listProgressTransition ({ plan, media = null, liveProgress, prev
   }
   const slot = slotForEvent(plan, media, prev + 1, at)
   if (!slot || live < slot.epStart) return { lastSeen: live }
-  const action = live >= slot.epEnd ? 'done' : 'partial'
+  const epEnd = slot.anyEpisodes ? Math.max(slot.epEnd, live) : slot.epEnd
+  const action = live >= epEnd ? 'done' : 'partial'
   const ex = exceptions[slot.exKey]
   const epStart = ex?.action === 'partial' && ex.epStart != null ? Math.min(Number(ex.epStart), slot.epStart) : slot.epStart
   return {
     lastSeen: live,
-    stamp: { exKey: slot.exKey, exception: { ...carrySlotMeta(ex, slot.exKey, action, plan), epStart, epEnd: slot.epEnd, updatedAt: nextFieldTimestamp(plan, ex?.updatedAt, nowMs) } }
+    stamp: { exKey: slot.exKey, exception: { ...carrySlotMeta(ex, slot.exKey, action, plan), epStart, epEnd, updatedAt: nextFieldTimestamp(plan, ex?.updatedAt, nowMs) } }
   }
 }
 
@@ -923,21 +937,44 @@ export function matchPlaybackToSession (o) {
     const scanStart = Math.max(slot.epStart, next)
     let ep = scanStart
     const matched = []
-    while (ep <= slot.epEnd && qualifies(ep)) { matched.push(ep); ep++ }
+    while (qualifies(ep) && (slot.anyEpisodes ? (ep === scanStart || localDateKey(Number(records[ep].updatedAt)) === slot.dateKey) : ep <= slot.epEnd)) {
+      matched.push(ep)
+      ep++
+    }
     if (!matched.length) return null
-    const action = ep > slot.epEnd ? 'done' : 'partial'
+    const epEnd = slot.anyEpisodes ? matched[matched.length - 1] : slot.epEnd
+    const action = slot.anyEpisodes || ep > slot.epEnd ? 'done' : 'partial'
     const ex = plan.exceptions?.[slot.exKey]
     const epStart = ex?.action === 'partial' && ex.epStart != null ? Math.min(Number(ex.epStart), slot.epStart) : slot.epStart
     return {
       kind: action,
       nextEpisode: ep,
       matched,
-      stamp: { exKey: slot.exKey, exception: { ...carrySlotMeta(ex, slot.exKey, action, plan), epStart, epEnd: slot.epEnd, updatedAt: nextFieldTimestamp(plan, ex?.updatedAt, eventMs) } }
+      stamp: { exKey: slot.exKey, exception: { ...carrySlotMeta(ex, slot.exKey, action, plan), epStart, epEnd, updatedAt: nextFieldTimestamp(plan, ex?.updatedAt, eventMs) } }
+    }
+  }
+  const dayKey = localDateKey(eventMs)
+  for (const [key, ex] of Object.entries(plan.exceptions || {})) {
+    if (ex?.action !== 'done' || !(Number(ex.epStart) > 0) || !(Number(ex.epEnd) > 0)) continue
+    const doneSlot = buildSlot(plan, key, ex)
+    if (!doneSlot?.anyEpisodes || doneSlot.dateKey !== dayKey || Number(ex.epEnd) !== next - 1) continue
+    let ep = next
+    const matched = []
+    while (qualifies(ep) && (ep === next || localDateKey(Number(records[ep].updatedAt)) === dayKey)) {
+      matched.push(ep)
+      ep++
+    }
+    if (!matched.length) break
+    const epEnd = matched[matched.length - 1]
+    return {
+      kind: 'done',
+      nextEpisode: ep,
+      matched,
+      stamp: { exKey: key, exception: { ...carrySlotMeta(ex, key, 'done', plan), epStart: Number(ex.epStart), epEnd, updatedAt: nextFieldTimestamp(plan, ex.updatedAt, eventMs) } }
     }
   }
   if (o.isGroup) return null
   // A solo watch on a day without a session moves the next episode on, counting only that day's watches.
-  const dayKey = localDateKey(eventMs)
   let ep = next
   const matched = []
   while (qualifies(ep) && localDateKey(Number(records[ep].updatedAt)) === dayKey) { matched.push(ep); ep++ }
@@ -949,14 +986,17 @@ export function matchPlaybackToSession (o) {
 // Words: reminders and copied text
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** "Episode 5", "Episodes 5-6", "Movie" (list episodes shifted by the Episode 0 offset). */
+/** "Episode 5", "Episode 5+", "Episodes 5-6", "Movie" (list episodes shifted by the Episode 0 offset). */
 export function episodeWords (entry, { movie = false } = {}) {
   if (movie) return 'Movie'
   if (entry?.epStart == null) return ''
   const z = Number(entry.zeroOffset) === 1 ? 1 : 0
   const a = entry.epStart - z
   const b = (entry.epEnd ?? entry.epStart) - z
-  return b > a ? `Episodes ${a}-${b}` : `Episode ${a}`
+  if (b > a) return `Episodes ${a}-${b}`
+  const totalEps = totalEpisodesOf(entry.media, entry.plan)
+  if (entry.anyEpisodes && entry.state !== 'done' && (totalEps == null || entry.epStart < totalEps)) return `Episode ${a}+`
+  return `Episode ${a}`
 }
 
 /**

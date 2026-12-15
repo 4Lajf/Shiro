@@ -1,7 +1,7 @@
 /**
- * Pure, import-free helpers for Shiru's unified Anime Notes system.
- * Notes live in ONE single place: `media.mediaListEntry.notes` (AniList `notes`,
- * MyAnimeList `comments`, or LocalList `notes`). No side stores, no split-brain.
+ * Pure, import-free helpers for Shiru's in-app Anime Notes system.
+ * In-app notes are kept locally in Shiru (`shiru-local-anime-notes`) and are strictly
+ * separate from AniList `notes`, MyAnimeList `comments`, and LocalList list-entry `notes`.
  *
  * Plain text format:
  *   First non-empty line = short badge label (e.g. "With Sarah", "With Alex, Sam")
@@ -34,30 +34,14 @@ export function normalizeNoteKey (label) {
 }
 
 /**
- * Read the raw plain-text note from any media object.
- * @param {any} media
+ * Read the raw plain-text in-app note from a note entry or record.
+ * @param {any} item
  * @returns {string}
  */
-export function noteOf (media) {
-  const raw = media?.mediaListEntry?.notes
+export function noteOf (item) {
+  if (typeof item === 'string') return item
+  const raw = item?.text ?? item?.notes ?? item?.mediaListEntry?.notes
   return typeof raw === 'string' ? raw : ''
-}
-
-/**
- * Resolve the effective live note for a show across its own prop, mediaCache entry, and local unlisted-note fallback.
- * Preserves an unlisted local note if the show is later added to a list with an empty `notes: ''` while still ensuring
- * an explicit clear (where localText is absent and cachedNotes is `''`) never falls back to a stale prop `own`.
- * @param {{ own?: string, cachedNotes?: unknown, localText?: unknown }} input
- * @returns {string}
- */
-export function resolveLiveNote ({ own = '', cachedNotes, localText } = {}) {
-  const localStr = typeof localText === 'string' ? localText : ''
-  if (cachedNotes !== undefined) {
-    const cachedStr = typeof cachedNotes === 'string' ? cachedNotes : ''
-    return cachedStr || localStr
-  }
-  if (own) return own
-  return localStr
 }
 
 /**
@@ -95,7 +79,7 @@ export function parseAnimeNote (raw) {
 }
 
 /**
- * Compose a label and optional details back into clean plain text suitable for AniList/MAL/LocalList.
+ * Compose a label and optional details back into clean plain text for Shiru's in-app notes.
  * @param {string} label
  * @param {string} [details]
  * @returns {string}
@@ -146,7 +130,7 @@ export function collectKnownNoteLabels (medias, { limit = 12 } = {}) {
     }
     const parsed = parseAnimeNote(noteOf(media))
     if (!parsed.key) continue
-    const updatedAt = Number(media?.mediaListEntry?.updatedAt) || 0
+    const updatedAt = Number(media?.updatedAt ?? media?.mediaListEntry?.updatedAt) || 0
     const prev = counts.get(parsed.key)
     if (prev) {
       prev.count += 1
@@ -166,37 +150,6 @@ export function collectKnownNoteLabels (medias, { limit = 12 } = {}) {
     count: item.count,
     hue: noteHueFor(item.label)
   }))
-}
-
-/**
- * Build the `Helper.entry` variables payload to save a note while preserving every other list field.
- * If the show is not on any list yet, places it in PLANNING so the note lives in the single list store.
- * @param {any} media
- * @param {string} nextNoteText
- * @param {{ isAniAuth?: boolean }} [opts]
- */
-export function buildNoteVariables (media, nextNoteText, { isAniAuth = false } = {}) {
-  const entry = media?.mediaListEntry || null
-  const status = entry?.status || 'PLANNING'
-  const rawScore = Number(entry?.score) || 0
-  const lists = Array.isArray(entry?.customLists)
-    ? entry.customLists.filter((l) => l && l.enabled).map((l) => l.name)
-    : []
-  /** @type {Record<string, any>} */
-  const variables = {
-    id: media?.id,
-    idMal: media?.idMal,
-    status,
-    episode: Number(entry?.progress) || 0,
-    score: isAniAuth ? Math.round(rawScore * 10) : rawScore,
-    repeat: Number(entry?.repeat) || 0,
-    lists,
-    notes: String(nextNoteText || '').slice(0, MAX_NOTE_LENGTH)
-  }
-  if (entry?.startedAt?.year) variables.startedAt = entry.startedAt
-  if (entry?.completedAt?.year) variables.completedAt = entry.completedAt
-  if (typeof entry?.private === 'boolean') variables.private = entry.private
-  return variables
 }
 
 const DEFAULT_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' })

@@ -251,7 +251,7 @@ t.nzbAnswer = { ok: true }
   fresh()
   res = await enqueueCandidate({ item: post, target, event, served })
   assert.deepEqual([res.ok, res.usenetDownloaded, handed()], [true, true, 0], 'downloaded by the app itself; no program was asked')
-  assert.deepEqual(t.directs, [{ nzbUrl: t.nzbUrl, provider: account, destDir: 'D:/Downloads', name: post.title, selection: { automatic: true } }], 'the same call the release window makes, with no proven files: the post\'s videos and what belongs to them')
+  assert.deepEqual(t.directs, [{ nzbUrl: t.nzbUrl, provider: account, destDir: 'D:/Downloads', name: post.title, selection: { automatic: true, episodes: [3], seasonHint: 2 } }], 'with no proven files, passes automatic + target episode + seasonHint so multi-video NZB packs narrow to the target episode')
   assert.deepEqual([lastRow().status, lastRow().reason, lastRow().detail, lastRow().anilistId, lastRow().episode, lastRow().title, lastRow().link, lastRow().nzbJob],
     ['ready', 'usenet_downloaded', { cause: 'usenet_downloaded', path: 'D:/Downloads/Show - 03.mkv' }, 7, 3, post.title, t.nzbUrl, null], 'the episode is ready, and the record says where the file is')
   assert.deepEqual(t.seen.at(-1), { infoHash: HASH, title: post.title, anilistId: 7, episode: 3 })
@@ -290,6 +290,19 @@ t.nzbAnswer = { ok: true }
     assert.deepEqual(lastRow(), failedRow({ cause }, { group: 'Group', title: post.title, link: t.nzbUrl, ...(remembered ? { nzbFailed: ['nzb:amenzb:older', 'nzb:amenzb:post-9'] } : {}) }), reason)
     assert.notEqual(enqueueCauseInfo(cause).label, enqueueCauseInfo('no such cause').label, `${cause} has its own words`)
   }
+  // Host-only provider (missing user) is NOT ready for built-in NNTP, so it falls back to the external Usenet client when configured.
+  fresh()
+  t.seasonalSettings.usenet = {
+    enabled: true,
+    provider: { host: 'news.example', user: '', pass: '' },
+    client: 'sabnzbd',
+    clientUrl: 'http://127.0.0.1:8080',
+    clientApiKey: 'secret-key'
+  }
+  t.nzbAnswer = { ok: true, id: 'sab-99' }
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.ok, t.directs.length, handed()], [true, 0, 1], 'host-only NNTP provider skips built-in direct and falls back to SABnzbd')
+  t.seasonalSettings.usenet = onlyAccount
   fresh()
   t.directThrows = true
   res = await enqueueCandidate({ item: post, target, event, served })
@@ -339,9 +352,9 @@ for (const trust of [{}, { trusted: false, trustedBy: null }, { trusted: true, t
 // videos and what belongs to them (nzbSelection.js; security audit 2026-11-12: the whole post went over, a program included).
 // With proven files it names exactly those.
 res = await enqueueCandidate({ item: nzb, target, event, served: {} })
-assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true })
+assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true, episodes: [3] })
 res = await enqueueCandidate({ item: nzb, target, event, served: { selectedFiles: [] } })
-assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true })
+assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true, episodes: [3] })
 t.nzbSelection = { files: ['[Group] Show - 03.mkv'], archive: false } // what nzbDelivery.js reads out of the served files (its own test covers the reading)
 res = await enqueueCandidate({ item: nzb, target, event, served: { selectedFiles: [{ index: 0, path: 'Show/[Group] Show - 03.mkv' }] } })
 assert.deepEqual(t.nzbs.at(-1).selection, { files: ['[Group] Show - 03.mkv'], archive: false })

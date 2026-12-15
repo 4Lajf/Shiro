@@ -105,6 +105,6 @@
     max-width: calc(var(--card-w) + 2rem);
     font-size: 1.2rem;
     font-weight: 600;
-    color: rgba(232, 232, 234, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
   }
 </style>

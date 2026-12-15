@@ -54,31 +54,31 @@
     height: 3.2rem;
     padding: 0 1.1rem;
     border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.04);
-    color: #fff;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.09);
+    background: hsla(var(--white-color-hsl), 0.04);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     outline: none;
   }
   .kit-search:focus {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: hsla(var(--white-color-hsl), 0.07);
+    border-color: hsla(var(--white-color-hsl), 0.2);
   }
   .kit-count {
     font-size: 1.2rem;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
     font-variant-numeric: tabular-nums;
   }
   .kit-frame {
     min-height: 0;
     border-radius: 0.65rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.02);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: hsla(var(--white-color-hsl), 0.02);
   }
   .kit-row {
     gap: 1rem;
     padding: 0.9rem 1.2rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.05);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.05);
     font-size: 1.3rem;
     transition: background-color 0.12s ease;
   }
@@ -86,7 +86,7 @@
     border-top: 0;
   }
   .kit-row:hover {
-    background: rgba(255, 255, 255, 0.035);
+    background: hsla(var(--white-color-hsl), 0.035);
   }
   .kit-action-btn {
     height: 2.7rem;
@@ -123,41 +123,41 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    background: rgba(255, 255, 255, 0.07);
-    color: rgba(232, 232, 234, 0.78);
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsla(var(--white-color-hsl), 0.78);
   }
   .kind-error {
-    background: hsla(352, 72%, 44%, 0.22);
-    color: hsl(352, 92%, 74%);
+    background: hsla(var(--danger-fill-hsl), 0.22);
+    color: var(--danger-ink);
   }
   .kind-warning {
-    background: hsla(40, 82%, 46%, 0.2);
-    color: hsl(42, 95%, 72%);
+    background: hsla(var(--warning-color-hsl), 0.2);
+    color: var(--warning-color);
   }
   .kind-success {
-    background: hsla(142, 60%, 38%, 0.2);
-    color: hsl(142, 72%, 68%);
+    background: hsla(var(--completed-hsl), 0.2);
+    color: var(--completed-color);
   }
   .kind-info {
-    background: rgba(61, 180, 242, 0.16);
-    background: color-mix(in srgb, var(--current-color, #3db4f2) 16%, transparent);
-    color: var(--current-color, #3db4f2);
+    background: hsla(var(--white-color-hsl), 0.12);
+    background: color-mix(in srgb, var(--current-color) 16%, transparent);
+    color: var(--current-color);
   }
   .row-title {
     font-weight: 600;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.35;
   }
   .row-desc {
     margin-top: 0.2rem;
-    color: rgba(232, 232, 234, 0.66);
+    color: hsla(var(--white-color-hsl), 0.66);
     line-height: 1.4;
   }
   .where {
     margin-top: 0.3rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 1.1rem;
-    color: rgba(232, 232, 234, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
   }
   .min-w-0 { min-width: 0; }
 </style>

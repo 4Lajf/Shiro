@@ -22,8 +22,11 @@
   --ctx-menu-font-size: 1.6rem;
   --ctx-menu-hint-size: 1.35rem;
   --ctx-menu-icon-size: 1.8rem;
-  /* High-contrast danger ink and border across Dark, AMOLED, Phone, and TV surfaces (>= 6.8:1 on cards, >= 7.5:1 on page). */
+  /* High-contrast danger ink, fill, and border across Dark, AMOLED, Phone, and TV surfaces (>= 6.8:1 on cards, >= 7.5:1 on page). */
   --danger-ink: hsl(352, 90%, 76%);
+  --danger-fill-hsl: 352, 68%, 42%;
+  --danger-fill: hsl(var(--danger-fill-hsl));
+  --danger-fill-hover: hsl(352, 74%, 48%);
   --danger-border: hsla(352, 74%, 58%, 0.36);
   /* Native window-controls overlay height (Windows 11 draws caption buttons >=32px tall even when 28 is requested) + breathing room. */
   --titlebar-height: max(env(titlebar-area-height, 28px), 32px);
@@ -52,6 +55,7 @@
    focus shadow tokens are set back to the unfocused look here. */
 :root {
   --dm-button-border-color: transparent;
+  --dm-badge-border-color: transparent;
   --dm-button-link-text-color: hsla(var(--white-color-hsl), 0.78);
   --dm-button-link-text-color-hover: hsl(var(--white-color-hsl));
   --dm-button-link-text-color-focus: hsl(var(--white-color-hsl));
@@ -61,6 +65,8 @@
   --dm-button-primary-box-shadow-focus: var(--dm-button-primary-box-shadow);
   --dm-button-success-box-shadow-focus: var(--dm-button-success-box-shadow);
   --dm-button-secondary-box-shadow-focus: var(--dm-button-secondary-box-shadow);
+  --dm-button-danger-bg-color: var(--danger-fill);
+  --dm-button-danger-bg-color-hover: var(--danger-fill-hover);
   --dm-button-danger-box-shadow-focus: var(--dm-button-danger-box-shadow);
   --dm-input-box-shadow-focus: var(--dm-input-box-shadow);
   --dm-input-invalid-box-shadow-focus: var(--dm-input-invalid-box-shadow);
@@ -68,6 +74,46 @@
   --dm-checkbox-border-color-checked: var(--tertiary-color);
   --dm-checkbox-box-shadow-checked-focus: none;
   --dm-modal-close-box-shadow-focus: var(--dm-modal-close-box-shadow);
+}
+
+/* High-contrast semantic foreground utilities across both Dark and AMOLED themes (>= 6.8:1). */
+.text-danger {
+  color: var(--danger-ink) !important;
+}
+.text-success {
+  color: var(--completed-color) !important;
+}
+.text-warning {
+  color: var(--warning-color) !important;
+}
+.text-very-muted {
+  color: hsla(var(--white-color-hsl), 0.38) !important;
+}
+
+/* Quiet Settings buttons shared by SettingsScene in UI Kit so previews match SettingsPage. */
+.settings-quiet-buttons .btn.btn-primary:not(:focus-visible),
+.settings-quiet-buttons .btn.btn-danger:not(:focus-visible),
+.settings-quiet-buttons .btn.btn-secondary:not(:focus-visible) {
+  box-shadow: none !important;
+}
+.settings-quiet-buttons .btn.btn-primary,
+.settings-quiet-buttons .btn.btn-danger,
+.settings-quiet-buttons .btn.btn-secondary {
+  background-color: hsla(var(--white-color-hsl), 0.07) !important;
+  border-color: transparent !important;
+  color: var(--dm-base-text-color) !important;
+}
+.settings-quiet-buttons .btn.btn-danger {
+  color: var(--danger-ink) !important;
+}
+.settings-quiet-buttons .btn.btn-primary:not(:disabled):hover,
+.settings-quiet-buttons .btn.btn-secondary:not(:disabled):hover {
+  background-color: hsla(var(--white-color-hsl), 0.12) !important;
+  color: var(--white-color) !important;
+}
+.settings-quiet-buttons .btn.btn-danger:not(:disabled):hover {
+  background-color: hsla(var(--white-color-hsl), 0.12) !important;
+  color: var(--danger-ink) !important;
 }
 
 /* Content fades in where it loads, without moving (over css.css's .load-in; a later @keyframes of the same name wins). */
@@ -146,7 +192,7 @@
 }
 .shiru-hover-tip strong {
   font-weight: 700;
-  color: #fff;
+  color: hsl(var(--white-color-hsl));
 }
 .shiru-hover-tip > div + div {
   margin-top: 0.25rem;
@@ -161,9 +207,9 @@
   font-size: 1.5rem;
   padding: 0.65rem 1.15rem;
   border: none;
-  border-radius: var(--tip-radius, 0.4rem);
-  background: var(--dark-color, #17191c);
-  box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, 0.72);
+  border-radius: var(--tip-radius);
+  background: var(--dark-color);
+  box-shadow: 0 1rem 2.4rem hsla(var(--black-color-hsl), 0.72);
   animation: none !important;
 }
 @media (hover: none) and (pointer: none) {
@@ -219,6 +265,18 @@
   width: 100%;
   aspect-ratio: 230 / 331;
   min-height: 0;
+}
+@supports not (aspect-ratio: 1) {
+  .poster-box {
+    position: relative;
+    height: 0;
+    padding-top: 143.91%;
+  }
+  .poster-box > img {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
 }
 .poster-box > img {
   vertical-align: top;
@@ -287,15 +345,15 @@
   transition: background 0.12s ease;
 }
 .card-menu-item.danger:not(:disabled) {
-  color: var(--danger-ink, hsl(352, 90%, 76%));
+  color: var(--danger-ink);
 }
 @media (hover: hover) {
   .card-menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
     scale: 1 !important;
   }
   .card-menu-item.danger:hover:not(:disabled) {
-    background: hsla(352, 70%, 44%, 0.22);
+    background: hsla(var(--danger-fill-hsl), 0.22);
     color: hsl(var(--white-color-hsl));
   }
 }
@@ -305,20 +363,21 @@
 }
 /* Native Android TV context menus: dark scrim backdrop, clean surface elevation, and Tier 5 inverted white row highlight. */
 :root.tv .menu-backdrop {
-  background: rgba(6, 8, 12, 0.62);
+  background: hsla(var(--black-color-hsl), 0.62);
 }
 :root.tv .card-menu {
   padding: 0.9rem;
   border-radius: var(--ctx-menu-radius, 0.8rem);
-  background: var(--tip-bg, var(--dark-color-light));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 1.8rem 4.2rem rgba(0, 0, 0, 0.78);
+  background: var(--tip-bg);
+  border: 1px solid hsla(var(--white-color-hsl), 0.14);
+  box-shadow: 0 1.8rem 4.2rem hsla(var(--black-color-hsl), 0.78);
 }
 :root.tv .card-menu-item {
   border-radius: var(--ctx-menu-item-radius, 0.5rem);
   transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
 }
-:root.tv .card-menu-item:focus:not(:disabled) {
+:root.tv .card-menu-item:focus:not(:disabled),
+:root.gamepad-nav .card-menu-item:focus:not(:disabled) {
   outline: none !important;
   box-shadow: none !important;
   background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -326,25 +385,34 @@
   transform: none;
 }
 :root.tv .card-menu-item:focus:not(:disabled) .menu-icon,
-:root.tv .card-menu-item:focus:not(:disabled) .menu-chevron {
+:root.tv .card-menu-item:focus:not(:disabled) .menu-chevron,
+:root.gamepad-nav .card-menu-item:focus:not(:disabled) .menu-icon,
+:root.gamepad-nav .card-menu-item:focus:not(:disabled) .menu-chevron {
   color: var(--tv-ink-focus, #0e1015) !important;
   opacity: 1;
 }
 :root.tv .card-menu-item:focus:not(:disabled) .menu-gesture,
-:root.tv .card-menu-item:focus:not(:disabled) .menu-item-value {
+:root.tv .card-menu-item:focus:not(:disabled) .menu-item-value,
+:root.gamepad-nav .card-menu-item:focus:not(:disabled) .menu-gesture,
+:root.gamepad-nav .card-menu-item:focus:not(:disabled) .menu-item-value {
   color: rgba(14, 16, 21, 0.68) !important;
 }
-:root.tv .card-menu-item.danger:focus:not(:disabled) {
+:root.tv .card-menu-item.danger:focus:not(:disabled),
+:root.gamepad-nav .card-menu-item.danger:focus:not(:disabled) {
   background: #e53953 !important;
   color: #ffffff !important;
 }
 :root.tv .card-menu-item.danger:focus:not(:disabled) .menu-icon,
-:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-chevron {
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-chevron,
+:root.gamepad-nav .card-menu-item.danger:focus:not(:disabled) .menu-icon,
+:root.gamepad-nav .card-menu-item.danger:focus:not(:disabled) .menu-chevron {
   color: #ffffff !important;
 }
 :root.tv .card-menu-item.danger:focus:not(:disabled) .menu-gesture,
-:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-item-value {
-  color: rgba(255, 255, 255, 0.85) !important;
+:root.tv .card-menu-item.danger:focus:not(:disabled) .menu-item-value,
+:root.gamepad-nav .card-menu-item.danger:focus:not(:disabled) .menu-gesture,
+:root.gamepad-nav .card-menu-item.danger:focus:not(:disabled) .menu-item-value {
+  color: hsla(var(--white-color-hsl), 0.85) !important;
 }
 .card-menu .menu-icon {
   width: var(--ctx-menu-icon-size);
@@ -523,7 +591,7 @@ input[type='number']::-webkit-outer-spin-button {
   overscroll-behavior: contain;
   outline: none;
 }
-.menu-panel .menu-list:focus-visible {
+:root:not(.tv):not(.gamepad-nav) .menu-panel .menu-list:focus-visible {
   box-shadow: none !important;
 }
 .menu-panel .menu-group {
@@ -553,8 +621,9 @@ input[type='number']::-webkit-outer-spin-button {
   font-variant-numeric: tabular-nums;
   text-align: left;
 }
+.menu-panel .menu-item,
 .menu-panel .menu-item:hover {
-  scale: 1;
+  scale: 1 !important;
 }
 .menu-panel .menu-item:disabled {
   opacity: 0.4;
@@ -586,7 +655,7 @@ input[type='number']::-webkit-outer-spin-button {
   border: 0;
   border-radius: 0.4rem;
   background: var(--phone-surface-2, var(--dark-color-very-light));
-  box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px hsla(var(--black-color-hsl), 0.55);
   scrollbar-width: none;
 }
 :root.phone .menu-panel::-webkit-scrollbar,
@@ -648,17 +717,21 @@ input[type='number']::-webkit-outer-spin-button {
   width: 16px;
   height: 16px;
 }
-:root.tv .menu-panel .menu-list:focus {
+:root.tv .menu-panel .menu-list:focus,
+:root.gamepad-nav .menu-panel .menu-list:focus {
   outline: none !important;
   box-shadow: none !important;
+  background: transparent !important;
 }
-:root.tv .menu-panel .menu-item.active {
+:root.tv .menu-panel .menu-item.active,
+:root.gamepad-nav .menu-panel .menu-item.active {
   background: var(--tv-surface-focus, #f4f6fb) !important;
   color: var(--tv-ink-focus, #0e1015) !important;
   box-shadow: none !important;
   outline: none !important;
 }
-:root.tv .menu-panel .menu-item.active .menu-check {
+:root.tv .menu-panel .menu-item.active .menu-check,
+:root.gamepad-nav .menu-panel .menu-item.active .menu-check {
   color: var(--tv-ink-focus, #0e1015) !important;
 }
 @media (prefers-reduced-motion: reduce) {

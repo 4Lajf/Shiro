@@ -155,7 +155,7 @@ export function createRemoteHostServer (opts = {}) {
   let exposeMode = sanitizeExposeMode(opts.exposeMode || 'lan')
   let serverName = String(opts.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
   let token = String(opts.token || '').trim() || generateRemoteToken()
-  let allowRemoteDelete = opts.allowRemoteDelete === true
+  let allowRemoteDelete = opts.allowRemoteDelete !== false
 
   const detectNetwork = opts.detectNetwork || detectNetworkAddresses
   const nowFn = opts.nowFn || (() => Date.now())

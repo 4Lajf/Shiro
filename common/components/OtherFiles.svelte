@@ -65,7 +65,7 @@
   }
   .other-head,
   .other-more {
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     padding: 0.2rem 0;
   }
   .other-list {
@@ -82,7 +82,7 @@
   /* Not "muted": the app's own sheet has a rule of that name (css.css: a grey with !important, and the highlight colour on hover). */
   .other-row.left-out .other-name,
   .other-row.left-out .other-status {
-    color: rgba(255, 255, 255, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .other-name {
     flex: 1;
@@ -94,13 +94,13 @@
   .other-kind {
     width: 7rem;
     flex-shrink: 0;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
   }
   .other-size {
     width: 7rem;
     flex-shrink: 0;
     text-align: right;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     font-variant-numeric: tabular-nums;
   }
   .other-status {
@@ -122,9 +122,29 @@
     font-size: 1.2rem;
   }
   @media (max-width: 720px) {
+    .other-row {
+      flex-wrap: wrap;
+      row-gap: 0.35rem;
+      column-gap: 0.7rem;
+      padding: 0.45rem 0;
+    }
+    .other-name {
+      flex: 1 0 100%;
+    }
     .other-kind,
     .other-size {
-      display: none;
+      width: auto;
+      text-align: left;
+      font-size: 1.15rem;
     }
+    .other-action {
+      margin-left: auto;
+    }
+  }
+  :global(:root.phone:not(.tv)) .other-action,
+  :global(:root.phone:not(.tv)) .other-ask button {
+    min-height: var(--phone-touch-min, 36px);
+    height: auto;
+    padding: 0 12px;
   }
 </style>

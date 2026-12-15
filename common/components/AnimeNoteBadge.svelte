@@ -5,7 +5,6 @@
   // the note editor.
   import { PencilLine, Plus } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import Helper from '@/modules/providers/helper.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, noteHueFor, openNoteEditor } from '@/modules/animeNotes.js'
 
   /** @type {any} */
@@ -26,13 +25,13 @@
   const TIP_LINES = 6
   const TIP_LINE_LENGTH = 90
 
-  // Read again whenever a note is saved anywhere in the app, so every chip of the show changes at once.
-  $: raw = note || ($notesVersion, media?.mediaListEntry?.notes, liveNoteOf(media))
+  // Read again whenever an in-app note is saved anywhere in the app, so every chip of the show changes at once.
+  $: raw = note || ($notesVersion, liveNoteOf(media))
   $: parsed = parseAnimeNote(raw)
   $: present = !!parsed.label
   $: hue = noteHueFor(parsed.label)
-  // A show the app cannot link to AniList (the Library's note on it) has no entry of its own to keep a note in.
-  $: canEdit = interactive && !!media?.id && !media.unlinked && Helper.keepsList()
+  // A show the app cannot link to AniList (the Library's note on it) has no id to key an in-app note on.
+  $: canEdit = interactive && !!media?.id && !media.unlinked
 
   /** The whole note for the hover text: its label in bold, then its other lines. */
   function tipOf (noteParts) {
@@ -180,14 +179,16 @@
   :global(:root.tv) .anime-note.is-button {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .anime-note.is-button:focus {
+  :global(:root.tv) .anime-note.is-button:focus,
+  :global(:root.gamepad-nav) .anime-note.is-button:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
-  :global(:root.tv) .anime-note.is-button:focus :global(.note-edit-icon) {
+  :global(:root.tv) .anime-note.is-button:focus :global(.note-edit-icon),
+  :global(:root.gamepad-nav) .anime-note.is-button:focus :global(.note-edit-icon) {
     opacity: 0.85;
   }
   /* Phone: fixed integer px sizing, flush-left alignment, 44px touch target on interactive button via ::after. */

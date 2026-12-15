@@ -73,7 +73,7 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
       const other = dupe === entry ? prev : entry
       dupe.title = cleanTitle(entry.title)
       dupe.link = entry.link
-      dupe.id ??= entry.id
+      if (dupe.id == null) dupe.id = entry.id
       // Merge peers from both sides before overwriting — accuracy winner is not
       // always the better swarm measurement (SeaDex high accuracy + null seeds).
       dupe.seeders = mergePeerSeeders(dupe, other)
@@ -84,15 +84,15 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
         if (b == null) return a
         return Math.max(a, b)
       })()
-      dupe.downloads ||= entry.downloads
-      dupe.accuracy ??= entry.accuracy
-      dupe.size ||= entry.size
-      dupe.date ||= entry.date
-      dupe.type ??= entry.type
-      dupe.trusted ||= entry.trusted
-      dupe.remake ||= entry.remake
-      dupe.seadex ||= entry.seadex || other.seadex
-      dupe.seadexBest ||= entry.seadexBest || other.seadexBest
+      if (!dupe.downloads) dupe.downloads = entry.downloads
+      if (dupe.accuracy == null) dupe.accuracy = entry.accuracy
+      if (!dupe.size) dupe.size = entry.size
+      if (!dupe.date) dupe.date = entry.date
+      if (dupe.type == null) dupe.type = entry.type
+      if (!dupe.trusted) dupe.trusted = entry.trusted
+      if (!dupe.remake) dupe.remake = entry.remake
+      if (!dupe.seadex) dupe.seadex = entry.seadex || other.seadex
+      if (!dupe.seadexBest) dupe.seadexBest = entry.seadexBest || other.seadexBest
       if (typeof entry.qualityScore === 'number') {
         dupe.qualityScore = Math.max(dupe.qualityScore || 0, entry.qualityScore)
       }
@@ -108,7 +108,7 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
       entry.leechers = normalizePeerCount(entry.leechers)
       // Completed is what a source or tracker stated; unknown stays null, never an invented 0 (owner).
       entry.downloads = entry.downloads == null || entry.downloads === '' || !Number.isSafeInteger(Number(entry.downloads)) || Number(entry.downloads) < 0 ? null : Number(entry.downloads)
-      entry.date ||= new Date(Date.now() - 1_000).toUTCString()
+      if (!entry.date) entry.date = new Date(Date.now() - 1_000).toUTCString()
       deduped[key] = entry
     }
   }

@@ -65,7 +65,7 @@ export async function reportWrongEpisode ({ mediaId, episode, hashes = null } = 
   /** @type {'taking' | 'choose' | 'none'} */
   let outcome = 'none'
   try {
-    const res = await retryGrab({ anilistId: show, episode: ep })
+    const res = await retryGrab({ anilistId: show, episode: ep, media })
     if (res?.picker) {
       outcome = 'choose'
       toast.message(title, { description: `${reportedLine('choose', { downloads: wrong.length })} ${reasonLabel(res.picker.reason)}`.trim(), duration: 12_000 })

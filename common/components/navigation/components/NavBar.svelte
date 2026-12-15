@@ -8,6 +8,7 @@
   import { settings } from '@/modules/settings.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { unreadCount } from '@/modules/notification/manager.js'
   import { Bell, Menu, X } from 'lucide-svelte'
   import { onMount, onDestroy } from 'svelte'
@@ -73,11 +74,11 @@
    * @type {string[]}
    */
   const PHONE_PRIMARY_TABS = [page.HOME, page.TORRENT_MANAGER, page.SEARCH, page.SCHEDULE]
-  const PHONE_DRAWER_ORDER = [modal.PROFILE, modal.NOTIFICATIONS, page.WATCH_TOGETHER, page.SETTINGS, page.UI_SHOWCASE, 'UPDATE_DOWNLOADING', 'UPDATE_READY', 'DONATE']
+  const PHONE_DRAWER_ORDER = [modal.ANIME_DETAILS, modal.PROFILE, modal.NOTIFICATIONS, page.WATCH_TOGETHER, page.SETTINGS, page.UI_SHOWCASE, 'UPDATE_DOWNLOADING', 'UPDATE_READY', 'DONATE']
 
   $: barItems = (() => {
     // Fixed 5-slot phone bottom bar (4 primary tabs + More) so tab membership never shifts by screen width.
-    if (!sidebar && SUPPORTS.isPhone) {
+    if (!sidebar && $phoneLayout) {
       return PHONE_PRIMARY_TABS.filter(item => items.includes(item))
     }
     // 16, was 48: the bar spaces its buttons evenly anyway, and at a phone's text size 48 sent Library into More on a 360-pixel phone.
@@ -103,7 +104,7 @@
   /** @type {string | undefined} */
   $: firstBottom = barItems.find(item => bottomGroup.includes(item))
   /** @type {string[]} */
-  $: drawerItems = (!sidebar && SUPPORTS.isPhone)
+  $: drawerItems = (!sidebar && $phoneLayout)
     ? PHONE_DRAWER_ORDER.filter(item => items.includes(item) && !barItems.includes(item))
     : items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
   /** @type {boolean} */
@@ -131,7 +132,7 @@
     navbarSize = sidebar ? entry.contentRect.height : entry.contentRect.width
     const item = node.querySelector('.navbar-button')
     if (item) itemMinSize = sidebar ? item.getBoundingClientRect().height : item.getBoundingClientRect().width
-    const shortLandscapePhone = SUPPORTS.isPhone && window.innerHeight <= 500 && window.innerWidth > window.innerHeight
+    const shortLandscapePhone = $phoneLayout && window.innerHeight <= 500 && window.innerWidth > window.innerHeight
     if (!sidebar && window.innerWidth > 768 && !shortLandscapePhone) closeDrawer()
     if (sidebar && window.innerWidth < 769) { closeDrawer(); quickSettingsOpen.set(false) }
   })
@@ -164,7 +165,7 @@
       <div class='mt-md-h-auto' />
     {/if}
     <NavLink {sidebar} click={() => drawerOpen = !drawerOpen} text='More' class={`more-button ${drawerActive ? 'active' : ''} ${sidebar ? 'my-sm-h-auto' : ''}`}>
-      {#if !sidebar && SUPPORTS.isPhone}
+      {#if !sidebar && $phoneLayout}
         <!-- A phone: the same drawn icon as its four neighbours (size and line weight), not three bars of another thickness. -->
         <span class='phone-more-icon position-relative d-flex'>
           <svelte:component this={drawerOpen ? X : Menu} style='height: var(--nav-button-size); width: var(--nav-button-size);' strokeWidth='2.5' />
@@ -228,8 +229,8 @@
     width: 15px !important;
     height: 15px !important;
     border-radius: 50%;
-    background: var(--notify-color, #af68fa);
-    color: #fff;
+    background: var(--notify-color);
+    color: hsl(var(--white-color-hsl));
     display: inline-flex;
     align-items: center;
     justify-content: center;

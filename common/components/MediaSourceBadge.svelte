@@ -124,16 +124,21 @@
     color: hsla(var(--white-color-hsl), 0.94);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.35);
+  }
+  :global(:root.tv) .media-source-badge.is-poster {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--dark-color);
   }
   .media-source-badge.is-poster.kind-remote :global(.msb-icon) {
-    color: var(--current-color, #3db4f2);
+    color: var(--current-color);
   }
   .media-source-badge.is-poster.kind-offline :global(.msb-icon) {
-    color: var(--completed-color, #67d453);
+    color: var(--completed-color);
   }
   .media-source-badge.is-poster.kind-local :global(.msb-icon) {
-    color: var(--disk-color, var(--warning-color, #d4b017));
+    color: var(--disk-color, var(--warning-color));
   }
 
   /* Inline chip for metadata rows (Library rows, Details episode rows) — borderless tinted chips matching WeekEntry / CalendarEntry */
@@ -145,9 +150,9 @@
     font-size: 1.05rem;
     pointer-events: auto;
     background: hsla(var(--white-color-hsl), 0.14);
-    background: color-mix(in srgb, var(--msb-hue, #ffffff) 20%, transparent);
-    color: var(--msb-hue, #ffffff);
-    color: color-mix(in srgb, var(--msb-hue, #ffffff) 55%, #ffffff);
+    background: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: var(--msb-hue, hsl(var(--white-color-hsl)));
+    color: color-mix(in srgb, var(--msb-hue, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
   .media-source-badge.is-compact {
     padding: 0.16rem 0.45rem;
@@ -155,15 +160,15 @@
   }
   .media-source-badge.is-inline.kind-remote,
   .media-source-badge.is-compact.kind-remote {
-    --msb-hue: var(--current-color, #3db4f2);
+    --msb-hue: var(--current-color);
   }
   .media-source-badge.is-inline.kind-offline,
   .media-source-badge.is-compact.kind-offline {
-    --msb-hue: var(--completed-color, #67d453);
+    --msb-hue: var(--completed-color);
   }
   .media-source-badge.is-inline.kind-local,
   .media-source-badge.is-compact.kind-local {
-    --msb-hue: var(--disk-color, var(--warning-color, #d4b017));
+    --msb-hue: var(--disk-color, var(--warning-color));
   }
 
   @media (pointer: coarse) {

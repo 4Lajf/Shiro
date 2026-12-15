@@ -47,8 +47,10 @@
   }
   :global(:root.phone) :global(.torrent-modal-sheet) {
     z-index: 90 !important;
-    padding-top: max(12px, var(--safe-area-top, 0px)) !important;
-    padding-bottom: max(12px, var(--safe-area-bottom, 0px)) !important;
-    background: var(--phone-bg, hsl(220, 12%, 7%)) !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    background: var(--phone-bg, var(--dark-color)) !important;
   }
 </style>

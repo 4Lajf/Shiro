@@ -75,7 +75,8 @@
     active = found !== -1 ? found : Math.max(0, fallback)
     open = true
     await tick()
-    if (searchable && !hasNoHover()) {
+    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+    if (searchable && !hasNoHover() && !gamepadMode) {
       searchEl?.focus({ preventScroll: true })
     } else {
       list?.focus({ preventScroll: true })
@@ -83,22 +84,27 @@
     scrollActiveIntoView()
   }
 
-  /** @param {{ outside?: boolean }} [how] closed by a press outside, the focus stays where that press put it */
-  function close ({ outside = false } = {}) {
+  const isNavMode = () => typeof document !== 'undefined' && (
+    document.documentElement.classList.contains('tv') ||
+    document.documentElement.classList.contains('gamepad-nav')
+  )
+
+  /** @param {{ outside?: boolean, byPointer?: boolean }} [how] closed by a press outside or mouse pick on desktop, avoid painting a keyboard focus ring on the trigger */
+  function close ({ outside = false, byPointer = false } = {}) {
     if (!open) return
     open = false
     searchText = ''
-    if (!outside) main?.focus({ preventScroll: true })
+    if (!outside && (!byPointer || isNavMode())) main?.focus({ preventScroll: true })
   }
 
-  /** @param {{ value: string | number, label: string, disabled?: boolean }} option */
-  function choose (option) {
+  /** @param {{ value: string | number, label: string, disabled?: boolean }} option @param {{ byPointer?: boolean }} [how] */
+  function choose (option, { byPointer = false } = {}) {
     if (!option || option.disabled) return
     if (option.value !== value) {
       value = option.value
       dispatch('change', value)
     }
-    close()
+    close({ byPointer })
   }
 
   /** @param {number} from @param {1 | -1} step */
@@ -208,7 +214,7 @@
   aria-haspopup='listbox'
   aria-expanded={open}
   aria-label='{label}: {displayLabel}'
-  on:click={() => (open ? close() : openMenu())}
+  on:click={(e) => (open ? close({ byPointer: e.detail !== 0 }) : openMenu())}
   use:focusWhenShown
   data-dpad-entry={autofocus ? '' : undefined}
 >
@@ -257,7 +263,7 @@
             class:chosen={option.value === value}
             role='option'
             aria-selected={option.value === value}
-            on:click={() => choose(option)}
+            on:click={(e) => choose(option, { byPointer: e.detail !== 0 })}
             on:mouseenter={() => { if (!option.disabled) active = index }}
           >
             <span class='menu-text text-truncate'>{option.label}</span>
@@ -297,7 +303,7 @@
   }
   @media (hover: hover) {
     .menu-main:not(.menu-control):not(:disabled):hover {
-      scale: 1;
+      scale: 1 !important;
       border-color: var(--field-edge-hover, hsla(var(--white-color-hsl), 0.18));
       background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
     }
@@ -309,7 +315,7 @@
   .menu-main:disabled {
     opacity: 0.45;
     cursor: not-allowed;
-    scale: 1;
+    scale: 1 !important;
   }
 
   /* Standard app form-control variant (matches base .form-control height, radius, typography and surface classes). */
@@ -327,7 +333,7 @@
   }
   @media (hover: hover) {
     .menu-main.menu-control:not(:disabled):hover {
-      scale: 1;
+      scale: 1 !important;
       box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
     }
   }
@@ -376,20 +382,25 @@
   :global(:root.phone) .menu-main.bg-dark-very-light:not(:disabled):active {
     background: var(--gray-color-light) !important;
   }
-  /* Native Android TV trigger focus (panel & row styles live in common/shiru.css under .menu-panel). */
-  :global(:root.tv) .menu-main {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 120ms ease, color 120ms ease;
+  /* Native Android TV & desktop gamepad trigger focus (panel & row styles live in common/shiru.css under .menu-panel).
+     Fields never zoom on focus (R256), matching CustomDropdown and text inputs on one unified row. */
+  :global(:root.tv) .menu-main,
+  :global(:root.gamepad-nav) .menu-main {
+    transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
   }
-  :global(:root.tv) .menu-main:focus {
+  :global(:root.tv) .menu-main:not(:disabled):focus,
+  :global(:root.gamepad-nav) .menu-main:not(:disabled):focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.05));
+    transform: none !important;
   }
-  :global(:root.tv) .menu-main:focus :global(svg),
-  :global(:root.tv) .menu-main:focus :global(span) {
+  :global(:root.tv) .menu-main:not(:disabled):focus :global(svg),
+  :global(:root.tv) .menu-main:not(:disabled):focus :global(span),
+  :global(:root.gamepad-nav) .menu-main:not(:disabled):focus :global(svg),
+  :global(:root.gamepad-nav) .menu-main:not(:disabled):focus :global(span) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
 </style>

@@ -4,7 +4,7 @@
   import { onDestroy } from 'svelte'
   import { formatBytes } from '@/modules/library/storage.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { focusFirst } from '@/modules/lib/dialogActions.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
   import DialogShell from '@/components/DialogShell.svelte'
@@ -30,19 +30,26 @@
     : 'Your list does not change.'
   /** @type {HTMLElement | null} */
   let dialogEl = null
-  const unregBack = !SUPPORTS.isPhone
-    ? registerBackOverlay(() => {
+  let unregBack = null
+  $: if (!$phoneLayout) {
+    if (!unregBack) {
+      unregBack = registerBackOverlay(() => {
         if (!busy) onCancel()
         return true
       })
-    : null
+    }
+  } else if (unregBack) {
+    unregBack()
+    unregBack = null
+  }
   onDestroy(() => {
     unregBack?.()
+    unregBack = null
   })
 
   function onKey (/** @type {KeyboardEvent} */ e) {
-    // On phone, BottomSheet already handles Escape and Tab for this dialog.
-    if (SUPPORTS.isPhone) return
+    // On phone layout, BottomSheet already handles Escape and Tab for this dialog.
+    if ($phoneLayout) return
     if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -67,7 +74,7 @@
 </script>
 
 <svelte:window on:keydown|capture={onKey} />
-{#if SUPPORTS.isPhone}
+{#if $phoneLayout}
   <BottomSheet
     open={true}
     title={dialogTitle}
@@ -141,7 +148,7 @@
     padding: 0.35rem 0;
   }
   .show-line + .show-line {
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.06);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
   }
   .show-size {
     font-variant-numeric: tabular-nums;
@@ -230,11 +237,11 @@
     background: var(--gray-color-light);
   }
   .m-delete-btn.is-danger {
-    background: var(--phone-danger-bg, hsl(352, 68%, 42%));
+    background: var(--phone-danger-bg, var(--danger-fill));
     color: hsl(var(--white-color-hsl));
   }
   .m-delete-btn.is-danger:active:not(:disabled) {
-    background: var(--phone-danger-bg-press, hsl(352, 74%, 50%));
+    background: var(--phone-danger-bg-press, var(--danger-fill-hover));
   }
   .m-delete-btn:disabled {
     opacity: 0.4;

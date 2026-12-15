@@ -67,7 +67,7 @@
     }
   }
   function setTorrentPath() {
-    COMMON.pickFolder('Select torrent download location').then(({ path, cancelled = false }) => {
+    COMMON.pickFolder('Select download location').then(({ path, cancelled = false }) => {
       if (cancelled) {
         toast.warning('Nothing chosen', {
           description: 'The download folder was not changed.',
@@ -88,18 +88,14 @@
 {#if !SUPPORTS.isTV}
   <h4 class='mb-10 font-weight-bold'>Downloads</h4>
   <SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
-    <div class='d-flex flex-column gap-10 mw-full w-400'>
-      <div class='input-group flex-nowrap'>
-        <div class='input-group-prepend'>
-          <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
-        </div>
-        {#if !SUPPORTS.isAndroid}
-          <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
-        {:else}
-          <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
-        {/if}
+    <div class='path-picker'>
+      <div class='path-box' class:unset={!settings.torrentPathNew} title={settings.torrentPathNew || ''}>
+        {settings.torrentPathNew || 'Temporary folder'}
       </div>
-      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
+      <button type='button' use:click={setTorrentPath} class='btn btn-primary d-flex align-items-center justify-content-center text-nowrap'>
+        <span>Select Folder</span>
+      </button>
+      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.6rem' /><span class='ml-5'>Use the default folder</span></button>
     </div>
   </SettingCard>
   <SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
@@ -115,7 +111,7 @@
         <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
-    <SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
+    <SettingCard title='Resume the last download at start'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
         <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
@@ -127,7 +123,7 @@
 <!-- Extra library folders are read on the desktop only (review of 4 Dec), so phones and TVs do not show them. -->
 {#if !SUPPORTS.isAndroid}
   <LibraryFoldersSetting bind:settings />
-  {#if REMOTE_HOST.supported}
+  {#if !simple && REMOTE_HOST.supported}
     <h4 class='mb-10 font-weight-bold'>Smart storage cleanup</h4>
     <SettingCard title='Automatic library cleanup' description='Periodically remove old watched episodes or enforce a disk space cap so AutoGrab never fills your drive.'>
       <div class='custom-switch fit-content'>
@@ -135,7 +131,7 @@
         <label for='storage-cleanup-enabled'>{settings.storageCleanupEnabled ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
-    {#if !simple || settings.storageCleanupEnabled}
+    {#if settings.storageCleanupEnabled}
       <SettingCard title='Maximum library size' description='Keep total saved episodes under this size (0 = no cap). Oldest watched episodes are removed first.'>
         <div class='input-group w-150 mw-full'>
           <ClampedNumber bind:bindTo={settings.storageMaxGb} min={0} max={20000} step={5} class='form-control text-right bg-dark' />
@@ -149,17 +145,17 @@
         </div>
       </SettingCard>
       <SettingCard title='Protect favourite shows' description='Never auto-delete episodes belonging to shows marked as favourites.'>
-        <div class='d-flex flex-column gap-10'>
-          <div class='custom-switch fit-content'>
-            <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
-            <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
-          </div>
-          <div class='cleanup-btn-row'>
-            <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview cleanup</button>
-            <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
-              <Trash2 size='1.5rem' /><span>Clean up now</span>
-            </button>
-          </div>
+        <div class='custom-switch fit-content'>
+          <input type='checkbox' id='storage-keep-favs' bind:checked={settings.storageKeepFavorites} />
+          <label for='storage-keep-favs'>{settings.storageKeepFavorites ? 'On' : 'Off'}</label>
+        </div>
+      </SettingCard>
+      <SettingCard title='Run cleanup' description='Check how much space would be freed or run storage cleanup now.'>
+        <div class='cleanup-btn-row'>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview</button>
+          <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
+            <Trash2 size='1.5rem' /><span>Clean up now</span>
+          </button>
         </div>
       </SettingCard>
     {/if}
@@ -197,7 +193,7 @@
   </SettingCard>
 {/if}
 {#if !simple}
-<SettingCard title='Torrent port' description='Network port for downloads. 0 picks one by itself.'>
+<SettingCard title='Transfer port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65535} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='DHT port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
@@ -249,11 +245,40 @@
 {/if}
 
 <style>
+  .path-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .path-box {
+    display: flex;
+    align-items: center;
+    min-height: var(--input-height, 3.2rem);
+    padding: 0.5rem 0.9rem;
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: 0.6rem;
+    background-color: var(--dark-color);
+    color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
+    font-size: 1.4rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    user-select: text;
+    min-width: 0;
+  }
+  .path-box.unset {
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
   .cleanup-btn-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
     width: 100%;
+  }
+  .cleanup-btn-row > .btn {
+    width: 100%;
+    min-width: 0;
   }
 </style>
 

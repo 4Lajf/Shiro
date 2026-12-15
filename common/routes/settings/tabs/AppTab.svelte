@@ -121,7 +121,6 @@
         })
       } else {
         toast.success('Log Saved', {
-          description: 'The log was saved.',
           duration: 5_000
         })
       }
@@ -131,12 +130,10 @@
     COMMON.resetLog().then(({ success }) => {
       if (success) {
         toast.success('Log cleared', {
-          description: 'The log is empty again.',
           duration: 5_000
         })
       } else {
         toast.error('Log not cleared', {
-          description: 'The log could not be cleared.',
           duration: 10_000
         })
       }
@@ -268,7 +265,7 @@
 {/if}
 
 <SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
-  <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
+  <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     <button type='button' use:click={() => launchSetupWizard()} class='btn btn-primary d-flex align-items-center justify-content-center'>
       <span class='text-truncate'>Launch Setup</span>
     </button>
@@ -279,53 +276,58 @@
 </SettingCard>
 
 {#if !SUPPORTS.isTV}
-<SettingCard title='About this app' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
-  <div class='d-flex flex-column'>
-    <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
-    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center' style='background-color: var(--tertiary-color-light);' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
-    <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center bg-success-light' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
+<SettingCard title='About this app' description='Some settings require a restart.' class='d-lg-none'>
+  <div class='d-flex flex-column' style='gap: 0.5rem;'>
+    <span class='text-wrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
+    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary d-none align-items-center justify-content-center' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
+    <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary d-none align-items-center justify-content-center' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
   </div>
 </SettingCard>
 {/if}
 
+{#if !simple}
 <SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Update channel' options={UPDATE_CHANNEL_OPTIONS} bind:value={settings.updateChannel} />
 </SettingCard>
+{/if}
 
 {#if !SUPPORTS.isAndroid}
   {#if loginItem.supported}
     <SettingCard title='Launch on system startup' description='Automatically start Shiru when you sign in to your PC so your TV and phone can always stream from it.'>
-      <div class='d-flex flex-column' style='gap: 0.65rem;'>
+      <div class='custom-switch fit-content'>
+        <input
+          type='checkbox'
+          id='launch-on-login'
+          checked={loginItem.openAtLogin}
+          disabled={loginItemBusy}
+          on:change={(e) => updateLoginItem(e.currentTarget.checked, loginItem.startMinimized || e.currentTarget.checked)}
+        />
+        <label for='launch-on-login'>{loginItem.openAtLogin ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+    {#if loginItem.openAtLogin}
+      <SettingCard title='Start minimized to system tray' description='Keep Shiru running quietly in the background when your PC starts.'>
         <div class='custom-switch fit-content'>
           <input
             type='checkbox'
-            id='launch-on-login'
-            checked={loginItem.openAtLogin}
+            id='start-minimized-tray'
+            checked={loginItem.startMinimized}
             disabled={loginItemBusy}
-            on:change={(e) => updateLoginItem(e.currentTarget.checked, loginItem.startMinimized || e.currentTarget.checked)}
+            on:change={(e) => updateLoginItem(true, e.currentTarget.checked)}
           />
-          <label for='launch-on-login'>{loginItem.openAtLogin ? 'On' : 'Off'}</label>
+          <label for='start-minimized-tray'>{loginItem.startMinimized ? 'On' : 'Off'}</label>
         </div>
-        {#if loginItem.openAtLogin}
-          <div class='custom-switch fit-content'>
-            <input
-              type='checkbox'
-              id='start-minimized-tray'
-              checked={loginItem.startMinimized}
-              disabled={loginItemBusy}
-              on:change={(e) => updateLoginItem(true, e.currentTarget.checked)}
-            />
-            <label for='start-minimized-tray' class='font-size-12 text-muted'>Start minimized to system tray</label>
-          </div>
-        {/if}
-      </div>
-    </SettingCard>
+      </SettingCard>
+    {/if}
   {/if}
   <SettingCard title='Exit action' description='What the close button does.'>
     <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />
   </SettingCard>
 {/if}
 
+<LocalListCard />
+
+{#if !simple}
 <SettingCard title='Offline sync' description='Sync list changes made offline once you reconnect.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='offline-sync' bind:checked={settings.offlineSync} />
@@ -333,10 +335,7 @@
   </div>
 </SettingCard>
 
-<LocalListCard />
-
-{#if !simple}
-<SettingCard title='Pop-up messages' description='Which pop-up messages the app shows.'>
+<SettingCard title='Pop-up messages'>
   <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Pop-up messages' options={TOASTS_OPTIONS} bind:value={settings.toasts} />
 </SettingCard>
 
@@ -349,16 +348,16 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings backup' description='Export or import settings as a .json file or via clipboard, or reset them to defaults. Passwords and keys are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
-  <div class='d-inline-flex flex-column' style='gap: 0.45rem;'>
+<SettingCard title='Settings backup' description='Passwords and keys are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
+  <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
     <div class='backup-btn-row'>
-      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to File (.json)</span></button>
-      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from File</span></button>
+      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export .json</span></button>
+      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import .json</span></button>
     </div>
     <div class='backup-btn-row'>
-      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy to Clipboard</span></button>
-      <button use:click={importSettings} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste from Clipboard</span></button>
+      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy backup</span></button>
+      <button use:click={importSettings} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste backup</span></button>
     </div>
     <ConfirmButton click={() => resetSettings()} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
@@ -384,11 +383,11 @@
 </SettingCard>
 
 <SettingCard title='Reset extensions' description='Reload fetches extension code again and restarts the app. Remove All deletes every extension you added.'>
-  <div class='d-inline-flex flex-column mb-5'>
-    <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Reload' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+  <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
+    <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reload' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reload Extensions</span>
     </ConfirmButton>
-    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions removed', { description: 'Every extension you added is gone.', duration: 5_000 })))} class='btn btn-danger d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Remove All' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions removed', { duration: 5_000 })))} class='btn btn-danger d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Remove All' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Remove All Extensions</span>
     </ConfirmButton>
   </div>
@@ -404,7 +403,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Troubleshooting</h4>
 
-<SettingCard title='App and device info' description='Copy app and device info for bug reports.'>
+<SettingCard title='App and device info' description='For bug reports.'>
   <button type='button' use:click={writeAppInfo} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy to Clipboard</span></button>
 </SettingCard>
 
@@ -414,10 +413,10 @@
     <label for='show-error-details'>{settings.showErrorDetails ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Log output' description='Save the log to a file, or clear it.'>
-  <div class='d-inline-flex flex-column'>
+<SettingCard title='Log output'>
+  <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Save Log</span></button>
-    <ConfirmButton click={resetLog} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Clear' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={resetLog} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Clear' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Clear Log</span>
     </ConfirmButton>
   </div>
@@ -429,9 +428,9 @@
 
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Developer tools' description='For finding bugs. Never paste code someone sends you into them.'>
-    <div class='d-inline-flex flex-column'>
+    <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
       <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Interface</span></button>
-      <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Downloads</span></button>
+      <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Downloads</span></button>
     </div>
   </SettingCard>
 {/if}
@@ -443,8 +442,13 @@
 
 <style>
   .backup-btn-row {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .backup-btn-row > .btn {
+    width: 100%;
+    min-width: 0;
   }
 </style>

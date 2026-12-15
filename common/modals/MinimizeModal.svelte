@@ -37,18 +37,20 @@
   })
 </script>
 
-<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 py-30 pl-30 pr-30 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT}>
-  <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-30' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
-  <p class='my-0 text-center text-white font-scale-24 font-weight-semi-bold'>Minimize or Exit?</p>
-  <p class='mt-1 text-center text-wrap'>Minimizing keeps Shiru running in the {COMMON.getPlatformInfo().platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to keep getting notifications and keep sharing your downloads.</p>
-  <div class='mb-20 modal-body d-flex flex-column justify-content-center align-items-center'>
+<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-25 pb-25 pl-25 pr-25 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT}>
+  <div class='d-flex align-items-start justify-content-between gap-10 mb-10'>
+    <p class='my-0 text-white font-scale-24 font-weight-semi-bold'>Minimize or Exit?</p>
+    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square d-flex align-items-center justify-content-center rounded flex-shrink-0' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+  </div>
+  <p class='mt-0 mb-15 text-muted text-wrap'>Minimizing keeps Shiru running in the {COMMON.getPlatformInfo().platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to keep getting notifications and keep sharing your downloads.</p>
+  <div class='mb-20 modal-body d-flex flex-column align-items-start'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='remember-choice' bind:checked={rememberChoice} />
       <label for='remember-choice'>{'Don\'t ask again'}</label>
     </div>
   </div>
-  <div class='mt-20 d-flex justify-content-center w-auto'>
-    <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 mr-10 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
+  <div class='mt-10 d-flex justify-content-end flex-wrap gap-10 w-auto'>
+    <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
       <Minimize2 size='1.7rem' />
       <span class='ml-10 mr-5'>Minimize</span>
     </button>

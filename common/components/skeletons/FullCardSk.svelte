@@ -55,6 +55,11 @@
     max-width: 38%;
     background: var(--dark-color-very-light);
   }
+  @supports not (aspect-ratio: 1) {
+    .poster-col {
+      width: 18.7rem;
+    }
+  }
   .card-body-col {
     flex: 1 1 0;
     min-width: 0;

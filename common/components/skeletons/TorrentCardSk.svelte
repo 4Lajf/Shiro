@@ -115,10 +115,10 @@
     grid-template-columns: var(--raw-cols);
     align-items: center;
     min-height: 2.6rem;
-    border-top: 1px solid hsla(0, 0%, 100%, 0.05);
+    border-top: 1px solid hsla(var(--white-color-hsl), 0.05);
   }
   .raw-row:nth-child(even) {
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
   }
   .raw-cell {
     display: flex;

@@ -51,7 +51,7 @@
 
 <style>
   .hero-split {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     --spine-w: 4.8rem;
     --spine-gap: 0.4rem;
     --spines-total: calc(4 * var(--spine-w) + 3 * var(--spine-gap));
@@ -91,7 +91,7 @@
     min-width: 0;
     height: 100%;
     overflow: hidden;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     opacity: 0.65;
   }
   .sk-spine-num {
@@ -279,7 +279,7 @@
       pointer-events: none;
       background: linear-gradient(
         0deg,
-        var(--dark-color, #17191c) 0%,
+        var(--dark-color) 0%,
         hsla(var(--dark-color-hsl), 0.92) 34%,
         hsla(var(--dark-color-hsl), 0.56) 62%,
         hsla(var(--dark-color-hsl), 0.2) 100%

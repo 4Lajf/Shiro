@@ -3,6 +3,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { STATUSES } from '@/modules/library/index.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
 
   /** @type {Record<string, number>} */
   export let buckets = {}
@@ -22,12 +23,22 @@
     fadeRight = (listEl.scrollWidth - listEl.scrollLeft - listEl.clientWidth) > 4
   }
 
+  function scrollTabIntoView (btn) {
+    if (!listEl || !(btn instanceof HTMLElement)) return
+    const listRect = listEl.getBoundingClientRect()
+    const btnRect = btn.getBoundingClientRect()
+    const pad = 16
+    if (btnRect.left < listRect.left + pad) {
+      listEl.scrollTo({ left: Math.max(0, listEl.scrollLeft + (btnRect.left - listRect.left) - pad), behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    } else if (btnRect.right > listRect.right - pad) {
+      listEl.scrollTo({ left: listEl.scrollLeft + (btnRect.right - listRect.right) + pad, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    }
+  }
+
   function revealActive () {
     if (!listEl) return
     const btn = listEl.querySelector(`[data-status="${active}"]`)
-    if (btn instanceof HTMLElement) {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
-    }
+    if (btn instanceof HTMLElement) scrollTabIntoView(btn)
     updateFade()
   }
 
@@ -52,6 +63,8 @@
   })
   async function onTabKeydown (e, index) {
     if (disabled || SUPPORTS.isTV) return
+    const gamepadMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav')
+    if (gamepadMode && e.key === 'ArrowLeft' && index === 0) return
     let next = -1
     if (e.key === 'ArrowRight') next = (index + 1) % STATUSES.length
     else if (e.key === 'ArrowLeft') next = (index - 1 + STATUSES.length) % STATUSES.length
@@ -95,7 +108,7 @@
         tabindex={SUPPORTS.isTV || active === statusKey ? 0 : -1}
         data-dpad-active={active === statusKey ? '' : undefined}
         on:keydown={(e) => onTabKeydown(e, i)}
-        on:click={(e) => { onSelect(statusKey); e.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' }) }}
+        on:click={(e) => { onSelect(statusKey); scrollTabIntoView(e.currentTarget) }}
       >
         {name}<span class='tab-count' class:is-loading={disabled} aria-hidden={disabled ? 'true' : undefined}>{disabled ? '0' : count}</span>
       </button>
@@ -143,7 +156,8 @@
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
-  :global(:root.tv) .status-tab:focus .tab-count {
+  :global(:root.tv) .status-tab:focus .tab-count,
+  :global(:root.gamepad-nav) .status-tab:focus .tab-count {
     color: var(--tv-ink-focus, #0e1015) !important;
     opacity: 0.8;
   }
@@ -232,7 +246,7 @@
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .status-tab.active:not(:disabled):active {
-    background: var(--phone-press-filled, hsl(212, 8%, 36%)) !important;
+    background: var(--phone-press-filled, var(--gray-color-light)) !important;
   }
   :global(:root.phone) .status-tab:not(.active):not(:disabled):active {
     background: var(--phone-surface-2, var(--dark-color-very-light)) !important;

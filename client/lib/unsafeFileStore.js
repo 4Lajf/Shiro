@@ -267,24 +267,35 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
   }
 
   write (index, buf, cb) {
-    if (!this.guardedPieces.has(index)) return super.put(index, buf, cb)
     if (typeof cb !== 'function') cb = () => {}
-    if (this.closed) return queueMicrotask(() => cb(new Error('Storage is closed')))
+    const safeCb = (err) => {
+      // Mid-download disk full: do NOT pass ENOSPC/EDQUOT to WebTorrent's store.put callback (which immediately calls
+      // `torrent._destroy(err)`, wiping the download from UI and dropping its bitfield). Instead mark the piece
+      // unverified and emit `noSpace` so TorrentClient cleanly pauses the torrent with `_noSpace = true`.
+      if (err && (err.code === 'ENOSPC' || err.code === 'EDQUOT')) {
+        try { this.torrent?._markUnverified?.(index) } catch (_) {}
+        try { this.torrent?.emit?.('noSpace', err) } catch (_) {}
+        return
+      }
+      cb(err)
+    }
+    if (!this.guardedPieces.has(index)) return super.put(index, buf, safeCb)
+    if (this.closed) return queueMicrotask(() => safeCb(new Error('Storage is closed')))
     const expected = index === this.lastChunkIndex ? this.lastChunkLength : this.chunkLength
-    if (buf.length !== expected) return queueMicrotask(() => cb(new Error('Chunk length must be ' + expected)))
+    if (buf.length !== expected) return queueMicrotask(() => safeCb(new Error('Chunk length must be ' + expected)))
     // Only the slices of files Shiru keeps, each at its own range: never the whole piece into one file.
     const targets = this.chunkMap[index].filter((target) => !this.refusedFiles.has(target.file))
     let pending = targets.length
-    if (!pending) return queueMicrotask(() => cb(null))
+    if (!pending) return queueMicrotask(() => safeCb(null))
     let failed = false
     for (const target of targets) {
       target.file.open((err, file) => {
         if (failed) return
-        if (err) { failed = true; return cb(err) }
+        if (err) { failed = true; return safeCb(err) }
         file.write(target.offset, buf.subarray(target.from, target.to), (error) => {
           if (failed) return
-          if (error) { failed = true; return cb(error) }
-          if (--pending === 0) cb(null)
+          if (error) { failed = true; return safeCb(error) }
+          if (--pending === 0) safeCb(null)
         })
       })
     }

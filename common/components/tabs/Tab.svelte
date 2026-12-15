@@ -17,11 +17,10 @@
 
 <style>
   .tab-panel-fade {
-    display: contents;
-  }
-  @supports (display: block) {
-    .tab-panel-fade {
-      display: block;
-    }
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
   }
 </style>

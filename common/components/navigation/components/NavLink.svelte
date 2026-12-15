@@ -3,7 +3,7 @@
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { click as _click } from '@/modules/lib/click.js'
   import { settings } from '@/modules/settings.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { onMount } from 'svelte'
 
   /** @type {string} */
@@ -33,7 +33,7 @@
   /** @type {boolean} */
   $: expandableSidebar = sidebar && $settings.expandingSidebar
   /** @type {boolean} */
-  $: drawerLabel = drawer && (SUPPORTS.isPhone || $settings.showLabels)
+  $: drawerLabel = drawer && ($phoneLayout || $settings.showLabels)
   /** @type {boolean} */
   $: stackedLabel = !!text && !drawer && !expandableSidebar && $settings.showLabels
   /** The label is on screen, so a tooltip would only repeat it (owner 2026-11-02: no labels that restate). */
@@ -109,8 +109,8 @@
     }
   }
   /* Keyboard focus is the app's focus ring (css.css), not a filled pill that looks like a second selected page (live check 2026-11-10). */
-  :global(:root:not(.phone)) .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
-    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
+    box-shadow: inset 0 0 0 .4rem var(--white-color);
   }
   .nav-link.drawer:focus-visible {
     background: var(--gray-color-light);
@@ -119,13 +119,15 @@
   .nav-link.drawer:focus-visible > span {
     color: var(--highlight-color) !important;
   }
-  /* Native TV focus: solid-white surface + dark ink (WebView 80-85 safe `:focus`, never `:focus-visible`). */
-  :global(:root.tv) .nav-link.drawer:focus {
+  /* Native TV & gamepad focus: solid-white surface + dark ink (WebView 80-85 safe `:focus`, never `:focus-visible`). */
+  :global(:root.tv) .nav-link.drawer:focus,
+  :global(:root.gamepad-nav) .nav-link.drawer:focus {
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .nav-link.drawer:focus > span {
+  :global(:root.tv) .nav-link.drawer:focus > span,
+  :global(:root.gamepad-nav) .nav-link.drawer:focus > span {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   .nav-link:focus-visible:not(.nav-link-text) {

@@ -540,6 +540,39 @@ async function runCore () {
     for (const r of ['Signed-out list', 'Other account', 'Offline', 'Loading…']) assert.ok(!r.includes(EM_DASH))
   })
 
+  await check('Any episodes per session (null): open slots stay at current next episode, episodeWords shows +, watchers extend same-day done sessions', () => {
+    const plan = basePlan({ episodesPerSession: null, weekdays: [2, 5], time: '20:00', nextEpisode: 5 })
+    const now = at('2026-12-08', '18:00')
+    const { columns } = project(C, { plans: [plan], weekStart: at('2026-12-07', '00:00'), now })
+    const tue = columns[1].entries[0]
+    const fri = columns[4].entries[0]
+    assert.deepEqual([tue.anyEpisodes, tue.epStart, tue.epEnd, tue.readyCount], [true, 5, 5, 1])
+    assert.deepEqual([fri.anyEpisodes, fri.epStart, fri.epEnd, fri.readyCount], [true, 5, 5, 1], 'Any does not guess a fixed consumption across future slots')
+    assert.equal(C.episodeWords(tue), 'Episode 5+')
+    assert.equal(C.episodeWords({ ...tue, epStart: 12, epEnd: 12 }), 'Episode 12', 'finale omits +')
+    assert.equal(C.episodeWords({ ...tue, state: 'done', epStart: 5, epEnd: 5 }), 'Episode 5', 'done session shows exact count')
+
+    // Playback watcher: watching Ep 5 marks Tuesday done 5..5; continuing to Ep 6 on the same day (even as a group) extends to 5..6.
+    const t1 = at('2026-12-08', '20:20')
+    const rec5 = { safeduration: 1440, currentTime: 1300, updatedAt: t1 }
+    const m1 = C.matchPlaybackToSession({ plan, media: mediaR(), eventMs: t1, episode: 5, records: { 5: rec5 }, seenRatios: {}, threshold: 0.7, isGroup: true })
+    assert.deepEqual([m1.kind, m1.nextEpisode, m1.stamp.exception.epStart, m1.stamp.exception.epEnd], ['done', 6, 5, 5])
+    const after1 = { ...plan, nextEpisode: m1.nextEpisode, exceptions: { [m1.stamp.exKey]: m1.stamp.exception } }
+    const t2 = at('2026-12-08', '20:45')
+    const rec6 = { safeduration: 1440, currentTime: 1300, updatedAt: t2 }
+    const m2 = C.matchPlaybackToSession({ plan: after1, media: mediaR(), eventMs: t2, episode: 6, records: { 5: rec5, 6: rec6 }, seenRatios: { 5: 0.9 }, threshold: 0.7, isGroup: true })
+    assert.deepEqual([m2.kind, m2.nextEpisode, m2.stamp.exception.epStart, m2.stamp.exception.epEnd], ['done', 7, 5, 6])
+
+    // List watcher: advancing from 4 to 5 marks 5..5; continuing to 7 on the same day extends 5..7.
+    const listPlan = { ...plan, progressMode: 'list' }
+    delete listPlan.nextEpisode
+    const l1 = C.listProgressTransition({ plan: listPlan, media: mediaR(), liveProgress: 5, prevSeen: 4, eventMs: t1, nowMs: t1, activeOwner: 'local' })
+    assert.deepEqual([l1.stamp.exception.action, l1.stamp.exception.epStart, l1.stamp.exception.epEnd], ['done', 5, 5])
+    const afterL1 = { ...listPlan, exceptions: { [l1.stamp.exKey]: l1.stamp.exception } }
+    const l2 = C.listProgressTransition({ plan: afterL1, media: mediaR(), liveProgress: 7, prevSeen: 5, eventMs: t2, nowMs: t2, activeOwner: 'local' })
+    assert.deepEqual([l2.stamp.exception.action, l2.stamp.exception.epStart, l2.stamp.exception.epEnd], ['done', 5, 7])
+  })
+
   console.log(`watchCalendar core: ok (${passed} checks passed)`)
 }
 
@@ -653,7 +686,7 @@ export function onAnimeProgressReset (fn) { globalThis.__wc.on.reset.push(fn) }`
   }
   // Toasts are recorded so the copy can be checked.
   const sonner = stub(`const push = (kind) => (title, o) => { globalThis.__wc.toasts.push({ kind, title, description: o?.description, undo: o?.action?.onClick }) }
-export const toast = Object.assign(push('info'), { error: push('error'), success: push('success'), info: push('info'), warning: push('warning'), dismiss () {} })
+export const toast = Object.assign(push('default'), { error: push('error'), success: push('success'), info: push('info'), warning: push('warning'), dismiss () {} })
 export const Toaster = () => {}`)
   const lanCalls = []
   let remoteHandler = null
@@ -767,6 +800,19 @@ export async function resolve (specifier, context, next) {
     assert.equal(back.plan.nextEpisode, 5)
     assert.ok(back.plan.nextEpisodeUpdatedAt > t0)
     assert.equal(W.saveWatchPlan({ mediaId: 101, kind: 'weekly', weekdays: [], progressMode: 'plan' }, { quiet: true }).reason, 'weekdays')
+    // Any episodes (null) persists across saveWatchPlan, addExtraSession and moveSession, and notify uses toast.success.
+    const anySave = W.saveWatchPlan({ mediaId: 109, kind: 'weekly', weekdays: [2], time: null, episodesPerSession: null, progressMode: 'plan', nextEpisode: 1 }, { now: t0 + 30 })
+    assert.equal(anySave.ok, true)
+    assert.equal(anySave.plan.episodesPerSession, null)
+    assert.equal(globalThis.__wc.toasts.at(-1)?.kind, 'success')
+    assert.equal(globalThis.__wc.toasts.at(-1)?.title, 'Added to calendar')
+    const exAdd = W.addExtraSession('local:109', '2026-12-10', { time: null, episodes: null, quiet: true })
+    assert.equal(exAdd.ok, true)
+    assert.equal(W.getWatchPlan('local:109').exceptions['add:2026-12-10'].episodes, null)
+    const exMove = W.moveSession('local:109', 'add:2026-12-10', '2026-12-12', null, { quiet: true })
+    assert.equal(exMove.ok, true)
+    assert.equal(W.getWatchPlan('local:109').exceptions['add:2026-12-12'].episodes, null)
+    W.removeWatchPlan('local:109', { quiet: true })
   })
 
   await check('raising the next episode past a partly watched session finishes it', () => {
@@ -1048,7 +1094,6 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
   const wc = globalThis.__wc
   const { settings } = await import('@/modules/settings.js')
   const { notesVersion } = await import('@/modules/animeNotes.js')
-  const { buildNoteVariables } = await import('../animeNotesCore.js')
   const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
   const sec = (ms) => Math.floor(ms / 1000)
   const emitSaved = (rec) => { for (const fn of wc.on.saved) fn({ ...rec }) }
@@ -1222,80 +1267,31 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
     wc.requestMedia = async (id) => { wc.requested.push(id); return null }
   })
 
-  await check('3b syncFreshEntryForNoteSave: 87 stays 87, removed shows save locally, failures confirmed or rolled back, offline stubs removed', async () => {
+  await check('3b syncFreshEntryForNoteSave: saves in-app notes locally without touching AniList/MAL list entries or blocking offline', async () => {
     const saves = []
-    wc.noteSave = 'ok'
     wc.saveAnimeNote = async (media, note) => {
-      const latest = mediaCache.value?.[media.id] || media
-      const listed = Boolean(latest?.mediaListEntry?.status)
-      saves.push({ listed, vars: listed ? buildNoteVariables(latest, note, { isAniAuth: wc.auth === 'ani' }) : null })
-      if (wc.noteSave === 'throw') throw new Error('net')
-      if (wc.noteSave === 'fail') return { ok: false }
-      if (listed) mediaCache.update((c) => ({ ...c, [media.id]: { ...(c[media.id] || latest), mediaListEntry: { ...latest.mediaListEntry, notes: note } } }))
-      return { ok: true, notes: note }
+      saves.push({ id: media?.id, note })
+      wc.notes[media.id] = note
+      return { ok: true, notes: note, addedToPlanning: false }
     }
     ani()
-    const listed = () => putMedia({ id: 940, cachedAt: 1, title: { userPreferred: 'Kappa' }, mediaListEntry: { status: 'CURRENT', progress: 2, score: 10, notes: '' } })
-    listed()
-    answers(entryAnswer({ status: 'CURRENT', progress: 3, score: 9, scoreRaw: 87, repeat: 0, notes: '' }))
+    wc.listEntry = async () => { throw new Error('must not read AniList for in-app notes') }
+    putMedia({ id: 940, cachedAt: 1, title: { userPreferred: 'Kappa' }, mediaListEntry: { status: 'CURRENT', progress: 2, score: 10, notes: 'AniList review' } })
     let r = await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'With Sarah')
     assert.equal(r.ok, true)
-    assert.deepEqual([saves.at(-1).vars.score, saves.at(-1).vars.episode], [87, 3], 'the exact score and the fresh progress, not the stale 10 and 2')
+    assert.deepEqual(saves.at(-1), { id: 940, note: 'With Sarah' })
+    assert.equal(mediaCache.value[940].mediaListEntry.notes, 'AniList review', 'AniList list note is untouched')
 
-    listed()
-    answers(entryAnswer(null))
-    r = await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'With Alex')
-    assert.equal(saves.at(-1).listed, false, 'removed elsewhere: saved on this device, never re-added to the list')
-    assert.equal(mediaCache.value[940].mediaListEntry, null)
-
-    listed()
-    wc.noteSave = 'fail'
-    answers(entryAnswer({ status: 'CURRENT', progress: 3, score: 9, scoreRaw: 87, notes: '' }), entryAnswer({ status: 'CURRENT', progress: 3, score: 9, scoreRaw: 87, notes: 'With Kim' }))
-    r = await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'With Kim')
-    assert.equal(r.ok, true, 'AniList already has the note: it went through after all')
-    assert.equal(mediaCache.value[940].mediaListEntry.notes, 'With Kim')
-
-    listed()
-    wc.noteSave = 'throw'
-    updated.length = 0
-    const before = wc.toasts.length
-    answers(entryAnswer({ status: 'CURRENT', progress: 3, score: 9, scoreRaw: 87, notes: 'old' }), entryAnswer({ status: 'CURRENT', progress: 3, score: 9, scoreRaw: 87, notes: 'old' }))
-    r = await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'With Lee')
-    assert.equal(r.ok, false)
-    const e = mediaCache.value[940].mediaListEntry
-    assert.deepEqual([e.score, e.progress, e.notes], [9, 3, 'old'], 'the entry read fresh is put back (score on 10)')
-    assert.deepEqual([updated[0]?.[0], updated[0]?.[1]?.score], [940, 9])
-    assert.equal(wc.toasts.length, before + 1)
-    assert.equal(lastToast().kind, 'error')
-    wc.noteSave = 'ok'
-
-    const count = saves.length
-    listed()
     status.set('offline')
-    assert.equal((await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'x')).reason, 'offline')
-    status.set('online')
     S.aniListsReady.set(false)
-    assert.equal((await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'x')).reason, 'loading')
-    S.aniListsReady.set(true)
-    assert.equal(saves.length, count, 'nothing saved without a fresh read')
-    wc.listEntry = async () => { throw new Error('must not read') }
-    r = await W.syncFreshEntryForNoteSave({ id: 941, mediaListEntry: null }, 'With Sarah')
-    assert.deepEqual([r.ok, saves.at(-1).listed], [true, false], 'unlisted: saved straight away')
-
-    signedOut()
-    status.set('offline')
-    localList.entry({ id: 942, status: 'CURRENT', episode: 1 })
-    wc.requested.length = 0
-    r = await W.syncFreshEntryForNoteSave({ id: 942, title: { userPreferred: 'Lambda' }, mediaListEntry: { status: 'CURRENT', progress: 1 } }, 'With Sarah')
-    assert.deepEqual([r.ok, saves.at(-1).listed], [true, true], 'signed out, listed: the note goes on this device\'s list')
-    assert.equal(mediaCache.value[942], undefined, 'the show data stub the save added offline is removed')
-    assert.equal(wc.requested.length, 0, 'nothing fetched offline')
+    r = await W.syncFreshEntryForNoteSave(mediaCache.value[940], 'With Alex')
+    assert.equal(r.ok, true, 'in-app note still saves offline and while lists are loading')
+    assert.deepEqual(saves.at(-1), { id: 940, note: 'With Alex' })
     status.set('online')
-    wc.requestMedia = async (id) => { wc.requested.push(id); putMedia({ id, cachedAt: 4, title: { userPreferred: 'Lambda' } }); return mediaCache.value[id] }
-    r = await W.syncFreshEntryForNoteSave({ id: 942, mediaListEntry: { status: 'CURRENT', progress: 1 } }, 'With Alex')
-    assert.deepEqual([wc.requested, mediaCache.value[942].cachedAt, mediaCache.value[942].mediaListEntry.status], [[942], 4, 'CURRENT'], 'online: show data loaded first, list entry attached')
-    localList.delete({ id: 942 })
-    wc.requestMedia = async (id) => { wc.requested.push(id); return null }
+    S.aniListsReady.set(true)
+
+    assert.equal((await W.syncFreshEntryForNoteSave(null, 'x')).reason, 'media')
+    delete wc.notes[940]
   })
 
   await check('3b markSessionWatched, plan mode: marks the schedule only, Undo restores the next episode and the session', async () => {
@@ -1315,6 +1311,7 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
     assert.ok(p.nextEpisodeUpdatedAt > before.nextEpisodeUpdatedAt)
     assert.equal(setCalls.length, 0, 'the list is never touched')
     assert.equal(lastToast().title, 'Session watched')
+    assert.equal(lastToast().kind, 'success')
     assert.equal(typeof lastToast().undo, 'function')
     lastToast().undo()
     const back = W.getWatchPlan(planId)
@@ -1361,6 +1358,7 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
     let r = await W.markSessionWatched(planId, '2026-12-11', slot(5, 6), { quiet: true })
     assert.deepEqual([r.ok, r.reason], [false, 'behind'])
     assert.equal(lastToast().title, 'List is at Episode 2; try again')
+    assert.equal(lastToast().kind, 'info')
     assert.equal(W.getSeenProgress('ani:7', planId), 2)
     assert.equal(mediaCache.value[951].mediaListEntry.progress, 2, 'the show data took the fresh entry')
     assert.equal(W.getWatchPlan(planId).exceptions['2026-12-11'].action, 'cleared', 'nothing marked')

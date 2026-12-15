@@ -250,6 +250,6 @@
   .nav-note {
     padding: 0.2rem 0.7rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: rgba(255, 255, 255, 0.06);
+    background: hsla(var(--white-color-hsl), 0.06);
   }
 </style>

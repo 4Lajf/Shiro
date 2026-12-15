@@ -60,16 +60,16 @@ export function createCarouselController ({
     }
   }
 
-  // More cards are added while less than one screen of the row is left, so the next card is already ready.
+  // More cards are added while less than 1.5 screens of the row are left, so the next card is already ready.
   function handleScroll () {
     const el = getContainer?.()
-    if (el && ((el.scrollWidth - el.clientWidth) - el.scrollLeft < Math.max(100, el.clientWidth))) {
+    if (el && ((el.scrollWidth - el.clientWidth) - el.scrollLeft < Math.max(100, el.clientWidth * 1.5))) {
       const base = getVisibleLength() || getPreviewLength()
-      setVisibleLength(Math.min(base + CAROUSEL_OVERFLOW_LENGTH, CAROUSEL_LOADABLE_LENGTH))
+      setVisibleLength(Math.min(base + Math.max(CAROUSEL_OVERFLOW_LENGTH, 4), CAROUSEL_LOADABLE_LENGTH))
     }
   }
 
-  // A keyboard or TV remote reaching one of the last two cards adds the next ones so Right never stops early.
+  // A keyboard, gamepad or TV remote reaching one of the last four cards adds the next ones so Right never stops early.
   function loadAheadOfFocus (e) {
     const cards = getContainer?.()?.children
     if (!cards?.length) return
@@ -77,9 +77,9 @@ export function createCarouselController ({
     for (let i = 0; i < cards.length; i++) {
       if (cards[i].contains(/** @type {Node} */ (e.target))) { at = i; break }
     }
-    if (at >= 0 && at >= cards.length - 2) {
+    if (at >= 0 && at >= cards.length - 4) {
       const base = getVisibleLength() || getPreviewLength()
-      setVisibleLength(Math.min(base + CAROUSEL_OVERFLOW_LENGTH, CAROUSEL_LOADABLE_LENGTH))
+      setVisibleLength(Math.min(base + Math.max(CAROUSEL_OVERFLOW_LENGTH, 4), CAROUSEL_LOADABLE_LENGTH))
     }
   }
 

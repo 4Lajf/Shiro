@@ -6,10 +6,10 @@
   import { Search, MailCheck, X } from 'lucide-svelte'
   import { playActive } from '@/components/TorrentButton.svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { handleAnime } from '@/modules/anime/anime.js'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, page, requestedSettingsTab } from '@/modules/navigation.js'
   import { click } from '@/modules/lib/click.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { debounce } from '@/modules/util.js'
   import { cache } from '@/modules/cache.js'
 
@@ -49,6 +49,12 @@
   /** Closes the notifications modal */
   function close() {
     modal.close(modal.NOTIFICATIONS)
+  }
+
+  function openNotificationSettings() {
+    close()
+    requestedSettingsTab.set('Interface')
+    page.navigateTo(page.SETTINGS)
   }
 
   /** Marks all local notifications as read */
@@ -111,15 +117,26 @@
   }
 </script>
 
-<SoftModal class='m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 pb-10 pb-md-wh-30 pl-md-20 pr-md-30 mt-safe-area mx-20 scrollbar-none' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
-  <div class='d-flex mt-10'>
+<SoftModal class='notif-modal-sheet m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 pb-10 pb-md-wh-30 pl-md-20 pr-md-30 mt-safe-area mx-20 scrollbar-none' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
+  <div class='d-flex align-items-center mt-10 notif-head'>
     <h3 class='mb-0 font-weight-bold text-white title mr-5 font-size-24 ml-20'>Inbox</h3>
-    <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10 mr-20 mr-md-0' use:click={close}>
-      <X size='1.7rem' strokeWidth='3' />
+    {#if $phoneLayout && $localNotifications?.length}
+      <button
+        type='button'
+        class='btn bg-dark-very-light border-0 text-white notif-head-read ml-auto mr-10 d-inline-flex align-items-center'
+        disabled={!!searchText?.length || !$unreadCount}
+        use:click={markAllAsRead}
+      >
+        <MailCheck strokeWidth='2.2' size='1.5rem' />
+        <span>Mark all read</span>
+      </button>
+    {/if}
+    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square d-flex align-items-center justify-content-center rounded flex-shrink-0 mr-20 mr-md-0 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
+      <X size='1.7rem' strokeWidth='2.5' />
     </button>
   </div>
-  <div class='input-group mt-10 px-20 h-40 flex-shrink-0' class:d-none={!$localNotifications?.length}>
-    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+  <div class='input-group mt-10 px-20 h-40 flex-shrink-0 notif-search' class:d-none={!$localNotifications?.length}>
+    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none' />
     <input
         type='search'
         class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
@@ -131,7 +148,10 @@
         on:input={(event) => updateSearch(event.target.value)}/>
   </div>
   {#if $localNotifications?.length && !currentNotifications?.length}
-    <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
+    <div class='notif-empty mx-20 mt-15'>
+      <div class='notif-empty-title'>No matching notifications</div>
+      <p class='notif-empty-sub'>Try a different title filter.</p>
+    </div>
   {/if}
   <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length || (!!searchText.trim() && !currentNotifications.length)} on:scroll={handleScroll}>
     {#if $localNotifications?.length && !currentNotifications.length && !searchText.trim()}
@@ -153,8 +173,18 @@
       {/each}
     {/if}
   </div>
-  <div class='d-flex flex-column justify-content-between align-items-center'>
-    {#if $localNotifications?.length}
+  {#if !$localNotifications?.length}
+    <div class='notif-empty-wrap'>
+      <div class='notif-empty'>
+        <div class='notif-empty-title'>No notifications yet.</div>
+        <p class='notif-empty-sub'>Choose what you are told about in Settings → Interface → Notifications.</p>
+        <button type='button' class='btn bg-dark-very-light text-white border-0 notif-empty-btn' use:click={openNotificationSettings}>
+          Notification settings
+        </button>
+      </div>
+    </div>
+  {:else if !$phoneLayout}
+    <div class='d-flex flex-column justify-content-between align-items-center'>
       <button
           type='button'
           class='read-button form-control bg-dark-very-light pointer d-flex align-items-center justify-content-center w-auto px-15 mt-15'
@@ -163,19 +193,66 @@
         <MailCheck strokeWidth='2.5' class='mr-10' size='1.6rem' />
         Mark all as read
       </button>
-    {:else}
-      <div class='w-800 mw-0 mw-full'>
-        <ErrorCard promise={{ errors: [{ message: ['No notifications yet.', 'Choose what you are told about in Settings → Interface → Notifications.'] }] }} />
-      </div>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </SoftModal>
 
 <style>
   /* The Library list's frame: a hairline box the rows separate inside. */
   .notification-list {
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
+  }
+  .notif-close-btn:focus:not(:focus-visible) {
+    box-shadow: none !important;
+    outline: none !important;
+  }
+  .notif-head-read {
+    gap: 6px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  .notif-head-read:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .notif-empty-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 1.5rem 2rem 2rem;
+  }
+  .notif-empty {
+    background: var(--dark-color-light);
+    border-radius: var(--base-border-radius, 0.4rem);
+    padding: 1.8rem 2rem;
+    text-align: left;
+  }
+  .notif-empty-title {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: hsl(var(--white-color-hsl));
+    margin-bottom: 0.4rem;
+  }
+  .notif-empty-sub {
+    margin: 0 0 1.4rem;
+    font-size: 1.35rem;
+    line-height: 1.45;
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
+  }
+  .notif-empty-btn {
+    height: 3.4rem;
+    padding: 0 1.4rem;
+    font-size: 1.3rem;
+    font-weight: 600;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  .notif-empty-btn:hover {
+    background: var(--gray-color-light) !important;
   }
   .read-button {
     gap: 0;
@@ -185,5 +262,67 @@
   .read-button:disabled {
     opacity: 0.4;
     cursor: default;
+  }
+  :global(:root.phone:not(.tv)) :global(.notif-modal-sheet) {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background: var(--dark-color) !important;
+    padding-top: max(10px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) !important;
+    padding-bottom: max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .notif-head {
+    margin-top: 0 !important;
+    padding: 4px max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px));
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
+  }
+  :global(:root.phone:not(.tv)) .notif-head .title {
+    margin-left: 0 !important;
+    font-size: 19px !important;
+    font-weight: 700 !important;
+    line-height: 26px !important;
+  }
+  :global(:root.phone:not(.tv)) .notif-close-btn {
+    margin-right: 0 !important;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    background: var(--dark-color-light) !important;
+  }
+  :global(:root.phone:not(.tv)) .notif-search {
+    margin-top: 12px !important;
+    padding-left: max(14px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(14px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .notification-list {
+    flex: 1;
+    min-height: 0;
+    margin: 12px max(14px, var(--safe-area-right, 0px)) 0 max(14px, var(--safe-area-left, 0px)) !important;
+    border-color: hsla(var(--white-color-hsl), 0.06);
+  }
+  :global(:root.phone:not(.tv)) .notif-empty-wrap {
+    padding: 14px max(14px, var(--safe-area-right, 0px)) 16px max(14px, var(--safe-area-left, 0px));
+  }
+  :global(:root.phone:not(.tv)) .notif-empty {
+    padding: 16px;
+  }
+  :global(:root.phone:not(.tv)) .notif-empty-title {
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+  :global(:root.phone:not(.tv)) .notif-empty-sub {
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  :global(:root.phone:not(.tv)) .notif-empty-btn {
+    min-height: 36px;
+    height: 36px;
+    font-size: 13px;
+  }
+  :global(:root.phone:not(.tv)) .read-button {
+    min-height: 36px;
   }
 </style>

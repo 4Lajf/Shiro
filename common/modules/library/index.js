@@ -142,6 +142,8 @@ export async function notifyDownloadFinished () {
 
 /** The folder watch's scan is running (the Library's opening does not start a second one beside it). */
 let libraryScanInFlight = false
+/** Queued follow-up flag when another download finishes while a scan is already running. */
+let libraryScanPending = false
 /** Ends when the scan of the Library's opening has ended. */
 let libraryOpenScan = Promise.resolve()
 
@@ -155,14 +157,23 @@ let libraryOpenScan = Promise.resolve()
  * @returns {Promise<{ ran: boolean, again?: boolean }>}
  */
 export async function scanLibraryNow () {
-  if (libraryScanInFlight || !getLibraryRoots().length) return { ran: false }
+  if (!getLibraryRoots().length) return { ran: false }
+  if (libraryScanInFlight) {
+    libraryScanPending = true
+    return { ran: false }
+  }
   libraryScanInFlight = true
+  let lastResult = { ran: false, again: false }
   try {
-    await libraryOpenScan
-    const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
-    await verifyDiskMap((p) => COMMON.pathExists(p))
-    debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
-    return { ran: true, again: noAnswer > 0 }
+    do {
+      libraryScanPending = false
+      await libraryOpenScan
+      const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
+      await verifyDiskMap((p) => COMMON.pathExists(p))
+      debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
+      lastResult = { ran: true, again: noAnswer > 0 }
+    } while (libraryScanPending && getLibraryRoots().length)
+    return lastResult
   } catch (err) {
     debug('Folder-watch scan failed:', err?.message || err)
     return { ran: false, again: true }

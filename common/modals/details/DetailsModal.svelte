@@ -1,6 +1,6 @@
 <script>
   import { tick, onDestroy } from 'svelte'
-  import { prefersReducedMotion, scrimFade } from '@/modules/motion.js'
+  import { prefersReducedMotion, scrimFade, panelSwap } from '@/modules/motion.js'
   import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp, formatMapShort } from '@/modules/anime/anime.js'
   import { settings } from '@/modules/settings.js'
   import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
@@ -14,6 +14,7 @@
   import { click } from '@/modules/lib/click.js'
   import { windowControls } from '@/modules/lib/windowFocus.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import Details from '@/modals/details/components/Details.svelte'
   import EpisodeList from '@/modals/details/components/EpisodeList.svelte'
   import ToggleList from '@/modals/details/components/ToggleList.svelte'
@@ -26,9 +27,10 @@
   import Videos from '@/modals/details/components/Videos.svelte'
   import ThemeSongs from '@/modals/details/components/ThemeSongs.svelte'
   import CastAndStaff from '@/modals/details/components/CastAndStaff.svelte'
+  import SectionEmpty from '@/modals/details/components/SectionEmpty.svelte'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
-  import { openNoteEditor, liveNoteOf, notesVersion, parseAnimeNote, noteHueFor } from '@/modules/animeNotes.js'
+  import { openNoteEditor, liveNoteOf, notesVersion, parseAnimeNote, noteHueFor, noteEditorState } from '@/modules/animeNotes.js'
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
@@ -43,12 +45,16 @@
   import { marked } from 'marked'
   import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink, collapseEmptyDescriptionLines } from '@/modules/descriptionHtml.js'
   import { buildFranchiseWatchOrder } from '@/modules/anime/franchiseGraph.js'
-  import { grabMissing } from '@/modules/seasonal/grab/client.js'
+  import { grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { confirmDownloadPlan, needsMissingConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
+  import { gatherDownloadContext, startBulkDownloadJob } from '@/modules/seasonal/grab/bulkQueue.js'
+  import { isOnDisk } from '@/modules/seasonal/grab/localDisk.js'
+  import { libraryHasEpisode } from '@/modules/library/diskMap.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { remoteServerCanDownload, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
-  import { Heart, Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine } from 'lucide-svelte'
+  import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -62,13 +68,14 @@
   let listEditorOpen = false
   let listEditorFor = null
   $: media = view ? fromCache($mediaCache, view?.id === media?.id ? media : (mediaCache.value[view?.id] ?? view)) : null
+  $: liveMedia = media ?? staticMedia
   $: detailsOpen = Boolean(media)
   $: {
     if (media) {
       if (closeMediaTimer) { clearTimeout(closeMediaTimer); closeMediaTimer = null }
       if (!staticMedia || staticMedia?.id !== media?.id) staticMedia = media
     } else if (staticMedia && !closeMediaTimer) {
-      const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : (SUPPORTS.isPhone ? 250 : 210)
+      const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : ($phoneLayout ? 250 : 210)
       if (delay === 0) {
         staticMedia = null
       } else {
@@ -178,30 +185,91 @@
     const showName = anilistClient.title(staticMedia) || 'Anime'
     downloadingRemaining = true
     try {
+      const startEp = Math.max(1, watchedForShow + 1)
       if ((SUPPORTS.isTV || SUPPORTS.isAndroid) && remoteServerCanDownload.value) {
-        const startEp = Math.max(1, watchedForShow + 1)
         const endEp = Math.min(airedMaxForShow, startEp + 23)
         let queued = 0
+        let failedCount = 0
         for (let ep = startEp; ep <= endEp; ep += 1) {
-          const ok = await sendDownloadToRemote(buildRemoteDownloadPayload({ media: staticMedia, episode: ep }))
-          if (ok) queued += 1
+          const res = await sendDownloadToRemote(buildRemoteDownloadPayload({ media: staticMedia, episode: ep }), { quiet: true })
+          if (res?.ok) queued += 1
+          else failedCount += 1
         }
         if (queued > 0) {
-          toast.success(showName, { description: `Queued ${queued} remaining episode${queued === 1 ? '' : 's'} on your PC.` })
+          toast.success(showName, {
+            description: failedCount > 0
+              ? `Queued ${queued} episode${queued === 1 ? '' : 's'} on your PC (${failedCount} failed).`
+              : `Queued ${queued} remaining episode${queued === 1 ? '' : 's'} on your PC.`
+          })
+        } else {
+          toast.error(showName, { description: 'Could not queue remaining episodes on your PC.' })
         }
         return
       }
-      const res = await grabMissing({
+      const queuedEps = new Set(
+        ($grabQueue || [])
+          .filter((r) => Number(r?.anilistId) === Number(staticMedia.id) && ['queued', 'downloading', 'queued_nzb'].includes(r?.status))
+          .map((r) => Number(r.episode))
+      )
+      const duration = Number(staticMedia?.duration) > 0 ? Number(staticMedia.duration) : 24
+      const cover = staticMedia?.coverImage?.large || staticMedia?.coverImage?.medium || ''
+      const targets = []
+      for (let ep = startEp; ep <= airedMaxForShow; ep += 1) {
+        const onDisk = isOnDisk(staticMedia.id, ep) || libraryHasEpisode(staticMedia.id, ep)
+        targets.push({
+          anilistId: staticMedia.id,
+          nextEpisode: ep,
+          displayTitle: showName,
+          cover,
+          duration,
+          onDisk,
+          queued: !onDisk && queuedEps.has(ep)
+        })
+      }
+      const remaining = targets.filter((t) => !t.onDisk && !t.queued)
+      const ctx = await gatherDownloadContext()
+      let chosenTargets = remaining
+      let sizeOverride = null
+      if (needsMissingConfirm(remaining, {
+        sizeBand: ctx.sizeBand,
+        freeBytes: ctx.diskSpace?.free ?? null,
+        totalBytes: ctx.diskSpace?.total ?? null,
+        queuedBytes: ctx.queuedBytes
+      })) {
+        const decision = await confirmDownloadPlan({
+          mode: 'show',
+          title: `Download remaining episodes of ${showName}`,
+          targets,
+          source: 'manual',
+          allowRangeSelect: targets.length > 12,
+          ...ctx
+        })
+        if (!decision?.confirmed || !decision.targets?.length) return
+        chosenTargets = decision.targets
+        sizeOverride = decision.sizeOverride ?? null
+      }
+      if (!chosenTargets.length) {
+        toast.message(showName, { description: 'All remaining episodes are already on disk.' })
+        return
+      }
+      const res = await startBulkDownloadJob({
         anilistId: staticMedia.id,
-        progress: watchedForShow,
-        latestAired: airedMaxForShow,
-        media: staticMedia
+        episodes: chosenTargets.map((t) => Number(t.nextEpisode)),
+        media: staticMedia,
+        displayTitle: showName,
+        cover,
+        sizeOverride
       })
-      if (res?.picker) {
+      if (res?.cancelled) {
+        toast.message(showName, { description: res.enqueued > 0 ? `Cancelled remaining. Queued ${res.enqueued} episode${res.enqueued === 1 ? '' : 's'}.` : 'Download cancelled.' })
+      } else if (res?.picker) {
         toast.message(`${showName} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
         modal.open(modal.TORRENT_MENU, { media: staticMedia, episode: res.picker.episode })
-      } else if (res?.ok) toast.success(showName, { description: `Downloading ${remainingUnwatched} remaining episode${remainingUnwatched === 1 ? '' : 's'}.` })
-      else toast.message(showName, { description: reasonLabel(res?.reason || 'no_match') })
+      } else if (res?.ok) {
+        toast.success(showName, { description: `Queued ${res.enqueued} episode${res.enqueued === 1 ? '' : 's'}${res.group ? ` from ${res.group}` : ''}.` })
+      } else {
+        toast.message(showName, { description: reasonLabel(res?.reason || 'no_match') })
+      }
     } catch (err) {
       console.error('download remaining failed', err)
       toast.error(showName, { description: 'Could not queue remaining episodes. Try again, or choose a download yourself.' })
@@ -268,8 +336,11 @@
   let innerFrom = null
   let innerFor = null
   $: if (!staticMedia) innerFrom = null
+  function isSpatialNav () {
+    return SUPPORTS.isTV || (typeof document !== 'undefined' && document.documentElement?.classList?.contains('gamepad-nav'))
+  }
   function returnFocus () {
-    if (SUPPORTS.isTV && innerFrom?.isConnected && innerFor === staticMedia?.id && _modal?.contains(innerFrom)) innerFrom.focus({ preventScroll: true })
+    if (isSpatialNav() && innerFrom?.isConnected && innerFor === staticMedia?.id && _modal?.contains(innerFrom)) innerFrom.focus({ preventScroll: true })
     else _modal?.focus()
   }
   $: if (detailsOpen && !openedFrom && document.activeElement && document.activeElement !== document.body && !_modal?.contains(document.activeElement)) openedFrom = /** @type {HTMLElement} */ (document.activeElement)
@@ -300,7 +371,7 @@
     container?.scrollTo({ top: 0, behavior: 'smooth' })
   }
   function focusDetailsOnOpen () {
-    if (SUPPORTS.isTV) {
+    if (isSpatialNav()) {
       // Wait for the next animation frame after mount so an opening OK/Enter keydown can never leak a keypress/click onto Watch Now.
       const targetId = staticMedia?.id
       tick().then(() => requestAnimationFrame(() => {
@@ -314,13 +385,22 @@
     }
   }
   $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && returnFocus())
-  function checkClose ({ keyCode }) {
-    if (keyCode === 27 && !listEditorOpen) close()
+  function checkClose (event) {
+    if (event.defaultPrevented) return
+    if (event.key !== 'Escape' && event.keyCode !== 27) return
+    if (listEditorOpen || $noteEditorState?.media || document.fullscreenElement || !detailsOpen || modal.focused !== modal.ANIME_DETAILS) return
+    const target = event.target
+    if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
+    event.preventDefault()
+    close()
   }
   function windowEscape (event) {
-    if (event.key !== 'Escape' || listEditorOpen || document.fullscreenElement || !detailsOpen || modal.focused !== modal.ANIME_DETAILS) return
+    if (event.defaultPrevented) return
+    if (event.key !== 'Escape' && event.keyCode !== 27) return
+    if (listEditorOpen || $noteEditorState?.media || document.fullscreenElement || !detailsOpen || modal.focused !== modal.ANIME_DETAILS) return
     const target = event.target
     if (_modal?.contains(target) || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
+    event.preventDefault()
     close()
   }
   function getPlayButtonText (media) {
@@ -336,10 +416,13 @@
     }
     return 'Watch Now'
   }
-  $: playButtonText = getPlayButtonText(media)
+  $: playButtonText = getPlayButtonText(liveMedia)
   function toggleFavourite () {
-    const next = anilistClient.favourite({ id: media.id, isFavourite: !media.isFavourite })
-    media = { ...media, isFavourite: next }
+    const target = media ?? staticMedia
+    if (!target?.id) return
+    const next = anilistClient.favourite({ id: target.id, isFavourite: !target.isFavourite })
+    if (media) media = { ...media, isFavourite: next }
+    else if (staticMedia) staticMedia = { ...staticMedia, isFavourite: next }
   }
 
   function sanitize(body) {
@@ -375,11 +458,6 @@
     })
   }
 
-  let socialSection
-  function showSocial () {
-    socialSection?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
   let footerWrapped = false
   const watchFooter = resizeObserver((node) => {
     const first = node.firstElementChild
@@ -388,11 +466,24 @@
     if (wrapped !== footerWrapped) footerWrapped = wrapped
   })
 
-  // Trailer on the left and ThemeSongs on the right in a wide column (70rem+); stacked on narrow/phone.
+  // Trailer on the left and ThemeSongs + Following sharing the right column in a wide column (70rem+);
+  // stacked on narrow/phone. Sections stay visible with empty states instead of vanishing silently.
   let hasVideos = false
   let hasThemes = false
+  let hasFollowing = false
   let pairWide = false
-  $: duo = pairWide && hasVideos && hasThemes
+  /** @type {null | 'themes' | 'following'} */
+  let sideFocus = null
+  let sideFocusFor = null
+  $: if (staticMedia?.id !== sideFocusFor) {
+    sideFocusFor = staticMedia?.id ?? null
+    sideFocus = null
+  }
+  $: if (!Helper.isAniAuth() && hasFollowing) hasFollowing = false
+  $: if (!hasThemes && sideFocus === 'themes') sideFocus = null
+  $: if (!hasFollowing && sideFocus === 'following') sideFocus = null
+  $: duo = pairWide
+  $: sharedSide = duo && Helper.isAniAuth()
   const watchPair = resizeObserver((node) => {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
     const roomy = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 901px)').matches
@@ -430,12 +521,37 @@
     }
   }
 
+  let themesSlotHeightPx = 0
+  function watchThemesSlot (slot) {
+    if (typeof ResizeObserver !== 'function') return
+    const measure = () => {
+      const head = slot.querySelector('.compact-head')
+      const section = slot.querySelector('.theme-songs')
+      const height = (head && section)
+        ? Math.max(0, Math.round(section.getBoundingClientRect().bottom - head.getBoundingClientRect().top))
+        : 0
+      if (height !== themesSlotHeightPx) themesSlotHeightPx = height
+    }
+    const sizes = new ResizeObserver(measure)
+    sizes.observe(slot)
+    const nodes = typeof MutationObserver === 'function' ? new MutationObserver(measure) : null
+    nodes?.observe(slot, { childList: true, subtree: true })
+    measure()
+    return {
+      destroy () {
+        nodes?.disconnect()
+        sizes.disconnect()
+        themesSlotHeightPx = 0
+      }
+    }
+  }
+
   // External links fold into More options whenever the hero action row would wrap (and always on phone/TV).
   let foldExtLinks = false
   function watchPlayRow (node) {
     let extWidth = null
     const measure = () => {
-      if (SUPPORTS.isPhone || SUPPORTS.isTV) {
+      if ($phoneLayout || SUPPORTS.isTV) {
         foldExtLinks = true
         return
       }
@@ -482,8 +598,8 @@
   $: autoDownloadAsked = staticMedia?.id ? askedFrom(seasonalSettings.perShow, staticMedia.id) != null : false
   $: autoDownloadRefused = staticMedia?.id ? ($settings.adult, adultRefused(staticMedia.id, staticMedia)) : true
   $: autoDownloadOffered = !autoDownloadRefused && !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!seasonalSettings.autoGrab })
-  $: canEditNote = Boolean(staticMedia?.id && !staticMedia.unlinked && Helper.keepsList())
-  $: rawNote = staticMedia ? ($notesVersion, media?.mediaListEntry?.notes, liveNoteOf(staticMedia)) : ''
+  $: canEditNote = Boolean(staticMedia?.id && !staticMedia.unlinked)
+  $: rawNote = staticMedia ? ($notesVersion, liveNoteOf(staticMedia)) : ''
   $: parsedNote = parseAnimeNote(rawNote)
   $: hasExistingNote = Boolean(parsedNote.label)
   $: noteHue = noteHueFor(parsedNote.label)
@@ -526,7 +642,7 @@
       })
     }
     const external = []
-    if (!SUPPORTS.isTV && (folded || SUPPORTS.isPhone)) {
+    if (!SUPPORTS.isTV && (folded || $phoneLayout)) {
       if (show.id) {
         external.push({
           label: 'Open on AniList',
@@ -564,13 +680,91 @@
       }
     }
   })
+
+  /** Smoothly morphs container height when swapping Details and Scoring in place (no-op on TV / reduced motion). */
+  function animateSwapHeight (node, initial) {
+    let prev = { ...initial }
+    let stableHeight = 0
+    let animating = false
+    let cleanupTimer = null
+    let seq = 0
+
+    const clearAnim = () => {
+      if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null }
+      node.style.height = ''
+      node.style.transition = ''
+      node.style.overflow = ''
+      animating = false
+      stableHeight = Math.round(node.getBoundingClientRect().height)
+    }
+
+    const onEnd = (e) => {
+      if (e.target === node && e.propertyName === 'height') clearAnim()
+    }
+    node.addEventListener('transitionend', onEnd)
+
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (!animating) stableHeight = Math.round(node.getBoundingClientRect().height)
+        })
+      : null
+    ro?.observe(node)
+    requestAnimationFrame(() => {
+      if (!animating) stableHeight = Math.round(node.getBoundingClientRect().height)
+    })
+
+    return {
+      update (next) {
+        const sameShow = next.id === prev.id
+        const toggled = next.open !== prev.open
+        prev = { ...next }
+        if (!toggled) return
+        const token = ++seq
+        if (!sameShow || SUPPORTS.isTV || prefersReducedMotion()) {
+          clearAnim()
+          return
+        }
+        // In Svelte 4, parent action update() runs BEFORE child {#if} mounts the incoming pane:
+        // lock the current height synchronously now (zero jump), then measure the new pane after tick().
+        const fromH = animating ? node.getBoundingClientRect().height : (stableHeight || node.getBoundingClientRect().height)
+        if (!fromH) {
+          clearAnim()
+          return
+        }
+        if (cleanupTimer) { clearTimeout(cleanupTimer); cleanupTimer = null }
+        animating = true
+        node.style.transition = 'none'
+        node.style.overflow = 'hidden'
+        node.style.height = `${fromH}px`
+        tick().then(() => {
+          if (token !== seq || !node.isConnected) return
+          const targetPane = node.querySelector(`[data-swap-pane='${next.open ? 'editor' : 'details'}']`)
+          const toH = targetPane ? targetPane.offsetHeight : 0
+          if (!toH || Math.abs(toH - fromH) < 1) {
+            clearAnim()
+            return
+          }
+          void node.offsetHeight
+          node.style.transition = 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+          node.style.height = `${toH}px`
+          cleanupTimer = setTimeout(() => { if (token === seq) clearAnim() }, 270)
+        })
+      },
+      destroy () {
+        seq++
+        if (cleanupTimer) clearTimeout(cleanupTimer)
+        node.removeEventListener('transitionend', onEnd)
+        ro?.disconnect()
+      }
+    }
+  }
 </script>
 
 <svelte:window on:keydown={windowEscape} />
 <div class='modal modal-full z-50' class:show={detailsOpen} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
-      {#if SUPPORTS.isPhone}
+      {#if $phoneLayout}
         <button class='phone-details-back' type='button' aria-label='Back' use:click={() => close()}>
           <ArrowLeft size='22' strokeWidth='2.4' />
         </button>
@@ -595,7 +789,7 @@
               <div class='cover d-flex flex-row align-items-sm-end align-items-center justify-content-center mw-full mb-sm-0 mb-20 w-full' style='max-height: 50vh;'>
                 <div class='poster-frame position-relative h-full'>
                   <SmartImage class='rounded cover-img overflow-hidden h-full w-full' color={staticMedia?.coverImage?.color || 'var(--tertiary-color)'} images={[staticMedia.coverImage?.extraLarge, staticMedia.coverImage?.medium, './no_image_cover.jpg']}/>
-                  <AudioLabel {media} viewAnime={true} />
+                  <AudioLabel media={liveMedia} viewAnime={true} />
                 </div>
               </div>
               <div class='hero-info pl-sm-20 ml-sm-20'>
@@ -609,15 +803,15 @@
                   <div class='play d-flex flex-row flex-wrap align-items-center' use:watchPlayRow>
                     <button class='btn btn-lg btn-secondary cta w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center'
                             data-dpad-entry
-                            use:click={() => play(media)}
+                            use:click={() => { if (media) play(media) }}
                             disabled={staticMedia.status === 'NOT_YET_RELEASED'}>
                       <Play class='mr-10' fill='currentColor' size='1.6rem' />
                       {playButtonText}
                     </button>
                     {#if Helper.keepsList()}
-                      <Scoring class='hero-list-btn' {media} viewAnime={true} labeled={true} bind:open={listEditorOpen} />
+                      <Scoring class='hero-list-btn' media={liveMedia} viewAnime={true} labeled={true} bind:open={listEditorOpen} />
                     {/if}
-                    {#if canEditNote || Helper.isAniAuth() || moreMenuItems.length}
+                    {#if canEditNote || moreMenuItems.length}
                       <div class='icon-tray'>
                         {#if canEditNote}
                           <button
@@ -632,15 +826,8 @@
                             <StickyNote size='1.65rem' />
                           </button>
                         {/if}
-                        {#if Helper.isAniAuth()}
-                          <button class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0' title={media.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
-                            <div class='favourite d-flex align-items-center justify-content-center'>
-                              <Heart color={media.isFavourite ? 'var(--tertiary-color)' : 'currentColor'} fill={media.isFavourite ? 'var(--tertiary-color)' : 'transparent'} size='1.7rem' />
-                            </div>
-                          </button>
-                        {/if}
                         {#if moreMenuItems.length}
-                          {#if SUPPORTS.isPhone}
+                          {#if $phoneLayout}
                             <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options' on:click={() => { phoneMoreOpen = true }}>
                               <MoreHorizontal size='1.7rem' />
                             </button>
@@ -654,7 +841,7 @@
                         {/if}
                       </div>
                     {/if}
-                    {#if !SUPPORTS.isTV && !SUPPORTS.isPhone && !foldExtLinks && (staticMedia.id || staticMedia.idMal)}
+                    {#if !SUPPORTS.isTV && !$phoneLayout && !foldExtLinks && (staticMedia.id || staticMedia.idMal)}
                       <div class='icon-tray ext-links' role='group' aria-label='External links'>
                         {#if staticMedia.id}
                           <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='AniList' title='Open on AniList' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)}>
@@ -670,81 +857,114 @@
                     {/if}
                   </div>
                   <div class='hero-footer d-flex flex-wrap align-items-center' class:wrapped={footerWrapped} use:watchFooter>
-                    <Following media={staticMedia} on:open={showSocial} />
+                    <Following media={staticMedia} />
                   </div>
                 </div>
               </div>
             </div>
-            {#if listEditorOpen && Helper.keepsList()}
-              <Scoring inline {media} bind:open={listEditorOpen} />
-            {:else}
-              {#if hasExistingNote}
-                <button
-                  type='button'
-                  class='details-note-bar not-reactive bg-dark-light w-full text-left pointer'
-                  style:--note-hue={noteHue.hex}
-                  aria-label='Edit note: {parsedNote.label}'
-                  use:click={() => openNoteEditor(staticMedia)}
-                >
-                  <span class='note-bar-icon d-inline-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.55rem' /></span>
-                  <span class='note-bar-copy mw-0'>
-                    <span class='note-bar-label'>{parsedNote.label}</span>
-                    {#if noteDetailLine}
-                      <span class='note-bar-detail'>{noteDetailLine}</span>
-                    {/if}
-                  </span>
-                  <span class='note-bar-edit d-inline-flex align-items-center flex-shrink-0' aria-hidden='true'><PencilLine size='1.35rem' /></span>
-                </button>
+            <div class='details-panel-swap' use:animateSwapHeight={{ open: listEditorOpen && Helper.keepsList(), id: staticMedia?.id }}>
+              {#if listEditorOpen && Helper.keepsList()}
+                <div class='swap-pane' data-swap-pane='editor' in:panelSwap={{ duration: 200, delay: 40, y: 6 }} out:panelSwap={{ duration: 140, y: -4, out: true }}>
+                  <Scoring inline media={liveMedia} bind:open={listEditorOpen} onFavourite={toggleFavourite} />
+                </div>
+              {:else}
+                <div class='swap-pane' data-swap-pane='details' in:panelSwap={{ duration: 200, delay: 40, y: -6 }} out:panelSwap={{ duration: 140, y: 4, out: true }}>
+                  {#if hasExistingNote}
+                    <button
+                      type='button'
+                      class='details-note-bar not-reactive bg-dark-light w-full text-left pointer'
+                      style:--note-hue={noteHue.hex}
+                      aria-label='Edit note: {parsedNote.label}'
+                      use:click={() => openNoteEditor(staticMedia)}
+                    >
+                      <span class='note-bar-icon d-inline-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.55rem' /></span>
+                      <span class='note-bar-copy mw-0'>
+                        <span class='note-bar-label'>{parsedNote.label}</span>
+                        {#if noteDetailLine}
+                          <span class='note-bar-detail'>{noteDetailLine}</span>
+                        {/if}
+                      </span>
+                      <span class='note-bar-edit d-inline-flex align-items-center flex-shrink-0' aria-hidden='true'><PencilLine size='1.35rem' /></span>
+                    </button>
+                  {/if}
+                  <Details media={staticMedia} alt={recommendations} extra={detailsExtra} {hasSpoiler} />
+                </div>
               {/if}
-              <Details media={staticMedia} alt={recommendations} extra={detailsExtra} {hasSpoiler} />
-            {/if}
+            </div>
+            <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
+              <hr class='w-full' />
+              <div class='font-size-18 font-weight-semi-bold px-20 text-white'>Synopsis</div>
+              <hr class='w-full' />
+            </div>
             {#if staticMedia.description}
-              <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
-                <hr class='w-full' />
-                <div class='font-size-18 font-weight-semi-bold px-20 text-white'>Synopsis</div>
-                <hr class='w-full' />
-              </div>
               <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
               <div
                 class='synopsis-body font-size-16 pt-20 select-all'
-                class:phone-synopsis-clamp={SUPPORTS.isPhone && !synopsisExpanded}
+                class:phone-synopsis-clamp={$phoneLayout && !synopsisExpanded}
                 class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}
                 on:click={openDescriptionLink}
               >
                 {@html sanitize(staticMedia.description)}
               </div>
-              {#if SUPPORTS.isPhone && (staticMedia.description?.length || 0) > 220}
+              {#if $phoneLayout && (staticMedia.description?.length || 0) > 220}
                 <button type='button' class='phone-synopsis-more' on:click={() => { synopsisExpanded = !synopsisExpanded }}>
                   {synopsisExpanded ? 'Show less' : 'Read more'}
                 </button>
               {/if}
+            {:else}
+              <div class='mt-15'>
+                <SectionEmpty
+                  icon={FileText}
+                  title='No synopsis'
+                />
+              </div>
             {/if}
             {#if !SUPPORTS.isTV}
               {#if episodeList?.length}
-                <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 pointer ep-stack-head' aria-hidden='true' use:click={() => { episodeOrder = !episodeOrder }}>
+                <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 ep-stack-head'>
                   <hr class='w-full' />
                   <div class='position-absolute font-size-18 font-weight-semi-bold px-20 text-white' style='left: 50%; transform: translateX(-50%);'>Episodes</div>
                   <hr class='w-full' />
-                  <div class='ml-auto pl-20 font-size-12 more text-muted text-nowrap pr-20' use:click={() => { episodeOrder = !episodeOrder }}>Reverse</div>
+                  <button type='button' class='ep-reverse-btn ml-auto pl-15 pr-15 font-size-12 text-muted text-nowrap border-0 bg-transparent' use:click={() => { episodeOrder = !episodeOrder }}>Reverse</button>
                 </div>
               {/if}
               <div class='col-lg-5 col-12 d-lg-none flex-column mt-20 ep-stack'>
-                <EpisodeList bind:episodeList={episodeList} mobileList={true} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} class='h-600' />
+                <EpisodeList bind:episodeList={episodeList} mobileList={true} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(liveMedia)} {play} class='h-600' />
               </div>
             {/if}
             <div class='pair' class:duo use:watchPair>
               <div class='pair-cell' use:watchTrailer>
-                <Videos media={staticMedia} paired={duo} {hasSpoiler} bind:present={hasVideos} />
+                <Videos media={staticMedia} paired={duo} compactEmpty={!hasVideos && !hasThemes && !hasFollowing} {hasSpoiler} bind:present={hasVideos} />
               </div>
-              <div class='pair-cell'>
-                <ThemeSongs media={staticMedia} paired={duo} maxHeightPx={duo ? trailerHeightPx : null} {hasSpoiler} bind:present={hasThemes} />
+              <div class='pair-cell pair-side' class:shared={sharedSide} class:focused={sharedSide && !!sideFocus}>
+                <div class='side-slot' class:d-none={sharedSide && sideFocus === 'following'} use:watchThemesSlot>
+                  <ThemeSongs
+                    media={staticMedia}
+                    paired={duo}
+                    shared={sharedSide}
+                    expanded={sharedSide && sideFocus === 'themes'}
+                    maxHeightPx={duo ? trailerHeightPx : null}
+                    {hasSpoiler}
+                    bind:present={hasThemes}
+                    on:toggleExpand={() => { sideFocus = sideFocus === 'themes' ? null : 'themes' }}
+                  />
+                </div>
+                {#if Helper.isAniAuth()}
+                  <div class='side-slot' class:d-none={sharedSide && sideFocus === 'themes'}>
+                    <FollowingActivity
+                      media={staticMedia}
+                      paired={duo}
+                      shared={sharedSide}
+                      expanded={sharedSide && sideFocus === 'following'}
+                      maxHeightPx={duo ? trailerHeightPx : null}
+                      reservedHeightPx={sharedSide && !sideFocus ? themesSlotHeightPx : 0}
+                      bind:present={hasFollowing}
+                      on:toggleExpand={() => { sideFocus = sideFocus === 'following' ? null : 'following' }}
+                    />
+                  </div>
+                {/if}
               </div>
             </div>
-            {#if Helper.isAniAuth()}
-              <div class='social-anchor' bind:this={socialSection}>
-                <FollowingActivity media={staticMedia} paired={false} />
-              </div>
-            {/if}
             <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
               {#if filteredRelations.length}
@@ -845,7 +1065,15 @@
                   {/if}
                 </div>
               {:else}
-                <ToggleList list={filteredRelations} promise={searchIDS} let:item let:promise title='Relations'>
+                <ToggleList
+                  list={filteredRelations}
+                  promise={searchIDS}
+                  let:item
+                  let:promise
+                  title='Relations'
+                  emptyIcon={GitBranch}
+                  emptyTitle='No related anime'
+                >
                   {#await promise}
                     <div class='small-card'>
                       <SmallCardSk />
@@ -860,22 +1088,28 @@
                 </ToggleList>
               {/if}
               {#await recommendations then res}
-                {@const media = res?.data?.Media}
-                {#if media}
-                  <ToggleList list={ media.recommendations?.edges?.filter(({ node }) => node.mediaRecommendation && !(settings.value.adult === 'none' && node.mediaRecommendation.isAdult) && !(settings.value.adult !== 'hentai' && node.mediaRecommendation.genres?.includes('Hentai')) && !missingIds.includes(node.mediaRecommendation.id)).sort((a, b) => b.node.rating - a.node.rating) } promise={searchIDS} let:item let:promise title='Recommendations'>
-                    {#await promise}
+                {@const recList = (res?.data?.Media?.recommendations?.edges || []).filter(({ node }) => node.mediaRecommendation && !(settings.value.adult === 'none' && node.mediaRecommendation.isAdult) && !(settings.value.adult !== 'hentai' && node.mediaRecommendation.genres?.includes('Hentai')) && !missingIds.includes(node.mediaRecommendation.id)).sort((a, b) => b.node.rating - a.node.rating)}
+                <ToggleList
+                  list={recList}
+                  promise={searchIDS}
+                  let:item
+                  let:promise
+                  title='Recommendations'
+                  emptyIcon={Sparkles}
+                  emptyTitle='No recommendations yet'
+                >
+                  {#await promise}
+                    <div class='small-card'>
+                      <SmallCardSk />
+                    </div>
+                  {:then res}
+                    {#if res}
                       <div class='small-card'>
-                        <SmallCardSk />
+                        <SmallCard data={item.node.mediaRecommendation} type={item.node.rating} />
                       </div>
-                    {:then res}
-                      {#if res}
-                        <div class='small-card'>
-                          <SmallCard data={item.node.mediaRecommendation} type={item.node.rating} />
-                        </div>
-                      {/if}
-                    {/await}
-                  </ToggleList>
-                {/if}
+                    {/if}
+                  {/await}
+                </ToggleList>
               {/await}
             </div>
           </div>
@@ -884,11 +1118,11 @@
           <button class='close order pointer z-30 bg-dark-light position-absolute' class:d-none={!episodeList?.length} title='Reverse Episodes' use:click={()=> {episodeOrder = !episodeOrder}}>
             <svelte:component this={episodeOrder ? ArrowDown01 : ArrowUp10} size='2rem' />
           </button>
-          <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} />
+          <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(liveMedia)} {play} />
         </div>
       </div>
       <TrailerModal {staticMedia} {hasSpoiler} />
-      {#if SUPPORTS.isPhone}
+      {#if $phoneLayout}
         <BottomSheet bind:open={phoneMoreOpen} title={shownTitle || 'Options'} onClose={() => { phoneMoreOpen = false }}>
           <div class='phone-more-actions'>
             {#each moreMenuItems as item, idx (item.type === 'separator' ? `sep-${idx}` : item.label)}
@@ -1051,6 +1285,16 @@
     color: var(--note-hue, #919eb0) !important;
   }
 
+  /* In-place crossfade + height-morph swap between Details metadata and inline Scoring editor (same grid cell, never stacked). */
+  .details-panel-swap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .swap-pane {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
   /* Integrated Note bar directly above the metadata panel when a note exists (outline-less, plain hover fill, calm note-hue icon). */
   .details-note-bar {
     position: relative;
@@ -1110,10 +1354,11 @@
   :global(:root.tv) .play .cta.btn-secondary {
     background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
     color: #ffffff !important;
-    border: 1px solid var(--tv-primary-rest-border, transparent) !important;
+    border: 0 !important;
     opacity: 1 !important;
   }
-  :global(:root.tv) .play .cta.btn-secondary:focus {
+  :global(:root.tv) .play .cta.btn-secondary:focus,
+  :global(:root.gamepad-nav) .play .cta.btn-secondary:focus {
     background: #ffffff !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     border-color: transparent !important;
@@ -1129,7 +1374,10 @@
   }
   :global(:root.tv) .icon-tray > :global(.btn:focus),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
-  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus) {
+  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus),
+  :global(:root.gamepad-nav) .icon-tray > :global(.btn:focus),
+  :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
+  :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus) {
     outline: none !important;
     border-radius: var(--base-border-radius, .4rem) !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -1140,10 +1388,14 @@
   }
   :global(:root.tv) .icon-tray > :global(.btn:focus svg),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
-  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus svg) {
+  :global(:root.tv) .icon-tray :global(.more-opts-btn:focus svg),
+  :global(:root.gamepad-nav) .icon-tray > :global(.btn:focus svg),
+  :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
+  :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .details-note-bar:focus {
+  :global(:root.tv) .details-note-bar:focus,
+  :global(:root.gamepad-nav) .details-note-bar:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -1151,18 +1403,24 @@
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .details-note-bar:focus .note-bar-label,
-  :global(:root.tv) .details-note-bar:focus .note-bar-edit {
+  :global(:root.tv) .details-note-bar:focus .note-bar-edit,
+  :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-label,
+  :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-edit {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .details-note-bar:focus .note-bar-detail {
+  :global(:root.tv) .details-note-bar:focus .note-bar-detail,
+  :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-detail {
     color: rgba(14, 16, 21, 0.72) !important;
   }
 
-  .social-anchor {
-    scroll-margin-top: 6rem;
-  }
   .pair-cell {
     min-width: 0;
+  }
+  .side-slot {
+    min-width: 0;
+  }
+  .pair-side.shared:not(.focused) > .side-slot + .side-slot :global(.compact-head) {
+    margin-top: 1.2rem;
   }
   .pair.duo {
     display: grid;
@@ -1235,6 +1493,11 @@
       margin-bottom: 0 !important;
       align-self: end;
     }
+    @supports not (aspect-ratio: 1) {
+      .cover {
+        height: 15.14rem;
+      }
+    }
     .poster-frame {
       border-radius: var(--base-border-radius, .4rem);
       overflow: hidden;
@@ -1267,6 +1530,8 @@
       -webkit-line-clamp: 1;
     }
     .hero-actions {
+      position: relative;
+      z-index: 1;
       grid-column: 1 / -1;
       grid-row: 2;
       min-width: 0;
@@ -1344,7 +1609,8 @@
     background: var(--gray-color-light);
     cursor: default;
   }
-  :global(:root.tv) .fg-node:focus {
+  :global(:root.tv) .fg-node:focus,
+  :global(:root.gamepad-nav) .fg-node:focus {
     position: relative;
     z-index: 6;
     outline: none !important;
@@ -1354,10 +1620,13 @@
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .fg-node:focus .fg-title,
-  :global(:root.tv) .fg-node:focus .fg-order-pill {
+  :global(:root.tv) .fg-node:focus .fg-order-pill,
+  :global(:root.gamepad-nav) .fg-node:focus .fg-title,
+  :global(:root.gamepad-nav) .fg-node:focus .fg-order-pill {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .fg-node:focus .fg-sub {
+  :global(:root.tv) .fg-node:focus .fg-sub,
+  :global(:root.gamepad-nav) .fg-node:focus .fg-sub {
     color: rgba(14, 16, 21, 0.7) !important;
   }
   .fg-side-node {
@@ -1432,15 +1701,15 @@
     font-size: 1.05rem;
     font-weight: 700;
     line-height: 1.3;
-    background: rgba(255, 255, 255, 0.16);
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: #ffffff;
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.16);
+    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: hsl(var(--white-color-hsl));
+    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
   .fg-status-done { --chip: var(--completed-color); }
   .fg-status-watching { --chip: var(--current-color); }
   .fg-status-plan { --chip: var(--planning-color); }
-  .fg-status-other { --chip: #ffffff; }
+  .fg-status-other { --chip: hsl(var(--white-color-hsl)); }
   .fg-branch-section {
     margin-top: 2rem;
   }
@@ -1450,6 +1719,47 @@
   }
   .fg-branches {
     gap: 0.8rem;
+  }
+  @media (max-width: 768px) {
+    .fg-chain {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      gap: 0.8rem;
+      padding: 0;
+    }
+    .fg-connector {
+      display: none !important;
+    }
+    .fg-chain > .fg-node {
+      width: auto;
+      margin-left: 3.8rem;
+    }
+    .fg-chain > .fg-node::before {
+      content: '';
+      position: absolute;
+      left: -2.8rem;
+      top: -0.8rem;
+      bottom: 0;
+      width: 0.2rem;
+      background: var(--dark-color-very-light);
+    }
+    .fg-chain > .fg-node:first-of-type::before {
+      top: 50%;
+    }
+    .fg-chain > .fg-node:last-of-type::before {
+      bottom: 50%;
+    }
+    .fg-chain > .fg-node:first-of-type:last-of-type::before {
+      display: none;
+    }
+    .fg-chain .fg-order-pill {
+      top: 50%;
+      left: -3.8rem;
+      margin-top: -1.1rem;
+    }
+    .fg-side-node {
+      width: 100%;
+    }
   }
   @container fgwrap (max-width: 64rem) {
     .fg-chain {
@@ -1537,21 +1847,26 @@
   .phone-details-back {
     position: absolute;
     top: calc(max(10px, var(--safe-area-top, 0px)) + 4px);
-    left: 12px;
+    left: max(12px, var(--safe-area-left, 0px));
     z-index: 35;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: hsla(var(--dark-color-hsl), 0.74);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 2px 10px hsla(var(--black-color-hsl), 0.35);
     transition: transform var(--phone-tap, 95ms) ease, background-color 0.14s ease;
+  }
+  :global(:root.tv) .details-close,
+  :global(:root.tv) .phone-details-back {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
   :global(:root.phone) .modal-content {
     padding-bottom: max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
@@ -1564,8 +1879,8 @@
   }
   :global(:root.phone) .row {
     padding-top: calc(92px + var(--safe-area-top, 0px)) !important;
-    padding-left: 14px !important;
-    padding-right: 14px !important;
+    padding-left: max(14px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(14px, var(--safe-area-right, 0px)) !important;
     margin: 0 !important;
   }
   :global(:root.phone) .details-main {
@@ -1594,6 +1909,7 @@
     height: 138px;
     border-radius: var(--base-border-radius, 0.4rem) !important;
     overflow: hidden;
+    box-shadow: 0 0 0 1px hsla(var(--white-color-hsl), 0.12) !important;
   }
   :global(:root.phone) .hero-info {
     display: contents;
@@ -1606,6 +1922,8 @@
     min-width: 0;
   }
   :global(:root.phone) .hero-actions {
+    position: relative;
+    z-index: 3;
     grid-column: 1 / -1;
     grid-row: 2;
     min-width: 0;
@@ -1640,6 +1958,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  @media (orientation: landscape) {
+    :global(:root.phone) .play .cta {
+      flex: 0 1 260px;
+      max-width: 260px;
+    }
+  }
   :global(:root.phone) .play .cta :global(svg) {
     width: 14px;
     height: 14px;
@@ -1651,8 +1975,8 @@
     flex-shrink: 0;
   }
   :global(:root.phone) .icon-tray {
-    height: 36px !important;
-    padding: 3px !important;
+    height: 40px !important;
+    padding: 2px !important;
     gap: 2px !important;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem) !important;
@@ -1662,10 +1986,19 @@
   :global(:root.phone) .icon-tray > :global(.btn),
   :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   :global(:root.phone) .icon-tray :global(.more-opts-btn) {
-    width: 30px !important;
-    height: 30px !important;
-    min-height: 30px !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
+  }
+  :global(:root.phone) .play .cta {
+    height: 40px !important;
+    min-height: 40px !important;
+  }
+  :global(:root.phone) .ep-reverse-btn {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
   }
   :global(:root.phone) .hero-footer {
     justify-content: flex-start !important;
@@ -1682,10 +2015,11 @@
   }
   .phone-synopsis-more {
     margin-top: 4px;
-    padding: 4px 0;
+    min-height: 36px;
+    padding: 6px 0;
     border: 0;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
     font-size: 13px;
     font-weight: 600;
   }
@@ -1720,6 +2054,10 @@
     transform: none !important;
     transition: background-color .15s ease, color .15s ease;
   }
+  :global(:root.phone) .relations-seg-btn {
+    min-height: 36px;
+    height: 36px;
+  }
   .relations-seg-btn:hover, .relations-seg-btn:focus-visible {
     color: hsl(var(--white-color-hsl));
   }
@@ -1729,7 +2067,8 @@
     background: var(--gray-color-light);
   }
   :global(:root.tv) .relations-seg-btn { font-size: 1.35rem; }
-  :global(:root.tv) .relations-seg-btn:focus {
+  :global(:root.tv) .relations-seg-btn:focus,
+  :global(:root.gamepad-nav) .relations-seg-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -1747,7 +2086,7 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.9);
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: 13.5px;
     font-weight: 500;
     text-align: left;
@@ -1757,15 +2096,15 @@
     transition: background-color 0.12s ease;
   }
   .phone-more-row:active {
-    background: hsla(0, 0%, 100%, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .phone-more-row :global(.phone-more-row-icon) {
-    color: hsla(0, 0%, 100%, 0.65);
+    color: hsla(var(--white-color-hsl), 0.65);
     flex-shrink: 0;
   }
   .phone-more-sep {
     height: 1px;
     margin: 5px 4px;
-    background: hsla(0, 0%, 100%, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
   }
 </style>

@@ -63,8 +63,7 @@ import {
   composeAnimeNote,
   noteHueFor,
   matchesNoteFilter,
-  compareByNote,
-  buildNoteVariables
+  compareByNote
 } from '../common/modules/animeNotesCore.js'
 import {
   sanitizeLibrarySyncPayload,
@@ -839,13 +838,13 @@ await test('5a. Design Token Consistency Audit: calm 6 NOTE_HUES, borderless whi
   assert.equal(matchesNoteFilter({ noteKey: parsed.key }, 'label:with sarah'), true)
   assert.equal(matchesNoteFilter({ noteKey: '' }, 'no_note'), true)
   assert.ok(compareByNote({ noteLabel: 'Alpha', sortTitle: 'Z' }, { noteLabel: '', sortTitle: 'A' }, { asc: false }) < 0, 'Unnoted items stay at bottom in both sort directions')
-  const noteVars = buildNoteVariables({ id: 1, mediaListEntry: { status: 'CURRENT', progress: 3, score: 8.5, repeat: 1 } }, composed, { isAniAuth: true })
-  assert.equal(noteVars.score, 85)
-  assert.equal(noteVars.notes, composed)
 
-  // saveAnimeNote honors localList entries even if mediaCache lacks mediaListEntry while signed out
+  // In-app notes stay strictly separate from AniList/MAL/LocalList list-entry notes
   const animeNotesSrc = readRepo('common/modules/animeNotes.js')
-  assert.match(animeNotesSrc, /localList\.get\?\.\(media\.id\)/, 'saveAnimeNote falls back to localList when signed out and mediaCache lacks mediaListEntry')
+  assert.equal(/Helper\.entry/.test(animeNotesSrc), false, 'saveAnimeNote never writes to AniList/MAL/LocalList via Helper.entry')
+  assert.equal(/mediaListEntry\?\.notes/.test(animeNotesSrc), false, 'liveNoteOf never reads AniList/MAL mediaListEntry.notes')
+  const scoringSrc = readRepo('common/components/Scoring.svelte')
+  assert.equal(/animeNotes\.js/.test(scoringSrc), false, 'Scoring list-entry notes do not mix with in-app animeNotes')
 
   // Calendar primary CTAs use Shiru white borderless CTA (never Quartermoon blue btn-primary)
   const weekPage = readRepo('common/routes/seasonal/WeekSchedulePage.svelte')

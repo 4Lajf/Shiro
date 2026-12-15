@@ -97,7 +97,7 @@ async function getChaptersAniSkip (file, duration) {
 
       const map = {}
       for (const result of accurateResults) {
-        map[result.skipType] ||= result
+        if (!map[result.skipType]) map[result.skipType] = result
       }
 
       let roughFailed = false
@@ -107,7 +107,7 @@ async function getChaptersAniSkip (file, duration) {
           if (resRough?.ok) {
             const jsonRough = await resRough.json()
             for (const result of (jsonRough?.results || [])) {
-              map[result.skipType] ||= result
+              if (!map[result.skipType]) map[result.skipType] = result
             }
           } else if (resRough?.status !== 404) {
             roughFailed = true

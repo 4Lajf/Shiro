@@ -6,7 +6,7 @@
 import { REMOTE_HOST } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 import { libraryDiskMap, removeDiskPaths } from '@/modules/library/diskMap.js'
-import { stagingTorrents, seedingTorrents, loadedTorrent, untrack as untrackTorrent, pause as pauseTorrent } from '@/modules/torrent.js'
+import { stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent, untrack as untrackTorrent, pause as pauseTorrent } from '@/modules/torrent.js'
 import { files as activePlayerFiles } from '@/modules/navigation.js'
 import { getAllAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { mediaCache } from '@/modules/cache.js'
@@ -112,8 +112,13 @@ function sanitizeFilename (name) {
 export function handleDeletedPathsForShelvedTorrents (deletedPaths) {
   if (!deletedPaths.length) return
   const normDeleted = deletedPaths.map(normalizeForCompare).filter(Boolean)
-  for (const t of seedingTorrents.value || []) {
-    if (!t?.infoHash || !t.stopped || !t.folder || !t.name) continue
+  const pool = [...(seedingTorrents.value || []), ...(completedTorrents.value || [])]
+  const seen = new Set()
+  for (const t of pool) {
+    if (!t?.infoHash || seen.has(t.infoHash)) continue
+    seen.add(t.infoHash)
+    const isCompleted = !(seedingTorrents.value || []).some((s) => s?.infoHash === t.infoHash)
+    if ((!t.stopped && !isCompleted) || !t.folder || !t.name) continue
     const base = normalizeForCompare(`${t.folder}/${t.name}`)
     const sanitizedBase = normalizeForCompare(`${t.folder}/${sanitizeFilename(t.name)}`)
     if (!base) continue

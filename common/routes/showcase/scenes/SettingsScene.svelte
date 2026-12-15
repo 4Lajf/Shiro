@@ -39,7 +39,7 @@
         <button type='button' class='width-chip' class:active={width === w.id} on:click={() => { width = w.id }}>{w.px ? `${w.px} px` : 'Full width'}</button>
       {/each}
     </div>
-    <div class='tab-frame' style={px ? `width: ${px}px` : ''}>
+    <div class='tab-frame page settings-quiet-buttons' style={px ? `width: ${px}px` : ''}>
       {#key tab.id}
         {#if tab.id === 'app'}
           <AppTab version='0.0.0-showcase' {debugStore} bind:settings={copy} />
@@ -91,7 +91,7 @@
   .tab-frame {
     container-type: inline-size;
     max-width: 100%;
-    border: 0.1rem dashed rgba(255, 255, 255, 0.12);
+    border: 0.1rem dashed hsla(var(--white-color-hsl), 0.12);
     border-radius: 0.65rem;
     padding: 1.4rem;
     overflow: hidden;

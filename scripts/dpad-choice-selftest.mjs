@@ -311,6 +311,7 @@ assert.match(detailsSrc, /<button class='close [^']*details-close'/)
 assert.match(detailsSrc, /<button class='close order [^']*' [^>]*title='Reverse Episodes'/)
 assert.match(detailsSrc, /data-dpad-entry/)
 assert.match(navSrc, /current\.matches\(CLOSE_CONTROL_SELECTOR\)/)
+assert.match(navSrc, /hasDirectBelow/, 'Down from DetailsModal × yields to an in-viewport control directly underneath (e.g. Episode 1) instead of jumping across to Watch Now')
 // The panel's keys use the columns and keep the focused item in sight (popover.js).
 const popSrc = readFileSync(new URL('../common/modules/lib/popover.js', import.meta.url), 'utf8')
 assert.match(popSrc, /import \{ layerInfoOf, clippedBox \} from '\.\/dpadNavigate\.js'/)
@@ -469,4 +470,51 @@ assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows }, 'right', 's
 assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows, beside: at(box(640, 150, 200, 36), { layer: 'other list' }) }, 'right', 'settings', false), 'beside', 'a control of another layer lined up beside it is still reached')
 assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows, 'own beside': at(box(620, 150, 40, 36), { layer: 'settings' }) }, 'right', 'settings', false), 'own beside', 'its own layer first, as before')
 
-console.log('dpad-choice selftest: 181 checks passed')
+// Gamepad / TV carousel regressions:
+// 1) Pressing Right on the rightmost visible card must advance to the off-screen next card in its own row (`inOwnRow`),
+//    never letting `inSightFirst` hijack focus to an unrelated in-viewport control in the same layer.
+const rightEdgeCard = box(1040, 220, 190, 296)
+const rowAndChrome = {
+  'next card off-screen': at(box(1250, 220, 190, 296), { inViewport: false, inOwnRow: true, layer: 'home' }),
+  'header btn right': at(box(1210, 120, 40, 32), { inViewport: true, inOwnRow: false, layer: 'home' })
+}
+assert.equal(pickIn(rightEdgeCard, rowAndChrome, 'right', 'home', false), 'next card off-screen', 'inSightFirst keeps off-screen inOwnRow card instead of jumping to an in-viewport button')
+
+// 2) A horizontal card carousel whose overflow-x:scroll forces overflow-y:auto (and slight card-zoom vertical overhang)
+//    must NOT be misclassified as a vertical scroll layer by layerInfoOf (otherwise Down gets trapped inside the row).
+const verticalHome = {
+  parentElement: null,
+  style: { overflowY: 'scroll', overflowX: 'hidden' },
+  scrollHeight: 2400,
+  clientHeight: 800,
+  scrollWidth: 1280,
+  clientWidth: 1280,
+  matches: () => false
+}
+const horizontalRow = {
+  parentElement: verticalHome,
+  style: { overflowX: 'scroll', overflowY: 'auto' },
+  scrollHeight: 332,
+  clientHeight: 320,
+  scrollWidth: 3200,
+  clientWidth: 1200,
+  matches: (sel) => sel.includes('.seasonal-row')
+}
+const zoomedPoster = {
+  parentElement: horizontalRow,
+  style: {},
+  scrollHeight: 0,
+  clientHeight: 0,
+  scrollWidth: 0,
+  clientWidth: 0,
+  matches: () => false
+}
+assert.equal(layerInfoOf(zoomedPoster, new Map()).el, verticalHome, 'horizontal carousel row with slight zoom overhang resolves to parent vertical scroller')
+
+// 3) TodayTimelineRow & MissedPosterGrid both load ahead on focusin so gamepad/TV Right never stalls at the initial slice.
+const todayRowSrc = readFileSync(new URL('../common/routes/home/components/TodayTimelineRow.svelte', import.meta.url), 'utf8')
+const missedGridSrc = readFileSync(new URL('../common/routes/seasonal/components/MissedPosterGrid.svelte', import.meta.url), 'utf8')
+assert.match(todayRowSrc, /on:focusin=\{loadAheadOfFocus\}/)
+assert.match(missedGridSrc, /on:focusin=\{loadAheadOfFocus\}/)
+
+console.log('dpad-choice selftest: 185 checks passed')

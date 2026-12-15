@@ -195,15 +195,15 @@
     if (updating || kit) return
     updating = true
     updatePromise = createDeferred()
-    const id = toast.loading(manualInstall ? 'Opening Download' : SUPPORTS.isAndroid ? 'Downloading Update' : 'Preparing Update', { duration: Infinity, description: manualInstall ? 'Opening the download page in your browser...' : SUPPORTS.isAndroid ? 'Please wait while the latest version is downloaded...' : 'Please wait while the update is applied. The app will restart automatically...' })
+    const id = toast.loading(manualInstall ? 'Opening download page...' : SUPPORTS.isAndroid ? 'Downloading update...' : 'Preparing update...', { duration: Infinity, description: !manualInstall && !SUPPORTS.isAndroid ? 'Shiru will restart when ready.' : undefined })
     updatePromise.promise.then(() => {
-      toast.success(manualInstall ? 'Download Opened' : 'Update Complete', {
-        id, duration: 6_000, description: manualInstall ? 'The download page has been opened in your browser.' : 'Update was successfully applied. The app will now restart...'
+      toast.success(manualInstall ? 'Download page opened' : 'Update complete', {
+        id, duration: 6_000, description: manualInstall ? undefined : 'Restarting...'
       })
     }).catch((refused) => {
       if (typeof refused === 'string') return toast.error(refused, { id, duration: 15_000, description: '' })
-      toast.error(manualInstall ? 'Download Failed' : SUPPORTS.isAndroid ? 'Update Aborted' : 'Update Failed', {
-        id, duration: 15_000, description: manualInstall ? 'Failed to open the download page.' : SUPPORTS.isAndroid ? 'Update was not installed. The process was cancelled or an error occurred.' : 'Something went wrong during the update process!'
+      toast.error(manualInstall ? 'Could not open download page' : SUPPORTS.isAndroid ? 'Update cancelled' : 'Update failed', {
+        id, duration: 15_000
       })
     })
     COMMON.quitAndInstall()
@@ -386,13 +386,11 @@
 
     <div class='update-foot d-flex align-items-center justify-content-between flex-wrap'>
       <div class='foot-hint'>
-        {#if view.manualInstall}
-          Opens GitHub releases
-        {:else if view.android}
+        {#if !view.manualInstall && view.android}
           Downloads the APK installer
-        {:else if view.updating}
+        {:else if !view.manualInstall && view.updating}
           Shiru will restart when ready
-        {:else}
+        {:else if !view.manualInstall}
           Ready to install on restart
         {/if}
       </div>
@@ -419,36 +417,51 @@
 
 <style>
   :global(.update-scrim) {
-    background-color: hsla(0, 0%, 0%, 0.62) !important;
+    background-color: hsla(var(--black-color-hsl), 0.62) !important;
   }
   :global(.update-popup) {
     width: min(54rem, calc(100vw - 3.2rem));
-    max-height: min(76vh, 60rem);
+    max-height: min(calc(100% - 1.6rem), 76vh, 60rem);
     border-radius: 0.75rem !important;
-    background: var(--dark-color-light, #202327) !important;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1) !important;
-    box-shadow: 0 1.4rem 4rem rgba(0, 0, 0, 0.62);
+    background: var(--dark-color-light) !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1) !important;
+    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
     overflow: hidden !important;
   }
   .update-shell {
-    max-height: min(76vh, 60rem);
+    max-height: min(calc(100% - 1.6rem), 76vh, 60rem);
     min-height: 0;
     white-space: normal;
+  }
+  :global(:root.phone:not(.tv)) :global(.update-popup),
+  :global(:root.phone:not(.tv)) .update-shell {
+    max-height: calc(100% - 12px);
+  }
+  @media (max-height: 500px) {
+    .update-head {
+      padding: 1rem 1.4rem 0.9rem !important;
+    }
+    .update-body {
+      padding: 1rem 1.4rem !important;
+    }
+    .update-foot {
+      padding: 0.9rem 1.4rem !important;
+    }
   }
   .update-head {
     gap: 1rem;
     padding: 1.6rem 2rem 1.3rem;
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     flex-shrink: 0;
   }
   .update-icon {
-    color: #84d0ff;
+    color: var(--current-color);
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
   .update-icon.nightly {
-    color: #ffb067;
+    color: var(--planning-color);
   }
   .update-title-row {
     gap: 0.7rem;
@@ -456,7 +469,7 @@
   .update-title {
     font-size: 1.65rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     line-height: 1.2;
   }
   .nightly-badge {
@@ -464,8 +477,8 @@
     align-items: center;
     padding: 0.2rem 0.55rem;
     border-radius: 0.35rem;
-    background: hsla(28, 86%, 54%, 0.16);
-    color: #ffb876;
+    background: hsla(var(--warning-color-hsl), 0.16);
+    color: var(--planning-color);
     font-size: 1rem;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -476,20 +489,20 @@
     gap: 0.5rem;
     margin-top: 0.3rem;
     font-size: 1.22rem;
-    color: rgba(232, 232, 234, 0.58);
+    color: hsla(var(--white-color-hsl), 0.58);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
   }
   .version-arrow {
     padding: 0 0.25rem;
-    color: rgba(232, 232, 234, 0.36);
+    color: hsla(var(--white-color-hsl), 0.36);
   }
   .version-next {
-    color: rgba(255, 255, 255, 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
     font-weight: 600;
   }
   .sub-dot {
-    color: rgba(232, 232, 234, 0.3);
+    color: hsla(var(--white-color-hsl), 0.3);
   }
   .date-sk {
     display: inline-block;
@@ -504,7 +517,7 @@
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     background: transparent;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -514,8 +527,8 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .update-close:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.09);
+    color: hsl(var(--white-color-hsl));
   }
   .update-close:focus:not(:focus-visible) {
     outline: none;
@@ -535,7 +548,7 @@
   .notice-strip {
     gap: 0.85rem;
     padding-bottom: 1.2rem;
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     font-size: 1.24rem;
     line-height: 1.45;
     flex-shrink: 0;
@@ -545,20 +558,20 @@
   }
   .notice-title {
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     margin-bottom: 0.15rem;
   }
   .notice-text {
-    color: rgba(232, 232, 234, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   .notice-warn :global(.notice-icon) {
-    color: #ffb067;
+    color: var(--planning-color);
   }
   .notice-info :global(.notice-icon) {
-    color: #7ccbfa;
+    color: var(--current-color);
   }
   .notice-manual :global(.notice-icon) {
-    color: #82d99b;
+    color: var(--completed-color);
   }
   .inline-link {
     border: 0;
@@ -595,7 +608,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .notes-ext-link {
     gap: 0.4rem;
@@ -604,7 +617,7 @@
     margin: -0.2rem -0.55rem;
     border-radius: 0.4rem;
     background: transparent;
-    color: rgba(232, 232, 234, 0.65);
+    color: hsla(var(--white-color-hsl), 0.65);
     font-size: 1.18rem;
     font-weight: 600;
     cursor: pointer;
@@ -613,8 +626,8 @@
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   .notes-ext-link:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.07);
+    color: hsl(var(--white-color-hsl));
   }
   .notes-ext-link:focus:not(:focus-visible) {
     outline: none;
@@ -630,7 +643,7 @@
     white-space: normal;
     font-size: 1.28rem;
     line-height: 1.48;
-    color: rgba(232, 232, 234, 0.84);
+    color: hsla(var(--white-color-hsl), 0.84);
   }
   .notes-box :global(.changelog h1),
   .notes-box :global(.changelog h2),
@@ -638,7 +651,7 @@
   .notes-box :global(.changelog h4) {
     font-size: 1.3rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     margin: 1rem 0 0.35rem;
     line-height: 1.3;
   }
@@ -667,7 +680,7 @@
   .notes-box :global(.changelog code) {
     padding: 0.1rem 0.4rem;
     border-radius: 0.3rem;
-    background: rgba(255, 255, 255, 0.07);
+    background: hsla(var(--white-color-hsl), 0.07);
     font-size: 1.15rem;
   }
   .notes-more-btn {
@@ -696,34 +709,34 @@
   .nightly-divider {
     margin: 1rem 0 0.5rem;
     padding-top: 0.9rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     font-size: 1.12rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .notes-empty {
     gap: 1rem;
     padding: 0.2rem 0;
     font-size: 1.26rem;
-    color: rgba(232, 232, 234, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
   }
   .android-note {
     font-size: 1.15rem;
     line-height: 1.4;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
 
   .update-foot {
     gap: 0.8rem 1.2rem;
     padding: 1.25rem 2rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     flex-shrink: 0;
   }
   .foot-hint {
     font-size: 1.18rem;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .foot-actions {
     gap: 0.75rem;
@@ -771,12 +784,12 @@
     color: hsl(var(--dark-color-hsl));
   }
   /* No hover look on the Android progress button while it is off (review of 4 Dec). */
-  .dialog-btn-primary:hover:not(:disabled, [aria-disabled='true']) {
+  .dialog-btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
     background: hsla(var(--white-color-hsl), 0.86);
     color: hsl(var(--dark-color-hsl));
   }
   .dialog-btn-primary.is-progress {
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
     opacity: 1;
   }
@@ -787,7 +800,7 @@
     bottom: 0;
     left: 0;
     width: var(--progress-pct, 0%);
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     transition: width 0.25s ease;
   }
   /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important). */
@@ -798,14 +811,16 @@
     background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
     color: #ffffff !important;
   }
-  :global(:root.tv) .dialog-btn-cancel:focus {
+  :global(:root.tv) .dialog-btn-cancel:focus,
+  :global(:root.gamepad-nav) .dialog-btn-cancel:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
-  :global(:root.tv) .dialog-btn-primary:focus {
+  :global(:root.tv) .dialog-btn-primary:focus,
+  :global(:root.gamepad-nav) .dialog-btn-primary:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -818,7 +833,8 @@
   :global(:root.tv) .notes-more-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .update-close:focus {
+  :global(:root.tv) .update-close:focus,
+  :global(:root.gamepad-nav) .update-close:focus {
     outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -826,12 +842,16 @@
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12)) !important;
   }
-  :global(:root.tv) .update-close:focus :global(svg) {
+  :global(:root.tv) .update-close:focus :global(svg),
+  :global(:root.gamepad-nav) .update-close:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .inline-link:focus,
   :global(:root.tv) .notes-ext-link:focus,
-  :global(:root.tv) .notes-more-btn:focus {
+  :global(:root.tv) .notes-more-btn:focus,
+  :global(:root.gamepad-nav) .inline-link:focus,
+  :global(:root.gamepad-nav) .notes-ext-link:focus,
+  :global(:root.gamepad-nav) .notes-more-btn:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -840,7 +860,9 @@
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
   :global(:root.tv) .notes-ext-link:focus :global(svg),
-  :global(:root.tv) .notes-more-btn:focus :global(svg) {
+  :global(:root.tv) .notes-more-btn:focus :global(svg),
+  :global(:root.gamepad-nav) .notes-ext-link:focus :global(svg),
+  :global(:root.gamepad-nav) .notes-more-btn:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   .btn-label {
@@ -859,6 +881,21 @@
        "Full changelog" and "Show all changes" as tall as the other touch buttons (review of 4 Dec). */
     .update-sub, .notes-label, .notes-ext-link, .notes-more-btn, .android-note, .foot-hint { font-size: 1.3rem; }
     .notes-ext-link, .notes-more-btn { min-height: var(--button-height, 3.6rem); }
+  }
+  :global(:root.phone:not(.tv)) .update-close {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .dialog-btn,
+  :global(:root.phone:not(.tv)) .notes-ext-link,
+  :global(:root.phone:not(.tv)) .notes-more-btn {
+    min-height: var(--phone-touch-min, 36px);
+    height: auto;
+  }
+  :global(:root.phone:not(.tv)) .notes-empty {
+    flex-wrap: wrap;
+    gap: 6px;
   }
   /* On a TV the notes' heading and its link are read from the sofa: at the TV's reading size (review of 4 Dec). */
   :global(:root.tv) .notes-label, :global(:root.tv) .notes-ext-link { font-size: 1.4rem; }

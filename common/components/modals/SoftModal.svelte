@@ -2,6 +2,7 @@
   import { tick, onDestroy } from 'svelte'
   import { modal } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
 
@@ -24,7 +25,7 @@
     renderOpen = true
   } else if (renderOpen) {
     if (closeTimer) clearTimeout(closeTimer)
-    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : (SUPPORTS.isPhone ? 210 : 210)
+    const delay = (prefersReducedMotion() || SUPPORTS.isTV) ? 0 : ($phoneLayout ? 210 : 210)
     if (delay === 0) {
       renderOpen = false
     } else {
@@ -39,12 +40,15 @@
   })
 
   function handleKeydown(event) {
-    if (!showModal || event.key !== 'Escape' || document.fullscreenElement || !modal.focused || modal.focused !== id) return
+    if (!showModal || event.defaultPrevented || event.key !== 'Escape' || document.fullscreenElement || !modal.focused || modal.focused !== id) return
     const target = event.target
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
       target.blur()
       event.preventDefault()
-    } else close()
+    } else {
+      event.preventDefault()
+      close()
+    }
   }
 
   // The focus moves into the window when it opens and goes back where it was when it closes, so the arrow keys (click.js, which
@@ -76,6 +80,8 @@
 
 <style>
   .modal-soft {
+    top: 0;
+    left: 0;
     background-color: hsla(var(--black-color-hsl), 0.85);
     transition: opacity .2s cubic-bezier(0.22, 1, 0.36, 1), visibility .2s linear;
   }

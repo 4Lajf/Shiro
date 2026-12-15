@@ -50,4 +50,23 @@
     padding: 1.5rem;
     display: flex;
   }
+
+  @media (max-width: 480px) {
+    .stats {
+      font-size: 12.5px;
+      padding-top: 4px;
+    }
+    .icon {
+      font-size: 14px;
+      padding: 4px;
+    }
+  }
+  :global(:root.phone:not(.tv)) .stats {
+    font-size: 12.5px;
+    padding-top: 4px;
+  }
+  :global(:root.phone:not(.tv)) .icon {
+    font-size: 14px;
+    padding: 4px;
+  }
 </style>

@@ -62,6 +62,6 @@
 
 <style>
   .drawer-env {
-    background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.25));
+    background: linear-gradient(180deg, transparent, hsla(var(--black-color-hsl), 0.25));
   }
 </style>

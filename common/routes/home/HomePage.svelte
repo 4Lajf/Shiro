@@ -8,7 +8,7 @@
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { manager as _manager } from '@/modules/sections.js'
-  import { homeHeroOverlay } from '@/modules/navigation.js'
+  import { page, homeHeroOverlay } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { onMount, onDestroy } from 'svelte'
   import { status } from '@/modules/networking.js'
@@ -24,7 +24,7 @@
     syncHeroOverlay()
   })
   onDestroy(() => {
-    homeHeroOverlay.set(false)
+    if (page.value !== page.HOME) homeHeroOverlay.set(false)
   })
 
   const bannerData = writable(getTitles())
@@ -69,7 +69,7 @@
   $: isSkipped = (section) => !section || section.hide || replaced.has(section.title) || (hasSlottedReleases && (section.title === 'Subbed Releases' || section.title === 'Dubbed Releases'))
 </script>
 
-<div class='h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
+<div class='bg-dark h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
   <Banner data={$bannerData} />
   <div class='home-body'>
     <div class='home-status-wrap px-20'>

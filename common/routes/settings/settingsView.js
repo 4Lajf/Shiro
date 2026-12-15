@@ -17,6 +17,22 @@ export const SIMPLE_SECTION_KEYS = Object.freeze([
 const ADVANCED_ONLY_TAB_NAMES = new Set(['changelog'])
 
 /**
+ * Parse a requested Settings tab string, supporting an optional `:advanced` suffix
+ * (e.g. `'Seasonal:advanced'` when another screen deep-links to an advanced-only
+ * section like Usenet).
+ *
+ * @param {string} [requestedTabName]
+ * @returns {{ name: string, forceAdvanced: boolean }}
+ */
+export function parseRequestedTab (requestedTabName = '') {
+  const raw = String(requestedTabName || '').trim()
+  if (!raw) return { name: '', forceAdvanced: false }
+  const match = raw.match(/^(.*):advanced$/i)
+  if (match) return { name: match[1].trim(), forceAdvanced: true }
+  return { name: raw, forceAdvanced: false }
+}
+
+/**
  * Decide whether Settings opens directly in the Advanced (full) view.
  * Defaults to the curated single-scroll view unless the user opted into
  * Advanced view by default or another screen explicitly asked for an advanced-only tab.
@@ -27,7 +43,9 @@ const ADVANCED_ONLY_TAB_NAMES = new Set(['changelog'])
  */
 export function resolveInitialAdvancedView (settingsObj, requestedTabName = '') {
   if (settingsObj?.advancedSettingsDefault === true) return true
-  const req = String(requestedTabName || '').trim().toLowerCase()
+  const { name, forceAdvanced } = parseRequestedTab(requestedTabName)
+  if (forceAdvanced) return true
+  const req = name.toLowerCase()
   if (req && ADVANCED_ONLY_TAB_NAMES.has(req)) return true
   return false
 }
@@ -41,7 +59,7 @@ export function resolveInitialAdvancedView (settingsObj, requestedTabName = '') 
  * @returns {string | null}
  */
 export function requestedTabToSectionKey (requestedTabName, groups) {
-  const needle = String(requestedTabName || '').trim().toLowerCase()
+  const needle = parseRequestedTab(requestedTabName).name.toLowerCase()
   if (!needle) return null
   if (SIMPLE_SECTION_KEYS.includes(needle)) return needle
   if (groups && typeof groups === 'object') {

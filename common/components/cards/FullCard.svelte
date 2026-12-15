@@ -206,7 +206,6 @@
   @media (hover: hover) and (pointer: fine) {
     .full-card-ct:hover .full-card {
       background: var(--dark-color-very-light);
-      border-color: hsla(var(--white-color-hsl), 0.14);
     }
     .full-card-ct:hover .poster-col :global(img) {
       transform: scale(1.04);
@@ -214,7 +213,6 @@
   }
   .full-card-ct:focus-visible .full-card {
     background: var(--dark-color-very-light);
-    border-color: hsla(var(--white-color-hsl), 0.28);
   }
   .full-card-ct:active .full-card {
     filter: brightness(0.96);
@@ -225,23 +223,28 @@
     transform: scale(0.985);
   }
   /* Native Android TV Tier 1C wide card focus: zoom inner .full-card + compositor-only rim & shadow fade + poster micro-zoom. */
-  :global(:root.tv) .full-card {
+  :global(:root.tv) .full-card,
+  :global(:root.gamepad-nav) .full-card {
     position: relative;
     overflow: visible;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease;
   }
-  :global(:root.tv) .full-card .poster-col {
+  :global(:root.tv) .full-card .poster-col,
+  :global(:root.gamepad-nav) .full-card .poster-col {
     border-radius: var(--tv-radius-card, 0.4rem) 0 0 var(--tv-radius-card, 0.4rem);
   }
-  :global(:root.tv) .full-card {
+  :global(:root.tv) .full-card,
+  :global(:root.gamepad-nav) .full-card {
     isolation: isolate;
     border-radius: var(--tv-radius-card, 0.4rem) !important;
   }
-  :global(:root.tv) .full-card .card-body-col {
+  :global(:root.tv) .full-card .card-body-col,
+  :global(:root.gamepad-nav) .full-card .card-body-col {
     overflow: hidden;
     border-radius: 0 var(--tv-radius-card, 0.4rem) var(--tv-radius-card, 0.4rem) 0;
   }
-  :global(:root.tv) .full-card::before {
+  :global(:root.tv) .full-card::before,
+  :global(:root.gamepad-nav) .full-card::before {
     content: '';
     position: absolute;
     top: 0;
@@ -256,19 +259,25 @@
     transition: opacity var(--tv-out, 120ms) var(--tv-ease-out, ease);
   }
   :global(:root.tv) .full-card-ct:focus .full-card,
-  :global(:root.tv) .full-card-ct:focus-within .full-card {
+  :global(:root.tv) .full-card-ct:focus-within .full-card,
+  :global(:root.gamepad-nav) .full-card-ct:focus .full-card,
+  :global(:root.gamepad-nav) .full-card-ct:focus-within .full-card {
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 120ms ease;
     transform: scale(var(--tv-scale-full, 1.04));
     border-color: transparent !important;
-    background: var(--dark-color-very-light, #272b35);
+    background: var(--dark-color-very-light);
   }
   :global(:root.tv) .full-card-ct:focus .full-card::before,
-  :global(:root.tv) .full-card-ct:focus-within .full-card::before {
+  :global(:root.tv) .full-card-ct:focus-within .full-card::before,
+  :global(:root.gamepad-nav) .full-card-ct:focus .full-card::before,
+  :global(:root.gamepad-nav) .full-card-ct:focus-within .full-card::before {
     transition: opacity var(--tv-in, 180ms) var(--tv-ease, ease);
     opacity: 1;
   }
   :global(:root.tv) .full-card-ct:focus .poster-col :global(img),
-  :global(:root.tv) .full-card-ct:focus-within .poster-col :global(img) {
+  :global(:root.tv) .full-card-ct:focus-within .poster-col :global(img),
+  :global(:root.gamepad-nav) .full-card-ct:focus .poster-col :global(img),
+  :global(:root.gamepad-nav) .full-card-ct:focus-within .poster-col :global(img) {
     transform: scale(1.04);
   }
   .poster-col {
@@ -278,6 +287,11 @@
     max-width: 38%;
     overflow: hidden;
     background: var(--dark-color-dim);
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-col {
+      width: 18.7rem;
+    }
   }
   .poster-col :global(img) {
     display: block;
@@ -385,8 +399,8 @@
     font-size: 1.05rem;
     font-weight: 800;
     line-height: 1;
-    background: hsla(var(--danger-color-light-hsl, 0, 80%, 60%), 0.18);
-    color: hsl(var(--danger-color-light-hsl, 0, 80%, 75%));
+    background: hsla(var(--danger-fill-hsl), 0.18);
+    color: var(--danger-ink);
   }
   .airing-line {
     display: flex;
@@ -410,14 +424,14 @@
     width: 0.7rem;
     height: 0.7rem;
     border-radius: 50%;
-    background: var(--success-color);
+    background: var(--completed-color);
   }
   .airing-time {
     font-weight: 700;
     color: hsl(var(--white-color-hsl));
   }
   .airing-time.live {
-    color: var(--success-color);
+    color: var(--completed-color);
   }
   .card-desc-slot {
     flex: 1 1 0;

@@ -1,5 +1,7 @@
 import Helper from '@/modules/providers/helper.js'
 import { aniListMediaByMalId } from '@/modules/providers/malAniListIds.js'
+import { mediaCache } from '@/modules/cache.js'
+import { localList, buildFallbackMediaFromEntry } from '@/modules/localList/index.js'
 import { getSeasonalSettings } from './settings.js'
 import Debug from 'debug'
 
@@ -23,6 +25,34 @@ export async function getSeasonalListEntries ({ statuses = null } = {}) {
   // `statuses`: other lists than AutoGrab's own (waitingForRelease.js reads the whole list: a waited-for episode of a Planning or
   // Paused show, and Completed / Dropped shows left out).
   const listStatuses = Array.isArray(statuses) ? statuses : getSeasonalSettings().listStatuses
+  // Signed-out local list: entries already carry AniList IDs directly — read them without dropping shows
+  // lacking `idMal` or making an unnecessary MAL->AniList round-trip.
+  if (!Helper.isAuthorized()) {
+    const out = []
+    const seen = new Set()
+    for (const entry of localList.entries()) {
+      if (!listStatuses.includes(entry.status)) continue
+      const id = Number(entry.mediaId)
+      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue
+      seen.add(id)
+      const base = mediaCache?.value?.[id] || buildFallbackMediaFromEntry(entry)
+      if (!base?.id) continue
+      out.push({
+        media: {
+          ...base,
+          mediaListEntry: {
+            ...(base.mediaListEntry || {}),
+            ...entry,
+            customLists: (entry.customLists || []).map((name) => ({ name, enabled: true }))
+          }
+        },
+        progress: Number(entry.progress) || 0,
+        status: entry.status
+      })
+    }
+    return out
+  }
+
   const res = await Helper.userLists({})
   // Authorized but lists unavailable → real failure (do not pretend the list is empty).
   const targetLists = Helper.requireUserListBuckets(res)

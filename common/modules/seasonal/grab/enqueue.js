@@ -392,13 +392,19 @@ async function downloadNzbBuiltIn ({ item, target, event, served, usenet, nzbUrl
   }
   let direct
   try {
+    const nzbAutoSelection = {
+      automatic: true,
+      episodes: [target.nextEpisode],
+      ...(served?.handoff?.seasonHint ? { seasonHint: served.handoff.seasonHint } : {}),
+      ...(served?.handoff?.extrasTarget ? { extrasTarget: true, extrasKind: served.handoff.extrasKind ?? null } : {})
+    }
     direct = await SEASONAL.downloadNzbDirect({
       nzbUrl,
       ...nzbFetchAuth(nzbUrl, usenet),
       provider: usenet.provider,
       destDir,
       name: item.title || target.displayTitle,
-      selection: servedNzbSelection(served?.selectedFiles) || { automatic: true }
+      selection: servedNzbSelection(served?.selectedFiles) || nzbAutoSelection
     })
   } catch (e) {
     debug('the built-in Usenet download threw', e?.message || e)
@@ -472,7 +478,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     }, { ...(event || {}) })
   }
   const programSet = !!(String(usenet.clientUrl || '').trim() && String(usenet.clientApiKey || '').trim())
-  if (String(usenet.provider?.host || '').trim()) {
+  const providerSet = !!(String(usenet.provider?.host || '').trim() && String(usenet.provider?.user || '').trim())
+  if (providerSet) {
     const builtIn = await downloadNzbBuiltIn({ item, target, event, served, usenet, nzbUrl, programSet })
     if ('done' in builtIn) return builtIn.done
     if ('failed' in builtIn) return builtIn.failed
@@ -480,6 +487,12 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     // Usenet is on with neither an account nor a program: nothing to hand it to (usenetReady.js keeps such picks away; this
     // is for a setting changed since the pick).
     return failed(target, { cause: 'usenet_not_set_up' }, { ...(event || {}), title: item.title, link: nzbUrl })
+  }
+  const nzbAutoSelection = {
+    automatic: true,
+    episodes: [target.nextEpisode],
+    ...(served?.handoff?.seasonHint ? { seasonHint: served.handoff.seasonHint } : {}),
+    ...(served?.handoff?.extrasTarget ? { extrasTarget: true, extrasKind: served.handoff.extrasKind ?? null } : {})
   }
   const res = await SEASONAL.enqueueNzb({
     ...usenetAppSignIn(usenet),
@@ -490,9 +503,9 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     name: item.title || target.displayTitle,
     // The files the server's Usenet screen proved: the client is handed an NZB of those alone.
     // Its repair data goes with it, whoever posted it (owner 2026-11-12 "bring repair everywhere"; nzbSelection.js).
-    // With no proven files this is still an automatic download: the post's videos and what belongs to them by the NZB's own
-    // file names, never the whole post, and nothing at all of a post that names no video (security audit 2026-11-12).
-    selection: servedNzbSelection(served?.selectedFiles) || { automatic: true }
+    // With no proven files this is still an automatic download: the episode's videos and what belongs to them by the NZB's own
+    // file names, never the whole batch pack, and nothing at all of a post that names no video (security audit 2026-11-12).
+    selection: servedNzbSelection(served?.selectedFiles) || nzbAutoSelection
   })
 
   if (!res?.ok) {

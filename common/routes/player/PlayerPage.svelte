@@ -13,6 +13,7 @@
   import { createPlayerEngine } from '@/modules/player/engine.js'
   import { attachClipboardSubtitles } from '@/modules/player/externalSubtitles.js'
   import { pickPreferredAudioTrack, pickPreferredSubtitleTrack, formatRememberedSubtitleKey, formatRememberedAudioKey } from '@/modules/player/trackMatcher.js'
+  import { is51AudioTrack } from '@/modules/player/audioChannels.js'
   import { searchOnlineSubtitles, downloadOnlineSubtitle, resolveExternalIdsFromMappings } from '@/modules/player/subtitleSearch.js'
   import PiP from '@/modules/player/pip.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
@@ -63,6 +64,7 @@
   import Keybinds, { binds, condition } from 'svelte-keybinds'
   import { registerPlayerKeybinds } from '@/modules/player/keybindRegistry.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
   import { getShaderPreset, getVisibleShaderPresets, isAdvancedShaderPreset, normalizeShaderPresetId } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
@@ -880,7 +882,7 @@
   const AUDIO_EQ_LABELS = { flat: 'Flat', vocal: 'Vocal', bass: 'Bass', cinema: 'Cinema', soft: 'Soft' }
   const EQ_STEPS = [-20, -10, -5, 0, 5, 10, 20]
   const SERIES_SCORE_LABELS = {
-    0: 'Tap a star to rate (1 to 10)',
+    0: 'Not rated',
     1: '1 / 10 (Appalling)',
     2: '2 / 10 (Horrible)',
     3: '3 / 10 (Very Bad)',
@@ -972,9 +974,13 @@
       assOverride: $settings.secondarySubAssOverride || 'no'
     }).catch(() => {})
   }
+  $: activeAudioTrack = audioTracks.find((t) => t.selected) || null
+  $: activeAudioIs51 = is51AudioTrack(activeAudioTrack)
+
   $: if (engineMounted) {
     const requestedAudioNorm = (Boolean(src) && !externalPlayback) ? ($settings.audioNormMode || 'off') : 'off'
-    engine.setAudioNormMode(requestedAudioNorm, { dialogueBoost: Boolean($settings.audioDialogueBoost) })
+    const requestedDialogueBoost = Boolean(src) && !externalPlayback && Boolean($settings.audioDialogueBoost)
+    engine.setAudioNormMode(requestedAudioNorm, { dialogueBoost: requestedDialogueBoost })
       .then((res) => { activeAudioNormEffective = res?.effective || (requestedAudioNorm === 'auto-night' ? 'off' : requestedAudioNorm) })
       .catch(() => { activeAudioNormEffective = 'off' })
   }
@@ -1780,6 +1786,175 @@
     showGestureOsd(`Night Mode: ${AUDIO_NORM_LABELS[next]}`)
   }
 
+  function toggleDialogueBoost () {
+    $settings.audioDialogueBoost = !$settings.audioDialogueBoost
+    const osd = !$settings.audioDialogueBoost
+      ? 'Dialogue Boost: Off'
+      : (activeAudioIs51 ? 'Dialogue Boost: On (5.1)' : 'Dialogue Boost: On (5.1 tracks only)')
+    showGestureOsd(osd)
+  }
+
+  function cycleAudioChannels () {
+    const order = ['auto', 'stereo', 'mono']
+    const next = order[(order.indexOf($settings.playerAudioChannels || 'auto') + 1) % order.length]
+    $settings.playerAudioChannels = next
+    showGestureOsd(`Channel Mix: ${AUDIO_CHANNELS_LABELS[next]}`)
+  }
+
+  function cycleAudioEq () {
+    const order = ['flat', 'vocal', 'bass', 'cinema', 'soft']
+    const next = order[(order.indexOf($settings.playerAudioEq || 'flat') + 1) % order.length]
+    $settings.playerAudioEq = next
+    showGestureOsd(`Audio EQ: ${AUDIO_EQ_LABELS[next]}`)
+  }
+
+  function cycleToneMapping () {
+    const order = ['auto', 'bt.2446a', 'spline', 'reinhard', 'clip']
+    const next = order[(order.indexOf($settings.playerToneMapping || 'auto') + 1) % order.length]
+    $settings.playerToneMapping = next
+    showGestureOsd(`HDR Tone-Mapping: ${TONE_MAPPING_LABELS[next]}`)
+  }
+
+  function setAudioNorm (id) {
+    $settings.audioNormMode = id
+    showGestureOsd(`Night Mode: ${AUDIO_NORM_LABELS[id]}`)
+  }
+
+  function setAudioChannels (id) {
+    $settings.playerAudioChannels = id
+    showGestureOsd(`Channel Mix: ${AUDIO_CHANNELS_LABELS[id]}`)
+  }
+
+  function setAudioEq (id) {
+    $settings.playerAudioEq = id
+    showGestureOsd(`Audio EQ: ${AUDIO_EQ_LABELS[id]}`)
+  }
+
+  function setAudioDevice (dev) {
+    const id = typeof dev === 'string' ? dev : (dev?.name || 'auto')
+    const label = typeof dev === 'string' ? (id === 'auto' ? 'Auto (System Default)' : id) : (dev?.description || dev?.name || 'Auto')
+    $settings.playerAudioDevice = id
+    showGestureOsd(`Audio Output: ${label}`)
+  }
+
+  function setAudioDelayValue (value) {
+    audioDelay = Number(value) || 0
+  }
+
+  $: activeAudioSummary = (() => {
+    if (($settings.audioNormMode || 'off') !== 'off') return AUDIO_NORM_LABELS[$settings.audioNormMode] || 'Off'
+    if ($settings.audioDialogueBoost && activeAudioIs51) return '5.1 Boost'
+    if (($settings.playerAudioChannels || 'auto') !== 'auto') return AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels] || 'Auto'
+    if (($settings.playerAudioEq || 'flat') !== 'flat') return AUDIO_EQ_LABELS[$settings.playerAudioEq] || 'Flat'
+    return 'Default'
+  })()
+
+  $: activeShaderPresetMeta = getShaderPreset($settings.playerShaderPreset || 'off')
+
+  $: audioSettingsMenuItems = [
+    {
+      icon: Moon,
+      label: 'Night Mode',
+      value: AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off',
+      children: [
+        { id: 'off', label: 'Off (original mix)' },
+        { id: 'balanced', label: 'Balanced (even dialogue)' },
+        { id: 'night', label: 'Night (quiet rooms)' },
+        { id: 'auto-night', label: 'Auto (10 PM to 7 AM)' }
+      ].map((mode) => ({
+        label: mode.label,
+        value: ($settings.audioNormMode || 'off') === mode.id ? '✓' : undefined,
+        valueCSS: 'text-white font-size-18 font-weight-very-bold',
+        onSelect: () => setAudioNorm(mode.id)
+      }))
+    },
+    {
+      icon: Volume2,
+      label: '5.1 Dialogue Boost',
+      value: $settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off',
+      onSelect: () => toggleDialogueBoost()
+    },
+    {
+      icon: Volume1,
+      label: 'Channel Mix',
+      value: AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto',
+      children: [
+        { id: 'auto', label: 'Auto (original)' },
+        { id: 'stereo', label: 'Stereo (2.0 downmix)' },
+        { id: 'mono', label: 'Mono (single earbud)' }
+      ].map((opt) => ({
+        label: opt.label,
+        value: ($settings.playerAudioChannels || 'auto') === opt.id ? '✓' : undefined,
+        valueCSS: 'text-white font-size-18 font-weight-very-bold',
+        onSelect: () => setAudioChannels(opt.id)
+      }))
+    },
+    {
+      icon: SlidersVertical,
+      label: 'Equalizer Preset',
+      value: AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat',
+      children: [
+        { id: 'flat', label: 'Flat (Off)' },
+        { id: 'vocal', label: 'Vocal Clarity' },
+        { id: 'bass', label: 'Bass Boost' },
+        { id: 'cinema', label: 'Cinema' },
+        { id: 'soft', label: 'Soft (Late Night)' }
+      ].map((opt) => ({
+        label: opt.label,
+        value: ($settings.playerAudioEq || 'flat') === opt.id ? '✓' : undefined,
+        valueCSS: 'text-white font-size-18 font-weight-very-bold',
+        onSelect: () => setAudioEq(opt.id)
+      }))
+    },
+    {
+      icon: Timer,
+      label: 'Audio Offset',
+      value: audioDelay ? `${audioDelay > 0 ? '+' : ''}${audioDelay}s` : '0s',
+      children: [
+        {
+          type: 'input',
+          icon: Timer,
+          label: 'Delay (sec)',
+          inputmode: 'numeric',
+          pattern: '-?[0-9]*.?[0-9]*',
+          step: '0.05',
+          min: -10,
+          max: 10,
+          value: audioDelay,
+          onInput: (/** @type {number} */ value) => setAudioDelayValue(value)
+        },
+        {
+          label: 'Reset to 0s',
+          onSelect: () => setAudioDelayValue(0)
+        }
+      ]
+    },
+    ...(!SUPPORTS.isAndroid ? [{
+      icon: Headphones,
+      label: 'Audio Output',
+      value: activeAudioDeviceLabel.slice(0, 18),
+      children: [
+        ...(audioDevices.length
+          ? audioDevices.map((dev) => ({
+              label: dev.description || dev.name,
+              value: ($settings.playerAudioDevice || 'auto') === dev.name ? '✓' : undefined,
+              valueCSS: 'text-white font-size-18 font-weight-very-bold',
+              onSelect: () => setAudioDevice(dev)
+            }))
+          : [{
+              label: 'Auto (System Default)',
+              value: '✓',
+              valueCSS: 'text-white font-size-18 font-weight-very-bold',
+              onSelect: () => setAudioDevice('auto')
+            }]),
+        {
+          label: 'Refresh Audio Devices',
+          onSelect: () => { refreshAudioDevices(); showGestureOsd('Refreshing audio devices...') }
+        }
+      ]
+    }] : [])
+  ]
+
   function toggleCompareOriginal () {
     if (normalizeShaderPresetId($settings.playerShaderPreset || 'off') === 'off') {
       showGestureOsd('Enhancement is already Off')
@@ -2210,7 +2385,7 @@
       await refreshClipEngineState()
       if (res?.ok) {
         clipEngineInstalled = true
-        toast.success('Clip Maker ready', { description: 'Choose your clip range and press Export.' })
+        toast.success('Clip Maker ready')
       } else if (!res?.cancelled) {
         clipEngineError = res?.error || 'Could not download Clip Maker add-on. Check your internet connection and try again.'
       }
@@ -3347,7 +3522,7 @@
     const token = ++immerseToken
     const scheduleHide = () => {
       if (!paused || miniplayer) {
-        const activeSeconds = SUPPORTS.isPhone ? 3.5 : 1.5
+        const activeSeconds = $phoneLayout ? 3.5 : 1.5
         immerseTimeout = setTimeout(() => {
           if (token === immerseToken) immersePlayer()
         }, (paused ? 5 : activeSeconds) * 1_000)
@@ -3994,9 +4169,23 @@
         closeEpisodeDrawer()
         return true
       }
-      if (!quickActionsOpen) return false
-      closeQuickActions()
-      return true
+      if (quickActionsOpen) {
+        closeQuickActions()
+        return true
+      }
+      if (lobbyPanelOpen) {
+        lobbyPanelOpen = false
+        return true
+      }
+      if (syncplayDrawerOpen) {
+        syncplayDrawerOpen = false
+        return true
+      }
+      if ($stats) {
+        toggleStats()
+        return true
+      }
+      return false
     })
     const onPlayerActivityKeydown = () => {
       if ($page === page.PLAYER && !miniplayer && !emptyWatchStage && !immersed && (!$modal || !modal.length)) resetImmerse()
@@ -4102,7 +4291,7 @@
             {playerDragDepth > 0 ? 'Drop video file to play' : 'Open a video file'}
           </h2>
           <p class='empty-drop-sub'>
-            Drop a video file here, choose one from your computer, or pick an episode from your Library.
+            Drop a video file here, or pick one below.
           </p>
           <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
           <div class='empty-drop-actions' on:click|stopPropagation>
@@ -4176,17 +4365,17 @@
               Waiting for the host
             {/if}
           </h2>
-          <p class='empty-drop-sub'>
-            {#if $lobbyState?.isHost}
-              Pick an episode from Library or Search{!SUPPORTS.isAndroid ? ', open a local file, or share a video file with the lobby' : ''}.
-            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
-              {$directShareStatus.error || 'Could not connect to the host. Retry or open your own copy below.'}
-            {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting' && $directShareStatus.file?.name}
-              Connecting to {$directShareStatus.file.name}…
-            {:else}
-              The host's episode will start automatically, or open your own copy to stay in sync.
-            {/if}
-          </p>
+          {#if !$lobbyState?.isHost}
+            <p class='empty-drop-sub'>
+              {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
+                {$directShareStatus.error || 'Could not connect to the host. Retry or open your own copy below.'}
+              {:else if $directShareStatus.role === 'guest' && $directShareStatus.state === 'connecting' && $directShareStatus.file?.name}
+                Connecting to {$directShareStatus.file.name}…
+              {:else}
+                The host's episode will start automatically, or open your own copy to stay in sync.
+              {/if}
+            </p>
+          {/if}
           <div class='empty-drop-actions'>
             {#if $lobbyState?.isHost}
               <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
@@ -4344,7 +4533,7 @@
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
     {#if touchLocked && !SUPPORTS.isTV && !miniplayer}
-      <button type='button' class='touch-unlock-pill btn btn-dark position-absolute z-50 d-flex align-items-center' class:is-phone-unlock={SUPPORTS.isPhone} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
+      <button type='button' class='touch-unlock-pill btn position-absolute z-50 d-flex align-items-center' class:is-phone-unlock={$phoneLayout} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
         <Unlock size='1.6rem' />
         <span>Unlock</span>
       </button>
@@ -4377,7 +4566,7 @@
       </div>
     {/if}
     {#if quickActionsOpen && !miniplayer && !externalPlayback}
-      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
       <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
         <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between mb-10'>
@@ -4386,15 +4575,11 @@
               <X size='1.6rem' />
             </button>
           </div>
+          <div class='qa-section-label'>Audio</div>
           <div class='quick-actions-grid'>
-            <button type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleSubtitles()}>
-              <Captions size='2rem' />
-              <span class='qa-title'>Subtitles</span>
-              <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
-            </button>
-            <button type='button' class='qa-tile' on:click={() => cycleAudioTrack()}>
+            <button type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
               <ListMusic size='2rem' />
-              <span class='qa-title'>Audio</span>
+              <span class='qa-title'>Audio Track</span>
               <span class='qa-val'>{audioTracks.length ? `${audioTracks.findIndex((t) => t.selected) + 1}/${audioTracks.length}` : 'Default'}</span>
             </button>
             <button type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
@@ -4402,6 +4587,24 @@
               <span class='qa-title'>Night Mode</span>
               <span class='qa-val'>{AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off'}</span>
             </button>
+            <button type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
+              <Volume2 size='2rem' />
+              <span class='qa-title'>5.1 Dialogue Boost</span>
+              <span class='qa-val'>{$settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
+              <Volume1 size='2rem' />
+              <span class='qa-title'>Channel Mix</span>
+              <span class='qa-val'>{AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
+              <SlidersVertical size='2rem' />
+              <span class='qa-title'>Equalizer</span>
+              <span class='qa-val'>{AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat'}</span>
+            </button>
+          </div>
+          <div class='qa-section-label'>Video</div>
+          <div class='quick-actions-grid'>
             <button type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
               const order = playerShaderMenuPresets.map((p) => p.id)
               const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
@@ -4416,6 +4619,61 @@
               <Eye size='2rem' />
               <span class='qa-title'>Compare</span>
               <span class='qa-val'>{compareOriginalShader ? 'Showing Original' : 'Enhanced'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
+              <Proportions size='2rem' />
+              <span class='qa-title'>Zoom &amp; Aspect</span>
+              <span class='qa-val'>{ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
+              <Sun size='2rem' />
+              <span class='qa-title'>HDR Tone-Map</span>
+              <span class='qa-val'>{TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
+              $settings.playerDeband = !$settings.playerDeband
+              showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`)
+            }}>
+              <Contrast size='2rem' />
+              <span class='qa-title'>Deband Video</span>
+              <span class='qa-val'>{$settings.playerDeband ? 'On' : 'Off'}</span>
+            </button>
+            <button type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
+              const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
+              $settings.playerHwdecMode = next
+              showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
+            }}>
+              <Cpu size='2rem' />
+              <span class='qa-title'>Decoding</span>
+              <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
+            </button>
+            {#if !SUPPORTS.isAndroid}
+              <button type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
+                $settings.playerSmoothMotion = !$settings.playerSmoothMotion
+                showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`)
+              }}>
+                <Film size='2rem' />
+                <span class='qa-title'>Smooth Motion</span>
+                <span class='qa-val'>{$settings.playerSmoothMotion ? 'On' : 'Off'}</span>
+              </button>
+            {/if}
+            {#if SUPPORTS.isTV}
+              <button type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
+                $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false
+                showGestureOsd(`Match TV Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`)
+              }}>
+                <Tv size='2rem' />
+                <span class='qa-title'>TV Refresh Rate</span>
+                <span class='qa-val'>{$settings.playerMatchFrameRate !== false ? 'On' : 'Off'}</span>
+              </button>
+            {/if}
+          </div>
+          <div class='qa-section-label'>Playback &amp; Tools</div>
+          <div class='quick-actions-grid'>
+            <button type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
+              <Captions size='2rem' />
+              <span class='qa-title'>Subtitles</span>
+              <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
             </button>
             <button type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
               const order = ['off', 'episode', 15, 30, 45, 60]
@@ -4435,15 +4693,6 @@
               <ClockArrowUp size='2rem' />
               <span class='qa-title'>Sub Delay +0.1s</span>
               <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
-            </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
-              const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
-              $settings.playerHwdecMode = next
-              showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
-            }}>
-              <Cpu size='2rem' />
-              <span class='qa-title'>Decoding</span>
-              <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
             </button>
             {#if drawerEpisodes.length}
               <button type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
@@ -4467,7 +4716,7 @@
             <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
               <ScreenShare size='2rem' />
               <span class='qa-title'>Clean Shot</span>
-              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : 'No subtitles [Z]'}</span>
+              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : (SUPPORTS.keybinds ? 'No subtitles [Z]' : 'No subtitles')}</span>
             </button>
             {#if !SUPPORTS.isAndroid}
               <button type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
@@ -4480,14 +4729,13 @@
               <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
                 <Copy size='2rem' />
                 <span class='qa-title'>Copy Sub Line</span>
-                <span class='qa-val'>Clipboard [K]</span>
+                <span class='qa-val'>{SUPPORTS.keybinds ? '[K]' : 'To clipboard'}</span>
               </button>
             {/if}
             {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
               <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
                 <Send size='2rem' />
                 <span class='qa-title'>Continue on TV</span>
-                <span class='qa-val'>Live handoff</span>
               </button>
             {/if}
           </div>
@@ -4495,10 +4743,10 @@
       </div>
     {/if}
     {#if episodeDrawerOpen && !miniplayer}
-      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
       <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
         <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
-          <div class='d-flex align-items-center justify-content-between pb-10 mb-10 border-bottom border-secondary'>
+          <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
             <div class='mw-0'>
               <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
               <span class='font-size-12 text-muted'>
@@ -4577,7 +4825,7 @@
       </div>
     {/if}
     {#if seriesRateOpen && !miniplayer && media?.media}
-      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
       <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
         <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
           <div class='d-flex align-items-center justify-content-between w-full mb-10'>
@@ -4593,10 +4841,7 @@
               class='series-rate-poster mb-10'
             />
           {/if}
-          <h4 class='font-weight-bold text-white mb-5 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
-          <div class='font-size-12 text-muted mb-15'>
-            How would you rate this series? Saving marks it Completed with today's date.
-          </div>
+          <h4 class='font-weight-bold text-white mb-15 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
           <div class='series-stars-row d-flex align-items-center justify-content-center flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
             {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
               {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
@@ -4623,7 +4868,6 @@
             {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
           </div>
           <div class='d-flex flex-wrap align-items-center justify-content-center mb-15 font-size-12 text-muted' style='gap: 0.75rem;'>
-            <span class='pl-chip px-10 py-5'>Status: Completed</span>
             <span class='pl-chip px-10 py-5'>Completed: {seriesCompletedTodayLabel}</span>
             {#if media.media.episodes}
               <span class='pl-chip px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
@@ -4663,11 +4907,11 @@
     {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
       <button type='button' class='clip-live-pill btn btn-danger border-0 btn-sm position-absolute z-50 d-flex align-items-center' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
         <Film size='1.4rem' />
-        <span>Clip IN {toTS(clipLiveStartSec || 0)} · Click or Shift+R to finish</span>
+        <span>Clip IN {toTS(clipLiveStartSec || 0)} · Finish [Shift+R]</span>
       </button>
     {/if}
     {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
-      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
       <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
         <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
           <div class='d-flex align-items-center justify-content-between mb-10'>
@@ -4681,9 +4925,8 @@
           </div>
           {#if !$settings.clipRecorderEnabled || !clipEngineInstalled}
             <div class='d-flex flex-column' style='gap: 1rem;'>
-              <div class='font-size-15 font-weight-bold text-white'>Record anime clips &amp; GIFs?</div>
               <div class='font-size-13 text-muted' style='line-height: 1.5;'>
-                Save MP4 clips, WebM videos, and GIFs right from the player, with or without subtitles. Shiru will download a small Clip Maker add-on (~45 MB) automatically and keep it updated until you turn it off in Settings &gt; Player (which deletes it to free space).
+                Downloads the Clip Maker add-on (~45 MB). Turn it off in Settings &gt; Player to remove it.
               </div>
               {#if clipEngineInstalling}
                 <div class='d-flex flex-column' style='gap: 0.45rem;'>
@@ -4814,7 +5057,7 @@
       <div class='d-flex align-items-center position-relative' class:mb-50={!miniplayer} style='width: 100%;'>
         <div class='position-absolute bufferingDisplay' style='left: 50%; margin-left: -2.5rem;' class:d-none={SUPPORTS.isAndroid && $pictureInPicture}><Spinner size='48px' /></div>
         <!-- Previous, Play and Next hide under a prompt that covers them: the remote stopped on them unseen (review of 4 Dec). -->
-        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='{hasLast ? `Last` : `No Previous Episode`}' data-name='playPause' disabled={!hasLast || null} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playLast}>
+        <span class='icon ctrl middle-prev-btn position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='{hasLast ? `Last` : `No Previous Episode`}' data-name='playPause' disabled={!hasLast || null} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playLast}>
           <SkipBack size='3rem' fill='currentColor' />
         </span>
         <!-- On a TV the big Play shows its name when the remote reaches it, like Last and Next beside it (review of 4 Dec); a mouse sees no
@@ -4840,7 +5083,7 @@
           <div class='brightness-hud-track'><div class='brightness-hud-fill' style='height: {Math.round(playerBrightness * 100)}%;'></div></div>
           <span class='brightness-hud-pct'>{Math.round(playerBrightness * 100)}%</span>
         </div>
-        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
+        <span class='icon ctrl middle-next-btn position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
           <SkipForward size='3rem' fill='currentColor' />
         </span>
       </div>
@@ -4893,7 +5136,7 @@
       />
     </div>
     <!-- On a TV, Left on the row's first button keeps it there (review of 4 Dec). -->
-    <div class='d-flex' role='presentation' on:keydown={handleBottomRowKey}>
+    <div class='d-flex player-bottom-row' role='presentation' on:keydown={handleBottomRowKey}>
       <span class='icon ctrl m-5 text-white' title='Play/Pause [Space]' data-name='playPause' use:click={playPause}>
         {#if ended}
           <RotateCw size='2rem' />
@@ -4937,34 +5180,34 @@
       {#if !externalPlayback && !miniplayer}
         <div class='player-status-pills d-flex align-items-center' style='gap: 0.45rem; margin-right: 0.6rem;'>
           {#if activeAudioNormEffective !== 'off'}
-            <button type='button' class='status-pill' title='Night Mode active (click to cycle)' on:click={cycleAudioNorm}>
+            <button type='button' class='status-pill' title='Cycle Night Mode' on:click={cycleAudioNorm}>
               <Moon size='1.25rem' /><span>{activeAudioNormEffective === 'night' ? 'Night' : 'Balanced'}</span>
             </button>
           {/if}
           {#if sleepTimerMode !== 'off'}
-            <button type='button' class='status-pill' title='Sleep Timer active (click to cancel)' on:click={() => setSleepTimer('off')}>
+            <button type='button' class='status-pill' title='Cancel sleep timer' on:click={() => setSleepTimer('off')}>
               <Timer size='1.25rem' /><span>{sleepTimerLabel}</span>
             </button>
           {/if}
           {#if normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
-            <button type='button' class='status-pill' title='Click to compare with original' on:click={toggleCompareOriginal}>
+            <button type='button' class='status-pill' title='Compare original' on:click={toggleCompareOriginal}>
               <Sparkles size='1.25rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
           {/if}
           {#if ($settings.playerHwdecMode || 'auto') === 'software'}
-            <button type='button' class='status-pill' title='Software decoding active' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
+            <button type='button' class='status-pill' title='Software decoding' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
               <Cpu size='1.25rem' /><span>SW</span>
             </button>
           {/if}
           {#if abLoopState.a != null}
-            <button type='button' class='status-pill' title='Click to clear A-B Loop' on:click={() => triggerAbLoop('clear')}>
+            <button type='button' class='status-pill' title='Clear A-B Loop' on:click={() => triggerAbLoop('clear')}>
               <RefreshCcw size='1.25rem' /><span>{abLoopState.b != null ? 'A-B' : 'A'}</span>
             </button>
           {/if}
         </div>
       {/if}
       {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && !miniplayer && !externalPlayback}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Lock Screen Touches' use:click={() => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Lock Screen Touches' use:click={() => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }}>
           <Lock size='2rem' strokeWidth={2.2} />
         </span>
       {/if}
@@ -4979,13 +5222,13 @@
         </span>
       {/if}
       {#if !externalPlayback && !miniplayer}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Quick Actions [Q]' use:click={() => { if (quickActionsOpen) closeQuickActions(); else { episodeDrawerOpen = false; quickActionsOpen = true } }}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Quick Actions [Q]' use:click={() => { if (quickActionsOpen) closeQuickActions(); else { episodeDrawerOpen = false; quickActionsOpen = true } }}>
           <SlidersVertical size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
-      <!-- Grouped More menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
-      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='More' items={[
+      <!-- Grouped Player Settings menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
+      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='Player Settings' items={[
           ...(!externalPlayback ? [{
             icon: Sparkles,
             label: 'Video',
@@ -5002,6 +5245,19 @@
                     valueCSS: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? 'text-white font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
                     onSelect: () => selectPlayerShader(preset.id)
                   })),
+                  ...(activeShaderPresetMeta.requiresAnime4K && !SUPPORTS.isTV ? [{
+                    label: 'Performance Tier',
+                    value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === 'hq' ? 'High Quality' : 'Fast',
+                    children: [
+                      { id: 'fast', label: 'Fast (recommended)' },
+                      { id: 'hq', label: 'High Quality (heavy GPU)' }
+                    ].map((tier) => ({
+                      label: tier.label,
+                      value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === tier.id ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerShaderQuality = tier.id; showGestureOsd(`Enhancement Tier: ${tier.id === 'hq' ? 'High Quality' : 'Fast'}`) }
+                    }))
+                  }] : []),
                   ...(normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' ? [{
                     label: compareOriginalShader ? 'Show Enhanced' : 'Compare Original',
                     onSelect: () => toggleCompareOriginal()
@@ -5116,9 +5372,15 @@
               },
               ...(!SUPPORTS.isAndroid ? [{
                 icon: Film,
-                label: 'Smooth Motion (PC)',
+                label: 'Smooth Motion',
                 value: $settings.playerSmoothMotion ? 'On' : 'Off',
                 onSelect: () => { $settings.playerSmoothMotion = !$settings.playerSmoothMotion; showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`) }
+              }] : []),
+              ...(SUPPORTS.isTV ? [{
+                icon: Tv,
+                label: 'Match TV Refresh Rate',
+                value: $settings.playerMatchFrameRate !== false ? 'On' : 'Off',
+                onSelect: () => { $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false; showGestureOsd(`Match TV Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`) }
               }] : []),
               ...(current?.remoteFile && current?.remoteEpisodeId ? [{
                 icon: Tv,
@@ -5140,115 +5402,10 @@
             ]
           }] : []),
           ...(!externalPlayback ? [{
-            icon: Moon,
+            icon: Volume2,
             label: 'Audio',
-            value: AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off',
-            children: [
-              {
-                icon: Moon,
-                label: 'Night Mode',
-                value: AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off',
-                children: [
-                  { id: 'off', label: 'Off (original mix)' },
-                  { id: 'balanced', label: 'Balanced (even dialogue)' },
-                  { id: 'night', label: 'Night (quiet rooms)' },
-                  { id: 'auto-night', label: 'Auto (10 PM to 7 AM)' }
-                ].map((mode) => ({
-                  label: mode.label,
-                  value: ($settings.audioNormMode || 'off') === mode.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => { $settings.audioNormMode = mode.id; showGestureOsd(`Night Mode: ${AUDIO_NORM_LABELS[mode.id]}`) }
-                }))
-              },
-              {
-                icon: Volume2,
-                label: 'Dialogue Boost',
-                value: $settings.audioDialogueBoost ? 'On' : 'Off',
-                onSelect: () => { $settings.audioDialogueBoost = !$settings.audioDialogueBoost; showGestureOsd(`Dialogue Boost: ${$settings.audioDialogueBoost ? 'On' : 'Off'}`) }
-              },
-              {
-                icon: Volume1,
-                label: 'Channel Mix',
-                value: AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto',
-                children: [
-                  { id: 'auto', label: 'Auto (original)' },
-                  { id: 'stereo', label: 'Stereo (2.0 downmix)' },
-                  { id: 'mono', label: 'Mono (single earbud)' }
-                ].map((opt) => ({
-                  label: opt.label,
-                  value: ($settings.playerAudioChannels || 'auto') === opt.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => { $settings.playerAudioChannels = opt.id; showGestureOsd(`Audio Channels: ${AUDIO_CHANNELS_LABELS[opt.id]}`) }
-                }))
-              },
-              {
-                icon: SlidersVertical,
-                label: 'Equalizer Preset',
-                value: AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat',
-                children: [
-                  { id: 'flat', label: 'Flat (Off)' },
-                  { id: 'vocal', label: 'Vocal Clarity' },
-                  { id: 'bass', label: 'Bass Boost' },
-                  { id: 'cinema', label: 'Cinema' },
-                  { id: 'soft', label: 'Soft (Late Night)' }
-                ].map((opt) => ({
-                  label: opt.label,
-                  value: ($settings.playerAudioEq || 'flat') === opt.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => { $settings.playerAudioEq = opt.id; showGestureOsd(`Audio EQ: ${AUDIO_EQ_LABELS[opt.id]}`) }
-                }))
-              },
-              {
-                icon: Timer,
-                label: 'Audio Offset',
-                value: audioDelay ? `${audioDelay > 0 ? '+' : ''}${audioDelay}s` : '0s',
-                children: [
-                  {
-                    type: 'input',
-                    icon: Timer,
-                    label: 'Delay (sec)',
-                    inputmode: 'numeric',
-                    pattern: '-?[0-9]*.?[0-9]*',
-                    step: '0.05',
-                    min: -10,
-                    max: 10,
-                    value: audioDelay,
-                    onInput: (/** @type {number} */ value) => (audioDelay = Number(value) || 0)
-                  },
-                  {
-                    label: 'Reset to 0s',
-                    onSelect: () => { audioDelay = 0 }
-                  }
-                ]
-              },
-              ...(!SUPPORTS.isAndroid ? [{
-                icon: Headphones,
-                label: 'Audio Output (PC)',
-                value: activeAudioDeviceLabel.slice(0, 18),
-                children: [
-                  ...(audioDevices.length
-                    ? audioDevices.map((dev) => ({
-                        label: dev.description || dev.name,
-                        value: ($settings.playerAudioDevice || 'auto') === dev.name ? '✓' : undefined,
-                        valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                        onSelect: () => {
-                          $settings.playerAudioDevice = dev.name
-                          showGestureOsd(`Audio Output: ${dev.description || dev.name}`)
-                        }
-                      }))
-                    : [{
-                        label: 'Auto (System Default)',
-                        value: '✓',
-                        valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                        onSelect: () => { $settings.playerAudioDevice = 'auto' }
-                      }]),
-                  {
-                    label: 'Refresh Audio Devices',
-                    onSelect: () => { refreshAudioDevices(); showGestureOsd('Refreshing audio devices...') }
-                  }
-                ]
-              }] : [])
-            ]
+            value: activeAudioSummary,
+            children: audioSettingsMenuItems
           }] : []),
           ...(!externalPlayback ? [{
             icon: Gauge,
@@ -5292,8 +5449,8 @@
                   { label: 'Set Loop Start (A)', onSelect: () => triggerAbLoop('set-a') },
                   { label: 'Set Loop End (B)', onSelect: () => triggerAbLoop('set-b') },
                   { label: 'Clear A-B Loop', onSelect: () => triggerAbLoop('clear') },
-                  { label: 'Step Back 1 Frame (,)', onSelect: () => stepFrame(-1) },
-                  { label: 'Step Forward 1 Frame (.)', onSelect: () => stepFrame(1) }
+                  { label: SUPPORTS.keybinds ? 'Step Back 1 Frame (,)' : 'Step Back 1 Frame', onSelect: () => stepFrame(-1) },
+                  { label: SUPPORTS.keybinds ? 'Step Forward 1 Frame (.)' : 'Step Forward 1 Frame', onSelect: () => stepFrame(1) }
                 ]
               },
               ...(orderedChapters.length ? [{
@@ -5350,7 +5507,7 @@
               }] : []),
               ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
                 icon: Wand2,
-                label: subSyncBusy ? 'Auto-syncing subtitles...' : 'Auto-Sync Subtitles (PC)',
+                label: subSyncBusy ? 'Auto-syncing subtitles...' : 'Auto-Sync Subtitles',
                 value: subSyncTool || undefined,
                 close: true,
                 onSelect: () => autoSyncSubtitleTiming()
@@ -5369,13 +5526,13 @@
               }] : []),
               ...(!externalPlayback ? [{
                 icon: ScreenShare,
-                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : 'Clean Screenshot (No Subs) [Z]',
+                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : (SUPPORTS.keybinds ? 'Clean Screenshot (No Subs) [Z]' : 'Clean Screenshot (No Subs)'),
                 close: true,
                 onSelect: () => takePlayerScreenshot({ includeSubs: false })
               }] : []),
               ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
                 icon: Film,
-                label: 'Clip & GIF Recorder (PC) [R]',
+                label: 'Clip & GIF Recorder [R]',
                 value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
                 close: true,
                 onSelect: () => openClipRecorder()
@@ -5392,6 +5549,17 @@
                 close: true,
                 onSelect: () => setCurrent(current, true)
               }] : []),
+              ...($phoneLayout && !miniplayer && !externalPlayback ? [{
+                icon: SlidersVertical,
+                label: 'Quick Actions',
+                close: true,
+                onSelect: () => { episodeDrawerOpen = false; quickActionsOpen = true }
+              }, {
+                icon: Lock,
+                label: 'Lock Screen Touches',
+                close: true,
+                onSelect: () => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }
+              }] : []),
               {
                 icon: Info,
                 label: 'Transfer stats',
@@ -5407,7 +5575,7 @@
             onSelect: () => toggleStats()
           }
         ]}>
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='More'>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Player Settings'>
           <EllipsisVertical size='2.5rem' strokeWidth={2.5} />
         </span>
       </NestedDropdown>
@@ -5424,14 +5592,23 @@
           <Eye size='2.5rem' strokeWidth={2.5} />
         </span>
       {/if}
-      {#if audioTracks.length > 1 && !externalPlayback}
-        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={audioTracks.map((track, i, list) => ({
-          label: trackLabelAt(list, i, 'language', 'label'),
-          value: track.selected ? '✓' : undefined,
-          valueCSS: 'text-white font-size-18 font-weight-very-bold',
-          onSelect: () => selectAudio(track.id)
-        }))}>
-          <span class='icon text-white ctrl d-flex align-items-center h-full' title='Audio Tracks'>
+      {#if audioTracks.length && !externalPlayback}
+        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={[
+          {
+            icon: Settings,
+            label: 'Options',
+            value: activeAudioSummary !== 'Default' ? activeAudioSummary : undefined,
+            children: audioSettingsMenuItems
+          },
+          { type: 'separator' },
+          ...audioTracks.map((track, i, list) => ({
+            label: trackLabelAt(list, i, 'language', 'label'),
+            value: track.selected ? '✓' : undefined,
+            valueCSS: 'text-white font-size-18 font-weight-very-bold',
+            onSelect: () => selectAudio(track.id)
+          }))
+        ]}>
+          <span class='icon text-white ctrl d-flex align-items-center h-full' title='Audio & Options'>
             <ListMusic size='2.5rem' strokeWidth={2.5} />
           </span>
         </NestedDropdown>
@@ -5601,13 +5778,13 @@
                 }] : []),
                 {
                   icon: Copy,
-                  label: 'Copy Current Subtitle Line [K]',
+                  label: SUPPORTS.keybinds ? 'Copy Current Subtitle Line [K]' : 'Copy Current Subtitle Line',
                   close: true,
                   onSelect: () => copyCurrentSubtitle()
                 },
                 ...(!SUPPORTS.isAndroid ? [{
                   icon: Wand2,
-                  label: subSyncBusy ? 'Auto-syncing...' : 'Auto-Sync Timing (PC)',
+                  label: subSyncBusy ? 'Auto-syncing...' : 'Auto-Sync Timing',
                   value: subSyncTool || undefined,
                   close: true,
                   onSelect: () => autoSyncSubtitleTiming()
@@ -5647,7 +5824,7 @@
           class:is-ready={syncplayReady}
           class:not-ready={!syncplayReady}
           disabled={!$state?.connected}
-          title={syncplayReady ? 'Ready to watch (click to mark not ready)' : 'Not ready (click to mark ready)'}
+          title={syncplayReady ? 'Mark not ready' : 'Mark ready'}
           aria-label={syncplayReady ? 'Ready' : 'Not ready'}
           on:click={(e) => { e.currentTarget?.blur?.(); toggleSyncplayReady() }}
         >
@@ -5825,11 +6002,11 @@
     width: min(44rem, calc(100vw - 3.2rem));
     padding: 1.5rem 1.7rem;
     border-radius: 0.85rem;
-    background: var(--dark-color, #181b1f);
-    background: color-mix(in srgb, var(--dark-color, #181b1f) 94%, transparent);
+    background: var(--dark-color);
+    background: color-mix(in srgb, var(--dark-color) 94%, transparent);
     backdrop-filter: blur(12px);
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, 0.6);
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12);
+    box-shadow: 0 1.4rem 3.4rem hsla(var(--black-color-hsl), 0.6);
     font-family: Nunito, 'Nunito Sans', Roboto, sans-serif;
     text-align: left;
     pointer-events: auto;
@@ -5842,7 +6019,7 @@
   .player-prompt-icon {
     flex: 0 0 auto;
     padding-top: 0.15rem;
-    color: rgba(255, 255, 255, 0.8);
+    color: hsla(var(--white-color-hsl), 0.8);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -5861,7 +6038,7 @@
     margin-top: 0.35rem;
     font-size: 1.28rem;
     line-height: 1.45;
-    color: rgba(255, 255, 255, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   .player-prompt-actions {
     display: flex;
@@ -5934,7 +6111,9 @@
     color: #ffffff;
   }
   :global(:root.tv) .prompt-btn-primary:focus,
-  :global(:root.tv) .prompt-btn-quiet:focus {
+  :global(:root.tv) .prompt-btn-quiet:focus,
+  :global(:root.gamepad-nav) .prompt-btn-primary:focus,
+  :global(:root.gamepad-nav) .prompt-btn-quiet:focus {
     outline: none !important;
     background: #ffffff !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -5953,6 +6132,12 @@
     width: 100%;
     height: auto !important;
     aspect-ratio: var(--mpv-aspect, 16 / 9);
+  }
+  @supports not (aspect-ratio: 1) {
+    .miniplayer .mpv-viewport {
+      height: 0 !important;
+      padding-top: 56.25%;
+    }
   }
   .miniplayer .mpv-canvas {
     position: absolute;
@@ -6004,7 +6189,7 @@
   :global(:root.phone) .skip {
     min-height: 38px;
     padding: 0 14px;
-    border-radius: 8px;
+    border-radius: var(--base-border-radius, 0.4rem);
     bottom: max(20px, var(--safe-area-bottom, 0px)) !important;
     right: max(16px, var(--safe-area-right, 0px)) !important;
   }
@@ -6069,7 +6254,7 @@
     width: 0.45rem;
     height: 10rem;
     border-radius: 999px;
-    background: hsla(0, 0%, 100%, 0.22);
+    background: hsla(var(--white-color-hsl), 0.22);
     display: flex;
     align-items: flex-end;
     overflow: hidden;
@@ -6077,13 +6262,13 @@
   .brightness-hud-fill {
     width: 100%;
     border-radius: 999px;
-    background: #ffffff;
+    background: hsl(var(--white-color-hsl));
     transition: height 60ms linear;
   }
   .brightness-hud-pct {
     font-size: 1.15rem;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.92);
+    color: hsla(var(--white-color-hsl), 0.92);
     font-variant-numeric: tabular-nums;
   }
   :fullscreen {
@@ -6126,7 +6311,7 @@
     background: hsla(var(--white-color-hsl), 0.92);
   }
   .skip:hover {
-    background-color: var(--lm-button-bg-color-hover);
+    background-color: hsl(var(--white-color-hsl));
   }
 
   .bottom {
@@ -6235,7 +6420,7 @@
     max-height: 100%;
   }
   /* On a narrow upright screen the Watch Together and Syncplay panels sit under the video instead of beside it (look of 3 Dec). */
-  @media (max-width: 767px) and (orientation: portrait) {
+  @media (max-width: 768px) and (orientation: portrait) {
     .player-workspace:not(.miniplayer) {
       flex-direction: column;
     }
@@ -6252,7 +6437,7 @@
     align-items: center;
     justify-content: center;
     padding: 5.5rem 2.4rem 9.5rem;
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
   }
   .empty-drop-card {
     width: min(48rem, 100%);
@@ -6265,25 +6450,25 @@
     gap: 1rem;
     padding: 2.2rem 2.4rem;
     border-radius: 0.75rem;
-    background: var(--dark-color-light, #202327);
-    border: 0.1rem dashed hsla(var(--white-color-hsl, 0, 0%, 100%), 0.16);
+    background: var(--dark-color-light);
+    border: 0.1rem dashed hsla(var(--white-color-hsl), 0.16);
     cursor: pointer;
     transition: border-color 0.16s ease, background-color 0.16s ease;
   }
   .empty-drop-card:hover {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.28);
+    border-color: hsla(var(--white-color-hsl), 0.28);
   }
   .empty-stage.drop-active .empty-drop-card {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.45);
-    background: var(--dark-color-very-light, #26282e);
+    border-color: hsla(var(--white-color-hsl), 0.45);
+    background: var(--dark-color-very-light);
   }
   .empty-lobby-card {
     border-style: solid;
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    border-color: hsla(var(--white-color-hsl), 0.1);
     cursor: default;
   }
   .empty-lobby-card:hover {
-    border-color: hsla(var(--white-color-hsl, 0, 0%, 100%), 0.1);
+    border-color: hsla(var(--white-color-hsl), 0.1);
   }
   .empty-direct-notice {
     display: flex;
@@ -6292,29 +6477,29 @@
     margin-top: 0.8rem;
     padding: 0.9rem 1.15rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     text-align: left;
     font-size: 1.2rem;
     line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.72));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.72));
   }
   .empty-direct-notice :global(.empty-direct-warn-ico) {
     flex-shrink: 0;
     margin-top: 0.15rem;
-    color: var(--warning-color, hsl(48, 80%, 46%));
+    color: var(--warning-color);
   }
   .empty-drop-title {
     margin: 0;
     font-size: 1.9rem;
     font-weight: 700;
-    color: hsl(var(--white-color-hsl, 0, 0%, 100%));
+    color: hsl(var(--white-color-hsl));
     line-height: 1.25;
   }
   .empty-drop-sub {
     margin: 0;
     font-size: 1.38rem;
     line-height: 1.45;
-    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl, 0, 0%, 100%), 0.66));
+    color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.66));
   }
   .empty-drop-actions {
     display: flex;
@@ -6339,14 +6524,14 @@
     scale: 1 !important;
   }
   .empty-btn-sec {
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     border: 0;
     color: hsla(var(--white-color-hsl), 0.9);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .empty-btn-sec:hover,
   .empty-btn-sec.active {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
   .empty-peer-match {
@@ -6357,7 +6542,7 @@
     margin-top: 0.8rem;
     padding: 1rem 1.2rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     border: 0;
     text-align: left;
   }
@@ -6375,7 +6560,7 @@
   }
   .empty-peer-name {
     font-size: 1.28rem;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
   }
   .empty-peer-btn {
     display: inline-flex;
@@ -6395,7 +6580,7 @@
     gap: 0.7rem;
     margin-top: 0.6rem;
     padding-top: 1.1rem;
-    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-top: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     text-align: left;
   }
   .empty-lib-search-row {
@@ -6406,7 +6591,7 @@
   .empty-lib-search-row :global(.empty-lib-ico) {
     position: absolute;
     left: 1rem;
-    color: hsla(0, 0%, 100%, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
     pointer-events: none;
   }
   .empty-lib-input {
@@ -6430,13 +6615,13 @@
     border: 0;
     border-radius: 0.45rem;
     background: transparent;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
   }
   .empty-lib-row:hover {
-    background: hsla(0, 0%, 100%, 0.08);
+    background: hsla(var(--white-color-hsl), 0.08);
   }
   .empty-lib-title {
     font-size: 1.28rem;
@@ -6444,13 +6629,13 @@
   }
   .empty-lib-sub {
     font-size: 1.12rem;
-    color: hsla(0, 0%, 100%, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .empty-lib-empty {
     padding: 1rem 0.5rem;
     text-align: center;
     font-size: 1.25rem;
-    color: hsla(0, 0%, 100%, 0.48);
+    color: hsla(var(--white-color-hsl), 0.48);
   }
 
   /* Player bar Syncplay Ready / Not ready toggle button */
@@ -6469,20 +6654,20 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .sp-bar-ready-btn.not-ready {
-    background: hsla(352, 68%, 42%, 0.2);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    background: hsla(var(--danger-fill-hsl), 0.2);
+    color: var(--danger-ink);
   }
   .sp-bar-ready-btn.not-ready:hover:not(:disabled) {
-    background: hsla(352, 68%, 42%, 0.32);
-    color: hsl(352, 95%, 86%);
+    background: hsla(var(--danger-fill-hsl), 0.32);
+    color: hsl(var(--white-color-hsl));
   }
   .sp-bar-ready-btn.is-ready {
-    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.18);
-    color: var(--completed-color, #67d453);
+    background: hsla(var(--completed-hsl), 0.18);
+    color: var(--completed-color);
   }
   .sp-bar-ready-btn.is-ready:hover:not(:disabled) {
-    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.28);
-    color: hsl(var(--completed-hsl, 110deg, 60%, 58%));
+    background: hsla(var(--completed-hsl), 0.28);
+    color: var(--completed-color);
   }
   .sp-bar-ready-btn:disabled {
     opacity: 0.45;
@@ -6503,14 +6688,14 @@
     width: 0.75rem;
     height: 0.75rem;
     border-radius: 50%;
-    background: hsla(0, 0%, 100%, 0.45);
-    border: 0.15rem solid rgba(0, 0, 0, 0.8);
+    background: hsla(var(--white-color-hsl), 0.45);
+    border: 0.15rem solid var(--dark-color);
   }
   .sp-btn-dot.sp-btn-ready {
-    background: var(--completed-color, #67d453);
+    background: var(--completed-color);
   }
   .sp-btn-dot.sp-btn-unready {
-    background: var(--danger-color-light, #e53953);
+    background: var(--danger-ink);
   }
   .sp-btn-unread {
     position: absolute;
@@ -6589,6 +6774,139 @@
   @media (max-width: 575px) {
     .middle > .icon.ctrl.w-150 {
       width: 6rem !important;
+    }
+    .player-status-pills {
+      display: none !important;
+    }
+  }
+  @media (max-width: 420px) {
+    .middle .icon {
+      padding: 0.9rem !important;
+    }
+    .middle .middle-prev-btn {
+      left: 4% !important;
+    }
+    .middle .middle-next-btn {
+      right: 4% !important;
+    }
+  }
+  :global(:root.phone:not(.tv)) .bottom .keybinds {
+    display: none !important;
+  }
+  :global(:root.phone:not(.tv)) .mini-minimize,
+  :global(:root.phone:not(.tv)) .mini-exit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 4.2rem;
+    min-height: 4.2rem;
+  }
+  :global(:root.phone:not(.tv)) .mini-minimize {
+    margin-right: 5.8rem !important;
+  }
+  /* Phone HUD ergonomics: prevent bottom bar right-edge clipping, keep >= 36px touch targets, and respect safe areas across overlays. */
+  :global(:root.phone:not(.tv)) .player-bottom-row {
+    overflow-x: auto;
+    overflow-y: hidden;
+    align-items: center;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  @media (max-width: 400px) {
+    :global(:root.phone:not(.tv)) .player-bottom-row .phone-compact-hide {
+      display: none !important;
+    }
+    :global(:root.phone:not(.tv)) .player-bottom-row .ts {
+      font-size: 11px !important;
+      padding: 0 2px !important;
+      margin-right: auto !important;
+    }
+    :global(:root.phone:not(.tv)) .player-bottom-row .icon {
+      padding: 6px 4px;
+      margin: 0 !important;
+    }
+  }
+  :global(:root.phone:not(.tv)) .player-bottom-row::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.phone:not(.tv)) .player-bottom-row .icon {
+    padding: 6px 5px;
+    margin: 0 1px !important;
+    min-width: 36px;
+    min-height: 36px;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  :global(:root.phone:not(.tv)) .player-bottom-row .icon :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
+  :global(:root.phone:not(.tv)) .player-bottom-row .ts {
+    font-size: 1.3rem !important;
+    margin-left: 0 !important;
+    margin-right: 4px !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    flex-shrink: 0;
+  }
+  :global(:root.phone:not(.tv)) .status-pill {
+    min-height: var(--phone-touch-min, 36px);
+    padding: 0 10px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+  }
+  :global(:root.phone:not(.tv)) .bottom .ts {
+    padding: 0 6px;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  :global(:root.phone:not(.tv)) .empty-stage {
+    padding: max(12px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) max(12px, var(--safe-area-bottom, 0px)) max(14px, var(--safe-area-left, 0px));
+  }
+  :global(:root.phone:not(.tv)) .empty-drop-card {
+    padding: 14px;
+  }
+  :global(:root.phone:not(.tv)) .empty-btn,
+  :global(:root.phone:not(.tv)) .empty-peer-btn,
+  :global(:root.phone:not(.tv)) .empty-lib-input,
+  :global(:root.phone:not(.tv)) .empty-lib-row {
+    min-height: 38px;
+  }
+  :global(:root.phone:not(.tv)) .quick-actions-panel,
+  :global(:root.phone:not(.tv)) .episode-drawer,
+  :global(:root.phone:not(.tv)) .up-next-card {
+    padding-top: max(12px, var(--safe-area-top, 0px));
+    padding-bottom: max(12px, var(--safe-area-bottom, 0px));
+    padding-left: max(12px, var(--safe-area-left, 0px));
+    padding-right: max(12px, var(--safe-area-right, 0px));
+  }
+  :global(:root.phone:not(.tv)) .quick-actions-panel .btn-sm,
+  :global(:root.phone:not(.tv)) .episode-drawer .btn-sm,
+  :global(:root.phone:not(.tv)) .series-rate-card .btn-sm,
+  :global(:root.phone:not(.tv)) .up-next-card .btn-sm,
+  :global(:root.phone:not(.tv)) .sequel-card .btn-sm,
+  :global(:root.phone:not(.tv)) .series-star-btn,
+  :global(:root.phone:not(.tv)) .episode-row {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  :global(:root.phone:not(.tv)) .qa-title {
+    font-size: 13px;
+  }
+  :global(:root.phone:not(.tv)) .qa-val {
+    font-size: 11.5px;
+  }
+  :global(:root.phone:not(.tv)) .sequel-card {
+    flex-wrap: wrap;
+  }
+  @media (max-height: 500px) {
+    .empty-stage {
+      padding: max(10px, var(--safe-area-top, 0px)) 16px max(10px, var(--safe-area-bottom, 0px));
+    }
+    .empty-drop-card {
+      padding: 14px;
     }
   }
   /* The big Previous and Next are spans: an enabled one has no disabled attribute at all (`|| null`), or the remote's list of
@@ -6683,7 +7001,9 @@
     height: 4.4rem !important;
   }
   :global(:root.tv) .player .ctrl.icon:focus,
-  :global(:root.tv) .player :global(.nd-trigger-wrap:focus) {
+  :global(:root.tv) .player :global(.nd-trigger-wrap:focus),
+  :global(:root.gamepad-nav) .player .ctrl.icon:focus,
+  :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus) {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -6693,14 +7013,18 @@
   }
   :global(:root.tv) .player .ctrl.icon:focus :global(svg),
   :global(:root.tv) .player :global(.nd-trigger-wrap:focus svg),
-  :global(:root.tv) .player :global(.nd-trigger-wrap:focus .ctrl) {
+  :global(:root.tv) .player :global(.nd-trigger-wrap:focus .ctrl),
+  :global(:root.gamepad-nav) .player .ctrl.icon:focus :global(svg),
+  :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus svg),
+  :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus .ctrl) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .player .sp-bar-ready-btn {
     border-radius: var(--base-border-radius, 0.4rem) !important;
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .player .sp-bar-ready-btn:focus {
+  :global(:root.tv) .player .sp-bar-ready-btn:focus,
+  :global(:root.gamepad-nav) .player .sp-bar-ready-btn:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
@@ -6710,7 +7034,8 @@
   :global(:root.tv) .player .skip.btn {
     transition: opacity 0.2s ease, transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .player .skip.btn:focus {
+  :global(:root.tv) .player .skip.btn:focus,
+  :global(:root.gamepad-nav) .player .skip.btn:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -6739,16 +7064,16 @@
     -webkit-backdrop-filter: none !important;
   }
   :global(:root.tv) .bg-tp {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
   }
   :global(:root.tv) .player-prompt {
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
   }
   :global(:root.tv) .quick-actions-backdrop {
-    background: rgba(6, 8, 12, 0.78);
+    background: hsla(var(--black-color-hsl), 0.78);
   }
   :global(:root.tv) .episode-drawer-backdrop {
-    background: rgba(6, 8, 12, 0.7);
+    background: hsla(var(--black-color-hsl), 0.7);
   }
   /* Unify TV focus inside Player Quick Actions, Episode Drawer, Status Pills & Rating card. */
   :global(:root.tv) .status-pill,
@@ -6758,7 +7083,10 @@
   }
   :global(:root.tv) .status-pill:focus,
   :global(:root.tv) .qa-tile:focus,
-  :global(:root.tv) .series-star-btn:focus {
+  :global(:root.tv) .series-star-btn:focus,
+  :global(:root.gamepad-nav) .status-pill:focus,
+  :global(:root.gamepad-nav) .qa-tile:focus,
+  :global(:root.gamepad-nav) .series-star-btn:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -6767,7 +7095,8 @@
     transform: scale(var(--tv-scale-btn, 1.04));
   }
   /* Episode drawer rows live in overflow-y-auto with zero side padding: use crisp inset white inversion with no horizontal scale. */
-  :global(:root.tv) .episode-row:focus {
+  :global(:root.tv) .episode-row:focus,
+  :global(:root.gamepad-nav) .episode-row:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -6776,17 +7105,21 @@
     transform: none !important;
   }
   :global(:root.tv) .qa-tile:focus .qa-val,
-  :global(:root.tv) .episode-row:focus .ep-num {
+  :global(:root.tv) .episode-row:focus .ep-num,
+  :global(:root.gamepad-nav) .qa-tile:focus .qa-val,
+  :global(:root.gamepad-nav) .episode-row:focus .ep-num {
     color: rgba(14, 16, 21, 0.72) !important;
   }
-  :global(:root.tv) .episode-row:focus .pl-chip {
+  :global(:root.tv) .episode-row:focus .pl-chip,
+  :global(:root.gamepad-nav) .episode-row:focus .pl-chip {
     background: rgba(14, 16, 21, 0.14) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .empty-btn-sec {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .empty-btn-sec:focus {
+  :global(:root.tv) .empty-btn-sec:focus,
+  :global(:root.gamepad-nav) .empty-btn-sec:focus {
     outline: none !important;
     border-color: transparent !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
@@ -6794,16 +7127,19 @@
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
-  :global(:root.tv) .empty-btn-sec:focus :global(svg) {
+  :global(:root.tv) .empty-btn-sec:focus :global(svg),
+  :global(:root.gamepad-nav) .empty-btn-sec:focus :global(svg) {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
-  :global(:root.tv) .empty-lib-row:focus {
+  :global(:root.tv) .empty-lib-row:focus,
+  :global(:root.gamepad-nav) .empty-lib-row:focus {
     outline: none !important;
     background: var(--tv-surface-focus, #f4f6fb) !important;
     color: var(--tv-ink-focus, #0e1015) !important;
     box-shadow: none !important;
   }
-  :global(:root.tv) .empty-lib-row:focus * {
+  :global(:root.tv) .empty-lib-row:focus *,
+  :global(:root.gamepad-nav) .empty-lib-row:focus * {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   @media (hover: none) and (pointer: none) {
@@ -6821,7 +7157,7 @@
   }
   .pl-btn-quiet,
   .pl-btn-tab {
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.88);
     border: 0 !important;
     border-radius: var(--base-border-radius, 0.4rem);
@@ -6832,11 +7168,11 @@
   .pl-btn-quiet:focus-visible:not(:disabled),
   .pl-btn-tab:hover:not(:disabled),
   .pl-btn-tab:focus-visible:not(:disabled) {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
   .pl-btn-tab.active {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
     font-weight: 600;
   }
@@ -6846,7 +7182,7 @@
     justify-content: center;
     padding: 0.22rem 0.55rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.82);
     font-weight: 600;
     line-height: 1.2;
@@ -6856,8 +7192,8 @@
     color: hsl(var(--white-color-hsl));
   }
   .pl-chip-success {
-    background: hsla(var(--completed-hsl, 110deg, 60%, 58%), 0.18);
-    color: var(--completed-color, #67d453);
+    background: hsla(var(--completed-hsl), 0.18);
+    color: var(--completed-color);
   }
   .clip-foot-sep {
     border-top: 1px solid hsla(var(--white-color-hsl), 0.08);
@@ -6881,7 +7217,7 @@
     transition: background-color 0.14s ease, color 0.14s ease;
   }
   .status-pill:hover, .status-pill:focus-visible {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
   .touch-unlock-pill {
@@ -6889,6 +7225,7 @@
     right: 1.4rem;
     gap: 0.5rem;
     background: hsla(var(--dark-color-light-hsl), 0.9);
+    color: hsl(var(--white-color-hsl));
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.55rem 1.1rem;
@@ -6919,40 +7256,52 @@
     width: max-content;
     max-width: calc(100% - 2.4rem);
     gap: 0.75rem;
-    background: var(--dark-color-light, #202327);
-    border: 1px solid hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.35);
+    background: var(--dark-color-light);
+    border: 1px solid hsla(var(--warning-color-hsl), 0.35);
     border-radius: 0.6rem;
     padding: 0.7rem 1.1rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 8px 24px hsla(var(--black-color-hsl), 0.45);
   }
   .up-next-card {
     bottom: 1.4rem;
     right: 1.6rem;
     gap: 0.65rem;
     width: min(30rem, calc(100% - 3rem));
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.6rem;
     padding: 1rem 1.2rem;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 10px 28px hsla(var(--black-color-hsl), 0.55);
   }
   .quick-actions-backdrop {
     top: 0;
     right: 0;
     bottom: 0;
     left: 0;
-    background: rgba(8, 10, 14, 0.68);
+    background: hsla(var(--black-color-hsl), 0.68);
     backdrop-filter: blur(6px);
   }
   .quick-actions-panel {
     width: min(56rem, calc(100% - 3rem));
     max-height: calc(100% - 3rem);
     overflow-y: auto;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.75rem;
     padding: 1.4rem;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 16px 40px hsla(var(--black-color-hsl), 0.6);
+  }
+  .qa-section-label {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: hsla(var(--white-color-hsl), 0.55);
+    margin: 1rem 0 0.55rem;
+    text-align: left;
+  }
+  .qa-section-label:first-of-type {
+    margin-top: 0.2rem;
   }
   .quick-actions-grid {
     display: grid;
@@ -6968,18 +7317,18 @@
     padding: 1.05rem 0.75rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
     cursor: pointer;
     text-align: center;
     transition: background-color 0.14s ease, transform 0.1s ease;
   }
   .qa-tile:hover, .qa-tile:focus-visible {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     outline: none;
   }
   .qa-tile.qa-active {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
   }
   .qa-title {
     font-size: 1.25rem;
@@ -6999,34 +7348,37 @@
     right: 0;
     bottom: 0;
     left: 0;
-    background: rgba(8, 10, 14, 0.56);
+    background: hsla(var(--black-color-hsl), 0.56);
     backdrop-filter: blur(4px);
   }
   .episode-drawer {
     width: min(35rem, 90vw);
     height: 100%;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     border-left: 1px solid hsla(var(--white-color-hsl), 0.1);
     padding: 1.4rem;
-    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.6);
+    box-shadow: -12px 0 36px hsla(var(--black-color-hsl), 0.6);
+  }
+  .episode-drawer-head {
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.08);
   }
   .episode-row {
     width: 100%;
     padding: 0.75rem 0.9rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
     cursor: pointer;
     gap: 0.6rem;
     transition: background-color 0.14s ease, transform 0.1s ease;
   }
   .episode-row:hover, .episode-row:focus-visible {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
     outline: none;
   }
   .episode-row.ep-active {
-    background: var(--gray-color-light, #3a3d44);
+    background: var(--gray-color-light);
   }
   .ep-num {
     font-size: 1.2rem;
@@ -7038,18 +7390,18 @@
     width: min(50rem, calc(100% - 3rem));
     max-height: calc(100% - 3rem);
     overflow-y: auto;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.75rem;
     padding: 1.8rem;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+    box-shadow: 0 20px 50px hsla(var(--black-color-hsl), 0.68);
   }
   .series-rate-poster {
     width: 9.5rem;
     height: 13.5rem;
     object-fit: cover;
     border-radius: var(--base-border-radius, 0.4rem);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 20px hsla(var(--black-color-hsl), 0.5);
   }
   .series-stars-row {
     gap: 0.35rem;
@@ -7063,23 +7415,23 @@
     padding: 0.45rem 0.55rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     color: hsla(var(--white-color-hsl), 0.45);
     cursor: pointer;
     min-width: 3.6rem;
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   .series-star-btn.star-filled {
-    color: var(--warning-color, #f5b942);
-    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.16);
+    color: var(--warning-color);
+    background: hsla(var(--warning-color-hsl), 0.16);
   }
   .series-star-btn:hover, .series-star-btn:focus-visible {
-    color: var(--warning-color, #ffd166);
-    background: hsla(var(--warning-color-hsl, 48, 80%, 46%), 0.26);
+    color: var(--warning-color);
+    background: hsla(var(--warning-color-hsl), 0.26);
     outline: none;
   }
   .sequel-card {
-    background: var(--dark-color-very-light, #26282e);
+    background: var(--dark-color-very-light);
     border: 0;
     border-radius: 0.6rem;
     padding: 0.9rem 1rem;
@@ -7095,11 +7447,11 @@
     width: min(54rem, calc(100% - 3rem));
     max-height: calc(100% - 3rem);
     overflow-y: auto;
-    background: var(--dark-color-light, #202327);
+    background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.75rem;
     padding: 1.5rem;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+    box-shadow: 0 20px 50px hsla(var(--black-color-hsl), 0.68);
   }
   .clip-bounds-grid {
     display: grid;
@@ -7107,7 +7459,7 @@
     gap: 0.85rem;
   }
   .clip-bound-box {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.75rem;
@@ -7115,7 +7467,7 @@
   .clip-live-pill {
     border-radius: var(--base-border-radius, 0.4rem);
     padding: 0.45rem 1rem;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 6px 20px hsla(var(--black-color-hsl), 0.55);
   }
   .clip-install-bar {
     height: 0.65rem;
@@ -7126,7 +7478,7 @@
   .clip-install-bar-fill {
     height: 100%;
     border-radius: 999px;
-    background: var(--tertiary-color, #4e84eb);
+    background: var(--tertiary-color);
     transition: width 160ms ease;
   }
 </style>

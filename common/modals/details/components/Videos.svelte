@@ -1,7 +1,8 @@
 <script>
   import { tick } from 'svelte'
-  import { Play, Music, ExternalLink, EyeOff, ChevronLeft, ChevronRight } from 'lucide-svelte'
+  import { Play, Music, ExternalLink, EyeOff, ChevronLeft, ChevronRight, Film } from 'lucide-svelte'
   import SectionHead from '@/modals/details/components/SectionHead.svelte'
+  import SectionEmpty from '@/modals/details/components/SectionEmpty.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
@@ -19,14 +20,17 @@
   export let paired = false
   /** Whether the viewer's spoiler settings apply to this show. */
   export let hasSpoiler = false
-  /** Whether there is anything to show; the page reads it to place this section. */
+  /** Whether there is anything to show; the page reads it to size the side column. */
   export let present = false
+  /** Compact empty box when paired with no side content (avoids a tall empty 16:9 block). */
+  export let compactEmpty = false
 
   $: extras = showVideoExtras(media)
   $: sources = videoSourcesFor(media, $extras)
   // Openings & endings have their own ThemeSongs section (paired beside this player on wide screens),
   // so keep Trailers & Videos strictly for trailers, PVs, and music videos (matching lycoris-cafe-v2).
   $: videos = sources.filter((source) => source.source !== 'animethemes' && (source.youtubeId || source.videoUrl))
+  $: loadingVideos = Boolean($extras?.loadingVideos && videos.length === 0)
   $: present = videos.length > 0
   $: completed = media?.mediaListEntry?.status === 'COMPLETED'
 
@@ -128,10 +132,11 @@
   }
 </script>
 
-{#if videos.length}
+{#if media}
   <SectionHead compact={paired}>Trailers &amp; Videos</SectionHead>
   <div class='videos' class:paired>
-    <div class='player-shell bg-dark-light'>
+    {#if videos.length}
+      <div class='player-shell bg-dark-light'>
       {#if videos.length > 1}
         <div class='tab-strip-wrap position-relative'>
           <div class='tab-strip' role='tablist' aria-label='Trailers and videos' bind:this={tabStripEl} use:watchTabs on:scroll={syncTabScroll} on:wheel={scrollTabs}>
@@ -231,7 +236,7 @@
                   {#if current.notes}
                     <span class='spoiler-note'>{current.notes}</span>
                   {/if}
-                  <span class='spoiler-cta'>Click to play</span>
+                  <span class='spoiler-cta'>Play anyway</span>
                 </span>
               {:else}
                 <span class='play-mark position-absolute d-flex align-items-center justify-content-center' aria-hidden='true'><Play size='2rem' fill='currentColor' /></span>
@@ -262,7 +267,21 @@
           {/if}
         </div>
       {/if}
-    </div>
+      </div>
+    {:else if loadingVideos}
+      <div class='player-shell empty-shell loading-shell bg-dark-light' class:compact-empty={!paired || compactEmpty} aria-busy='true'>
+        <div class='empty-sk skeloader w-full h-full'></div>
+      </div>
+    {:else}
+      <div class='player-shell empty-shell' class:compact-empty={!paired || compactEmpty}>
+        <SectionEmpty
+          icon={Film}
+          title='No trailers or videos'
+          compact={paired && compactEmpty}
+          fill={paired && !compactEmpty}
+        />
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -281,6 +300,35 @@
   }
   .videos.paired .player-shell {
     max-width: none;
+  }
+  .empty-shell {
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: transparent;
+    overflow: visible;
+    aspect-ratio: 16 / 9;
+    display: flex;
+  }
+  @supports not (aspect-ratio: 1) {
+    .empty-shell:not(.compact-empty) {
+      min-height: 20rem;
+    }
+  }
+  .empty-shell.loading-shell {
+    border-radius: var(--base-border-radius, .4rem);
+    overflow: hidden;
+  }
+  .empty-shell.compact-empty {
+    aspect-ratio: auto;
+    display: block;
+    max-width: none;
+  }
+  .empty-shell.loading-shell.compact-empty .empty-sk {
+    min-height: 5.4rem;
+  }
+  .empty-sk {
+    background: var(--dark-color-very-light);
+    opacity: .5;
   }
   /* Flat rectangular tabs flush along the top of the video frame; tabs keep their natural readable width and scroll cleanly. */
   .tab-strip-wrap {
@@ -324,10 +372,9 @@
     background: hsla(var(--white-color-hsl), 0.04);
   }
   .browser-tab.active {
-    background: var(--dark-color-light);
+    background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
     font-weight: 600;
-    box-shadow: inset 0 .2rem 0 hsla(var(--white-color-hsl), 0.85);
   }
   .tab-nav {
     position: absolute;
@@ -374,6 +421,12 @@
   .screen {
     aspect-ratio: 16 / 9;
   }
+  @supports not (aspect-ratio: 1) {
+    .screen {
+      height: 0;
+      padding-top: 56.25%;
+    }
+  }
   .screen :global(.still) {
     object-fit: cover;
     top: 0;
@@ -386,7 +439,7 @@
   .spoiler-gate {
     top: 46%;
     left: 50%;
-    translate: -50% -50%;
+    transform: translate(-50%, -50%);
     gap: .55rem;
     max-width: 85%;
     padding: 1rem 1.5rem;
@@ -413,19 +466,17 @@
   .now-spoiler, .now-nsfw {
     gap: .4rem;
     padding: .2rem .65rem;
+    border: 0;
     border-radius: var(--base-border-radius, .4rem);
-    border: var(--base-border-width, 1px) dashed hsla(var(--white-color-hsl), 0.24);
-    background: hsla(var(--black-color-hsl), 0.45);
-    color: hsla(var(--white-color-hsl), 0.8);
+    background: hsla(var(--black-color-hsl), 0.55);
+    color: hsla(var(--white-color-hsl), 0.85);
     font-size: 1.05rem;
     font-weight: 600;
     line-height: 1.2;
   }
   .now-nsfw {
-    border-style: solid;
-    border-color: color-mix(in srgb, var(--danger-color) 45%, transparent);
-    background: color-mix(in srgb, var(--danger-color) 24%, hsla(var(--black-color-hsl), 0.55));
-    color: color-mix(in srgb, var(--danger-color) 35%, hsl(var(--white-color-hsl)));
+    background: hsla(var(--danger-fill-hsl), 0.32);
+    color: var(--danger-ink);
   }
   .theme-video {
     background: #000;
@@ -438,7 +489,10 @@
     color: hsl(var(--white-color-hsl));
   }
   .shade {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background: linear-gradient(to top, hsla(var(--black-color-hsl), 0.82) 0%, hsla(var(--black-color-hsl), 0.18) 48%, hsla(var(--black-color-hsl), 0.28) 100%);
     transition: opacity .2s ease;
   }
@@ -448,15 +502,15 @@
     width: 5.6rem;
     height: 5.6rem;
     padding-left: .3rem;
-    translate: -50% -50%;
+    transform: translate(-50%, -50%);
     border-radius: 50%;
     background: hsla(var(--black-color-hsl), 0.55);
     box-shadow: 0 0 0 var(--base-border-width, 1px) hsla(var(--white-color-hsl), 0.25);
     backdrop-filter: blur(.6rem);
-    transition: scale .2s ease, background-color .2s ease;
+    transition: transform .2s ease, background-color .2s ease;
   }
   .poster:hover .play-mark, .poster:focus-visible .play-mark {
-    scale: 1.08;
+    transform: translate(-50%, -50%) scale(1.08);
     background: hsla(var(--black-color-hsl), 0.72);
   }
   .poster:hover .shade, .poster:focus-visible .shade {
@@ -486,6 +540,12 @@
     letter-spacing: .04em;
     line-height: 1.2;
   }
+  :global(:root.tv) .spoiler-gate,
+  :global(:root.tv) .play-mark,
+  :global(:root.tv) .now-badge {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
   .now-badge.ed {
     color: hsla(var(--white-color-hsl), 0.85);
   }
@@ -508,7 +568,10 @@
     overflow-wrap: anywhere;
   }
   .fallback {
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     gap: 1.2rem;
     background: hsla(var(--black-color-hsl), 0.55);
   }
@@ -547,8 +610,14 @@
     border-radius: 0.4rem;
   }
   :global(:root.phone) .browser-tab {
-    height: 32px;
+    height: 36px;
+    min-height: 36px;
     padding: 0 11px;
-    font-size: 12px;
+    font-size: 12.5px;
+  }
+  :global(:root.phone) .tab-nav {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
   }
 </style>

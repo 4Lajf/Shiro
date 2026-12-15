@@ -29,8 +29,9 @@
   import { scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { airsLine, countdownWords, humanTime } from '@/modules/humanDate.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import Helper from '@/modules/providers/helper.js'
-  import { isSingleSitting, canRebindLocalPlan } from '@/modules/seasonal/watchCalendarCore.js'
+  import { isSingleSitting, canRebindLocalPlan, totalEpisodesOf } from '@/modules/seasonal/watchCalendarCore.js'
   import { watchPlans, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
   import {
     activeOwner,
@@ -59,20 +60,23 @@
   $: format = media?.format || plan?.meta?.format || null
   $: isMovie = format === 'MOVIE'
   $: single = isSingleSitting(media, plan)
+  $: totalEps = totalEpisodesOf(media, plan)
   $: zeroOffset = Number(entry.zeroOffset) === 1 ? 1 : 0
   $: hasEp = entry.epStart != null
   $: fileEpStart = hasEp ? Math.max(0, entry.epStart - zeroOffset) : null
   $: fileEpEnd = hasEp ? Math.max(0, (entry.epEnd ?? entry.epStart) - zeroOffset) : null
   $: clock = entry.airsAtMs == null ? 'Anytime' : humanTime(entry.airsAtMs)
 
-  // What the session is about: the episodes on a tight card ("Ep 5", "Ep 5-6", R343), a film's kind, or a quiet state.
+  // What the session is about: the episodes on a tight card ("Ep 5", "Ep 5+", "Ep 5-6", R343), a film's kind, or a quiet state.
   $: epLabel = (() => {
     if (entry.isOtherAccount) return ''
     if (entry.isLoadingList) return 'Loading…'
     if (entry.isNotOnList) return 'Not on list'
     if (single) return isMovie ? 'Movie' : format === 'SPECIAL' ? 'Special' : '1 ep'
     if (!hasEp) return ''
-    return fileEpEnd > fileEpStart ? `Ep ${fileEpStart}-${fileEpEnd}` : `Ep ${fileEpStart}`
+    if (fileEpEnd > fileEpStart) return `Ep ${fileEpStart}-${fileEpEnd}`
+    if (entry.anyEpisodes && entry.state !== 'done' && (totalEps == null || entry.epStart < totalEps)) return `Ep ${fileEpStart}+`
+    return `Ep ${fileEpStart}`
   })()
   $: quietLabel = entry.isLoadingList || entry.isNotOnList
 
@@ -183,7 +187,7 @@
 
   function onClick () {
     if (Date.now() - keyOpenedAt < 600) return
-    if (SUPPORTS.isPhone) {
+    if ($phoneLayout) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -200,7 +204,7 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    if (SUPPORTS.isPhone) return
+    if ($phoneLayout) return
     if (!hasEp || !entry.airedNow) {
       unairedToast()
       if (media) openAnimeDetails(media)
@@ -214,7 +218,7 @@
     if (e.key !== 'Enter' && e.key !== ' ') return
     e.preventDefault()
     keyOpenedAt = Date.now()
-    if (SUPPORTS.isPhone || SUPPORTS.isTV) {
+    if ($phoneLayout || SUPPORTS.isTV) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -323,7 +327,7 @@
     padding: 0.6rem;
     border: 0;
     border-radius: 0.55rem;
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
     color: inherit;
     outline: none;
     transition: background 0.12s ease, opacity 0.12s ease;
@@ -336,15 +340,15 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .cal-entry:hover {
-      background: hsla(0, 0%, 100%, 0.065);
+      background: hsla(var(--white-color-hsl), 0.065);
     }
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .cal-entry:focus-visible {
-    background: hsla(0, 0%, 100%, 0.085);
+    background: hsla(var(--white-color-hsl), 0.085);
   }
   :global(:root.phone) .cal-entry:active {
-    background: hsla(0, 0%, 100%, 0.09);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   :global(:root.phone) .cal-entry {
     column-gap: 10px;
@@ -367,28 +371,38 @@
     line-height: 17px;
   }
   /* A TV: the airing card's solid white focus (Tier 5). */
-  :global(:root.tv) .cal-entry:focus {
+  :global(:root.tv) .cal-entry:focus,
+  :global(:root.gamepad-nav) .cal-entry:focus {
     opacity: 1 !important;
     transform: none !important;
   }
-  :global(:root.tv) .cal-entry:focus .poster-ct :global(img) {
+  :global(:root.tv) .cal-entry:focus .poster-ct :global(img),
+  :global(:root.gamepad-nav) .cal-entry:focus .poster-ct :global(img) {
     transform: scale(1.08);
   }
   :global(:root.tv) .cal-entry:focus .title,
-  :global(:root.tv) .cal-entry:focus .clock {
+  :global(:root.tv) .cal-entry:focus .clock,
+  :global(:root.gamepad-nav) .cal-entry:focus .title,
+  :global(:root.gamepad-nav) .cal-entry:focus .clock {
     color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .cal-entry:focus .meta,
   :global(:root.tv) .cal-entry:focus .ep,
   :global(:root.tv) .cal-entry:focus .soon,
-  :global(:root.tv) .cal-entry:focus :global(svg) {
+  :global(:root.tv) .cal-entry:focus :global(svg),
+  :global(:root.gamepad-nav) .cal-entry:focus .meta,
+  :global(:root.gamepad-nav) .cal-entry:focus .ep,
+  :global(:root.gamepad-nav) .cal-entry:focus .soon,
+  :global(:root.gamepad-nav) .cal-entry:focus :global(svg) {
     color: rgba(14, 16, 21, 0.72) !important;
   }
-  :global(:root.tv) .cal-entry:focus .chip-missed {
+  :global(:root.tv) .cal-entry:focus .chip-missed,
+  :global(:root.gamepad-nav) .cal-entry:focus .chip-missed {
     background: hsla(352, 74%, 42%, 0.16) !important;
     color: hsl(352, 74%, 36%) !important;
   }
-  :global(:root.tv) .cal-entry:focus .chip-delayed {
+  :global(:root.tv) .cal-entry:focus .chip-delayed,
+  :global(:root.gamepad-nav) .cal-entry:focus .chip-delayed {
     background: hsla(44, 80%, 40%, 0.18) !important;
     color: hsl(40, 82%, 28%) !important;
   }
@@ -406,6 +420,11 @@
     overflow: hidden;
     align-self: start;
     flex-shrink: 0;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct {
+      height: calc(var(--poster-w) * 220 / 152);
+    }
   }
   .poster-ct :global(img) {
     width: 100%;
@@ -442,27 +461,27 @@
   .clock {
     font-size: 1.4rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     flex-shrink: 0;
   }
   .clock.anytime {
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.78);
+    color: hsla(var(--white-color-hsl), 0.78);
   }
   .ep {
-    color: rgba(255, 255, 255, 0.62);
+    color: hsla(var(--white-color-hsl), 0.62);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ep.quiet {
-    color: rgba(255, 255, 255, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
   .title {
     width: 100%;
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.3;
-    color: rgba(255, 255, 255, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
@@ -486,7 +505,7 @@
   .soon {
     font-size: 1.2rem;
     line-height: 1.2;
-    color: rgba(255, 255, 255, 0.55);
+    color: hsla(var(--white-color-hsl), 0.55);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -499,18 +518,18 @@
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
-    background: rgba(255, 255, 255, 0.14);
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: var(--chip, #ffffff);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+    background: hsla(var(--white-color-hsl), 0.14);
+    background: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 20%, transparent);
+    color: var(--chip, hsl(var(--white-color-hsl)));
+    color: color-mix(in srgb, var(--chip, hsl(var(--white-color-hsl))) 55%, hsl(var(--white-color-hsl)));
   }
   /* Missed: a soft fill of the danger colour, the app's high-contrast danger ink as text (shiru.css). */
   .chip-missed {
-    --chip: var(--danger-color, #e5204c);
-    color: var(--danger-ink, hsl(352, 90%, 76%));
+    --chip: var(--danger-fill);
+    color: var(--danger-ink);
   }
   /* The poster's delay banner colour (R98). */
-  .chip-delayed { --chip: #c9a227; }
+  .chip-delayed { --chip: var(--warning-color); }
   :global(:root.tv) .title { font-size: 1.45rem; }
   :global(:root.tv) .meta { font-size: 1.35rem; }
   :global(:root.tv) .clock { font-size: 1.5rem; }

@@ -107,7 +107,7 @@
       }
       entries = localList.entries()
       toast.success(`Imported ${imported} anime into Local List`, {
-        description: skipped ? `${skipped} could not be matched to AniList IDs.` : 'Your local list is updated.',
+        description: skipped ? `${skipped} could not be matched to AniList IDs.` : undefined,
         duration: 6_000
       })
     } catch (err) {
@@ -143,7 +143,7 @@
 
 <input type='file' accept='.xml,.json,application/xml,text/xml,application/json' class='d-none' bind:this={importFileInput} on:change={handleImportFile} />
 <SettingCard title={cardTitle} description={CARD_TEXT}>
-  <div class='d-inline-flex flex-column align-items-stretch' style='gap: 0.45rem;'>
+  <div class='d-inline-flex flex-column align-items-stretch' style='gap: 0.5rem;'>
     {#if entries.length}
       <div class='text-muted text-md-right'>{countLine(entries)}</div>
       {#if confirming}
@@ -154,7 +154,7 @@
         </div>
       {:else}
         {#if service}
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
+          <button type='button' class='btn btn-secondary border-0 d-flex align-items-center justify-content-center' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
         {/if}
         <div class='local-list-btn-row'>
           <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
@@ -178,6 +178,6 @@
   .local-list-btn-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.45rem;
+    gap: 0.5rem;
   }
 </style>

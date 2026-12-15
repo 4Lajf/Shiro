@@ -106,10 +106,10 @@
     gap: 0.9rem;
     padding: 0.65rem 1.25rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.16);
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
-    color: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.55);
+    color: hsla(var(--white-color-hsl), 0.9);
     font-size: 1.3rem;
     font-weight: 500;
     pointer-events: none;
@@ -121,7 +121,7 @@
     gap: 0.55rem;
   }
   .hint-sep {
-    color: rgba(255, 255, 255, 0.35);
+    color: hsla(var(--white-color-hsl), 0.35);
   }
   kbd {
     display: inline-flex;

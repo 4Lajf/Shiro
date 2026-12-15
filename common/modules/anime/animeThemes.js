@@ -5,6 +5,7 @@
  */
 
 export const ANIMETHEMES_GRAPHQL_URL = 'https://graphql.animethemes.moe/'
+export const ANISONGDB_MAL_URL = 'https://anisongdb.com/api/mal_ids_request'
 
 export const ANIMETHEMES_GRAPHQL_QUERY = `query($site: ResourceSite!, $id: [Int!]) {
   findAnimeByExternalSite(site: $site, id: $id) {
@@ -19,7 +20,10 @@ export const ANIMETHEMES_GRAPHQL_QUERY = `query($site: ResourceSite!, $id: [Int!
         performances {
           as
           alias
+          memberAs
+          memberAlias
           artist { name { main native } slug }
+          member { name { main native } slug }
         }
       }
       animethemeentries {
@@ -172,10 +176,17 @@ function songArtistsOf (song) {
   if (Array.isArray(song?.performances)) {
     for (const perf of song.performances) {
       const artistName = perf?.artist?.name
-      const resolved = typeof artistName === 'string'
+      const resolvedArtist = typeof artistName === 'string'
         ? artistName
         : (artistName?.main || artistName?.native || '')
-      const label = String(perf?.as || perf?.alias || resolved || '').trim()
+      const memberName = perf?.member?.name
+      const resolvedMember = typeof memberName === 'string'
+        ? memberName
+        : (memberName?.main || memberName?.native || '')
+      const label = String(
+        perf?.as || perf?.alias || resolvedArtist ||
+        perf?.memberAs || perf?.memberAlias || resolvedMember || ''
+      ).trim()
       if (label) names.push(label)
     }
   }
@@ -282,6 +293,125 @@ export function parseAnimeThemes (payload) {
   })
 }
 
+/** @param {string | undefined} text */
+function normalizeSongKey (text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+}
+
+/** Parse AnisongDB `songType` ("Opening 1", "Ending 4", "Opening") into `{ type, sequence }`. @param {string | undefined} raw */
+function parseAnisongType (raw) {
+  const m = /^\s*(Opening|Ending)(?:\s+(\d+))?/i.exec(String(raw || ''))
+  if (!m) return null
+  return {
+    type: m[1].toLowerCase() === 'opening' ? 'OP' : 'ED',
+    sequence: m[2] ? Number(m[2]) : 1
+  }
+}
+
+/**
+ * Fill missing `artistText` / `artists` on AnimeThemes records using AnisongDB song rows for the same MAL id.
+ * Never overwrites artists that AnimeThemes already supplied.
+ * @template {Record<string, any>} T
+ * @param {T[]} themes
+ * @param {any[]} anisongRows
+ * @returns {T[]}
+ */
+export function enrichThemesWithAnisongDb (themes, anisongRows) {
+  if (!Array.isArray(themes) || !themes.length || !Array.isArray(anisongRows) || !anisongRows.length) return themes
+  if (!themes.some((t) => !t?.artistText)) return themes
+
+  const parsed = []
+  for (const row of anisongRows) {
+    const artist = String(row?.songArtist || '').trim()
+    if (!artist) continue
+    const kind = parseAnisongType(row?.songType)
+    if (!kind) continue
+    parsed.push({
+      type: kind.type,
+      sequence: kind.sequence,
+      titleKey: normalizeSongKey(row?.songName),
+      artist,
+      isDub: Boolean(row?.isDub)
+    })
+  }
+  if (!parsed.length) return themes
+
+  const pickBest = (candidates) => candidates.find((c) => !c.isDub) || candidates[0] || null
+
+  return themes.map((theme) => {
+    if (theme?.artistText) return theme
+    const tKey = normalizeSongKey(theme.songTitle)
+    const sameType = parsed.filter((c) => c.type === theme.type)
+    const sameSlot = sameType.filter((c) => c.sequence === theme.sequence)
+
+    let match = null
+    if (tKey) {
+      match = pickBest(sameSlot.filter((c) => c.titleKey && (c.titleKey === tKey || c.titleKey.includes(tKey) || tKey.includes(c.titleKey))))
+        || pickBest(sameType.filter((c) => c.titleKey && c.titleKey === tKey))
+    }
+    if (!match && sameSlot.length) {
+      match = pickBest(sameSlot)
+    }
+    if (!match) return theme
+
+    const artistText = match.artist
+    const fullLabel = [
+      theme.tag,
+      theme.songTitle || null,
+      artistText ? `by ${artistText}` : null
+    ].filter(Boolean).join(' · ')
+    return {
+      ...theme,
+      artists: [artistText],
+      artistText,
+      fullLabel
+    }
+  })
+}
+
+let anisongBlockedUntil = 0
+
+/**
+ * Best-effort AnisongDB lookup by MAL id for OP/ED artist fallback. Returns `[]` on any network/rate-limit failure.
+ * @param {number} idMal
+ * @param {{ fetchImpl?: typeof fetch, extraHeaders?: Record<string, string> }} [opts]
+ */
+export async function fetchAnisongDbSongs (idMal, { fetchImpl = globalThis.fetch, extraHeaders = {} } = {}) {
+  const mal = Number(idMal)
+  if (!Number.isSafeInteger(mal) || mal <= 0 || typeof fetchImpl !== 'function') return []
+  const useShared = fetchImpl === globalThis.fetch
+  if (useShared && Date.now() < anisongBlockedUntil) return []
+  try {
+    const res = await fetchImpl(ANISONGDB_MAL_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        ...extraHeaders
+      },
+      body: JSON.stringify({
+        mal_ids: [mal],
+        and_logic: false,
+        ignore_duplicate: false,
+        opening_filter: true,
+        ending_filter: true,
+        insert_filter: false
+      }),
+      signal: AbortSignal.timeout(6_000)
+    })
+    if (res.status === 429 || res.status === 503) {
+      if (useShared) anisongBlockedUntil = Date.now() + 10 * 60 * 1000
+      return []
+    }
+    if (!res.ok) return []
+    const json = await res.json()
+    return Array.isArray(json) ? json : []
+  } catch {
+    if (useShared) anisongBlockedUntil = Date.now() + 5 * 60 * 1000
+    return []
+  }
+}
+
 const DIRECT_THEMES_TTL_MS = 6 * 60 * 60 * 1000
 const DIRECT_THEMES_MAX = 100
 /** @type {Map<string, { at: number, themes: any[] }>} */
@@ -346,8 +476,12 @@ export async function fetchAnimeThemesGraphQL (idAnilist, idMal = 0, { fetchImpl
         if (!res.ok) { hadFailure = true; continue }
         const json = await res.json()
         if ((Array.isArray(json?.errors) && json.errors.length) || !json?.data) { hadFailure = true; continue }
-        const themes = parseAnimeThemes(json)
+        let themes = parseAnimeThemes(json)
         if (themes.length) {
+          if (validMal && themes.some((t) => !t.artistText)) {
+            const anisongRows = await fetchAnisongDbSongs(validMal, { fetchImpl, extraHeaders })
+            themes = enrichThemesWithAnisongDb(themes, anisongRows)
+          }
           if (useShared) {
             directThemesCache.delete(key)
             directThemesCache.set(key, { at: Date.now(), themes })

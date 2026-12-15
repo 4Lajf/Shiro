@@ -34,7 +34,7 @@
     min-width: 0;
     padding: 0.6rem;
     border-radius: 0.55rem;
-    background: hsla(0, 0%, 100%, 0.025);
+    background: hsla(var(--white-color-hsl), 0.025);
   }
   @container daycol (max-width: 21rem) {
     .week-entry {
@@ -48,6 +48,11 @@
     border-radius: 0.4rem;
     align-self: start;
     flex-shrink: 0;
+  }
+  @supports not (aspect-ratio: 1) {
+    .poster-ct {
+      height: calc(var(--poster-w) * 220 / 152);
+    }
   }
   .body {
     min-width: 0;

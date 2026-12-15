@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import { Search, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-svelte'
   import { COMMON } from '@/modules/bridge.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { dragScroll } from '@/modules/lib/click.js'
   import { page } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
@@ -68,7 +68,7 @@
 </script>
 
 {#if allowed}
-  {#if SUPPORTS.isPhone}
+  {#if $phoneLayout}
     <div class='showcase-page showcase-phone h-full w-full d-flex flex-column overflow-hidden'>
       <header class='phone-sc-bar'>
         <button type='button' class='phone-sc-picker' aria-haspopup='dialog' on:click={() => { phonePickerOpen = true }}>
@@ -87,7 +87,7 @@
         </div>
       </header>
 
-      <main class='showcase-main phone-sc-main flex-grow-1 min-w-0 min-h-0 overflow-y-auto'>
+      <main class='showcase-main phone-sc-main flex-grow-1 min-w-0 min-h-0 overflow-hidden'>
         <svelte:component this={activeComponent} />
       </main>
     </div>
@@ -186,24 +186,24 @@
 
 <style>
   .showcase-page {
-    background: var(--dark-color, #17191c);
+    background: var(--dark-color);
   }
   .showcase-nav {
     width: 22rem;
-    border-right: 0.1rem solid rgba(255, 255, 255, 0.07);
-    background: var(--dark-color-dim, #131518);
+    border-right: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
+    background: var(--dark-color-dim);
   }
   .nav-head {
     padding-left: 1.4rem;
     padding-right: 1.4rem;
     padding-bottom: 1.1rem;
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.06);
+    border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.06);
     flex-shrink: 0;
   }
   .showcase-title {
     font-size: 1.75rem;
     font-weight: 700;
-    color: #fff;
+    color: hsl(var(--white-color-hsl));
     letter-spacing: -0.01em;
     line-height: 1.2;
   }
@@ -224,7 +224,7 @@
     margin-top: 0.4rem;
     font-size: 1.2rem;
     line-height: 1.35;
-    color: rgba(232, 232, 234, 0.5);
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .nav-search {
     position: relative;
@@ -235,7 +235,7 @@
   .nav-search :global(.nav-search-icon) {
     position: absolute;
     left: 0.85rem;
-    color: rgba(232, 232, 234, 0.42);
+    color: hsla(var(--white-color-hsl), 0.42);
     pointer-events: none;
   }
   .nav-search-input {
@@ -243,19 +243,19 @@
     height: 3.1rem;
     padding: 0 2.6rem 0 2.8rem;
     border-radius: 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.04);
-    color: #fff;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
+    background: hsla(var(--white-color-hsl), 0.04);
+    color: hsl(var(--white-color-hsl));
     font-size: 1.25rem;
     outline: none;
     transition: background-color 0.14s ease, border-color 0.14s ease;
   }
   .nav-search-input::placeholder {
-    color: rgba(232, 232, 234, 0.38);
+    color: hsla(var(--white-color-hsl), 0.38);
   }
   .nav-search-input:focus {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.18);
+    background: hsla(var(--white-color-hsl), 0.07);
+    border-color: hsla(var(--white-color-hsl), 0.18);
   }
   .nav-search-clear {
     position: absolute;
@@ -266,7 +266,7 @@
     border: 0;
     border-radius: 0.35rem;
     background: transparent;
-    color: rgba(232, 232, 234, 0.52);
+    color: hsla(var(--white-color-hsl), 0.52);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -275,8 +275,8 @@
     transform: none !important;
   }
   .nav-search-clear:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
   }
   .nav-list {
     display: flex;
@@ -296,7 +296,7 @@
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: rgba(232, 232, 234, 0.38);
+    color: hsla(var(--white-color-hsl), 0.38);
     user-select: none;
   }
   /* Override global `.nav-item { height: 100% }` which stretched every button. */
@@ -307,7 +307,7 @@
     align-items: center;
     border: 0;
     background: transparent;
-    color: rgba(232, 232, 234, 0.72);
+    color: hsla(var(--white-color-hsl), 0.72);
     border-radius: 0.5rem;
     padding: 0.65rem 0.9rem;
     font-size: 1.3rem;
@@ -319,26 +319,26 @@
     transition: background-color 0.12s ease, color 0.12s ease;
   }
   .nav-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.06);
+    color: hsl(var(--white-color-hsl));
   }
   .nav-item.active {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    background: hsla(var(--white-color-hsl), 0.12);
+    color: hsl(var(--white-color-hsl));
     font-weight: 600;
   }
   .nav-item:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }
-  .nav-item:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .nav-item:focus-visible {
     outline: none;
-    box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.35) !important;
+    box-shadow: inset 0 0 0 0.15rem var(--white-color) !important;
   }
   .nav-empty {
     padding: 1.2rem 0.8rem;
     font-size: 1.25rem;
-    color: rgba(232, 232, 234, 0.45);
+    color: hsla(var(--white-color-hsl), 0.45);
   }
   .min-w-0 { min-width: 0; }
   .min-h-0 { min-height: 0; }
@@ -350,7 +350,7 @@
       width: 100%;
       max-height: 24rem;
       border-right: 0;
-      border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+      border-bottom: 0.1rem solid hsla(var(--white-color-hsl), 0.07);
     }
     .nav-list {
       flex-direction: row;
@@ -379,8 +379,9 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: max(8px, var(--safe-area-top, 0px)) 12px 8px;
+    padding: max(8px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) 12px 8px;
     background: var(--dark-color);
+    border-bottom: 1px solid hsla(var(--white-color-hsl), 0.06);
     flex-shrink: 0;
   }
   .phone-sc-picker {
@@ -391,7 +392,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -402,7 +403,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: hsla(0, 0%, 100%, 0.52);
+    color: hsla(var(--white-color-hsl), 0.52);
     flex-shrink: 0;
   }
   .phone-sc-name {
@@ -410,10 +411,10 @@
     min-width: 0;
     font-size: 13.5px;
     font-weight: 700;
-    color: hsla(0, 0%, 100%, 0.94);
+    color: hsla(var(--white-color-hsl), 0.94);
   }
   .phone-sc-picker :global(.phone-sc-chev) {
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
     flex-shrink: 0;
   }
   .phone-sc-step {
@@ -433,7 +434,7 @@
     border: 0;
     border-radius: 0.4rem;
     background: transparent;
-    color: hsla(0, 0%, 100%, 0.85);
+    color: hsla(var(--white-color-hsl), 0.85);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -441,7 +442,7 @@
   .phone-sc-pos {
     font-size: 11.5px;
     font-weight: 600;
-    color: hsla(0, 0%, 100%, 0.56);
+    color: hsla(var(--white-color-hsl), 0.56);
     font-variant-numeric: tabular-nums;
     padding: 0 2px;
   }
@@ -485,13 +486,13 @@
     border: 0;
     border-radius: 0.4rem;
     background: var(--dark-color-very-light);
-    color: hsla(0, 0%, 100%, 0.82);
+    color: hsla(var(--white-color-hsl), 0.82);
     font-size: 13px;
     font-weight: 600;
     text-align: left;
   }
   .phone-sc-item.active {
     background: var(--gray-color-light);
-    color: #ffffff;
+    color: hsl(var(--white-color-hsl));
   }
 </style>

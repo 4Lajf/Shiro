@@ -3,7 +3,7 @@
   import NavBar from '@/components/navigation/components/NavBar.svelte'
   import QuickSettings from '@/components/navigation/components/QuickSettings.svelte'
   import { drawerOpen, modal } from '@/modules/navigation.js'
-  import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import Helper from '@/modules/providers/helper.js'
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
@@ -32,7 +32,7 @@
   }
 
   const sheetDrag = createDragDismiss({
-    canStart: () => SUPPORTS.isPhone,
+    canStart: () => $phoneLayout,
     onUpdate: (s) => { dragging = s.dragging; dragOffsetY = s.offsetY },
     onDismiss: closeDrawer
   })
@@ -43,13 +43,13 @@
 
   $: backdropOpacity = dragBackdropOpacity(dragOffsetY)
 
-  $: phoneUser = $drawerOpen && SUPPORTS.isPhone ? Helper.getUser() : null
-  $: phoneAvatar = $drawerOpen && SUPPORTS.isPhone ? Helper.getUserAvatar() : null
-  $: phoneMenuItems = SUPPORTS.isPhone ? $drawerItems.filter(item => item !== modal.PROFILE && item !== 'DONATE') : $drawerItems
-  $: hasPhoneDonate = SUPPORTS.isPhone && $drawerItems.includes('DONATE')
+  $: phoneUser = $drawerOpen && $phoneLayout ? Helper.getUser() : null
+  $: phoneAvatar = $drawerOpen && $phoneLayout ? Helper.getUserAvatar() : null
+  $: phoneMenuItems = $phoneLayout ? $drawerItems.filter(item => item !== modal.PROFILE && item !== 'DONATE') : $drawerItems
+  $: hasPhoneDonate = $phoneLayout && $drawerItems.includes('DONATE')
 </script>
 
-<nav class='navbar navbar-fixed-bottom d-block d-md-none border-bottom-0 border-left-0 border-right-0 bg-dark z-80 bt-10 mb-navigation-safe-area' class:phone-bottombar={SUPPORTS.isPhone}>
+<nav class='navbar navbar-fixed-bottom d-block d-md-none border-bottom-0 border-left-0 border-right-0 bg-dark z-80 bt-10 mb-navigation-safe-area' class:phone-bottombar={$phoneLayout}>
   <div class='navbar-menu h-full d-flex flex-row justify-content-center align-items-center m-0 pb-5 animate'>
     <NavBar {closeDrawer} bind:drawerOpen={$drawerOpen} bind:drawerItems={$drawerItems} class='flex-row' />
   </div>
@@ -68,10 +68,10 @@
 />
 <div
   class='drawer position-fixed right-0 bottom-0 z-79 bg-very-dark bt-10 bl-10 d-md-none'
-  class:phone-more-sheet={SUPPORTS.isPhone}
+  class:phone-more-sheet={$phoneLayout}
   class:open={$drawerOpen}
   class:dragging={dragging}
-  style:transform={SUPPORTS.isPhone && $drawerOpen && dragOffsetY > 0 ? `translate3d(0, ${dragOffsetY}px, 0)` : null}
+  style:transform={$phoneLayout && $drawerOpen && dragOffsetY > 0 ? `translate3d(0, ${dragOffsetY}px, 0)` : null}
   role='dialog'
   aria-label='More'
 >
@@ -86,7 +86,7 @@
   >
     <div class='drawer-handle pointer' />
   </div>
-  {#if SUPPORTS.isPhone}
+  {#if $phoneLayout}
     <div class='phone-sheet-scroll'>
       <button type='button' class='phone-account-card' on:click={() => { closeDrawer(); modal.toggle(modal.PROFILE) }}>
         {#if phoneAvatar}
@@ -171,7 +171,7 @@
     padding-left: calc(14px + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 520px) / 2)));
     padding-right: calc(14px + max(0px, calc(max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)) - max(0px, 100vw - 520px) / 2)));
     padding-bottom: max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 -10px 30px hsla(var(--black-color-hsl), 0.55);
   }
   .drawer.dragging {
     transition: none !important;
@@ -186,7 +186,7 @@
     width: 3.6rem;
     height: .4rem;
     border-radius: 0.4rem;
-    background: hsla(0, 0%, 100%, 0.24);
+    background: hsla(var(--white-color-hsl), 0.24);
   }
   .drawer.phone-more-sheet .drawer-handle {
     width: 38px;
@@ -194,7 +194,7 @@
     background: hsla(var(--white-color-hsl), 0.24);
   }
   .drawer-backdrop {
-    background: rgba(0, 0, 0, 0.58);
+    background: hsla(var(--black-color-hsl), 0.58);
     cursor: default;
     opacity: 0;
     visibility: hidden;
@@ -307,15 +307,15 @@
   }
   .phone-tv-remote-row {
     width: 100%;
-    min-height: 4.8rem;
-    padding: 0 1.4rem;
+    min-height: 44px;
+    padding: 10px 14px;
     border: 0;
     border-bottom: 1px solid hsla(var(--white-color-hsl), 0.05);
     background: transparent;
     color: hsla(var(--white-color-hsl), 0.92);
     display: flex;
     align-items: center;
-    gap: 1.2rem;
+    gap: 12px;
     text-align: left;
     cursor: pointer;
     scale: 1 !important;
@@ -324,14 +324,14 @@
     background: var(--dark-color-light);
   }
   .phone-tv-label {
-    font-size: 1.45rem;
+    font-size: 14px;
     font-weight: 600;
     flex: 1;
     min-width: 0;
   }
   .phone-tv-badge {
-    font-size: 1.2rem;
-    color: var(--completed-color, #67d453);
+    font-size: 12px;
+    color: var(--completed-color);
     max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;

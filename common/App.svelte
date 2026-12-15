@@ -1,7 +1,7 @@
 <script context='module'>
   import { COMMON } from '@/modules/bridge.js'
   import { writable } from 'simple-store-svelte'
-  import { page, modal, destroyHistory, enableHistory } from '@/modules/navigation.js'
+  import { page, modal, destroyHistory, enableHistory, triggerBackButton } from '@/modules/navigation.js'
 
   export const statusTransition = writable(false)
 </script>
@@ -12,6 +12,7 @@
   import Router from '@/routes/Router.svelte'
   import DownloadFolderDialog from '@/components/DownloadFolderDialog.svelte'
   import FirstLaunchSetupModal from '@/components/FirstLaunchSetupModal.svelte'
+  import ExtensionPromptModal from '@/components/ExtensionPromptModal.svelte'
   import ExtensionSetupModal from '@/components/ExtensionSetupModal.svelte'
   import ConfirmDialog from '@/components/ConfirmDialog.svelte'
   import ForkNoticeModal from '@/components/ForkNoticeModal.svelte'
@@ -36,6 +37,7 @@
   import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout, initPhoneLayoutSync } from '@/modules/layout.js'
   import { startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
@@ -64,22 +66,23 @@
   let isFullscreen = !!document.fullscreenElement
   function updateFullscreen() {
     isFullscreen = !!document.fullscreenElement
+    if (typeof document !== 'undefined' && !SUPPORTS.isAndroid && !SUPPORTS.isTV) {
+      document.documentElement.classList.toggle('desktop-window', !isFullscreen)
+    }
   }
 
-  // Phone-only isolation: hide Bottombar when full-screen sheets (Details, Release Picker) or Player are open.
-  $: if (SUPPORTS.isPhone && typeof document !== 'undefined') {
-    const hideBottom = $page === page.PLAYER || Boolean($modal?.[modal.ANIME_DETAILS]) || Boolean($modal?.[modal.TORRENT_MENU])
+  // Phone layout: hide Bottombar when full-screen sheets (Details, Release Picker) or Player are open.
+  $: if (typeof document !== 'undefined') {
+    const hideBottom = $phoneLayout && ($page === page.PLAYER || Boolean($modal?.[modal.ANIME_DETAILS]) || Boolean($modal?.[modal.TORRENT_MENU]))
     document.documentElement.classList.toggle('phone-hide-bottombar', hideBottom)
   }
 
   let stopGamepadNav = null
   onMount(() => {
-    if (SUPPORTS.isPhone && !SUPPORTS.isTV && !document.documentElement.classList.contains('tv')) {
-      document.documentElement.classList.add('phone')
-    }
+    initPhoneLayoutSync()
     enableHistory()
     COMMON.windowReady()
-    stopGamepadNav = initGamepadNavigation({ isInPlayer: () => page.value === page.PLAYER })
+    stopGamepadNav = initGamepadNavigation({ isInPlayer: () => page.value === page.PLAYER, onBack: triggerBackButton })
     document.addEventListener('fullscreenchange', updateFullscreen)
     startDecisionQueue()
     // Seasonal feature pack (decoupled) — no-op until enabled in Settings
@@ -88,8 +91,6 @@
     import('@/modules/library/index.js').then(({ initLibrary }) => initLibrary())
     // Extension first-time setup & embedded local index server bridge
     import('@/modules/extensions/localIndex.js').then(({ initLocalIndexBridge }) => initLocalIndexBridge())
-    // Pre-add default anime-index extension repo link once (disabled by default)
-    import('@/modules/extensions/manager.js').then(({ extensionManager }) => extensionManager.seedDefaultSources?.())
     // Remote companion host (desktop) & client (TV/mobile/desktop) for offloading downloads & LAN streaming (R528 / item 2.51)
     import('@/modules/remoteServer/hostBridge.js').then(({ initRemoteHostBridge }) => initRemoteHostBridge())
     import('@/modules/remoteServer/client.js').then(({ initRemoteServerClient }) => initRemoteServerClient())
@@ -144,13 +145,14 @@
 
 <MinimizeModal />
 <UpdateModal />
-<div class='page-wrapper with-transitions bg-dark position-relative pl-safe-area pr-navigation-safe-area' class:home-bleed={$page === page.HOME} data-sidebar-type='overlayed-all'>
+<div class='page-wrapper bg-dark position-relative pl-safe-area pr-navigation-safe-area' data-sidebar-type='overlayed-all'>
   <Status />
   <Menubar />
   <Sidebar />
   <Bottombar />
   <DownloadFolderDialog />
   <FirstLaunchSetupModal />
+  <ExtensionPromptModal />
   <ExtensionSetupModal />
   <ConfirmDialog />
   <ForkNoticeModal />
@@ -160,8 +162,8 @@
   <TvRemoteModal />
   <TvCastModeBar />
   <TvRemoteHint />
-  <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
-    <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS && !SUPPORTS.isTV ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
+  <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition} class:is-fullscreen={isFullscreen}>
+    <Toaster visibleToasts={2} position={$phoneLayout ? 'bottom-center' : 'top-right'} theme='dark' richColors duration={$phoneLayout ? 4_000 : 10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS && !SUPPORTS.isTV && !$phoneLayout ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
     <TorrentModal />
     <OverridesModal />
@@ -199,27 +201,31 @@
     top: 0 !important;
   }
   .page-wrapper > .content-wrapper {
-    margin-left: var(--sidebar-minimised) !important;
-    width: calc(100% - var(--sidebar-minimised)) !important;
+    margin-left: 0 !important;
+    width: 100% !important;
     height: calc(100% - var(--wrapper-offset, 0px)) !important;
   }
-  /* On Home (desktop), let the hero backdrop bleed edge-to-edge behind the transparent left sidebar while keeping modals and bottom docks clear of it. */
+  /* Keep .content-wrapper stationary across route changes so Home's edge-to-edge hero bleed never shifts outgoing/incoming pages sideways during crossfades; offset modals and bottom docks clear of the left sidebar on desktop/TV. */
   @media (min-width: 769px) {
-    .page-wrapper.home-bleed > .content-wrapper {
-      margin-left: 0 !important;
-      width: 100% !important;
-    }
-    .page-wrapper.home-bleed > .content-wrapper > :global(.modal-soft),
-    .page-wrapper.home-bleed > .content-wrapper > :global(.modal-full) {
+    .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-soft),
+    .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-full) {
       left: var(--sidebar-minimised) !important;
       width: calc(100% - var(--sidebar-minimised)) !important;
     }
-    .page-wrapper.home-bleed .app-bottom-dock {
+    .page-wrapper .app-bottom-dock {
       padding-left: var(--sidebar-minimised);
     }
   }
   .router-slot {
     min-height: 0;
+  }
+  /* Prevent Chromium programmatic scrollIntoView() / focus() from shifting non-scrolling app shell containers off-screen. */
+  @supports (overflow: clip) {
+    .page-wrapper,
+    .content-wrapper,
+    .router-slot {
+      overflow: clip !important;
+    }
   }
   /* Android libmpv full-screen / PiP: transparent WebView lets the native SurfaceView behind it render at full speed. */
   :global(html.mpv-transparent-surface),

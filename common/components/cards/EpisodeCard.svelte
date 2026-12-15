@@ -199,7 +199,7 @@
           </p>
           <button
             type='button'
-            class='cont-button btn btn-lg btn-secondary w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mt-10'
+            class='cont-button btn btn-lg btn-secondary w-250 mw-full text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mt-10'
             use:click={continueAnyway}
           >
             <Play class='mr-10' fill='currentColor' size='1.6rem' />
@@ -351,7 +351,7 @@
   }
   /* Android Phone: 264x148 landscape episode rail cards with crisp PC rounding and readable bottom scrim. */
   :global(:root.phone) .episode-card {
-    padding: 6px 5px 10px !important;
+    padding: 6px 5px 4px !important;
   }
   :global(:root.phone) .item {
     width: 256px !important;
@@ -362,7 +362,7 @@
     border-radius: 0.4rem !important;
   }
   :global(:root.phone) .item .image:after {
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%) !important;
+    background: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 42%, hsla(var(--black-color-hsl), 0.78) 100%) !important;
   }
   .ep-source-slot {
     position: absolute;
