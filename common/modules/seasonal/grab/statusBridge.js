@@ -5,7 +5,7 @@
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import Debug from 'debug'
 
-import { createStallClock, deadSwarmVerdict, wantsNoFile, MAX_DEAD_RETRIES } from './hashRematch.js'
+import { createStallClock, deadSwarmVerdict, wantsNoFile, MAX_DEAD_RETRIES, TRICKLE_SECOND_AFTER_MS } from './hashRematch.js'
 import { secondDue, raceVerdict, secondTakesOver, silentSince } from './besideRace.js'
 import { createDiskProofAsks, diskProofKey } from './diskProofAsks.js'
 
@@ -326,43 +326,43 @@ async function syncOnce () {
         }
       }
       const key = `${ev.anilistId}:${ev.episode}`
+      const trickleSecond = watched ? stallClock.trickleMetrics(hash, now, TRICKLE_SECOND_AFTER_MS) : null
       if (!second && watched && onSilent && !askingSecond.has(key) && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' &&
-        secondDue(ev, { now, idleSince: stallClock.idleSince(hash) })) {
+        secondDue(ev, { now, idleSince: stallClock.idleSince(hash), trickle: trickleSecond, trickleAfterMs: TRICKLE_SECOND_AFTER_MS })) {
         askingSecond.add(key)
-        const silent = { anilistId: ev.anilistId, episode: ev.episode, hash, kept: keptOf(staged.get(hash)), since: silentSince(ev, stallClock.idleSince(hash)) }
+        const silent = { anilistId: ev.anilistId, episode: ev.episode, hash, kept: keptOf(staged.get(hash)), since: silentSince(ev, stallClock.idleSince(hash)), ...(trickleSecond?.trickling ? { forTrickle: true } : {}) }
         Promise.resolve().then(() => onSilent(silent)).catch((e) => debug('asking for a second download failed', e)).finally(() => { askingSecond.delete(key); scheduleSync() })
       }
-      // A download that has kept nothing of its file for twelve minutes (hashRematch.js DEAD_SWARM_MS), whether it never
-      // started or stopped part-way, is given up so the next release gets a turn; the alternative is an episode that sits
-      // behind a torrent nobody is sending.
+      // A download that has kept nothing of its file for twelve minutes (hashRematch.js DEAD_SWARM_MS), or kept trickling at an
+      // infeasible pace for twelve minutes (5.27), is given up so the next release gets a turn.
       if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
         // By the record's own clock (`clockFrom`): a note about a second download does not start the twelve minutes again.
         // A release none of whose videos could be matched to the episode wants no file: nothing will arrive, so it is given up
         // at once, with its own reason on the record.
         const noFile = wantsNoFile(staged.get(hash))
-        const { dead, exhausted } = noFile
-          ? { dead: true, exhausted: (Number(ev.deadRetries) || 0) + 1 >= MAX_DEAD_RETRIES }
-          : deadSwarmVerdict({ ...ev, updatedAt: Number(ev.clockFrom) || ev.updatedAt }, { now, idleSince: stallClock.idleSince(hash) })
+        const { dead, exhausted, cause } = noFile
+          ? { dead: true, exhausted: (Number(ev.deadRetries) || 0) + 1 >= MAX_DEAD_RETRIES, cause: 'no_file_for_episode' }
+          : deadSwarmVerdict({ ...ev, updatedAt: Number(ev.clockFrom) || ev.updatedAt }, { now, idleSince: stallClock.idleSince(hash), trickle: stallClock.trickleMetrics(hash, now) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
           if (second && !exhausted && byHash.has(second)) {
             // Both silent: the first is given up as before, and the second is the episode's download from here on.
-            debug(`${ev.anilistId}:${ev.episode} nothing of the file for 12 min (try ${deadRetries}) → the second download takes over`)
+            debug(`${ev.anilistId}:${ev.episode} ${cause === 'trickling' ? 'trickling' : 'nothing of the file'} for 12 min (try ${deadRetries}) → the second download takes over`)
             await SEASONAL.upsertGrab({ ...ev, ...secondTakesOver(ev, { now }), deadRetries })
             await dropLoser(hash)
             continue
           }
           // The episode's tries are used up: its second download goes with it.
           if (second) await dropLoser(second)
-          debug(`${ev.anilistId}:${ev.episode} nothing of the file for 12 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
+          debug(`${ev.anilistId}:${ev.episode} ${cause === 'trickling' ? 'trickling' : 'nothing of the file'} for 12 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
           await SEASONAL.upsertGrab({
             ...ev,
             // `skipped` stops the cycle; `failed` leaves the episode retriable with a
             // different release. Either way the dead hash stays burned in the ledger.
             status: exhausted ? 'skipped' : 'failed',
             reason: 'dead_swarm',
-            // Why it was given up, when it was not silence (reasons.js words it).
-            detail: noFile ? { cause: 'no_file_for_episode' } : undefined,
+            // Why it was given up, when it was not pure silence (reasons.js words it).
+            detail: noFile ? { cause: 'no_file_for_episode' } : (cause === 'trickling' ? { cause: 'trickling' } : undefined),
             deadRetries,
             beside: null,
             updatedAt: now

@@ -41,11 +41,15 @@ export function silentSince (ev, idleSince) {
   return Math.max(Number(idleSince) || 0, Number(ev?.clockFrom) || Number(ev?.updatedAt) || 0)
 }
 
+/** How many bytes a second download must beat a trickling first by (in a trickle race) to take over. */
+export const TRICKLE_RACE_LEAD_BYTES = 2 * 1024 * 1024
+
 /**
  * Whether a second download should be asked for now: the episode's download is queued or downloading, not paused by the
- * viewer, has kept nothing for three minutes, and no second runs or was already asked for beside this same download.
+ * viewer, has kept nothing for three minutes (or has been trickling at an infeasible pace for 6 minutes, 5.27), and no
+ * second runs or was already asked for beside this same download.
  * @param {{ status?: string, reason?: string | null, hash?: string, updatedAt?: number, clockFrom?: number | null, beside?: any } | null | undefined} ev
- * @param {{ now?: number, idleSince?: number | null, afterMs?: number }} [o]
+ * @param {{ now?: number, idleSince?: number | null, afterMs?: number, trickle?: { trickling?: boolean, since?: number } | null, trickleAfterMs?: number }} [o]
  */
 export function secondDue (ev, o = {}) {
   if (!ev || (ev.status !== 'queued' && ev.status !== 'downloading') || ev.reason === 'paused' || !ev.hash) return false
@@ -53,21 +57,35 @@ export function secondDue (ev, o = {}) {
   if (ev.beside?.none && lower(ev.beside.forHash) === lower(ev.hash)) return false
   if (!(Number(o.idleSince) > 0)) return false
   const now = Number(o.now) || Date.now()
-  return now - silentSince(ev, o.idleSince) >= (o.afterMs ?? SECOND_AFTER_MS)
+  if (now - silentSince(ev, o.idleSince) >= (o.afterMs ?? SECOND_AFTER_MS)) return true
+  if (o.trickle?.trickling === true) {
+    const trickleSince = Math.max(Number(o.trickle.since) || 0, Number(ev.clockFrom) || Number(ev.updatedAt) || 0)
+    if (trickleSince > 0 && now - trickleSince >= (o.trickleAfterMs ?? 360_000)) return true
+  }
+  return false
 }
 
 /**
  * What the two downloads of an episode say now.
- * @param {{ hash?: string, startedAt?: number, firstKept?: number } | null | undefined} beside the record's `beside`
+ * @param {{ hash?: string, startedAt?: number, firstKept?: number, forTrickle?: boolean } | null | undefined} beside the record's `beside`
  * @param {{ firstKept?: number | null, secondKept?: number | null, secondPresent?: boolean, now?: number }} o
  *   `firstKept` / `secondKept`: the bytes each holds of the files it is wanted for; `secondPresent`: the second is in one of
  *   the app's lists
  * @returns {'first' | 'second' | 'gone' | 'wait'} 'first': the first kept bytes again, the second goes; 'second': the second
- *   kept a byte while the first is silent, the first goes; 'gone': the second is no longer there; 'wait': both silent
+ *   kept a byte while the first is silent (or outpaced a trickling first by TRICKLE_RACE_LEAD_BYTES), the first goes;
+ *   'gone': the second is no longer there; 'wait': both silent / racing
  */
 export function raceVerdict (beside, o = {}) {
   if (!beside?.hash) return 'wait'
   const now = Number(o.now) || Date.now()
+  if (beside.forTrickle === true) {
+    const firstGain = Math.max(0, (Number(o.firstKept) || 0) - (Number(beside.firstKept) || 0))
+    const secondGain = Math.max(0, Number(o.secondKept) || 0)
+    if (o.secondPresent === false) return now - (Number(beside.startedAt) || 0) >= SECOND_GONE_MS ? 'gone' : 'wait'
+    if (secondGain >= TRICKLE_RACE_LEAD_BYTES && secondGain >= firstGain * 2) return 'second'
+    if (firstGain >= TRICKLE_RACE_LEAD_BYTES && firstGain >= secondGain * 2) return 'first'
+    return 'wait'
+  }
   // The first choice is asked first: at a tie it stays.
   if ((Number(o.firstKept) || 0) > (Number(beside.firstKept) || 0)) return 'first'
   if (o.secondPresent === false) return now - (Number(beside.startedAt) || 0) >= SECOND_GONE_MS ? 'gone' : 'wait'

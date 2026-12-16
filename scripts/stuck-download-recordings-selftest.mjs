@@ -106,4 +106,32 @@ assert.equal(recordings.filter((r) => oldRuleGivenUpAt(r) != null && (r.kind ===
   assert.equal(clock.idleSince('y'), T0 + 120_000)
 }
 
-console.log(`stuck-download recordings selftest: ok (${recordings.length} recordings; 16 given up, 24 kept)`)
+// 5.27: Sustained trickling guard (with `trickle: clock.trickleMetrics(id, now)`):
+// gives up the 1 trickler (16.2 KiB/s on 6.9 GiB -> 121 h ETA) at ~12 min while keeping all 20 normal + 3 working slow recordings!
+{
+  const givenUpWithTrickle = (recording) => {
+    const clock = createStallClock()
+    const ev = { status: 'downloading', updatedAt: T0 }
+    clock.note(recording.id, { progress: 0, downloadSpeed: 0 }, T0)
+    for (const [t, kept, speed] of recording.ticks) {
+      const now = T0 + t * 1000
+      const listed = recording.fileListAfterS != null && t >= recording.fileListAfterS
+      clock.note(recording.id, {
+        progress: listed && recording.fileBytes ? Math.min(kept / recording.fileBytes, 0.999) : 0,
+        ...(listed ? { keptBytes: kept, wantedBytes: recording.fileBytes } : {}),
+        downloadSpeed: speed
+      }, now)
+      const v = deadSwarmVerdict(ev, { now, idleSince: clock.idleSince(recording.id), trickle: clock.trickleMetrics(recording.id, now) })
+      if (v.dead) return { at: t, cause: v.cause }
+    }
+    return null
+  }
+  const trickleRec = kinds('trickle')[0]
+  const tv = givenUpWithTrickle(trickleRec)
+  assert.ok(tv && tv.cause === 'trickling' && tv.at >= 720 && tv.at < 800, `trickler ${trickleRec.id} given up as trickling (~12 min, was ${JSON.stringify(tv)})`)
+  for (const r of kinds('normal')) assert.equal(givenUpWithTrickle(r), null, `${r.id} (normal) stays under trickling rule`)
+  assert.equal(kinds('slow').filter((r) => givenUpWithTrickle(r) == null).length, 3, 'all 3 working slow recordings (1.1-3.9 h ETA) stay under trickling rule')
+  assert.equal(recordings.filter((r) => givenUpWithTrickle(r) != null).length, 17, '17 of 40 given up (15 nothing + 1 stall + 1 trickle), 23 working kept')
+}
+
+console.log(`stuck-download recordings selftest: ok (${recordings.length} recordings; 16 silence-only, 17 with 5.27 trickle guard, 23 working kept)`)

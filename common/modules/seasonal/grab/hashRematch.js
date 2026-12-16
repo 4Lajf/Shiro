@@ -26,6 +26,21 @@
  */
 export const DEAD_SWARM_MS = 720_000
 
+/**
+ * How long a download may trickle (sustained kept-byte rate <= TRICKLE_MAX_BPS AND projected remaining ETA >= TRICKLE_MAX_ETA_MS)
+ * before it is given up (open work 5.27).
+ * Calibrated on the 40 real 1-2 seeder recordings (fixtures/weakDownloadRecordings.json):
+ * - 3 working slow downloads (15.5-67.9 KiB/s on 223-735 MiB files; ETA 1.1-3.9 h) stay untouched;
+ * - 1 genuine trickler (16.2 KiB/s on a 6.9 GiB file; ETA 121 h = 5 days) is given up at 12 minutes.
+ */
+export const TRICKLE_WINDOW_MS = 720_000
+/** How long a download may trickle before a healthy second download starts beside it (besideRace.js). */
+export const TRICKLE_SECOND_AFTER_MS = 360_000
+/** Maximum sustained kept-byte rate (32 KiB/s) considered a trickle when paired with an excessive ETA. */
+export const TRICKLE_MAX_BPS = 32 * 1024
+/** Minimum projected remaining download time (24 hours) required before a slow transfer is given up as trickling. */
+export const TRICKLE_MAX_ETA_MS = 24 * 60 * 60_000
+
 /** Give up on an episode after this many stuck picks rather than cycling forever. */
 export const MAX_DEAD_RETRIES = 3
 
@@ -45,24 +60,67 @@ export const GIVE_UP_REOPEN_MS = 24 * 60 * 60_000
  * not stuck.
  */
 export function createStallClock () {
-  /** @type {Map<string, { progress: number, since: number }>} */
+  /** @type {Map<string, { progress: number, since: number, samples: Array<{ at: number, bytes: number, wantedBytes: number }> }>} */
   const seen = new Map()
+  const inferWanted = (torrent) => {
+    const w = Number(torrent?.wantedBytes ?? torrent?.fileBytes)
+    return Number.isFinite(w) && w > 0 ? w : 0
+  }
   return {
     /**
      * Note a torrent's state now. Bytes of its file were kept when `keptBytes` changed (the bytes held of the files it is wanted
      * for, as the engine reports them); from an engine that does not report them, when its progress changed. The reported speed
      * is NOT read: connections that send nothing of the file still give a speed above zero.
-     * @param {string} hash @param {{ progress?: number, keptBytes?: number }} torrent @param {number} now
+     * @param {string} hash @param {{ progress?: number, keptBytes?: number, wantedBytes?: number, fileBytes?: number }} torrent @param {number} now
      * @param {{ held?: boolean }} [o] `held`: the engine is not downloading it right now
      */
     note (hash, torrent, now, { held = false } = {}) {
       const kept = Number(torrent?.keptBytes)
-      const progress = Number.isFinite(kept) ? kept : (Number(torrent?.progress) || 0)
+      const hasKept = Number.isFinite(kept)
+      const progress = hasKept ? kept : (Number(torrent?.progress) || 0)
       const prev = seen.get(hash)
-      if (!prev || held || progress !== prev.progress) seen.set(hash, { progress, since: now })
+      const wantedBytes = hasKept ? inferWanted(torrent, kept) : 0
+      const samples = (!prev || held || (hasKept && kept < prev.progress)) ? [] : prev.samples
+      if (!held && hasKept && kept > 0 && wantedBytes > 0) {
+        const last = samples[samples.length - 1]
+        if (!last || now - last.at >= 5_000 || kept !== last.bytes) {
+          samples.push({ at: now, bytes: kept, wantedBytes })
+          const cutoff = now - TRICKLE_WINDOW_MS - 60_000
+          while (samples.length > 2 && samples[1].at < cutoff) samples.shift()
+        }
+      }
+      if (!prev || held || progress !== prev.progress) seen.set(hash, { progress, since: now, samples })
+      else prev.samples = samples
     },
     /** Since when the torrent has kept nothing of its file, or null when it was never noted. @param {string} hash */
     idleSince: (hash) => seen.get(hash)?.since ?? null,
+    /**
+     * Measure sustained trickling over `windowMs` from kept-byte history (5.27).
+     * Returns `{ trickling, since, rateBps, etaMs, spanMs }` or null when history is insufficient / download is healthy.
+     * @param {string} hash @param {number} [now] @param {number} [windowMs]
+     */
+    trickleMetrics (hash, now = Date.now(), windowMs = TRICKLE_WINDOW_MS) {
+      const entry = seen.get(hash)
+      const samples = entry?.samples
+      if (!samples || samples.length < 2) return null
+      const latest = samples[samples.length - 1]
+      if (!latest || !(latest.wantedBytes > latest.bytes)) return null
+      const targetAt = now - windowMs
+      let anchor = samples[0]
+      for (let i = 0; i < samples.length - 1; i++) {
+        if (samples[i].at <= targetAt) anchor = samples[i]
+        else break
+      }
+      const spanMs = latest.at - anchor.at
+      if (spanMs < windowMs) return null
+      const deltaBytes = latest.bytes - anchor.bytes
+      if (deltaBytes <= 0) return null
+      const rateBps = deltaBytes / (spanMs / 1000)
+      const remainingBytes = latest.wantedBytes - latest.bytes
+      const etaMs = (remainingBytes / rateBps) * 1000
+      const trickling = rateBps <= TRICKLE_MAX_BPS && etaMs >= TRICKLE_MAX_ETA_MS
+      return { trickling, since: anchor.at, rateBps, etaMs, spanMs }
+    },
     /** Forget every torrent not in `hashes` (removed, finished, paused). @param {Set<string>} hashes */
     keepOnly (hashes) { for (const hash of seen.keys()) if (!hashes.has(hash)) seen.delete(hash) },
     clear () { seen.clear() }
@@ -71,12 +129,13 @@ export function createStallClock () {
 
 /**
  * Whether a download should be given up for the next release: it is queued or downloading, not paused by the viewer, and has
- * kept nothing of its file for `deadAfterMs`. The wait counts from the later of the last bytes (`idleSince`) and the episode's own last
+ * kept nothing of its file for `deadAfterMs` (or kept trickling at <= TRICKLE_MAX_BPS with ETA >= TRICKLE_MAX_ETA_MS over
+ * `trickleAfterMs`, 5.27). The wait counts from the later of the last bytes (`idleSince`) and the episode's own last
  * change (`updatedAt`: a retry of the same release gets a full wait again).
  *
  * @param {{ status?: string, reason?: string | null, updatedAt?: number, deadRetries?: number } | null | undefined} ev the episode's record
- * @param {{ now?: number, idleSince?: number | null, deadAfterMs?: number, maxRetries?: number }} [opts] `idleSince`: `createStallClock().idleSince(hash)`
- * @returns {{ dead: boolean, exhausted: boolean }} `exhausted`: this was the last try the episode gets
+ * @param {{ now?: number, idleSince?: number | null, deadAfterMs?: number, maxRetries?: number, trickle?: { trickling?: boolean, since?: number } | null, trickleAfterMs?: number }} [opts]
+ * @returns {{ dead: boolean, exhausted: boolean, cause?: 'dead_swarm' | 'trickling' }}
  */
 export function deadSwarmVerdict (ev, opts = {}) {
   const no = { dead: false, exhausted: false }
@@ -86,10 +145,19 @@ export function deadSwarmVerdict (ev, opts = {}) {
 
   const now = Number(opts.now) || Date.now()
   const since = Math.max(idleSince, Number(ev.updatedAt) || 0)
-  if (now - since < (opts.deadAfterMs ?? DEAD_SWARM_MS)) return no
-
   const retries = Number(ev.deadRetries) || 0
-  return { dead: true, exhausted: retries + 1 >= (opts.maxRetries ?? MAX_DEAD_RETRIES) }
+  const exhausted = retries + 1 >= (opts.maxRetries ?? MAX_DEAD_RETRIES)
+
+  if (now - since >= (opts.deadAfterMs ?? DEAD_SWARM_MS)) {
+    return { dead: true, exhausted, cause: 'dead_swarm' }
+  }
+  if (opts.trickle?.trickling === true) {
+    const trickleSince = Math.max(Number(opts.trickle.since) || 0, Number(ev.updatedAt) || 0)
+    if (trickleSince > 0 && now - trickleSince >= (opts.trickleAfterMs ?? TRICKLE_WINDOW_MS)) {
+      return { dead: true, exhausted, cause: 'trickling' }
+    }
+  }
+  return no
 }
 
 /**

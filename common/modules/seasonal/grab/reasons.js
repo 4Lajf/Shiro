@@ -372,6 +372,12 @@ export const NO_FILE_FOR_EPISODE = Object.freeze({
   summary: 'Shiru could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.'
 })
 
+/** An automatic download that trickled for 12 minutes at a pace that would take over a day to finish (5.27, hashRematch.js). */
+export const TRICKLING_DOWNLOAD = Object.freeze({
+  label: 'Too slow to finish',
+  summary: 'This download trickled for 12 minutes at a pace that would take over a day, so Shiru moved on to another release.'
+})
+
 /** @param {string} [cause] @returns {ReasonInfo} */
 export function enqueueCauseInfo (cause) {
   return (cause && Object.hasOwn(ENQUEUE_CAUSES, cause) && ENQUEUE_CAUSES[cause]) || REASONS.enqueue_failed
@@ -389,7 +395,13 @@ export function eventReasonInfo (ev) {
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')
   // A download given up because none of its videos could be matched to the episode is recorded with the stuck download's code
   // (the same tries and the same day of being left out); its words are its own.
-  const base = code === 'enqueue_failed' ? enqueueCauseInfo(ev.detail?.cause) : code === 'dead_swarm' && ev.detail?.cause === 'no_file_for_episode' ? NO_FILE_FOR_EPISODE : reasonInfo(code)
+  const base = code === 'enqueue_failed'
+    ? enqueueCauseInfo(ev.detail?.cause)
+    : code === 'dead_swarm' && ev.detail?.cause === 'no_file_for_episode'
+      ? NO_FILE_FOR_EPISODE
+      : code === 'dead_swarm' && ev.detail?.cause === 'trickling'
+        ? TRICKLING_DOWNLOAD
+        : reasonInfo(code)
   const stored = ev.detail?.message || ''
   // The server's own sentence, from the episode's file (`served`) or from a list's pick (`ranked`), and the app's line for a missing key.
   const plain = stored && (ev.detail?.served || ev.detail?.ranked || ev.detail?.cause === 'usenet_key_missing')

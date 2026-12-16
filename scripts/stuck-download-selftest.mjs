@@ -165,6 +165,26 @@ assert.deepEqual(verdicts(), [], 'twenty minutes in all, never twelve without a 
 await pass(3)
 assert.deepEqual(verdicts(), [['failed', 1]], 'twelve minutes since the last byte kept')
 
+// 5.27: Sustained trickling with known wantedBytes (15 KiB/s on a 6.9 GiB file -> >120 h ETA): given up after 12 minutes.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.001, keptBytes: 1_000_000, wantedBytes: 6_920_000_000 })] })
+for (let m = 1; m <= 11; m++) {
+  stores.staging.value = [idle({ progress: 0.001, keptBytes: 1_000_000 + m * 900_000, wantedBytes: 6_920_000_000 })]
+  await pass(1)
+}
+assert.deepEqual(verdicts(), [], '11 minutes of trickling: still under 12-minute window')
+stores.staging.value = [idle({ progress: 0.002, keptBytes: 1_000_000 + 13 * 900_000, wantedBytes: 6_920_000_000 })]
+await pass(2)
+assert.deepEqual(verdicts(), [['failed', 1]], '12+ minutes of sustained trickling (>24h ETA) is given up')
+assert.equal(upserts.find((e) => e.status === 'failed')?.detail?.cause, 'trickling', 'trickling cause recorded on ledger')
+
+// 5.27: Working slow download (20 KiB/s on a 200 MiB file -> ~2.8 h ETA): NOT given up as trickling.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.05, keptBytes: 10_000_000, wantedBytes: 200_000_000 })] })
+for (let m = 1; m <= 14; m++) {
+  stores.staging.value = [idle({ progress: 0.05 + m * 0.006, keptBytes: 10_000_000 + m * 1_200_000, wantedBytes: 200_000_000 })]
+  await pass(1)
+}
+assert.deepEqual(verdicts(), [], 'working slow download (<24h ETA) is never given up as trickling')
+
 // A speed above zero with nothing of the file kept is not the file arriving (measured 2026-11-12: 15 of 40 downloads with 1-2
 // seeders did exactly this for a quarter of an hour, and the rule before never gave them up).
 await fresh({ status: 'queued' }, { staging: [idle({ downloadSpeed: 900, numSeeders: 1 })] })
