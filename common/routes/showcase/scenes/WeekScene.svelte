@@ -57,7 +57,7 @@
     {#if state === 'calendar-empty'}
       <div class='cal-empty d-flex flex-column align-items-center text-center'>
         <div class='cal-empty-title'>Nothing on your calendar yet</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0'>Add to calendar</button>
+        <button type='button' class='ui-btn ui-btn-primary font-weight-bold'>Add to calendar</button>
       </div>
     {:else}
       <div class='week-row d-flex'>

@@ -53,7 +53,7 @@
 
 {#if parsed.label}
   {#if canEdit}
-    <button type='button' class='anime-note is-button' class:compact style:--note-hue={hue.hex} aria-label='Edit note: {parsed.label}' use:hoverTip={tip} on:click={press}>
+    <button data-focus-tier='pill' type='button' class='anime-note is-button' class:compact style:--note-hue={hue.hex} aria-label='Edit note: {parsed.label}' use:hoverTip={tip} on:click={press}>
       <span class='note-dot' aria-hidden='true'></span>
       <span class='note-label' title={tip ? undefined : parsed.label} data-tip-overflow>{parsed.label}</span>
       <PencilLine size={compact ? '1.1rem' : '1.2rem'} class='note-edit-icon' aria-hidden='true' />
@@ -65,7 +65,7 @@
     </span>
   {/if}
 {:else if showEmptyPrompt && canEdit}
-  <button type='button' class='anime-note is-button empty' class:compact on:click={press}>
+  <button data-focus-tier='pill' type='button' class='anime-note is-button empty' class:compact on:click={press}>
     <Plus size={compact ? '1.15rem' : '1.3rem'} strokeWidth='2.2' class='note-plus-icon' aria-hidden='true' />
     <span class='note-label'>Add note</span>
   </button>
@@ -74,7 +74,7 @@
 <style>
   /* Clean, borderless colored-dot label used uniformly across cards, list rows, and details panels. */
   .anime-note {
-    --note-hue: #919eb0;
+    --note-hue: var(--note-hue-default);
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
@@ -182,8 +182,8 @@
   :global(:root.tv) .anime-note.is-button:focus,
   :global(:root.gamepad-nav) .anime-note.is-button:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }

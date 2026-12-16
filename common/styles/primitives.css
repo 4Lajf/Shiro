@@ -1,0 +1,912 @@
+/* ==========================================================================
+   Layer 6: Canonical Shared Component Primitives (WebView 80-110 Safe)
+   Loaded strictly AFTER themes.css (Layer 5) and BEFORE platforms.css (Layer 7).
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Buttons (.ui-btn + variants, sizes, icon-label spacing, stacked layout)
+   -------------------------------------------------------------------------- */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ui-btn-height, var(--button-height));
+  min-width: var(--ui-btn-min-width, 0);
+  padding: 0 var(--ui-btn-px, 1.5rem);
+  border: 0;
+  border-radius: var(--ui-btn-radius, var(--base-border-radius, 0.4rem));
+  font-family: inherit;
+  font-size: var(--ui-btn-font-size, inherit);
+  font-weight: var(--ui-btn-font-weight, 600);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  gap: 0 !important;
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+/* WebView 80-83 safe horizontal icon-label spacing (immune to hidden/absolute siblings) */
+.ui-btn > :not(.position-absolute):not([hidden]):not(.d-none) ~ :not(.position-absolute):not([hidden]):not(.d-none) {
+  margin-left: var(--ui-btn-gap, 0.55rem);
+}
+.ui-btn.ui-btn-stack {
+  flex-direction: column;
+  height: auto;
+  min-height: var(--ui-btn-height, var(--button-height));
+}
+.ui-btn.ui-btn-stack > :not(.position-absolute):not([hidden]):not(.d-none) ~ :not(.position-absolute):not([hidden]):not(.d-none) {
+  margin-left: 0;
+  margin-top: var(--ui-btn-gap, 0.25rem);
+}
+.ui-btn:disabled,
+.ui-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Sizes (set --ui-btn-height hook only so Phone max(36px, ...) clamps stay intact) */
+.ui-btn-sm {
+  --ui-btn-height: var(--small-button-height);
+  --ui-btn-px: 1rem;
+  --ui-btn-font-size: var(--small-button-font-size);
+}
+.ui-btn-lg {
+  --ui-btn-height: var(--large-button-height);
+  --ui-btn-px: 2rem;
+  --ui-btn-font-size: var(--large-button-font-size);
+}
+.ui-btn-icon {
+  width: var(--ui-btn-height, var(--button-height));
+  padding: 0;
+}
+
+/* Variants */
+.ui-btn-primary {
+  background: var(--ink-strong);
+  color: var(--ink-on-light);
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-primary:not(:disabled):not([aria-disabled='true']):hover {
+    background: hsla(var(--white-color-hsl), 0.86);
+    color: var(--ink-on-light);
+  }
+}
+.ui-btn-quiet {
+  background: var(--surface-control);
+  color: var(--ink-control);
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-quiet:not(:disabled):not([aria-disabled='true']):hover {
+    background: var(--surface-hover);
+    color: var(--ink-strong);
+  }
+}
+.ui-btn-ghost {
+  background: transparent;
+  color: var(--ink-body);
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-ghost:not(:disabled):not([aria-disabled='true']):hover {
+    background: var(--surface-subtle-hover);
+    color: var(--ink-strong);
+  }
+}
+.ui-btn-danger {
+  background: var(--danger-fill);
+  color: var(--ink-strong);
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-danger:not(:disabled):not([aria-disabled='true']):hover {
+    background: var(--danger-fill-hover);
+    color: var(--ink-strong);
+  }
+}
+.ui-btn-danger-quiet {
+  background: var(--danger-fill-soft);
+  color: var(--danger-ink);
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-danger-quiet:not(:disabled):not([aria-disabled='true']):hover {
+    background: var(--danger-fill-soft-hover);
+    color: var(--ink-strong);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Quiet Scope (.ui-quiet-scope — SettingsPage & UI Kit SettingsScene)
+   -------------------------------------------------------------------------- */
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .btn.btn-primary:not(:focus-visible),
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .btn.btn-danger:not(:focus-visible),
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .btn.btn-secondary:not(:focus-visible),
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .ui-btn-primary:not(:focus-visible),
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .ui-btn-quiet:not(:focus-visible),
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .ui-btn-danger:not(:focus-visible) {
+  box-shadow: none !important;
+}
+.ui-quiet-scope .btn.btn-primary,
+.ui-quiet-scope .btn.btn-danger,
+.ui-quiet-scope .btn.btn-secondary,
+.ui-quiet-scope .ui-btn-primary,
+.ui-quiet-scope .ui-btn-quiet,
+.ui-quiet-scope .ui-btn-danger {
+  background-color: var(--surface-subtle) !important;
+  border-color: transparent !important;
+  color: var(--dm-base-text-color) !important;
+}
+.ui-quiet-scope .btn.btn-danger,
+.ui-quiet-scope .ui-btn-danger {
+  color: var(--danger-ink) !important;
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .btn.btn-primary:not(:disabled):hover,
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .btn.btn-secondary:not(:disabled):hover,
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .ui-btn-primary:not(:disabled):hover,
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .ui-btn-quiet:not(:disabled):hover {
+    background-color: var(--surface-subtle-hover) !important;
+    color: var(--white-color) !important;
+  }
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .btn.btn-danger:not(:disabled):hover,
+  :root:not(.tv):not(.gamepad-nav) .ui-quiet-scope .ui-btn-danger:not(:disabled):hover {
+    background-color: var(--surface-subtle-hover) !important;
+    color: var(--danger-ink) !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. Tabs & Segmented Controls (Plain Fill — Owner Rule R6)
+   -------------------------------------------------------------------------- */
+.ui-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: var(--ui-tab-height, var(--button-height));
+  padding: 0 1.2rem;
+  border: 0;
+  border-radius: var(--base-border-radius, 0.4rem);
+  background: var(--surface-control);
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-tab:not(:disabled):hover {
+    background: var(--surface-hover);
+    color: var(--ink-strong);
+  }
+}
+.ui-tab.active,
+.ui-tab[aria-selected='true'] {
+  background: var(--surface-hover);
+  color: var(--ink-strong);
+}
+
+.ui-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 0;
+  border-radius: var(--base-border-radius, 0.4rem);
+  background: var(--surface-canvas);
+}
+.ui-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: var(--ui-seg-height, 3rem);
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: var(--base-border-radius, 0.4rem);
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+@media (hover: hover) {
+  :root:not(.tv):not(.gamepad-nav) .ui-seg-btn:not(:disabled):not(.active):not([aria-pressed='true']):not([aria-selected='true']):not([aria-checked='true']):hover {
+    background: var(--surface-subtle-hover);
+    color: var(--ink-strong);
+  }
+}
+.ui-seg-btn.active,
+.ui-seg-btn[aria-pressed='true'],
+.ui-seg-btn[aria-selected='true'] {
+  background: var(--surface-hover);
+  color: var(--ink-strong);
+}
+
+/* --------------------------------------------------------------------------
+   4. Borderless Status & Note Chips (WebView < 111 Fallback + color-mix)
+   -------------------------------------------------------------------------- */
+.ui-chip,
+.ui-note-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: var(--ui-chip-height, auto);
+  padding: 0.35rem 0.8rem;
+  border: 0;
+  border-radius: var(--base-border-radius, 0.4rem);
+  background: var(--surface-subtle-hover);
+  color: var(--ink-control);
+  font-family: inherit;
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.ui-note-chip {
+  --chip-hue: var(--note-hue, var(--note-hue-default));
+}
+.ui-chip.active,
+.ui-chip.on,
+.ui-note-chip.active,
+.ui-note-chip.on {
+  background: hsla(var(--white-color-hsl), 0.24);
+  color: var(--ink-strong);
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  .ui-chip.ui-chip-tinted,
+  .ui-note-chip {
+    background: color-mix(in srgb, var(--chip-hue, var(--note-hue-default)) 16%, transparent);
+    color: color-mix(in srgb, var(--chip-hue, var(--note-hue-default)) 55%, var(--ink-strong));
+  }
+  @media (hover: hover) {
+    :root:not(.tv):not(.gamepad-nav) .ui-chip.ui-chip-tinted:not(:disabled):not(.active):not(.on):hover,
+    :root:not(.tv):not(.gamepad-nav) .ui-note-chip:not(:disabled):not(.active):not(.on):hover {
+      background: color-mix(in srgb, var(--chip-hue, var(--note-hue-default)) 26%, transparent);
+    }
+  }
+  .ui-chip.ui-chip-tinted.active,
+  .ui-chip.ui-chip-tinted.on,
+  .ui-note-chip.active,
+  .ui-note-chip.on {
+    background: color-mix(in srgb, var(--chip-hue, var(--note-hue-default)) 38%, transparent);
+    color: var(--ink-strong);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Inputs & Textareas (.ui-input / .ui-textarea)
+   -------------------------------------------------------------------------- */
+.ui-input,
+.ui-textarea {
+  display: block;
+  width: 100%;
+  height: var(--ui-input-height, var(--input-height));
+  padding: 0 1.2rem;
+  border: var(--base-border-width, 1px) solid var(--hairline-control);
+  border-radius: var(--base-border-radius, 0.4rem);
+  outline: none;
+  appearance: none;
+  background-color: var(--surface-canvas);
+  color: var(--ink-strong);
+  font-family: inherit;
+  font-size: 1.35rem;
+  color-scheme: dark;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.ui-textarea {
+  height: auto;
+  min-height: 8.4rem;
+  padding: 0.9rem 1.2rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.ui-input::placeholder,
+.ui-textarea::placeholder {
+  color: var(--ink-placeholder);
+}
+.ui-input:focus,
+.ui-textarea:focus {
+  border-color: var(--hairline-focus);
+}
+
+/* --------------------------------------------------------------------------
+   6. Modal & Dialog Chrome (.ui-modal-layer / .ui-scrim / .ui-dialog*)
+   -------------------------------------------------------------------------- */
+.ui-modal-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-modal, 50);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.6rem;
+}
+.ui-scrim {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border: 0;
+  padding: 0;
+  background: var(--surface-scrim);
+  cursor: default;
+}
+.ui-dialog {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 46rem;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-card);
+  border: 1px solid var(--hairline-control);
+  border-radius: var(--radius-modal, 0.75rem);
+  box-shadow: var(--tip-shadow);
+  color: var(--ink-body);
+}
+.ui-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.6rem 1.8rem 1rem;
+  text-align: left;
+}
+.ui-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  padding: 1.2rem 1.8rem 1.6rem;
+}
+
+/* --------------------------------------------------------------------------
+   7. Desktop Transition Override & Hover-Zoom Opt-Out (§5 #8 Option a)
+   Preserves upstream tactile :active press feedback on Desktop!
+   -------------------------------------------------------------------------- */
+button.ui-btn:not([disabled]),
+button.ui-tab:not([disabled]),
+button.ui-seg-btn:not([disabled]),
+button.ui-chip:not([disabled]),
+button.ui-note-chip:not([disabled]) {
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn:hover,
+  .ui-tab:hover,
+  .ui-seg-btn:hover,
+  .ui-chip:hover,
+  .ui-note-chip:hover {
+    scale: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   8. Extracted Legacy Shared Chrome (.alert, .btn.btn-square, form controls,
+      monochrome search/number inputs, .menu-layer / .card-menu / .menu-panel)
+   -------------------------------------------------------------------------- */
+
+/* No coloured edge stripe: the fill carries the meaning (owner 2026-11-03, plain highlights only; over css.css's .alert). */
+.alert {
+  border-left: 0;
+}
+
+/* Square icon buttons center their SVG cleanly across Desktop, TV, and Phone. */
+.btn.btn-square {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* Modern, centered toggles across all dark surfaces. */
+.custom-switch {
+  min-height: 2.4rem;
+  justify-content: center;
+}
+.custom-switch label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.4rem;
+  padding-left: 4.9rem;
+  line-height: 1.25;
+  color: hsla(var(--white-color-hsl), 0.8);
+  font-size: 1.35rem;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+.custom-switch label.blank {
+  padding-left: 4.0rem;
+}
+.custom-switch label::before,
+.dark-mode .custom-switch label::before {
+  width: 4.0rem;
+  height: 2.2rem;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  border: 1px solid hsla(var(--white-color-hsl), 0.16);
+  background-color: hsla(var(--white-color-hsl), 0.1);
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.25);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:checked + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+  box-shadow: inset 0 1px 2px hsla(var(--black-color-hsl), 0.18);
+}
+@media (hover: hover) {
+  .custom-switch input[type='checkbox']:hover + label::before,
+  .dark-mode .custom-switch input[type='checkbox']:hover + label::before {
+    background-color: hsla(var(--white-color-hsl), 0.15);
+    border-color: hsla(var(--white-color-hsl), 0.24);
+  }
+  .custom-switch input[type='checkbox']:checked:hover + label::before,
+  .dark-mode .custom-switch input[type='checkbox']:checked:hover + label::before {
+    background-color: var(--tertiary-color-light);
+    border-color: transparent;
+  }
+}
+.custom-switch label::after,
+.dark-mode .custom-switch label::after {
+  width: 1.6rem;
+  height: 1.6rem;
+  top: 50%;
+  left: 0.3rem;
+  transform: translate3d(0, -50%, 0);
+  border: 0;
+  border-radius: 50%;
+  background-color: hsla(var(--white-color-hsl), 0.88);
+  box-shadow: 0 1px 3px hsla(var(--black-color-hsl), 0.45);
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
+}
+.custom-switch input[type='checkbox']:checked + label::after,
+.dark-mode .custom-switch input[type='checkbox']:checked + label::after {
+  top: 50%;
+  left: 0.3rem;
+  transform: translate3d(1.8rem, -50%, 0);
+  background-color: hsl(var(--white-color-hsl));
+}
+.custom-switch input[type='checkbox']:disabled + label {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.custom-switch input[type='checkbox']:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:disabled + label::before {
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  border-color: hsla(var(--white-color-hsl), 0.12);
+}
+.custom-switch input[type='checkbox']:checked:disabled + label::before,
+.dark-mode .custom-switch input[type='checkbox']:checked:disabled + label::before {
+  background-color: hsla(var(--tertiary-color-hsl), 0.55);
+  border-color: transparent;
+}
+
+/* Consistent checkboxes and radios across dark surfaces. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--tertiary-color);
+}
+.custom-checkbox label::before,
+.dark-mode .custom-checkbox label::before {
+  border-radius: 0.45rem;
+  border: 1px solid hsla(var(--white-color-hsl), 0.22);
+  background-color: hsla(var(--white-color-hsl), 0.08);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.custom-checkbox input[type='checkbox']:checked + label::before,
+.dark-mode .custom-checkbox input[type='checkbox']:checked + label::before {
+  background-color: var(--tertiary-color);
+  border-color: transparent;
+}
+
+/* Sleek global styling for range sliders (excluding player volume's dedicated .custom-range). */
+input[type='range']:not(.custom-range) {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 2.4rem;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+input[type='range']:not(.custom-range)::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    hsla(var(--white-color-hsl), 0.78) 0%,
+    hsla(var(--white-color-hsl), 0.78) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) var(--range-pct, 0%),
+    hsla(var(--white-color-hsl), 0.16) 100%
+  );
+}
+input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 1px solid hsla(var(--black-color-hsl), 0.35);
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.55);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+@media (hover: hover) {
+  input[type='range']:not(.custom-range):hover::-webkit-slider-thumb {
+    background: hsl(var(--white-color-hsl));
+    box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px hsla(var(--black-color-hsl), 0.6);
+  }
+}
+input[type='range']:not(.custom-range):active::-webkit-slider-thumb {
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 0 0 3px hsla(var(--white-color-hsl), 0.18), 0 1px 4px hsla(var(--black-color-hsl), 0.6);
+}
+input[type='range']:not(.custom-range)::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: hsla(var(--white-color-hsl), 0.16);
+}
+input[type='range']:not(.custom-range)::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: hsla(var(--white-color-hsl), 0.78);
+}
+input[type='range']:not(.custom-range)::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid hsla(var(--black-color-hsl), 0.35);
+  background: hsl(var(--white-color-hsl));
+  box-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.55);
+}
+@media (pointer: coarse) {
+  input[type='range']:not(.custom-range) {
+    height: 30px;
+  }
+  input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+  }
+}
+
+
+/* Shared context-menu layer open/close transitions (ShowContextMenu & EpisodeContextMenu). */
+.menu-layer:not(.menu-open),
+.menu-layer:not(.menu-open) .menu-backdrop,
+.menu-layer:not(.menu-open) .card-menu {
+  pointer-events: none !important;
+}
+.menu-layer:not(.phone-action-layer) .card-menu {
+  transform-origin: top left;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.97);
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.menu-layer.menu-open:not(.phone-action-layer) .card-menu {
+  opacity: 1;
+  transform: none;
+}
+.menu-layer:not(.menu-open):not(.phone-action-layer) .card-menu {
+  transition: opacity 105ms cubic-bezier(0.4, 0, 1, 1), transform 105ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Shared context menu framework (ShowContextMenu, EpisodeContextMenu, DownloadRow, DownloadDrawer, TorrentCard).
+   Portaled to document.body so transformed/filtered ancestors cannot break position:fixed. */
+.menu-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100000;
+  pointer-events: none;
+}
+.menu-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  pointer-events: auto;
+}
+.card-menu {
+  position: fixed;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ctx-menu-gap);
+  /* As wide as its longest row: no row of the menu takes a second line (owner 2026-11-13: texts do not wrap). */
+  min-width: var(--ctx-menu-min-width);
+  width: max-content;
+  max-width: calc(100vw - 1.6rem);
+  max-height: calc(100vh - 1.6rem);
+  overflow-y: auto;
+  padding: var(--ctx-menu-padding);
+  background: var(--tip-bg);
+  border: var(--tip-border);
+  border-radius: var(--ctx-menu-radius);
+  box-shadow: var(--tip-shadow);
+  pointer-events: auto;
+}
+.card-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ctx-menu-item-gap);
+  width: 100%;
+  min-height: var(--ctx-menu-item-min-height);
+  border: 0;
+  border-radius: var(--ctx-menu-item-radius);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: var(--ctx-menu-item-padding);
+  font-size: var(--ctx-menu-font-size);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  scale: 1 !important;
+  transition: background 0.12s ease;
+}
+.card-menu-item.danger:not(:disabled) {
+  color: var(--danger-ink);
+}
+@media (hover: hover) {
+  .card-menu-item:hover:not(:disabled) {
+    background: hsla(var(--white-color-hsl), 0.08);
+    scale: 1 !important;
+  }
+  .card-menu-item.danger:hover:not(:disabled) {
+    background: hsla(var(--danger-fill-hsl), 0.22);
+    color: hsl(var(--white-color-hsl));
+  }
+}
+.card-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.card-menu .menu-icon {
+  width: var(--ctx-menu-icon-size);
+  height: var(--ctx-menu-icon-size);
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.card-menu .menu-item-text,
+.card-menu .menu-item-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Secondary hint beside an entry (the matching mouse gesture, default route, or current value). */
+.card-menu .menu-gesture,
+.card-menu .menu-item-value {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: 2rem;
+  font-size: var(--ctx-menu-hint-size);
+  font-weight: 400;
+  color: var(--dm-muted-text-color);
+}
+.card-menu .menu-chevron {
+  width: var(--ctx-menu-icon-size);
+  height: var(--ctx-menu-icon-size);
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+.card-menu .menu-back {
+  font-weight: 600;
+}
+.card-menu .menu-sep {
+  height: 1px;
+  flex-shrink: 0;
+  margin: 0.45rem 0.6rem;
+  background: var(--tip-divider);
+}
+
+/* Replace Chromium's native blue search clear button and number spinners with Shiru's monochrome styling. */
+input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-left: 0.4rem;
+  cursor: pointer;
+  background-color: hsla(var(--white-color-hsl), 0.5);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: background-color 0.12s ease;
+}
+@media (hover: hover) {
+  input[type='search']::-webkit-search-cancel-button:hover {
+    background-color: hsla(var(--white-color-hsl), 0.9);
+  }
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+  display: none;
+}
+
+/* Shared portaled dropdown menu panel (SelectMenu.svelte & CustomDropdown.svelte).
+   Scoped under .menu-panel so component triggers stay independent while Desktop/Phone/TV panel chrome stays identical. */
+.menu-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100002;
+  max-width: min(40rem, calc(100vw - 1.6rem));
+  max-height: min(36rem, calc(100vh - 3.2rem));
+  display: flex;
+  flex-direction: column;
+  padding: .5rem;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: var(--tip-border);
+  border-color: hsla(var(--white-color-hsl), 0.1);
+  border-radius: .75rem;
+  background: var(--tip-bg);
+  box-shadow: var(--tip-shadow);
+  cursor: auto;
+  user-select: none;
+  transform-origin: top left;
+  animation: shiru-menu-in .14s cubic-bezier(.2, .8, .2, 1);
+}
+.menu-panel[data-side='top'] {
+  transform-origin: bottom left;
+  animation-name: shiru-menu-in-up;
+}
+@keyframes shiru-menu-in {
+  from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shiru-menu-in-up {
+  from { opacity: 0; transform: translateY(.4rem) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+.menu-panel .menu-search-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: .15rem .15rem .45rem;
+}
+.menu-panel .menu-search-wrap .menu-search-icon {
+  position: absolute;
+  left: 1rem;
+  color: hsla(var(--white-color-hsl), 0.45);
+  pointer-events: none;
+}
+.menu-panel .menu-search {
+  width: 100%;
+  height: 3.1rem;
+  padding: 0 3rem 0 3rem;
+  border: 1px solid hsla(var(--white-color-hsl), 0.1);
+  border-radius: .45rem;
+  background: hsla(var(--white-color-hsl), 0.05);
+  color: hsl(var(--white-color-hsl));
+  font-family: inherit;
+  font-size: 1.35rem;
+  outline: none;
+}
+.menu-panel .menu-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.menu-panel .menu-search::placeholder {
+  color: hsla(var(--white-color-hsl), 0.45);
+}
+.menu-panel .menu-search:focus {
+  border-color: hsla(var(--white-color-hsl), 0.25);
+  background: hsla(var(--white-color-hsl), 0.08);
+}
+.menu-panel .menu-search-clear {
+  position: absolute;
+  right: .45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: .35rem;
+  background: transparent;
+  color: hsla(var(--white-color-hsl), 0.56);
+  cursor: pointer;
+  scale: 1 !important;
+}
+.menu-panel .menu-search-clear:active {
+  background: hsla(var(--white-color-hsl), 0.12);
+  color: hsl(var(--white-color-hsl));
+}
+.menu-panel .menu-empty {
+  padding: .9rem 1.1rem;
+  font-size: 1.3rem;
+  color: hsla(var(--white-color-hsl), 0.48);
+  text-align: center;
+}
+.menu-panel .menu-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.menu-panel .menu-group {
+  padding: .7rem 1.1rem .3rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: hsla(var(--white-color-hsl), 0.45);
+}
+.menu-panel .menu-group:first-child {
+  padding-top: .35rem;
+}
+.menu-panel .menu-item {
+  gap: 1.6rem;
+  width: 100%;
+  height: 3.6rem;
+  margin: 0;
+  padding: 0 1rem 0 1.1rem;
+  border: 0;
+  border-radius: .45rem;
+  background: transparent;
+  color: hsla(var(--white-color-hsl), 0.82);
+  font-family: inherit;
+  font-size: 1.4rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.menu-panel .menu-item,
+.menu-panel .menu-item:hover {
+  scale: 1 !important;
+}
+.menu-panel .menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.menu-panel .menu-item.active {
+  background: hsla(var(--white-color-hsl), 0.08);
+  color: hsl(var(--white-color-hsl));
+}
+.menu-panel .menu-item.chosen {
+  color: hsl(var(--white-color-hsl));
+  font-weight: 600;
+}
+.menu-panel .menu-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.menu-panel .menu-check {
+  width: 1.5rem;
+  color: currentColor;
+}

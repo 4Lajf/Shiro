@@ -414,6 +414,7 @@
               <label class='episode-label'>
                 <input
                   type='checkbox'
+                  data-focus-tier='none'
                   {checked}
                   on:change={() => toggleTarget(target)}
                 />
@@ -445,10 +446,10 @@
     </div>
 
     <div class='bulk-footer dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-15 gap-10'>
-      <button type='button' class='dialog-btn dialog-btn-cancel' on:click={cancel}>Cancel</button>
+      <button type='button' class='ui-btn ui-btn-quiet' on:click={cancel}>Cancel</button>
       <button
         type='button'
-        class='dialog-btn dialog-btn-primary'
+        class='ui-btn ui-btn-primary'
         disabled={!isPack && selectedCount === 0}
         on:click={confirm}
         use:focusFirst
@@ -840,26 +841,29 @@
   .gap-10 {
     gap: 1rem;
   }
-  @supports not selector(:has(*)) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .episode-label:focus-within {
+  @supports selector(:has(*)) {
+    :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .episode-label:has(input:focus-visible) {
       border-radius: 0.5rem;
       box-shadow: inset 0 0 0 .4rem var(--white-color);
     }
   }
-  :global(:root:not(.tv):not(.gamepad-nav)) .episode-label:has(input:focus-visible) {
-    border-radius: 0.5rem;
-    box-shadow: inset 0 0 0 .4rem var(--white-color);
-  }
   :global(:root.tv) .episode-label:focus-within,
   :global(:root.gamepad-nav) .episode-label:focus-within {
     border-radius: 0.6rem;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    background: var(--tv-fill-row);
     box-shadow: none !important;
   }
   :global(:root.tv) .episode-label input:focus,
   :global(:root.gamepad-nav) .episode-label input:focus {
     outline: none !important;
     box-shadow: none !important;
+    background: var(--dark-color) !important;
+    border-color: hsla(var(--white-color-hsl), 0.28) !important;
+  }
+  :global(:root.tv) .episode-label input:checked:focus,
+  :global(:root.gamepad-nav) .episode-label input:checked:focus {
+    background: var(--tertiary-color) !important;
+    border-color: var(--tertiary-color) !important;
   }
   @media (pointer: coarse) {
     .episode-label { min-height: 4.4rem; }

@@ -348,7 +348,7 @@
       {#if advancedView}
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <PlayerTab bind:settings={$settings} />
             </div>
@@ -356,7 +356,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <ClientTab bind:settings={$settings} {requestFileAccess} />
             </div>
@@ -364,7 +364,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <InterfaceTab bind:settings={$settings} />
             </div>
@@ -372,7 +372,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <ExtensionTab bind:settings={$settings} />
             </div>
@@ -380,7 +380,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <ReleasesTab bind:settings={$settings} />
             </div>
@@ -388,7 +388,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <SeasonalTab bind:settings={$settings} {requestFileAccess} />
             </div>
@@ -396,7 +396,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <AppTab {version} {debugStore} bind:settings={$settings} />
             </div>
@@ -404,7 +404,7 @@
         </Tab>
         <Tab>
           <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
-            <div class='page pb-100'>
+            <div class='page ui-quiet-scope pb-100'>
               <SettingsModeBanner mode='advanced' bind:settings={$settings} onOpenSimple={openSimpleView} />
               <ChangelogTab {version} />
             </div>
@@ -422,7 +422,7 @@
           on:touchstart={unlockScrollSpy}
           on:pointerdown={unlockScrollSpy}
         >
-          <div class='page pb-100'>
+          <div class='page ui-quiet-scope pb-100'>
             <SettingsModeBanner mode='simple' bind:settings={$settings} onOpenAdvanced={() => openAdvancedView('player')} />
             {#each simpleSections as sec, idx (sec.key)}
               <section
@@ -520,114 +520,12 @@
   }
   :global(:root.tv) :global(.tab-label:focus) .ext-update-dot,
   :global(:root.gamepad-nav) :global(.tab-label:focus) .ext-update-dot {
-    background: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-ink-focus) !important;
     opacity: 1;
   }
   /* Settings cards switch between stacked and side-by-side by their container's width, not the viewport's (11.13). */
   .page {
     container-type: inline-size;
-  }
-  /* Buttons in Settings use the app's quiet fill (the Library panel's and Fix the search's look), not solid blue or red blocks
-     (owner 2026-11-09: "irregular blinding buttons"). A destructive action keeps soft red text instead of a red block. */
-  /* Not while a keyboard or TV remote is on a button: then it keeps the app's focus ring (Settings' buttons showed no focus on a TV,
-     3 Dec). */
-  .page :global(.btn.btn-primary:not(:focus-visible)),
-  .page :global(.btn.btn-danger:not(:focus-visible)),
-  .page :global(.btn.btn-secondary:not(:focus-visible)) {
-    box-shadow: none !important;
-  }
-  .page :global(.btn.btn-primary),
-  .page :global(.btn.btn-danger),
-  .page :global(.btn.btn-secondary) {
-    background-color: hsla(var(--white-color-hsl), 0.07) !important;
-    border-color: transparent !important;
-    color: var(--dm-base-text-color) !important;
-  }
-  .page :global(.btn.btn-danger) {
-    color: var(--danger-ink) !important;
-  }
-  .page :global(.btn.btn-primary:not(:disabled):hover),
-  .page :global(.btn.btn-secondary:not(:disabled):hover) {
-    background-color: hsla(var(--white-color-hsl), 0.12) !important;
-    color: var(--white-color) !important;
-  }
-  .page :global(.btn.btn-danger:not(:disabled):hover) {
-    background-color: hsla(var(--white-color-hsl), 0.12) !important;
-    color: var(--danger-ink) !important;
-  }
-  /* Native Android TV & gamepad: Settings buttons use quiet dark fills at rest, so primary/secondary invert to crisp solid-white pills
-     on focus while destructive buttons (.btn-danger / .btn-danger-dim / .text-danger) turn crisp red with white ink & icons. */
-  :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):focus) {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-square.btn-primary:not(.btn-danger-dim):not(.text-danger):focus),
-  :global(:root.tv) .page :global(.btn.btn-square.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-primary:not(.btn-danger-dim):not(.text-danger):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus) {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-danger:not(.btn-square):focus),
-  :global(:root.tv) .page :global(.btn.btn-danger-dim:not(.btn-square):focus),
-  :global(:root.tv) .page :global(.btn.text-danger:not(.btn-square):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-danger:not(.btn-square):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-danger-dim:not(.btn-square):focus),
-  :global(:root.gamepad-nav) .page :global(.btn.text-danger:not(.btn-square):focus) {
-    outline: none !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-square.btn-danger:focus),
-  :global(:root.tv) .page :global(.btn.btn-square.btn-danger-dim:focus),
-  :global(:root.tv) .page :global(.btn.btn-square.text-danger:focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-danger:focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-square.btn-danger-dim:focus),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-square.text-danger:focus) {
-    outline: none !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus svg),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus svg),
-  :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
-  :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus svg),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus svg),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus span:not(.badge):not(.text-muted)),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus div:not(.badge):not(.text-muted)) {
-    color: var(--tv-ink-focus, #0e1015) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
-  :global(:root.tv) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-primary:not(.btn-danger-dim):not(.text-danger):focus .text-muted),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-secondary:not(.btn-danger-dim):not(.text-danger):focus .text-muted) {
-    color: rgba(14, 16, 21, 0.7) !important;
-  }
-  :global(:root.tv) .page :global(.btn.btn-danger:focus svg),
-  :global(:root.tv) .page :global(.btn.btn-danger-dim:focus svg),
-  :global(:root.tv) .page :global(.btn.text-danger:focus svg),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-danger:focus svg),
-  :global(:root.gamepad-nav) .page :global(.btn.btn-danger-dim:focus svg),
-  :global(:root.gamepad-nav) .page :global(.btn.text-danger:focus svg) {
-    color: #ffffff !important;
   }
   /* Every tab's section headings get the same room above them. */
   .page :global(h4:not(:first-child)) {
@@ -862,7 +760,7 @@
   }
   :global(:root.tv) .tab-row :global(.tab-label:focus .tab-dim),
   :global(:root.gamepad-nav) .tab-row :global(.tab-label:focus .tab-dim) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   /* A list of tabs that runs taller than the screen scrolls, so its last tabs stay in reach. */
   :global(:root.tv) .tab-column {
@@ -1006,8 +904,8 @@
   }
   :global(:root.tv) .scroll-nav-label:focus > span,
   :global(:root.gamepad-nav) .scroll-nav-label:focus > span {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     outline: none !important;
     box-shadow: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
@@ -1016,7 +914,7 @@
   :global(:root.tv) .scroll-nav-label:focus > span :global(div),
   :global(:root.gamepad-nav) .scroll-nav-label:focus > span :global(svg),
   :global(:root.gamepad-nav) .scroll-nav-label:focus > span :global(div) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .scroll-nav-label:focus,
   :global(:root.gamepad-nav) .scroll-nav-label:focus {

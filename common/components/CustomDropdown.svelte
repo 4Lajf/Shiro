@@ -320,7 +320,7 @@
 </script>
 
 <div class='custom-dropdown position-relative w-full' class:open bind:this={field}>
-  <button
+  <button data-focus-tier='pill'
     bind:this={triggerEl}
     id='search-{id}'
     type='button'
@@ -453,7 +453,7 @@
     opacity: 0.35;
   }
 
-  /* Shared dropdown panel/search/list/phone/TV rules live in common/shiru.css under .menu-panel;
+  /* Shared dropdown panel/search/list/phone/TV rules live in common/styles/primitives.css & platforms.css under .menu-panel;
      only CustomDropdown multi-select & exclude (alt-chosen) variants stay scoped here. */
   .menu-panel {
     max-height: min(32rem, calc(100vh - 3.2rem));
@@ -491,8 +491,8 @@
   :global(:root.tv) .custom-dropdown-trigger:not(:disabled):focus,
   :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: none !important;
@@ -503,11 +503,11 @@
   :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus .dropdown-value,
   :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus .dropdown-chevron,
   :global(:root.gamepad-nav) .custom-dropdown-trigger:not(:disabled):focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .menu-item.alt-chosen.active,
   :global(:root.gamepad-nav) .menu-item.alt-chosen.active {
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
   }
   :global(:root.phone:not(.tv)) .custom-dropdown-trigger {

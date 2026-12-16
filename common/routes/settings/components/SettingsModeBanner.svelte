@@ -19,7 +19,7 @@
     <div class='mode-banner-actions'>
       <button
         type='button'
-        class='btn btn-primary d-flex align-items-center justify-content-center text-nowrap mode-banner-btn'
+        class='ui-btn ui-btn-primary mode-banner-btn'
         use:click={onOpenAdvanced}
       >
         <SlidersHorizontal size='1.6rem' />
@@ -44,7 +44,7 @@
       </div>
       <button
         type='button'
-        class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap mode-banner-btn'
+        class='ui-btn ui-btn-quiet mode-banner-btn'
         use:click={onOpenSimple}
       >
         <ArrowLeft size='1.6rem' />
@@ -75,9 +75,8 @@
     flex-shrink: 0;
   }
   .mode-banner-btn {
-    gap: 0.6rem;
-    padding-left: 1.4rem;
-    padding-right: 1.4rem;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-px: 1.4rem;
   }
   .mode-default-switch {
     display: flex;
@@ -157,7 +156,7 @@
   }
   :global(:root.tv) .mode-banner:focus-within,
   :global(:root.gamepad-nav) .mode-banner:focus-within {
-    background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background-color: var(--tv-fill-row) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.phone) .mode-banner {

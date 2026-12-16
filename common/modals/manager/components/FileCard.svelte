@@ -152,7 +152,7 @@
                 You're at <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
             {/if}
         </p>
-        <button type='button' class='cnt-button btn btn-lg btn-secondary w-230 h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center mt-10 mb-auto' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
+        <button type='button' class='cnt-button btn btn-lg btn-secondary w-250 h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center mt-10 mb-auto' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
             <Play class='mr-10' fill='currentColor' size='1.4rem' />
             Continue anyway
         </button>

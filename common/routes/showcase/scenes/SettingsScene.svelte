@@ -39,7 +39,7 @@
         <button type='button' class='width-chip' class:active={width === w.id} on:click={() => { width = w.id }}>{w.px ? `${w.px} px` : 'Full width'}</button>
       {/each}
     </div>
-    <div class='tab-frame page settings-quiet-buttons' style={px ? `width: ${px}px` : ''}>
+    <div class='tab-frame page ui-quiet-scope' style={px ? `width: ${px}px` : ''}>
       {#key tab.id}
         {#if tab.id === 'app'}
           <AppTab version='0.0.0-showcase' {debugStore} bind:settings={copy} />

@@ -249,7 +249,7 @@
   <div class='social' class:paired class:shared-compact={paired && shared && !expanded} use:watchScale>
     {#if !paired && folds}
       <div class='bar d-flex align-items-center'>
-        <button type='button' class='fold pointer ml-auto text-nowrap' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${activity.length}`}</button>
+        <button data-focus-tier='flat' type='button' class='fold pointer ml-auto text-nowrap' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${activity.length}`}</button>
       </div>
     {/if}
 
@@ -287,7 +287,7 @@
                   <SmartImage class='w-full h-full cover-img' images={[item.user.avatar?.large || item.user.avatar?.medium, `./${getAvatar(item.user.id)}`]} />
                 </span>
               {/if}
-              <button
+              <button data-focus-tier='none'
                 type='button'
                 class='person text-truncate pointer'
                 title={`${item.user.name}\n${LINK_TITLE}`}
@@ -298,7 +298,7 @@
                 <span class='status-dot' aria-hidden='true'></span>
                 <span class='text-truncate'>{deed(item)}</span>
               </span>
-              <button
+              <button data-focus-tier='flat'
                 type='button'
                 class='when-link text-nowrap pointer'
                 title={fullWhen ? `${fullWhen}\n${LINK_TITLE}` : LINK_TITLE}
@@ -313,7 +313,7 @@
 
     {#if !paired && all && activity.length > 12}
       <div class='foot-bar d-flex justify-content-end'>
-        <button type='button' class='fold pointer text-nowrap' aria-expanded='true' use:click={() => { all = false }}>Show less</button>
+        <button data-focus-tier='flat' type='button' class='fold pointer text-nowrap' aria-expanded='true' use:click={() => { all = false }}>Show less</button>
       </div>
     {/if}
   </div>
@@ -442,7 +442,7 @@
     z-index: 6;
   }
   @media (hover: hover) {
-    .friend-row:not(.sk-row):hover {
+    :global(:root:not(.tv):not(.gamepad-nav)) .friend-row:not(.sk-row):hover {
       background: var(--dark-color-very-light) !important;
     }
   }
@@ -558,7 +558,7 @@
   }
   :global(:root.tv) .friend-row:not(.sk-row):focus-within,
   :global(:root.gamepad-nav) .friend-row:not(.sk-row):focus-within {
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
   }
   :global(:root.tv) .fold:focus,
   :global(:root.tv) .when-link:focus,
@@ -567,8 +567,8 @@
   :global(:root.gamepad-nav) .when-link:focus,
   :global(:root.gamepad-nav) .person:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
     text-decoration: none !important;
     opacity: 1 !important;

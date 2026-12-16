@@ -26,8 +26,9 @@
 <!-- Same width and skin as TorrentModal; the height follows the content (mh-full caps it at the screen, the shell scrolls beyond that).
      overflowY auto: the scrollbar track shows only when the content is taller than the screen, never as an empty gutter. -->
 <SoftModal
-  class="ov-modal-sheet m-0 w-full wm-720 mh-full rounded bg-dark-light pt-0 mx-20"
+  class="ov-modal-sheet m-0 w-full mh-full rounded bg-dark-light pt-0 mx-20"
   overflowY="auto"
+  sheetOnPhone={true}
   showModal={$overridesPanelOpen}
   {close}
   id="fix_search"
@@ -41,9 +42,6 @@
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.75rem !important;
     box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
-  }
-  :global(:root.phone:not(.tv)) :global(#fix_search) {
-    align-items: flex-end !important;
   }
   :global(:root.phone:not(.tv)) :global(.ov-modal-sheet) {
     width: 100% !important;

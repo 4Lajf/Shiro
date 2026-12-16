@@ -80,8 +80,8 @@
       Without a chosen folder, downloads go to a temporary folder{#if tempPath}&nbsp;(<span class='text-white path'>{tempPath}</span>){/if} that your system may clear. You can change this later in Settings.
     </div>
     <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
-      <button type='button' class='dialog-btn dialog-btn-cancel' disabled={isBusy} on:click={temporary}>Use temporary folder</button>
-      <button type='button' class='dialog-btn dialog-btn-primary' disabled={isBusy} on:click={choose} use:focusFirst={!isKit}>Choose folder…</button>
+      <button type='button' class='ui-btn ui-btn-quiet' disabled={isBusy} on:click={temporary}>Use temporary folder</button>
+      <button type='button' class='ui-btn ui-btn-primary' disabled={isBusy} on:click={choose} use:focusFirst={!isKit}>Choose folder…</button>
     </div>
   </DialogShell>
 {/if}

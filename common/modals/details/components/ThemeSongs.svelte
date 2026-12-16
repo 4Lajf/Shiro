@@ -214,7 +214,7 @@
             {@const locked = guarded && !revealed.has(theme.key)}
             {@const epRanges = parseEpisodeRanges(theme.episodes, media)}
             {@const epText = epRanges.join(', ')}
-            <button
+            <button data-focus-tier='pill'
               type='button'
               class='theme-row tv-focus-pill not-reactive bg-dark-light pointer text-left'
               class:spoiler={locked}
@@ -520,6 +520,9 @@
     padding: 8px 10px;
     border: 0;
     border-radius: 0.4rem;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .theme-row,
+  :global(:root.phone.gamepad-nav) .theme-row:not(:focus) {
     background: var(--dark-color-light) !important;
   }
   :global(:root.phone) .theme-row.spoiler {
@@ -576,7 +579,7 @@
   :global(:root.gamepad-nav) .theme-row:focus .kind,
   :global(:root.gamepad-nav) .theme-row:focus .play-pill,
   :global(:root.gamepad-nav) .theme-row:focus .tag {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .theme-row:focus .kind,
   :global(:root.tv) .theme-row:focus .play-pill,
@@ -584,7 +587,7 @@
   :global(:root.gamepad-nav) .theme-row:focus .kind,
   :global(:root.gamepad-nav) .theme-row:focus .play-pill,
   :global(:root.gamepad-nav) .theme-row:focus .tag {
-    background: rgba(14, 16, 21, 0.12) !important;
+    background: var(--tv-chip-on-focus-bg) !important;
     border-color: transparent !important;
   }
   :global(:root.tv) .theme-row:focus .artist,
@@ -593,7 +596,7 @@
   :global(:root.gamepad-nav) .theme-row:focus .artist,
   :global(:root.gamepad-nav) .theme-row:focus .theme-ep-text,
   :global(:root.gamepad-nav) .theme-row:focus .theme-ep-kicker {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   :global(:root.tv) .page-btn,
   :global(:root.tv) .expand-btn {

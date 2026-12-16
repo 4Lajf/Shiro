@@ -484,7 +484,7 @@
     {#if spineItems.length}
       <div class='hero-spines' role='tablist' aria-label='Other featured shows'>
         {#each spineItems as item (item.media.id)}
-          <button
+          <button data-focus-tier='none'
             type='button'
             class='hero-spine'
             title={item.title}
@@ -520,7 +520,7 @@
       {#if logoUrl && !$phoneLayout}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
-            <button
+            <button data-focus-tier='none'
               type='button'
               class='hero-logo-hit not-reactive'
               data-shiru-tip-place='top'
@@ -600,7 +600,7 @@
       {/if}
 
       <div class='hero-actions'>
-        <button
+        <button data-focus-tier='cta'
           type='button'
           class='hero-btn hero-btn-primary'
           data-dpad-entry
@@ -609,7 +609,7 @@
           <Play size='2rem' fill='currentColor' />
           <span>{actionLabel}</span>
         </button>
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='hero-btn hero-btn-secondary'
           use:click={() => modal.open(modal.ANIME_DETAILS, current)}
@@ -624,7 +624,7 @@
       <div class='hero-mobile-dashes'>
         {#each mediaList as media, i}
           {@const active = i === activeIndex}
-          <button
+          <button data-focus-tier='none'
             type='button'
             class='mobile-dash'
             class:on={active}
@@ -816,8 +816,8 @@
   }
   :global(:root.tv) .hero-spine:focus .hero-spine-num,
   :global(:root.gamepad-nav) .hero-spine:focus .hero-spine-num {
-    background: var(--tv-surface-focus, #f4f6fb);
-    color: var(--tv-ink-focus, #0e1015);
+    background: var(--tv-surface-focus);
+    color: var(--tv-ink-focus);
     text-shadow: none;
   }
   :global(:root.tv) .hero-spine:focus .hero-spine-name,
@@ -1160,20 +1160,20 @@
   :global(:root.tv) .hero-btn-primary:focus,
   :global(:root.gamepad-nav) .hero-btn-primary:focus {
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .hero-btn-secondary:focus,
   :global(:root.gamepad-nav) .hero-btn-secondary:focus {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .hero-btn:focus :global(svg),
   :global(:root.tv) .hero-btn:focus span,
   :global(:root.gamepad-nav) .hero-btn:focus :global(svg),
   :global(:root.gamepad-nav) .hero-btn:focus span {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .hero-logo-hit,
   :global(:root.gamepad-nav) .hero-logo-hit {
@@ -1561,7 +1561,8 @@
     width: 14px !important;
     height: 14px !important;
   }
-  :global(:root.phone) .hero-btn-secondary {
+  :global(:root.phone:not(.gamepad-nav)) .hero-btn-secondary,
+  :global(:root.phone.gamepad-nav) .hero-btn-secondary:not(:focus) {
     background: var(--dark-color-very-light) !important;
   }
   :global(:root.phone) .hero-mobile-dashes {

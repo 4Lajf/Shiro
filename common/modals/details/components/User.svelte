@@ -146,7 +146,7 @@
         <span class='d-flex align-items-center justify-content-center font-weight-bold text-white font-size-12'>{initials(user.name)}</span>
       {/if}
       {#if user.isBlocked}
-        <span class='position-absolute text-white font-size-8 font-weight-bold blocked-banner' style='top: 40%; left: -34%;'>BLOCKED</span>
+        <span class='position-absolute text-white font-weight-bold blocked-banner' style='top: 40%; left: -34%; font-size: 0.8rem;'>BLOCKED</span>
       {/if}
     </span>
   </button>

@@ -26,7 +26,7 @@
 </script>
 
 <SceneShell title='Reason lines on posters' hint={`${REASON_CODES.length} posters, one per reason code; the mark and its pop-over are the app's own.`}>
-  <div class='h-full overflow-y-auto px-20 pt-10 pb-30'>
+  <div class='h-full overflow-y-auto px-20 pt-10 pb-20'>
     <MissedPosterGrid {cards} />
   </div>
 </SceneShell>

@@ -547,7 +547,7 @@
       <div class='drawer-handle-row' aria-hidden='true'><span class='drawer-handle-pill'></span></div>
     {/if}
     <div class='drawer-bar-row d-flex align-items-center w-full flex-shrink-0'>
-      <button
+      <button data-focus-tier='row'
         type='button'
         class='drawer-bar d-flex align-items-center flex-1 mw-0 text-start bg-transparent border-0 px-20 py-10'
         bind:this={barEl}
@@ -654,7 +654,7 @@
                 </button>
               {/if}
               <label class='toolbar-btn advanced-toggle' class:on={showAdvanced}>
-                <input type='checkbox' bind:checked={showAdvanced} />
+                <input type='checkbox' data-focus-tier='hidden' bind:checked={showAdvanced} />
                 <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
                 <span class='toggle-label'>Advanced</span>
               </label>
@@ -1035,17 +1035,14 @@
     opacity: 0;
     pointer-events: none;
   }
-  /* Its box is hidden: a keyboard on it rings the whole button, as on every other control (plus :focus-within fallback for WebView < 105). */
-  @supports not selector(:has(*)) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .advanced-toggle:focus-within {
+  /* Its box is hidden: a desktop keyboard on it rings the whole button, as on every other control (guarded by @supports for WebView < 105). */
+  @supports selector(:has(*)) {
+    :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .advanced-toggle:has(input:focus-visible) {
       box-shadow: inset 0 0 0 .4rem var(--white-color);
     }
   }
-  :global(:where(:root:not(.tv):not(.gamepad-nav))) .advanced-toggle:has(input:focus-visible) {
-    box-shadow: inset 0 0 0 .4rem var(--white-color);
-  }
   /* The sort menu keeps its plain highlight, plus the ring when a keyboard is on it. */
-  :global(:where(:root:not(.tv):not(.gamepad-nav))) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
+  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
     box-shadow: inset 0 0 0 .4rem var(--white-color);
   }
   /* Native Android TV & gamepad Tier 2/5 focus for DownloadDrawer controls (no legacy blue ring, works without :has()). */
@@ -1056,17 +1053,17 @@
   :global(:root.tv) .drawer-bar:focus,
   :global(:root.gamepad-nav) .drawer-bar:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .advanced-toggle:focus-within,
   :global(:root.gamepad-nav) .advanced-toggle:focus-within {
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .sort-wrap:focus-within :global(.sort-icon),
   :global(:root.gamepad-nav) .sort-wrap:focus-within :global(.sort-icon) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .toolbar-btn.muted-btn,
   :global(:root.tv) .toolbar-btn.danger-btn {
@@ -1079,7 +1076,7 @@
   :global(:root.tv) .toolbar-btn.danger-btn:focus,
   :global(:root.gamepad-nav) .toolbar-btn.danger-btn:focus {
     outline: none !important;
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;

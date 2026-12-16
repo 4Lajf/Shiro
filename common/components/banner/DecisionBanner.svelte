@@ -371,7 +371,7 @@
               out:rowMotion|local={{ duration: 150, easing: cubicOut, out: true }}
             >
               <div class='decision-row'>
-                <button
+                <button data-focus-tier='row'
                   type='button'
                   class='row-hit'
                   aria-expanded={expanded}
@@ -1183,7 +1183,7 @@
   :global(:root.tv) .banner-bar:focus .banner-count,
   :global(:root.gamepad-nav) .banner-btn:focus .banner-count,
   :global(:root.gamepad-nav) .banner-bar:focus .banner-count {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .panel-btn:not(:disabled):focus,
   :global(:root.tv) .detail-action-btn:not(:disabled):focus,
@@ -1203,7 +1203,7 @@
   :global(:root.gamepad-nav) .row-hit:focus {
     outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
 

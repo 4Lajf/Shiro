@@ -290,15 +290,20 @@
     transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), filter 0.1s ease;
   }
   .seekbar:hover .thumb,
-  .seekbar:active .thumb,
+  .seekbar:active .thumb {
+    transform: scale(0.72);
+  }
   .seekbar:focus-visible .thumb {
     transform: scale(0.72);
   }
   .seekbar:hover .thumb.active,
   .seekbar:active .thumb.active,
-  .seekbar:focus-visible .thumb.active,
   .seekbar:not(.chapters):hover .thumb,
-  .seekbar:not(.chapters):active .thumb,
+  .seekbar:not(.chapters):active .thumb {
+    transform: scale(1);
+    filter: brightness(120%);
+  }
+  .seekbar:focus-visible .thumb.active,
   .seekbar:not(.chapters):focus-visible .thumb {
     transform: scale(1);
     filter: brightness(120%);
@@ -387,8 +392,8 @@
   :global(:root.gamepad-nav) .seekbar:focus .thumb {
     transform: scale(1);
     filter: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    box-shadow: 0 0 0 0.25rem var(--tv-ink-focus, #0e1015), 0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.75) !important;
+    background: var(--tv-surface-focus) !important;
+    box-shadow: 0 0 0 0.25rem var(--tv-ink-focus), 0 0.4rem 1.4rem hsla(var(--black-color-hsl), 0.75) !important;
   }
   :global(:root.tv) .seekbar:focus .hover-container,
   :global(:root.gamepad-nav) .seekbar:focus .hover-container {

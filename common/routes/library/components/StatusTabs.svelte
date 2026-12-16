@@ -158,7 +158,7 @@
   }
   :global(:root.tv) .status-tab:focus .tab-count,
   :global(:root.gamepad-nav) .status-tab:focus .tab-count {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     opacity: 0.8;
   }
   .status-tab.empty:not(.active) {
@@ -215,11 +215,16 @@
     border-radius: 0.4rem !important;
     font-size: 13px !important;
     font-weight: 600;
-    scale: 1 !important;
+    transform: scale(1);
     transition: background-color 0.16s ease, color 0.16s ease, transform 95ms ease;
   }
   :global(:root.phone) .status-tab:not(:disabled):active {
     transform: scale(0.95);
+  }
+  @media (hover: hover) and (max-width: 768px) {
+    .status-tab:hover {
+      scale: 1 !important;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     :global(:root.phone) .status-tab:not(:disabled):active {
@@ -234,14 +239,16 @@
     bottom: -4px;
     left: 0;
   }
-  :global(:root.phone) .status-tab:not(.active) {
+  :global(:root.phone:not(.gamepad-nav)) .status-tab:not(.active):not(:active),
+  :global(:root.phone.gamepad-nav) .status-tab:not(.active):not(:focus):not(:active) {
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
     color: hsla(var(--white-color-hsl), 0.78);
   }
   :global(:root.phone) .status-tab.empty:not(.active) {
     opacity: 0.74;
   }
-  :global(:root.phone) .status-tab.active {
+  :global(:root.phone:not(.gamepad-nav)) .status-tab.active:not(:active),
+  :global(:root.phone.gamepad-nav) .status-tab.active:not(:focus):not(:active) {
     background: var(--gray-color-light) !important;
     color: hsl(var(--white-color-hsl));
   }

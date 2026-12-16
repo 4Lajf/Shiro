@@ -5,7 +5,7 @@
 
   let _click = () => {}
   export { _click as click }
-  export let confirmClass = 'btn-secondary text-dark font-weight-bold border-0'
+  export let confirmClass = 'ui-btn ui-btn-primary font-weight-bold'
   export let confirmText = 'Confirm'
   export let confirmIcon = Check
   export let cancelClass = ''
@@ -24,7 +24,7 @@
   $: progress = (timeRemaining / (timeout || 1)) * 100
   $: reversed = actionClass.split(/\s+/).includes('flex-row-reverse')
 
-  const CLAZZ_TYPES = ['btn-primary', 'btn-secondary', 'btn-success', 'btn-danger', 'text-primary', 'text-secondary', 'text-success', 'text-danger', 'text-muted', 'text-white']
+  const CLAZZ_TYPES = ['btn-primary', 'btn-secondary', 'btn-success', 'btn-danger', 'btn-danger-dim', 'ui-btn-primary', 'ui-btn-quiet', 'ui-btn-ghost', 'ui-btn-danger', 'ui-btn-danger-quiet', 'text-dark', 'text-primary', 'text-secondary', 'text-success', 'text-danger', 'text-muted', 'text-white']
   /**
    * Removes button type classes from a base class list when the component already defines its own button type.
    *
@@ -76,14 +76,18 @@
     {#if confirmIcon}
       <svelte:component this={confirmIcon} size='2rem' strokeWidth='3'/>
     {/if}
-    <span class:ml-5={confirmIcon} class:d-none={!confirmText}>{confirmText}</span>
+    {#if confirmText}
+      <span class:ml-5={confirmIcon && !confirmClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{confirmText}</span>
+    {/if}
     <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.max((progress - 50) * 2, 0) : Math.min(progress * 2, 100)}%'></div>
   </button>
   <button type='button' class='{sanitize($$restProps.class, cancelClass)} {!cancelClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {cancelClass.replace(`w-auto`, ``)}' {disabled} use:click={cleanup}>
     {#if cancelIcon}
       <svelte:component this={cancelIcon} size='2rem' strokeWidth='3'/>
     {/if}
-    <span class:ml-5={cancelIcon} class:d-none={!cancelText}>{cancelText}</span>
+    {#if cancelText}
+      <span class:ml-5={cancelIcon && !cancelClass.includes('ui-btn') && !($$restProps.class || '').includes('ui-btn')}>{cancelText}</span>
+    {/if}
     <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.min(progress * 2, 100) : Math.max((progress - 50) * 2, 0)}%'></div>
   </button>
 </div>

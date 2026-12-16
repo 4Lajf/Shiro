@@ -153,7 +153,7 @@
   :global(:root.tv) .col-head-btn:focus .date,
   :global(:root.gamepad-nav) .col-head-btn:focus .label,
   :global(:root.gamepad-nav) .col-head-btn:focus .date {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   .label {
     font-size: 1.5rem;

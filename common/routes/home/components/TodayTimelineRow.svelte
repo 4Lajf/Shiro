@@ -357,7 +357,7 @@
           {#if hasUpcoming}
             <div class='timeline-divider' bind:this={separatorEl}>
               <div class='divider-rail' aria-hidden='true'></div>
-              <button
+              <button data-focus-tier='none'
                 type='button'
                 class='divider-arrow-btn'
                 use:click={scrollToUpcoming}
@@ -407,7 +407,7 @@
                   {allAiredToday ? 'All aired for today' : 'Nothing is airing today'}
                 </div>
                 {#if allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
-                  <button
+                  <button data-focus-tier='pill'
                     type='button'
                     class='empty-schedule-btn d-flex flex-row align-items-center mt-auto w-full font-weight-medium text-muted'
                     use:click={allAiredToday ? (onTodayClick || onNextDay) : onNextDay}
@@ -423,7 +423,7 @@
           {#if hasUpcoming}
             <div class='timeline-divider' bind:this={separatorEl}>
               <div class='divider-rail' aria-hidden='true'></div>
-              <button
+              <button data-focus-tier='none'
                 type='button'
                 class='divider-arrow-btn'
                 use:click={scrollToUpcoming}
@@ -446,7 +446,7 @@
           {#if combineMode === 'today-with-catchUp' && hasCombinedCatchUp}
             <div class='timeline-divider' bind:this={catchUpSeparatorEl}>
               <div class='divider-rail' aria-hidden='true'></div>
-              <button
+              <button data-focus-tier='none'
                 type='button'
                 class='divider-arrow-btn'
                 use:click={scrollToCatchUp}
@@ -561,8 +561,8 @@
   :global(:root.tv) .empty-schedule-btn:focus,
   :global(:root.gamepad-nav) .empty-schedule-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .divider-arrow-btn:focus,
@@ -572,8 +572,8 @@
   }
   :global(:root.tv) .divider-arrow-btn:focus .divider-arrow-body,
   :global(:root.gamepad-nav) .divider-arrow-btn:focus .divider-arrow-body {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     transform: scale(1.06);
   }
   .seasonal-row > :global(*) {
@@ -672,7 +672,7 @@
   }
   .empty-schedule-btn:hover,
   .empty-schedule-btn:focus-visible,
-  .empty-today-card.clickable:hover .empty-schedule-btn {
+  :global(:root:not(.tv):not(.gamepad-nav)) .empty-today-card.clickable:hover .empty-schedule-btn {
     color: hsl(var(--white-color-hsl)) !important;
   }
   .empty-schedule-btn:focus:not(:focus-visible) {

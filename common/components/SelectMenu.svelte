@@ -199,7 +199,7 @@
 </script>
 
 <!-- A field the window focuses as it opens is that window's main control: a remote coming back into the window lands on it (review of 4 Dec). -->
-<button
+<button data-focus-tier='pill'
   bind:this={main}
   type='button'
   {id}
@@ -382,7 +382,7 @@
   :global(:root.phone) .menu-main.bg-dark-very-light:not(:disabled):active {
     background: var(--gray-color-light) !important;
   }
-  /* Native Android TV & desktop gamepad trigger focus (panel & row styles live in common/shiru.css under .menu-panel).
+  /* Native Android TV & desktop gamepad trigger focus (panel & row styles live in common/styles/primitives.css under .menu-panel).
      Fields never zoom on focus (R256), matching CustomDropdown and text inputs on one unified row. */
   :global(:root.tv) .menu-main,
   :global(:root.gamepad-nav) .menu-main {
@@ -391,8 +391,8 @@
   :global(:root.tv) .menu-main:not(:disabled):focus,
   :global(:root.gamepad-nav) .menu-main:not(:disabled):focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: none !important;
@@ -401,6 +401,6 @@
   :global(:root.tv) .menu-main:not(:disabled):focus :global(span),
   :global(:root.gamepad-nav) .menu-main:not(:disabled):focus :global(svg),
   :global(:root.gamepad-nav) .menu-main:not(:disabled):focus :global(span) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 </style>

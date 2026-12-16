@@ -391,8 +391,8 @@
   }
   .rm-close:active { transform: scale(0.92); background: var(--rm-key) !important; color: var(--rm-ink) !important; }
   @media (hover: hover) {
-    .rm-close:hover { background: var(--rm-key) !important; color: var(--rm-ink) !important; }
-    .rm-cast-pill:hover:not(:disabled) { background: var(--rm-key-press) !important; }
+    :global(:root:not(.tv):not(.gamepad-nav)) .rm-close:hover { background: var(--rm-key) !important; color: var(--rm-ink) !important; }
+    :global(:root:not(.tv):not(.gamepad-nav)) .rm-cast-pill:hover:not(:disabled) { background: var(--rm-key-press) !important; }
   }
 
   /* ---------- TV switcher ---------- */
@@ -420,7 +420,7 @@
     color: var(--rm-ink-dim) !important;
     transition: background-color var(--rm-tap) ease, color var(--rm-tap) ease;
   }
-  .rm-target.active {
+  .rm-target.active:not(:focus) {
     background: var(--rm-key-press) !important;
     color: var(--rm-ink) !important;
   }
@@ -516,14 +516,18 @@
   .rm-dir.is-right { clip-path: polygon(50% 50%, 100% 0, 100% 100%); align-items: center;     justify-content: flex-end;   padding-right: var(--pad) !important; }
   .rm-dir.is-down  { clip-path: polygon(50% 50%, 100% 100%, 0 100%); align-items: flex-end;   justify-content: center;     padding-bottom: var(--pad) !important; }
   .rm-dir.is-left  { clip-path: polygon(50% 50%, 0 100%, 0 0);       align-items: center;     justify-content: flex-start; padding-left: var(--pad) !important; }
-  .rm-dir:active:not(:disabled),
-  .rm-dir:focus-visible {
+  .rm-dir:active:not(:disabled) {
+    outline: none;
+    background: var(--rm-key-press) !important;
+    color: var(--rm-ink) !important;
+  }
+  :global(:root:not(.tv):not(.gamepad-nav)) .rm-dir:focus-visible {
     outline: none;
     background: var(--rm-key-press) !important;
     color: var(--rm-ink) !important;
   }
   @media (hover: hover) {
-    .rm-dir:hover:not(:disabled) { color: var(--rm-ink) !important; }
+    :global(:root:not(.tv):not(.gamepad-nav)) .rm-dir:hover:not(:disabled) { color: var(--rm-ink) !important; }
   }
 
   .rm-ok {
@@ -646,7 +650,8 @@
     transition: background-color var(--rm-tap) ease;
   }
   .rm-rocker button + button { box-shadow: inset 1px 0 0 var(--rm-edge); }
-  .rm-rocker .rm-mute { flex: 0 0 48px; color: var(--rm-ink-dim) !important; }
+  .rm-rocker .rm-mute { flex: 0 0 48px; }
+  .rm-rocker .rm-mute:not(:focus) { color: var(--rm-ink-dim) !important; }
   .rm-rocker button:active:not(:disabled) { background: var(--rm-key-press) !important; color: var(--rm-ink) !important; }
 
   /* ---------- Short screens (360x640 and similar) ---------- */

@@ -433,7 +433,7 @@
             <span class='inline-tag-chip select-all'>{tag.name}</span>
           {/each}
           {#if allTags || hiddenChipCount > 0}
-            <button
+            <button data-focus-tier='pill'
               type='button'
               class='chip-more not-reactive pointer'
               style:min-width={moreBtnMinPx ? `${moreBtnMinPx}px` : undefined}
@@ -460,7 +460,7 @@
                   {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
                   {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
                   {#if blurred}
-                    <button type='button' class='tag-row spoiler pointer' title='Spoiler tag' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+                    <button data-focus-tier='pill' type='button' class='tag-row spoiler pointer' title='Spoiler tag' aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
                       <EyeOff size='1.25rem' class='spoiler-icon' />
                       <span class='tag-name text-spoiler'>{tag.name}</span>
                     </button>
@@ -511,14 +511,14 @@
               <div class='row-label'>Links</div>
               <div class='row-chips'>
                 {#each links as link (link.url)}
-                  <button type='button' class='link pointer' title={`Open ${link.label}`} use:click={() => COMMON.openURI(link.url)}>{link.label}</button>
+                  <button data-focus-tier='pill' type='button' class='link pointer' title={`Open ${link.label}`} use:click={() => COMMON.openURI(link.url)}>{link.label}</button>
                 {/each}
               </div>
             </div>
           {/if}
         </div>
       {/if}
-      <button type='button' class='more-toggle not-reactive pointer d-flex align-items-center justify-content-center w-full' class:split={more || hasTop} aria-expanded={more} aria-controls='about-more' use:click={() => { more = !more }}>
+      <button data-focus-tier='pill' type='button' class='more-toggle not-reactive pointer d-flex align-items-center justify-content-center w-full' class:split={more || hasTop} aria-expanded={more} aria-controls='about-more' use:click={() => { more = !more }}>
         <span>{more ? 'Less details' : 'More details'}</span>
         <span class='chevron d-inline-flex' class:up={more} aria-hidden='true'><ChevronDown size='1.5rem' /></span>
       </button>
@@ -928,8 +928,8 @@
   :global(:root.gamepad-nav) .more-toggle:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .chip-more:focus :global(svg),
@@ -940,7 +940,7 @@
   :global(:root.gamepad-nav) .tag-row.spoiler:focus :global(svg),
   :global(:root.gamepad-nav) .link:focus :global(svg),
   :global(:root.gamepad-nav) .more-toggle:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     opacity: 1;
   }
   @media (hover: none) and (pointer: none) {

@@ -761,8 +761,8 @@
     background: hsla(var(--white-color-hsl), 0.86);
     color: hsl(var(--dark-color-hsl));
   }
-  .hud-btn:focus:not(:focus-visible),
-  .hud-reveal-btn:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .hud-btn:focus:not(:focus-visible),
+  :global(:root:not(.tv):not(.gamepad-nav)) .hud-reveal-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }

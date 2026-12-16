@@ -36,156 +36,28 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { WebSocketServer } from 'ws'
-import WebTorrent from '../client/node_modules/webtorrent/index.js'
-import { Server as TrackerServer } from '../client/node_modules/bittorrent-tracker/index.js'
-import { createWatchRoomRouter } from '../watch-worker/src/index.js'
+import {
+  REPO_ROOT,
+  sleep,
+  until,
+  freePort,
+  findAppCdpTarget,
+  ensureTestVideo,
+  startLocalSeeder,
+  startLocalW2GRelayServer,
+  patchGeneralSettings,
+  seedOfflineLibrary
+} from './e2e-offline-seeds.mjs'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = join(__dirname, '..')
 const ELECTRON_MAIN = join(REPO_ROOT, 'electron', 'build', 'main.js')
 const ELECTRON_EXE = process.platform === 'win32'
   ? join(REPO_ROOT, 'electron', 'node_modules', 'electron', 'dist', 'electron.exe')
   : join(REPO_ROOT, 'electron', 'node_modules', 'electron', 'dist', 'electron')
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-async function until (label, fn, ms = 25000, step = 150) {
-  const t0 = Date.now()
-  let last
-  while (true) {
-    last = await fn()
-    if (last) return last
-    if (Date.now() - t0 > ms) throw new Error(`TIMEOUT: ${label} (last=${JSON.stringify(last)})`)
-    await sleep(step)
-  }
-}
-
-function freePort () {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
-}
-
-function ensureTestVideo (workDir) {
-  const envPath = process.env.SHIRU_E2E_VIDEO
-  const out = (envPath && existsSync(envPath)) ? envPath : join(workDir, 'shiru-e2e-app-24fps.mkv')
-  if (!existsSync(out)) {
-    execFileSync('ffmpeg', [
-      '-y', '-hide_banner', '-loglevel', 'error',
-      '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=20',
-      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20',
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '24',
-      '-c:a', 'aac', '-b:a', '64k',
-      out
-    ], { stdio: 'inherit' })
-  }
-  // Sibling .ass sidecar subtitle for Remote Host subtitle streaming E2E
-  const assPath = out.replace(/\.[^.]+$/, '.ass')
-  if (!existsSync(assPath)) {
-    writeFileSync(assPath, [
-      '[Script Info]',
-      'Title: Shiru E2E Sidecar',
-      'ScriptType: v4.00+',
-      '',
-      '[V4+ Styles]',
-      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-      'Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1',
-      '',
-      '[Events]',
-      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-      'Dialogue: 0,0:00:00.00,0:00:15.00,Default,,0,0,0,,Shiru E2E Remote Sidecar Subtitle'
-    ].join('\n'), 'utf8')
-  }
-  return out
-}
-
-async function startLocalSeeder (workDir) {
-  const tracker = new TrackerServer({ udp: false, http: true, ws: true, stats: false })
-  await new Promise((resolve, reject) => {
-    tracker.on('error', reject)
-    tracker.listen(0, '127.0.0.1', resolve)
-  })
-  const port = tracker.http.address().port
-  const httpUrl = `http://127.0.0.1:${port}/announce`
-  const seedDir = join(workDir, 'seed')
-  mkdirSync(seedDir, { recursive: true })
-  const fileName = '[E2EOffline] Cowboy Bebop - 01 [720p].mkv'
-  const filePath = join(seedDir, fileName)
-  writeFileSync(filePath, Buffer.alloc(1024 * 1024, 0x33))
-  const fileName2 = '[E2EOffline] Sousou no Frieren - 01 [720p].mkv'
-  const filePath2 = join(seedDir, fileName2)
-  writeFileSync(filePath2, Buffer.alloc(512 * 1024, 0x44))
-  const wt = new WebTorrent({ dht: false, lsd: false, webSeeds: false })
-  const torrent = await new Promise((resolve, reject) => {
-    wt.on('error', reject)
-    wt.seed(filePath, { name: fileName, announce: [httpUrl], announceList: [[httpUrl]] }, resolve)
-  })
-  const torrent2 = await new Promise((resolve, reject) => {
-    wt.on('error', reject)
-    wt.seed(filePath2, { name: fileName2, announce: [httpUrl], announceList: [[httpUrl]] }, resolve)
-  })
-  return {
-    infoHash: torrent.infoHash,
-    magnetURI: torrent.magnetURI,
-    infoHash2: torrent2.infoHash,
-    magnetURI2: torrent2.magnetURI,
-    httpUrl,
-    fileName,
-    fileName2,
-    stop: async () => {
-      await new Promise((r) => wt.destroy(r))
-      await new Promise((r) => tracker.close(r))
-    }
-  }
-}
-
-function startLocalW2GRelay () {
-  const rooms = new Map()
-  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
-  wss.on('connection', (ws, req) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1')
-    const roomId = url.pathname.replace(/^\/room\//, '').toLowerCase()
-    let room = rooms.get(roomId)
-    if (!room) {
-      room = createWatchRoomRouter()
-      rooms.set(roomId, room)
-    }
-    const serverSide = {
-      readyState: 1,
-      send: (raw) => { if (ws.readyState === 1) ws.send(raw) }
-    }
-    room.addSocket(serverSide)
-    ws.on('message', (buf) => room.handleMessage(serverSide, String(buf)))
-    ws.on('close', () => {
-      serverSide.readyState = 3
-      room.dropSocket(serverSide)
-    })
-  })
-  return new Promise((resolve) => wss.once('listening', () => resolve({
-    port: wss.address().port,
-    close: () => new Promise((r) => wss.close(r))
-  })))
-}
-
 async function connectCDP (port, label) {
-  const target = await until(`${label} CDP page`, async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null)
-    if (!res?.ok) return null
-    const list = await res.json()
-    return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl && String(t.url || '').includes('app.html')) || null
-  }, 30000, 250)
+  const target = await findAppCdpTarget(port, label)
 
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
@@ -382,34 +254,6 @@ async function launchElectron ({ name, dir, libraryRoot, relayPort, skipFirstLau
   return { cdp, stop }
 }
 
-async function patchGeneralSettings (cdp, patch) {
-  await cdp.evBlock(`
-    const patch = ${JSON.stringify(patch)};
-    const dbs = await indexedDB.databases();
-    for (const info of dbs) {
-      if (!info?.name) continue;
-      await new Promise((resolve) => {
-        const req = indexedDB.open(info.name);
-        req.onsuccess = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains('general')) { db.close(); return resolve() }
-          const tx = db.transaction('general', 'readwrite');
-          const store = tx.objectStore('general');
-          const g = store.get('settings');
-          g.onsuccess = () => {
-            const cur = g.result;
-            const prevVal = cur && typeof cur === 'object' && 'value' in cur ? (cur.value || {}) : {};
-            store.put({ key: 'settings', value: { ...prevVal, ...patch } });
-          };
-          tx.oncomplete = () => { db.close(); resolve() };
-          tx.onerror = () => { db.close(); resolve() };
-        };
-        req.onerror = () => resolve();
-      });
-    }
-  `)
-}
-
 async function clickSidebar (cdp, label) {
   const pt = await cdp.evBlock(`
     const want = ${JSON.stringify(label.toLowerCase())};
@@ -428,77 +272,6 @@ async function clickSidebar (cdp, label) {
   await sleep(450)
 }
 
-async function seedOfflineLibrary (cdp) {
-  const nowSec = Math.floor(Date.now() / 1000)
-  const payload = {
-    version: 1,
-    entries: {
-      '154587': {
-        mediaId: 154587,
-        status: 'CURRENT',
-        progress: 4,
-        score: 9,
-        repeat: 0,
-        notes: 'With Sarah',
-        notesAt: nowSec,
-        updatedAt: nowSec,
-        meta: {
-          id: 154587,
-          title: { userPreferred: 'Sousou no Frieren', romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End" },
-          episodes: 28,
-          status: 'FINISHED',
-          format: 'TV',
-          duration: 24,
-          coverImage: { medium: './no_image_cover.jpg', color: '#445566' }
-        }
-      },
-      '130003': {
-        mediaId: 130003,
-        status: 'PLANNING',
-        progress: 0,
-        score: 0,
-        repeat: 0,
-        notes: '',
-        updatedAt: nowSec - 60,
-        meta: {
-          id: 130003,
-          title: { userPreferred: 'Bocchi the Rock!', romaji: 'Bocchi the Rock!', english: 'BOCCHI THE ROCK!' },
-          episodes: 12,
-          status: 'FINISHED',
-          format: 'TV',
-          duration: 24,
-          coverImage: { medium: './no_image_cover.jpg', color: '#554466' }
-        }
-      },
-      '1': {
-        mediaId: 1,
-        status: 'CURRENT',
-        progress: 2,
-        score: 8.5,
-        repeat: 0,
-        notes: '',
-        updatedAt: nowSec - 120,
-        meta: {
-          id: 1,
-          title: { userPreferred: 'Cowboy Bebop', romaji: 'Cowboy Bebop', english: 'Cowboy Bebop' },
-          episodes: 26,
-          status: 'FINISHED',
-          format: 'TV',
-          duration: 24,
-          coverImage: { medium: './no_image_cover.jpg', color: '#334455' }
-        }
-      }
-    },
-    deleted: {},
-    clearedAt: 0
-  }
-  await cdp.evBlock(`
-    localStorage.setItem('shiru.localList', ${JSON.stringify(JSON.stringify(payload))});
-    localStorage.removeItem('shiru-watch-calendar-v1');
-    localStorage.removeItem('shiru-schedule-view');
-  `)
-}
-
 async function main () {
   assert.ok(existsSync(ELECTRON_EXE), `Electron binary missing at ${ELECTRON_EXE}`)
   assert.ok(existsSync(ELECTRON_MAIN), `Electron build missing at ${ELECTRON_MAIN} (run: pnpm --filter shiru web:build)`)
@@ -513,7 +286,7 @@ async function main () {
   try {
     const videoPath = ensureTestVideo(workDir)
     seeder = await startLocalSeeder(workDir)
-    relay = await startLocalW2GRelay()
+    relay = await startLocalW2GRelayServer()
     console.log(`Offline full-app E2E servers ready: tracker=${seeder.httpUrl}, relay=ws://127.0.0.1:${relay.port}`)
 
     // 1. Windowed FirstLaunchSetupModal viewport fit & Skip dismissal
@@ -844,7 +617,7 @@ async function main () {
     await cdp.clickText('.plan-dialog .pick', 'Frieren')
     await sleep(250)
     await cdp.assertDesignTokens('WatchPlanModal')
-    await cdp.clickText('.plan-dialog .seg-btn', 'One-time')
+    await cdp.clickText('.plan-dialog .ui-seg-btn', 'One-time')
     await sleep(200)
     await cdp.ev(`document.querySelector('.plan-dialog .once-date button')?.click()`)
     await sleep(200)
@@ -860,7 +633,7 @@ async function main () {
     await until('WatchPlanModal reopen', () => cdp.ev(`!!document.querySelector('.plan-dialog[role="dialog"] .pick')`), 5000, 150)
     await cdp.clickText('.plan-dialog .pick', 'Frieren')
     await sleep(250)
-    await cdp.clickText('.plan-dialog .seg-btn', 'One-time')
+    await cdp.clickText('.plan-dialog .ui-seg-btn', 'One-time')
     await sleep(200)
     // Both Anytime and Any episodes default to on; turn Anytime off so Frieren is a timed session for the ordering check below
     const defaultToggles = await cdp.evBlock(`
@@ -875,7 +648,7 @@ async function main () {
     assert.equal(defaultToggles.anyEp, 'true', 'WatchPlanModal defaults Episodes per session to Any')
     await sleep(150)
     await cdp.evBlock(`
-      const btn = document.querySelector('.plan-dialog .plan-btn.primary');
+      const btn = document.querySelector('.plan-dialog .ui-btn-primary');
       if (!btn || btn.disabled) throw new Error('WatchPlanModal Save disabled');
       btn.click();
     `)
@@ -892,7 +665,7 @@ async function main () {
     `)
     await sleep(200)
     await cdp.evBlock(`
-      const btn = document.querySelector('.plan-dialog .plan-btn.primary');
+      const btn = document.querySelector('.plan-dialog .ui-btn-primary');
       if (!btn || btn.disabled) throw new Error('WatchPlanModal Save 2 disabled');
       btn.click();
     `)
@@ -1371,8 +1144,8 @@ async function main () {
     const bpRoutes = ['Home', 'Schedule', 'Library', 'Search', 'Lobby']
     const desktopBps = [
       { name: '1440', w: 1440, h: 900 },
-      { name: '760', w: 760, h: 800 },
-      { name: '540', w: 540, h: 800 }
+      { name: '1024', w: 1024, h: 800 },
+      { name: '770', w: 770, h: 800 }
     ]
     for (const routeName of bpRoutes) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })

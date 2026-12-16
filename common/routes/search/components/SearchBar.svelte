@@ -798,7 +798,7 @@
             {@const matchingBadges = filteredBadges.filter(badge => badge.key === key)}
             {#each matchingBadges as badge}
               {#if badge.key === key && (badge.key !== 'hideStatus' && badge.key !== 'showStatus' && (search.userList || badge.key !== 'title')) && !(badge.key === 'sort' && badge.value === 'TRENDING_DESC')}
-                <div use:click={() => removeBadge(badge)} title='Remove Filter' class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center my-2' style='max-width: 60vw' class:bg-dark-light={!badge.key.includes('_not')} class:bg-danger-very-dim={badge.key.includes('_not')}>
+                <div use:click={() => removeBadge(badge)} title='Remove Filter' class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center' style='max-width: 60vw; margin-top: 0.2rem; margin-bottom: 0.2rem;' class:bg-dark-light={!badge.key.includes('_not')} class:bg-danger-very-dim={badge.key.includes('_not')}>
                   <svelte:component this={badge.key === 'genre' ? genreIcons[badge.value] || badgeDisplayNames[badge.key] : badgeDisplayNames[badge.key]} class='mr-5 square-scale-18'/>
                   <span class='text-truncate'>{badge.key === 'sort' ? getSortDisplayName(badge.value) : (badge.key === 'format' || badge.key === 'format_not') ? getFormatDisplayName(badge.value) : (badge.key === 'hideMyAnime' ? 'Hide My Anime' : badge.key === 'showMyAnime' ? 'Show My Anime' : badge.key === 'hideSubs' ? 'Dubbed' : ('' + badge.value).replace(/_/g, ' ').toLowerCase())}</span>
                   <button on:click={() => removeBadge(badge)} class='pointer bg-transparent border-0 icon text-white position-relative pl-0 pr-0 pt-0 x-filter d-flex align-items-center z-1' type='button' tabindex='-1'><X size='1.3rem' strokeWidth='3'/></button>
@@ -1392,27 +1392,27 @@
   :global(:root.tv) .title-input:focus,
   :global(:root.gamepad-nav) .title-input:focus {
     outline: none !important;
-    background-color: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    caret-color: var(--tv-ink-focus, #0e1015) !important;
+    background-color: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
+    caret-color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: none !important;
   }
   :global(:root.tv) .title-input:focus::placeholder,
   :global(:root.gamepad-nav) .title-input:focus::placeholder {
-    color: rgba(14, 16, 21, 0.56) !important;
+    color: var(--tv-ink-focus-faint) !important;
     opacity: 1 !important;
   }
   :global(:root.tv) .input-group:focus-within > :global(svg),
   :global(:root.gamepad-nav) .input-group:focus-within > :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .badge:focus,
   :global(:root.gamepad-nav) .badge:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .badge:focus :global(svg),
@@ -1421,7 +1421,7 @@
   :global(:root.gamepad-nav) .badge:focus :global(svg),
   :global(:root.gamepad-nav) .badge:focus :global(span),
   :global(:root.gamepad-nav) .badge:focus .x-filter {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .row-icon.pointer,
   :global(:root.gamepad-nav) .row-icon.pointer {
@@ -1432,13 +1432,13 @@
   :global(:root.gamepad-nav) .row-icon.pointer:focus {
     outline: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: none !important;
   }
   :global(:root.tv) .row-icon.pointer:focus :global(svg),
   :global(:root.gamepad-nav) .row-icon.pointer:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 </style>

@@ -350,7 +350,7 @@
           {/if}
         </button>
       {:else if $phoneLayout && !emptyCalendar && hasNotedShows}
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='form-control control pointer bg-dark-light icon-control phone-filter-btn'
           class:filter-on={filtered}
@@ -362,7 +362,7 @@
         </button>
       {:else if !$phoneLayout && !emptyCalendar}
         {#if !SUPPORTS.isTV}
-          <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
+          <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
             <Copy size='1.5rem' /><span>Copy</span>
           </button>
         {/if}
@@ -416,7 +416,7 @@
     {#if emptyCalendar}
       <div class='cal-empty d-flex flex-column align-items-center text-center'>
         <div class='cal-empty-title'>Nothing on your calendar yet</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
+        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' data-dpad-entry on:click={addToCalendar}>Add to calendar</button>
       </div>
     {:else if airing && $weekStatus === 'loading' && !$weekColumns.length}
       {#if $phoneLayout}
@@ -445,15 +445,15 @@
         </div>
       {/if}
     {:else if airing && $weekStatus === 'error'}
-      <div class='py-40 text-center px-10'>
+      <div class='py-20 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
         <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' use:click={refresh} disabled={loading}>Try again</button>
+        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' use:click={refresh} disabled={loading}>Try again</button>
       </div>
     {:else if airing && $weekListMode === 'show' && !Helper.hasList()}
-      <div class='text-muted py-40 text-center'>
+      <div class='text-muted py-20 text-center'>
         <div class='mb-15'>Add shows to your list or sign in to see your schedule here.</div>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 cal-empty-btn tv-focus-cta' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        <button type='button' class='ui-btn ui-btn-primary font-weight-bold cal-empty-btn' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if $phoneLayout && phoneActiveColumn}
       <div class='phone-day-timeline flex-1 min-h-0' class:loading>
@@ -681,7 +681,8 @@
     border-radius: 0.4rem !important;
     font-size: 12.5px !important;
   }
-  :global(:root.phone) .mode-tab:not(.active) {
+  :global(:root.phone:not(.gamepad-nav)) .mode-tab:not(.active),
+  :global(:root.phone.gamepad-nav) .mode-tab:not(.active):not(:focus) {
     background: var(--dark-color-light) !important;
   }
   :global(:root.phone) .week-nav {
@@ -694,14 +695,17 @@
   :global(:root.phone) .week-nav .control {
     height: 36px !important;
     min-height: 36px !important;
-    border: 0 !important;
     border-radius: 0.4rem !important;
-    background: var(--dark-color-light) !important;
-    box-shadow: none !important;
     font-size: 12.5px !important;
     font-weight: 600;
     padding: 0 10px !important;
     flex-shrink: 0;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .week-nav .control,
+  :global(:root.phone.gamepad-nav) .week-nav .control:not(:focus) {
+    border: 0 !important;
+    background: var(--dark-color-light) !important;
+    box-shadow: none !important;
   }
   :global(:root.phone) .week-nav .icon-control {
     width: 36px !important;
@@ -980,8 +984,11 @@
     height: 36px !important;
     min-height: 36px !important;
     padding: 0 !important;
-    border: 0 !important;
     border-radius: 0.4rem !important;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .phone-cal-add:not(:active),
+  :global(:root.phone.gamepad-nav) .phone-cal-add:not(:focus):not(:active) {
+    border: 0 !important;
     background: var(--dark-color-light) !important;
     color: hsl(var(--white-color-hsl)) !important;
     box-shadow: none !important;
@@ -989,7 +996,8 @@
   :global(:root.phone) .phone-cal-add:active {
     background: var(--gray-color-light) !important;
   }
-  :global(:root.phone) .phone-filter-btn.filter-on {
+  :global(:root.phone:not(.gamepad-nav)) .phone-filter-btn.filter-on,
+  :global(:root.phone.gamepad-nav) .phone-filter-btn.filter-on:not(:focus) {
     background: var(--gray-color-light) !important;
     color: hsl(var(--white-color-hsl)) !important;
   }

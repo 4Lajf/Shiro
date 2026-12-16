@@ -274,8 +274,8 @@
     height: 3.6rem;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
-  .air-close:hover,
-  .air-close:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-close:hover,
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-close:focus-visible {
     background-color: hsla(var(--white-color-hsl), 0.1) !important;
     color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
@@ -299,8 +299,8 @@
     color: hsla(var(--white-color-hsl), 0.6);
     border-radius: 0.6rem;
   }
-  .air-earlier:hover:not(:disabled),
-  .air-earlier:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-earlier:hover:not(:disabled),
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-earlier:focus-visible {
     background: hsla(var(--white-color-hsl), 0.09);
     color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
@@ -443,8 +443,8 @@
     white-space: nowrap;
     transition: background-color 0.15s ease, color 0.15s ease;
   }
-  .air-break-link:hover,
-  .air-break-link:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-break-link:hover,
+  :global(:root:not(.tv):not(.gamepad-nav)) .air-break-link:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
     color: hsl(var(--white-color-hsl));
     box-shadow: none !important;
@@ -493,10 +493,10 @@
     padding: 2rem 1rem;
     text-align: center;
   }
-  /* Native Android TV Tier 5 row focus (button focus uses shared .tv-focus-pill in common/css.css). */
+  /* Native Android TV Tier 5 row focus (button focus uses shared .tv-focus-pill in common/styles/platforms.css). */
   :global(:root.tv) .air-row:focus-within,
   :global(:root.gamepad-nav) .air-row:focus-within {
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .air-day:focus,

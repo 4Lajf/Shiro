@@ -99,12 +99,12 @@
     color: var(--highlight-color);
   }
   @media (hover: hover) and (pointer: fine) {
-    .nav-link:hover:not(.drawer) > span:not(.nav-link-text),
-    .nav-link.drawer:hover {
+    :global(:root:not(.tv):not(.gamepad-nav)) .nav-link:hover:not(.drawer) > span:not(.nav-link-text),
+    :global(:root:not(.tv):not(.gamepad-nav)) .nav-link.drawer:hover {
       background: var(--gray-color-light);
       color: var(--highlight-color) !important;
     }
-    .nav-link.drawer:hover > span {
+    :global(:root:not(.tv):not(.gamepad-nav)) .nav-link.drawer:hover > span {
       color: var(--highlight-color) !important;
     }
   }
@@ -112,25 +112,25 @@
   :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
     box-shadow: inset 0 0 0 .4rem var(--white-color);
   }
-  .nav-link.drawer:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .nav-link.drawer:focus-visible {
     background: var(--gray-color-light);
     color: var(--highlight-color) !important;
   }
-  .nav-link.drawer:focus-visible > span {
+  :global(:root:not(.tv):not(.gamepad-nav)) .nav-link.drawer:focus-visible > span {
     color: var(--highlight-color) !important;
   }
   /* Native TV & gamepad focus: solid-white surface + dark ink (WebView 80-85 safe `:focus`, never `:focus-visible`). */
   :global(:root.tv) .nav-link.drawer:focus,
   :global(:root.gamepad-nav) .nav-link.drawer:focus {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .nav-link.drawer:focus > span,
   :global(:root.gamepad-nav) .nav-link.drawer:focus > span {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
-  .nav-link:focus-visible:not(.nav-link-text) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .nav-link:focus-visible:not(.nav-link-text) {
     outline: none !important;
     box-shadow: none !important;
   }
@@ -199,8 +199,11 @@
     min-width: 0 !important;
     gap: 3px;
     border-radius: 0.4rem !important;
-    background: transparent !important;
     transition: background-color 0.12s ease !important;
+  }
+  :global(:root.phone:not(.gamepad-nav) .navbar.phone-bottombar) .nav-link:not(.drawer):not(:active),
+  :global(:root.phone.gamepad-nav .navbar.phone-bottombar) .nav-link:not(.drawer):not(:focus):not(:active) {
+    background: transparent !important;
   }
   :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer):active {
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
@@ -213,8 +216,11 @@
     padding: 0 !important;
     margin: 0 !important;
     border-radius: 0.4rem !important;
-    background: transparent !important;
     transition: color 0.16s ease !important;
+  }
+  :global(:root.phone:not(.gamepad-nav) .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text),
+  :global(:root.phone.gamepad-nav .navbar.phone-bottombar) .nav-link:not(.drawer):not(:focus) > span:not(.nav-link-text) {
+    background: transparent !important;
   }
   :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(svg),
   :global(:root.phone .navbar.phone-bottombar) .nav-link:not(.drawer) > span:not(.nav-link-text) > :global(div) > :global(svg),

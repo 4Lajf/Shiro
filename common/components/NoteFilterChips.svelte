@@ -35,7 +35,7 @@
       </button>
     {/if}
     {#each items as item (item.key)}
-      <button type='button' class='m-sheet-chip' class:tinted={!!item.hue?.hex} class:active={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
+      <button type='button' class='m-sheet-chip' class:ui-note-chip={!!item.hue?.hex} class:tinted={!!item.hue?.hex} class:active={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
         <span class='m-sheet-chip-label'>{item.label}</span>
         <span class='m-sheet-chip-count'>{item.count}</span>
       </button>
@@ -49,17 +49,17 @@
   </div>
 {:else}
   <div class='note-filters d-flex align-items-center flex-shrink-0 {className}' role='group' aria-label='Filter by note'>
-    <button type='button' class='note-chip' class:on={activeFilter === 'all'} aria-pressed={activeFilter === 'all'} on:click={() => onSelect('all')}>All</button>
+    <button data-focus-tier='pill' type='button' class='note-chip' class:on={activeFilter === 'all'} aria-pressed={activeFilter === 'all'} on:click={() => onSelect('all')}>All</button>
     {#if showHasNote}
-      <button type='button' class='note-chip' class:on={activeFilter === 'has_note'} aria-pressed={activeFilter === 'has_note'} on:click={() => onSelect('has_note')}>Has note</button>
+      <button data-focus-tier='pill' type='button' class='note-chip' class:on={activeFilter === 'has_note'} aria-pressed={activeFilter === 'has_note'} on:click={() => onSelect('has_note')}>Has note</button>
     {/if}
     {#each items as item (item.key)}
-      <button type='button' class='note-chip tinted' class:on={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
+      <button data-focus-tier='pill' type='button' class='ui-note-chip note-chip tinted' class:on={activeFilter === `label:${item.key}`} style:--note-hue={item.hue?.hex} aria-pressed={activeFilter === `label:${item.key}`} on:click={() => onSelect(`label:${item.key}`)}>
         <span class='note-chip-label text-truncate'>{item.label}</span><span class='note-chip-count'>{item.count}</span>
       </button>
     {/each}
     {#if showNoNote}
-      <button type='button' class='note-chip' class:on={activeFilter === 'no_note'} aria-pressed={activeFilter === 'no_note'} on:click={() => onSelect('no_note')}>
+      <button data-focus-tier='pill' type='button' class='note-chip' class:on={activeFilter === 'no_note'} aria-pressed={activeFilter === 'no_note'} on:click={() => onSelect('no_note')}>
         {#if noNoteCount != null}
           <span class='note-chip-label'>No note</span><span class='note-chip-count'>{noNoteCount}</span>
         {:else}
@@ -82,8 +82,12 @@
   .note-filters::-webkit-scrollbar {
     display: none;
   }
+  :global(:root.tv) .note-filters .note-chip:not(:disabled):focus,
+  :global(:root.gamepad-nav) .note-filters .note-chip:not(:disabled):focus {
+    transform: none;
+  }
   .note-chip {
-    --note-hue: #919eb0;
+    --note-hue: var(--note-hue-default);
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -188,14 +192,14 @@
   :global(:root.tv) .note-chip:focus,
   :global(:root.gamepad-nav) .note-chip:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .note-chip:focus .note-chip-count,
   :global(:root.gamepad-nav) .note-chip:focus .note-chip-count {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     opacity: 0.8;
   }
   @media (hover: none) and (pointer: none) {
@@ -211,7 +215,7 @@
     gap: 8px;
   }
   .m-sheet-chip {
-    --note-hue: #919eb0;
+    --note-hue: var(--note-hue-default);
     position: relative;
     display: inline-flex;
     align-items: center;

@@ -761,7 +761,7 @@
 </script>
 
 <svelte:window on:keydown={windowEscape} />
-<div class='modal modal-full z-50' class:show={detailsOpen} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' role='button' bind:this={_modal}>
+<div class='modal modal-full z-50' class:show={detailsOpen} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' data-focus-keep-bg role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
       {#if $phoneLayout}
@@ -769,7 +769,7 @@
           <ArrowLeft size='22' strokeWidth='2.4' />
         </button>
       {:else}
-        <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
+        <button class='close pointer z-30 bg-dark-light right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
       {/if}
       <SmartImage class='w-full cover-img anime-details position-absolute' images={[
         staticMedia.bannerImage,
@@ -870,7 +870,7 @@
               {:else}
                 <div class='swap-pane' data-swap-pane='details' in:panelSwap={{ duration: 200, delay: 40, y: -6 }} out:panelSwap={{ duration: 140, y: 4, out: true }}>
                   {#if hasExistingNote}
-                    <button
+                    <button data-focus-tier='pill'
                       type='button'
                       class='details-note-bar not-reactive bg-dark-light w-full text-left pointer'
                       style:--note-hue={noteHue.hex}
@@ -970,7 +970,7 @@
               {#if filteredRelations.length}
                 <div class='relations-view-bar d-flex align-items-center mt-15 mb-5'>
                   <div class='relations-seg d-inline-flex' role='tablist' aria-label='Relations view'>
-                    <button
+                    <button data-focus-tier='flat'
                       type='button'
                       role='tab'
                       class='relations-seg-btn'
@@ -978,7 +978,7 @@
                       aria-selected={relationsViewMode === 'cards'}
                       on:click={() => { relationsViewMode = 'cards' }}
                     >Cards</button>
-                    <button
+                    <button data-focus-tier='flat'
                       type='button'
                       role='tab'
                       class='relations-seg-btn'
@@ -1008,7 +1008,7 @@
                           <ArrowRight size='1.6rem' class='text-muted' />
                         </div>
                       {/if}
-                      <button
+                      <button data-focus-tier='none'
                         type='button'
                         class='fg-node d-flex align-items-center text-left flex-shrink-0'
                         class:fg-current={node.isCurrent}
@@ -1038,7 +1038,7 @@
                       <div class='fg-branch-title text-muted font-weight-semi-bold'>Side Stories, Movies &amp; Spin-Offs</div>
                       <div class='fg-branches d-flex flex-wrap'>
                         {#each franchiseGraph.sideBranches as node (node.id)}
-                          <button
+                          <button data-focus-tier='none'
                             type='button'
                             class='fg-node fg-side-node d-flex align-items-center text-left'
                             on:click={() => modal.open(modal.ANIME_DETAILS, node.media)}
@@ -1275,14 +1275,17 @@
     color: hsla(var(--white-color-hsl), 0.85);
     transition: scale .2s ease, background-color .15s ease, color .15s ease;
   }
-  .icon-tray > :global(.btn:not([disabled]):hover), .icon-tray > :global(.btn:focus-visible),
-  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
-  .icon-tray :global(.more-opts-btn:hover), .icon-tray :global(.more-opts-btn:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.btn:not([disabled]):hover),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.btn:focus-visible),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray :global(.more-opts-btn:hover),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray :global(.more-opts-btn:focus-visible) {
     background: var(--dark-color-very-light) !important;
     color: hsl(var(--white-color-hsl));
   }
   .note-tray-btn.has-note {
-    color: var(--note-hue, #919eb0) !important;
+    color: var(--note-hue, var(--note-hue-default)) !important;
   }
 
   /* In-place crossfade + height-morph swap between Details metadata and inline Scoring editor (same grid cell, never stacked). */
@@ -1310,11 +1313,12 @@
     scale: 1 !important;
     transition: background-color .15s ease;
   }
-  .details-note-bar:hover, .details-note-bar:focus-visible {
+  :global(:root:not(.tv):not(.gamepad-nav)) .details-note-bar:hover,
+  :global(:root:not(.tv):not(.gamepad-nav)) .details-note-bar:focus-visible {
     background: var(--dark-color-very-light) !important;
   }
   .note-bar-icon {
-    color: var(--note-hue, #919eb0);
+    color: var(--note-hue, var(--note-hue-default));
   }
   .note-bar-copy {
     flex: 1 1 auto;
@@ -1352,7 +1356,7 @@
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .play .cta.btn-secondary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-primary-rest-bg) !important;
     color: #ffffff !important;
     border: 0 !important;
     opacity: 1 !important;
@@ -1360,7 +1364,7 @@
   :global(:root.tv) .play .cta.btn-secondary:focus,
   :global(:root.gamepad-nav) .play .cta.btn-secondary:focus {
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
     transform: scale(1.035) !important;
@@ -1380,8 +1384,8 @@
   :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus) {
     outline: none !important;
     border-radius: var(--base-border-radius, .4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
@@ -1392,25 +1396,25 @@
   :global(:root.gamepad-nav) .icon-tray > :global(.btn:focus svg),
   :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
   :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .details-note-bar:focus,
   :global(:root.gamepad-nav) .details-note-bar:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .details-note-bar:focus .note-bar-label,
   :global(:root.tv) .details-note-bar:focus .note-bar-edit,
   :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-label,
   :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-edit {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .details-note-bar:focus .note-bar-detail,
   :global(:root.gamepad-nav) .details-note-bar:focus .note-bar-detail {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
 
   .pair-cell {
@@ -1614,8 +1618,8 @@
     position: relative;
     z-index: 6;
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -1623,11 +1627,11 @@
   :global(:root.tv) .fg-node:focus .fg-order-pill,
   :global(:root.gamepad-nav) .fg-node:focus .fg-title,
   :global(:root.gamepad-nav) .fg-node:focus .fg-order-pill {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .fg-node:focus .fg-sub,
   :global(:root.gamepad-nav) .fg-node:focus .fg-sub {
-    color: rgba(14, 16, 21, 0.7) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   .fg-side-node {
     width: 22rem;
@@ -1822,6 +1826,12 @@
   :global(:root.tv) .modal.modal-full,
   :global(:root.tv) .modal.modal-full.show {
     transition: none !important;
+  }
+  :global(:root.tv) .modal.modal-full:focus,
+  :global(:root.gamepad-nav) .modal.modal-full:focus {
+    outline: none !important;
+    box-shadow: none !important;
+    background-color: var(--dm-modal-overlay-bg-color) !important;
   }
   /* Android Phone Full-Screen Details Sheet (:root.phone only): native bottom-up sheet slide. */
   :global(:root.phone) .modal.modal-full {
@@ -2070,8 +2080,8 @@
   :global(:root.tv) .relations-seg-btn:focus,
   :global(:root.gamepad-nav) .relations-seg-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   .phone-more-actions {

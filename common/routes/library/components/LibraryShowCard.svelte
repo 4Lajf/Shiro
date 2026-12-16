@@ -368,7 +368,7 @@
   :global(:root.tv) .library-row:focus,
   :global(:root.gamepad-nav) .library-row:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .library-row:focus .poster-ct :global(img),

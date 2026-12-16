@@ -371,15 +371,17 @@
     if (e?.detail > 0) e.currentTarget?.blur?.()
   }
 
-  function onLogFilterKey (e, index) {
+  async function onLogFilterKey (e, index) {
     if (SUPPORTS.isTV) return
     const next = nextLogFilterIndex(e.key, index)
     if (next < 0) return
     e.preventDefault()
     e.stopPropagation()
+    const tablist = e.currentTarget?.parentElement
     logFilter = LOG_FILTERS[next]
     lastLogId = 0
-    e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')?.[next]?.focus()
+    await tick()
+    tablist?.querySelectorAll('[role="tab"]')?.[next]?.focus()
   }
 
   function onWindowKey (e) {
@@ -1239,7 +1241,7 @@
       color: hsl(var(--white-color-hsl));
     }
     .sp-icon-btn.sp-icon-danger:hover:not(:disabled) {
-      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
+      background: var(--danger-surface-strong);
       color: var(--danger-ink);
     }
   }
@@ -1607,7 +1609,7 @@
   @media (hover: hover) {
     .sp-playlist-del:hover:not(:disabled) {
       color: var(--danger-ink);
-      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.65);
+      background: var(--danger-surface-strong);
     }
   }
   .sp-playlist-empty {
@@ -1915,14 +1917,14 @@
     cursor: default;
   }
   @media (hover: hover) {
-    .sp-inline-btn:hover:not(:disabled),
-    .sp-playlist-add-btn:hover:not(:disabled),
-    .sp-send-btn:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-inline-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-playlist-add-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-send-btn:hover:not(:disabled) {
       background: var(--gray-color-light) !important;
       color: hsl(var(--white-color-hsl)) !important;
     }
-    .sp-inline-btn.is-ready:hover:not(:disabled),
-    .sp-send-btn.is-ready:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-inline-btn.is-ready:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-send-btn.is-ready:hover:not(:disabled) {
       background-color: var(--gray-color-light) !important;
       background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
     }
@@ -2011,6 +2013,6 @@
   :global(:root.tv) .sp-lib-row:focus *,
   :global(:root.gamepad-nav) .sp-playlist-item:focus *,
   :global(:root.gamepad-nav) .sp-lib-row:focus * {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 </style>

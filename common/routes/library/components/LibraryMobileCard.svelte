@@ -211,7 +211,7 @@
 
   <div class='m-card-main'>
     <!-- Flat sibling hit-surface button so inner action buttons are never nested inside role="button" and pressing +/- never flashes the card. -->
-    <button
+    <button data-focus-tier='row'
       type='button'
       bind:this={cardHitEl}
       class='m-card-hit not-reactive'

@@ -87,7 +87,7 @@
 </script>
 
 <span class='d-flex px-20 align-items-center text-decoration-none release-head' use:deferredLoad on:focusin={() => { sectionVisible = true; ensureLoaded(activeSection) }}>
-  <button type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
+  <button data-focus-tier='pill' type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
   <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
@@ -153,8 +153,8 @@
   :global(:root.tv) .title-btn:focus,
   :global(:root.gamepad-nav) .title-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.phone) .release-head {

@@ -37,7 +37,7 @@
   })
 </script>
 
-<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-25 pb-25 pl-25 pr-25 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT}>
+<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark p-20 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT}>
   <div class='d-flex align-items-start justify-content-between gap-10 mb-10'>
     <p class='my-0 text-white font-scale-24 font-weight-semi-bold'>Minimize or Exit?</p>
     <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square d-flex align-items-center justify-content-center rounded flex-shrink-0' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>

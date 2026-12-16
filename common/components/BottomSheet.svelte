@@ -219,6 +219,8 @@
       class='bs-scrim not-reactive'
       class:bs-dragging={dragging}
       tabindex='-1'
+      data-focus-keep-bg
+      data-focus-tier='none'
       aria-label='Close sheet'
       style:opacity={dragOffsetY > 0 ? scrimOpacity : null}
       on:click={(e) => { if (!closedPopover(e)) close() }}
@@ -231,6 +233,7 @@
       aria-modal={shown ? 'true' : undefined}
       aria-label={ariaLabel || title || 'Sheet'}
       tabindex='-1'
+      data-focus-keep-bg
       style:--bs-max-height-vh={maxHeightVh}
       style:--bs-max-height={maxHeight}
       style:transform={dragOffsetY > 0 ? `translate3d(0, ${dragOffsetY}px, 0)` : null}
@@ -330,6 +333,12 @@
     transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
     overflow: hidden;
     outline: none;
+  }
+  :global(:root.tv) .bs-sheet:focus,
+  :global(:root.gamepad-nav) .bs-sheet:focus {
+    outline: none !important;
+    box-shadow: none !important;
+    background: var(--phone-sheet, var(--dark-color-light)) !important;
   }
   @supports (height: 100dvh) {
     .bs-sheet {

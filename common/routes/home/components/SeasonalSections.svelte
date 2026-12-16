@@ -363,7 +363,7 @@
                             {backlogWords.message}
                           {/if}
                         </p>
-                        <button type="button" class="backlog-solid-btn" use:click={handleResumeBacklog}>
+                        <button data-focus-tier='cta' type="button" class="backlog-solid-btn" use:click={handleResumeBacklog}>
                           <Download size="1.4rem" />
                           <span>{backlogWords.resumeLabel}</span>
                         </button>
@@ -728,7 +728,7 @@
     margin: -0.3rem -0.9rem !important;
   }
   :global(:root.tv) .backlog-solid-btn {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
+    background: var(--tv-primary-rest-bg) !important;
     color: #ffffff !important;
     border: 0 !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
@@ -739,7 +739,7 @@
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     transform: scale(var(--tv-scale-cta, 1.065)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
@@ -802,11 +802,14 @@
     min-height: 36px !important;
     padding: 0 12px !important;
     border-radius: 0.4rem !important;
-    background: var(--dark-color-very-light) !important;
-    color: hsl(var(--white-color-hsl)) !important;
     font-weight: 600 !important;
     font-size: 12.5px !important;
     flex-shrink: 0;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .phone-signin-cta,
+  :global(:root.phone.gamepad-nav) .phone-signin-cta:not(:focus) {
+    background: var(--dark-color-very-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
   }
   :global(:root.phone) .signin-dismiss {
     width: 36px;

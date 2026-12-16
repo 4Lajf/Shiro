@@ -118,7 +118,7 @@
   class:blank
   class:disabled={notAired}
 >
-  <button
+  <button data-focus-tier='none'
     type='button'
     class='ep-main'
     disabled={notAired}
@@ -158,6 +158,7 @@
   {#if canDelete}
     <button
       type='button'
+      data-focus-tier='danger'
       class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-delete'
       title='Delete file'
       aria-label='Delete episode {episode} file'
@@ -234,7 +235,7 @@
   :global(:root.tv) .ep-card:focus-within,
   :global(:root.gamepad-nav) .ep-card:focus-within {
     opacity: 1 !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    background: var(--tv-fill-row);
     box-shadow: none;
   }
   :global(:root.tv) .ep-main:focus,
@@ -289,7 +290,7 @@
   }
   :global(:root.tv) .ep-delete:focus,
   :global(:root.gamepad-nav) .ep-delete:focus {
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
   }
@@ -432,9 +433,14 @@
     height: 36px;
     margin-left: 2px;
     border-radius: 0.4rem !important;
-    background: transparent !important;
-    scale: 1 !important;
+    transform: scale(1);
     transition: background-color 0.12s ease, transform 95ms ease;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .ep-delete:not(:active),
+  :global(:root.phone:not(.gamepad-nav)) .ep-more:not(:active),
+  :global(:root.phone.gamepad-nav) .ep-delete:not(:focus):not(:active),
+  :global(:root.phone.gamepad-nav) .ep-more:not(:focus):not(:active) {
+    background: transparent !important;
   }
   :global(:root.phone) .ep-delete {
     color: var(--phone-danger-text, var(--danger-ink));
@@ -451,6 +457,12 @@
   :global(:root.phone) .ep-more:active {
     background: var(--gray-color-light) !important;
     transform: scale(0.9);
+  }
+  @media (hover: hover) and (max-width: 768px) {
+    .ep-delete:hover,
+    .ep-more:hover {
+      scale: 1 !important;
+    }
   }
   :global(:root.phone) .ep-delete:active {
     color: var(--phone-danger-text, var(--danger-ink));

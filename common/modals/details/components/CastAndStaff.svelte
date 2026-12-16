@@ -94,12 +94,12 @@
       <div class='bar d-flex align-items-center'>
         {#if characters.length && staff.length}
           <div class='tabs d-inline-flex' role='tablist'>
-            <button type='button' class='tab pointer' class:active={tab === 'characters'} role='tab' aria-selected={tab === 'characters'} use:click={() => pick('characters')}>Characters</button>
-            <button type='button' class='tab pointer' class:active={tab === 'staff'} role='tab' aria-selected={tab === 'staff'} use:click={() => pick('staff')}>Staff</button>
+            <button data-focus-tier='flat' type='button' class='tab pointer' class:active={tab === 'characters'} role='tab' aria-selected={tab === 'characters'} use:click={() => pick('characters')}>Characters</button>
+            <button data-focus-tier='flat' type='button' class='tab pointer' class:active={tab === 'staff'} role='tab' aria-selected={tab === 'staff'} use:click={() => pick('staff')}>Staff</button>
           </div>
         {/if}
         {#if list.length > previewCount}
-          <button type='button' class='fold pointer ml-auto' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${list.length}`}</button>
+          <button data-focus-tier='flat' type='button' class='fold pointer ml-auto' aria-expanded={all} use:click={() => { all = !all }}>{all ? 'Show less' : `Show all ${list.length}`}</button>
         {/if}
       </div>
       {/if}
@@ -107,7 +107,7 @@
         {#each shown as edge, i (`${tab}-${edge.node.id}-${i}`)}
           {@const voice = tab === 'characters' ? edge.voiceActors?.[0] : null}
           <div class='person-card d-flex bg-dark-light'>
-            <button type='button' class='half d-flex align-items-center text-left pointer' title={LINK_TITLE} use:click={() => open(edge.node)} on:contextmenu|preventDefault={() => copy(edge.node)}>
+            <button data-focus-tier='row' type='button' class='half d-flex align-items-center text-left pointer' title={LINK_TITLE} use:click={() => open(edge.node)} on:contextmenu|preventDefault={() => copy(edge.node)}>
               <span class='face flex-shrink-0'><SmartImage class='w-full h-full cover-img' images={portrait(edge.node)} /></span>
               <span class='text'>
                 <span class='who'>{edge.node.name.full}</span>
@@ -115,7 +115,7 @@
               </span>
             </button>
             {#if voice}
-              <button type='button' class='half voice d-flex align-items-center text-right pointer' title={LINK_TITLE} use:click={() => open(voice)} on:contextmenu|preventDefault={() => copy(voice)}>
+              <button data-focus-tier='row' type='button' class='half voice d-flex align-items-center text-right pointer' title={LINK_TITLE} use:click={() => open(voice)} on:contextmenu|preventDefault={() => copy(voice)}>
                 <span class='text'>
                   <span class='who'>{voice.name?.full}</span>
                   <span class='role'>{voice.languageV2 || 'Japanese'}</span>
@@ -245,14 +245,14 @@
   :global(:root.gamepad-nav) .tab:focus,
   :global(:root.gamepad-nav) .fold:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .half:focus,
   :global(:root.gamepad-nav) .half:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   .half.voice {

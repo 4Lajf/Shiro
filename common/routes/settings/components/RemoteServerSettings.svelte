@@ -583,7 +583,7 @@
 {#if REMOTE_HOST.supported && !SUPPORTS.isAndroid}
   <h4 class='mb-10 font-weight-bold' style='margin-top: 3rem;'>Share with TV & devices</h4>
   <SettingCard title='Guided media server setup' description='Step-by-step setup to share this PC library, pair phones or TVs, and configure Wake-on-LAN.'>
-    <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
+    <button type='button' class='ui-btn ui-btn-primary' on:click={() => launchSetupWizard({ advanced: true, step: 'host_server' })}>
       <span class='text-truncate'>Open setup</span>
     </button>
   </SettingCard>
@@ -672,7 +672,7 @@
       description='Create a one-time 6-digit code (valid 5 minutes) to connect a TV or phone without typing the access token.'
       showBelow={Boolean(formattedPairingCode)}
     >
-      <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
+      <button type='button' class='ui-btn ui-btn-primary' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
         <Tv size='1.6rem' />
         <span>{formattedPairingCode ? 'New pairing code' : 'Show pairing code'}</span>
       </button>
@@ -683,7 +683,7 @@
             <span class='text-muted font-size-12 pairing-expiry'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
           </div>
           {#if pairingQrSrc}
-            <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => { showPhoneQr = !showPhoneQr }}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { showPhoneQr = !showPhoneQr }}>
               <QrCode size='1.4rem' />
               <span>{showPhoneQr ? 'Hide phone QR' : 'Phone QR code'}</span>
             </button>
@@ -747,7 +747,7 @@
             <span class='wol-status-chip is-warn'>Needs setup{wolStatus.mac ? ` · ${wolStatus.mac}` : ''}</span>
           {/if}
           {#if wolStatus?.canAutoConfigure && !wolStatus?.osReady}
-            <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={wolBusy} on:click={handleAutoConfigureWol}>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' disabled={wolBusy} on:click={handleAutoConfigureWol}>
               <Wrench size='1.4rem' />
               <span>{wolBusy ? 'Configuring…' : 'Auto-configure Wake-on-LAN'}</span>
             </button>
@@ -757,7 +757,7 @@
               On Windows, auto-configure also turns off Windows Fast Startup so Wake-on-LAN works reliably after shutdown.
             </div>
           {/if}
-          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => { wolGuideOpen = !wolGuideOpen }}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { wolGuideOpen = !wolGuideOpen }}>
             {#if wolGuideOpen}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
             <span>Setup guide</span>
           </button>
@@ -808,7 +808,7 @@
 
     {#if onlineDevices.length}
       <SettingCard title='Connected devices' description={onlineDevices.map((d) => `${d.deviceName} (${d.deviceKind})`).join(' · ')}>
-        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' on:click={() => tvRemoteOpen.set(true)}>
+        <button type='button' class='ui-btn ui-btn-primary' on:click={() => tvRemoteOpen.set(true)}>
           <Tv size='1.5rem' />
           <span>Open TV Remote</span>
         </button>
@@ -829,7 +829,7 @@
   >
     <div class='d-flex flex-wrap align-items-center justify-content-end gap-10'>
       {#if settings.lanLibrarySync !== false}
-        <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={lanSyncBusy} on:click={handleLanSyncNow}>
           <RefreshCw size='1.4rem' />
           <span>{lanSyncBusy ? 'Syncing…' : 'Sync now'}</span>
         </button>
@@ -862,7 +862,7 @@
   <SettingCard title='Server type'>
     <SelectMenu
       variant='control'
-      class='bg-dark mw-300 w-300'
+      class='bg-dark mw-full w-300'
       label='Server type'
       options={MODE_OPTIONS}
       bind:value={settings.remoteServer.mode}
@@ -880,12 +880,12 @@
         on:keydown={(e) => { if (e.key === 'Enter') commitServerUrls() }}
       />
       <div class={settings.remoteServer.mode === 'pc' ? 'btn-pair' : 'control-stack'}>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 mw-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
+        <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={detectingBusy || !urlDraft.trim()} on:click={handleAutoDetect}>
           <RefreshCw size='1.45rem' class='flex-shrink-0' />
           <span class='text-truncate'>{detectingBusy ? 'Detecting…' : 'Auto-detect'}</span>
         </button>
         {#if settings.remoteServer.mode === 'pc'}
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
+          <button type='button' class='ui-btn ui-btn-quiet mw-0' disabled={discoveringBusy} on:click={handleDiscover}>
             <Wifi size='1.45rem' class='flex-shrink-0' />
             <span class='text-truncate'>{discoveringBusy ? 'Searching…' : 'Find on Wi-Fi'}</span>
           </button>
@@ -936,7 +936,7 @@
           placeholder='AA:BB:CC:DD:EE:FF'
           bind:value={settings.remoteServer.mac}
         />
-        <button type='button' class='btn btn-secondary d-inline-flex align-items-center justify-content-center gap-5 flex-shrink-0 text-nowrap' disabled={wakingBusy || (!normalizeMacAddress(settings.remoteServer.mac) && !normalizeWakeUrl(settings.remoteServer.wakeUrl))} on:click={handleWakePc}>
+        <button type='button' class='ui-btn ui-btn-quiet flex-shrink-0' disabled={wakingBusy || (!normalizeMacAddress(settings.remoteServer.mac) && !normalizeWakeUrl(settings.remoteServer.wakeUrl))} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
         </button>
@@ -964,10 +964,10 @@
     {#if SUPPORTS.isAndroid}
       <SettingCard title={SUPPORTS.isTV ? 'Quick TV setup for away-from-home wake & Tailscale' : 'Quick phone setup for Tailscale & background sync'} description={deviceSetup.tailscaleConnected ? `Tailscale connected (${deviceSetup.tailscaleIp}).` : ''}>
         <div class='d-flex flex-wrap align-items-center gap-10 mw-full w-450'>
-          <button type='button' class='btn btn-sm {deviceSetup.tailscaleConnected ? "btn-secondary" : "btn-primary"}' on:click={openAndroidTailscale}>
+          <button type='button' class='ui-btn ui-btn-sm {deviceSetup.tailscaleConnected ? "ui-btn-quiet" : "ui-btn-primary"}' on:click={openAndroidTailscale}>
             {deviceSetup.tailscaleConnected ? 'Open Tailscale' : (deviceSetup.tailscaleInstalled ? 'Connect Tailscale' : 'Install Tailscale')}
           </button>
-          <button type='button' class='btn btn-secondary btn-sm' on:click={openAndroidBattery}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={openAndroidBattery}>
             {deviceSetup.batteryUnrestricted ? 'Battery: Unrestricted ✓' : 'Allow background battery'}
           </button>
           {#if SUPPORTS.isTV}
@@ -995,7 +995,7 @@
         <div slot='below' class='wol-panel d-flex flex-wrap align-items-center justify-content-between gap-10 font-size-12 text-muted'>
           {#if tvRelayStatus.relayUrl}
             <span>Relay URL: <code>{tvRelayStatus.relayUrl}</code></span>
-            <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => markCopied('tvRelay', tvRelayStatus.relayUrl, 'TV relay URL')}>
               {#if copiedKey === 'tvRelay'}<Check size='1.3rem' />{:else}<Copy size='1.3rem' />{/if}
               <span>Copy URL</span>
             </button>
@@ -1020,13 +1020,13 @@
             placeholder='123456'
             bind:value={pairingCodeInput}
           />
-          <button type='button' class='btn btn-primary d-inline-flex align-items-center justify-content-center gap-5 flex-shrink-0 text-nowrap' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
+          <button type='button' class='ui-btn ui-btn-primary flex-shrink-0' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
             <Link2 size='1.5rem' />
             <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
           </button>
         </div>
         {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={scanningQrBusy} on:click={handleScanQr}>
+          <button type='button' class='ui-btn ui-btn-quiet' disabled={scanningQrBusy} on:click={handleScanQr}>
             <QrCode size='1.5rem' />
             <span>{scanningQrBusy ? 'Opening camera…' : 'Scan QR code'}</span>
           </button>
@@ -1053,7 +1053,7 @@
           bind:value={jfPassDraft}
           on:keydown={(e) => { if (e.key === 'Enter') handleJellyfinSignIn() }}
         />
-        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' disabled={signingInBusy || !urlDraft.trim() || !jfUserDraft.trim()} on:click={handleJellyfinSignIn}>
+        <button type='button' class='ui-btn ui-btn-primary' disabled={signingInBusy || !urlDraft.trim() || !jfUserDraft.trim()} on:click={handleJellyfinSignIn}>
           {signingInBusy ? 'Signing in…' : 'Sign in'}
         </button>
       </div>
@@ -1133,17 +1133,17 @@
   <SettingCard title='Connection' description={clientState.status === 'connected' ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.` : (clientState.error || '')}>
     <div class='control-stack'>
       <div class='btn-pair'>
-        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={testingBusy} on:click={handleTest}>
+        <button type='button' class='ui-btn ui-btn-primary' disabled={testingBusy} on:click={handleTest}>
           <KeyRound size='1.5rem' />
           <span>{testingBusy ? 'Testing…' : 'Test'}</span>
         </button>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={refreshingBusy || (!isBasicAuthMode && !settings.remoteServer.token)} on:click={handleRefresh}>
           <RefreshCw size='1.5rem' />
           <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
         </button>
       </div>
       {#if isCompanion && clientState.status === 'error' && (normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl))}
-        <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center gap-5' disabled={wakingBusy} on:click={handleWakePc}>
+        <button type='button' class='ui-btn ui-btn-primary' disabled={wakingBusy} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>
         </button>
@@ -1162,7 +1162,7 @@
     <SettingCard title='Remote stream quality' description={clientState.capabilities?.transcode ? 'Direct-play original videos on home Wi-Fi, or convert on the fly when on cellular / away via Tailscale.' : 'Uses direct play unless the Clip Maker add-on or a media encoder is installed on your Shiru PC or server for on-the-fly 720p/480p streaming.'}>
       <SelectMenu
         variant='control'
-        class='bg-dark mw-260 w-260'
+        class='bg-dark mw-full w-250'
         label='Remote stream quality'
         options={STREAM_QUALITY_OPTIONS}
         bind:value={settings.remoteStreamQuality}
@@ -1172,7 +1172,7 @@
     <SettingCard title='Sync library & watch progress' description={$remoteEventsConnected ? 'Live updates active. Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.' : 'Syncs your offline library, episode progress (episodes & timestamps), and notes with this server.'}>
       <div class='d-flex flex-column align-items-end gap-10'>
         <div class='d-flex align-items-center justify-content-end flex-wrap gap-10'>
-          <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={syncingProfileBusy || !settings.remoteServer.token} on:click={handleSyncProfileNow}>
             <CloudUpload size='1.45rem' />
             <span>{syncingProfileBusy ? 'Syncing…' : 'Sync now'}</span>
           </button>
@@ -1187,7 +1187,7 @@
           </div>
         </div>
         {#if !SUPPORTS.isTV && onlineDevices.some((d) => d.deviceKind === 'tv')}
-          <button type='button' class='btn btn-primary btn-sm d-inline-flex align-items-center gap-5 text-nowrap' on:click={() => tvRemoteOpen.set(true)}>
+          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={() => tvRemoteOpen.set(true)}>
             <Tv size='1.45rem' />
             <span>TV Remote</span>
           </button>
@@ -1217,7 +1217,7 @@
 
   {#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
     <SettingCard title='Phone offline storage cap' description='Maximum space Shiru can use for saved offline episodes on this phone. Oldest saved episodes are pruned automatically when full.'>
-      <div class='input-group w-140 mw-full'>
+      <div class='input-group w-150 mw-full'>
         <ClampedNumber bind:bindTo={settings.offlineMaxGb} min={1} max={100} class='form-control text-right bg-dark' />
         <div class='input-group-append'>
           <span class='input-group-text bg-dark'>GB</span>

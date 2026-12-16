@@ -631,7 +631,7 @@
         <div class='actions d-flex align-items-center'>
           <button
             type='button'
-            class='btn btn-secondary text-dark font-weight-bold border-0 shadow-none d-flex align-items-center justify-content-center action-main action-primary'
+            class='ui-btn ui-btn-primary font-weight-bold action-main action-primary'
             disabled={primaryPlayDisabled}
             data-dpad-entry={drawer && !primaryPlayDisabled ? '' : undefined}
             on:click={() => { if (!primaryPlayDisabled) onPlay(card, progressState?.canPlayNext ? progressState.nextEp : undefined) }}
@@ -642,7 +642,7 @@
           <!-- A TV streams and keeps nothing locally (owner rule R528); when paired with a PC or custom server (item 2.51),
                this button sends the next missing episode there. -->
           {#if !SUPPORTS.isTV || $remoteServerCanDownload}
-          <button type='button' class='btn border-0 shadow-none pointer d-flex align-items-center justify-content-center action-main action-secondary' disabled={offline} data-dpad-entry={drawer && primaryPlayDisabled && !offline ? '' : undefined} on:click={() => onDownload(card)}>
+          <button type='button' class='ui-btn ui-btn-quiet action-main action-secondary' disabled={offline} data-dpad-entry={drawer && primaryPlayDisabled && !offline ? '' : undefined} on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
             <span>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
           </button>
@@ -662,7 +662,7 @@
             </button>
             <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
             {#if !SUPPORTS.isTV}
-            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+            <button type='button' data-focus-tier='danger' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
               <Trash2 size='1.8rem' /><span class='action-icon-label'>Delete</span>
             </button>
             {/if}
@@ -938,7 +938,7 @@
   }
   :global(:root.tv) .action-danger:not(:disabled):focus,
   :global(:root.gamepad-nav) .action-danger:not(:disabled):focus {
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
   }
@@ -1145,8 +1145,11 @@
     width: 36px;
     height: 36px;
     border-radius: 0.4rem !important;
-    background: var(--phone-glass, hsla(var(--dark-color-hsl), 0.84)) !important;
     transition: background-color 0.12s ease;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .close-btn:not(:active),
+  :global(:root.phone.gamepad-nav) .close-btn:not(:focus):not(:active) {
+    background: var(--phone-glass, hsla(var(--dark-color-hsl), 0.84)) !important;
   }
   :global(:root.phone) .close-btn:active {
     background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
@@ -1266,10 +1269,13 @@
     min-height: 36px;
     padding: 0 8px;
     gap: 6px;
-    background: var(--phone-surface-1, var(--dark-color-light)) !important;
     color: hsla(var(--white-color-hsl), 0.9);
     font-size: 12px;
     font-weight: 600;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .action-icons button.btn-square,
+  :global(:root.phone.gamepad-nav) .action-icons button.btn-square:not(:focus) {
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
   :global(:root.phone) .action-icons button.btn-square::after {
     top: -4px;
@@ -1289,7 +1295,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :global(:root.phone) .actions button.action-danger:not(:disabled) {
+  :global(:root.phone:not(.gamepad-nav)) .actions button.action-danger:not(:disabled):not(:active),
+  :global(:root.phone.gamepad-nav) .actions button.action-danger:not(:disabled):not(:focus):not(:active) {
     background: hsla(var(--danger-fill-hsl), 0.16) !important;
     color: var(--phone-danger-text, var(--danger-ink));
   }
@@ -1347,8 +1354,11 @@
     height: 36px;
     min-height: 36px;
     border-radius: 0.4rem;
-    color: hsla(var(--white-color-hsl), 0.6) !important;
     transition: background-color 0.12s ease;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .group-pref-reset:not(:active),
+  :global(:root.phone.gamepad-nav) .group-pref-reset:not(:focus):not(:active) {
+    color: hsla(var(--white-color-hsl), 0.6) !important;
   }
   :global(:root.phone) .group-pref-reset :global(svg) {
     width: 14px;

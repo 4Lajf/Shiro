@@ -166,7 +166,7 @@
 {#if $remoteServerEnabled}
   <section class='remote-drawer' class:expanded bind:this={drawerEl} aria-label='Downloads on {label}'>
     <div class='remote-bar'>
-      <button
+      <button data-focus-tier='row'
         type='button'
         bind:this={toggleBtnEl}
         class='remote-bar-toggle'
@@ -203,7 +203,7 @@
           <ChevronUp size='1.8rem' />
         </span>
       </button>
-      <button
+      <button data-focus-tier='pill'
         type='button'
         class='remote-bar-refresh'
         aria-label='Refresh remote downloads'
@@ -229,7 +229,7 @@
                   <button type='button' class='remote-head-btn' on:click={cancelAllOfflineDownloads}>Cancel all</button>
                 {/if}
                 {#if offlineSavedList.length > 0}
-                  <button type='button' class='remote-head-btn is-danger' on:click={async () => {
+                  <button type='button' data-focus-tier='danger' class='remote-head-btn is-danger' on:click={async () => {
                     const ok = await askConfirm({ title: 'Clear offline cache?', message: `Delete all ${offlineSavedList.length} offline episodes from this device?`, confirmLabel: 'Clear', cancelLabel: 'Cancel', danger: true })
                     if (ok) await clearAllOfflineEpisodes()
                   }}>Clear</button>
@@ -249,7 +249,7 @@
                   </div>
                 </div>
                 <span class='remote-row-meta flex-shrink-0'>{pct}%</span>
-                <button type='button' class='remote-action-btn remote-action-danger' title='Cancel transfer' aria-label='Cancel transfer' on:click={() => cancelOfflineDownload(q.id)}>
+                <button data-focus-tier='danger' type='button' class='remote-action-btn remote-action-danger' title='Cancel transfer' aria-label='Cancel transfer' on:click={() => cancelOfflineDownload(q.id)}>
                   <X size='1.4rem' />
                 </button>
               </div>
@@ -276,7 +276,7 @@
                   {isPaused ? 'Paused' : `${pct}%`}{#if !isPaused && dl.speed > 0} · {fastPrettyBytes(dl.speed)}/s{/if}
                 </span>
                 {#if canControlDownloads && dl.hash}
-                  <button
+                  <button data-focus-tier='pill'
                     type='button'
                     class='remote-action-btn'
                     title={isPaused ? `Resume download on ${label}` : `Pause download on ${label}`}
@@ -285,7 +285,7 @@
                   >
                     {#if isPaused}<Play size='1.35rem' />{:else}<Pause size='1.35rem' />{/if}
                   </button>
-                  <button
+                  <button data-focus-tier='danger'
                     type='button'
                     class='remote-action-btn remote-action-danger'
                     title={`Cancel download on ${label}`}
@@ -310,7 +310,7 @@
               {@const isSavedOffline = Boolean($offlineEpisodes?.[ep.id])}
               {@const offlineDl = $offlineDownloads?.[ep.id]}
               <div class='remote-row-wrap'>
-                <button type='button' class='remote-row remote-row-btn flex-1 mw-0' on:click={() => playSaved(ep)}>
+                <button data-focus-tier='row' type='button' class='remote-row remote-row-btn flex-1 mw-0' on:click={() => playSaved(ep)}>
                   <Play size='1.6rem' class='flex-shrink-0' />
                   <span class='remote-row-name text-truncate flex-1'>{displayTitle(ep)}</span>
                   {#if ep.size > 0}
@@ -318,7 +318,7 @@
                   {/if}
                 </button>
                 {#if canCacheOffline}
-                  <button
+                  <button data-focus-tier='pill'
                     type='button'
                     class='remote-action-btn'
                     title={isSavedOffline ? 'Remove offline copy' : 'Save to this device for offline viewing'}
@@ -336,7 +336,7 @@
                   </button>
                 {/if}
                 {#if canDeleteRemote}
-                  <button
+                  <button data-focus-tier='danger'
                     type='button'
                     class='remote-action-btn remote-action-danger'
                     title='Delete from {label}'
@@ -863,7 +863,7 @@
   :global(:root.gamepad-nav) .remote-bar-toggle:focus,
   :global(:root.gamepad-nav) .remote-row-btn:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .remote-bar-refresh,
@@ -875,8 +875,8 @@
   :global(:root.gamepad-nav) .remote-bar-refresh:focus,
   :global(:root.gamepad-nav) .remote-action-btn:not(.remote-action-danger):focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));
   }
@@ -884,12 +884,12 @@
   :global(:root.tv) .remote-action-btn:not(.remote-action-danger):focus :global(svg),
   :global(:root.gamepad-nav) .remote-bar-refresh:focus :global(svg),
   :global(:root.gamepad-nav) .remote-action-btn:not(.remote-action-danger):focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .remote-action-btn.remote-action-danger:focus,
   :global(:root.gamepad-nav) .remote-action-btn.remote-action-danger:focus {
     outline: none !important;
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
     box-shadow: var(--tv-shadow-disc) !important;
     transform: scale(var(--tv-scale-icon, 1.12));

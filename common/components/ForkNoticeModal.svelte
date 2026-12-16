@@ -55,10 +55,10 @@
     </div>
     <p class='fork-body dialog-body'>{$forkNoticeDialog.text}</p>
     <div class='fork-actions dialog-actions'>
-      <button type='button' class='dialog-btn dialog-btn-cancel' on:click={closeForkNotice} use:focusFirst>
+      <button type='button' class='ui-btn ui-btn-quiet' on:click={closeForkNotice} use:focusFirst>
         {$forkNoticeDialog.close}
       </button>
-      <button type='button' class='dialog-btn dialog-btn-primary fork-btn-support' on:click={handleSupport}>
+      <button type='button' class='ui-btn ui-btn-primary fork-btn-support' on:click={handleSupport}>
         <span>{$forkNoticeDialog.support}</span>
         <ExternalLink size='14' strokeWidth='2.3' />
       </button>
@@ -105,19 +105,8 @@
     margin-top: 1.8rem;
   }
   .fork-btn-support {
-    gap: 0.6rem;
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-    font-weight: 700;
-  }
-  .fork-btn-support:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.88);
-    color: hsl(var(--dark-color-hsl));
-  }
-  :global(:root.tv) .fork-btn-support,
-  :global(:root.gamepad-nav) .fork-btn-support {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22));
-    color: #ffffff;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-font-weight: 700;
   }
 
   :global(:root.phone) .fork-icon {

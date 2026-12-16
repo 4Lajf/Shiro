@@ -149,25 +149,25 @@
       {#if confirming}
         <div class='pre-wrap' role='alert'>{confirmText}</div>
         <div class='d-flex'>
-          <button type='button' class='btn btn-danger flex-grow-1 mr-5' use:click={remove}>{CONFIRM_GO}</button>
-          <button type='button' class='btn btn-secondary flex-grow-1' use:click={() => { confirming = false }}>{CONFIRM_STOP}</button>
+          <button type='button' class='ui-btn ui-btn-danger flex-grow-1 mr-5' use:click={remove}>{CONFIRM_GO}</button>
+          <button type='button' class='ui-btn ui-btn-quiet flex-grow-1' use:click={() => { confirming = false }}>{CONFIRM_STOP}</button>
         </div>
       {:else}
         {#if service}
-          <button type='button' class='btn btn-secondary border-0 d-flex align-items-center justify-content-center' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
+          <button type='button' class='ui-btn ui-btn-primary' disabled={sending} use:click={send}><span class='text-truncate'>{SEND_WORDS[service]}</span></button>
         {/if}
         <div class='local-list-btn-row'>
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
+          <button type='button' class='ui-btn ui-btn-quiet' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
+          <button type='button' class='ui-btn ui-btn-quiet' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
         </div>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
           <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
         </button>
-        <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
+        <button type='button' class='ui-btn ui-btn-danger' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
       {/if}
     {:else}
       <div class='text-muted font-size-12 text-md-right'>{CARD_EMPTY}</div>
-      <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={importing} on:click={() => importFileInput?.click()}>
+      <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
         <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
       </button>
     {/if}

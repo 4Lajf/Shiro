@@ -252,7 +252,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
+    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='ui-btn ui-btn-primary'><span>Add Feed</span></button>
   </div>
 </SettingCard>
 
@@ -286,7 +286,7 @@
         <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Section</span></button>
+    <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='ui-btn ui-btn-primary'><span>Add Section</span></button>
   </div>
 </SettingCard>
 
@@ -316,7 +316,7 @@
 <SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables.' stacked={true}>
   <div class='d-flex flex-column align-items-start'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
-    <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
+    <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary d-none mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
   </div>
 </SettingCard>
 {/if}

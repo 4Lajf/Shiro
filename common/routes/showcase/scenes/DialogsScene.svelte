@@ -130,7 +130,7 @@
   :global(:root.phone:not(.tv)) .dialog-launch-card {
     padding: 12px 14px;
   }
-  :global(:root.phone:not(.tv)) .dialog-launch-card:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .dialog-launch-card:focus {
     outline: none !important;
     box-shadow: none !important;
   }

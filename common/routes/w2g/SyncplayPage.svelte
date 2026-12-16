@@ -705,7 +705,7 @@
     }
   }
 
-  function onLogFilterKey (e, index) {
+  async function onLogFilterKey (e, index) {
     let next = -1
     if (e.key === 'ArrowRight') next = (index + 1) % LOG_FILTERS.length
     else if (e.key === 'ArrowLeft') next = (index - 1 + LOG_FILTERS.length) % LOG_FILTERS.length
@@ -714,8 +714,10 @@
     if (next < 0) return
     e.preventDefault()
     e.stopPropagation()
+    const tablist = e.currentTarget?.parentElement
     setLogFilter(LOG_FILTERS[next])
-    e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')?.[next]?.focus()
+    await tick()
+    tablist?.querySelectorAll('[role="tab"]')?.[next]?.focus()
   }
 
   export async function toggleRoomSwitch () {
@@ -933,7 +935,7 @@
           </div>
         </div>
         <button
-          class='btn btn-secondary sp-cta connect-btn embedded-connect-btn'
+          class='ui-btn ui-btn-primary sp-cta connect-btn embedded-connect-btn'
           type='submit'
           aria-disabled={busy ? 'true' : undefined}>
           <Plug size='1.55rem' />
@@ -1103,7 +1105,7 @@
     <!-- `wt-content`, not `content`: the UI library gives `.content` a side margin. -->
     <div class='wt-content flex-1 min-h-0 overflow-hidden d-flex flex-column'>
       {#if SUPPORTS.isAndroid}
-        <div class='text-muted py-40 text-center'>Watch Together with Syncplay is available on the desktop app only.</div>
+        <div class='text-muted py-20 text-center'>Watch Together with Syncplay is available on the desktop app only.</div>
       {:else if !connected}
         <form class='frame connect' on:submit|preventDefault={connect} novalidate>
           <div class='connect-row'>
@@ -1155,7 +1157,7 @@
                 }} />
             </div>
             <button
-              class='btn btn-secondary sp-cta d-flex align-items-center justify-content-center h-40 connect-btn'
+              class='ui-btn ui-btn-primary sp-cta h-40 connect-btn'
               type='submit'
               aria-disabled={busy ? 'true' : undefined}>
               <Plug size='1.55rem' />
@@ -1304,7 +1306,7 @@
                     {/if}
                   </div>
                   <div class='episode-actions'>
-                    <button type='button' class='btn btn-secondary sp-cta episode-primary-btn flex-1' on:click={openPlayer}>
+                    <button type='button' class='ui-btn ui-btn-primary sp-cta episode-primary-btn flex-1' on:click={openPlayer}>
                       <Play size='1.5rem' /><span>Open player</span>
                     </button>
                     <button
@@ -1344,7 +1346,7 @@
                   <div class='episode-actions'>
                     <button
                       type='button'
-                      class='btn btn-secondary sp-cta episode-primary-btn flex-1'
+                      class='ui-btn ui-btn-primary sp-cta episode-primary-btn flex-1'
                       disabled={openingVideo}
                       on:click={handleBrowseVideo}
                     >
@@ -1828,13 +1830,13 @@
   .sp-cta :global(svg) { color: inherit; }
   .sp-cta:disabled { opacity: 0.5; cursor: default; }
   @media (hover: hover) {
-    .sp-cta:hover:not(:disabled):not([aria-disabled='true']) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .sp-cta:hover:not(:disabled):not([aria-disabled='true']) {
       background: hsla(var(--white-color-hsl), 0.86) !important;
     }
   }
   /* Android TV: the white CTA rests in translucent slate and turns solid white only when focused (css.css TV primary rule). */
   :global(:root.tv) .sp-cta {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-primary-rest-bg) !important;
     color: #ffffff !important;
     border: 0 !important;
   }
@@ -1842,7 +1844,7 @@
   :global(:root.gamepad-nav) .sp-cta:focus {
     outline: none !important;
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -2341,7 +2343,7 @@
     gap: 0.8rem;
     padding: 0.85rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
+    background: var(--danger-surface-strong);
     border: 0.1rem solid var(--danger-border);
     color: var(--danger-ink);
   }
@@ -2402,27 +2404,27 @@
   }
 
   @media (hover: hover) {
-    .tool-btn:not(.leave-btn):hover:not(:disabled),
-    .episode-sec-btn:not(.ready-active):hover:not(:disabled),
-    .inline-submit-btn:hover:not(:disabled),
-    .send-btn:hover:not(:disabled),
-    .playlist-add-btn:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .tool-btn:not(.leave-btn):hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .episode-sec-btn:not(.ready-active):hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .inline-submit-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .send-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .playlist-add-btn:hover:not(:disabled) {
       background: var(--gray-color-light) !important;
       color: hsl(var(--white-color-hsl)) !important;
     }
-    .inline-submit-btn.is-ready:hover:not(:disabled),
-    .send-btn.is-ready:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .inline-submit-btn.is-ready:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .send-btn.is-ready:hover:not(:disabled) {
       background-color: var(--gray-color-light) !important;
       background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
     }
-    .ready-active:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .ready-active:hover:not(:disabled) {
       background: hsla(var(--completed-hsl), 0.24) !important;
     }
-    .leave-btn:hover:not(:disabled) {
-      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72) !important;
+    :global(:root:not(.tv):not(.gamepad-nav)) .leave-btn:hover:not(:disabled) {
+      background: var(--danger-surface-strong) !important;
       color: var(--danger-ink) !important;
     }
-    .playlist-del:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .playlist-del:hover:not(:disabled) {
       color: var(--danger-ink) !important;
     }
     .playlist-row:hover {

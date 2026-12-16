@@ -593,19 +593,19 @@
         <nav class='ep-pager top' aria-label='Episode pages'>
           <div class='pager-bar'>
             <div class='pager-pages'>
-              <button type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, false)}>
+              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, false)}>
                 <ChevronLeft size='1.6rem' strokeWidth={2.4} />
               </button>
               {#each pagerSlots as slot (slot.key)}
                 {#if slot.page === null}
                   <span class='pg gap' aria-hidden='true'>…</span>
                 {:else}
-                  <button type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, false)}>
+                  <button data-focus-tier='flat' type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, false)}>
                     {slot.page + 1}
                   </button>
                 {/if}
               {/each}
-              <button type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, false)}>
+              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, false)}>
                 <ChevronRight size='1.6rem' strokeWidth={2.4} />
               </button>
             </div>
@@ -819,19 +819,19 @@
         <nav class='ep-pager bottom' aria-label='Episode pages'>
           <div class='pager-bar'>
             <div class='pager-pages'>
-              <button type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, true)}>
+              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Previous page' disabled={safePage === 0} on:click={() => goToPage(safePage - 1, true)}>
                 <ChevronLeft size='1.6rem' strokeWidth={2.4} />
               </button>
               {#each pagerSlots as slot (slot.key)}
                 {#if slot.page === null}
                   <span class='pg gap' aria-hidden='true'>…</span>
                 {:else}
-                  <button type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, true)}>
+                  <button data-focus-tier='flat' type='button' class='pg num not-reactive' title={`Ep ${pageSpan(slot.page, orderedEpisodes)}`} aria-current={slot.page === safePage ? 'page' : undefined} on:click={() => goToPage(slot.page, true)}>
                     {slot.page + 1}
                   </button>
                 {/if}
               {/each}
-              <button type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, true)}>
+              <button data-focus-tier='flat' type='button' class='pg arrow not-reactive' aria-label='Next page' disabled={safePage >= totalPages - 1} on:click={() => goToPage(safePage + 1, true)}>
                 <ChevronRight size='1.6rem' strokeWidth={2.4} />
               </button>
             </div>
@@ -1050,7 +1050,7 @@
   :global(:root.tv) .episode-card:focus,
   :global(:root.gamepad-nav) .episode-card:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: var(--tv-shadow-card) !important;
   }
   :global(:root.tv) .episode-card:focus::after,
@@ -1158,13 +1158,13 @@
   :global(:root.tv) button.pg:focus,
   :global(:root.gamepad-nav) button.pg:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) button.pg:focus :global(svg),
   :global(:root.gamepad-nav) button.pg:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 
   /* Compact Phone episode cards (:root.phone). */

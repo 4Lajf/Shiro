@@ -937,7 +937,7 @@
     opacity: 1;
   }
   :global(:root.tv) .title {
-    color: var(--tv-dim-text, rgba(255, 255, 255, 0.68)) !important;
+    color: var(--tv-dim-text) !important;
     transition: color 130ms ease;
   }
   :global(:root.tv) .seasonal-card-ct:focus-within .title,
@@ -1058,7 +1058,7 @@
       filter: brightness(1.14);
     }
   }
-  .grab-mark-wrap:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .grab-mark-wrap:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }
@@ -1209,7 +1209,7 @@
     transform: none !important;
     transition: background-color 0.13s ease, color 0.13s ease;
   }
-  .grab-hover-btn:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .grab-hover-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }

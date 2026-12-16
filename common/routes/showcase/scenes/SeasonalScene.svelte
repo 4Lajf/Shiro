@@ -190,9 +190,9 @@
   {state}
   onState={(id) => { state = id; navNote = '' }}
 >
-  <div class='seasonal h-full w-full overflow-y-auto overflow-x-hidden px-15 pb-30'>
+  <div class='seasonal h-full w-full overflow-y-auto overflow-x-hidden px-15 pb-20'>
     {#if state === 'empty'}
-      <div class='p-40 text-center text-muted font-size-16'>Nothing airing right now.</div>
+      <div class='p-20 text-center text-muted font-size-16'>Nothing airing right now.</div>
     {:else if state === 'cases'}
       <section class='section'>
         <div class='section-head d-flex align-items-baseline px-10 mb-5'>

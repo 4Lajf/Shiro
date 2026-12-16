@@ -1656,7 +1656,7 @@
             value={sortKey}
             on:change={(e) => selectSortKey(/** @type {SortKey} */ (e.detail))}
           />
-          <button
+          <button data-focus-tier='pill'
             type='button'
             class='form-control control pointer text-nowrap avail-tab d-inline-flex align-items-center facet-dir-btn'
             title='Reverse sort direction'
@@ -1673,7 +1673,7 @@
         </div>
 
         {#if activeStatus === 'CURRENT'}
-          <button
+          <button data-focus-tier='pill'
             type='button'
             class='form-control control pointer text-nowrap avail-tab'
             class:active={isContinueWatchingActive}
@@ -1682,7 +1682,7 @@
           >Continue Watching</button>
         {/if}
 
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='form-control control pointer text-nowrap avail-tab'
           class:active={behindOnly}
@@ -1690,7 +1690,7 @@
           on:click={toggleBehindOnly}
         >Episodes left</button>
 
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='form-control control pointer text-nowrap avail-tab'
           class:active={finishedOnly}
@@ -1701,7 +1701,7 @@
         {#if !SUPPORTS.isTV}
           <div class='avail-tabs d-flex flex-nowrap align-items-center' role='group' aria-label='Availability'>
             {#each AVAILABILITY_CHOICES as tab (tab.id)}
-              <button
+              <button data-focus-tier='pill'
                 type='button'
                 class='form-control control pointer text-nowrap avail-tab'
                 class:active={availability === tab.id}
@@ -1784,12 +1784,12 @@
       </div>
     {/if}
     {#if !canAccessLibrary()}
-      <div class='lib-empty-onboarding flex-1 d-flex flex-column align-items-center justify-content-center text-muted py-40 text-center'>
+      <div class='lib-empty-onboarding flex-1 d-flex flex-column align-items-center justify-content-center text-muted py-20 text-center'>
         <div class='lib-empty-onboarding-title'>Local library</div>
         <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync with AniList or MyAnimeList.</div>
         <div class='lib-empty-onboarding-actions'>
-          <button type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-          <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else if loadingLists}
@@ -1843,7 +1843,7 @@
         </div>
       {/if}
     {:else if listsError}
-      <div class='lib-empty-filter text-muted py-40 text-center'>
+      <div class='lib-empty-filter text-muted py-20 text-center'>
         <div class='mb-15'>Couldn’t load your anime list. Check your connection and try again.</div>
         <button
           type='button'
@@ -1852,12 +1852,12 @@
           on:click={() => refreshLists(true)}>Try again</button>
       </div>
     {:else if isEmptyOnboarding}
-      <div class='lib-empty-onboarding text-muted py-40 text-center flex-1 d-flex flex-column align-items-center justify-content-center'>
+      <div class='lib-empty-onboarding text-muted py-20 text-center flex-1 d-flex flex-column align-items-center justify-content-center'>
         <div class='lib-empty-onboarding-title'>Your library is empty</div>
         <div class='lib-empty-onboarding-sub'>Add shows from Home or Search, or sign in to sync a list.</div>
         <div class='lib-empty-onboarding-actions'>
-          <button type='button' bind:this={onboardingPrimaryEl} class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
-          <button type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button data-focus-tier='pill' type='button' bind:this={onboardingPrimaryEl} class='lib-empty-onboarding-primary' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+          <button data-focus-tier='pill' type='button' class='lib-empty-onboarding-secondary' on:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
       </div>
     {:else}
@@ -1865,13 +1865,13 @@
       {#if ((!$phoneLayout && !filtersBarOpen) || $phoneLayout) && activeFilterChips.length > 0}
         <div class='active-chips d-flex align-items-center flex-shrink-0' class:mb-10={!$phoneLayout} class:m-top-chips={$phoneLayout} role='region' aria-label='Active filters' transition:smoothSlide|local={{ duration: 160 }}>
           {#each activeFilterChips as chip (chip.id)}
-            <button type='button' class='active-chip' on:click={chip.clear}>
+            <button data-focus-tier='pill' type='button' class='active-chip' on:click={chip.clear}>
               <span>{chip.label}</span>
               <X size='13' strokeWidth='2.4' />
             </button>
           {/each}
           {#if activeFilterChips.length >= 2}
-            <button type='button' class='active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
+            <button data-focus-tier='pill' type='button' class='active-chip-clear' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>Clear all</button>
           {/if}
         </div>
       {/if}
@@ -1933,7 +1933,7 @@
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
             {#if $phoneLayout && selectMode}
-              <div class='lib-empty-filter text-muted py-40 text-center'>
+              <div class='lib-empty-filter text-muted py-20 text-center'>
                 {#if hasAnyFilter}
                   <div class='mb-10'>No downloaded shows match your filters.</div>
                   <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
@@ -1948,14 +1948,14 @@
                   <div class='library-head' role='row'>
                     {#each VISIBLE_COLUMNS as column (column.key)}
                       <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key} class:with-note={column.key === 'title' && (tabHasNotes || sortKey === 'note')}>
-                        <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
+                        <button data-focus-tier='pill' type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
                           <span>{column.label}</span>
                           {#if sortKey === column.key}
                             {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
                           {/if}
                         </button>
                         {#if column.key === 'title' && (tabHasNotes || sortKey === 'note')}
-                          <button type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
+                          <button data-focus-tier='pill' type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
                             <span>Note</span>
                             {#if sortKey === 'note'}
                               {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
@@ -1967,12 +1967,12 @@
                   </div>
                 </div>
               {/if}
-              <div class='lib-empty-filter text-muted py-40 text-center'>
+              <div class='lib-empty-filter text-muted py-20 text-center'>
                 <div class='mb-10'>{isContinueWatchingOnlyFilter ? 'You’re caught up on finished shows.' : (searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'No shows match your search.' : 'No shows match your filters.')}</div>
                 <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>{searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'Clear search' : 'Reset filters'}</button>
               </div>
             {:else}
-              <div class='lib-empty-status text-muted py-40 text-center'>
+              <div class='lib-empty-status text-muted py-20 text-center'>
                 <div class='mb-10'>Nothing in {Helper.statusName[activeStatus] || activeStatus} yet.</div>
                 {#if !listSource}
                   <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
@@ -2005,7 +2005,7 @@
                 {#if hiddenByFiltersCount > 0 && phoneVisibleCards.length >= filteredCards.length}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
+                    <button data-focus-tier='pill' type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -2017,7 +2017,7 @@
                 <div class='library-head' role='row'>
                   {#each VISIBLE_COLUMNS as column (column.key)}
                     <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key} class:with-note={column.key === 'title' && (tabHasNotes || sortKey === 'note')}>
-                      <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
+                      <button data-focus-tier='pill' type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
                         <span>{column.label}</span>
                         {#if sortKey === column.key}
                           {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
@@ -2026,7 +2026,7 @@
                       <!-- The notes have no column of their own: each row's note ends its title line, and its order button ends
                            the Title heading, right above them. -->
                       {#if column.key === 'title' && (tabHasNotes || sortKey === 'note')}
-                        <button type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
+                        <button data-focus-tier='pill' type='button' class='sort-btn sort-note' class:active={sortKey === 'note'} on:click={() => setSort('note')}>
                           <span>Note</span>
                           {#if sortKey === 'note'}
                             {#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
@@ -2061,7 +2061,7 @@
                 {#if hiddenByFiltersCount > 0}
                   <div class='hidden-recovery'>
                     <span>{hiddenByFiltersCount} hidden by filters</span>
-                    <button type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
+                    <button data-focus-tier='pill' type='button' class='hidden-recovery-btn' on:click={clearAllFilters}>Reset filters</button>
                   </div>
                 {/if}
               </div>
@@ -2320,6 +2320,8 @@
         type='button'
         class='drawer-scrim not-reactive'
         tabindex='-1'
+        data-focus-keep-bg
+        data-focus-tier='none'
         aria-label='Close details'
         in:scrimFade|global={{ duration: 200 }}
         out:scrimFade|global={{ duration: 160 }}
@@ -2806,13 +2808,13 @@
   :global(:root.tv) .avail-tab:focus,
   :global(:root.gamepad-nav) .avail-tab:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .avail-tab:focus :global(svg),
   :global(:root.gamepad-nav) .avail-tab:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   .select-filters {
     gap: 0.5rem;
@@ -2916,8 +2918,8 @@
   :global(:root.tv) .hidden-recovery-btn:focus,
   :global(:root.gamepad-nav) .hidden-recovery-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .active-chip,
@@ -2940,12 +2942,15 @@
     padding: 0 16px;
     border: 0;
     border-radius: 0.4rem;
-    background: var(--phone-surface-1, var(--dark-color-light)) !important;
     color: hsla(var(--white-color-hsl), 0.94);
     font-size: 13px;
     font-weight: 600;
-    scale: 1 !important;
+    transform: scale(1);
     transition: background-color 0.12s ease;
+  }
+  :global(:root.phone:not(.gamepad-nav)) .lib-empty-btn:not(:active),
+  :global(:root.phone.gamepad-nav) .lib-empty-btn:not(:focus):not(:active) {
+    background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
   :global(:root.phone) .lib-empty-btn::after {
     content: '';
@@ -2957,6 +2962,11 @@
   }
   :global(:root.phone) .lib-empty-btn:active {
     background: var(--gray-color-light) !important;
+  }
+  @media (hover: hover) and (max-width: 768px) {
+    .lib-empty-btn:hover {
+      scale: 1 !important;
+    }
   }
 
   /* Empty on-device library prompt: rem-scaled by default on desktop/TV, integer px on phone. */
@@ -3005,6 +3015,11 @@
       background: var(--white-color-dim);
     }
   }
+  @media (hover: hover) and (max-width: 768px) {
+    .lib-empty-onboarding-primary:hover {
+      scale: 1 !important;
+    }
+  }
   .lib-empty-onboarding-secondary {
     position: relative;
     min-width: 9.6rem;
@@ -3025,8 +3040,13 @@
       color: hsl(var(--white-color-hsl));
     }
   }
+  @media (hover: hover) and (max-width: 768px) {
+    .lib-empty-onboarding-secondary:hover {
+      scale: 1 !important;
+    }
+  }
   :global(:root.tv) .lib-empty-onboarding-primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-primary-rest-bg) !important;
     color: #ffffff !important;
   }
   :global(:root.tv) .lib-empty-onboarding-primary:focus,
@@ -3034,8 +3054,8 @@
   :global(:root.gamepad-nav) .lib-empty-onboarding-primary:focus,
   :global(:root.gamepad-nav) .lib-empty-onboarding-secondary:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.phone) .lib-empty-onboarding {
@@ -3059,7 +3079,7 @@
   :global(:root.phone) .lib-empty-onboarding-secondary {
     height: 40px;
     font-size: 13px;
-    scale: 1 !important;
+    transform: scale(1);
   }
   :global(:root.phone) .lib-empty-onboarding-primary {
     min-width: 112px;
@@ -4005,8 +4025,8 @@
   }
   :global(:root.tv) .lib-filter-btn:focus .lib-filter-count,
   :global(:root.gamepad-nav) .lib-filter-btn:focus .lib-filter-count {
-    background: rgba(14, 16, 21, 0.14) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-chip-on-focus-bg) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .active-chip:focus,
   :global(:root.tv) .active-chip-clear:focus,
@@ -4015,8 +4035,8 @@
   :global(:root.gamepad-nav) .active-chip-clear:focus,
   :global(:root.gamepad-nav) .sort-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -4026,7 +4046,7 @@
   }
   :global(:root.tv) .sort-btn:focus :global(svg),
   :global(:root.gamepad-nav) .sort-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     opacity: 0.8;
   }
   .m-head-btn,

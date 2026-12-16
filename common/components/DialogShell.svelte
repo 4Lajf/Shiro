@@ -32,8 +32,10 @@
 >
   <button
     type='button'
-    class='dialog-scrim'
+    class='ui-scrim dialog-scrim'
     tabindex='-1'
+    data-focus-keep-bg
+    data-focus-tier='none'
     aria-label={scrimLabel}
     in:scrimFade|global={{ duration: isKit ? 0 : 180 }}
     out:scrimFade|global={{ duration: isKit ? 0 : 140 }}
@@ -118,53 +120,11 @@
   .dialog :global(.gap-10) {
     gap: 1rem;
   }
-  .dialog :global(.dialog-btn) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: max(3.4rem, var(--button-height, 3.4rem));
-    padding: 0 1.4rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    font-size: 1.35rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-  .dialog :global(.dialog-btn:focus:not(:focus-visible)) {
-    outline: none;
-    box-shadow: none !important;
-  }
-  .dialog :global(.dialog-btn:disabled) {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .dialog :global(.dialog-btn-cancel) {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .dialog :global(.dialog-btn-cancel:hover:not(:disabled)) {
-    background: hsla(var(--white-color-hsl), 0.13);
-    color: hsl(var(--white-color-hsl));
-  }
-  .dialog :global(.dialog-btn-ghost) {
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.68);
-  }
-  .dialog :global(.dialog-btn-ghost:hover:not(:disabled)) {
-    background: hsla(var(--white-color-hsl), 0.06);
-    color: hsl(var(--white-color-hsl));
-  }
-  .dialog :global(.dialog-btn-primary) {
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  .dialog :global(.dialog-btn-primary:hover:not(:disabled)) {
-    background: hsla(var(--white-color-hsl), 0.86);
-    color: hsl(var(--dark-color-hsl));
+  .dialog :global(.ui-btn) {
+    --ui-btn-height: max(3.4rem, var(--button-height, 3.4rem));
+    --ui-btn-px: 1.4rem;
+    --ui-btn-font-size: 1.35rem;
+    --ui-btn-font-weight: 600;
   }
   .sheet-handle-row {
     display: none;
@@ -207,56 +167,15 @@
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
     gap: 8px !important;
   }
-  :global(:root.phone:not(.tv)) .dialog :global(.dialog-btn) {
+  :global(:root.phone:not(.tv)) .dialog :global(.ui-btn) {
+    --ui-btn-height: 44px;
     min-height: 44px;
     height: auto;
     padding: 10px 14px;
     font-size: 14px;
   }
-  :global(:root.phone:not(.tv)) .dialog :global(.dialog-btn:focus) {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .dialog :global(.ui-btn:focus) {
     outline: none !important;
     box-shadow: none !important;
-  }
-  .dialog :global(.dialog-btn-danger) {
-    background: var(--danger-fill);
-    color: hsl(var(--white-color-hsl));
-  }
-  .dialog :global(.dialog-btn-danger:hover:not(:disabled)) {
-    background: var(--danger-fill-hover);
-    color: hsl(var(--white-color-hsl));
-  }
-  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important and inverts dark translucent primary CTA). */
-  :global(:root.tv) .dialog :global(.dialog-btn) {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .dialog :global(.dialog-btn-cancel:focus),
-  :global(:root.tv) .dialog :global(.dialog-btn-ghost:focus),
-  :global(:root.gamepad-nav) .dialog :global(.dialog-btn-cancel:focus),
-  :global(:root.gamepad-nav) .dialog :global(.dialog-btn-ghost:focus) {
-    outline: none !important;
-    border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .dialog :global(.dialog-btn-primary:focus),
-  :global(:root.gamepad-nav) .dialog :global(.dialog-btn-primary:focus) {
-    outline: none !important;
-    border-color: transparent !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-cta, 1.07)) !important;
-  }
-  :global(:root.tv) .dialog :global(.dialog-btn-danger:focus),
-  :global(:root.gamepad-nav) .dialog :global(.dialog-btn-danger:focus) {
-    outline: none !important;
-    border-color: transparent !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 </style>

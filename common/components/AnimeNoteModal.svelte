@@ -161,8 +161,10 @@
   <div class='note-layer modal show' use:portal>
     <button
       type='button'
-      class='note-scrim'
+      class='ui-scrim note-scrim'
       tabindex='-1'
+      data-focus-keep-bg
+      data-focus-tier='none'
       aria-label='Close'
       out:scrimFade|global={{ duration: 160 }}
       on:click={close}
@@ -184,7 +186,7 @@
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.7rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
-          <button type='button' class='note-close tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.65rem' strokeWidth='2.5' /></button>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon note-close flex-shrink-0' aria-label='Close' title='Close' on:click={close}><X size='1.65rem' strokeWidth='2.5' /></button>
         </header>
 
         <div class='note-body'>
@@ -208,7 +210,7 @@
                 {#each suggestions as item, index (item.key)}
                   <button
                     type='button'
-                    class='suggestion tv-focus-pill pointer'
+                    class='ui-note-chip suggestion tv-focus-pill pointer'
                     class:on={item.key === labelKey}
                     style:--note-hue={item.hue.hex}
                     aria-pressed={item.key === labelKey}
@@ -241,10 +243,10 @@
 
         <footer class='note-foot d-flex align-items-center'>
           {#if hadNote}
-            <button type='button' class='note-btn danger-quiet tv-focus-danger pointer' disabled={saving} on:click={() => save('')}>Clear</button>
+            <button type='button' class='ui-btn ui-btn-danger-quiet note-btn' disabled={saving} on:click={() => save('')}>Clear</button>
           {/if}
-          <button type='button' class='note-btn quiet tv-focus-pill pointer ml-auto' disabled={saving} on:click={close}>Cancel</button>
-          <button type='button' class='note-btn primary tv-focus-cta pointer' disabled={!canSave} on:click={() => save(composed)}>Save</button>
+          <button type='button' class='ui-btn ui-btn-quiet note-btn ml-auto' disabled={saving} on:click={close}>Cancel</button>
+          <button type='button' class='ui-btn ui-btn-primary note-btn note-save' disabled={!canSave} on:click={() => save(composed)}>Save</button>
         </footer>
       </div>
     {/key}
@@ -316,10 +318,6 @@
   .note-layer button:hover {
     scale: 1;
   }
-  /* Desktop keyboard focus uses Shiru's plain lighter fill (R6), never the legacy blue inset ring. */
-  :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .note-dialog button:focus-visible {
-    box-shadow: none !important;
-  }
 
   .note-head {
     flex: none;
@@ -338,18 +336,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .note-close {
-    width: 3.2rem;
-    height: 3.2rem;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.68);
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .note-close:hover, .note-close:focus-visible {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 3.2rem;
   }
 
   .note-body {
@@ -392,7 +379,9 @@
   .note-field:hover {
     border-color: hsla(var(--white-color-hsl), 0.1);
   }
-  .note-field:focus,
+  .note-field:focus {
+    border-color: hsla(var(--white-color-hsl), 0.22);
+  }
   .note-field:focus-visible {
     border-color: hsla(var(--white-color-hsl), 0.22);
   }
@@ -414,42 +403,12 @@
     gap: .7rem;
   }
   .suggestion {
-    --note-hue: #919eb0;
-    display: inline-flex;
-    align-items: center;
     min-width: 0;
     max-width: 100%;
     height: 3.2rem;
     padding: 0 1.1rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--white-color-hsl), 0.12);
-    color: hsl(var(--white-color-hsl));
-    font-family: inherit;
     font-size: 1.3rem;
-    font-weight: 600;
     line-height: 1.3;
-    transition: background-color .14s ease, color .14s ease;
-  }
-  .suggestion:not([disabled]):hover, .suggestion.on {
-    background: hsla(var(--white-color-hsl), 0.24);
-    color: hsl(var(--white-color-hsl));
-  }
-  .suggestion:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.24);
-    color: hsl(var(--white-color-hsl));
-  }
-  @supports (color: color-mix(in srgb, red 50%, transparent)) {
-    .suggestion {
-      background: color-mix(in srgb, var(--note-hue) 16%, transparent);
-      color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
-    }
-    .suggestion:not([disabled]):hover, .suggestion.on {
-      background: color-mix(in srgb, var(--note-hue) 34%, transparent);
-    }
-    .suggestion:focus-visible {
-      background: color-mix(in srgb, var(--note-hue) 34%, transparent);
-    }
   }
   .suggestion[disabled] {
     opacity: .5;
@@ -502,54 +461,23 @@
     border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
   }
   .note-btn {
-    display: inline-flex;
     flex: none;
-    align-items: center;
-    justify-content: center;
-    height: 3.4rem;
-    padding: 0 1.5rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    font-family: inherit;
-    font-size: 1.35rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    transition: background-color .14s ease, color .14s ease, opacity .14s ease;
+    --ui-btn-height: 3.4rem;
+    --ui-btn-px: 1.5rem;
+    --ui-btn-font-size: 1.35rem;
+    --ui-btn-font-weight: 600;
   }
-  .note-btn[disabled] {
-    opacity: .4;
-    cursor: default;
+  .note-save {
+    --ui-btn-min-width: 8.8rem;
   }
-  .note-btn.primary {
-    min-width: 8.8rem;
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  .note-btn.primary:not([disabled]):hover, .note-btn.primary:not([disabled]):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.86);
-  }
-  .note-btn.primary[disabled] {
+  .note-save:disabled {
     opacity: 1;
     background: var(--dark-color);
     color: hsla(var(--white-color-hsl), 0.34);
     cursor: default;
   }
-  .note-btn.quiet {
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .note-btn.quiet:not([disabled]):hover, .note-btn.quiet:not([disabled]):focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .note-btn.danger-quiet {
-    background: hsla(var(--danger-fill-hsl), 0.16);
-    color: var(--danger-ink);
-  }
-  .note-btn.danger-quiet:not([disabled]):hover, .note-btn.danger-quiet:not([disabled]):focus-visible {
-    background: hsla(var(--danger-fill-hsl), 0.28);
-    color: var(--danger-ink);
+  :global(:root.tv) .note-save:disabled {
+    opacity: 0.4 !important;
   }
 
   /* A phone: a sheet along the bottom of the screen, under the thumb. */
@@ -587,11 +515,10 @@
       height: 5rem;
     }
     .note-close {
-      width: var(--button-height, 3.4rem);
-      height: var(--button-height, 3.4rem);
+      --ui-btn-height: var(--button-height, 3.4rem);
     }
     .note-btn {
-      height: max(3.8rem, var(--button-height, 3.8rem));
+      --ui-btn-height: max(3.8rem, var(--button-height, 3.8rem));
     }
     .suggestion {
       height: 4rem;
@@ -616,30 +543,9 @@
   :global(:root.tv) .note-caption {
     font-size: 1.35rem;
   }
-  :global(:root.tv) .note-close,
   :global(:root.tv) .suggestion,
-  :global(:root.tv) .details-toggle,
-  :global(:root.tv) .note-btn {
+  :global(:root.tv) .details-toggle {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .note-close:focus,
-  :global(:root.gamepad-nav) .note-close:focus {
-    border-radius: 0.5rem !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12));
-  }
-  :global(:root.tv) .note-btn.primary[disabled] {
-    opacity: 0.4 !important;
-  }
-  :global(:root.tv) .note-btn.primary:not([disabled]):focus,
-  :global(:root.gamepad-nav) .note-btn.primary:not([disabled]):focus {
-    transform: scale(var(--tv-scale-cta, 1.07));
-  }
-  :global(:root.tv) .note-btn.quiet:not([disabled]):focus,
-  :global(:root.tv) .note-btn.danger-quiet:not([disabled]):focus,
-  :global(:root.gamepad-nav) .note-btn.quiet:not([disabled]):focus,
-  :global(:root.gamepad-nav) .note-btn.danger-quiet:not([disabled]):focus {
-    transform: scale(var(--tv-scale-btn, 1.05));
   }
   :global(:root.tv) .suggestion:not([disabled]):focus,
   :global(:root.tv) .details-toggle:focus,
@@ -699,12 +605,9 @@
     }
   }
   :global(:root.phone) .note-close {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
-  :global(:root.phone) .note-field:focus,
-  :global(:root.phone) .note-field:focus-visible {
+  :global(:root.phone:not(.gamepad-nav)) .note-field:focus {
     outline: none !important;
     box-shadow: none !important;
     border: 1.5px solid hsla(var(--white-color-hsl), 0.45) !important;
@@ -715,14 +618,12 @@
     gap: 8px;
   }
   :global(:root.phone) .note-btn {
-    height: 36px !important;
-    min-height: 36px !important;
-    border-radius: 0.4rem !important;
-    font-size: 13px !important;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
   }
-  :global(:root.phone) .note-btn.primary {
+  :global(:root.phone) .note-save {
     flex: 1 1 auto;
-    font-size: 13.5px !important;
-    font-weight: 700 !important;
+    --ui-btn-font-size: 13.5px;
+    --ui-btn-font-weight: 700;
   }
 </style>

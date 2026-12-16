@@ -74,7 +74,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click', details: 'Middle-click' }} />{/if}
-<button
+<button data-focus-tier='pill'
   type='button'
   class='week-entry tv-focus-pill w-full text-left pointer'
   class:done={past && (watched || !entry.onList)}
@@ -213,7 +213,7 @@
   :global(:root.tv) .week-entry:focus .clock,
   :global(:root.gamepad-nav) .week-entry:focus .title,
   :global(:root.gamepad-nav) .week-entry:focus .clock {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .week-entry:focus .meta,
   :global(:root.tv) .week-entry:focus .ep,
@@ -225,7 +225,7 @@
   :global(:root.gamepad-nav) .week-entry:focus .total,
   :global(:root.gamepad-nav) .week-entry:focus .soon,
   :global(:root.gamepad-nav) .week-entry:focus :global(svg) {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   /* Aired and nothing left to do: watched, or not on the list. */
   .week-entry.done {

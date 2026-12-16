@@ -1,0 +1,1870 @@
+/* ============================================================================
+ * common/styles/platforms.css
+ * Layer 7: Platform Behavioral Rules + Unified TV & WebView-80-Safe Gamepad
+ * Monotonic Focus-Tier Ladder + .ui-quiet-scope Platform Overrides.
+ *
+ * WebView 80-110 safe: ZERO :is(), ZERO :has(), ZERO :not(a, b), ZERO inset:,
+ * ZERO standalone scale/translate/rotate, ZERO mixed :focus-visible lists.
+ * Only 3 allowed :where(...) rules:
+ *   1. Desktop-only :focus-visible base ring (:not(.tv):not(.phone))
+ *   2. @tier 0 Gamepad uncategorized fallback (progressive enhancement WV 88+)
+ *   3. @tier 0 Gamepad bare-button border-radius fallback (progressive WV 88+)
+ * ============================================================================ */
+
+/* ============================================================================
+ * SECTION A: PLATFORM BEHAVIORAL RULES (REDUCED-MOTION, TV, PHONE, TABLET)
+ * ============================================================================ */
+
+/* Reduced-motion animation kills */
+@media (prefers-reduced-motion: reduce) {
+  .favourite,
+  .skeloader::before,
+  .skeleton-img {
+    animation: none !important;
+  }
+  .load-in {
+    animation-duration: 0.01ms !important;
+  }
+  .menu-layer .card-menu,
+  .menu-layer .menu-backdrop {
+    transition: none !important;
+  }
+}
+
+/* TV scrollbars, blur kills, toast overscan safe area, & modal backdrop */
+:root.tv *,
+:root.tv *::-webkit-scrollbar {
+  scrollbar-width: none !important;
+}
+:root.tv *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:root.tv .bg-blur {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: hsla(var(--dark-color-hsl), 0.94);
+}
+:root.tv [data-sonner-toaster][data-x-position='right'] {
+  right: var(--tv-safe-x) !important;
+}
+:root.tv [data-sonner-toaster][data-y-position='top'] {
+  top: var(--tv-safe-y) !important;
+}
+:root.tv .modal-soft-ellipse {
+  background: hsla(var(--black-color-hsl), 0.86) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* TV & Phone animation/compositor kills, context menu chrome, menu-panel, & carousel padding */
+:root.tv .load-in {
+  animation: none !important;
+  will-change: auto;
+}
+:root.phone .load-in {
+  will-change: auto;
+}
+:root.tv .skeloader::before,
+:root.tv .skeleton-img,
+:root.tv .favourite {
+  animation: none !important;
+}
+:root.tv .menu-backdrop {
+  background: hsla(var(--black-color-hsl), 0.62);
+}
+:root.tv .card-menu {
+  padding: 0.9rem;
+  border-radius: var(--ctx-menu-radius, 0.8rem);
+  background: var(--tip-bg);
+  border: 1px solid hsla(var(--white-color-hsl), 0.14);
+  box-shadow: 0 1.8rem 4.2rem hsla(var(--black-color-hsl), 0.78);
+}
+:root.tv .menu-layer .card-menu,
+:root.tv .menu-layer .menu-backdrop {
+  transition: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+:root.tv .menu-panel {
+  animation: none !important;
+}
+:root.phone .menu-panel {
+  border: 0;
+  border-radius: 0.4rem;
+  background: var(--phone-surface-2, var(--dark-color-very-light));
+  box-shadow: inset 0 0 0 1px var(--phone-hairline, hsla(var(--white-color-hsl), 0.07)), 0 8px 24px hsla(var(--black-color-hsl), 0.55);
+  scrollbar-width: none;
+}
+:root.phone .menu-panel::-webkit-scrollbar,
+:root.phone .menu-panel .menu-list::-webkit-scrollbar {
+  display: none;
+}
+:root.phone .menu-panel .menu-list {
+  scrollbar-width: none;
+}
+:root.phone .menu-panel .menu-search-wrap {
+  padding: 2px 2px 6px;
+}
+:root.phone .menu-panel .menu-search-wrap .menu-search-icon {
+  left: 12px;
+  width: 15px;
+  height: 15px;
+}
+:root.phone .menu-panel .menu-search {
+  height: 36px;
+  padding: 0 36px 0 34px;
+  border-radius: 0.4rem;
+  background: var(--phone-surface-1, var(--dark-color-light));
+  border-color: hsla(var(--white-color-hsl), 0.1);
+  font-size: 13px;
+}
+:root.phone .menu-panel .menu-search-clear {
+  right: 4px;
+  width: 32px;
+  height: 32px;
+}
+:root.phone .menu-panel .menu-search-clear svg {
+  width: 15px;
+  height: 15px;
+}
+:root.phone .menu-panel .menu-group {
+  font-size: 12px;
+  line-height: 16px;
+}
+:root.phone .menu-panel .menu-item {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 0.4rem;
+  font-size: 14px;
+  line-height: 20px;
+}
+:root.phone .menu-panel .menu-item:not(:disabled):active {
+  background: var(--gray-color-light);
+  color: hsl(var(--white-color-hsl));
+}
+:root.phone .menu-panel .menu-empty {
+  padding: 12px;
+  font-size: 13px;
+}
+:root.phone .menu-panel .menu-check {
+  width: 16px;
+}
+:root.phone .menu-panel .menu-check svg {
+  width: 16px;
+  height: 16px;
+}
+:root.tv .menu-panel .menu-list:focus,
+:root.gamepad-nav .menu-panel .menu-list:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+:root.tv .menu-panel .menu-item.active,
+:root.gamepad-nav .menu-panel .menu-item.active {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+:root.tv .menu-panel .menu-item.active .menu-check,
+:root.gamepad-nav .menu-panel .menu-item.active .menu-check {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* Relocated from shiru.css in Phase 2c now that .menu-panel base chrome lives in Layer 6 primitives.css */
+@media (pointer: coarse) {
+  .menu-panel .menu-item {
+    height: auto;
+    min-height: var(--button-height);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel {
+    animation: none;
+  }
+}
+
+:root.tv .tv-carousel-row {
+  padding-top: 2.6rem !important;
+  padding-bottom: 4rem !important;
+  padding-left: 2.2rem !important;
+  padding-right: var(--tv-row-edge, 10rem) !important;
+  margin-top: -1.4rem;
+  margin-bottom: -2.2rem;
+}
+
+/* Base non-TV focus-outline reset & Desktop/Phone keyboard focus rings */
+*:focus-visible {
+  outline: none;
+}
+:root.phone:not(.tv) *:focus {
+  outline: none;
+}
+:root:not(.tv):not(.phone):not(.gamepad-nav) :where(*:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1'])) {
+  border-radius: .5rem;
+  box-shadow: inset 0 0 0 .4rem var(--white-color) !important;
+}
+:root.phone:not(.tv) *:focus-visible:not(input):not(textarea):not(select):not([tabindex='-1']) {
+  box-shadow: inset 0 0 0 2px var(--white-color);
+}
+@media (hover: none), (pointer: coarse) {
+  :root:not(.tv):not(.phone):not(.gamepad-nav) input:focus-visible,
+  :root:not(.tv):not(.phone):not(.gamepad-nav) textarea:focus-visible,
+  :root:not(.tv):not(.phone):not(.gamepad-nav) select:focus-visible {
+    border-radius: .5rem;
+    box-shadow: inset 0 0 0 .4rem var(--white-color) !important;
+  }
+}
+:root:not(.tv):not(.gamepad-nav) .custom-switch input[type='checkbox']:focus-visible + label::before,
+:root:not(.tv):not(.gamepad-nav) .custom-checkbox input[type='checkbox']:focus-visible + label::before {
+  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--white-color) !important;
+}
+
+/* Plain hover primitives */
+@media (hover: hover) {
+  :root:not(.tv) .hover-fill:not(:disabled):hover {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  :root:not(.tv) .hover-fill-soft:not(:disabled):hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsl(var(--white-color-hsl));
+  }
+}
+:root:not(.tv):not(.gamepad-nav) .hover-fill:not(:disabled):focus-visible {
+  background: var(--gray-color-light);
+  color: hsl(var(--white-color-hsl));
+}
+:root:not(.tv):not(.gamepad-nav) .hover-fill-soft:not(:disabled):focus-visible {
+  background: hsla(var(--white-color-hsl), 0.08);
+  color: hsl(var(--white-color-hsl));
+}
+
+/* TV scroll margins & TV/Gamepad tactile press feedback */
+:root.tv a[href],
+:root.tv button,
+:root.tv input,
+:root.tv select,
+:root.tv textarea,
+:root.tv [tabindex]:not([tabindex='-1']) {
+  scroll-margin-block: 6rem;
+  scroll-margin-inline: 6rem;
+}
+:root.tv .tv-pressed:not(input):not(textarea):not(select):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row),
+:root.tv a[href]:active,
+:root.tv button:not([disabled]):not(.not-reactive):active,
+:root.tv [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.week-entry):not(.library-row):not(input):not(textarea):active {
+  transition: transform 75ms ease !important;
+  filter: none !important;
+  transform: scale(0.97) !important;
+}
+:root.tv .small-card-ct.tv-pressed .item,
+:root.tv .seasonal-card-ct.tv-pressed .item,
+:root.tv .episode-card.zoom-hover.tv-pressed .item {
+  transition: transform 75ms ease !important;
+  transform: scale(1.03) !important;
+}
+:root.tv .small-card-ct:active,
+:root.tv .seasonal-card-ct:active,
+:root.tv .episode-card:active,
+:root.tv .full-card-ct:active,
+:root.tv .week-entry:active,
+:root.tv .library-row:active,
+:root.tv select:not([disabled]):active,
+:root.tv [data-sonner-toast] > button:not([disabled]):not(.not-reactive):active {
+  transition: none !important;
+  filter: none !important;
+  transform: none !important;
+}
+:root.gamepad-nav:not(.tv) .tv-pressed {
+  transform: scale(0.96) !important;
+}
+
+/* Phone touch press, bottombar visibility, legacy 36px touch floor, toasts, scrollbars, switch sizing, & short-landscape layout */
+:root.phone:not(.tv) a[href]:active,
+:root.phone:not(.tv) button:not([disabled]):not(.not-reactive):not(.bs-scrim):not(.drawer-backdrop):not(.menu-backdrop):active,
+:root.phone:not(.tv) [tabindex]:not([disabled]):not([tabindex="-1"]):not([aria-hidden="true"]):not(.seekbar):not(.dropdown):not(.scoring):not(.not-reactive):not(.small-card-ct):not(.seasonal-card-ct):not(.episode-card):not(.full-card-ct):not(.library-row):not(.week-entry):not(input):not(textarea):active {
+  transition: transform var(--phone-tap, 95ms) ease, opacity var(--phone-tap, 95ms) ease !important;
+  filter: none !important;
+  box-shadow: none !important;
+  transform: scale(0.97) !important;
+  opacity: 0.88;
+}
+:root.phone:not(.tv) .small-card-ct:active,
+:root.phone:not(.tv) .seasonal-card-ct:active,
+:root.phone:not(.tv) .episode-card:active,
+:root.phone:not(.tv) .full-card-ct:active,
+:root.phone:not(.tv) .library-row:active,
+:root.phone:not(.tv) .week-entry:active {
+  transition: none !important;
+  filter: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+:root.phone:not(.tv) .navbar.navbar-fixed-bottom {
+  transition: transform var(--phone-in, 240ms) var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--phone-out, 190ms) ease;
+}
+:root.phone:not(.tv).phone-hide-bottombar .navbar.navbar-fixed-bottom {
+  transform: translate3d(0, 100%, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+:root.phone:not(.tv).ime-open .navbar.navbar-fixed-bottom {
+  display: none !important;
+}
+:root.phone:not(.tv) .btn:not(.btn-sm) {
+  min-height: var(--phone-touch-min, 36px);
+  border-radius: 0.4rem;
+}
+:root.phone:not(.tv) .form-control:not(textarea) {
+  min-height: var(--phone-touch-min, 36px);
+  border-radius: 0.4rem;
+  font-size: 13px !important;
+}
+:root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
+  top: auto !important;
+  bottom: calc(var(--phone-bottombar-height, 56px) + max(8px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
+    bottom: max(10px, var(--safe-area-bottom, 0px)) !important;
+  }
+}
+:root.phone:not(.tv) [data-sonner-toast] > button[data-close-button] {
+  width: var(--phone-touch-min, 36px) !important;
+  height: var(--phone-touch-min, 36px) !important;
+  min-width: var(--phone-touch-min, 36px) !important;
+  min-height: var(--phone-touch-min, 36px) !important;
+  margin-left: 0 !important;
+  left: auto !important;
+  right: 4px !important;
+  top: 4px !important;
+  margin-top: 0 !important;
+  transform: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] > button[data-button] {
+  min-height: var(--phone-touch-min, 36px) !important;
+  height: auto !important;
+}
+:root.phone:not(.tv),
+:root.phone:not(.tv) * {
+  scrollbar-width: none;
+}
+:root.phone:not(.tv) *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+:root.phone:not(.tv) .custom-switch label::before {
+  width: 36px !important;
+  height: 20px !important;
+  border-radius: 999px !important;
+}
+:root.phone:not(.tv) .custom-switch label::after {
+  width: 14px !important;
+  height: 14px !important;
+  left: 3px !important;
+}
+:root.phone:not(.tv) .custom-switch input[type='checkbox']:checked + label::after {
+  left: 3px !important;
+  transform: translate3d(16px, -50%, 0) !important;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  :root.phone:not(.tv) .sidebar,
+  :root.phone:not(.tv) .sidebar ~ .drawer:not(.phone-more-sheet),
+  :root.phone:not(.tv) .sidebar ~ .drawer-backdrop:not(.d-md-none) {
+    display: none !important;
+  }
+  :root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open) .navbar.navbar-fixed-bottom,
+  :root.phone:not(.tv) .drawer.phone-more-sheet,
+  :root.phone:not(.tv) .navbar.phone-bottombar ~ .drawer-backdrop {
+    display: block !important;
+  }
+  :root.phone:not(.tv) .page-wrapper {
+    height: calc(100% - max(0px, calc(var(--safe-area-navigation-bottom, 0px) - var(--safe-area-gesture-bottom, 0px)))) !important;
+  }
+  :root.phone:not(.tv):not(.phone-hide-bottombar):not(.ime-open) .page-wrapper > .content-wrapper {
+    margin-left: 64px !important;
+    width: calc(100% - 64px) !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom {
+    top: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: calc(64px + var(--safe-area-left, 0px)) !important;
+    height: 100% !important;
+    padding-left: var(--safe-area-left, 0px) !important;
+    margin-bottom: 0 !important;
+    border-top: 0 !important;
+    border-right: 0 !important;
+    box-shadow: 1px 0 0 var(--phone-hairline, hsla(var(--white-color-hsl), 0.08)) !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom::after {
+    display: none !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom .navbar-menu {
+    flex-direction: column !important;
+    justify-content: space-around !important;
+    padding: max(8px, var(--safe-area-top, 0px)) 0 max(8px, var(--safe-area-bottom, 0px)) !important;
+  }
+  :root.phone:not(.tv) .navbar.navbar-fixed-bottom .nav-items {
+    flex-direction: column !important;
+    justify-content: space-around !important;
+    padding: 0 !important;
+  }
+}
+
+/* ============================================================================
+ * SECTION B: DESKTOP PRIMARY CTA OUTER FOCUS RING & .ui-* RING PRESERVATION
+ * ============================================================================ */
+
+/* Primary solid-white CTA outer focus ring: (0,6,0) !important + [tabindex] active twin (0,13,0) !important */
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-btn-primary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .btn-secondary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) [data-focus-ring='outer']:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .hero-btn-primary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .prompt-btn-primary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .backlog-solid-btn:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .lib-empty-onboarding-primary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .sp-cta:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .wt-cta:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .cal-day.chosen:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .cal-pick.chosen:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .time-opt.chosen:focus-visible,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-btn-primary:focus-visible:active {
+  box-shadow: 0 0 0 0.2rem var(--dark-color), 0 0 0 0.45rem var(--white-color) !important;
+}
+
+@media (hover: none) and (pointer: none) {
+  :root:not(.tv):not(.gamepad-nav) .btn-secondary:focus-visible,
+  :root:not(.tv):not(.gamepad-nav) .ui-btn-primary:focus-visible {
+    box-shadow: 0 0 0 0.2rem var(--dark-color), 0 0 0 0.45rem var(--white-color) !important;
+  }
+}
+
+/* Non-primary .ui-* keyboard :focus-visible:active inset-ring preservation (beats css.css active shadow reset) */
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-btn:not(.ui-btn-primary):focus-visible:active,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-tab:focus-visible:active,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-seg-btn:focus-visible:active,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-chip:focus-visible:active,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-note-chip:focus-visible:active,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-btn:not(.ui-btn-primary):focus-visible:active,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-tab:focus-visible:active,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-seg-btn:focus-visible:active,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-chip:focus-visible:active,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) [tabindex].ui-note-chip:focus-visible:active {
+  box-shadow: inset 0 0 0 0.4rem var(--white-color) !important;
+}
+
+/* ============================================================================
+ * SECTION C: UNIFIED TV & GAMEPAD MONOTONIC FOCUS-TIER LADDER
+ * ============================================================================ */
+
+/* @tier 0 */
+:root.tv *:focus {
+  outline: none;
+  background-color: var(--tv-fill-focus-fallback);
+  box-shadow: none !important;
+}
+:root.tv [data-shiru-tip-stop]:focus {
+  background-color: var(--tv-fill-focus-fallback) !important;
+  border-radius: var(--base-border-radius, 0.4rem);
+  box-shadow: none !important;
+}
+/* Progressive-enhancement WebView 88+ fallbacks for uncategorized non-button Gamepad focusables & bare-button radius */
+:where(:root.gamepad-nav) *:focus {
+  outline: none !important;
+  background-color: var(--tv-fill-focus-fallback);
+  box-shadow: none !important;
+}
+:where(:root.gamepad-nav button:not([data-focus-tier]):focus) {
+  border-radius: var(--base-border-radius, 0.4rem);
+}
+:root.gamepad-nav *:focus-visible {
+  outline: none !important;
+}
+
+/* @tier-rest 4 */
+/* Set A: TV-only rest+focus transitions (without :not(:focus); §5 #6g Option (i) drops opacity: 1 !important) */
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger),
+:root.tv .prompt-btn.prompt-btn-primary {
+  transition: transform var(--tv-out, 110ms) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  /* §5 #6g Option (ii) fallback: opacity: 1 !important; */
+}
+:root.tv .ui-btn,
+:root.tv .ui-chip,
+:root.tv .ui-note-chip,
+:root.tv .ui-tab,
+:root.tv .ui-seg-btn,
+:root.tv .btn,
+:root.tv .prompt-btn,
+:root.tv .cta {
+  transition: transform var(--tv-out) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .btn-square,
+:root.tv button.close {
+  border-radius: var(--base-border-radius, 0.4rem) !important;
+  transition: transform var(--tv-out) var(--tv-ease-out), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .sidebar .nav-link {
+  transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+:root.tv .card-menu-item {
+  border-radius: var(--ctx-menu-item-radius, 0.5rem);
+  transition: background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+}
+
+/* Set B (TV + .tv-focus-cta border-preserving slate rest) */
+:root.tv .tv-focus-cta:not(:focus),
+:root.gamepad-nav .tv-focus-cta:not(:focus),
+:root.tv .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus),
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
+:root.tv .prompt-btn.prompt-btn-primary:not(:focus) {
+  background: var(--tv-primary-rest-bg) !important;
+  color: #ffffff !important;
+  border-color: var(--tv-primary-rest-border, transparent) !important;
+}
+
+/* Set B (Gamepad borderless slate rest — excl. .tv-focus-cta which keeps border-color above) */
+:root.gamepad-nav .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus),
+:root.gamepad-nav .hero-btn-primary:not(:focus),
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:focus),
+:root.gamepad-nav .sp-cta:not(:focus),
+:root.gamepad-nav .wt-cta:not(:focus) {
+  background: var(--tv-primary-rest-bg) !important;
+  color: #ffffff !important;
+}
+
+/* Set B child ink (excl. .tv-focus-cta) */
+:root.tv .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus) svg,
+:root.tv .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus) span:not(.badge):not(.text-muted),
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted),
+:root.tv .prompt-btn.prompt-btn-primary:not(:focus) svg,
+:root.gamepad-nav .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus) svg,
+:root.gamepad-nav .ui-btn-primary:not(:disabled):not([aria-disabled='true']):not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .hero-btn-primary:not(:focus) svg,
+:root.gamepad-nav .hero-btn-primary:not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:focus) svg,
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .sp-cta:not(:focus) svg,
+:root.gamepad-nav .sp-cta:not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .wt-cta:not(:focus) svg,
+:root.gamepad-nav .wt-cta:not(:focus) span:not(.badge):not(.text-muted) {
+  color: #ffffff !important;
+}
+
+/* @tier-base 1a */
+:root.gamepad-nav button:not([data-focus-tier]):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.gamepad-nav button:not([data-focus-tier]):focus > svg,
+:root.gamepad-nav button:not([data-focus-tier]):focus > span,
+:root.gamepad-nav button:not([data-focus-tier]):focus > label {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* @tier-base 1b */
+:root.tv .ui-btn:not(:disabled):focus,
+:root.gamepad-nav .ui-btn:not(:disabled):focus,
+:root.tv .ui-chip:not(:disabled):focus,
+:root.gamepad-nav .ui-chip:not(:disabled):focus,
+:root.tv .ui-note-chip:not(:disabled):focus,
+:root.gamepad-nav .ui-note-chip:not(:disabled):focus,
+:root.tv .tv-focus-pill:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-pill:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='pill']:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .ui-btn:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn:not(:disabled):focus svg,
+:root.tv .ui-chip:not(:disabled):focus svg,
+:root.gamepad-nav .ui-chip:not(:disabled):focus svg,
+:root.tv .ui-note-chip:not(:disabled):focus svg,
+:root.gamepad-nav .ui-note-chip:not(:disabled):focus svg,
+:root.tv .tv-focus-pill:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-pill:not(:disabled):focus svg,
+:root.gamepad-nav [data-focus-tier='pill']:not(:disabled):focus svg,
+:root.tv .ui-btn:not(:disabled):focus .text-white,
+:root.tv .ui-btn:not(:disabled):focus .text-light,
+:root.gamepad-nav .ui-btn:not(:disabled):focus .text-white,
+:root.gamepad-nav .ui-btn:not(:disabled):focus .text-light {
+  color: var(--tv-ink-focus) !important;
+}
+/* Separate non-!important stacking/scale — EXCLUDING .tv-focus-pill! */
+:root.tv .ui-btn:not(:disabled):focus,
+:root.tv .ui-chip:not(:disabled):focus,
+:root.tv .ui-note-chip:not(:disabled):focus {
+  z-index: 8;
+  transform: scale(var(--tv-scale-btn));
+}
+/* §5 #6a Option (i) Gamepad focus zoom on .ui-* pills */
+:root.gamepad-nav .ui-btn:not(:disabled):focus,
+:root.gamepad-nav .ui-chip:not(:disabled):focus,
+:root.gamepad-nav .ui-note-chip:not(:disabled):focus {
+  transform: scale(var(--tv-scale-btn));
+}
+
+/* @tier-legacy 1b */
+/* TV .prompt-btn/.cta keep specificity (0,5,0)-(0,6,0) strictly < suppressor (0,10,0). */
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus,
+:root.tv .prompt-btn:not(.prompt-btn-primary):focus,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus {
+  z-index: 8;
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  transform: scale(var(--tv-scale-btn));
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+/* TV Sidebar navigation rail ((0,5,0) < suppressor (0,10,0)) */
+:root.tv .sidebar .nav-link:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-radius: var(--base-border-radius, 0.4rem) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .sidebar .nav-link:not(:disabled):focus .nav-link-text,
+:root.tv .sidebar .nav-link:not(:disabled):focus > span,
+:root.tv .sidebar .nav-link:not(:disabled):focus svg {
+  color: var(--tv-ink-focus) !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+:root.tv .sidebar .nav-link:not(:disabled):focus .more-icon span {
+  background: var(--tv-ink-focus) !important;
+}
+:root.tv .sidebar .nav-link:not(:disabled):focus .noselect {
+  opacity: 1 !important;
+}
+/* Gamepad legacy leaf buttons & nav links (keeps :not([data-focus-tier]) on .prompt-btn/.cta so PlayerPage data-focus-tier='none' keeps #ffffff) */
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus,
+:root.gamepad-nav .prompt-btn:not(.prompt-btn-primary):not([data-focus-tier]):focus,
+:root.gamepad-nav .cta:not(.btn-secondary):not(.btn-primary):not([data-focus-tier]):focus,
+:root.gamepad-nav .nav-link:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus svg,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus span:not(.badge):not(.text-muted),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus div:not(.badge):not(.text-muted),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus small:not(.badge):not(.text-muted),
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus h1,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus h2,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus h3,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus h4,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus p,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus strong,
+:root.tv .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus label,
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus svg,
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus div:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus small:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn:not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not(.not-reactive):not(.skip):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not(.tv-focus-cta):not([tabindex='-1']):focus label,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus svg,
+:root.tv .cta:not(.btn-secondary):not(.btn-primary):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .cta:not(.btn-secondary):not(.btn-primary):not([data-focus-tier]):focus svg,
+:root.gamepad-nav .cta:not(.btn-secondary):not(.btn-primary):not([data-focus-tier]):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .nav-link:not(:disabled):focus > svg,
+:root.gamepad-nav .nav-link:not(:disabled):focus > span:not(.badge):not(.list-status-dot):not(.status-dot),
+:root.gamepad-nav .nav-link:not(:disabled):focus > label,
+:root.gamepad-nav .nav-link:not(:disabled):focus > .nav-link-text,
+:root.gamepad-nav .nav-link:not(:disabled):focus > span > svg {
+  color: var(--tv-ink-focus) !important;
+}
+:root.tv .btn.long-button:focus {
+  transform: none !important;
+}
+:root.gamepad-nav .empty-schedule-btn:not(:disabled):focus {
+  padding: 0.35rem 0.7rem !important;
+}
+:root.gamepad-nav .nav-link:not(:disabled):focus > span:not(.nav-link-text) {
+  box-shadow: none !important;
+}
+:root.gamepad-nav .nav-link.stacked-label:not(:disabled):focus {
+  padding: 0.55rem 0.35rem !important;
+}
+:root.gamepad-nav .title-btn:not(:disabled):focus {
+  padding: 0.25rem 0.85rem !important;
+  margin-left: -0.85rem;
+}
+
+/* @tier-base 1c */
+:root.tv .ui-btn-icon:not(:disabled):focus {
+  z-index: 8;
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav .ui-btn-icon:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-icon));
+}
+:root.tv .ui-btn-icon:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-icon:not(:disabled):focus svg {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* @tier-legacy 1c */
+:root.tv .btn-square:not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus,
+:root.tv button.close:not(:disabled):focus {
+  z-index: 8;
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus {
+  z-index: 8;
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav .btn-square:not(.btn-secondary):not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus,
+:root.gamepad-nav button.close:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.gamepad-nav .btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus {
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .btn-square:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus svg,
+:root.tv button.close:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([data-focus-tier]):not(.tv-focus-danger):not(.tv-focus-flat):not([tabindex='-1']):not(:disabled):focus svg,
+:root.gamepad-nav button.close:not(:disabled):focus svg {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* @tier 3 */
+/* TV artwork/card wrappers */
+:root.tv .small-card-ct:focus,
+:root.tv .small-card-ct:focus-within,
+:root.tv .seasonal-card-ct:focus,
+:root.tv .seasonal-card-ct:focus-within,
+:root.tv .episode-card.zoom-hover:focus,
+:root.tv .episode-card.zoom-hover:focus-within,
+:root.tv .full-card-ct:focus,
+:root.tv .full-card-ct:focus-within,
+:root.tv [data-focus-tier='card']:focus,
+:root.tv [data-focus-tier='card']:focus-within {
+  position: relative;
+  z-index: var(--tv-z-focus);
+  outline: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct) > .item,
+:root.tv .episode-card.zoom-hover > .item,
+:root.tv [data-focus-tier='card'] > .item {
+  transition: transform var(--tv-out) var(--tv-ease-out);
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus > .item,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within > .item,
+:root.tv .episode-card.zoom-hover:focus > .item,
+:root.tv .episode-card.zoom-hover:focus-within > .item,
+:root.tv [data-focus-tier='card']:focus > .item,
+:root.tv [data-focus-tier='card']:focus-within > .item {
+  transition: transform var(--tv-in) var(--tv-ease);
+  transform: scale(var(--tv-scale-poster, 1.08));
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus .poster-box,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within .poster-box,
+:root.tv .episode-card.zoom-hover:focus .item .image,
+:root.tv .episode-card.zoom-hover:focus-within .item .image,
+:root.tv [data-focus-tier='card']:focus .poster-box,
+:root.tv [data-focus-tier='card']:focus-within .poster-box {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct) .title,
+:root.tv .episode-card.zoom-hover .title,
+:root.tv [data-focus-tier='card'] .title {
+  color: var(--tv-dim-text) !important;
+  transition: color 130ms ease;
+}
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus .title,
+:root.tv .small-card-ct:not(.seasonal-card-ct):focus-within .title,
+:root.tv .episode-card.zoom-hover:focus .title,
+:root.tv .episode-card.zoom-hover:focus-within .title,
+:root.tv [data-focus-tier='card']:focus .title,
+:root.tv [data-focus-tier='card']:focus-within .title {
+  color: var(--tv-lit-text, #ffffff) !important;
+}
+
+/* Gamepad artwork/card wrappers */
+:root.gamepad-nav .small-card-ct:focus,
+:root.gamepad-nav .small-card-ct:focus-within,
+:root.gamepad-nav .seasonal-card-ct:focus,
+:root.gamepad-nav .seasonal-card-ct:focus-within,
+:root.gamepad-nav .episode-card.zoom-hover:focus,
+:root.gamepad-nav .episode-card.zoom-hover:focus-within,
+:root.gamepad-nav .full-card-ct:focus,
+:root.gamepad-nav .full-card-ct:focus-within,
+:root.gamepad-nav [data-focus-tier='card']:focus,
+:root.gamepad-nav [data-focus-tier='card']:focus-within {
+  position: relative;
+  z-index: var(--tv-z-focus, 15);
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root.gamepad-nav .small-card-ct > .item,
+:root.gamepad-nav .seasonal-card-ct > .item,
+:root.gamepad-nav .episode-card.zoom-hover > .item,
+:root.gamepad-nav [data-focus-tier='card'] > .item {
+  transition: transform var(--tv-out) var(--tv-ease-out);
+}
+:root.gamepad-nav .small-card-ct:focus > .item,
+:root.gamepad-nav .small-card-ct:focus-within > .item,
+:root.gamepad-nav .seasonal-card-ct:focus > .item,
+:root.gamepad-nav .seasonal-card-ct:focus-within > .item,
+:root.gamepad-nav .episode-card.zoom-hover:focus > .item,
+:root.gamepad-nav .episode-card.zoom-hover:focus-within > .item,
+:root.gamepad-nav [data-focus-tier='card']:focus > .item,
+:root.gamepad-nav [data-focus-tier='card']:focus-within > .item {
+  transition: transform var(--tv-in) var(--tv-ease);
+  transform: scale(var(--tv-scale-poster, 1.07));
+}
+:root.gamepad-nav .small-card-ct:not(.seasonal-card-ct):focus .poster-box,
+:root.gamepad-nav .small-card-ct:not(.seasonal-card-ct):focus-within .poster-box,
+:root.gamepad-nav .small-card-ct:not(.seasonal-card-ct):focus .poster-hitbox,
+:root.gamepad-nav .small-card-ct:not(.seasonal-card-ct):focus-within .poster-hitbox,
+:root.gamepad-nav [data-focus-tier='card']:focus .poster-box,
+:root.gamepad-nav [data-focus-tier='card']:focus-within .poster-box {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+  background-color: transparent !important;
+}
+:root.gamepad-nav .episode-card.zoom-hover:focus .item .image,
+:root.gamepad-nav .episode-card.zoom-hover:focus-within .item .image {
+  border-radius: var(--tv-radius-card, 0.4rem);
+  box-shadow: var(--tv-shadow-card) !important;
+}
+:root.gamepad-nav .small-card-ct .title,
+:root.gamepad-nav .seasonal-card-ct .title,
+:root.gamepad-nav .episode-card.zoom-hover .title,
+:root.gamepad-nav [data-focus-tier='card'] .title {
+  color: var(--tv-dim-text) !important;
+  transition: color 130ms ease;
+}
+:root.gamepad-nav .small-card-ct:focus .title,
+:root.gamepad-nav .small-card-ct:focus-within .title,
+:root.gamepad-nav .seasonal-card-ct:focus .title,
+:root.gamepad-nav .seasonal-card-ct:focus-within .title,
+:root.gamepad-nav .episode-card.zoom-hover:focus .title,
+:root.gamepad-nav .episode-card.zoom-hover:focus-within .title,
+:root.gamepad-nav [data-focus-tier='card']:focus .title,
+:root.gamepad-nav [data-focus-tier='card']:focus-within .title {
+  color: var(--tv-lit-text, #ffffff) !important;
+}
+
+/* Fill-only rows on Gamepad (0,5,0) !important — ZERO color override */
+:root:root.gamepad-nav .library-row:focus,
+:root:root.gamepad-nav .m-card-hit:focus,
+:root:root.gamepad-nav .remote-row-btn:focus,
+:root:root.gamepad-nav .half:focus,
+:root:root.gamepad-nav .row-hit:focus,
+:root:root.gamepad-nav .poster:focus,
+:root:root.gamepad-nav [data-focus-tier='row']:focus {
+  position: relative;
+  z-index: 6;
+  background: var(--tv-fill-row) !important;
+  box-shadow: none !important;
+}
+
+/* @tier-base 4 */
+:root.tv .ui-btn-primary:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-primary:not(:disabled):focus,
+:root.tv .tv-focus-cta:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-cta:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='cta']:not(:disabled):focus {
+  outline: none !important;
+  opacity: 1 !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .ui-btn-primary:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-primary:not(:disabled):focus svg,
+:root.tv .tv-focus-cta:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-cta:not(:disabled):focus svg,
+:root.gamepad-nav [data-focus-tier='cta']:not(:disabled):focus svg {
+  color: var(--tv-ink-focus) !important;
+}
+/* Separate non-!important stacking/scale — EXCLUDING .tv-focus-cta! */
+:root.tv .ui-btn-primary:not(:disabled):focus {
+  z-index: 8;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-cta));
+}
+/* §5 #6a Option (i) Gamepad focus zoom on .ui-btn-primary */
+:root.gamepad-nav .ui-btn-primary:not(:disabled):focus {
+  transform: scale(var(--tv-scale-cta));
+}
+
+/* @tier-legacy 4 */
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus,
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus,
+:root.tv .prompt-btn.prompt-btn-primary:not(:disabled):focus {
+  z-index: 8;
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  transition: transform var(--tv-in) var(--tv-ease), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease;
+  transform: scale(var(--tv-scale-cta));
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.gamepad-nav .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus,
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus,
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:disabled):focus,
+:root.gamepad-nav .hero-btn-primary:not(:disabled):focus,
+:root.gamepad-nav .sp-cta:not(:disabled):focus,
+:root.gamepad-nav .wt-cta:not(:disabled):focus {
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus svg,
+:root.tv .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus svg,
+:root.tv .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.tv .prompt-btn.prompt-btn-primary:not(:disabled):focus svg,
+:root.tv .prompt-btn.prompt-btn-primary:not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus svg,
+:root.gamepad-nav .btn.btn-primary:not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus svg,
+:root.gamepad-nav .btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(.btn-square):not([tabindex='-1']):not([data-focus-tier]):not(.tv-focus-flat):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:disabled):focus svg,
+:root.gamepad-nav .prompt-btn.prompt-btn-primary:not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .hero-btn-primary:not(:disabled):focus svg,
+:root.gamepad-nav .hero-btn-primary:not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .sp-cta:not(:disabled):focus svg,
+:root.gamepad-nav .sp-cta:not(:disabled):focus span:not(.badge):not(.text-muted),
+:root.gamepad-nav .wt-cta:not(:disabled):focus svg,
+:root.gamepad-nav .wt-cta:not(:disabled):focus span:not(.badge):not(.text-muted) {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* @tier-compound 4-icon */
+:root.tv .ui-btn-icon.ui-btn-primary:not(:disabled):focus {
+  z-index: 8;
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  transform: scale(var(--tv-scale-icon));
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav .ui-btn-icon.ui-btn-primary:not(:disabled):focus {
+  opacity: 1 !important;
+  outline: none !important;
+  background: #ffffff !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-icon));
+}
+
+/* @tier-base 2 */
+:root.tv .ui-tab:not(:disabled):focus,
+:root.gamepad-nav .ui-tab:not(:disabled):focus,
+:root.tv .ui-seg-btn:not(:disabled):focus,
+:root.gamepad-nav .ui-seg-btn:not(:disabled):focus,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus,
+:root.tv .menu-item:not(:disabled):focus,
+:root.gamepad-nav .menu-item:not(:disabled):focus,
+:root.tv .tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='flat']:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+/* TV .card-menu-item (no border-color override; .menu-icon/.menu-chevron only) */
+:root.tv .card-menu-item:not(:disabled):focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  transform: none;
+}
+/* Non-!important transform: none across flat tabs/segments/menu items (beats non-!important Tier 1b/1c/4 focus scales while keeping Gamepad .tv-pressed (0,4,0) !important & TV :active press feedback working!) */
+:root.tv .ui-tab:not(:disabled):focus,
+:root.gamepad-nav .ui-tab:not(:disabled):focus,
+:root.tv .ui-seg-btn:not(:disabled):focus,
+:root.gamepad-nav .ui-seg-btn:not(:disabled):focus,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus,
+:root.tv .menu-item:not(:disabled):focus,
+:root.gamepad-nav .menu-item:not(:disabled):focus {
+  transform: none;
+}
+:root.tv .ui-tab:not(:disabled):focus svg,
+:root.gamepad-nav .ui-tab:not(:disabled):focus svg,
+:root.tv .ui-seg-btn:not(:disabled):focus svg,
+:root.gamepad-nav .ui-seg-btn:not(:disabled):focus svg,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus svg,
+:root.tv .menu-item:not(:disabled):focus svg,
+:root.gamepad-nav .menu-item:not(:disabled):focus svg,
+:root.tv .tv-focus-flat:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-flat:not(:disabled):focus svg,
+:root.gamepad-nav [data-focus-tier='flat']:not(:disabled):focus svg,
+:root.tv .card-menu-item:not(:disabled):focus .menu-icon,
+:root.tv .card-menu-item:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-icon,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-label,
+:root.tv .menu-item:not(:disabled):focus .menu-icon,
+:root.tv .menu-item:not(:disabled):focus .menu-chevron,
+:root.tv .menu-item:not(:disabled):focus .menu-label,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-icon,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-label,
+:root.tv .ui-tab:not(:disabled):focus .text-white,
+:root.tv .ui-tab:not(:disabled):focus .text-light,
+:root.gamepad-nav .ui-tab:not(:disabled):focus .text-white,
+:root.gamepad-nav .ui-tab:not(:disabled):focus .text-light,
+:root.tv .ui-seg-btn:not(:disabled):focus .text-white,
+:root.tv .ui-seg-btn:not(:disabled):focus .text-light,
+:root.gamepad-nav .ui-seg-btn:not(:disabled):focus .text-white,
+:root.gamepad-nav .ui-seg-btn:not(:disabled):focus .text-light {
+  color: var(--tv-ink-focus) !important;
+}
+/* opacity: 1 strictly on .card-menu-item .menu-icon/.menu-chevron (never widened onto .tv-focus-flat svgs) */
+:root.tv .card-menu-item:not(:disabled):focus .menu-icon,
+:root.tv .card-menu-item:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-icon,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-chevron {
+  opacity: 1;
+}
+:root.tv .card-menu-item:not(:disabled):focus .menu-gesture,
+:root.tv .card-menu-item:not(:disabled):focus .menu-item-value,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-gesture,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-item-value,
+:root.tv .menu-item:not(:disabled):focus .menu-gesture,
+:root.tv .menu-item:not(:disabled):focus .menu-item-value,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-gesture,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-item-value {
+  color: var(--tv-ink-focus-muted) !important;
+}
+
+/* @tier-compound 2 */
+:root.tv .ui-btn.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .ui-btn[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .ui-chip.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-chip.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-chip[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .ui-chip[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .ui-note-chip.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-note-chip.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-note-chip[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .ui-note-chip[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .ui-btn-primary.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-primary.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-primary[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-primary[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .ui-btn-icon.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-icon[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .btn-square.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .btn-square.tv-focus-flat:not(:disabled):focus,
+:root.tv .btn-square[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .btn-square[data-focus-tier='flat']:not(:disabled):focus {
+  box-shadow: none !important;
+  transform: none;
+}
+
+/* @tier-muted 4b */
+:root.tv .ui-btn:not(:disabled):focus .text-muted,
+:root.gamepad-nav .ui-btn:not(:disabled):focus .text-muted,
+:root.tv .btn:not(:disabled):focus .text-muted,
+:root.gamepad-nav .btn:not(:disabled):focus .text-muted,
+:root.tv .tv-focus-pill:not(:disabled):focus .text-muted,
+:root.gamepad-nav .tv-focus-pill:not(:disabled):focus .text-muted,
+:root.tv .tv-focus-flat:not(:disabled):focus .text-muted,
+:root.gamepad-nav .tv-focus-flat:not(:disabled):focus .text-muted,
+:root.tv .tv-focus-cta:not(:disabled):focus .text-muted,
+:root.gamepad-nav .tv-focus-cta:not(:disabled):focus .text-muted {
+  color: var(--tv-ink-focus-muted) !important;
+}
+
+/* @tier-base 5a */
+:root.tv .ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus,
+:root.tv .btn-danger:not(:disabled):focus,
+:root.gamepad-nav .btn-danger:not(:disabled):focus,
+:root.tv .btn-danger-dim:not(:disabled):focus,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus,
+:root.tv .text-danger:not(:disabled):focus,
+:root.gamepad-nav .text-danger:not(:disabled):focus,
+:root.tv .tv-focus-danger:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-danger:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+/* Separate non-!important stacking/scale — EXCLUDING .tv-focus-danger! */
+:root.tv .ui-btn-danger:not(:disabled):focus,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus,
+:root.tv .btn-danger:not(:disabled):focus,
+:root.tv .btn-danger-dim:not(:disabled):focus,
+:root.tv .text-danger:not(:disabled):focus {
+  z-index: 8;
+  transform: scale(var(--tv-scale-btn));
+}
+/* §5 #6a Option (i) Gamepad focus zoom on .ui-btn-danger* */
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus {
+  transform: scale(var(--tv-scale-btn));
+}
+/* Danger child ink: (0,5,1) svg/span/div/small/label (keeping TV .tv-focus-danger svg-only) */
+:root.tv .ui-btn-danger:not(:disabled):focus svg,
+:root.tv .ui-btn-danger:not(:disabled):focus span,
+:root.tv .ui-btn-danger:not(:disabled):focus div,
+:root.tv .ui-btn-danger:not(:disabled):focus small,
+:root.tv .ui-btn-danger:not(:disabled):focus label,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus svg,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus span,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus div,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus small,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus label,
+:root.tv .btn-danger:not(:disabled):focus svg,
+:root.tv .btn-danger:not(:disabled):focus span,
+:root.tv .btn-danger:not(:disabled):focus div,
+:root.tv .btn-danger:not(:disabled):focus small,
+:root.tv .btn-danger:not(:disabled):focus label,
+:root.tv .btn-danger-dim:not(:disabled):focus svg,
+:root.tv .btn-danger-dim:not(:disabled):focus span,
+:root.tv .btn-danger-dim:not(:disabled):focus div,
+:root.tv .btn-danger-dim:not(:disabled):focus small,
+:root.tv .btn-danger-dim:not(:disabled):focus label,
+:root.tv .text-danger:not(:disabled):focus svg,
+:root.tv .text-danger:not(:disabled):focus span,
+:root.tv .text-danger:not(:disabled):focus div,
+:root.tv .text-danger:not(:disabled):focus small,
+:root.tv .text-danger:not(:disabled):focus label,
+:root.tv .tv-focus-danger:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus span,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus div,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus small,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus label,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus span,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus div,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus small,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus label,
+:root.gamepad-nav .btn-danger:not(:disabled):focus svg,
+:root.gamepad-nav .btn-danger:not(:disabled):focus span,
+:root.gamepad-nav .btn-danger:not(:disabled):focus div,
+:root.gamepad-nav .btn-danger:not(:disabled):focus small,
+:root.gamepad-nav .btn-danger:not(:disabled):focus label,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus svg,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus span,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus div,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus small,
+:root.gamepad-nav .btn-danger-dim:not(:disabled):focus label,
+:root.gamepad-nav .text-danger:not(:disabled):focus svg,
+:root.gamepad-nav .text-danger:not(:disabled):focus span,
+:root.gamepad-nav .text-danger:not(:disabled):focus div,
+:root.gamepad-nav .text-danger:not(:disabled):focus small,
+:root.gamepad-nav .text-danger:not(:disabled):focus label,
+:root.gamepad-nav .tv-focus-danger:not(:disabled):focus svg,
+:root.gamepad-nav .tv-focus-danger:not(:disabled):focus span,
+:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus svg,
+:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus span,
+:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus label,
+:root.tv .ui-btn-danger:not(:disabled):focus .text-white,
+:root.tv .ui-btn-danger:not(:disabled):focus .text-light,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus .text-white,
+:root.tv .ui-btn-danger-quiet:not(:disabled):focus .text-light,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus .text-white,
+:root.gamepad-nav .ui-btn-danger:not(:disabled):focus .text-light,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus .text-white,
+:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus .text-light,
+:root:root.tv .ui-btn-danger:not(:disabled):focus .text-muted,
+:root:root.tv .ui-btn-danger-quiet:not(:disabled):focus .text-muted,
+:root:root.tv .btn-danger:not(:disabled):focus .text-muted,
+:root:root.tv .btn-danger-dim:not(:disabled):focus .text-muted,
+:root:root.tv .text-danger:not(:disabled):focus .text-muted,
+:root:root.tv .tv-focus-danger:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-btn-danger:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-btn-danger-quiet:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .btn-danger:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .btn-danger-dim:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .text-danger:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .tv-focus-danger:not(:disabled):focus .text-muted,
+:root:root.gamepad-nav [data-focus-tier='danger']:not(:disabled):focus .text-muted {
+  color: #ffffff !important;
+}
+
+/* @tier-compound 5b */
+:root.tv .ui-btn-icon.ui-btn-danger:not(:disabled):focus,
+:root.tv .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus,
+:root.tv .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus,
+:root.tv .ui-btn-icon.tv-focus-danger:not(:disabled):focus,
+:root.tv .btn-square.btn-danger:not(:disabled):focus,
+:root.tv .btn-square.btn-danger-dim:not(:disabled):focus,
+:root.tv .btn-square.text-danger:not(:disabled):focus,
+:root.tv .btn-square[data-focus-tier='danger']:not(:disabled):focus,
+:root.tv .btn-square.tv-focus-danger:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon.tv-focus-danger:not(:disabled):focus,
+:root.gamepad-nav .btn-square.btn-danger:not(:disabled):focus,
+:root.gamepad-nav .btn-square.btn-danger-dim:not(:disabled):focus,
+:root.gamepad-nav .btn-square.text-danger:not(:disabled):focus,
+:root.gamepad-nav .btn-square[data-focus-tier='danger']:not(:disabled):focus,
+:root.gamepad-nav .btn-square.tv-focus-danger:not(:disabled):focus {
+  outline: none !important;
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+}
+/* Separate non-!important stacking/scale — EXCLUDING .tv-focus-danger! */
+:root.tv .ui-btn-icon.ui-btn-danger:not(:disabled):focus,
+:root.tv .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus,
+:root.tv .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus,
+:root.tv .btn-square.btn-danger:not(:disabled):focus,
+:root.tv .btn-square.btn-danger-dim:not(:disabled):focus,
+:root.tv .btn-square.text-danger:not(:disabled):focus,
+:root.tv .btn-square[data-focus-tier='danger']:not(:disabled):focus {
+  z-index: 8;
+  transform: scale(var(--tv-scale-icon));
+}
+/* §5 #6a Option (i) Gamepad icon zoom on .ui-btn-icon danger */
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus {
+  transform: scale(var(--tv-scale-icon));
+}
+:root.tv .ui-btn-icon.ui-btn-danger:not(:disabled):focus svg,
+:root.tv .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus svg,
+:root.tv .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus svg,
+:root.tv .ui-btn-icon.tv-focus-danger:not(:disabled):focus svg,
+:root.tv .btn-square.btn-danger:not(:disabled):focus svg,
+:root.tv .btn-square.btn-danger-dim:not(:disabled):focus svg,
+:root.tv .btn-square.text-danger:not(:disabled):focus svg,
+:root.tv .btn-square[data-focus-tier='danger']:not(:disabled):focus svg,
+:root.tv .btn-square.tv-focus-danger:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-icon.ui-btn-danger-quiet:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-icon[data-focus-tier='danger']:not(:disabled):focus svg,
+:root.gamepad-nav .ui-btn-icon.tv-focus-danger:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square.btn-danger:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square.btn-danger-dim:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square.text-danger:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square[data-focus-tier='danger']:not(:disabled):focus svg,
+:root.gamepad-nav .btn-square.tv-focus-danger:not(:disabled):focus svg {
+  color: #ffffff !important;
+}
+
+/* @tier-compound 5c */
+:root.tv .card-menu-item.danger:not(:disabled):focus,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus,
+:root.tv .tv-focus-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-danger.tv-focus-flat:not(:disabled):focus,
+:root.tv .tv-focus-danger[data-focus-tier='flat']:not(:disabled):focus,
+:root.gamepad-nav .tv-focus-danger[data-focus-tier='flat']:not(:disabled):focus,
+:root.tv .btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-danger-quiet.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger-quiet.tv-focus-flat:not(:disabled):focus,
+:root.tv [data-focus-tier='flat'].ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='flat'].ui-btn-danger:not(:disabled):focus,
+:root.tv [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus {
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+/* Non-!important transform: none strictly on non-.tv-focus-danger flat-danger variants (beats Tier 5a/5b focus scales while preserving Gamepad .tv-pressed (0,4,0) !important & TV :active press feedback!) */
+:root.tv .card-menu-item.danger:not(:disabled):focus,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus,
+:root.tv .btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger.tv-focus-flat:not(:disabled):focus,
+:root.tv .ui-btn-danger-quiet.tv-focus-flat:not(:disabled):focus,
+:root.gamepad-nav .ui-btn-danger-quiet.tv-focus-flat:not(:disabled):focus,
+:root.tv [data-focus-tier='flat'].ui-btn-danger:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='flat'].ui-btn-danger:not(:disabled):focus,
+:root.tv [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus,
+:root.gamepad-nav [data-focus-tier='flat'].ui-btn-danger-quiet:not(:disabled):focus {
+  transform: none;
+}
+:root.tv .card-menu-item.danger:not(:disabled):focus .menu-icon,
+:root.tv .card-menu-item.danger:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus svg,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-icon,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-chevron,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-label {
+  color: #ffffff !important;
+}
+:root.tv .card-menu-item.danger:not(:disabled):focus .menu-gesture,
+:root.tv .card-menu-item.danger:not(:disabled):focus .menu-item-value,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-gesture,
+:root.gamepad-nav .card-menu-item.danger:not(:disabled):focus .menu-item-value {
+  color: hsla(var(--white-color-hsl), 0.85) !important;
+}
+
+/* @tier-suppressor 5d */
+:root:root:root:root:root:root.tv [tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.gamepad-nav [tabindex='-1']:not([data-focus-keep-bg]):focus {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+/* Shadow-only clear on [data-focus-keep-bg] — NO transform: none !important so BottomSheet/Sidebar transforms stay intact */
+:root:root:root:root:root:root.tv [tabindex='-1'][data-focus-keep-bg]:focus,
+:root:root:root:root:root:root.gamepad-nav [tabindex='-1'][data-focus-keep-bg]:focus {
+  box-shadow: none !important;
+}
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .ui-chip[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .ui-note-chip[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .tv-focus-pill[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .tv-focus-flat[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .tv-focus-cta[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv .tv-focus-danger[tabindex='-1']:focus,
+:root:root:root:root:root:root.tv [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.tv .btn-secondary[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .ui-chip[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .ui-note-chip[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-pill[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-flat[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-cta[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-danger[tabindex='-1']:focus,
+:root:root:root:root:root:root.gamepad-nav [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus,
+:root:root:root:root:root:root.gamepad-nav .btn-secondary[tabindex='-1']:focus {
+  color: inherit !important;
+  transform: none !important;
+}
+/* Complete descendant-ink reset across EVERY suppressor host (beats all Tier 1a-5c child rules, satisfies §4.3 Hard Assertion #2) */
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus div,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus small,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-white,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-light,
+:root:root:root:root:root:root.tv button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus div,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus small,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-white,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-light,
+:root:root:root:root:root:root.tv a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus div,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus small,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus label,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.tv .ui-btn[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus div,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus small,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus label,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.tv .ui-tab[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .ui-chip[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .ui-note-chip[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .ui-chip[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .ui-note-chip[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus div,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus small,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus label,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.tv .ui-seg-btn[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .tv-focus-pill[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .tv-focus-pill[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .tv-focus-pill[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .tv-focus-flat[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .tv-focus-flat[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .tv-focus-flat[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .tv-focus-cta[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .tv-focus-cta[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .tv-focus-cta[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv .tv-focus-danger[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .tv-focus-danger[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .tv-focus-danger[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.tv [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.tv [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.tv [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.tv [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.tv .btn-secondary[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.tv .btn-secondary[tabindex='-1']:focus span,
+:root:root:root:root:root:root.tv .btn-secondary[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus div,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus small,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-white,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-light,
+:root:root:root:root:root:root.gamepad-nav button[tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus div,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus small,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-white,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-light,
+:root:root:root:root:root:root.gamepad-nav a[tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus div,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus small,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus label,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.gamepad-nav .ui-btn[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus div,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus small,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus label,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.gamepad-nav .ui-tab[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .ui-chip[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .ui-note-chip[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .ui-chip[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .ui-note-chip[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus div,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus small,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus label,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus .text-white,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus .text-light,
+:root:root:root:root:root:root.gamepad-nav .ui-seg-btn[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-pill[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-pill[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-pill[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-flat[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-flat[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-flat[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-cta[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-cta[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-cta[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-danger[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-danger[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .tv-focus-danger[tabindex='-1']:focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus svg,
+:root:root:root:root:root:root.gamepad-nav [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus span,
+:root:root:root:root:root:root.gamepad-nav [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus label,
+:root:root:root:root:root:root.gamepad-nav [data-focus-tier][tabindex='-1']:not([data-focus-keep-bg]):focus .text-muted,
+:root:root:root:root:root:root.gamepad-nav .btn-secondary[tabindex='-1']:focus svg,
+:root:root:root:root:root:root.gamepad-nav .btn-secondary[tabindex='-1']:focus span,
+:root:root:root:root:root:root.gamepad-nav .btn-secondary[tabindex='-1']:focus .text-muted {
+  color: inherit !important;
+}
+:root:root:root:root:root:root:root:root.tv .poster-hitbox:focus,
+:root:root:root:root:root:root:root:root.gamepad-nav .poster-hitbox:focus {
+  outline: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+/* @tier-modal 5d */
+:root.tv .modal:focus,
+:root.tv .modal-soft-dialog:focus,
+:root.tv [role='listbox']:focus,
+:root.gamepad-nav .modal:focus,
+:root.gamepad-nav .modal-soft-dialog:focus,
+:root.gamepad-nav [role='listbox']:focus {
+  box-shadow: none !important;
+}
+:root.tv .modal-soft-dialog:not([data-focus-keep-bg]):focus,
+:root.tv [role='listbox']:not([data-focus-keep-bg]):focus {
+  background-color: transparent;
+}
+:root.gamepad-nav .modal-soft-dialog:not([data-focus-keep-bg]):focus,
+:root.gamepad-nav [role='listbox']:not([data-focus-keep-bg]):focus {
+  background-color: transparent !important;
+}
+:root:root:root:root:root:root:root:root.tv .ui-scrim:focus,
+:root:root:root:root:root:root:root:root.gamepad-nav .ui-scrim:focus {
+  background: var(--surface-scrim) !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+/* @tier 6 */
+:root.tv input:focus,
+:root.gamepad-nav input:focus,
+:root.tv textarea:focus,
+:root.gamepad-nav textarea:focus,
+:root.tv select:focus,
+:root.gamepad-nav select:focus,
+:root.tv .tv-focus-input:focus,
+:root.gamepad-nav .tv-focus-input:focus {
+  outline: none !important;
+  background-color: var(--tv-input-focus-bg) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+:root.tv input:focus::placeholder,
+:root.gamepad-nav input:focus::placeholder,
+:root.tv textarea:focus::placeholder,
+:root.gamepad-nav textarea:focus::placeholder {
+  color: var(--tv-input-focus-placeholder) !important;
+  opacity: 1 !important;
+}
+/* Range sliders: hide box outline/bg and spotlight track + thumb */
+:root.tv input[type='range']:focus,
+:root.gamepad-nav input[type='range']:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+:root.tv input[type='range']:not(.custom-range)::-webkit-slider-thumb {
+  transition: transform var(--tv-in) var(--tv-ease);
+}
+:root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-runnable-track {
+  height: 0.8rem;
+}
+:root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+  margin-top: -0.425rem;
+  background: var(--tv-surface-focus);
+  border-color: var(--tv-surface-focus);
+  transform: scale(1.38);
+  box-shadow: 0 0 0 0.25rem var(--tv-ink-focus), 0 0.4rem 1.2rem rgba(0, 0, 0, 0.65);
+}
+@media (pointer: coarse) {
+  :root.tv input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+    margin-top: -0.6rem;
+  }
+}
+:root.gamepad-nav input[type='range']:not(.custom-range):focus::-webkit-slider-thumb {
+  background: var(--tv-surface-focus);
+  border-color: var(--tv-surface-focus);
+  transform: scale(1.28);
+  box-shadow: 0 0 0 0.22rem var(--tv-ink-focus), 0 0.4rem 1.2rem rgba(0, 0, 0, 0.65);
+}
+/* Sole standalone custom-drawn checkbox (LibraryShowCard .row-check) — §5 #6e Option (i) */
+:root.tv input[type='checkbox']:not([data-focus-tier]):focus,
+:root.gamepad-nav input[type='checkbox']:not([data-focus-tier]):focus {
+  outline: none !important;
+  background-color: var(--tv-input-focus-bg) !important;
+  border-color: var(--tv-surface-focus) !important;
+  color: inherit !important;
+  box-shadow: none !important;
+}
+:root.tv input[type='checkbox']:not([data-focus-tier]):checked:focus,
+:root.gamepad-nav input[type='checkbox']:not([data-focus-tier]):checked:focus {
+  background-color: var(--tertiary-color) !important;
+  border-color: var(--tertiary-color) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+/* Hidden / wrapped checkbox overrides (STRICTLY AFTER standalone checkbox; NEVER matches data-focus-tier="none"; restores border-color: transparent & color: #ffffff) */
+:root:root.tv .custom-switch input[type='checkbox']:focus,
+:root:root.gamepad-nav .custom-switch input[type='checkbox']:focus,
+:root:root.tv .custom-checkbox input[type='checkbox']:focus,
+:root:root.gamepad-nav .custom-checkbox input[type='checkbox']:focus,
+:root:root.tv input[type='checkbox'][data-focus-tier='hidden']:focus,
+:root:root.gamepad-nav input[type='checkbox'][data-focus-tier='hidden']:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+/* Switch & checkbox drawn tracks (::before) and switch knob (::after) */
+:root.tv .custom-switch label::after {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
+}
+:root.tv .custom-switch input[type='checkbox']:focus + label::before,
+:root.tv .custom-checkbox input[type='checkbox']:focus + label::before,
+:root.gamepad-nav .custom-switch input[type='checkbox']:focus + label::before,
+:root.gamepad-nav .custom-checkbox input[type='checkbox']:focus + label::before {
+  outline: none !important;
+  background-color: var(--tv-surface-focus) !important;
+  border-color: transparent !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .custom-switch input[type='checkbox']:checked:focus + label::before,
+:root.tv .custom-checkbox input[type='checkbox']:checked:focus + label::before,
+:root.gamepad-nav .custom-switch input[type='checkbox']:checked:focus + label::before,
+:root.gamepad-nav .custom-checkbox input[type='checkbox']:checked:focus + label::before {
+  background-color: var(--tertiary-color) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+}
+:root.tv .custom-switch input[type='checkbox']:focus + label::after,
+:root.gamepad-nav .custom-switch input[type='checkbox']:focus + label::after {
+  background-color: var(--tv-ink-focus) !important;
+  transform: translate3d(0, -50%, 0) scale(1.16);
+}
+:root.tv .custom-switch input[type='checkbox']:checked:focus + label::after,
+:root.gamepad-nav .custom-switch input[type='checkbox']:checked:focus + label::after {
+  background-color: #ffffff !important;
+  transform: translate3d(1.8rem, -50%, 0) scale(1.16);
+}
+
+/* Phone 36px touch-floor clamps for .ui-* primitives (legacy .btn/.form-control stay in Section A above) */
+:root.phone:not(.tv) .ui-btn {
+  min-height: max(36px, var(--phone-touch-min, 36px));
+}
+:root.phone:not(.tv) .ui-btn:not(.ui-btn-stack) {
+  height: max(36px, var(--phone-touch-min, 36px), var(--ui-btn-height, var(--button-height)));
+}
+:root.phone:not(.tv) .ui-btn-icon {
+  min-width: max(36px, var(--phone-touch-min, 36px));
+  width: max(36px, var(--phone-touch-min, 36px), var(--ui-btn-height, var(--button-height)));
+}
+:root.phone:not(.tv) .ui-tab,
+:root.phone:not(.tv) .ui-seg-btn,
+:root.phone:not(.tv) .ui-input {
+  min-height: max(36px, var(--phone-touch-min, 36px));
+}
+
+/* @tier-quiet */
+/* STRICTLY LAST: Desktop :focus-visible inset ring + TV/Gamepad .ui-quiet-scope rest & focus overrides */
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .ui-btn-primary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .btn-secondary:focus-visible,
+:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope .btn-primary:focus-visible,
+:root:root:root:root:root:root:not(.tv):not(.phone):not(.gamepad-nav) .ui-quiet-scope [tabindex].ui-btn-primary:focus-visible:active {
+  box-shadow: inset 0 0 0 0.4rem var(--white-color) !important;
+}
+
+/* §5 #6f Option (i): TV & Gamepad quiet 0.07 rest inside .ui-quiet-scope */
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus),
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus),
+:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
+:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
+:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus),
+:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) {
+  background: var(--surface-subtle) !important;
+  color: var(--ink-body) !important;
+}
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus) svg,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus) span:not(.badge):not(.text-muted),
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus) svg,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-primary:not(:focus) span:not(.badge):not(.text-muted),
+:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted),
+:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted),
+:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) svg,
+:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not(:focus) span:not(.badge):not(.text-muted) {
+  color: inherit !important;
+}
+
+/* TV & Gamepad standard focus inside .ui-quiet-scope (var(--tv-surface-focus) + --tv-scale-btn) */
+:root.tv .ui-quiet-scope .ui-btn.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  transform: scale(var(--tv-scale-btn));
+}
+:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-btn));
+}
+:root.tv .ui-quiet-scope .ui-btn.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root:root:root.tv .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus div:not(.badge):not(.text-muted),
+:root:root:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root:root:root.tv .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus div:not(.badge):not(.text-muted),
+:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus div:not(.badge):not(.text-muted),
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus svg,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus span:not(.badge):not(.text-muted),
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus div:not(.badge):not(.text-muted) {
+  color: var(--tv-ink-focus) !important;
+}
+
+/* Square icons inside .ui-quiet-scope */
+:root:root:root.tv .ui-quiet-scope .btn.btn-square.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.tv .ui-quiet-scope .btn.btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root.tv .ui-quiet-scope .ui-btn-icon.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: var(--tv-shadow-disc) !important;
+  transform: scale(var(--tv-scale-icon));
+}
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-square.btn-primary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root:root:root.gamepad-nav .ui-quiet-scope .btn.btn-square.btn-secondary:not(.btn-danger):not(.btn-danger-dim):not(.text-danger):not([tabindex='-1']):not(:disabled):focus,
+:root.gamepad-nav .ui-quiet-scope .ui-btn-icon.ui-btn-primary:not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-surface-focus) !important;
+  color: var(--tv-ink-focus) !important;
+  box-shadow: var(--tv-shadow-pill) !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-icon));
+}
+
+/* Danger buttons inside .ui-quiet-scope (Tier 5a/5b own box-shadow & TV scale; §5 #6a Option (i) keeps Gamepad zoom) */
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .btn.btn-square.btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .btn.btn-square.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .btn.btn-square.text-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .ui-btn-icon.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.tv .ui-quiet-scope .ui-btn-icon.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+}
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-btn));
+}
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-square.btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-square.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-square.text-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn-icon.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn-icon.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus {
+  background: var(--tv-danger-focus) !important;
+  color: #ffffff !important;
+  /* §5 #6a Option (i): */
+  transform: scale(var(--tv-scale-icon));
+}
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus div,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus small,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-white,
+:root:root.tv .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-light,
+:root:root.tv .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.tv .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.tv .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.tv .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.tv .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.tv .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.tv .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus div,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus small,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-white,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger:not([tabindex='-1']):not(:disabled):focus .text-light,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.gamepad-nav .ui-quiet-scope .btn.btn-danger-dim:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.gamepad-nav .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.gamepad-nav .ui-quiet-scope .btn.text-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger:not([tabindex='-1']):not(:disabled):focus .text-muted,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus svg,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus span,
+:root:root.gamepad-nav .ui-quiet-scope .ui-btn.ui-btn-danger-quiet:not([tabindex='-1']):not(:disabled):focus .text-muted {
+  color: #ffffff !important;
+}

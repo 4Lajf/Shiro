@@ -1949,7 +1949,7 @@
         {#if serverSlot}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap source-picker-wide' use:hoverTip={sourceTriggerTip}>
             <NestedDropdown direction='bottom' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
-              <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-15 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
+              <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-15 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
                 {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
@@ -1961,7 +1961,7 @@
         {#if !mobileToolbar}
           <div class='d-flex align-items-center mr-5 autoplay-wrap'>
             <Timer size='2.75rem' class='position-absolute z-10 pl-10 pointer-events-none {$settings.rssAutoplay ? `text-white` : `text-dark-light`}' />
-            <button type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} use:click={() => autoPlayToggle()}>
+            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} use:click={() => autoPlayToggle()}>
             <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
               {#if $settings.rssAutoplay}
                 Autoplay in {countdown}
@@ -1979,7 +1979,7 @@
         {#if mobileToolbar}
           <!-- Lit like the open tab (a plain lighter fill) while on, with the seconds left beside the icon; a held press shows its words. -->
           <div class='d-flex align-items-center' use:hoverTip={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'}>
-            <button type='button' data-dpad-entry class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} aria-label={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
+            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} aria-label={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
               <Timer class='flex-shrink-0' size='1.8rem' />{#if $settings.rssAutoplay}<span class='autoplay-countdown'>{countdown}</span>{/if}
             </button>
           </div>
@@ -1991,7 +1991,7 @@
       {#if sectionTabs.length > 1}
         <div class='section-tabs d-flex flex-nowrap align-items-center' class:tab-folded={allTabsFolded} data-folded={allTabsFolded ? 'true' : undefined} role='tablist'>
           {#each sectionTabs as t (t.id)}
-            <button type='button' role='tab' data-tab={t.id} aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} class:tab-overflowed={hiddenTabs.includes(t.id)} tabindex={hiddenTabs.includes(t.id) ? -1 : 0} aria-hidden={hiddenTabs.includes(t.id) || undefined} on:click={(e) => selectTab(t.id, e)}>
+            <button data-focus-tier='flat' type='button' role='tab' data-tab={t.id} aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} class:tab-overflowed={hiddenTabs.includes(t.id)} tabindex={hiddenTabs.includes(t.id) ? -1 : 0} aria-hidden={hiddenTabs.includes(t.id) || undefined} on:click={(e) => selectTab(t.id, e)}>
               {t.label}<span class='tab-count'>{t.count}</span>
             </button>
           {/each}
@@ -1999,7 +1999,7 @@
                would overflow, all tabs fold into this single dropdown showing the active tab name (11.34). -->
           <div class='tab-more' class:tab-overflowed={!moreItems.length}>
             <NestedDropdown direction={allTabsFolded || mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
-              <button type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
+              <button data-focus-tier='flat' type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
                 <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
               </button>
             </NestedDropdown>
@@ -2041,7 +2041,7 @@
         {#if serverOptions.length > 1 && !mobileToolbar}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap' use:hoverTip={sourceTriggerTip}>
             <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
-              <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
+              <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-20 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
                 {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
@@ -2051,7 +2051,7 @@
         {/if}
         <div class='d-flex align-items-center position-relative'>
           <NestedDropdown direction={mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
-            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn'>
+            <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-20 control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn'>
               <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
               {qualityLabel}
             </button>
@@ -2064,7 +2064,7 @@
     <!-- A Usenet row could not be downloaded by any route the user has set up. Names the
          missing piece and links straight to it, rather than saying "failed". -->
     {#if directFailure}
-      <div class='timeout-notice d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
+      <div class='timeout-notice d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-10 rounded-3'>
         <div class='flex-grow-1 font-size-14 mb-10 mb-sm-0 mr-sm-15'>
           <div class='font-weight-bold mb-5 d-flex align-items-center'>
             <AlertTriangle size='1.5rem' class='mr-5 flex-shrink-0' />
@@ -2139,7 +2139,7 @@
     {#if fetchingBannerText && !extProgress && !$results?.resolved}
       <!-- The extensions' progress card's own look, with only its first line. -->
       <div class='ext-progress-banner d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13 text-light' role='status' aria-live='polite'>
-        <Spinner size='1.4rem' class='mr-8 flex-shrink-0' />
+        <Spinner size='1.4rem' class='mr-10 flex-shrink-0' />
         <span class='text-truncate'>{fetchingBannerText}</span>
       </div>
     {/if}
@@ -2157,7 +2157,7 @@
       <div class='ext-progress-banner mb-10 px-15 py-10 rounded-3' role='progressbar' aria-valuemin='0' aria-valuemax='100' aria-valuenow={pct} aria-label={stageLabel}>
         <div class='d-flex align-items-center justify-content-between font-size-13 mb-5'>
           <span class='d-flex align-items-center text-light text-truncate mr-10'>
-            <Spinner size='1.4rem' class='mr-8 flex-shrink-0' />
+            <Spinner size='1.4rem' class='mr-10 flex-shrink-0' />
             <span class='text-truncate'>{stageLabel}</span>
           </span>
           <span class='text-muted flex-shrink-0 ext-progress-meta'>
@@ -2301,7 +2301,7 @@
           <div class='raw-head' role='row'>
             {#each RAW_COLUMNS as col (col.key)}
               <div class='raw-head-cell-wrap' role='columnheader' aria-sort={rawSort.key === col.key ? (rawSort.desc ? 'descending' : 'ascending') : 'none'}>
-                <button type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
+                <button data-focus-tier='flat' type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
                   {col.label}{#if rawSort.key === col.key}<svelte:component this={rawSort.desc ? ChevronDown : ChevronUp} size='1.3rem' class='ml-5 flex-shrink-0' />{/if}
                 </button>
                 <button type='button' class='raw-resize' tabindex={SUPPORTS.isTV ? -1 : 0} aria-hidden={SUPPORTS.isTV ? 'true' : undefined} aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:keydown={(e) => keyRawResize(e, col)} on:click|stopPropagation />
@@ -2359,7 +2359,7 @@
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
-            <button type='button' class='mirror-item rounded-2 px-15 py-10' use:click={() => openExternal(m.url)}>
+            <button data-focus-tier='flat' type='button' class='mirror-item rounded-2 px-15 py-10' use:click={() => openExternal(m.url)}>
               <span class='font-weight-semi-bold'>{m.label}</span>
               <span class='font-size-11 text-muted text-truncate'>{m.url}</span>
             </button>
@@ -2393,7 +2393,7 @@
           <X size='1.5rem' />
         </button>
       </div>
-      <div class='d-flex flex-wrap align-items-center justify-content-between mb-12 font-size-12 text-muted' style='gap: 0.6rem;'>
+      <div class='d-flex flex-wrap align-items-center justify-content-between mb-10 font-size-12 text-muted' style='gap: 0.6rem;'>
         <span>
           {#if groupModalLoading}
             Scanning ({groupModalScanned} / {groupModalTotal}) · {groupEpisodeItems.length} found
@@ -2402,13 +2402,13 @@
           {/if}
         </span>
         <div class='d-flex align-items-center' style='gap: 0.5rem;'>
-          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
-          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-8 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
+          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-10 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
+          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-10 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
         </div>
       </div>
       <div class='group-eps-list d-flex flex-column overflow-y-auto mb-15' style='gap: 0.4rem;'>
         {#each groupEpisodeItems as item (item.episode)}
-          <div class='group-ep-row d-flex align-items-center justify-content-between rounded-2 px-12 py-8 mb-0 pointer'>
+          <div class='group-ep-row d-flex align-items-center justify-content-between rounded-2 px-10 py-10 mb-0 pointer'>
             <div class='custom-checkbox d-flex align-items-center mw-0 flex-grow-1'>
               <input
                 type='checkbox'
@@ -2701,9 +2701,14 @@
   :global(:root.gamepad-nav) .section-tab:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
+  }
+  :global(:root.tv) .toolbar-row input.form-control:focus::placeholder,
+  :global(:root.gamepad-nav) .toolbar-row input.form-control:focus::placeholder {
+    color: var(--tv-ink-focus-faint) !important;
+    opacity: 1 !important;
   }
   :global(:root.tv) .long-input:focus-within :global(svg),
   :global(:root.gamepad-nav) .long-input:focus-within :global(svg) {
@@ -2717,37 +2722,37 @@
   :global(:root.gamepad-nav) .episode-num-wrap:focus-within :global(svg),
   :global(:root.gamepad-nav) .toolbar-row button.form-control:focus :global(svg),
   :global(:root.gamepad-nav) .tab-more-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .section-tab:focus .tab-count,
   :global(:root.gamepad-nav) .section-tab:focus .tab-count {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
     opacity: 1;
   }
   :global(:root.tv) .raw-head-cell:focus,
   :global(:root.gamepad-nav) .raw-head-cell:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .mirror-item:focus,
   :global(:root.gamepad-nav) .mirror-item:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .mirror-item:focus .text-muted,
   :global(:root.gamepad-nav) .mirror-item:focus .text-muted {
-    color: rgba(14, 16, 21, 0.68) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   :global(:root.tv) .swr-refresh-dismiss:focus,
   :global(:root.gamepad-nav) .swr-refresh-dismiss:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
     box-shadow: var(--tv-shadow-disc) !important;
   }

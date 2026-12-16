@@ -10,5 +10,5 @@
 </script>
 
 <SettingCard title={FORK_NOTICE.cardTitle} description={`${FORK_NOTICE.title}. ${FORK_NOTICE.text}`}>
-  <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' use:click={openOriginalSupport}><span>{FORK_NOTICE.support}</span></button>
+  <button type='button' class='ui-btn ui-btn-primary' use:click={openOriginalSupport}><span>{FORK_NOTICE.support}</span></button>
 </SettingCard>

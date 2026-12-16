@@ -91,7 +91,7 @@
     min-height: 44px;
     font-size: 14px;
   }
-  :global(:root.phone:not(.tv)) .warning-btn:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .warning-btn:focus {
     outline: none !important;
     box-shadow: none !important;
   }

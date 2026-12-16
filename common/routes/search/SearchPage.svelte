@@ -121,23 +121,14 @@
 </div>
 
 <style>
-  /* Explicit class fallbacks in separate rules so Chromium WebView < 105 (no :has()) still lays out poster/full grids cleanly. */
+  /* Explicit gridCardType classes work on every Chromium/WebView version (no :has() needed). */
   .d-grid.small-cards {
-    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important;
-  }
-  .d-grid:has(.item.small-card) {
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important;
   }
   .d-grid.full-cards :global(.full-card) {
     width: min(52rem, 95vw) !important;
   }
-  .d-grid:has(.card.full-card) :global(.full-card) {
-    width: min(52rem, 95vw) !important;
-  }
   .d-grid.full-cards {
-    grid-template-columns: repeat(auto-fill, minmax(min(52rem, 95vw), 1fr)) !important;
-  }
-  .d-grid:has(.card.full-card) {
     grid-template-columns: repeat(auto-fill, minmax(min(52rem, 95vw), 1fr)) !important;
   }
   .d-grid {
@@ -168,13 +159,7 @@
   :global(:root.phone) .d-grid.small-cards {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
-  :global(:root.phone) .d-grid:has(.item.small-card) {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  }
   :global(:root.phone) .d-grid.full-cards {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-  :global(:root.phone) .d-grid:has(.card.full-card) {
     grid-template-columns: minmax(0, 1fr) !important;
   }
   :global(:root.phone) .d-grid :global(.full-card-ct) {
@@ -208,13 +193,7 @@
     :global(:root.phone) .d-grid.small-cards {
       grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
     }
-    :global(:root.phone) .d-grid:has(.item.small-card) {
-      grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
-    }
     :global(:root.phone) .d-grid.full-cards {
-      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)) !important;
-    }
-    :global(:root.phone) .d-grid:has(.card.full-card) {
       grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)) !important;
     }
   }

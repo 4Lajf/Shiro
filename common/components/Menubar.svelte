@@ -178,7 +178,7 @@
   }
   .navbar {
     left: unset !important;
-    --navbar-height: var(--titlebar-height, max(env(titlebar-area-height, 28px), 32px)) !important;
+    --navbar-height: var(--titlebar-height, max(env(titlebar-area-height, 28px), 32px));
   }
   @media (pointer: none), (pointer: coarse) {
     .navbar {

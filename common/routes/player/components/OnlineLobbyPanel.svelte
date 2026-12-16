@@ -680,7 +680,7 @@
       color: hsl(var(--white-color-hsl));
     }
     .ol-icon-btn.ol-icon-danger:hover {
-      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72);
+      background: var(--danger-surface-strong);
       color: var(--danger-ink);
     }
   }
@@ -1091,11 +1091,11 @@
     cursor: default;
   }
   @media (hover: hover) {
-    .ol-send-btn:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .ol-send-btn:hover:not(:disabled) {
       background-color: var(--gray-color-light) !important;
       color: hsl(var(--white-color-hsl)) !important;
     }
-    .ol-send-btn.is-ready:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .ol-send-btn.is-ready:hover:not(:disabled) {
       background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
     }
   }
@@ -1193,7 +1193,7 @@
     min-height: 42px !important;
   }
 
-  /* Native Android TV layout override (focus styling comes from shared .tv-focus-* classes in common/css.css). */
+  /* Native Android TV layout override (focus styling comes from shared .tv-focus-* classes in common/styles/platforms.css). */
   :global(:root.tv) .ol-panel {
     padding-top: 0;
   }

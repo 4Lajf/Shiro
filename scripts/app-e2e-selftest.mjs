@@ -849,10 +849,10 @@ await test('5a. Design Token Consistency Audit: calm 6 NOTE_HUES, borderless whi
   // Calendar primary CTAs use Shiru white borderless CTA (never Quartermoon blue btn-primary)
   const weekPage = readRepo('common/routes/seasonal/WeekSchedulePage.svelte')
   const weekScene = readRepo('common/routes/showcase/scenes/WeekScene.svelte')
-  assert.equal(/\bbtn-primary\b/.test(weekPage), false, 'WeekSchedulePage has zero Quartermoon btn-primary')
-  assert.equal(/\bbtn-primary\b/.test(weekScene), false, 'WeekScene has zero Quartermoon btn-primary')
-  assert.match(weekPage, /btn-secondary\s+text-dark/, 'WeekSchedulePage uses white primary CTA')
-  assert.match(weekScene, /btn-secondary\s+text-dark/, 'WeekScene uses white primary CTA')
+  assert.equal(/(?<![-\w])btn-primary(?![-\w])/.test(weekPage), false, 'WeekSchedulePage has zero Quartermoon btn-primary')
+  assert.equal(/(?<![-\w])btn-primary(?![-\w])/.test(weekScene), false, 'WeekScene has zero Quartermoon btn-primary')
+  assert.match(weekPage, /ui-btn-primary/, 'WeekSchedulePage uses white primary CTA')
+  assert.match(weekScene, /ui-btn-primary/, 'WeekScene uses white primary CTA')
   assert.match(weekPage, /show-all[\s\S]{0,400}pointer-events:\s*auto/i, 'Empty filtered week "Show all" link is clickable')
 })
 
@@ -969,8 +969,8 @@ await test('6. All sibling-thread current regressions: TV MpvPlayer.kt (Bugs #6-
 
   // Anime Page Redesign Across Devices: monochrome white primary CTA in LibraryDetailsPanel (zero Quartermoon btn-primary)
   const libDetailsSrc = readRepo('common/routes/library/components/LibraryDetailsPanel.svelte')
-  assert.match(libDetailsSrc, /btn-secondary\s+text-dark\s+font-weight-bold/)
-  assert.equal(/\bbtn-primary\b/.test(libDetailsSrc), false, 'LibraryDetailsPanel uses monochrome primary CTA (zero btn-primary)')
+  assert.match(libDetailsSrc, /ui-btn\s+ui-btn-primary\s+font-weight-bold/)
+  assert.equal(/(?<![-\w])btn-primary(?![-\w])/.test(libDetailsSrc), false, 'LibraryDetailsPanel uses monochrome primary CTA (zero Quartermoon btn-primary)')
 
   // Polish Anime Editor Menu: popover.js allows ArrowLeft/ArrowRight in inputs & includes input in Tab cycle
   const popoverSrc = readRepo('common/modules/lib/popover.js')

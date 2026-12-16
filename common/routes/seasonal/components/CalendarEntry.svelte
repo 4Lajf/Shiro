@@ -275,7 +275,7 @@
     </svelte:fragment>
   </ShowContextMenu>
 {/if}
-<button
+<button data-focus-tier='pill'
   type='button'
   class='cal-entry tv-focus-pill w-full text-left pointer'
   class:done={entry.dimmed}
@@ -384,7 +384,7 @@
   :global(:root.tv) .cal-entry:focus .clock,
   :global(:root.gamepad-nav) .cal-entry:focus .title,
   :global(:root.gamepad-nav) .cal-entry:focus .clock {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .cal-entry:focus .meta,
   :global(:root.tv) .cal-entry:focus .ep,
@@ -394,7 +394,7 @@
   :global(:root.gamepad-nav) .cal-entry:focus .ep,
   :global(:root.gamepad-nav) .cal-entry:focus .soon,
   :global(:root.gamepad-nav) .cal-entry:focus :global(svg) {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   :global(:root.tv) .cal-entry:focus .chip-missed,
   :global(:root.gamepad-nav) .cal-entry:focus .chip-missed {

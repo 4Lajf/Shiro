@@ -20,7 +20,7 @@
         }}><Trash2 size='1.6rem' /><span class='ml-5'>Remove</span></button>
       </div>
     {/each}
-    <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' use:click={() => {
+    <button type='button' class='ui-btn ui-btn-primary' use:click={() => {
       COMMON.pickFolder('Select library folder').then(({ path, cancelled = false }) => {
         if (cancelled || !path) return
         const next = [...(settings.libraryFolders || [])]

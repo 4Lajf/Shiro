@@ -59,6 +59,8 @@
   type='button'
   aria-label='Close menu'
   tabindex='-1'
+  data-focus-keep-bg
+  data-focus-tier='none'
   aria-hidden={!$drawerOpen}
   class='drawer-backdrop not-reactive position-fixed inset-0 z-79 border-0 p-0 d-md-none'
   class:open={$drawerOpen}
@@ -137,7 +139,7 @@
 
 <style>
   .navbar {
-    --navbar-fixed-bottom-height: var(--bottombar-height) !important;
+    --navbar-fixed-bottom-height: var(--bottombar-height);
   }
   .navbar.phone-bottombar {
     height: var(--bottombar-height);

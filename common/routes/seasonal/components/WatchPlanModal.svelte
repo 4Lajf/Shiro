@@ -498,7 +498,7 @@
 <svelte:window on:keydown|capture={onKey} />
 {#if open}
   <div class='plan-layer modal show' use:portal>
-    <button type='button' class='plan-scrim' tabindex='-1' aria-label='Close' out:scrimFade|global={{ duration: 160 }} on:click={onScrim}></button>
+    <button type='button' class='ui-scrim plan-scrim' tabindex='-1' data-focus-keep-bg data-focus-tier='none' aria-label='Close' out:scrimFade|global={{ duration: 160 }} on:click={onScrim}></button>
     {#key openedAt}
       <div
         class='plan-dialog'
@@ -584,9 +584,9 @@
             </div>
           {:else}
             <div class='plan-section first'>
-              <div class='seg d-flex' role='group' aria-label='How often'>
-                <button type='button' class='seg-btn tv-focus-pill pointer' class:on={kind === 'weekly'} aria-pressed={kind === 'weekly'} data-autofocus on:click={() => { kind = 'weekly' }}>Weekly</button>
-                <button type='button' class='seg-btn tv-focus-pill pointer' class:on={kind === 'once'} aria-pressed={kind === 'once'} on:click={() => { kind = 'once' }}>One-time</button>
+              <div class='ui-seg seg d-flex' role='group' aria-label='How often'>
+                <button type='button' class='ui-seg-btn plan-seg-btn' class:on={kind === 'weekly'} aria-pressed={kind === 'weekly'} data-autofocus on:click={() => { kind = 'weekly' }}><span class='text-truncate'>Weekly</span></button>
+                <button type='button' class='ui-seg-btn plan-seg-btn' class:on={kind === 'once'} aria-pressed={kind === 'once'} on:click={() => { kind = 'once' }}><span class='text-truncate'>One-time</span></button>
               </div>
               {#if kind === 'weekly'}
                 <div class='days d-flex' role='group' aria-label='Days'>
@@ -622,9 +622,9 @@
 
               <div class='plan-section'>
                 <div class='plan-caption'>Progress</div>
-                <div class='seg d-flex' role='group' aria-label='Progress'>
-                  <button type='button' class='seg-btn tv-focus-pill pointer' class:on={progressMode === 'list'} aria-pressed={progressMode === 'list'} on:click={() => chooseProgress('list')}>Track with my list</button>
-                  <button type='button' class='seg-btn tv-focus-pill pointer' class:on={progressMode === 'plan'} aria-pressed={progressMode === 'plan'} on:click={() => chooseProgress('plan')}>Track separately</button>
+                <div class='ui-seg seg d-flex' role='group' aria-label='Progress'>
+                  <button type='button' class='ui-seg-btn plan-seg-btn' class:on={progressMode === 'list'} aria-pressed={progressMode === 'list'} on:click={() => chooseProgress('list')}><span class='text-truncate'>Track with my list</span></button>
+                  <button type='button' class='ui-seg-btn plan-seg-btn' class:on={progressMode === 'plan'} aria-pressed={progressMode === 'plan'} on:click={() => chooseProgress('plan')}><span class='text-truncate'>Track separately</span></button>
                 </div>
                 {#if progressMode === 'plan'}
                   <label class='next-row d-flex align-items-center' transition:smoothSlide={{ duration: 150 }}>
@@ -657,7 +657,7 @@
                 {#if suggestions.length}
                   <div class='suggestions d-flex flex-wrap' role='group' aria-label='Used before'>
                     {#each suggestions as item (item.key)}
-                      <button type='button' class='suggestion tv-focus-pill pointer' class:on={item.key === normalizeNoteKey(label)} aria-pressed={item.key === normalizeNoteKey(label)} style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
+                      <button type='button' class='ui-note-chip suggestion tv-focus-pill pointer' class:on={item.key === normalizeNoteKey(label)} aria-pressed={item.key === normalizeNoteKey(label)} style:--note-hue={item.hue.hex} on:click={() => { label = item.label }}><span class='text-truncate'>{item.label}</span></button>
                     {/each}
                   </div>
                 {/if}
@@ -673,7 +673,7 @@
 
             {#if canRebind}
               <div class='plan-section'>
-                <button type='button' class='plan-btn quiet tv-focus-pill pointer' on:click={useMyAccount}>Use my account</button>
+                <button type='button' class='ui-btn ui-btn-quiet plan-btn' on:click={useMyAccount}>Use my account</button>
               </div>
             {/if}
           {/if}
@@ -682,11 +682,11 @@
         {#if compact || media}
           <footer class='plan-foot d-flex align-items-center'>
             {#if mode === 'edit' && plan}
-              <button type='button' class='plan-btn quiet danger tv-focus-danger pointer' disabled={saving} on:click={removePlan}>Remove</button>
+              <button type='button' class='ui-btn ui-btn-danger-quiet plan-btn' disabled={saving} on:click={removePlan}>Remove</button>
             {/if}
             {#if blockedWhy}<span class='plan-why text-truncate'>{blockedWhy}</span>{/if}
-            <button type='button' class='plan-btn quiet tv-focus-pill pointer ml-auto' disabled={saving} on:click={close}>Cancel</button>
-            <button type='button' class='plan-btn primary tv-focus-cta pointer' disabled={!canSave} on:click={save}>Save</button>
+            <button type='button' class='ui-btn ui-btn-quiet plan-btn ml-auto' disabled={saving} on:click={close}>Cancel</button>
+            <button type='button' class='ui-btn ui-btn-primary plan-btn plan-save' disabled={!canSave} on:click={save}>Save</button>
           </footer>
         {/if}
       </div>
@@ -864,29 +864,15 @@
     border-radius: .6rem;
     background: var(--field-fill);
   }
-  .seg-btn {
+  .plan-seg-btn {
     flex: 1 1 0;
     min-width: 0;
-    height: 3.6rem;
+    --ui-seg-height: 3.6rem;
     padding: 0 1rem;
-    border: 0;
     border-radius: .45rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.7);
-    font-family: inherit;
     font-size: 1.35rem;
-    font-weight: 600;
-    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .seg-btn:hover, .seg-btn:focus-visible {
-    color: hsl(var(--white-color-hsl));
-  }
-  .seg-btn.on {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   .days {
     gap: .4rem;
@@ -1076,29 +1062,12 @@
     margin-top: 1rem;
   }
   .suggestion {
-    --note-hue: #919eb0;
-    display: inline-flex;
-    align-items: center;
     min-width: 0;
     max-width: 100%;
     height: 3.2rem;
     padding: 0 1.2rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: hsla(var(--white-color-hsl), 0.12);
-    background: color-mix(in srgb, var(--note-hue) 20%, transparent);
-    color: hsl(var(--white-color-hsl));
-    color: color-mix(in srgb, var(--note-hue) 55%, hsl(var(--white-color-hsl)));
-    font-family: inherit;
     font-size: 1.3rem;
-    font-weight: 600;
     line-height: 1.3;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .suggestion:hover, .suggestion:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.22);
-    background: color-mix(in srgb, var(--note-hue) 34%, transparent);
-    color: hsl(var(--white-color-hsl));
   }
   .details-toggle {
     gap: .5rem;
@@ -1138,48 +1107,14 @@
     color: hsla(var(--white-color-hsl), 0.55);
   }
   .plan-btn {
-    display: inline-flex;
     flex: none;
-    align-items: center;
-    justify-content: center;
-    height: 3.8rem;
-    padding: 0 1.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    font-family: inherit;
-    font-size: 1.4rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
+    --ui-btn-height: 3.8rem;
+    --ui-btn-px: 1.8rem;
+    --ui-btn-font-size: 1.4rem;
+    --ui-btn-font-weight: 600;
   }
-  .plan-btn[disabled] {
-    opacity: .4;
-    cursor: default;
-  }
-  .plan-btn.primary {
-    min-width: 10rem;
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  .plan-btn.primary:not([disabled]):hover, .plan-btn.primary:not([disabled]):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.86);
-  }
-  .plan-btn.quiet {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .plan-btn.quiet:not([disabled]):hover, .plan-btn.quiet:not([disabled]):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.13);
-    color: hsl(var(--white-color-hsl));
-  }
-  .plan-btn.quiet.danger {
-    background: hsla(var(--danger-fill-hsl), 0.16);
-    color: var(--danger-ink);
-  }
-  .plan-btn.quiet.danger:not([disabled]):hover, .plan-btn.quiet.danger:not([disabled]):focus-visible {
-    background: hsla(var(--danger-fill-hsl), 0.28);
-    color: var(--danger-ink);
+  .plan-save {
+    --ui-btn-min-width: 10rem;
   }
 
   /* A phone: a sheet along the bottom of the screen, under the thumb. */
@@ -1232,7 +1167,7 @@
       width: max(4.4rem, var(--button-height, 4.4rem));
       height: max(4.4rem, var(--button-height, 4.4rem));
     }
-    .plan-btn, .seg-btn, .day-btn, .plan-toggle, .step-btn, .suggestion, .details-toggle {
+    .plan-btn, .plan-seg-btn, .day-btn, .plan-toggle, .step-btn, .suggestion, .details-toggle {
       min-height: 44px;
     }
     .step-btn {
@@ -1292,8 +1227,8 @@
     border-radius: 0.4rem;
     background: hsla(var(--white-color-hsl), 0.24);
   }
-  /* A TV: read from the sofa (button/chip focus uses shared .tv-focus-* classes in common/css.css). */
-  :global(:root.tv) .seg-btn, :global(:root.tv) .day-btn, :global(:root.tv) .plan-toggle,
+  /* A TV: read from the sofa (button/chip focus uses shared .tv-focus-* classes in common/styles/platforms.css). */
+  :global(:root.tv) .plan-seg-btn, :global(:root.tv) .day-btn, :global(:root.tv) .plan-toggle,
   :global(:root.tv) .suggestion, :global(:root.tv) .details-toggle, :global(:root.tv) .plan-caption {
     font-size: 1.45rem;
   }
@@ -1301,13 +1236,13 @@
   :global(:root.gamepad-nav) .plan-field:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .plan-field:focus::placeholder,
   :global(:root.gamepad-nav) .plan-field:focus::placeholder {
-    color: rgba(14, 16, 21, 0.55) !important;
+    color: var(--tv-ink-focus-faint) !important;
   }
   @media (prefers-reduced-motion: reduce) {
     .plan-dialog, .plan-scrim {

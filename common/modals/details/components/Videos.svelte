@@ -225,7 +225,7 @@
               {/if}
             {/key}
           {:else}
-            <button type='button' class='poster not-reactive position-absolute w-full h-full p-0 border-0 pointer' class:spoiler-poster={currentLocked} aria-label={currentLocked ? `Reveal and play spoiler ${current.label}` : `Play ${current.fullLabel || current.label}`} use:click={start}>
+            <button data-focus-tier='row' type='button' class='poster not-reactive position-absolute w-full h-full p-0 border-0 pointer' class:spoiler-poster={currentLocked} aria-label={currentLocked ? `Reveal and play spoiler ${current.label}` : `Play ${current.fullLabel || current.label}`} use:click={start}>
               <SmartImage class='still w-full h-full {currentLocked ? "spoiler-still" : ""}' images={current.youtubeId
                 ? [`https://i.ytimg.com/vi/${current.youtubeId}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${current.youtubeId}/hqdefault.jpg`, media?.bannerImage, media?.coverImage?.extraLarge, './no_image_episode.jpg']
                 : [media?.bannerImage, media?.coverImage?.extraLarge, './no_image_episode.jpg']} />

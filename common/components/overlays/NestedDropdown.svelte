@@ -642,7 +642,7 @@
       on:keydown={(e) => { if (e.key === 'Enter') e.stopPropagation() }}
       on:contextmenu|stopPropagation>
     <div
-        class='nd-caret position-absolute w-0 h-0 pointer-events-none'
+        class='nd-caret position-absolute pointer-events-none'
         class:nd-caret-top={caretVertical && !caretTop}
         class:nd-caret-bottom={caretVertical && caretTop}
         class:nd-caret-left={!caretVertical && !caretLeft}
@@ -763,6 +763,8 @@
   }
 
   .nd-caret {
+    width: 0;
+    height: 0;
     transform: translateX(-50%);
   }
   .nd-caret-top {
@@ -868,11 +870,11 @@
   :global(:root.gamepad-nav) .nd-item:focus .text-dropdown,
   :global(:root.gamepad-nav) .nd-item:focus :global(.text-white),
   :global(:root.gamepad-nav) .nd-item:focus .nd-icon {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .nd-item:focus .text-muted,
   :global(:root.gamepad-nav) .nd-item:focus .text-muted {
-    color: rgba(14, 16, 21, 0.68) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   /* On a TV the rows stop short of the menu's right edge, so the focused row's ring is whole there ("External Player" lost its right
      side, review of 4 Dec). */

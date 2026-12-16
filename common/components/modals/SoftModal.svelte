@@ -12,6 +12,8 @@
   export let close
   export let css = ''
   export let innerCss = ''
+  export let sheetOnPhone = false
+  export let isKit = false
   /** 'scroll' (default) always reserves the scrollbar track; 'auto' shows it only when the content overflows, for a shell that is as tall
    *  as its content (OverridesModal), where a reserved track is an empty gutter. ReleaseSearch finds its scroller by `.overflow-y-scroll`,
    *  so the default stays. */
@@ -68,7 +70,7 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
+<div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:sheet-on-phone={sheetOnPhone} class:is-kit={isKit} class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
   <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
     <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}'>
       {#if renderOpen || shouldRender}
@@ -147,8 +149,25 @@
     box-shadow: unset !important;
     outline: none;
   }
-  /* On phone, DetailsModal (.modal-full) sits at z-index 90 above Bottombar (80); SoftModal (TorrentModal, Overrides, Profiles, etc.) must stack above it. */
-  :global(:root.phone) .modal-soft {
+  /* On phone, DetailsModal (.modal-full) sits at z-index 90 above Bottombar (80); SoftModal (TorrentModal, Overrides, Profiles, etc.) must stack above it and span the full viewport so the scrim covers the bottom bar too. */
+  :global(:root.phone) .modal-soft:not(.is-kit) {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    align-items: stretch !important;
+  }
+  :global(:root.phone) .modal-soft:not(.is-kit):not(.z-105):not(.z-110) {
     z-index: 100 !important;
+  }
+  :global(:root.phone:not(.tv)) .modal-soft.sheet-on-phone .modal-soft-dialog {
+    height: 100% !important;
+    flex: 1 1 auto !important;
+    align-self: stretch !important;
+    align-items: flex-end !important;
+    padding-top: max(16px, var(--safe-area-top, 0px), var(--phone-top-clearance, 0px)) !important;
   }
 </style>

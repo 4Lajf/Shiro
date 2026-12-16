@@ -175,7 +175,7 @@
     <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download location'}</div>
     <div class="folder-buttons">
       <button type="button" use:click={setDownloadPath} class="btn btn-secondary border-0 d-flex align-items-center justify-content-center text-nowrap">Select Folder</button>
-      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger d-flex align-items-center justify-content-center gap-5 text-nowrap"><Eraser size='1.5rem' /><span>Clear</span></button>
+      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="ui-btn ui-btn-danger"><Eraser size='1.5rem' /><span>Clear</span></button>
     </div>
   </div>
 </SettingCard>

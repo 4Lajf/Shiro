@@ -186,11 +186,11 @@ for (const pkg of debugTargets) {
 const capSupport = fs.readFileSync(path.join(ROOT, 'capacitor/src/main/support.js'), 'utf8')
 const commonSupport = fs.readFileSync(path.join(ROOT, 'common/modules/support.js'), 'utf8')
 const capMain = fs.readFileSync(path.join(ROOT, 'capacitor/src/main/main.js'), 'utf8')
-const cssSrc = fs.readFileSync(path.join(ROOT, 'common/css.css'), 'utf8')
+const themesSrc = fs.readFileSync(path.join(ROOT, 'common/styles/themes.css'), 'utf8')
 assert.match(capSupport, /isPhone:\s*!isTV/, 'capacitor support.js must define isPhone: !isTV')
 assert.match(commonSupport, /isPhone:\s*emulateMobile/, 'common support.js must define isPhone: emulateMobile')
 assert.match(capMain, /classList\.add\('phone'\)/, 'capacitor main.js must mark non-TV Android devices with html.phone')
-assert.match(cssSrc, /:root\.phone(?::not\(\.tv\))?\s*\{/, 'common/css.css must scope phone design tokens under :root.phone')
+assert.match(themesSrc, /:root\.phone(?::not\(\.tv\))?\s*\{/, 'common/styles/themes.css must scope phone design tokens under :root.phone')
 
 // 4. Low-RAM TV stick guards: manual CapacitorNodeJS startMode, V8 heap cap, WebView polyfills loaded first, and Android 11 TV setFrameRate guard.
 const capConfig = fs.readFileSync(path.join(ROOT, 'capacitor/capacitor.config.js'), 'utf8')

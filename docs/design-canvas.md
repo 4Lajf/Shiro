@@ -10,10 +10,10 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
 
 ## 1. Non-Negotiable Visual Rules
 
-1. **No default blue (`btn-primary`, `badge-primary`, `bg-primary`, `text-primary`, `--primary-color`).**
-   - `common/base.css` replaced Quartermoon, but the legacy utility-class traps remain: `--primary-color` maps to bright blue, and `.btn-primary` / `.badge-primary` / `.bg-primary` / `.text-primary` are forbidden outside `SettingsPage.svelte` (and `.badge-*` / `.bg-primary*` / `.text-primary` are forbidden everywhere).
-   - **Critical trap:** `common/css.css` overrides `.btn-secondary` to **SOLID WHITE** (`var(--white-color)` background), while `SettingsPage.svelte` overrides `.btn.btn-primary / .btn-secondary / .btn-danger` to quiet dark fills *only* inside `.page`.
-   - Outside `SettingsPage.svelte`, using `btn-secondary` for a Cancel/Close button produces a blinding solid-white button. Never assume Bootstrap semantics.
+1. **No default blue (`btn-primary`, `badge-primary`, `bg-primary`, `text-primary`, `--primary-color`) & prefer `.ui-btn*` primitives.**
+   - `common/base.css` replaced Quartermoon and `common/styles/` (`tokens.css`, `themes.css`, `primitives.css`, `platforms.css`) is the single source of truth. `--primary-color` maps to bright blue, and `.btn-primary` / `.badge-primary` / `.bg-primary` / `.text-primary` are forbidden everywhere in new code (`.badge-*` / `.bg-primary*` / `.text-primary` are forbidden everywhere).
+   - **Critical trap:** `common/css.css` overrides legacy `.btn-secondary` to **SOLID WHITE** (`var(--white-color)` background), while `.ui-quiet-scope` in `common/styles/primitives.css` (applied on `SettingsPage.svelte` and `SettingsScene.svelte`) styles `.ui-btn-primary`, `.ui-btn-quiet`, `.ui-btn-danger`, and legacy `.btn.btn-primary / .btn-secondary / .btn-danger` as quiet `0.07` fills (`var(--surface-subtle)`).
+   - Outside `.ui-quiet-scope`, using legacy `.btn-secondary` for a Cancel/Close button produces a blinding solid-white button. Always use `.ui-btn.ui-btn-primary` for primary CTAs and `.ui-btn.ui-btn-quiet` for Cancel/Close/secondary actions.
 2. **Outline-less buttons and chips.**
    - Buttons, icon buttons, tabs, segmented options, filter chips, and note badges do **not** have `border` or `box-shadow: inset 0 0 0 1px ...` outlines (`border: 0`).
    - Only text inputs / selects / modal frames / structural dividers may use subtle translucent hairlines (`hsla(var(--white-color-hsl), 0.08–0.14)`).
@@ -23,7 +23,7 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
 4. **Plain highlights only (Owner rules R6, R54, R299).**
    - Selected, active, or hovered controls get a **plain lighter fill** (`var(--gray-color-light)` or `hsla(var(--white-color-hsl), 0.13)`), never a coloured edge bar, underline, ring, or glow.
    - Leave the original author's 4 existing glows alone (R299); never add new glows or underlines on links/buttons.
-   - No focus outline on mouse click (R54; handled globally in `common/shiru.css` — never add custom `:focus` outlines on desktop without `:focus-visible`).
+   - No focus outline on mouse click (R54; handled globally via `:focus-visible` in `common/styles/platforms.css` and `common/css.css` — never add custom `:focus` outlines on desktop without `:focus-visible`).
 5. **Always use theme tokens — never hardcode dark hex/rgb surfaces.**
    - Hardcoding `#12151c`, `#181b22`, or `rgba(20, 23, 30, 0.96)` breaks AMOLED mode (`:root[data-theme='default-amoled']` sets `--dark-color` to true `0%` black). Always layer with `--dark-color`, `--dark-color-light`, `--dark-color-very-light`, and `--gray-color-light`.
 6. **No em dashes in user-facing app copy (`R532`).**
@@ -36,29 +36,34 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
 
 ## 2. Core Design Tokens
 
-Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet replacing Quartermoon), `common/css.css`, `common/themes.css`, `common/shiru.css`.
+Source of truth: `common/styles/tokens.css` (primitives + semantic tokens + `[data-theme-preview]` derived closure), `common/styles/themes.css` (Dark / AMOLED / Phone / TV / Gamepad / reduced-motion overrides), `common/styles/primitives.css` (`.ui-*` shared primitives), `common/styles/platforms.css` (Desktop / TV / Gamepad / Phone interaction & focus ladder), and `common/base.css` (reset, layout shell, utility scale).
 
 ### Surfaces (Dark vs AMOLED)
 
-| Token | Role | Dark (`common/css.css`) | AMOLED (`common/themes.css`) |
+| Token | Role | Dark (`common/styles/themes.css`) | AMOLED (`common/styles/themes.css`) |
 |---|---|---|---|
-| `var(--dark-color)` | Page canvas, recessed inputs, wells | `hsl(220, 10%, 10%)` | `hsl(220, 5%, 0%)` (true black) |
-| `var(--dark-color-dim)` | Sidebar / subtle rail surface | `hsl(220, 10%, 8%)` | `hsl(220, 5%, 3%)` |
-| `var(--dark-color-light)` | Cards, modals, sheets, setting cards, banners | `hsl(220, 10%, 14%)` | `hsl(220, 5%, 5%)` |
-| `var(--dark-color-very-light)` | Secondary/quiet buttons, elevated controls, inactive chips | `hsl(220, 10%, 16%)` | `hsl(220, 5%, 8%)` (phone: `11%`) |
+| `var(--dark-color)` | Page canvas, recessed inputs, wells | `hsl(220, 10%, 10%)` (phone: `hsl(220, 12%, 7%)`) | `hsl(220, 5%, 0%)` (true black) |
+| `var(--dark-color-dim)` | Sidebar / subtle rail surface | `hsl(220, 10%, 8%)` (phone: `hsl(220, 12%, 5%)`) | `hsl(220, 5%, 3%)` |
+| `var(--dark-color-light)` | Cards, modals, sheets, setting cards, banners | `hsl(220, 10%, 14%)` (phone: `hsl(220, 10%, 11%)`) | `hsl(220, 5%, 5%)` |
+| `var(--dark-color-very-light)` | Secondary/quiet buttons, elevated controls, inactive chips | `hsl(220, 10%, 16%)` (phone: `hsl(220, 10%, 16%)`) | `hsl(220, 5%, 8%)` (phone: `11%`) |
 | `var(--gray-color-light)` | Active tabs, selected toggles, hover fill for quiet buttons | `hsl(216, 10%, 28%)` | `hsl(216, 10%, 28%)` |
 | `var(--tip-bg)` | Dropdowns, context menus, hover tooltips | `var(--dm-dropdown-menu-bg-color)` | follows theme |
 | `var(--tip-border)` | Subtle overlay / dropdown frame border | `1px solid var(--dm-dropdown-divider-bg-color)` | follows theme |
 | `var(--tip-shadow)` | Elevated popover / menu shadow | `0 0.5rem 1rem ..., 0 1rem 3.5rem ...` | follows theme |
+| `var(--surface-canvas)` / `var(--surface-rail)` / `var(--surface-card)` / `var(--surface-control)` | Semantic aliases for `--dark-color`, `--dark-color-dim`, `--dark-color-light`, `--dark-color-very-light` | follows theme | follows theme |
+| `var(--surface-subtle)` / `var(--surface-subtle-hover)` / `var(--surface-hover)` / `var(--surface-scrim)` | Quiet `0.07` / `0.12` fills, `--gray-color-light` active/hover fill, `0.72` modal scrim | follows theme | follows theme |
+| `var(--hairline-subtle)` / `var(--hairline-control)` / `var(--hairline-focus)` | Subtle `0.08` / `0.14` / `0.38` white hairlines for dividers, inputs, and input focus | follows theme | follows theme |
 
 ### Ink & Text
 
 | Token | Role |
 |---|---|
-| `hsl(var(--white-color-hsl))` / `var(--white-color)` | Primary headings, active text, primary button fill, keyboard focus rings |
-| `hsla(var(--white-color-hsl), 0.9)` / `var(--dm-base-text-color)` | Body copy, quiet button labels |
-| `hsla(var(--white-color-hsl), 0.6–0.72)` / `var(--dm-muted-text-color)` | Secondary labels, captions, metadata |
-| `hsl(var(--dark-color-hsl))` | Dark ink on solid-white primary CTAs |
+| `var(--ink-strong)` / `var(--white-color)` / `hsl(var(--white-color-hsl))` | Primary headings, active text, primary button fill, keyboard focus rings |
+| `var(--ink-control)` (`hsla(var(--white-color-hsl), 0.9)`) | Quiet button labels, active chips, prominent interactive copy |
+| `var(--ink-body)` / `var(--dm-base-text-color)` (`hsla(var(--white-color-hsl), 0.8)`) | Standard body copy |
+| `var(--ink-muted)` / `var(--dm-muted-text-color)` (`hsla(var(--white-color-hsl), 0.6)`) | Secondary labels, captions, metadata |
+| `var(--ink-placeholder)` (`hsla(var(--white-color-hsl), 0.42)`) | Input `::placeholder` and disabled controls only (never active body/caption text) |
+| `var(--ink-on-light)` (`#0e1015`) | High-contrast dark ink on solid-white primary CTAs (Dark + AMOLED) |
 | `var(--danger-ink)` | High-contrast destructive text (`hsl(352, 90%, 76%)`) |
 
 ### Geometry, Spacing & Controls
@@ -68,8 +73,8 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 | `var(--base-border-radius, 0.4rem)` | `0.4rem` | Standard radius for buttons, chips, inputs, cards, badges |
 | `0.6rem` – `0.75rem` | — | Modal / dialog / floating panel containers |
 | `var(--ctx-menu-radius)` / `var(--ctx-menu-item-radius)` | `0.8rem` / `0.5rem` | Context menus and menu items |
-| `var(--button-height)` | Desktop default / `4.2rem` TV / `36px` Phone | Standard control height |
-| `var(--input-height)` | Desktop default / `4.2rem` TV / `36px` Phone | Standard input height |
+| `var(--button-height)` | `3.2rem` Desktop (`4.2rem` coarse-pointer / TV with `font-size: 0.64vw` / `36px` Phone) | Standard control height |
+| `var(--input-height)` | `3.2rem` Desktop (`4.2rem` coarse-pointer / TV with `font-size: 0.64vw` / `36px` Phone) | Standard input height |
 | `var(--titlebar-clearance)` | `calc(var(--titlebar-height) + 1rem)` | Top clearance for page toolbars (`.pt-28px`) |
 | `font-variant-numeric: tabular-nums` | — | All counters, clocks, episode numbers, countdowns, sizes |
 
@@ -80,13 +85,14 @@ Source of truth: `common/base.css` (Shiru's lean dark-mode-first base stylesheet
 | `var(--accent-color)` | `#e5204c` (AMOLED: `#DA0101`) | Brand accent / active icon indicator only — never full-bleed buttons |
 | `var(--tertiary-color)` | `hsl(217, 77%, 54%)` | Checkboxes, toggle switches (`accent-color`) |
 | `var(--current-color)` | `#3DB4F2` | Watching status, watched chip, remote/active indicators |
-| `var(--completed-color)` | `hsl(110, 60%, 58%)` | Completed status, Ready/Connected/Offline-saved state |
+| `var(--completed-color)` / `var(--success-ink)` | `hsl(110, 60%, 58%)` | Completed status, Ready/Connected/Offline-saved text & icons |
+| `var(--success-fill)` / `var(--success-fill-hover)` | `hsl(110, 60%, 27%)` / `22%` | High-contrast solid green badge/button fill with white ink (AA) |
 | `var(--planning-color)` | `#F79A63` | Planning status |
 | `var(--paused-color)` | `#FA7A7A` | Paused status |
 | `var(--dropped-color)` | `#E85D75` | Dropped status |
 | `var(--warning-color)` | `hsl(48, 80%, 46%)` | Warnings, delays, star ratings, local-disk indicators |
 | `var(--notify-color)` | `#Af68FA` | Notification accents |
-| `var(--danger-fill)` / `hsla(var(--danger-fill-hsl), 0.16)` + `var(--danger-ink)` | Crimson + soft rose ink | Destructive actions (solid fill for final confirm, `0.16` tint for quiet delete) |
+| `var(--danger-fill)` / `var(--danger-fill-soft)` / `var(--danger-surface)` / `var(--danger-surface-strong)` + `var(--danger-ink)` | Crimson fills + soft rose ink | Destructive actions (solid fill for final confirm, `0.16` tint for quiet delete, dark crimson surfaces for alerts) |
 
 ### Anime Note Palette (`NOTE_HUES` in `common/modules/animeNotesCore.js`)
 
@@ -103,159 +109,112 @@ Custom note chips and filter buttons use **6 calm, muted dark-UI hues** (no neon
 
 ---
 
-## 3. Copy-Paste Component Recipes
+## 3. Shared Component Primitives (`common/styles/primitives.css`)
+
+Always prefer Shiru's shared `.ui-*` primitives over copy-pasting button/tab/chip/input CSS in component `<style>` blocks:
+- **Buttons:** `.ui-btn` + `.ui-btn-primary` (solid white CTA), `.ui-btn-quiet` (secondary/cancel), `.ui-btn-ghost`, `.ui-btn-danger` (solid confirm), `.ui-btn-danger-quiet` (soft remove), sizes `.ui-btn-sm`, `.ui-btn-lg`, `.ui-btn-icon`, and `.ui-btn-stack` (vertical stacked icon+label). Customize per-surface geometry via `--ui-btn-{height,px,min-width,gap,font-size,font-weight,radius}` — never override variant colors/hover/disabled in component `<style>`. Wrap icon+text labels in `<span>...</span>`, put `.position-absolute` on any positioned child, use Svelte `{#if}` (not `d-none`) for conditional children, and never combine `gap-*` or `.text-dark` utilities with `.ui-btn`.
+- **Tabs & segmented controls (`R6`):** `.ui-tab`, `.ui-seg`, `.ui-seg-btn` (plain fills, Tier 2 flat TV/Gamepad focus).
+- **Chips:** `.ui-chip`, `.ui-chip.ui-chip-tinted` (`--chip-hue`), `.ui-note-chip` (`--note-hue`, defaults to `var(--note-hue-default)`).
+- **Inputs & dialogs:** `.ui-input`, `.ui-textarea`, `.ui-modal-layer`, `.ui-scrim`, `.ui-dialog`, `.ui-dialog-head`, `.ui-dialog-foot`, and `.ui-quiet-scope` (Settings).
+- **Focus-tier authoring rules (`common/styles/platforms.css`):**
+  1. New fill-only row `<button>`s must wear `data-focus-tier="row"` so Tier 1a never paints dark ink onto `0.20` row fills.
+  2. Any `<button>` (including `.ui-btn`) with a direct colored text `<span class="badge">` child must wear `data-focus-tier="pill"` or `"flat"` (or wrap the badge inside a child container).
+  3. Never tag legacy `.btn` elements with `data-focus-tier="pill"|"flat"|"cta"` (or non-square `.btn`/`.btn-secondary`/`.btn-primary` with `data-focus-tier="danger"`).
 
 ### Buttons (Always Outline-less: `border: 0`)
 
-#### Primary CTA (Outside SettingsPage)
-Use Shiru's solid-white primary CTA with dark ink:
+#### Primary CTA (Outside `.ui-quiet-scope`)
+Use `.ui-btn.ui-btn-primary`, customizing per-surface geometry only via `--ui-btn-*` CSS hooks:
 ```html
-<button type='button' class='btn btn-secondary text-dark font-weight-bold border-0'>
-  Save changes
+<button type='button' class='ui-btn ui-btn-primary'>
+  <span>Save changes</span>
 </button>
 ```
-Or scoped CSS (matching `Scoring.svelte`, `WatchPlanModal.svelte`, `AnimeNoteModal.svelte`):
 ```css
-.my-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6rem;
-  height: 3.8rem;
-  padding: 0 1.8rem;
-  border: 0;
-  border-radius: var(--base-border-radius, 0.4rem);
-  font-size: 1.4rem;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
-}
-.my-btn.primary {
-  background: hsl(var(--white-color-hsl));
-  color: hsl(var(--dark-color-hsl));
-}
-.my-btn.primary:not(:disabled):hover,
-.my-btn.primary:not(:disabled):focus-visible {
-  background: hsla(var(--white-color-hsl), 0.86);
+/* Optional per-surface geometry hook (never override variant colors/hover/disabled) */
+.my-cta {
+  --ui-btn-height: 3.8rem;
+  --ui-btn-px: 1.8rem;
+  --ui-btn-min-width: 8.8rem;
+  --ui-btn-font-size: 1.4rem;
 }
 ```
 
 #### Secondary / Quiet Button & Icon Close Button
-Never use `.btn-secondary` for Cancel/Close/Secondary outside SettingsPage (`common/css.css` styles it solid white!). Use dark elevated fill:
+Never use `.btn-secondary` for Cancel/Close/Secondary outside `.ui-quiet-scope` (`common/css.css` styles it solid white!). Use `.ui-btn.ui-btn-quiet` / `.ui-btn.ui-btn-ghost` / `.ui-btn.ui-btn-icon`:
 ```html
-<button type='button' class='btn bg-dark-very-light border-0 text-white'>Cancel</button>
-<button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square' aria-label='Close'>
+<button type='button' class='ui-btn ui-btn-quiet'>Cancel</button>
+<button type='button' class='ui-btn ui-btn-ghost ui-btn-icon' aria-label='Close'>
   <X size='1.6rem' />
 </button>
 ```
-Or scoped CSS:
-```css
-.my-btn.quiet {
-  background: hsla(var(--white-color-hsl), 0.07); /* or var(--dark-color-very-light) */
-  color: hsla(var(--white-color-hsl), 0.9);
-}
-.my-btn.quiet:not(:disabled):hover,
-.my-btn.quiet:not(:disabled):focus-visible {
-  background: hsla(var(--white-color-hsl), 0.13); /* or var(--gray-color-light) */
-  color: hsl(var(--white-color-hsl));
-}
-```
 
 #### Destructive / Danger Button
-```css
-/* Quiet destructive (e.g. Remove in an editor footer) */
-.my-btn.danger-quiet {
-  background: hsla(var(--danger-fill-hsl), 0.16);
-  color: var(--danger-ink);
-}
-.my-btn.danger-quiet:not(:disabled):hover {
-  background: hsla(var(--danger-fill-hsl), 0.28);
-}
+```html
+<!-- Quiet destructive (e.g. Clear / Delete in an editor footer) -->
+<button type='button' class='ui-btn ui-btn-danger-quiet'>
+  <Trash2 size='1.35rem' />
+  <span>Delete</span>
+</button>
 
-/* Solid destructive confirm (e.g. ConfirmDialog / DeleteFilesDialog) */
-.my-btn.danger {
-  background: var(--danger-fill);
-  color: hsl(var(--white-color-hsl));
-}
-.my-btn.danger:not(:disabled):hover {
-  background: var(--danger-fill-hover);
-}
+<!-- Solid destructive confirm (e.g. ConfirmDialog / DeleteFilesDialog) -->
+<button type='button' class='ui-btn ui-btn-danger'>
+  <span>Delete files</span>
+</button>
 ```
 
 #### Tabs, Toggles & Segmented Controls (Plain Fill — R6)
-```css
-.my-tab {
-  border: 0;
-  border-radius: var(--base-border-radius, 0.4rem);
-  background: var(--dark-color-very-light); /* or transparent inside a recessed track */
-  color: hsla(var(--white-color-hsl), 0.72);
-}
-.my-tab:hover,
-.my-tab:focus-visible {
-  background: var(--gray-color-light);
-  color: hsl(var(--white-color-hsl));
-}
-.my-tab.active {
-  background: var(--gray-color-light);
-  color: hsl(var(--white-color-hsl));
-}
+```html
+<!-- Standalone tab -->
+<button type='button' class='ui-tab' class:active={tab === 'overview'}>Overview</button>
+
+<!-- Segmented control -->
+<div class='ui-seg' role='tablist'>
+  <button type='button' class='ui-seg-btn' class:active={mode === 'all'} aria-selected={mode === 'all'}>All</button>
+  <button type='button' class='ui-seg-btn' class:active={mode === 'local'} aria-selected={mode === 'local'}>On PC</button>
+</div>
 ```
 
-#### Tinted Status & Note Chips (Borderless + WebView < 111 Fallback)
-```css
-.tinted-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.25rem 0.65rem;
-  border: 0;
-  border-radius: var(--base-border-radius, 0.4rem);
-  background: hsla(var(--white-color-hsl), 0.12);
-  color: hsla(var(--white-color-hsl), 0.9);
-  font-weight: 600;
-}
-@supports (color: color-mix(in srgb, red, blue)) {
-  .tinted-chip {
-    background: color-mix(in srgb, var(--chip-hue) 16%, transparent);
-    color: color-mix(in srgb, var(--chip-hue) 55%, hsl(var(--white-color-hsl)));
-  }
-  .tinted-chip:hover {
-    background: color-mix(in srgb, var(--chip-hue) 26%, transparent);
-  }
-  .tinted-chip.on {
-    background: color-mix(in srgb, var(--chip-hue) 38%, transparent);
-    color: hsl(var(--white-color-hsl));
-  }
-}
+#### Tinted Status & Note Chips (Borderless + WebView < 111 Fallback Built In)
+```html
+<!-- Anime note chip (uses NOTE_HUES via --note-hue; falls back to var(--note-hue-default)) -->
+<button type='button' class='ui-note-chip' class:on={selected} style='--note-hue: var(--note-hue-sky);'>
+  <span>Rewatch</span>
+</button>
+
+<!-- Generic tinted status chip -->
+<span class='ui-chip ui-chip-tinted' style='--chip-hue: var(--completed-color);'>Ready</span>
 ```
 
-#### Inside `SettingsPage.svelte`
-- `.page :global(.btn.btn-primary / .btn-secondary / .btn-danger)` are automatically styled as borderless quiet fills (`hsla(var(--white-color-hsl), 0.07)`).
+#### Inside `.ui-quiet-scope` (`SettingsPage.svelte` & `SettingsScene.svelte`)
+- `.ui-quiet-scope` in `common/styles/primitives.css` automatically styles `.ui-btn-primary`, `.ui-btn-quiet`, `.ui-btn-danger`, and legacy `.btn.btn-primary / .btn-secondary / .btn-danger` as borderless quiet fills (`var(--surface-subtle)`, `0.07` white) and keeps TV/Gamepad rest & focus quiet via `@tier-quiet` in `common/styles/platforms.css`.
 - **Still forbidden inside Settings:** `.badge-primary`, `.text-primary`, `.bg-primary`, and custom bordered/blue buttons. Use `<SettingCard>` (borderless `bg-dark-light rounded`), `<ChoiceChips>`, and `<SelectMenu>`.
-- If a component renders **both** inside `SettingsPage` and in a standalone modal (e.g. `PerShowOverridesPanel.svelte`), use `btn btn-secondary text-dark font-weight-bold border-0` for its primary CTA — it renders quiet inside Settings and white-CTA in standalone modals.
+- If a component renders **both** inside `SettingsPage` (`.ui-quiet-scope`) and in a standalone modal (e.g. `PerShowOverridesPanel.svelte`), use `.ui-btn.ui-btn-primary` — it renders quiet inside `.ui-quiet-scope` and solid-white CTA in standalone modals automatically.
 
 ---
 
 ## 4. Platform Rules: Android TV (`:root.tv`) & Phone (`:root.phone`)
 
 ### Android TV (`:root.tv`)
-- Primary CTAs rest translucent (`var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2))`, white ink) and invert to solid white (`#ffffff`, `var(--tv-ink-focus, #0e1015)`, `var(--tv-shadow-pill)`, `scale(var(--tv-scale-cta, 1.065))`) on `:focus`.
-- Quiet buttons/rows invert to `var(--tv-surface-focus, #f4f6fb)` + `var(--tv-ink-focus, #0e1015)` on `:focus`.
-- Destructive buttons invert to `#e53953` + `#ffffff` on `:focus`.
-- **Prefer shared utility classes in `common/css.css`** instead of copy-pasting `:global(:root.tv) ...:focus` / plain-hover blocks in new components:
+- Primary CTAs rest translucent (`var(--tv-primary-rest-bg)`, white ink) and invert to solid white (`#ffffff`, `var(--tv-ink-focus)`, `var(--tv-shadow-pill)`, `scale(var(--tv-scale-cta, 1.065))`) on `:focus`.
+- Quiet buttons/rows invert to `var(--tv-surface-focus)` + `var(--tv-ink-focus)` on `:focus` (never hardcode their underlying hex values in `.svelte` files).
+- Destructive buttons invert to `var(--tv-danger-focus)` (4.78:1 AA crimson) + `#ffffff` on `:focus`.
+- **Prefer shared primitives (`common/styles/primitives.css`) and focus utilities (`common/styles/platforms.css`)** instead of copy-pasting `:global(:root.tv) ...:focus` / plain-hover blocks in new components:
   - `.tv-focus-pill` — solid inverted white focus surface + `--tv-shadow-pill` + SVG color inversion.
   - `.tv-focus-flat` — same inverted white surface with `box-shadow: none` (for tabs, drawers, popovers, and dense lists).
   - `.tv-focus-cta` — translucent `--tv-primary-rest-bg` at rest, solid `#ffffff` + `--tv-shadow-pill` on `:focus`.
-  - `.tv-focus-danger` — red `#e53953` + white ink/SVG on `:focus` (combine with `.tv-focus-flat` to drop shadow).
-  - `.tv-focus-input` — recessed translucent focus fill (`rgba(255, 255, 255, 0.28)`) for text fields.
-  - `.hover-fill` / `.hover-fill-soft` — desktop/pointer plain hover + `:focus-visible` fills (`var(--gray-color-light)` / `hsla(white, 0.08)`), automatically suppressed on `:root.tv`.
-  - For right-click / `⋮` context menus, reuse `common/modules/lib/contextMenu.js` (`portal`, `clampMenuPosition`, `openedByKeys`, `createMenuFocusKeeper`, `menuCloseDelayMs`) and the shared `.menu-layer` chrome in `common/css.css`.
-- **WebView 80–106 safety** (enforced by `scripts/android-guards-selftest.mjs`):
-  - Never put `:focus-visible` inside a `:root.tv` selector list (use `:focus`).
+  - `.tv-focus-danger` — red `var(--tv-danger-focus)` + white ink/SVG on `:focus` (combine with `.tv-focus-flat` to drop shadow).
+  - `.tv-focus-input` — recessed translucent focus fill (`var(--tv-input-focus-bg)`) for text fields.
+  - `.hover-fill` / `.hover-fill-soft` — desktop/pointer plain hover + `:focus-visible` fills (`var(--gray-color-light)` / `hsla(var(--white-color-hsl), 0.08)`), automatically suppressed on `:root.tv`.
+  - For right-click / `⋮` context menus, reuse `common/modules/lib/contextMenu.js` (`portal`, `clampMenuPosition`, `openedByKeys`, `createMenuFocusKeeper`, `menuCloseDelayMs`) and the shared `.card-menu` / `.card-menu-item` / `.menu-panel` / `.menu-layer` chrome in `common/styles/primitives.css` (with TV/Phone overrides in `common/styles/platforms.css`).
+- **WebView 80–110 safety** (enforced by `scripts/design-canvas-selftest.mjs` & `scripts/android-guards-selftest.mjs`):
+  - Never put `:focus-visible` inside a `:root.tv` selector list (use `:focus`), and never mix `:focus-visible` with `:focus`/`:active`/base selectors in the same comma-separated list (WebView 80–85 drops the whole rule).
+  - Never use unguarded `:has()` outside `@supports selector(:has(*))` or `@supports not selector(:has(*))` (WebView 80–104), and never use `:is()` or `:where()` outside Desktop-only/progressive-fallback guards (WebView 80–87).
   - Never use CSS Selectors Level 4 `:not(a, b)` comma lists in TV/Android rules — chain `:not(a):not(b)`.
-  - Avoid `inset: 0` shorthand in TV/Android rules — use explicit `top: 0; right: 0; bottom: 0; left: 0;`.
+  - Avoid `inset: 0` shorthand and standalone `translate:` / `rotate:` / `scale:` properties in Android/TV rules — use explicit `top/right/bottom/left` and `transform:`.
+  - Provide a plain `vh` fallback before `dvh`/`svh`/`lvh` and a color fallback before `color-mix()`.
   - Disable `backdrop-filter` over video surfaces on `:root.tv`.
+  - Utility traps: `base.css` only defines spacing multiples of `5` up to `20` (`p-0..20`, `m-0..20`), width steps of `25/50` (`w-25..w-600`, `mw-full`), and `.font-size-10..24` — never invent undefined utilities like `px-8`, `py-40`, `mw-260`, or rely on legacy `py-6px` in `common/css.css` (which sets horizontal padding).
 
 ### Android Phone (`:root.phone`)
 - Use `--phone-surface-1` (`var(--dark-color-light)`), `--phone-surface-2` (`var(--dark-color-very-light)`), `--phone-gutter` (`14px`), and touch targets `>= var(--phone-touch-min, 36px)`.
@@ -272,7 +231,7 @@ When building a new UI surface, match these canonical files directly:
 | Modal / sheet with form + notes | `common/routes/seasonal/components/WatchPlanModal.svelte`, `common/components/AnimeNoteModal.svelte` |
 | Inline editor / segmented controls / note chips | `common/components/Scoring.svelte` |
 | Confirmation dialog | `common/components/ConfirmDialog.svelte`, `common/routes/library/components/DeleteFilesDialog.svelte` |
-| Context menu | `common/components/ShowContextMenu.svelte` (uses `.card-menu` / `.card-menu-item` from `common/shiru.css`) |
+| Context menu | `common/components/ShowContextMenu.svelte` (uses `.card-menu` / `.card-menu-item` from `common/styles/primitives.css`) |
 | Settings card & choice chips | `common/routes/settings/components/SettingCard.svelte`, `common/routes/settings/components/ChoiceChips.svelte` |
 | Custom selects / steppers / date & time pickers | `common/components/SelectMenu.svelte`, `NumberStepper.svelte`, `CalendarPicker.svelte`, `TimePicker.svelte` |
 | Status & note filter bars | `common/components/NoteFilterChips.svelte`, `common/routes/seasonal/components/CalendarEntry.svelte` |

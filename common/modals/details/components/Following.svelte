@@ -157,7 +157,7 @@
           </div>
         {/each}
         {#if overflow > 0 && !showExpanded}
-          <button
+          <button data-focus-tier='pill'
             type='button'
             class='more rounded-circle d-flex align-items-center justify-content-center font-weight-bold pointer flex-shrink-0'
             title='Show {overflow} more {overflow === 1 ? "person" : "people"} you follow'
@@ -293,8 +293,8 @@
   :global(:root.gamepad-nav) .more:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
 </style>

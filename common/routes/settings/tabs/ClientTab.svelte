@@ -92,7 +92,7 @@
       <div class='path-box' class:unset={!settings.torrentPathNew} title={settings.torrentPathNew || ''}>
         {settings.torrentPathNew || 'Temporary folder'}
       </div>
-      <button type='button' use:click={setTorrentPath} class='btn btn-primary d-flex align-items-center justify-content-center text-nowrap'>
+      <button type='button' use:click={setTorrentPath} class='ui-btn ui-btn-primary'>
         <span>Select Folder</span>
       </button>
       <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.6rem' /><span class='ml-5'>Use the default folder</span></button>
@@ -152,8 +152,8 @@
       </SettingCard>
       <SettingCard title='Run cleanup' description='Check how much space would be freed or run storage cleanup now.'>
         <div class='cleanup-btn-row'>
-          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center text-nowrap' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview</button>
-          <button type='button' class='btn btn-danger d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
+          <button type='button' class='ui-btn ui-btn-quiet' disabled={cleanupBusy} on:click={() => handleStorageCleanup(true)}>Preview</button>
+          <button type='button' class='ui-btn ui-btn-danger' disabled={cleanupBusy} on:click={() => handleStorageCleanup(false)}>
             <Trash2 size='1.5rem' /><span>Clean up now</span>
           </button>
         </div>
@@ -221,7 +221,7 @@
   <SettingCard title='Custom trackers' description={`Trackers are servers that help a download find people who have the file. Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
     <div class='d-flex flex-column align-items-start'>
       <textarea class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
-      <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='btn btn-danger d-flex align-items-center justify-content-center mt-10' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex'>
+      <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='ui-btn ui-btn-danger mt-10' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex'>
         <span class='text-truncate'>Reset to Defaults</span>
       </ConfirmButton>
     </div>

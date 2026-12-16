@@ -523,7 +523,7 @@
   {/if}
   <div class='resize resize-{position ? (position.match(/top/i) ? `b` : `t`) + (position.match(/left/i) ? `r` : `l`) : `tl`}' class:d-none={!resize || !active || shelved} use:resizable/>
   <slot/>
-  <div class='miniplayer-footer touch-none' class:dragging class:android-mini-footer={SUPPORTS.isAndroid && !SUPPORTS.isTV} use:draggable tabindex='-1'>
+  <div class='miniplayer-footer touch-none' class:dragging class:android-mini-footer={SUPPORTS.isAndroid && !SUPPORTS.isTV} use:draggable tabindex='-1' data-focus-keep-bg>
     {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && active && !shelved}
       <span class='mini-footer-grip'>::::</span>
       <span class='mini-footer-actions' on:pointerdown|stopPropagation on:touchstart|stopPropagation>

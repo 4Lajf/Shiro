@@ -26,197 +26,26 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { WebSocketServer } from 'ws'
-import { encodeMessage, parseBuffer } from '../electron/src/main/syncplay/client.js'
-import { createWatchRoomRouter } from '../watch-worker/src/index.js'
+import {
+  REPO_ROOT,
+  sleep,
+  until,
+  freePort,
+  findAppCdpTarget,
+  ensureTestVideo,
+  startLocalSyncplayServer,
+  startLocalW2GRelayServer
+} from './e2e-offline-seeds.mjs'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = join(__dirname, '..')
 const ELECTRON_MAIN = join(REPO_ROOT, 'electron', 'build', 'main.js')
 const ELECTRON_EXE = process.platform === 'win32'
   ? join(REPO_ROOT, 'electron', 'node_modules', 'electron', 'dist', 'electron.exe')
   : join(REPO_ROOT, 'electron', 'node_modules', 'electron', 'dist', 'electron')
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-async function until (label, fn, ms = 25000, step = 150) {
-  const t0 = Date.now()
-  let last
-  while (true) {
-    last = await fn()
-    if (last) return last
-    if (Date.now() - t0 > ms) throw new Error(`TIMEOUT: ${label} (last=${JSON.stringify(last)})`)
-    await sleep(step)
-  }
-}
-
-function freePort () {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
-}
-
-function ensureTestVideo (workDir) {
-  const envPath = process.env.SHIRU_E2E_VIDEO
-  if (envPath && existsSync(envPath)) return envPath
-  const out = join(workDir, 'shiru-e2e-sync-24fps.mkv')
-  execFileSync('ffmpeg', [
-    '-y', '-hide_banner', '-loglevel', 'error',
-    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=60',
-    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=60',
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '24',
-    '-c:a', 'aac', '-b:a', '64k',
-    out
-  ], { stdio: 'inherit' })
-  return out
-}
-
-function startLocalSyncplayServer () {
-  const clients = new Map()
-  let roomState = { position: 0, paused: true, setBy: null, updatedAt: Date.now() }
-  const liveRoomState = () => {
-    const elapsed = roomState.paused ? 0 : Math.max(0, (Date.now() - roomState.updatedAt) / 1000)
-    return { position: Math.round((roomState.position + elapsed) * 1000) / 1000, paused: roomState.paused, setBy: roomState.setBy }
-  }
-  const stateHistory = []
-  const send = (sock, obj) => { if (!sock.destroyed && sock.writable) try { sock.write(encodeMessage(obj)) } catch {} }
-  const broadcastRoom = (room, obj, except = null) => {
-    for (const [sock, info] of clients) if (info.room === room && sock !== except) send(sock, obj)
-  }
-  const server = net.createServer((sock) => {
-    sock.on('error', () => {})
-    const meta = { username: '', room: '', file: null, isReady: true, buf: '' }
-    clients.set(sock, meta)
-    sock.setEncoding('utf8')
-    sock.on('data', (chunk) => {
-      meta.buf += chunk
-      const { messages, rest } = parseBuffer(meta.buf)
-      meta.buf = rest
-      for (const msg of messages) {
-        if (msg.TLS) send(sock, { TLS: { startTLS: 'false' } })
-        else if (msg.Hello) {
-          meta.username = msg.Hello.username
-          meta.room = msg.Hello.room?.name || 'e2e'
-          send(sock, { Hello: { username: meta.username, room: { name: meta.room }, version: '1.7.5', realversion: '1.7.5', motd: '', features: { chat: true, readiness: true, sharedPlaylists: true, managedRooms: true } } })
-          broadcastRoom(meta.room, { Set: { user: { [meta.username]: { room: { name: meta.room }, event: { joined: true } } } } }, sock)
-          send(sock, { State: { ping: { latencyCalculation: Date.now() / 1000 }, playstate: liveRoomState() } })
-        } else if ('List' in msg) {
-          const users = {}
-          for (const [, info] of clients) if (info.room === meta.room) users[info.username] = { position: roomState.position, file: info.file || {}, isReady: info.isReady, controller: !!info.controller }
-          send(sock, { List: { [meta.room]: users } })
-        } else if (msg.Set?.file) {
-          meta.file = msg.Set.file
-          broadcastRoom(meta.room, { Set: { user: { [meta.username]: { room: { name: meta.room }, file: meta.file } } } })
-        } else if (msg.Set?.ready) {
-          meta.isReady = !!msg.Set.ready.isReady
-          broadcastRoom(meta.room, { Set: { ready: { username: meta.username, isReady: meta.isReady, manuallyInitiated: !!msg.Set.ready.manuallyInitiated } } })
-        } else if (msg.Set?.room?.name) {
-          meta.room = msg.Set.room.name
-          broadcastRoom(meta.room, { Set: { user: { [meta.username]: { room: { name: meta.room }, event: { joined: true } } } } }, sock)
-          send(sock, { Set: { user: { [meta.username]: { room: { name: meta.room }, event: { joined: true } } } } })
-        } else if (msg.Set?.controllerAuth) {
-          const ok = msg.Set.controllerAuth.password === 'e2e-secret'
-          meta.controller = ok
-          send(sock, { Set: { controllerAuth: { user: meta.username, room: msg.Set.controllerAuth.room || meta.room, success: ok } } })
-        } else if (msg.Set?.playlistChange) {
-          const files = msg.Set.playlistChange.files || []
-          broadcastRoom(meta.room, { Set: { playlistChange: { user: meta.username, files } } })
-          send(sock, { Set: { playlistChange: { user: meta.username, files } } })
-        } else if (msg.Set?.playlistIndex) {
-          const idx = msg.Set.playlistIndex.index ?? 0
-          broadcastRoom(meta.room, { Set: { playlistIndex: { user: meta.username, index: idx } } })
-          send(sock, { Set: { playlistIndex: { user: meta.username, index: idx } } })
-        } else if (msg.State) {
-          const iotf = msg.State.ignoringOnTheFly || {}
-          const ps = msg.State.playstate || {}
-          if (iotf.client) {
-            roomState = { position: ps.position || 0, paused: !!ps.paused, setBy: meta.username, updatedAt: Date.now() }
-            const cur = liveRoomState()
-            stateHistory.push({ at: Date.now(), by: meta.username, ...cur, doSeek: !!ps.doSeek })
-            send(sock, { State: { ping: { latencyCalculation: Date.now() / 1000, clientLatencyCalculation: msg.State.ping?.clientLatencyCalculation }, playstate: { ...cur, doSeek: !!ps.doSeek }, ignoringOnTheFly: { client: iotf.client } } })
-            broadcastRoom(meta.room, { State: { ping: { latencyCalculation: Date.now() / 1000 }, playstate: { ...cur, doSeek: !!ps.doSeek }, ignoringOnTheFly: { server: 1 } } }, sock)
-          } else {
-            send(sock, { State: { ping: { latencyCalculation: Date.now() / 1000, clientLatencyCalculation: msg.State.ping?.clientLatencyCalculation }, playstate: liveRoomState() } })
-          }
-        }
-      }
-    })
-    sock.on('close', () => clients.delete(sock))
-  })
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    port: server.address().port,
-    stateHistory,
-    close: () => new Promise((r) => server.close(r))
-  })))
-}
-
-function startLocalW2GRelayServer () {
-  const rooms = new Map()
-  const relayedPlayerFrames = []
-  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
-  wss.on('connection', (ws, req) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1')
-    const roomId = url.pathname.replace(/^\/room\//, '').toLowerCase()
-    let room = rooms.get(roomId)
-    if (!room) {
-      room = createWatchRoomRouter()
-      rooms.set(roomId, room)
-    }
-    const serverSide = {
-      readyState: 1,
-      send: (raw) => { if (ws.readyState === 1) ws.send(raw) }
-    }
-    room.addSocket(serverSide)
-    ws.on('message', (buf) => {
-      const raw = String(buf)
-      try {
-        const outer = JSON.parse(raw)
-        if (outer?.type === 'ice_config') {
-          // Offline loopback E2E: host ICE candidates work with 0 STUN/TURN servers and 0 external network traffic.
-          serverSide.send(JSON.stringify({ type: 'ice_config', reqId: outer.reqId, iceServers: [] }))
-          return
-        }
-        if (outer?.type === 'send' && typeof outer.data === 'string') {
-          const inner = JSON.parse(outer.data)
-          if (inner?.type === 'player') {
-            relayedPlayerFrames.push({ at: Date.now(), ...(inner.payload || {}) })
-          }
-        }
-      } catch {}
-      room.handleMessage(serverSide, raw)
-    })
-    ws.on('close', () => {
-      serverSide.readyState = 3
-      room.dropSocket(serverSide)
-    })
-  })
-  return new Promise((resolve) => wss.once('listening', () => resolve({
-    port: wss.address().port,
-    relayedPlayerFrames,
-    dropAllSockets: () => { for (const c of wss.clients) c.terminate() },
-    clientCount: () => wss.clients.size,
-    close: () => new Promise((r) => wss.close(r))
-  })))
-}
-
 async function connectCDP (port, label) {
-  const target = await until(`${label} CDP page`, async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null)
-    if (!res?.ok) return null
-    const list = await res.json()
-    return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl && String(t.url || '').includes('app.html')) || null
-  }, 30000, 250)
+  const target = await findAppCdpTarget(port, label)
 
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
@@ -488,7 +317,7 @@ async function main () {
   const workDir = mkdtempSync(join(tmpdir(), 'shiru-e2e-sync-'))
   let spSrv, w2gSrv, app1, app2
   try {
-    const videoPath = ensureTestVideo(workDir)
+    const videoPath = ensureTestVideo(workDir, { filename: 'shiru-e2e-sync-24fps.mkv', durationSec: 60, withSidecarAss: false })
     spSrv = await startLocalSyncplayServer()
     w2gSrv = await startLocalW2GRelayServer()
     console.log(`Offline E2E servers ready: Syncplay tcp://127.0.0.1:${spSrv.port}, W2G ws://127.0.0.1:${w2gSrv.port}`)

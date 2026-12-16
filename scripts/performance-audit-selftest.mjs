@@ -367,7 +367,11 @@ const { listVideoFiles } = await import('../electron/src/main/libraryFs.js')
   assert.match(smartImg, /decoding='async'/, 'SmartImage decodes images asynchronously off the main thread')
 
   const css = read('common/css.css')
-  const loadInBlock = css.slice(css.indexOf('.load-in {'), css.indexOf('}', css.indexOf('.load-in {')))
+  const shiruCss = read('common/shiru.css')
+  const loadInStart = shiruCss.indexOf('.load-in {')
+  assert.ok(loadInStart >= 0, 'common/shiru.css must define .load-in')
+  const loadInBlock = shiruCss.slice(loadInStart, shiruCss.indexOf('}', loadInStart))
+  assert.ok(loadInBlock.length > 0, '.load-in block must be non-empty')
   assert.doesNotMatch(loadInBlock, /will-change:/, '.load-in does not permanently pin every card to its own GPU compositor layer')
 
   const app = read('common/App.svelte')

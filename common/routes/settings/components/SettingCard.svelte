@@ -158,7 +158,7 @@
   }
   :global(:root.tv) .setting-card:focus-within,
   :global(:root.gamepad-nav) .setting-card:focus-within {
-    background-color: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background-color: var(--tv-fill-row) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .setting-card:focus-within .setting-copy > .font-size-16,
@@ -190,24 +190,24 @@
     margin-top: 2px;
     color: hsla(var(--white-color-hsl), 0.56) !important;
   }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
-  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) {
-    flex-direction: row !important;
-    align-items: center !important;
-    gap: 12px;
-  }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
-  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
-    flex: 1 1 auto;
-    margin-bottom: 0 !important;
-  }
-  :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
-  :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
-    width: auto !important;
-    flex-shrink: 0;
-  }
-  /* Only hide redundant "On"/"Off" text when :has() puts the switch inline (protects WebView 80-104 from bare unlabeled toggles). */
   @supports selector(:has(*)) {
+    :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
+    :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) {
+      flex-direction: row !important;
+      align-items: center !important;
+      gap: 12px;
+    }
+    :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
+    :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
+      flex: 1 1 auto;
+      margin-bottom: 0 !important;
+    }
+    :global(:root.phone) .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
+    :global(:root.phone) .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
+      width: auto !important;
+      flex-shrink: 0;
+    }
+    /* Only hide redundant "On"/"Off" text when :has() puts the switch inline (protects WebView 80-104 from bare unlabeled toggles). */
     :global(:root.phone) .setting-control > :global(.custom-switch > label) {
       font-size: 0 !important;
       padding-left: 36px !important;
@@ -216,23 +216,23 @@
     }
   }
   @media (max-width: 575px) {
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
-    .setting-head:has(> .setting-control > .custom-switch) {
-      flex-direction: row;
-      align-items: center;
-      gap: 12px;
-    }
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
-    .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
-      flex: 1 1 auto;
-      margin-bottom: 0;
-    }
-    .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
-    .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
-      width: auto;
-      flex-shrink: 0;
-    }
     @supports selector(:has(*)) {
+      .setting-card:not(.stacked):has(> .setting-control > .custom-switch),
+      .setting-head:has(> .setting-control > .custom-switch) {
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+      }
+      .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-copy,
+      .setting-head:has(> .setting-control > .custom-switch) > .setting-copy {
+        flex: 1 1 auto;
+        margin-bottom: 0;
+      }
+      .setting-card:not(.stacked):has(> .setting-control > .custom-switch) > .setting-control,
+      .setting-head:has(> .setting-control > .custom-switch) > .setting-control {
+        width: auto;
+        flex-shrink: 0;
+      }
       .setting-control > :global(.custom-switch > label) {
         font-size: 0 !important;
         padding-left: 38px !important;

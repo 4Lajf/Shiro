@@ -203,7 +203,7 @@
     border: 0.1rem solid hsla(var(--white-color-hsl), 0.08);
     border-radius: 0.4rem;
   }
-  .notif-close-btn:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .notif-close-btn:focus:not(:focus-visible) {
     box-shadow: none !important;
     outline: none !important;
   }
@@ -290,6 +290,9 @@
     width: 36px;
     height: 36px;
     min-height: 36px;
+  }
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .notif-close-btn,
+  :global(:root.phone:not(.tv).gamepad-nav) .notif-close-btn:not(:focus) {
     background: var(--dark-color-light) !important;
   }
   :global(:root.phone:not(.tv)) .notif-search {

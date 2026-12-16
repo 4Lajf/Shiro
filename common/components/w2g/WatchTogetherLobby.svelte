@@ -6,7 +6,7 @@
    * In a session: Shiru's page toolbar (title, mode tabs, session actions) over full-width framed panes, as on Library and Schedule.
    * Colors are the app's theme tokens; the primary action is the app's white button.
    */
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import {
     Link2,
     DoorOpen,
@@ -76,7 +76,7 @@
   }
 
   /** Horizontal tablist keyboard navigation matching Library StatusTabs (Left/Right/Home/End; skipped on TV). */
-  function onKindKey (e, index) {
+  async function onKindKey (e, index) {
     if (isTVMode()) return
     let nextIndex = -1
     if (e.key === 'ArrowRight') nextIndex = (index + 1) % visibleKinds.length
@@ -86,8 +86,10 @@
     if (nextIndex < 0) return
     e.preventDefault()
     e.stopPropagation()
+    const tablist = e.currentTarget?.parentElement
     activeKind = visibleKinds[nextIndex].id
-    e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')?.[nextIndex]?.focus()
+    await tick()
+    tablist?.querySelectorAll('[role="tab"]')?.[nextIndex]?.focus()
   }
 
   function markLobbyMembers () {
@@ -298,7 +300,7 @@
       <div class='wt-tabs' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
         {#each visibleKinds as item, index (item.id)}
           {@const live = isLive(item.id, activeOnline, syncplayActive)}
-          <button
+          <button data-focus-tier='pill'
             type='button'
             id='wt-tab-{item.id}'
             role='tab'
@@ -325,10 +327,10 @@
 
     {#if viewingActiveOnline}
       <div class='wt-tool-group wt-tool-right'>
-        <button type='button' class='form-control control pointer bg-dark-light wt-tool-btn' on:click={onCopyInvite}>
+        <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-light wt-tool-btn' on:click={onCopyInvite}>
           <Link2 size='1.15em' /><span>Copy invite</span>
         </button>
-        <button type='button' class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
+        <button data-focus-tier='danger' type='button' class='form-control control pointer bg-dark-light wt-tool-btn wt-leave-btn' on:click={onLeaveLobby}>
           <DoorOpen size='1.15em' /><span>Leave</span>
         </button>
       </div>
@@ -365,7 +367,7 @@
             <p class='wt-session-sub wt-muted'>Chat and playback controls are in the player.</p>
             {#if typeof onOpenPlayer === 'function'}
               <div class='wt-session-cta'>
-                <button type='button' class='btn btn-secondary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
+                <button type='button' class='ui-btn ui-btn-primary wt-cta wt-primary-btn' on:click={onOpenPlayer}>
                   <Play size='1.1em' /><span>Open player</span>
                 </button>
               </div>
@@ -373,7 +375,7 @@
             {#if declined}
               <div class='wt-declined' role='status'>
                 <span>{NOT_DOWNLOADED_LINE}{declined.name ? ` ${declined.name}` : ''}</span>
-                <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+                <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
               </div>
             {/if}
           </div>
@@ -407,10 +409,10 @@
                 </div>
                 <div class='wt-member-actions'>
                   {#if canMakeHost(peerId, hostChanges)}
-                    <button type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
+                    <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
                   {/if}
                   {#if user?.name && (user?.avatar?.medium || user?.picture)}
-                    <button type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
+                    <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
                       <ExternalLink size='1.05em' />
                     </button>
                   {/if}
@@ -440,7 +442,7 @@
             <div class='wt-segment' role='tablist' aria-label='Watch Together mode' data-dpad-tabs>
               {#each visibleKinds as item, index (item.id)}
                 {@const live = isLive(item.id, activeOnline, syncplayActive)}
-                <button
+                <button data-focus-tier='pill'
                   type='button'
                   id='wt-tab-{item.id}'
                   role='tab'
@@ -479,7 +481,7 @@
                   <h3 class='wt-card-title'>Host a lobby</h3>
                 </div>
                 <p class='wt-card-desc wt-muted'>Starts a new room and copies your invite link.</p>
-                <button type='button' data-initial-focus class='btn btn-secondary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
+                <button type='button' data-initial-focus class='ui-btn ui-btn-primary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
                   <Plus size='1.2em' strokeWidth='2.4' /><span>Create lobby</span>
                 </button>
               </section>
@@ -519,7 +521,7 @@
                   {#if joinError}
                     <div id='wt-join-error' class='wt-field-error' role='alert'>{joinError}</div>
                   {/if}
-                  <button
+                  <button data-focus-tier='pill'
                     type='submit'
                     class='form-control control pointer bg-dark-very-light wt-join-submit wt-full-btn'
                     class:is-ready={!!joinText.trim()}
@@ -573,7 +575,7 @@
               {/if}
             {:else}
               <section class='wt-frame wt-card' aria-label='Online lobby'>
-                <button type='button' data-initial-focus class='btn btn-secondary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
+                <button type='button' data-initial-focus class='ui-btn ui-btn-primary wt-cta wt-primary-btn wt-full-btn' on:click={onCreateLobby}>
                   <Plus size='1.2em' strokeWidth='2.4' /><span>Create lobby</span>
                 </button>
 
@@ -595,7 +597,7 @@
                       bind:value={joinText}
                       placeholder='Code or invite link'
                     />
-                    <button
+                    <button data-focus-tier='pill'
                       type='submit'
                       class='form-control control pointer bg-dark-very-light wt-join-submit'
                       class:is-ready={!!joinText.trim()}
@@ -684,7 +686,7 @@
   .wt-cta :global(svg) { color: inherit; }
   .wt-cta:disabled { opacity: 0.5; cursor: default; }
   @media (hover: hover) {
-    .wt-cta:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-cta:hover:not(:disabled) {
       background: var(--wt-cta-bg-hover) !important;
     }
   }
@@ -1202,22 +1204,22 @@
 
   /* Crisp desktop hover feedback (.bg-dark-very-light uses !important and scale is disabled here). */
   @media (hover: hover) {
-    .wt-tab:not(.active):hover:not(:disabled),
-    .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
-    .wt-toolbar :global(.wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled)),
-    .wt-icon-btn:hover:not(:disabled),
-    .wt-join-submit:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tab:not(.active):hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-toolbar :global(.wt-tool-btn:not(.wt-leave-btn):hover:not(:disabled)),
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-icon-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-join-submit:hover:not(:disabled) {
       background: var(--wt-control-active) !important;
       color: var(--wt-ink) !important;
     }
-    .wt-join-submit.is-ready:hover:not(:disabled) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-join-submit.is-ready:hover:not(:disabled) {
       background-color: var(--wt-control-active) !important;
       background-image: linear-gradient(hsla(var(--white-color-hsl), 0.1), hsla(var(--white-color-hsl), 0.1)) !important;
       color: var(--wt-ink) !important;
     }
-    .wt-tool-btn.wt-leave-btn:hover:not(:disabled),
-    .wt-toolbar :global(.wt-tool-btn.wt-leave-btn:hover:not(:disabled)) {
-      background: hsla(var(--error-hsl, 0deg, 89%, 15%), 0.72) !important;
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-tool-btn.wt-leave-btn:hover:not(:disabled),
+    :global(:root:not(.tv):not(.gamepad-nav)) .wt-toolbar :global(.wt-tool-btn.wt-leave-btn:hover:not(:disabled)) {
+      background: var(--danger-surface-strong) !important;
       color: var(--wt-danger-ink) !important;
     }
   }
@@ -1259,7 +1261,7 @@
   }
 
   /* Native Android TV: secondary controls light up as the solid white pill; the white CTA rests in translucent slate so only the
-     focused control is white (the app's TV rule for primary buttons in css.css). Destructive Leave focuses red. */
+     focused control is white (the app's TV rule for primary buttons in common/styles/platforms.css). Destructive Leave focuses red. */
   :global(:root.tv) .wt-tab:focus,
   :global(:root.tv) .wt-segment-btn:focus,
   :global(:root.tv) .wt-tool-btn:not(.wt-leave-btn):focus,
@@ -1271,8 +1273,8 @@
   :global(:root.gamepad-nav) .wt-icon-btn:focus,
   :global(:root.gamepad-nav) .wt-join-submit:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -1288,12 +1290,12 @@
   :global(:root.gamepad-nav) .wt-tab:focus :global(svg),
   :global(:root.gamepad-nav) .wt-tool-btn:not(.wt-leave-btn):focus :global(svg),
   :global(:root.gamepad-nav) .wt-icon-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .wt-tool-btn.wt-leave-btn:focus,
   :global(:root.gamepad-nav) .wt-tool-btn.wt-leave-btn:focus {
     outline: none !important;
-    background: #e53953 !important;
+    background: var(--tv-danger-focus) !important;
     color: #ffffff !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
@@ -1303,7 +1305,7 @@
     color: #ffffff !important;
   }
   :global(:root.tv) .wt-cta {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-primary-rest-bg) !important;
     color: #ffffff !important;
     border: 0 !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, ease), background-color 110ms ease, color 110ms ease;
@@ -1312,7 +1314,7 @@
   :global(:root.gamepad-nav) .wt-cta:focus {
     outline: none !important;
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     border-color: transparent !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
@@ -1559,10 +1561,13 @@
     min-height: 44px !important;
     font-size: 16px !important;
     padding: 0 12px !important;
+  }
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-root .wt-input:not(.is-invalid),
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-root .wt-input:not(.is-invalid):not(:focus) {
     background-color: var(--phone-bg, var(--dark-color)) !important;
     border: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08)) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-root .wt-input:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-root .wt-input:focus {
     border-color: var(--wt-line-focus) !important;
   }
   :global(:root.phone:not(.tv)) .wt-root .wt-input.is-invalid {
@@ -1573,12 +1578,16 @@
     min-height: 44px !important;
     min-width: 72px;
     padding: 0 16px !important;
-    border: 0 !important;
     font-size: 14px !important;
     font-weight: 700 !important;
+  }
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-join-submit,
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-join-submit:not(:focus) {
+    border: 0 !important;
     background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-join-submit.is-ready {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-join-submit.is-ready,
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-join-submit.is-ready:not(:focus) {
     background: var(--gray-color-light) !important;
     color: hsl(var(--white-color-hsl)) !important;
   }
@@ -1592,14 +1601,20 @@
     height: 36px !important;
     min-height: 36px !important;
     padding: 0 12px !important;
-    border: 0 !important;
     font-size: 13px !important;
   }
-  :global(:root.phone:not(.tv)) .wt-tool-btn:not(.is-active) {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-tool-btn,
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-tool-btn:not(:focus) {
+    border: 0 !important;
+  }
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-tool-btn:not(.is-active),
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-tool-btn:not(.is-active):not(:focus) {
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
-  :global(:root.phone:not(.tv)) .wt-frame .wt-tool-btn,
-  :global(:root.phone:not(.tv)) .wt-frame .wt-icon-btn {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-frame .wt-tool-btn,
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .wt-frame .wt-icon-btn,
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-frame .wt-tool-btn:not(:focus),
+  :global(:root.phone:not(.tv).gamepad-nav) .wt-frame .wt-icon-btn:not(:focus) {
     border: 0 !important;
     background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
   }

@@ -99,8 +99,8 @@
     <div class='m-delete-note'>{summaryNote}</div>
     <svelte:fragment slot='footer'>
       <div class='m-delete-footer'>
-        <button type='button' class='m-delete-btn' disabled={busy} on:click={onCancel}>Cancel</button>
-        <button type='button' class='m-delete-btn is-danger' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
+        <button type='button' class='ui-btn ui-btn-quiet m-delete-btn' disabled={busy} on:click={onCancel}>Cancel</button>
+        <button type='button' class='ui-btn ui-btn-danger m-delete-btn' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
       </div>
     </svelte:fragment>
   </BottomSheet>
@@ -130,8 +130,8 @@
     {/if}
     <div class='text-muted font-size-13 mt-10'>{summaryNote}</div>
     <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
-      <button type='button' class='dialog-btn dialog-btn-cancel' disabled={busy} on:click={onCancel} use:focusFirst>Cancel</button>
-      <button type='button' class='dialog-btn dialog-btn-danger' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
+      <button type='button' class='ui-btn ui-btn-quiet' disabled={busy} on:click={onCancel} use:focusFirst>Cancel</button>
+      <button type='button' class='ui-btn ui-btn-danger' disabled={busy || !freed} on:click={onConfirm}>{confirmLabel}</button>
     </div>
 </DialogShell>
 {/if}
@@ -213,38 +213,13 @@
     gap: 8px;
   }
   .m-delete-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 44px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.94);
-    font-size: 14px;
-    font-weight: 600;
+    --ui-btn-height: 44px;
+    --ui-btn-px: 12px;
+    --ui-btn-font-size: 14px;
+    --ui-btn-font-weight: 600;
     font-variant-numeric: tabular-nums;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transition: background-color 0.12s ease;
-  }
-  .m-delete-btn:active:not(:disabled) {
-    background: var(--gray-color-light);
-  }
-  .m-delete-btn.is-danger {
-    background: var(--phone-danger-bg, var(--danger-fill));
-    color: hsl(var(--white-color-hsl));
-  }
-  .m-delete-btn.is-danger:active:not(:disabled) {
-    background: var(--phone-danger-bg-press, var(--danger-fill-hover));
-  }
-  .m-delete-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
 </style>

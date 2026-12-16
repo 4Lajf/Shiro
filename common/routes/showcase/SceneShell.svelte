@@ -146,7 +146,7 @@
     padding: 0 10px;
     font-size: 12.5px;
   }
-  :global(:root.phone:not(.tv)) .state-chip:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .state-chip:focus {
     outline: none !important;
     box-shadow: none !important;
   }

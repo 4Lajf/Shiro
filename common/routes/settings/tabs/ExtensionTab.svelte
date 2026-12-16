@@ -231,7 +231,7 @@
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary d-flex align-items-center justify-content-center'><span>Add Service</span></button>
+    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='ui-btn ui-btn-primary'><span>Add Service</span></button>
   </div>
 </SettingCard>
 {/if}
@@ -462,7 +462,7 @@
                               <button
                                   type='button'
                                   disabled={(field.options ?? []).every(option => currentValues.includes(option.value.slice(0, 100)))}
-                                  class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'
+                                  class='ui-btn ui-btn-primary mb-10'
                                   on:click={() => {
                                     const first = (field.options ?? []).find(option => !currentValues.includes(option.value.slice(0, 100)))
                                     if (first) setSettingValue(key, fieldKey, [...currentValues, first.value.slice(0, 100)])
@@ -492,10 +492,10 @@
           </div>
           <div class='d-flex flex-wrap align-items-center gap-10'>
             {#if isAuthorized() && !shiruSourceEnabled(settings) && !hasExtensionFromSource(availableExtensions, ANIME_INDEX_EXTENSION_REPO)}
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={openExtensionPrompt}>Enable extension</button>
-              <button type='button' class='btn border-0' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
+              <button type='button' class='ui-btn ui-btn-primary font-weight-bold' use:click={openExtensionPrompt}>Enable extension</button>
+              <button type='button' class='ui-btn ui-btn-quiet' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
             {:else}
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
+              <button type='button' class='ui-btn ui-btn-primary font-weight-bold' use:click={() => { mainTab = false; viewSettings = {} }}>Open Sources</button>
             {/if}
           </div>
         </div>
@@ -508,7 +508,7 @@
     <span class='ml-10'>Only add extensions from people you trust.</span>
   </div>
   {#if failedSource}
-    <div class='alert bg-error border-error-light wm-1200 p-10 pl-15 mb-5 d-flex'>
+    <div class='alert bg-danger-dim border-danger-dim wm-1200 p-10 pl-15 mb-5 d-flex'>
       <CircleX size='1.8rem' />
       <span class='ml-10'>{failedSource}</span>
     </div>
@@ -516,9 +516,9 @@
   <div class='input-group ext-source-group wm-1200 mb-20'>
     <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     {#if typeof window !== 'undefined' && typeof window.common?.pickExtensionFolder === 'function'}
-      <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 h-43 px-15 font-scale-16 text-nowrap ext-source-btn' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder class='mr-5' size='1.8rem' /><span>Local Folder</span></button>
+      <button class='ml-10 ui-btn ui-btn-primary rounded-2 h-43 font-scale-16 ext-source-btn' disabled={pendingSource} class:cursor-wait={pendingSource} type='button' title='Choose a local extension folder' use:click={pickLocalExtensionFolder}><Folder size='1.8rem' /><span>Local Folder</span></button>
     {/if}
-    <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16 ext-source-btn ext-add-btn' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
+    <button class='ml-10 ui-btn ui-btn-primary rounded-2 w-200 h-43 font-scale-16 ext-source-btn ext-add-btn' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>
     {#if Object.values(availableExtensions)?.length}

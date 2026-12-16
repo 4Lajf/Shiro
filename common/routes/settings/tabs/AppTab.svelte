@@ -266,10 +266,10 @@
 
 <SettingCard title='Setup wizard' description='Re-launch the guided setup to configure viewing preferences, downloads, home media server, device pairing, and paired settings sync.'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-    <button type='button' use:click={() => launchSetupWizard()} class='btn btn-primary d-flex align-items-center justify-content-center'>
+    <button type='button' use:click={() => launchSetupWizard()} class='ui-btn ui-btn-primary'>
       <span class='text-truncate'>Launch Setup</span>
     </button>
-    <button type='button' use:click={() => launchSetupWizard({ advanced: true, step: 'advanced_gate' })} class='btn btn-secondary d-flex align-items-center justify-content-center'>
+    <button type='button' use:click={() => launchSetupWizard({ advanced: true, step: 'advanced_gate' })} class='ui-btn ui-btn-quiet'>
       <span class='text-truncate'>Media Server Setup</span>
     </button>
   </div>
@@ -279,8 +279,8 @@
 <SettingCard title='About this app' description='Some settings require a restart.' class='d-lg-none'>
   <div class='d-flex flex-column' style='gap: 0.5rem;'>
     <span class='text-wrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
-    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary d-none align-items-center justify-content-center' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
-    <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary d-none align-items-center justify-content-center' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
+    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='ui-btn ui-btn-primary d-none' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
+    <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='ui-btn ui-btn-primary d-none' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
   </div>
 </SettingCard>
 {/if}
@@ -352,14 +352,14 @@
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
     <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
     <div class='backup-btn-row'>
-      <button use:click={() => exportSettingsFile(getExtSecrets())} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export .json</span></button>
-      <button on:click={() => settingsFileInput?.click()} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import .json</span></button>
+      <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+      <button on:click={() => settingsFileInput?.click()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Import .json</span></button>
     </div>
     <div class='backup-btn-row'>
-      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Copy backup</span></button>
-      <button use:click={importSettings} class='btn btn-secondary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Paste backup</span></button>
+      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
+      <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
     </div>
-    <ConfirmButton click={() => resetSettings()} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => resetSettings()} class='ui-btn ui-btn-danger' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
     </ConfirmButton>
   </div>
@@ -368,7 +368,7 @@
 {#if !simple}
 <SettingCard title='Reset notifications' description='Clears all notifications. Older ones may show again.'>
   <div class='d-inline-flex flex-column'>
-    <ConfirmButton click={() => { resetNotifications(); toast.success('Notifications reset') }} class='btn btn-primary d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => { resetNotifications(); toast.success('Notifications reset') }} class='ui-btn ui-btn-primary' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Notifications</span>
     </ConfirmButton>
   </div>
@@ -376,7 +376,7 @@
 
 <SettingCard title='Reset history' description='Clears episode progress, subtitle choices, volume boost and remembered downloads.'>
   <div class='d-inline-flex flex-column'>
-    <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='ui-btn ui-btn-primary' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset History</span>
     </ConfirmButton>
   </div>
@@ -384,10 +384,10 @@
 
 <SettingCard title='Reset extensions' description='Reload fetches extension code again and restarts the app. Remove All deletes every extension you added.'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-    <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reload' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => cache.resetExtensions()} class='ui-btn ui-btn-primary' primaryClass='px-30' confirmText='Confirm Reload' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reload Extensions</span>
     </ConfirmButton>
-    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions removed', { duration: 5_000 })))} class='btn btn-danger d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Remove All' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions removed', { duration: 5_000 })))} class='ui-btn ui-btn-danger' primaryClass='px-30' confirmText='Confirm Remove All' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Remove All Extensions</span>
     </ConfirmButton>
   </div>
@@ -395,7 +395,7 @@
 
 <SettingCard title='Reset show data' description='Clears saved show and list data, not settings or extensions. Restarts the app.'>
   <div class='d-inline-flex flex-column'>
-    <ConfirmButton click={() => cache.resetCaches()} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <ConfirmButton click={() => cache.resetCaches()} class='ui-btn ui-btn-primary' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Show Data</span>
     </ConfirmButton>
   </div>
@@ -404,7 +404,7 @@
 <h4 class='mb-10 font-weight-bold'>Troubleshooting</h4>
 
 <SettingCard title='App and device info' description='For bug reports.'>
-  <button type='button' use:click={writeAppInfo} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy to Clipboard</span></button>
+  <button type='button' use:click={writeAppInfo} class='ui-btn ui-btn-primary'><span class='text-truncate'>Copy to Clipboard</span></button>
 </SettingCard>
 
 <SettingCard title='Show error details' description="Adds the full error text under the app's error messages, with a button to copy it. Useful when reporting a problem.">
@@ -415,8 +415,8 @@
 </SettingCard>
 <SettingCard title='Log output'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-    <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Save Log</span></button>
-    <ConfirmButton click={resetLog} class='btn btn-danger d-flex align-items-center justify-content-center' confirmText='Confirm Clear' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
+    <button type='button' use:click={exportLog} class='ui-btn ui-btn-primary'><span class='text-truncate'>Save Log</span></button>
+    <ConfirmButton click={resetLog} class='ui-btn ui-btn-danger' confirmText='Confirm Clear' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Clear Log</span>
     </ConfirmButton>
   </div>
@@ -429,8 +429,8 @@
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Developer tools' description='For finding bugs. Never paste code someone sends you into them.'>
     <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-      <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Interface</span></button>
-      <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Downloads</span></button>
+      <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary'><span class='text-truncate'>Open for Interface</span></button>
+      <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='ui-btn ui-btn-primary'><span class='text-truncate'>Open for Downloads</span></button>
     </div>
   </SettingCard>
 {/if}
@@ -447,7 +447,7 @@
     gap: 0.5rem;
     width: 100%;
   }
-  .backup-btn-row > .btn {
+  .backup-btn-row > .ui-btn {
     width: 100%;
     min-width: 0;
   }

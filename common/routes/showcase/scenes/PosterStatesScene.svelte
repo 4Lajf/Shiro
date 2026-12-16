@@ -84,7 +84,7 @@
   {state}
   onState={(id) => { state = id }}
 >
-  <div class='poster-widths h-full overflow-y-auto px-20 pt-10 pb-30' style:--card-w={`${width}rem`} bind:this={area}>
+  <div class='poster-widths h-full overflow-y-auto px-20 pt-10 pb-20' style:--card-w={`${width}rem`} bind:this={area}>
     <div class='d-flex flex-row flex-wrap'>
       {#each cards as card (card.key)}
         <div class='poster-state d-flex flex-column' data-poster-state={card.key}>

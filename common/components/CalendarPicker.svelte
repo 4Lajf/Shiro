@@ -716,7 +716,7 @@
     overflow-y: auto;
   }
 
-  /* Native Android TV & gamepad calendar focus (button inversion uses shared .tv-focus-pill in common/css.css). */
+  /* Native Android TV & gamepad calendar focus (button inversion uses shared .tv-focus-pill in common/styles/platforms.css). */
   :global(:root.tv) .cal-days:focus,
   :global(:root.tv) .cal-picks:focus,
   :global(:root.gamepad-nav) .cal-days:focus,
@@ -726,7 +726,7 @@
   }
   :global(:root.tv) .cal-main:focus *,
   :global(:root.gamepad-nav) .cal-main:focus * {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .cal-panel button,
   :global(:root.tv) .cal-clear,
@@ -746,8 +746,8 @@
   :global(:root.tv) .cal-picks:focus .cal-pick.active,
   :global(:root.gamepad-nav) .cal-days:focus .cal-day.active,
   :global(:root.gamepad-nav) .cal-picks:focus .cal-pick.active {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   /* On a TV the field's Today chip at the TV's reading size, as wide as its word (review of 4 Dec). */

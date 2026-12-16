@@ -466,7 +466,7 @@
     <header class='editor-bar d-flex align-items-center'>
       <span class='editor-bar-title text-truncate'>{onList ? 'Edit List Entry' : 'Add to List'}</span>
       {#if Helper.isAniAuth()}
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='favourite-btn not-reactive d-inline-flex align-items-center flex-shrink-0 pointer'
           class:on={isFavourite}
@@ -478,13 +478,13 @@
           <span class='favourite fav-icon d-flex flex-shrink-0' aria-hidden='true'><Heart size='1.35rem' fill={isFavourite ? 'currentColor' : 'transparent'} /></span>
           <span class='fav-title'>Favourite</span>
         </button>
-        <button type='button' class='private not-reactive d-inline-flex align-items-center flex-shrink-0 pointer' class:on={isPrivate} role='switch' aria-checked={isPrivate} title='Hide from public profile' on:click={togglePrivate}>
+        <button data-focus-tier='pill' type='button' class='private not-reactive d-inline-flex align-items-center flex-shrink-0 pointer' class:on={isPrivate} role='switch' aria-checked={isPrivate} title='Hide from public profile' on:click={togglePrivate}>
           <span class='private-icon d-flex flex-shrink-0' aria-hidden='true'><Lock size='1.3rem' /></span>
           <span class='private-title'>Private</span>
           <span class='switch flex-shrink-0' aria-hidden='true'></span>
         </button>
       {/if}
-      <button type='button' class='editor-close not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' class:ml-auto={!Helper.isAniAuth()} aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
+      <button data-focus-tier='pill' type='button' class='editor-close not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' class:ml-auto={!Helper.isAniAuth()} aria-label='Close list editor' title='Close (Esc)' on:click={() => toggleModal({ toggle: false })}>
         <X size='1.45rem' strokeWidth='2.25' />
       </button>
     </header>
@@ -510,7 +510,7 @@
           {#if scoreFormat === 'POINT_5'}
             <div class='marks d-flex align-items-center' role='group' aria-label='Score in stars'>
               {#each [1, 2, 3, 4, 5] as star (star)}
-                <button type='button' class='mark not-reactive pointer' class:on={(hoverStar || stars) >= star} aria-label='{star} of 5 stars' aria-pressed={stars === star} on:click={() => setScore(stars === star ? 0 : STAR_RAW[star])} on:mouseenter={() => { hoverStar = star }} on:mouseleave={() => { if (hoverStar === star) hoverStar = 0 }}>
+                <button data-focus-tier='pill' type='button' class='mark not-reactive pointer' class:on={(hoverStar || stars) >= star} aria-label='{star} of 5 stars' aria-pressed={stars === star} on:click={() => setScore(stars === star ? 0 : STAR_RAW[star])} on:mouseenter={() => { hoverStar = star }} on:mouseleave={() => { if (hoverStar === star) hoverStar = 0 }}>
                   <Star size='1.7rem' fill={(hoverStar || stars) >= star ? 'currentColor' : 'transparent'} />
                 </button>
               {/each}
@@ -518,7 +518,7 @@
           {:else if scoreFormat === 'POINT_3'}
             <div class='marks d-flex align-items-center' role='group' aria-label='Score'>
               {#each FACES as item (item.value)}
-                <button type='button' class='mark face not-reactive pointer' class:on={face === item.value} title={item.name} aria-label={item.name} aria-pressed={face === item.value} on:click={() => setScore(face === item.value ? 0 : FACE_RAW[item.value])}>
+                <button data-focus-tier='pill' type='button' class='mark face not-reactive pointer' class:on={face === item.value} title={item.name} aria-label={item.name} aria-pressed={face === item.value} on:click={() => setScore(face === item.value ? 0 : FACE_RAW[item.value])}>
                   <svelte:component this={item.icon} size='1.7rem' />
                 </button>
               {/each}
@@ -563,7 +563,7 @@
         </div>
         <div class='lists' role='group' aria-label='Custom lists'>
           {#each customLists as list (list.name)}
-            <button type='button' class='list-box not-reactive d-inline-flex align-items-center pointer' class:on={list.enabled} role='checkbox' aria-checked={list.enabled} on:click={() => toggleList(list)}>
+            <button data-focus-tier='pill' type='button' class='list-box not-reactive d-inline-flex align-items-center pointer' class:on={list.enabled} role='checkbox' aria-checked={list.enabled} on:click={() => toggleList(list)}>
               <span class='tick d-flex align-items-center justify-content-center flex-shrink-0' aria-hidden='true'>
                 {#if list.enabled}<Check size='1.15rem' strokeWidth='3.5' />{/if}
               </span>
@@ -576,10 +576,10 @@
 
     <footer class='editor-foot split d-flex align-items-center'>
       {#if onList}
-        <button type='button' class='ed-btn danger pointer' on:click={() => toggleModal({ delete: true })}><Trash2 size='1.35rem' /><span>Delete</span></button>
+        <button type='button' class='ui-btn ui-btn-danger-quiet ed-btn ed-delete' on:click={() => toggleModal({ delete: true })}><Trash2 size='1.35rem' /><span>Delete</span></button>
       {/if}
-      <button type='button' class='ed-btn quiet pointer ml-auto' on:click={() => toggleModal({ toggle: false })}>Cancel</button>
-      <button type='button' class='ed-btn primary pointer' disabled={!canSave} title={status === 'NOT IN LIST' ? 'Choose a status first' : datesWrong ? 'The finish date is earlier than the start date' : 'Save (Ctrl + Enter)'} on:click={() => toggleModal({ save: true })}>Save</button>
+      <button type='button' class='ui-btn ui-btn-quiet ed-btn ml-auto' on:click={() => toggleModal({ toggle: false })}>Cancel</button>
+      <button type='button' class='ui-btn ui-btn-primary ed-btn ed-save' disabled={!canSave} title={status === 'NOT IN LIST' ? 'Choose a status first' : datesWrong ? 'The finish date is earlier than the start date' : 'Save (Ctrl + Enter)'} on:click={() => toggleModal({ save: true })}>Save</button>
     </footer>
   </section>
 {/if}
@@ -633,8 +633,8 @@
   :global(:root.gamepad-nav) .scoring-labeled:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
@@ -643,7 +643,7 @@
   :global(:root.tv) .scoring-labeled:focus span,
   :global(:root.gamepad-nav) .scoring-labeled:focus :global(svg),
   :global(:root.gamepad-nav) .scoring-labeled:focus span {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 
   /* Compact inline list editor: recessed borderless controls, capped 3-column field grid alongside notes on wide screens, plain hover fills with zero hover zoom. */
@@ -1113,49 +1113,33 @@
     padding: .75rem 1.2rem;
   }
   .ed-btn {
-    display: inline-flex;
     flex: none;
-    align-items: center;
-    justify-content: center;
-    gap: .5rem;
-    height: 3rem;
-    padding: 0 1.25rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    font-size: 1.25rem;
-    font-weight: 600;
-    line-height: 1;
-    transition: background-color .14s ease, color .14s ease;
+    --ui-btn-height: 3rem;
+    --ui-btn-px: 1.25rem;
+    --ui-btn-gap: 0.5rem;
+    --ui-btn-font-size: 1.25rem;
+    --ui-btn-font-weight: 600;
   }
-  .ed-btn.primary {
-    min-width: 7.2rem;
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
+  .ed-save {
+    --ui-btn-min-width: 7.2rem;
   }
-  .ed-btn.primary:not([disabled]):hover, .ed-btn.primary:not([disabled]):focus-visible {
-    background: hsla(var(--white-color-hsl), 0.88);
-  }
-  .ed-btn.primary[disabled] {
+  .ed-save:disabled {
+    opacity: 1;
     background: var(--dark-color);
     color: hsla(var(--white-color-hsl), 0.32);
     cursor: not-allowed;
   }
-  .ed-btn.quiet {
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.86);
+  :global(:root.tv) .ed-save:disabled {
+    opacity: 0.4 !important;
   }
-  .ed-btn.quiet:hover, .ed-btn.quiet:focus-visible {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .ed-btn.danger {
+  .ed-delete {
     padding: 0 1.05rem 0 .95rem;
-    background: hsla(var(--danger-fill-hsl), 0.16);
-    color: var(--danger-text);
   }
-  .ed-btn.danger:hover, .ed-btn.danger:focus-visible {
-    background: var(--danger-fill);
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    :global(:root:not(.tv):not(.gamepad-nav)) .ed-delete:not(:disabled):hover {
+      background: var(--danger-fill);
+      color: hsl(var(--white-color-hsl));
+    }
   }
 
   /* Android Phone (:root.phone): touch-friendly >= 36px controls, 2-col grid above 375px and 1-col at <= 375px. */
@@ -1326,13 +1310,12 @@
     padding: 8px 10px;
   }
   :global(:root.phone) .ed-btn {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 13px;
-    font-size: 13px;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 13px;
+    --ui-btn-font-size: 13px;
   }
-  :global(:root.phone) .ed-btn.primary {
-    min-width: 74px;
+  :global(:root.phone) .ed-save {
+    --ui-btn-min-width: 74px;
   }
 
   /* Real touch devices: keep inline controls comfortable to tap while staying compact and aligned. */
@@ -1342,8 +1325,7 @@
     .editor-card :global(.stepper .step) { width: 2.8rem; height: 2.8rem; min-height: 2.8rem; }
     .control.notes { resize: none; }
     .ed-btn {
-      height: 3.4rem;
-      min-height: 3.4rem;
+      --ui-btn-height: 3.4rem;
     }
   }
 
@@ -1362,57 +1344,17 @@
       height: auto;
     }
   }
-  :global(:root.tv) .editor-close,
-  :global(:root.tv) .ed-btn {
+  :global(:root.tv) .editor-close {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 120ms ease, color 120ms ease;
   }
   :global(:root.tv) .editor-close:focus,
   :global(:root.gamepad-nav) .editor-close:focus {
     outline: none !important;
     border-radius: 0.4rem !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-icon, 1.1));
-  }
-  :global(:root.tv) .ed-btn.primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .ed-btn.primary[disabled] {
-    opacity: 0.4 !important;
-  }
-  :global(:root.tv) .ed-btn:not(.primary):not(.danger):focus,
-  :global(:root.gamepad-nav) .ed-btn:not(.primary):not(.danger):focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.05));
-  }
-  :global(:root.tv) .ed-btn.danger:focus,
-  :global(:root.gamepad-nav) .ed-btn.danger:focus {
-    outline: none !important;
-    background: #e53953 !important;
-    color: #ffffff !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.05));
-  }
-  :global(:root.tv) .ed-btn.danger:focus :global(svg),
-  :global(:root.tv) .ed-btn.danger:focus span,
-  :global(:root.gamepad-nav) .ed-btn.danger:focus :global(svg),
-  :global(:root.gamepad-nav) .ed-btn.danger:focus span {
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .ed-btn.primary:focus,
-  :global(:root.gamepad-nav) .ed-btn.primary:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-cta, 1.07));
   }
   :global(:root.tv) .list-box:focus,
   :global(:root.tv) .private:focus,
@@ -1423,8 +1365,8 @@
   :global(:root.gamepad-nav) .favourite-btn:focus,
   :global(:root.gamepad-nav) .mark:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .list-box:focus *,
@@ -1435,6 +1377,6 @@
   :global(:root.gamepad-nav) .private:focus *,
   :global(:root.gamepad-nav) .favourite-btn:focus *,
   :global(:root.gamepad-nav) .mark:focus * {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
 </style>

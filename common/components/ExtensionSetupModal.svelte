@@ -221,6 +221,8 @@
       type='button'
       class='setup-scrim'
       tabindex='-1'
+      data-focus-keep-bg
+      data-focus-tier='none'
       aria-label='Close setup'
       in:scrimFade|global={{ duration: 180 }}
       out:scrimFade|global={{ duration: 140 }}
@@ -495,25 +497,25 @@
           {#if busy && isImporting}
             <button
               type='button'
-              class='setup-btn setup-btn-primary tv-focus-cta'
+              class='ui-btn ui-btn-primary setup-btn'
               on:click={runInBackground}
             >Run in background</button>
           {:else if doneMessage}
             <button
               type='button'
-              class='setup-btn setup-btn-primary tv-focus-cta'
+              class='ui-btn ui-btn-primary setup-btn'
               on:click={closeExtensionSetup}
             >Done</button>
           {:else}
             <button
               type='button'
-              class='setup-btn setup-btn-ghost tv-focus-pill'
+              class='ui-btn ui-btn-ghost setup-btn'
               disabled={busy}
               on:click={() => submit('skip')}
             >Skip</button>
             <button
               type='button'
-              class='setup-btn setup-btn-primary tv-focus-cta'
+              class='ui-btn ui-btn-primary setup-btn'
               disabled={busy}
               on:click={() => submit('save')}
             >
@@ -947,54 +949,20 @@
     min-height: var(--phone-touch-min, 36px);
   }
   .setup-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: calc(3.6 * var(--su));
-    padding: 0 calc(1.6 * var(--su));
-    border: 0;
-    border-radius: calc(0.5 * var(--su));
-    font-size: calc(1.3 * var(--su));
-    font-weight: 800;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease, color 0.15s ease;
+    --ui-btn-height: calc(3.6 * var(--su));
+    --ui-btn-px: calc(1.6 * var(--su));
+    --ui-btn-radius: calc(0.5 * var(--su));
+    --ui-btn-font-size: calc(1.3 * var(--su));
+    --ui-btn-font-weight: 800;
   }
-  .setup-btn:disabled,
   .seg-opt:disabled {
     opacity: 0.45;
     cursor: default;
   }
-  .setup-btn-ghost {
-    background: transparent;
-    color: var(--dm-muted-text-color);
-  }
-  .setup-btn-ghost:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-  }
-  .setup-btn-primary {
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  .setup-btn-primary:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.86);
-  }
-  /* Native Android TV Tier 2 scale overrides (colors/shadows come from shared .tv-focus-* classes in common/css.css). */
-  :global(:root.tv) .setup-btn,
+  /* Native Android TV Tier 2 scale overrides (colors/shadows come from shared .tv-focus-* classes in platforms.css). */
   :global(:root.tv) .setup-mini-btn,
   :global(:root.tv) .seg-opt {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .setup-btn-primary:not(:disabled):focus,
-  :global(:root.gamepad-nav) .setup-btn-primary:not(:disabled):focus {
-    transform: scale(var(--tv-scale-cta, 1.07)) !important;
-  }
-  :global(:root.tv) .setup-btn-ghost:not(:disabled):focus,
-  :global(:root.gamepad-nav) .setup-btn-ghost:not(:disabled):focus {
-    transform: scale(var(--tv-scale-btn, 1.05)) !important;
   }
   :global(:root.tv) .setup-mini-btn:not(:disabled):focus,
   :global(:root.tv) .seg-opt:not(:disabled):focus,

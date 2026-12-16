@@ -159,7 +159,7 @@
   :global(:root.tv) .time-main:focus .time-chevron,
   :global(:root.gamepad-nav) .time-main:focus .time-icon,
   :global(:root.gamepad-nav) .time-main:focus .time-chevron {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   .time-icon, .time-chevron {
     color: hsla(var(--white-color-hsl), 0.48);

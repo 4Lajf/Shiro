@@ -69,8 +69,8 @@
   /* Native Android TV & gamepad Tier 4 rail focus: cohesive solid white rectangle + dark ink (shadow-free inside scrolling tab rail). */
   :global(:root.tv) .tab-label:focus > span,
   :global(:root.gamepad-nav) .tab-label:focus > span {
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     outline: none !important;
     box-shadow: none !important;
     border-radius: var(--base-border-radius, 0.4rem) !important;
@@ -79,7 +79,7 @@
   :global(:root.tv) .tab-label:focus > span :global(div),
   :global(:root.gamepad-nav) .tab-label:focus > span :global(svg),
   :global(:root.gamepad-nav) .tab-label:focus > span :global(div) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .tab-label:focus,
   :global(:root.gamepad-nav) .tab-label:focus {

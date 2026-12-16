@@ -160,8 +160,8 @@
       <div class='ext-prompt-error font-size-13 mt-10'>{errorMessage}</div>
     {/if}
     <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
-      <button type='button' class='dialog-btn dialog-btn-cancel' disabled={busy} on:click={dismiss}>Not now</button>
-      <button type='button' class='dialog-btn ext-prompt-cta' disabled={busy} on:click={enableExtension} use:focusFirst>
+      <button type='button' class='ui-btn ui-btn-quiet' disabled={busy} on:click={dismiss}>Not now</button>
+      <button type='button' class='ui-btn ui-btn-primary ext-prompt-cta' disabled={busy} on:click={enableExtension} use:focusFirst>
         {busy ? 'Enabling…' : 'Enable extension'}
       </button>
     </div>
@@ -182,12 +182,6 @@
     line-height: 1.4;
   }
   .ext-prompt-cta {
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
-    font-weight: 700;
-  }
-  .ext-prompt-cta:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.9);
-    color: var(--dark-color);
+    --ui-btn-font-weight: 700;
   }
 </style>

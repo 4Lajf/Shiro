@@ -1,0 +1,239 @@
+/* ==========================================================================
+   Layer 5: Canonical Theme, Platform, Media-Query & Reduced-Motion Tokens
+   Single owner replacing common/themes.css. Zero !important on custom props.
+   Ordered strictly lowest -> highest precedence, with protected safety/layout/
+   motion overrides at (0,6,0)-(0,7,0) strictly above (0,5,0) user customCSS.
+   ========================================================================== */
+
+/* 1. Desktop Dark (exact same 12-token seed set as AMOLED for [data-theme-preview] parity) */
+:root[data-theme='default-dark'],
+[data-theme-preview='default-dark'] {
+  --accent-color: #e5204c;
+  --highlight-color: #FFFFFF;
+  --dark-color-base-hue: 220deg;
+  --dark-color-base-saturation: 10%;
+  --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 10%;
+  --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 14%;
+  --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 16%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 8%;
+  --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 4%;
+  --dm-shadow: 0px 4px 7px hsla(var(--black-color-hsl), 0.25);
+  --white-color-hsl: var(--white-color-hue), var(--white-color-saturation), 100%;
+  --skeleton-swipe-background: var(--dark-color-light);
+}
+
+/* 2. Desktop AMOLED */
+:root[data-theme='default-amoled'],
+[data-theme-preview='default-amoled'] {
+  --accent-color: #DA0101;
+  --highlight-color: #E0E0E0;
+  --dark-color-base-hue: 220deg;
+  --dark-color-base-saturation: 5%;
+  --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
+  --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
+  --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 8%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
+  --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 4%;
+  --dm-shadow: 0px 4px 7px hsla(var(--dark-color-very-light-hsl), 0.25);
+  --white-color-hsl: var(--white-color-hue), var(--white-color-saturation), 90%;
+  --skeleton-swipe-background: var(--dark-color-very-light);
+}
+
+/* 3. Pointer, Viewport & Layout Media-Query Token Overrides */
+@media (pointer: coarse) {
+  :root {
+    --default-html-font-size: 54%;
+    --default-html-font-size-1600: 56%;
+    --button-height: 4.2rem;
+    --input-height: 4.2rem;
+  }
+}
+
+@media (hover: none) and (pointer: none) {
+  :root {
+    --default-html-font-size: 0.64vw;
+    --default-html-font-size-1600: 0.64vw;
+    --default-html-font-size-1920: 0.64vw;
+  }
+}
+
+@media (min-width: 769px) {
+  :root {
+    --sidebar-minimised: 7rem;
+    --sidebar-width: 7rem;
+    --bottombar-height: 0rem;
+  }
+}
+
+/* 4. Android Phone & Narrow-Desktop-Window Tokens */
+:root.phone:not(.tv),
+:root.phone:not(.tv) [data-theme-preview='default-dark'] {
+  --dark-color-hsl: var(--dark-color-base-hue), 12%, 7%;
+  --dark-color-light-hsl: var(--dark-color-base-hue), 10%, 11%;
+  --dark-color-very-light-hsl: var(--dark-color-base-hue), 10%, 16%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), 12%, 5%;
+}
+
+:root[data-theme='default-amoled'].phone:not(.tv),
+:root.phone:not(.tv) [data-theme-preview='default-amoled'] {
+  --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 0%;
+  --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 5%;
+  --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 11%;
+  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 3%;
+}
+
+:root.phone:not(.tv) {
+  --phone-press-filled: hsl(212, 8%, 36%);
+  --phone-danger-text: var(--danger-ink);
+  --phone-danger-bg: var(--danger-fill);
+  --phone-danger-bg-press: var(--danger-fill-hover);
+  --phone-gutter: 14px;
+  --phone-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --phone-ease-out: cubic-bezier(0.4, 0, 1, 1);
+  --phone-in: 240ms;
+  --phone-out: 190ms;
+  --phone-tap: 95ms;
+}
+
+/* Protected Phone 36px touch-target floor & portrait bottom-bar sizing at (0,6,0) > (0,5,0) user customCSS */
+:root:root:root:root.phone:not(.tv) {
+  --phone-touch-min: 36px;
+  --button-height: var(--phone-touch-min);
+  --input-height: var(--phone-touch-min);
+  --default-bottombar-height: 54px;
+  --bottombar-height: 54px;
+  --nav-button-size: 20px;
+}
+
+/* Protected narrow-desktop-window titlebar clearance at (0,6,0) > (0,5,0) user customCSS */
+:root:root:root.phone.desktop-window:not(.tv) {
+  --safe-area-top: var(--titlebar-height, 28px);
+}
+
+/* Protected wide tablet override at (0,6,0) */
+@media (min-width: 769px) {
+  :root:root:root:root.phone:not(.tv) {
+    --bottombar-height: 0px;
+    --nav-button-size: 3.6rem;
+  }
+}
+
+/* Protected short-landscape phone override at (0,6,0) — placed strictly AFTER Tablet */
+@media (max-height: 500px) and (orientation: landscape) {
+  :root:root:root:root.phone:not(.tv) {
+    --bottombar-height: 0px;
+    --sidebar-minimised: 0px;
+    --sidebar-width: 0px;
+    --nav-button-size: 20px;
+  }
+}
+
+/* Protected IME / sheet bottombar hide at (0,7,0) */
+:root:root:root:root.phone.ime-open:not(.tv),
+:root:root:root:root.phone.phone-hide-bottombar:not(.tv) {
+  --bottombar-height: 0px;
+}
+
+/* 5. TV & Gamepad Focus Tokens (Deduplicated Single Source) */
+:root.tv,
+:root.gamepad-nav:not(.tv) {
+  --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tv-ease-out: cubic-bezier(0.4, 0, 1, 1);
+  --tv-color-dur: 110ms;
+  --tv-radius-card: var(--base-border-radius, 0.4rem);
+  --tv-surface-focus: #f4f6fb;
+  --tv-ink-focus: #0e1015;
+  --tv-ink-focus-muted: rgba(14, 16, 21, 0.68);
+  --tv-ink-focus-faint: rgba(14, 16, 21, 0.6);
+  --tv-chip-on-focus-bg: rgba(14, 16, 21, 0.14);
+  --tv-primary-rest-bg: rgba(255, 255, 255, 0.2);
+  --tv-primary-rest-border: transparent;
+  --tv-fill-row: rgba(255, 255, 255, 0.2);
+  --tv-fill-focus-fallback: rgba(255, 255, 255, 0.2);
+  --tv-input-focus-bg: rgba(255, 255, 255, 0.28);
+  --tv-input-focus-placeholder: rgba(255, 255, 255, 0.72);
+  --tv-dim-text: rgba(255, 255, 255, 0.68);
+  --tv-lit-text: #ffffff;
+  --tv-danger-focus: var(--danger-focus-fill);
+  --tv-z-focus: 15;
+}
+
+:root.tv {
+  --default-html-font-size: 0.64vw;
+  --default-html-font-size-1600: 0.64vw;
+  --default-html-font-size-1920: 0.64vw;
+  --tv-in: 180ms;
+  --tv-out: 120ms;
+  --tv-rail-dur: 180ms;
+  --tv-scale-poster: 1.1;
+  --tv-scale-full: 1.04;
+  --tv-scale-cta: 1.065;
+  --tv-scale-btn: 1.05;
+  --tv-scale-icon: 1.14;
+  --tv-shadow-card: 0 1.8rem 3.4rem -0.6rem rgba(0, 0, 0, 0.88), 0 0.5rem 1.2rem rgba(0, 0, 0, 0.6);
+  --tv-shadow-pill: 0 1rem 2.4rem -0.4rem rgba(0, 0, 0, 0.72), 0 0.3rem 0.8rem rgba(0, 0, 0, 0.45);
+  --tv-shadow-disc: 0 0.7rem 1.8rem -0.3rem rgba(0, 0, 0, 0.65);
+  --tv-safe-x: 4.5rem;
+  --tv-safe-y: 3.2rem;
+  --tv-row-edge: 10rem;
+}
+
+:root.gamepad-nav:not(.tv) {
+  --tv-in: 160ms;
+  --tv-out: 110ms;
+  --tv-input-focus-bg: rgba(255, 255, 255, 0.26);
+  --tv-scale-poster: 1.07;
+  --tv-scale-full: 1.035;
+  --tv-scale-cta: 1.04;
+  --tv-scale-btn: 1.035;
+  --tv-scale-icon: 1.08;
+  --tv-shadow-pill: 0 0.8rem 2rem -0.4rem rgba(0, 0, 0, 0.68), 0 0.25rem 0.6rem rgba(0, 0, 0, 0.42);
+  --tv-shadow-disc: 0 0.7rem 1.8rem -0.35rem rgba(0, 0, 0, 0.72), 0 0.2rem 0.55rem rgba(0, 0, 0, 0.45);
+  --tv-shadow-card: 0 1.6rem 3rem -0.5rem rgba(0, 0, 0, 0.85), 0 0.45rem 1.1rem rgba(0, 0, 0, 0.58);
+}
+
+/* Protected fast-nav overrides at (0,6,0)-(0,7,0) > (0,5,0) user customCSS */
+:root:root:root:root.tv.tv-fast-nav {
+  --tv-in: 0ms;
+  --tv-out: 0ms;
+  --tv-color-dur: 0ms;
+}
+
+:root:root:root:root.gamepad-nav:not(.tv).tv-fast-nav {
+  --tv-in: 0ms;
+  --tv-out: 0ms;
+  --tv-color-dur: 0ms;
+}
+
+/* 6. Reduced-Motion Overrides (STRICTLY LAST; (0,6,0)-(0,7,0) strictly > user customCSS & >= .tv-fast-nav) */
+@media (prefers-reduced-motion: reduce) {
+  :root:root:root:root:root.tv {
+    --tv-in: 0ms;
+    --tv-out: 0ms;
+    --tv-color-dur: 0ms;
+    --tv-rail-dur: 0ms;
+    --tv-scale-poster: 1;
+    --tv-scale-full: 1;
+    --tv-scale-cta: 1;
+    --tv-scale-btn: 1;
+    --tv-scale-icon: 1;
+  }
+
+  :root:root:root:root:root.gamepad-nav:not(.tv) {
+    --tv-in: 0ms;
+    --tv-out: 0ms;
+    --tv-color-dur: 0ms;
+    --tv-rail-dur: 0ms;
+    --tv-scale-poster: 1;
+    --tv-scale-full: 1;
+    --tv-scale-cta: 1;
+    --tv-scale-btn: 1;
+    --tv-scale-icon: 1;
+  }
+
+  :root:root:root:root.phone:not(.tv) {
+    --phone-in: 0ms;
+    --phone-out: 0ms;
+    --phone-tap: 0ms;
+  }
+}

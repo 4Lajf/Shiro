@@ -55,7 +55,7 @@
   {state}
   onState={(id) => { state = id }}
 >
-  <div class='home h-full w-full overflow-y-auto overflow-x-hidden pb-30'>
+  <div class='home h-full w-full overflow-y-auto overflow-x-hidden pb-20'>
     {#if state === 'empty'}
       <div class='px-20'>
         <ErrorCard promise={Promise.resolve(null)} />

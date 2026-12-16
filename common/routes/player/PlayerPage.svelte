@@ -4247,7 +4247,7 @@
   on:dragleave={onPlayerDragLeave}
   on:drop={onPlayerDrop}>
   {#if showKeybinds && !miniplayer}
-    <div class='position-absolute bg-tp w-full h-full z-10 font-size-12 p-20 d-flex align-items-center justify-content-center' on:pointerup|self={() => (showKeybinds = false)} tabindex='-1' role='button'>
+    <div class='position-absolute bg-tp w-full h-full z-10 font-size-12 p-20 d-flex align-items-center justify-content-center' on:pointerup|self={() => (showKeybinds = false)} tabindex='-1' data-focus-keep-bg role='button'>
       <Keybinds let:prop={item} autosave={true} clickable={true}>
         {#if item?.type}
           <div class='bind icon' title={item?.desc} style='pointer-events: all !important;'>
@@ -4299,7 +4299,7 @@
               <FolderOpen size='1.55rem' />
               <span>{openingEmptyFile ? 'Opening…' : 'Choose video file'}</span>
             </button>
-            <button type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
+            <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
               <Library size='1.55rem' />
               <span>Pick from Library</span>
             </button>
@@ -4334,7 +4334,7 @@
               <div class='empty-lib-list'>
                 {#if filteredEmptyLibrary.length}
                   {#each filteredEmptyLibrary as item (item.id)}
-                    <button type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
+                    <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
                       <span class='empty-lib-title text-truncate'>
                         {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                       </span>
@@ -4381,14 +4381,14 @@
               <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
                 <Library size='1.55rem' /><span>Browse Library</span>
               </button>
-              <button type='button' class='empty-btn empty-btn-sec' on:click={() => page.navigateTo(page.SEARCH)}>
+              <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' on:click={() => page.navigateTo(page.SEARCH)}>
                 <Search size='1.55rem' /><span>Search anime</span>
               </button>
               {#if !SUPPORTS.isAndroid}
-                <button type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
+                <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
                   <Film size='1.55rem' /><span>Open local file</span>
                 </button>
-                <button type='button' class='empty-btn empty-btn-sec' on:click={shareLocalVideoInLobby}>
+                <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' on:click={shareLocalVideoInLobby}>
                   <FolderOpen size='1.55rem' /><span>Share video file</span>
                 </button>
               {/if}
@@ -4403,15 +4403,15 @@
                 </button>
               {/if}
               {#if !SUPPORTS.isAndroid}
-                <button type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
+                <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' disabled={openingEmptyFile} on:click={handleLobbyPickLocalVideo}>
                   <FolderOpen size='1.55rem' /><span>{openingEmptyFile ? 'Opening…' : 'Open local file'}</span>
                 </button>
               {/if}
-              <button type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
+              <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
                 <Library size='1.55rem' /><span>Pick from Library</span>
               </button>
             {/if}
-            <button type='button' class='empty-btn empty-btn-sec' on:click={inviteLobby}>
+            <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' on:click={inviteLobby}>
               <UserPlus size='1.55rem' /><span>Copy invite</span>
             </button>
           </div>
@@ -4441,7 +4441,7 @@
               <div class='empty-lib-list'>
                 {#if filteredEmptyLibrary.length}
                   {#each filteredEmptyLibrary as item (item.id)}
-                    <button type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
+                    <button data-focus-tier='flat' type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
                       <span class='empty-lib-title text-truncate'>
                         {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
                       </span>
@@ -4504,8 +4504,8 @@
           </div>
           <div class='player-prompt-actions'>
             <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
-            <button class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => resolveResponse(false)}>Watch anyway</button>
-            <button class='prompt-btn prompt-btn-primary' type='button' use:click={() => resolveResponse(true)}>Choose show</button>
+            <button data-focus-tier='none' class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => resolveResponse(false)}>Watch anyway</button>
+            <button data-focus-tier='cta' class='prompt-btn prompt-btn-primary' type='button' use:click={() => resolveResponse(true)}>Choose show</button>
           </div>
         </div>
       {:else if skipPrompt}
@@ -4521,8 +4521,8 @@
           </div>
           <div class='player-prompt-actions'>
             <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
-            <button class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => skipResponse(false)}>Keep watching</button>
-            <button class='prompt-btn prompt-btn-primary' type='button' use:click={() => skipResponse(true)}>Skip episode</button>
+            <button data-focus-tier='none' class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => skipResponse(false)}>Keep watching</button>
+            <button data-focus-tier='cta' class='prompt-btn prompt-btn-primary' type='button' use:click={() => skipResponse(true)}>Skip episode</button>
           </div>
         </div>
       {/if}
@@ -4577,27 +4577,27 @@
           </div>
           <div class='qa-section-label'>Audio</div>
           <div class='quick-actions-grid'>
-            <button type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
               <ListMusic size='2rem' />
               <span class='qa-title'>Audio Track</span>
               <span class='qa-val'>{audioTracks.length ? `${audioTracks.findIndex((t) => t.selected) + 1}/${audioTracks.length}` : 'Default'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
               <Moon size='2rem' />
               <span class='qa-title'>Night Mode</span>
               <span class='qa-val'>{AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
               <Volume2 size='2rem' />
               <span class='qa-title'>5.1 Dialogue Boost</span>
               <span class='qa-val'>{$settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
               <Volume1 size='2rem' />
               <span class='qa-title'>Channel Mix</span>
               <span class='qa-val'>{AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
               <SlidersVertical size='2rem' />
               <span class='qa-title'>Equalizer</span>
               <span class='qa-val'>{AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat'}</span>
@@ -4605,7 +4605,7 @@
           </div>
           <div class='qa-section-label'>Video</div>
           <div class='quick-actions-grid'>
-            <button type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
               const order = playerShaderMenuPresets.map((p) => p.id)
               const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
               const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
@@ -4615,22 +4615,22 @@
               <span class='qa-title'>Enhancement</span>
               <span class='qa-val'>{activeShaderDisplay}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={compareOriginalShader} on:click={() => toggleCompareOriginal()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={compareOriginalShader} on:click={() => toggleCompareOriginal()}>
               <Eye size='2rem' />
               <span class='qa-title'>Compare</span>
               <span class='qa-val'>{compareOriginalShader ? 'Showing Original' : 'Enhanced'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
               <Proportions size='2rem' />
               <span class='qa-title'>Zoom &amp; Aspect</span>
               <span class='qa-val'>{ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
               <Sun size='2rem' />
               <span class='qa-title'>HDR Tone-Map</span>
               <span class='qa-val'>{TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
               $settings.playerDeband = !$settings.playerDeband
               showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`)
             }}>
@@ -4638,7 +4638,7 @@
               <span class='qa-title'>Deband Video</span>
               <span class='qa-val'>{$settings.playerDeband ? 'On' : 'Off'}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
               const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
               $settings.playerHwdecMode = next
               showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
@@ -4648,7 +4648,7 @@
               <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
             </button>
             {#if !SUPPORTS.isAndroid}
-              <button type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
+              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
                 $settings.playerSmoothMotion = !$settings.playerSmoothMotion
                 showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`)
               }}>
@@ -4658,7 +4658,7 @@
               </button>
             {/if}
             {#if SUPPORTS.isTV}
-              <button type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
+              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
                 $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false
                 showGestureOsd(`Match TV Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`)
               }}>
@@ -4670,12 +4670,12 @@
           </div>
           <div class='qa-section-label'>Playback &amp; Tools</div>
           <div class='quick-actions-grid'>
-            <button type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
               <Captions size='2rem' />
               <span class='qa-title'>Subtitles</span>
               <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
             </button>
-            <button type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
               const order = ['off', 'episode', 15, 30, 45, 60]
               const next = order[(order.indexOf(sleepTimerMode) + 1) % order.length]
               setSleepTimer(next)
@@ -4684,56 +4684,56 @@
               <span class='qa-title'>Sleep Timer</span>
               <span class='qa-val'>{sleepTimerLabel}</span>
             </button>
-            <button type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) - 0.1).toFixed(1)))}>
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) - 0.1).toFixed(1)))}>
               <ClockArrowDown size='2rem' />
               <span class='qa-title'>Sub Delay -0.1s</span>
               <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
             </button>
-            <button type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) + 0.1).toFixed(1)))}>
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) + 0.1).toFixed(1)))}>
               <ClockArrowUp size='2rem' />
               <span class='qa-title'>Sub Delay +0.1s</span>
               <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
             </button>
             {#if drawerEpisodes.length}
-              <button type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
+              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
                 <ListOrdered size='2rem' />
                 <span class='qa-title'>Episodes</span>
                 <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
               </button>
             {/if}
             {#if orderedChapters.length}
-              <button type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
+              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
                 <Milestone size='2rem' />
                 <span class='qa-title'>Chapters</span>
                 <span class='qa-val'>{activeChapterIndex >= 0 ? orderedChapters[activeChapterIndex].title : `${orderedChapters.length} chapters`}</span>
               </button>
             {/if}
-            <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
               <Camera size='2rem' />
               <span class='qa-title'>Screenshot</span>
               <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'Send to PC' : ($settings.screenshotIncludeSubs === false ? 'No subs' : 'With subs')}</span>
             </button>
-            <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
               <ScreenShare size='2rem' />
               <span class='qa-title'>Clean Shot</span>
               <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : (SUPPORTS.keybinds ? 'No subtitles [Z]' : 'No subtitles')}</span>
             </button>
             {#if !SUPPORTS.isAndroid}
-              <button type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
+              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
                 <Film size='2rem' />
                 <span class='qa-title'>Clip / GIF</span>
                 <span class='qa-val'>{clipMarkingLive ? 'Recording IN...' : 'MP4 / GIF [R]'}</span>
               </button>
             {/if}
             {#if activeSubId !== 'no'}
-              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
+              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
                 <Copy size='2rem' />
                 <span class='qa-title'>Copy Sub Line</span>
                 <span class='qa-val'>{SUPPORTS.keybinds ? '[K]' : 'To clipboard'}</span>
               </button>
             {/if}
             {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
-              <button type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
+              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
                 <Send size='2rem' />
                 <span class='qa-title'>Continue on TV</span>
               </button>
@@ -4776,7 +4776,7 @@
             <div class='d-flex flex-column' style:gap='0.45rem' in:scrimFade|global={{ duration: 140 }}>
             {#if drawerTab === 'chapters' && orderedChapters.length}
               {#each orderedChapters as ch, idx (ch.index)}
-                <button
+                <button data-focus-tier='none'
                   type='button'
                   class='episode-row d-flex align-items-center justify-content-between text-left'
                   class:ep-active={idx === activeChapterIndex}
@@ -4794,7 +4794,7 @@
               {/each}
             {:else}
               {#each drawerEpisodes as item (item.key)}
-                <button
+                <button data-focus-tier='none'
                   type='button'
                   class='episode-row d-flex align-items-center justify-content-between text-left'
                   class:ep-active={item.active}
@@ -4845,7 +4845,7 @@
           <div class='series-stars-row d-flex align-items-center justify-content-center flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
             {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
               {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
-              <button
+              <button data-focus-tier='pill'
                 type='button'
                 class='series-star-btn'
                 class:star-filled={filled}
@@ -4917,7 +4917,7 @@
           <div class='d-flex align-items-center justify-content-between mb-10'>
             <div class='d-flex align-items-center' style='gap: 0.6rem;'>
               <Film size='1.9rem' class='text-white' />
-              <strong class='font-size-17 text-white'>Clip &amp; GIF Recorder</strong>
+              <strong class='text-white' style='font-size: 1.7rem;'>Clip &amp; GIF Recorder</strong>
             </div>
             <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
               <X size='1.6rem' />
@@ -4949,7 +4949,7 @@
               </div>
             </div>
           {:else}
-          <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.45rem;'>
+          <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.45rem;'>
             <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
             <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
             <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
@@ -4958,48 +4958,48 @@
               <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
             {/if}
           </div>
-          <div class='clip-bounds-grid mb-12'>
+          <div class='clip-bounds-grid mb-10'>
             <div class='clip-bound-box'>
               <div class='d-flex align-items-center justify-content-between mb-5'>
                 <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
-                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-8 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
               </div>
               <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
                 <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
               </div>
             </div>
             <div class='clip-bound-box'>
               <div class='d-flex align-items-center justify-content-between mb-5'>
                 <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
-                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-8 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
               </div>
               <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
                 <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-8' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
+                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
               </div>
             </div>
           </div>
-          <div class='d-flex flex-wrap align-items-center justify-content-between mb-12' style='gap: 0.75rem;'>
+          <div class='d-flex flex-wrap align-items-center justify-content-between mb-10' style='gap: 0.75rem;'>
             <div class='d-flex align-items-center' style='gap: 0.4rem;'>
               <span class='font-size-12 text-muted mr-5'>Format:</span>
               <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
               <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
               <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
             </div>
-            <label class='d-flex align-items-center font-size-13 text-white mb-0 pointer' style='gap: 0.45rem;'>
-              <input type='checkbox' disabled={clipExporting} bind:checked={clipIncludeSubs} />
-              <span>Burn in subtitles</span>
-            </label>
+            <div class='custom-checkbox d-flex align-items-center mb-0'>
+              <input type='checkbox' id='clip-burn-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
+              <label for='clip-burn-subs' class='font-size-13 text-white mb-0 pointer'>Burn in subtitles</label>
+            </div>
           </div>
           {#if clipFormat === 'gif'}
-            <div class='d-flex flex-wrap align-items-center mb-12' style='gap: 0.75rem;'>
+            <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.75rem;'>
               <div class='d-flex align-items-center' style='gap: 0.35rem;'>
                 <span class='font-size-12 text-muted'>Width:</span>
                 {#each [480, 640, 720] as w}
@@ -5075,7 +5075,7 @@
         </span>
         <span class='ui-volume position-absolute z-10 font-weight-bold font-scale-40 rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$volume.visible} class:text-white={$volume.boosted || !$volume.boostCount} class:boosting={!$volume.boosted && $volume.boostCount} class:muted={$volume.level === 0}>{$volume.text}</span>
         <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$holdSpeed}>{$holdSpeed || lastHoldSpeedText}</span>
-        <span class='position-absolute z-10 font-weight-bold font-scale-32 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible || !gestureOsdText}>{gestureOsdText}</span>
+        <span class='position-absolute z-10 font-weight-bold font-scale-34 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible || !gestureOsdText}>{gestureOsdText}</span>
         <span class='seek-feedback-pill position-absolute z-10 pointer-events-none bg-blur rounded-10 font-weight-bold text-white' class:seek-left={seekFeedbackSide === 'left'} class:seek-right={seekFeedbackSide === 'right'} class:transparent={!seekFeedbackVisible || !seekFeedbackText}>
           {seekFeedbackText}
         </span>
@@ -5148,10 +5148,10 @@
           {/if}
         {/if}
       </span>
-      <button type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasLast ? `Last [B]` : `No Previous Episode`}' disabled={!hasLast} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} use:click={playLast}>
+      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasLast ? `Last [B]` : `No Previous Episode`}' disabled={!hasLast} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} use:click={playLast}>
         <SkipBack size='2rem' fill='currentColor' />
       </button>
-      <button type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasNext ? `Next [N]` : `No Next Episode`}' disabled={!hasNext} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} use:click={playNext}>
+      <button data-focus-tier='pill' type='button' class='icon ctrl m-5 d-btn text-white bg-transparent border-0 no-scale' title='{hasNext ? `Next [N]` : `No Next Episode`}' disabled={!hasNext} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} use:click={playNext}>
         <SkipForward size='2rem' fill='currentColor' />
       </button>
       <div class='d-none w-auto volume' class:d-flex={!externalPlayback}>
@@ -5180,27 +5180,27 @@
       {#if !externalPlayback && !miniplayer}
         <div class='player-status-pills d-flex align-items-center' style='gap: 0.45rem; margin-right: 0.6rem;'>
           {#if activeAudioNormEffective !== 'off'}
-            <button type='button' class='status-pill' title='Cycle Night Mode' on:click={cycleAudioNorm}>
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Cycle Night Mode' on:click={cycleAudioNorm}>
               <Moon size='1.25rem' /><span>{activeAudioNormEffective === 'night' ? 'Night' : 'Balanced'}</span>
             </button>
           {/if}
           {#if sleepTimerMode !== 'off'}
-            <button type='button' class='status-pill' title='Cancel sleep timer' on:click={() => setSleepTimer('off')}>
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Cancel sleep timer' on:click={() => setSleepTimer('off')}>
               <Timer size='1.25rem' /><span>{sleepTimerLabel}</span>
             </button>
           {/if}
           {#if normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off'}
-            <button type='button' class='status-pill' title='Compare original' on:click={toggleCompareOriginal}>
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Compare original' on:click={toggleCompareOriginal}>
               <Sparkles size='1.25rem' /><span>{compareOriginalShader ? 'Orig' : getShaderPreset($settings.playerShaderPreset).shortLabel}</span>
             </button>
           {/if}
           {#if ($settings.playerHwdecMode || 'auto') === 'software'}
-            <button type='button' class='status-pill' title='Software decoding' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Software decoding' on:click={() => { $settings.playerHwdecMode = 'auto'; showGestureOsd('Decoding: Auto (Hardware)') }}>
               <Cpu size='1.25rem' /><span>SW</span>
             </button>
           {/if}
           {#if abLoopState.a != null}
-            <button type='button' class='status-pill' title='Clear A-B Loop' on:click={() => triggerAbLoop('clear')}>
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Clear A-B Loop' on:click={() => triggerAbLoop('clear')}>
               <RefreshCcw size='1.25rem' /><span>{abLoopState.b != null ? 'A-B' : 'A'}</span>
             </button>
           {/if}
@@ -5818,7 +5818,7 @@
         </NestedDropdown>
       {/if}
       {#if syncplayActive && !miniplayer}
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='sp-bar-ready-btn ctrl d-inline-flex align-items-center'
           class:is-ready={syncplayReady}
@@ -5836,7 +5836,7 @@
             <span>Not ready</span>
           {/if}
         </button>
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='icon text-white ctrl d-flex align-items-center bg-transparent border-0 position-relative sp-player-btn'
           class:sp-active={syncplayDrawerOpen}
@@ -5851,7 +5851,7 @@
           {/if}
         </button>
       {:else if lobbyActive && !miniplayer}
-        <button
+        <button data-focus-tier='pill'
           type='button'
           class='icon text-white ctrl d-flex align-items-center bg-transparent border-0 position-relative sp-player-btn'
           class:sp-active={lobbyPanelOpen}
@@ -6084,7 +6084,7 @@
       white-space: nowrap;
     }
   }
-  .prompt-btn:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .prompt-btn:focus:not(:focus-visible) {
     outline: none;
     box-shadow: none !important;
   }
@@ -6107,7 +6107,7 @@
     color: hsl(var(--dark-color-hsl));
   }
   :global(:root.tv) .prompt-btn-primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22));
+    background: var(--tv-primary-rest-bg);
     color: #ffffff;
   }
   :global(:root.tv) .prompt-btn-primary:focus,
@@ -6116,7 +6116,7 @@
   :global(:root.gamepad-nav) .prompt-btn-quiet:focus {
     outline: none !important;
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   .miniplayer {
@@ -7005,8 +7005,8 @@
   :global(:root.gamepad-nav) .player .ctrl.icon:focus,
   :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus) {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color var(--tv-color-dur, 110ms) ease, color var(--tv-color-dur, 110ms) ease, opacity 0.2s ease;
     transform: scale(var(--tv-scale-icon, 1.12));
     box-shadow: var(--tv-shadow-disc) !important;
@@ -7017,7 +7017,7 @@
   :global(:root.gamepad-nav) .player .ctrl.icon:focus :global(svg),
   :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus svg),
   :global(:root.gamepad-nav) .player :global(.nd-trigger-wrap:focus .ctrl) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .player .sp-bar-ready-btn {
     border-radius: var(--base-border-radius, 0.4rem) !important;
@@ -7026,8 +7026,8 @@
   :global(:root.tv) .player .sp-bar-ready-btn:focus,
   :global(:root.gamepad-nav) .player .sp-bar-ready-btn:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -7039,7 +7039,7 @@
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
     transform: scale(var(--tv-scale-cta, 1.07)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
@@ -7089,8 +7089,8 @@
   :global(:root.gamepad-nav) .series-star-btn:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }
@@ -7099,8 +7099,8 @@
   :global(:root.gamepad-nav) .episode-row:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
     transform: none !important;
   }
@@ -7108,12 +7108,12 @@
   :global(:root.tv) .episode-row:focus .ep-num,
   :global(:root.gamepad-nav) .qa-tile:focus .qa-val,
   :global(:root.gamepad-nav) .episode-row:focus .ep-num {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   :global(:root.tv) .episode-row:focus .pl-chip,
   :global(:root.gamepad-nav) .episode-row:focus .pl-chip {
-    background: rgba(14, 16, 21, 0.14) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-chip-on-focus-bg) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .empty-btn-sec {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
@@ -7122,25 +7122,25 @@
   :global(:root.gamepad-nav) .empty-btn-sec:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
   :global(:root.tv) .empty-btn-sec:focus :global(svg),
   :global(:root.gamepad-nav) .empty-btn-sec:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .empty-lib-row:focus,
   :global(:root.gamepad-nav) .empty-lib-row:focus {
     outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: none !important;
   }
   :global(:root.tv) .empty-lib-row:focus *,
   :global(:root.gamepad-nav) .empty-lib-row:focus * {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   @media (hover: none) and (pointer: none) {
     .middle > .icon.ctrl.w-150 {

@@ -121,7 +121,7 @@
   }
 </script>
 
-<div class='stepper d-flex align-items-center'>
+<div class='stepper d-flex align-items-center' class:is-editing={editing}>
   <button type='button' class='step tv-focus-flat not-reactive d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='{label}: one less' disabled={value <= min} on:click={() => stepBy(-1)}><Minus size='1.6rem' strokeWidth='2.25' /></button>
   <label class='readout d-flex align-items-center justify-content-center'>
     <span class='sizer' data-value={text || '0'}>
@@ -146,30 +146,19 @@
     border-color: var(--field-edge-hover, hsla(var(--white-color-hsl), 0.18));
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
-  @supports not selector(:has(*)) {
-    .stepper:focus-within {
-      border-color: var(--field-edge-focus, hsla(var(--white-color-hsl), 0.38));
-      background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
-    }
-    @media (pointer: coarse) {
-      :global(:root:not(.tv):not(.gamepad-nav)) .stepper:focus-within {
-        box-shadow: inset 0 0 0 .4rem var(--white-color);
-      }
-    }
-  }
-  .stepper:has(.number:focus-visible) {
+  .stepper.is-editing {
     border-color: var(--field-edge-focus, hsla(var(--white-color-hsl), 0.38));
     background: var(--field-fill-hover, hsla(var(--white-color-hsl), 0.08));
   }
   @media (pointer: coarse) {
-    :global(:root:not(.tv):not(.gamepad-nav)) .stepper:has(.number:focus-visible) {
+    :global(:root:not(.tv):not(.phone):not(.gamepad-nav)) .stepper.is-editing {
       box-shadow: inset 0 0 0 .4rem var(--white-color);
     }
   }
   /* Native Android TV & gamepad Tier 6 stepper (placed after coarse-pointer block so touch-reporting TV boxes keep clean highlight, R256). */
   :global(:root.tv) .stepper:focus-within,
   :global(:root.gamepad-nav) .stepper:focus-within {
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2));
+    background: var(--tv-fill-row);
     box-shadow: none !important;
     border-color: transparent;
   }

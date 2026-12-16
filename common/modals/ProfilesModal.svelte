@@ -270,11 +270,11 @@
   }
 </script>
 
-<SoftModal class='{viewTvPicker ? "w-auto mw-700" : "w-full wm-450"} profiles-modal-sheet profile-safe-height d-flex flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-20 px-md-30 pb-md-wh-30 mx-10 mx-md-20 rounded' showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
+<SoftModal class='{viewTvPicker ? "w-auto profiles-modal-tv" : "w-full profiles-modal-default"} profiles-modal-sheet profile-safe-height d-flex flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-20 pb-md-wh-30 mx-10 rounded' overflowY='auto' sheetOnPhone={!viewTvPicker} isKit={!!kit} showModal={kit ? true : $modal[modal.PROFILE]} {close} id={kit ? 'kit_profiles' : modal.PROFILE}>
   {#if viewTvPicker}
     <div class='d-flex flex-column align-items-center py-20'>
       <h3 class='font-weight-bold mb-20'>Who's watching?</h3>
-      <div class='tv-profile-grid d-flex flex-wrap justify-content-center gap-20 mb-20'>
+      <div class='tv-profile-grid d-flex flex-wrap justify-content-center mb-20' style='gap: 2rem;'>
         {#each tvPickerProfiles as entry (getProfileKey(entry.profile))}
           {@const viewer = entry.profile?.viewer?.data?.Viewer}
           <button
@@ -351,11 +351,11 @@
                 <label for='sync-{getProfileKey(profile)}'><br/></label>
               </div>
             {:else}
-              <button type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
+              <button data-focus-tier='row' type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
                 <ClockAlert size='2.2rem' />
               </button>
             {/if}
-            <button type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1' title='Logout' use:click|stopPropagation={() => handleDrop(profile)}>
+            <button data-focus-tier='row' type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1' title='Logout' use:click|stopPropagation={() => handleDrop(profile)}>
               <LogOut size='2.2rem' />
             </button>
           </div>
@@ -372,16 +372,16 @@
           {/if}
         </p>
         {#if tvPairedPc}
-          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center gap-10 w-full mb-10 tv-pair-cta' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
+          <button type='button' class='ui-btn ui-btn-primary font-weight-bold w-full mb-10 tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry disabled={syncingAccounts} use:click={handleSyncFromPc}>
             <RefreshCw size='1.6rem' />
             <span>{syncingAccounts ? 'Syncing from PC...' : 'Sync accounts from Shiru PC'}</span>
           </button>
-          <button type='button' class='btn bg-dark-very-light border-0 text-white d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' use:click={openTvPairingSettings}>
+          <button type='button' class='ui-btn ui-btn-quiet w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
             <span>Pairing settings</span>
           </button>
         {:else}
-          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center justify-content-center gap-10 w-full tv-pair-cta' data-dpad-entry use:click={openTvPairingSettings}>
+          <button type='button' class='ui-btn ui-btn-primary font-weight-bold w-full tv-pair-cta' style='--ui-btn-gap: 1rem;' data-dpad-entry use:click={openTvPairingSettings}>
             <Link2 size='1.6rem' />
             <span>Pair with Shiru PC</span>
           </button>
@@ -397,7 +397,7 @@
         </button>
       </div>
     {:else if viewProfiles.length < 5}
-      <button type='button' class='box pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center {viewProfiles.length && viewCurrent ? `` : !viewCurrent ? `rounded-bottom-30` : `rounded-top-30`}' use:click={handleAddProfile}>
+      <button data-focus-tier='row' type='button' class='box pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center {viewProfiles.length && viewCurrent ? `` : !viewCurrent ? `rounded-bottom-30` : `rounded-top-30`}' use:click={handleAddProfile}>
         <Plus class='mr-10' size='2.2rem' />
         <div class='mt-4'>
           Add Profile
@@ -406,14 +406,14 @@
     {/if}
     {#if viewCurrent}
       {#if viewCurrent.reauth}
-        <button type='button' class='box authenticate pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={() => handleReauth(viewCurrent)}>
+        <button data-focus-tier='row' type='button' class='box authenticate pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={() => handleReauth(viewCurrent)}>
           <ClockAlert class='mr-10' size='2.2rem' />
           <div class='mt-4'>
             Sign in again
           </div>
         </button>
       {/if}
-      <button type='button' class='box pointer border-0 rounded-bottom-30 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={handleLogout}>
+      <button data-focus-tier='row' type='button' class='box pointer border-0 rounded-bottom-30 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={handleLogout}>
         <LogOut class='mr-10' size='2.2rem' />
         <div class='mt-4'>
           Sign Out
@@ -452,7 +452,7 @@
   :global(:root.gamepad-nav) .pa-button:focus,
   :global(:root.gamepad-nav) .box:focus {
     outline: none !important;
-    background: var(--tv-fill-row, rgba(255, 255, 255, 0.2)) !important;
+    background: var(--tv-fill-row) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
   .tv-profile-active {
@@ -552,17 +552,24 @@
     height: 4.2rem;
     border-radius: var(--base-border-radius, 0.4rem);
   }
-  :global(:root.phone:not(.tv)) :global(#profiles_modal) {
-    align-items: flex-end !important;
+  :global(.profiles-modal-sheet.profiles-modal-tv) {
+    max-width: 70rem;
+  }
+  :global(.profiles-modal-sheet.profiles-modal-default) {
+    max-width: 45rem;
   }
   :global(:root.phone:not(.tv)) :global(.profiles-modal-sheet) {
     width: 100% !important;
     max-width: 560px !important;
     margin: 0 !important;
+    border: 0.1rem solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 14px 14px 0 0 !important;
     border-bottom: 0 !important;
     background: var(--dark-color-light) !important;
     padding: 10px 16px max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .box:not(.bg-transparent) {
+    background: var(--dark-color-very-light);
   }
   :global(:root.phone:not(.tv)) .profiles-sheet-handle {
     display: flex;
@@ -582,8 +589,8 @@
     max-width: none;
     height: 46px;
   }
-  :global(:root.phone:not(.tv)) .signin-provider-btn:focus,
-  :global(:root.phone:not(.tv)) .profiles-close-btn:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .signin-provider-btn:focus,
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .profiles-close-btn:focus {
     outline: none !important;
     box-shadow: none !important;
   }

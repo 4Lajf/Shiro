@@ -598,11 +598,11 @@
   :global(:root.gamepad-nav) .vm-row:focus .vm-play,
   :global(:root.gamepad-nav) .vm-row:focus .vm-badge,
   :global(:root.gamepad-nav) .vm-row:focus :global(.vm-check) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .vm-row:focus .vm-sub,
   :global(:root.gamepad-nav) .vm-row:focus .vm-sub {
-    color: rgba(14, 16, 21, 0.72) !important;
+    color: var(--tv-ink-focus-muted) !important;
   }
   :global(:root.tv) .vm-row:focus .vm-tag,
   :global(:root.tv) .vm-row:focus .vm-play,
@@ -610,6 +610,6 @@
   :global(:root.gamepad-nav) .vm-row:focus .vm-tag,
   :global(:root.gamepad-nav) .vm-row:focus .vm-play,
   :global(:root.gamepad-nav) .vm-row:focus .vm-badge {
-    background: rgba(14, 16, 21, 0.12) !important;
+    background: var(--tv-chip-on-focus-bg) !important;
   }
 </style>

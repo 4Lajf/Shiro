@@ -660,7 +660,7 @@
     <div class='d-flex flex-column gap-10 mw-full w-400'>
       {#if !SUPPORTS.isTV}
         <input type='file' accept='.ttf,.otf,.ttc' multiple class='d-none' bind:this={androidFontInput} on:change={handleAndroidFontFiles} />
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={androidFontBusy} on:click={() => androidFontInput?.click()}>
           <Upload size='1.4rem' /><span>{androidFontBusy ? 'Importing...' : 'Import .ttf / .otf font'}</span>
         </button>
       {/if}
@@ -717,7 +717,7 @@
 <SettingCard title='ASS subtitle styling' description='Keep fansub fonts/colors, scale them with your subtitle size, or force plain high-contrast subtitles.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='ASS subtitle styling'
     options={SUBTITLE_ASS_OVERRIDE_OPTIONS}
     bind:value={settings.subtitleAssOverride}
@@ -760,7 +760,7 @@
 <SettingCard title='Jimaku API key (optional)' description='Key from jimaku.cc for searching Japanese anime subtitles inside the player. AnimeTosho and OpenSubtitles work without a key.'>
   <input
     type='password'
-    class='form-control bg-dark w-260 mw-full'
+    class='form-control bg-dark w-250 mw-full'
     placeholder='API key'
     autocomplete='off'
     bind:value={settings.jimakuApiKey}
@@ -769,7 +769,7 @@
 <SettingCard title='SubDL API key (optional)' description='Free key from subdl.com for extra multi-language anime subtitles. OpenSubtitles and AnimeTosho work without a key.'>
   <input
     type='password'
-    class='form-control bg-dark w-260 mw-full'
+    class='form-control bg-dark w-250 mw-full'
     placeholder='API key'
     autocomplete='off'
     bind:value={settings.subdlApiKey}
@@ -787,7 +787,7 @@
 <SettingCard title='Dual subtitle styling' description='How the secondary subtitle track handles ASS fonts and styles.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='Dual subtitle styling'
     options={SUBTITLE_ASS_OVERRIDE_OPTIONS}
     bind:value={settings.secondarySubAssOverride}
@@ -799,7 +799,7 @@
 <SettingCard title='Night mode (volume leveling)' description='Makes quiet dialogue clearer and loud explosions or OPs softer, so you do not keep reaching for the remote.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='Night Mode (volume leveling)'
     options={AUDIO_NORM_OPTIONS}
     bind:value={settings.audioNormMode}
@@ -815,7 +815,7 @@
 <SettingCard title='Audio channel mix' description='Downmix 5.1 surround to Stereo (2.0) or Mono (great when using one earbud).'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='Audio channel mix'
     options={AUDIO_CHANNELS_OPTIONS}
     bind:value={settings.playerAudioChannels}
@@ -824,7 +824,7 @@
 <SettingCard title='Audio equalizer preset' description='Quick tone presets for vocals, bass, or softer late-night listening.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='Audio equalizer preset'
     options={AUDIO_EQ_OPTIONS}
     bind:value={settings.playerAudioEq}
@@ -851,10 +851,10 @@
         {settings.screenshotFolder || 'Default (Pictures/Shiru)'}
       </div>
       <div class='below-path-actions'>
-        <button type='button' use:click={pickScreenshotFolder} class='btn btn-secondary d-inline-flex align-items-center justify-content-center gap-5 text-nowrap'>
+        <button type='button' use:click={pickScreenshotFolder} class='ui-btn ui-btn-quiet'>
           <FolderOpen size='1.5rem' /><span>Choose folder</span>
         </button>
-        <button type='button' use:click={() => { settings.screenshotFolder = '' }} disabled={!settings.screenshotFolder} class='btn btn-danger d-inline-flex align-items-center justify-content-center gap-5 text-nowrap'>
+        <button type='button' use:click={() => { settings.screenshotFolder = '' }} disabled={!settings.screenshotFolder} class='ui-btn ui-btn-danger'>
           <Eraser size='1.5rem' /><span>Reset</span>
         </button>
       </div>
@@ -873,7 +873,7 @@
 <SettingCard title='Hardware decoding' description='Auto uses your GPU or TV video decoder. Switch to Software if a video shows green frames or glitches.'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='Hardware decoding'
     options={HWDEC_OPTIONS}
     bind:value={settings.playerHwdecMode}
@@ -882,7 +882,7 @@
 <SettingCard title='HDR tone-mapping' description='Controls how HDR anime is mapped onto SDR monitors and TVs (also switchable live in the player Picture & HDR menu).'>
   <SelectMenu
     variant='control'
-    class='bg-dark mw-260 w-260'
+    class='bg-dark mw-full w-250'
     label='HDR tone-mapping'
     options={TONE_MAPPING_OPTIONS}
     bind:value={settings.playerToneMapping}
@@ -1001,16 +1001,16 @@
     {#if SUPPORTS.isAndroid}
       <div class='control-stack'>
         <input type='file' accept='.glsl,.hook,text/plain' multiple class='d-none' bind:this={glslFileInput} on:change={handleAndroidGlslFiles} />
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5' disabled={shaderBusy} on:click={() => glslFileInput?.click()}>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={shaderBusy} on:click={() => glslFileInput?.click()}>
           <Upload size='1.5rem' /><span>{shaderBusy ? 'Importing...' : 'Import .glsl shader(s)'}</span>
         </button>
       </div>
     {:else}
       <div class='btn-pair'>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' disabled={shaderBusy} on:click={importCustomShadersDesktop}>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={shaderBusy} on:click={importCustomShadersDesktop}>
           <Upload size='1.4rem' /><span>Import .glsl</span>
         </button>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center gap-5 text-nowrap' on:click={() => MPV.openShadersFolder()}>
+        <button type='button' class='ui-btn ui-btn-quiet' on:click={() => MPV.openShadersFolder()}>
           <FolderOpen size='1.4rem' /><span>Open folder</span>
         </button>
       </div>
@@ -1112,7 +1112,7 @@
         {settings.playerPath || 'No player chosen'}
       </div>
       <div class='btn-pair'>
-        <button type='button' use:click={setPlayerPath} class='btn btn-primary d-flex align-items-center justify-content-center text-nowrap'>
+        <button type='button' use:click={setPlayerPath} class='ui-btn ui-btn-primary'>
           <span>Select Player</span>
         </button>
         <button type='button' use:click={() => { settings.playerPath = '' }} disabled={!settings.playerPath} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.5rem' /><span class='ml-5'>Clear</span></button>
@@ -1162,12 +1162,12 @@
       {#if settings.clipRecorderEnabled && !clipRemoving}
         <div class='d-flex align-items-center justify-content-end flex-wrap' style='gap: 0.5rem;'>
           {#if !clipEngineStatus.installed && !clipEngineBusy}
-            <button type='button' class='btn btn-primary btn-sm d-inline-flex align-items-center' style='gap: 0.4rem;' on:click={() => toggleClipRecorderSetting(true)}>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' style='--ui-btn-gap: 0.4rem;' on:click={() => toggleClipRecorderSetting(true)}>
               <Download size='1.4rem' />
               <span>Download Clip Maker</span>
             </button>
           {/if}
-          <button type='button' class='btn btn-secondary btn-sm d-inline-flex align-items-center' style='gap: 0.4rem;' on:click={() => MPV.openClipsFolder().catch(() => {})}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-gap: 0.4rem;' on:click={() => MPV.openClipsFolder().catch(() => {})}>
             <FolderOpen size='1.4rem' />
             <span>Open Clips Folder</span>
           </button>
@@ -1242,7 +1242,7 @@
                         on:click={() => handleResetSingleKeybind(item.id)}
                       >Reset</button>
                     {/if}
-                    <button
+                    <button data-focus-tier='none'
                       type='button'
                       class='kb-key-btn'
                       class:kb-listening={listeningKeybindId === item.id}
@@ -1593,8 +1593,8 @@
   :global(:root.gamepad-nav) .kb-key-btn:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04));
   }

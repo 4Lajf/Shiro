@@ -23,14 +23,22 @@ export function setStyle(value) {
   document.documentElement.setAttribute('data-theme', preset)
   // Base styles use `.dark-mode` for dark palette vars (e.g. --dm-*).
   document.documentElement.classList.add('dark-mode')
+  const rawCss = String(value ?? variables.value ?? '')
+  // Strip comments, backslashes, braces, and !important so user customCSS cleanly overrides themes at (0,5,0)
+  // without bypassing (0,6,0)-(0,7,0) safety/layout/reduced-motion overrides in common/styles/themes.css.
+  const safeCss = rawCss
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\/g, '')
+    .replace(/[{}]/g, '')
+    .replace(/!\s*important\b/gi, '')
+  style.textContent = `:root:root:root:root[data-theme='${preset}']{${safeCss}}`
   document.querySelector('meta[name="theme-color"]').setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--theme-color').trim())
-  style.textContent = `:root[data-theme='${preset}']{${(value || variables.value).replace(/{|}/g, '')}}`
   if (SUPPORTS.isAndroid) ANDROID.setSystemStyle('DARK')
 }
 
 export function setScale() {
   document.documentElement.style.setProperty('--ui-scale', settings.value.uiScale)
-  // A phone's bottom bar has its own fixed sizes (css.css `:root.phone`): a value set here on the element would win over them,
+  // A phone's bottom bar has its own fixed sizes (common/styles/themes.css `:root.phone`): a value set here on the element would win over them,
   // and drew four of its five icons at the tablet's size next to a small More.
   if (SUPPORTS.isAndroid && SUPPORTS.isPhone && !SUPPORTS.isTV) {
     document.documentElement.style.removeProperty('--nav-button-size')

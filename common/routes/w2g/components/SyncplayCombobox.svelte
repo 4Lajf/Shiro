@@ -140,6 +140,7 @@
       class="sp-combo-menu"
       role="listbox"
       tabindex="-1"
+      data-focus-keep-bg
       on:mousedown|preventDefault={keepOpenForMenu}
     >
       {#each options as opt (`${opt.value}:${opt.custom ? 'c' : 'b'}`)}

@@ -670,8 +670,8 @@
           >
             {showDetails ? 'Hide details' : 'Edit details'}
           </button>
-          <button type="button" class="btn ov-btn" on:click={cancelEdit}>Cancel</button>
-          <button type="button" class="btn btn-secondary text-dark font-weight-bold border-0" on:click={saveRow}>Save</button>
+          <button type="button" class="ui-btn ui-btn-quiet ov-btn" on:click={cancelEdit}>Cancel</button>
+          <button type="button" class="ui-btn ui-btn-primary font-weight-bold" on:click={saveRow}>Save</button>
         </div>
       </div>
     {/if}
@@ -718,7 +718,7 @@
     background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
   }
-  .ov-close-btn:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .ov-close-btn:focus:not(:focus-visible) {
     outline: none !important;
     box-shadow: none !important;
   }
@@ -818,7 +818,7 @@
   .ov-pick-row:hover {
     background: var(--dark-color-very-light);
   }
-  .ov-pick-row:focus:not(:focus-visible) {
+  :global(:root:not(.tv):not(.gamepad-nav)) .ov-pick-row:focus:not(:focus-visible) {
     outline: none !important;
     box-shadow: none !important;
   }
@@ -1036,7 +1036,7 @@
     min-width: 34px;
     min-height: 34px;
   }
-  :global(:root.phone:not(.tv)) .ov-close-btn:focus {
+  :global(:root.phone:not(.tv):not(.gamepad-nav)) .ov-close-btn:focus {
     outline: none !important;
     box-shadow: none !important;
   }

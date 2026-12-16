@@ -231,7 +231,7 @@
   const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiru via F-Droid or IzzyOnDroid, updating here bypasses their screening.'
 </script>
 
-<SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
+<SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' isKit={!!kit} showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
   <div class='update-shell d-flex flex-column'>
     <div class='update-head d-flex align-items-center'>
       <span class='update-icon flex-shrink-0' class:nightly={isNightlyVersion}>
@@ -268,7 +268,7 @@
         </div>
       </div>
       {#if !kit}
-        <button type='button' class='update-close flex-shrink-0' aria-label='Close' title='Close' disabled={view.updating} on:click={() => close(false)}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon update-close flex-shrink-0' aria-label='Close' title='Close' disabled={view.updating} on:click={() => close(false)}>
           <X size='1.65rem' strokeWidth='2.3' />
         </button>
       {/if}
@@ -291,7 +291,7 @@
               </div>
               {#if isLesser && !SUPPORTS.isTV}
                 <div class='notice-text mt-4'>
-                  Upgrading from an earlier version? <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
+                  Upgrading from an earlier version? <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>View previous releases</button>.
                 </div>
               {/if}
             </div>
@@ -302,7 +302,7 @@
             <div class='min-w-0'>
               <div class='notice-title'>Multiple versions behind</div>
               <div class='notice-text'>
-                Some intermediate updates are skipped here.{#if !SUPPORTS.isTV} <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.{/if}
+                Some intermediate updates are skipped here.{#if !SUPPORTS.isTV} <button data-focus-tier='pill' type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.{/if}
               </div>
             </div>
           </div>
@@ -332,7 +332,7 @@
               <span class='notes-label'>What's new</span>
               <!-- A TV cannot open a web page: the link is left out there, so it does not take a remote's first press (review of 4 Dec). -->
               {#if changelog?.entry?.url && !SUPPORTS.isTV}
-                <button type='button' class='notes-ext-link d-inline-flex align-items-center' use:click={() => COMMON.openURI(changelog.entry.url)}>
+                <button data-focus-tier='pill' type='button' class='notes-ext-link d-inline-flex align-items-center' use:click={() => COMMON.openURI(changelog.entry.url)}>
                   <span>Full changelog</span>
                   <ExternalLink size='1.2rem' />
                 </button>
@@ -343,7 +343,7 @@
                 <Changelog body={showAllNotes ? changelog.entry.body : parsed.summary} />
               {/if}
               {#if parsed.trimmed}
-                <button type='button' class='notes-more-btn d-inline-flex align-items-center' on:click={() => { showAllNotes = !showAllNotes }}>
+                <button data-focus-tier='pill' type='button' class='notes-more-btn d-inline-flex align-items-center' on:click={() => { showAllNotes = !showAllNotes }}>
                   {#if showAllNotes}
                     <ChevronUp size='1.3rem' />
                     <span>Show highlights only</span>
@@ -368,7 +368,7 @@
             <span>No release notes were included for v{view.version}.</span>
             <!-- Left out on a TV, which cannot open a web page (review of 4 Dec). -->
             {#if changelog?.entry?.url && !SUPPORTS.isTV}
-              <button type='button' class='notes-ext-link d-inline-flex align-items-center flex-shrink-0' use:click={() => COMMON.openURI(changelog.entry.url)}>
+              <button data-focus-tier='pill' type='button' class='notes-ext-link d-inline-flex align-items-center flex-shrink-0' use:click={() => COMMON.openURI(changelog.entry.url)}>
                 <span>View on GitHub</span>
                 <ExternalLink size='1.2rem' />
               </button>
@@ -395,12 +395,12 @@
         {/if}
       </div>
       <div class='foot-actions d-flex align-items-center'>
-        <button class='dialog-btn dialog-btn-cancel' type='button' disabled={view.updating} on:click={() => close(true)}>Not now</button>
+        <button class='ui-btn ui-btn-quiet update-btn' type='button' disabled={view.updating} on:click={() => close(true)}>Not now</button>
         <!-- While an Android update downloads the close button and "Not now" are off (closing cannot stop the download), so the
              progress button stays reachable and only marked as off: a remote's focus stays on it instead of on nothing; a press on it
              does nothing then (review of 4 Dec). -->
         <button
-          class='dialog-btn dialog-btn-primary position-relative overflow-hidden'
+          class='ui-btn ui-btn-primary update-btn position-relative overflow-hidden'
           class:is-progress={view.updating && progressOf(view) > 0}
           type='button'
           disabled={view.updating && !view.android}
@@ -511,32 +511,10 @@
     background: var(--dark-color-very-light);
   }
   .update-close {
-    width: 3.2rem;
-    height: 3.2rem;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.62);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .update-close:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.09);
-    color: hsl(var(--white-color-hsl));
-  }
-  .update-close:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
+    --ui-btn-height: 3.2rem;
   }
   .update-close:disabled {
     opacity: 0.35;
-    cursor: default;
   }
 
   .update-body {
@@ -742,58 +720,23 @@
     gap: 0.75rem;
     margin-left: auto;
   }
-  .dialog-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 3.4rem;
-    padding: 0 1.45rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    font-size: 1.32rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+  .update-btn {
+    --ui-btn-height: 3.4rem;
+    --ui-btn-px: 1.45rem;
+    --ui-btn-font-size: 1.32rem;
+    --ui-btn-font-weight: 600;
   }
-  .dialog-btn:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none !important;
-  }
-  .dialog-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
+  .update-btn:disabled,
   /* The Android progress button, reachable while it is off, looks as off as a disabled one (review of 4 Dec). */
-  .dialog-btn[aria-disabled='true'] {
+  .update-btn[aria-disabled='true'] {
     opacity: 0.55;
-    cursor: default;
   }
-  .dialog-btn-cancel {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .dialog-btn-cancel:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.13);
-    color: hsl(var(--white-color-hsl));
-  }
-  .dialog-btn-primary {
-    background: hsl(var(--white-color-hsl));
-    color: hsl(var(--dark-color-hsl));
-  }
-  /* No hover look on the Android progress button while it is off (review of 4 Dec). */
-  .dialog-btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
-    background: hsla(var(--white-color-hsl), 0.86);
-    color: hsl(var(--dark-color-hsl));
-  }
-  .dialog-btn-primary.is-progress {
+  .update-btn.is-progress {
     background: var(--dark-color-very-light);
     color: hsl(var(--white-color-hsl));
     opacity: 1;
   }
-  .dialog-btn-primary.is-progress::before {
+  .update-btn.is-progress::before {
     content: '';
     position: absolute;
     top: 0;
@@ -803,48 +746,9 @@
     background: var(--gray-color-light);
     transition: width 0.25s ease;
   }
-  /* Native Android TV Tier 2 dialog buttons (overrides transform: none !important). */
-  :global(:root.tv) .dialog-btn {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .dialog-btn-primary {
-    background: var(--tv-primary-rest-bg, rgba(255, 255, 255, 0.22)) !important;
-    color: #ffffff !important;
-  }
-  :global(:root.tv) .dialog-btn-cancel:focus,
-  :global(:root.gamepad-nav) .dialog-btn-cancel:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
-  }
-  :global(:root.tv) .dialog-btn-primary:focus,
-  :global(:root.gamepad-nav) .dialog-btn-primary:focus {
-    outline: none !important;
-    opacity: 1 !important;
-    background: #ffffff !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(var(--tv-scale-cta, 1.07)) !important;
-  }
-  :global(:root.tv) .update-close,
   :global(:root.tv) .notes-ext-link,
   :global(:root.tv) .notes-more-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .update-close:focus,
-  :global(:root.gamepad-nav) .update-close:focus {
-    outline: none !important;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-disc) !important;
-    transform: scale(var(--tv-scale-icon, 1.12)) !important;
-  }
-  :global(:root.tv) .update-close:focus :global(svg),
-  :global(:root.gamepad-nav) .update-close:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
   }
   :global(:root.tv) .inline-link:focus,
   :global(:root.tv) .notes-ext-link:focus,
@@ -854,8 +758,8 @@
   :global(:root.gamepad-nav) .notes-more-btn:focus {
     outline: none !important;
     border-color: transparent !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
+    background: var(--tv-surface-focus) !important;
+    color: var(--tv-ink-focus) !important;
     box-shadow: var(--tv-shadow-pill) !important;
     transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
@@ -863,7 +767,7 @@
   :global(:root.tv) .notes-more-btn:focus :global(svg),
   :global(:root.gamepad-nav) .notes-ext-link:focus :global(svg),
   :global(:root.gamepad-nav) .notes-more-btn:focus :global(svg) {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   .btn-label {
     position: relative;
@@ -874,7 +778,7 @@
   .min-h-0 { min-height: 0; }
   /* A finger: the window's buttons as tall as the app's other touch buttons (29 pixels). */
   @media (pointer: coarse) {
-    .dialog-btn { height: var(--button-height, 3.4rem); }
+    .update-btn { --ui-btn-height: var(--button-height, 3.4rem); }
     /* The "Full changelog" link tall enough for a thumb, its words still centred (review of 4 Dec). */
     .notes-ext-link { min-height: 3.6rem; }
     /* The version line, the notes' heading, the links, the delivery note and the closing line at the phone's reading size;
@@ -883,11 +787,9 @@
     .notes-ext-link, .notes-more-btn { min-height: var(--button-height, 3.6rem); }
   }
   :global(:root.phone:not(.tv)) .update-close {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    --ui-btn-height: 36px;
   }
-  :global(:root.phone:not(.tv)) .dialog-btn,
+  :global(:root.phone:not(.tv)) .update-btn,
   :global(:root.phone:not(.tv)) .notes-ext-link,
   :global(:root.phone:not(.tv)) .notes-more-btn {
     min-height: var(--phone-touch-min, 36px);
@@ -916,10 +818,10 @@
   }
   /* On a TV the Nightly badge, "Earlier nightly changes" and the window's buttons at its reading size, the buttons' words on one
      line (review of 4 Dec). */
-  :global(:root.tv) .nightly-badge, :global(:root.tv) .nightly-divider, :global(:root.tv) .dialog-btn { font-size: 1.35rem; }
-  :global(:root.tv) .dialog-btn { white-space: nowrap; }
+  :global(:root.tv) .nightly-badge, :global(:root.tv) .nightly-divider, :global(:root.tv) .update-btn { font-size: 1.35rem; }
+  :global(:root.tv) .update-btn { white-space: nowrap; }
   @media (hover: none) and (pointer: none) {
-    .nightly-badge, .nightly-divider, .dialog-btn { font-size: 1.35rem; }
-    .dialog-btn { white-space: nowrap; }
+    .nightly-badge, .nightly-divider, .update-btn { font-size: 1.35rem; }
+    .update-btn { white-space: nowrap; }
   }
 </style>

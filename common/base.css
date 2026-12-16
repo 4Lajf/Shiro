@@ -8,123 +8,6 @@
 
 :root {
   /* Core color primitives */
-  --white-color-hsl: 0, 0%, 100%;
-  --white-color: hsl(var(--white-color-hsl));
-  --base-white-color-hsl: var(--white-color-hsl);
-  --base-white-color: hsl(var(--base-white-color-hsl));
-
-  --black-color-hsl: 0, 0%, 0%;
-  --black-color: hsl(var(--black-color-hsl));
-  --base-black-color-hsl: var(--black-color-hsl);
-  --base-black-color: hsl(var(--base-black-color-hsl));
-
-  /* Dark surface scale (overridden by css.css and themes.css for Dark / AMOLED / Phone) */
-  --dark-color-base-hue: 220deg;
-  --dark-color-base-saturation: 10%;
-  --dark-color-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 10%;
-  --dark-color-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 14%;
-  --dark-color-very-light-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 16%;
-  --dark-color-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 8%;
-  --dark-color-very-dim-hsl: var(--dark-color-base-hue), var(--dark-color-base-saturation), 4%;
-  --dark-color: hsl(var(--dark-color-hsl));
-  --dark-color-light: hsl(var(--dark-color-light-hsl));
-  --dark-color-very-light: hsl(var(--dark-color-very-light-hsl));
-  --dark-color-dim: hsl(var(--dark-color-dim-hsl));
-  --dark-color-very-dim: hsl(var(--dark-color-very-dim-hsl));
-
-  /* Neutral gray scale */
-  --gray-color-base-hue: 216;
-  --gray-color-base-saturation: 5%;
-  --gray-color-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 87%;
-  --gray-color-light-hsl: var(--gray-color-base-hue), 10%, 28%;
-  --gray-color-very-light-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 97%;
-  --gray-color-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 73%;
-  --gray-color-very-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 35%;
-  --gray-color: hsl(var(--gray-color-hsl));
-  --gray-color-light: hsl(var(--gray-color-light-hsl));
-  --gray-color-very-light: hsl(var(--gray-color-very-light-hsl));
-  --gray-color-dim: hsl(var(--gray-color-dim-hsl));
-  --gray-color-very-dim: hsl(var(--gray-color-very-dim-hsl));
-
-  /* Semantic palette primitives (calm Shiru hues; no bright Quartermoon default blue) */
-  --blue-color-base-hue: 217;
-  --blue-color-base-saturation: 77%;
-  --blue-color-hsl: var(--blue-color-base-hue), var(--blue-color-base-saturation), 54%;
-  --blue-color-light-hsl: var(--blue-color-base-hue), var(--blue-color-base-saturation), 64%;
-  --blue-color-dim-hsl: var(--blue-color-base-hue), var(--blue-color-base-saturation), 45%;
-  --blue-color-very-dim-hsl: var(--blue-color-base-hue), 25%, 15%;
-  --blue-color: hsl(var(--blue-color-hsl));
-  --blue-color-light: hsl(var(--blue-color-light-hsl));
-  --blue-color-dim: hsl(var(--blue-color-dim-hsl));
-  --blue-color-very-dim: hsl(var(--blue-color-very-dim-hsl));
-
-  --green-color-base-hue: 106;
-  --green-color-base-saturation: 100%;
-  --green-color-hsl: var(--green-color-base-hue), var(--green-color-base-saturation), 27%;
-  --green-color-light-hsl: var(--green-color-base-hue), var(--green-color-base-saturation), 40%;
-  --green-color-dim-hsl: var(--green-color-base-hue), var(--green-color-base-saturation), 22%;
-  --green-color-very-dim-hsl: var(--green-color-base-hue), 25%, 15%;
-  --green-color: hsl(var(--green-color-hsl));
-  --green-color-light: hsl(var(--green-color-light-hsl));
-  --green-color-dim: hsl(var(--green-color-dim-hsl));
-  --green-color-very-dim: hsl(var(--green-color-very-dim-hsl));
-
-  --yellow-color-base-hue: 49;
-  --yellow-color-base-saturation: 100%;
-  --yellow-color-hsl: var(--yellow-color-base-hue), var(--yellow-color-base-saturation), 50%;
-  --yellow-color-light-hsl: var(--yellow-color-base-hue), var(--yellow-color-base-saturation), 70%;
-  --yellow-color-dim-hsl: var(--yellow-color-base-hue), var(--yellow-color-base-saturation), 40%;
-  --yellow-color-very-dim-hsl: var(--yellow-color-base-hue), 25%, 15%;
-  --yellow-color: hsl(var(--yellow-color-hsl));
-  --yellow-color-light: hsl(var(--yellow-color-light-hsl));
-  --yellow-color-dim: hsl(var(--yellow-color-dim-hsl));
-  --yellow-color-very-dim: hsl(var(--yellow-color-very-dim-hsl));
-
-  --red-color-base-hue: 359;
-  --red-color-base-saturation: 100%;
-  --red-color-hsl: var(--red-color-base-hue), var(--red-color-base-saturation), 65%;
-  --red-color-light-hsl: var(--red-color-base-hue), var(--red-color-base-saturation), 70%;
-  --red-color-dim-hsl: var(--red-color-base-hue), var(--red-color-base-saturation), 35%;
-  --red-color-very-dim-hsl: var(--red-color-base-hue), 66%, 15%;
-  --red-color: hsl(var(--red-color-hsl));
-  --red-color-light: hsl(var(--red-color-light-hsl));
-  --red-color-dim: hsl(var(--red-color-dim-hsl));
-  --red-color-very-dim: hsl(var(--red-color-very-dim-hsl));
-
-  /* Semantic aliases */
-  --primary-color-hsl: var(--blue-color-hsl);
-  --primary-color: var(--blue-color);
-  --primary-color-light: var(--blue-color-light);
-  --primary-color-dim-hsl: var(--blue-color-dim-hsl);
-  --primary-color-dim: var(--blue-color-dim);
-  --primary-color-very-dim: var(--blue-color-very-dim);
-
-  --success-color-hsl: var(--green-color-hsl);
-  --success-color: var(--green-color);
-  --success-color-light: var(--green-color-light);
-  --success-color-dim: var(--green-color-dim);
-  --success-color-very-dim: var(--green-color-very-dim);
-
-  --secondary-color-hsl: var(--yellow-color-hsl);
-  --secondary-color: var(--yellow-color);
-  --secondary-color-light: var(--yellow-color-light);
-  --secondary-color-dim: var(--yellow-color-dim);
-  --secondary-color-very-dim: var(--yellow-color-very-dim);
-
-  --danger-color-hsl: var(--red-color-hsl);
-  --danger-color: var(--red-color);
-  --danger-color-light-hsl: var(--red-color-light-hsl);
-  --danger-color-light: var(--red-color-light);
-  --danger-color-dim-hsl: var(--red-color-dim-hsl);
-  --danger-color-dim: var(--red-color-dim);
-  --danger-color-very-dim: var(--red-color-very-dim);
-
-  /* Ink on semantic fills */
-  --text-color-on-blue-color-bg: var(--white-color);
-  --text-color-on-primary-color-bg: var(--text-color-on-blue-color-bg);
-  --text-color-on-success-color-bg: var(--white-color);
-  --text-color-on-secondary-color-bg: hsla(var(--black-color-hsl), 0.85);
-  --text-color-on-danger-color-bg: var(--white-color);
 
   /* Typography & root sizing (overridden by css.css with --ui-scale) */
   --base-html-font-size: 62.5%;
@@ -134,32 +17,12 @@
   --base-line-height: 1.5;
   --heading-font-weight: 400;
 
-  /* Ink & surface tokens */
-  --dm-base-text-color: hsla(var(--white-color-hsl), 0.8);
-  --dm-base-text-color-light: hsla(var(--white-color-hsl), 0.65);
-  --dm-muted-text-color: hsla(var(--white-color-hsl), 0.6);
-  --dm-text-color: var(--white-color);
-  --dm-base-body-bg-color: var(--dark-color);
-  --dm-horizontal-rule-color: hsla(var(--white-color-hsl), 0.05);
-  --dm-link-text-color: var(--dm-muted-text-color);
-  --dm-link-text-color-hover: var(--white-color);
-  --dark-ink-text-color: hsla(var(--black-color-hsl), 0.85);
-
   /* Borders & radii */
   --base-border-width: 1px;
   --base-border-radius: 0.4rem;
   --rounded-1-border-radius: var(--base-border-radius);
   --rounded-2-border-radius: calc(var(--base-border-radius) + 0.2rem);
   --rounded-3-border-radius: calc(var(--base-border-radius) + 0.4rem);
-  --dm-border-color: hsla(var(--white-color-hsl), 0.2);
-  --light-border-color: var(--dm-border-color);
-  --dark-border-color: hsla(var(--black-color-hsl), 0.2);
-
-  /* Shadows */
-  --dm-shadow-color: hsla(var(--black-color-hsl), 0.4);
-  --dm-small-shadow: 0 0.1rem 0.6rem var(--dm-shadow-color);
-  --dm-shadow: 0 0.2rem 0.8rem var(--dm-shadow-color);
-  --dm-large-shadow: 0 0.4rem 1.2rem var(--dm-shadow-color);
 
   /* Scrollbars */
   --webkit-scrollbar-width-height: 1.4rem;
@@ -167,13 +30,7 @@
   --webkit-scrollbar-thumb-min-width-height: 3rem;
   --webkit-scrollbar-thumb-border-width: 0.4rem;
   --webkit-scrollbar-thumb-border-radius: 1rem;
-  --dm-webkit-scrollbar-bg-color: transparent;
-  --dm-webkit-scrollbar-track-border-color: hsla(var(--white-color-hsl), 0.05);
-  --dm-webkit-scrollbar-thumb-bg-color: hsla(var(--white-color-hsl), 0.25);
-  --dm-webkit-scrollbar-thumb-bg-color-hover: hsla(var(--white-color-hsl), 0.4);
-  --dm-webkit-scrollbar-corner-bg-color: transparent;
   --css-scrollbar-width: thin;
-  --dm-css-scrollbar-color: var(--dm-webkit-scrollbar-thumb-bg-color) var(--dm-base-body-bg-color);
 
   /* Layout shell */
   --navbar-height: 5rem;
@@ -181,17 +38,10 @@
   --navbar-border-width: var(--base-border-width);
   --navbar-horizontal-padding: 1rem;
   --navbar-link-horizontal-padding: 1.5rem;
-  --dm-navbar-bg-color: var(--dark-color-dim);
-  --dm-navbar-border-color: hsla(var(--black-color-hsl), 0.2);
-  --dm-navbar-link-text-color: var(--dm-base-text-color);
-  --dm-navbar-link-text-color-hover: var(--white-color);
 
   --sidebar-width: 26rem;
   --sidebar-border-width: var(--base-border-width);
   --sidebar-menu-vertical-margin: 2.5rem;
-  --dm-sidebar-bg-color: var(--dark-color);
-  --dm-sidebar-border-color: hsla(var(--black-color-hsl), 0.2);
-  --sidebar-overlay-bg-color: hsla(var(--black-color-hsl), 0.75);
 
   /* Containers, content & cards */
   --container-width: 100%;
@@ -208,9 +58,6 @@
   --card-border-radius: var(--base-border-radius);
   --card-title-font-size: var(--content-title-font-size);
   --card-title-font-weight: var(--content-title-font-weight);
-  --dm-card-text-color: var(--dm-base-text-color);
-  --dm-card-bg-color: var(--dark-color);
-  --dm-card-border-color: hsla(var(--black-color-hsl), 0.2);
 
   /* Buttons (borderless, no click glow, flex-centered) */
   --button-height: 3.2rem;
@@ -226,44 +73,6 @@
   --large-button-line-height: 1.2;
   --large-button-padding: 0 2rem;
   --large-button-font-size: 1.8rem;
-
-  --dm-button-text-color: var(--dm-base-text-color);
-  --dm-button-bg-color: hsla(var(--white-color-hsl), 0.05);
-  --dm-button-bg-color-hover: hsla(var(--white-color-hsl), 0.1);
-  --dm-button-border-color: transparent;
-  --dm-button-border-color-focus: transparent;
-  --dm-button-box-shadow: none;
-  --dm-button-box-shadow-focus: none;
-
-  --dm-button-link-text-color: hsla(var(--white-color-hsl), 0.78);
-  --dm-button-link-text-color-hover: var(--white-color);
-  --dm-button-link-text-color-focus: var(--white-color);
-  --dm-button-link-box-shadow-focus: none;
-
-  --dm-button-primary-text-color: var(--text-color-on-primary-color-bg);
-  --dm-button-primary-bg-color: var(--primary-color);
-  --dm-button-primary-bg-color-hover: var(--primary-color-light);
-  --dm-button-primary-box-shadow: none;
-  --dm-button-primary-box-shadow-focus: none;
-
-  --dm-button-success-text-color: var(--text-color-on-success-color-bg);
-  --dm-button-success-bg-color: var(--success-color);
-  --dm-button-success-bg-color-hover: var(--success-color-light);
-  --dm-button-success-box-shadow: none;
-  --dm-button-success-box-shadow-focus: none;
-
-  --dm-button-secondary-text-color: var(--text-color-on-secondary-color-bg);
-  --dm-button-secondary-bg-color: var(--white-color);
-  --dm-button-secondary-bg-color-hover: var(--white-color-dim, hsla(var(--white-color-hsl), 0.78));
-  --dm-button-secondary-bg-color-focus: var(--dm-button-secondary-bg-color);
-  --dm-button-secondary-box-shadow: none;
-  --dm-button-secondary-box-shadow-focus: none;
-
-  --dm-button-danger-text-color: var(--text-color-on-danger-color-bg);
-  --dm-button-danger-bg-color: var(--danger-color);
-  --dm-button-danger-bg-color-hover: var(--danger-color-light);
-  --dm-button-danger-box-shadow: none;
-  --dm-button-danger-box-shadow-focus: none;
 
   /* Forms, inputs & input groups */
   --label-margin-bottom: 0.6rem;
@@ -283,17 +92,6 @@
   --large-input-font-size: 1.8rem;
   --textarea-line-height: var(--base-line-height);
 
-  --dm-input-text-color: var(--dm-base-text-color);
-  --dm-input-bg-color: hsla(var(--white-color-hsl), 0.05);
-  --dm-input-border-color: transparent;
-  --dm-input-box-shadow: none;
-  --dm-input-box-shadow-focus: none;
-  --dm-input-placeholder-text-color: hsla(var(--white-color-hsl), 0.28);
-  --dm-input-bg-color-disabled: hsla(var(--black-color-hsl), 0.15);
-  --dm-input-invalid-border-color: var(--danger-color-dim);
-  --dm-input-invalid-box-shadow: none;
-  --dm-input-invalid-box-shadow-focus: none;
-
   --select-bg-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='rgba(255,255,255,0.65)' d='M1.4 0L6 4.6 10.6 0 12 1.4l-6 6-6-6z'/%3E%3C/svg%3E");
   --select-bg-size: 1rem;
   --select-bg-repeat: no-repeat;
@@ -303,9 +101,6 @@
   --input-group-text-horizontal-padding: var(--input-horizontal-padding);
   --input-group-text-border-width: var(--input-border-width);
   --input-group-text-border-radius: var(--input-border-radius);
-  --dm-input-group-text-text-color: var(--dm-base-text-color);
-  --dm-input-group-text-bg-color: hsla(var(--white-color-hsl), 0.1);
-  --dm-input-group-text-border-color: var(--dm-input-border-color);
 
   /* Checkbox & switch */
   --checkbox-width-height: 1.8rem;
@@ -314,15 +109,6 @@
   --checkbox-line-height: var(--checkbox-width-height);
   --checkbox-label-padding-left: 2.5rem;
   --checkbox-label-blank-padding-left: var(--checkbox-width-height);
-  --dm-checkbox-bg-color: transparent;
-  --dm-checkbox-border-color: hsla(var(--white-color-hsl), 0.22);
-  --dm-checkbox-border-color-hover: hsla(var(--white-color-hsl), 0.35);
-  --dm-checkbox-bg-color-checked: var(--tertiary-color, var(--primary-color));
-  --dm-checkbox-border-color-checked: transparent;
-  --dm-checkbox-box-shadow-focus: none;
-  --dm-checkbox-box-shadow-checked-focus: none;
-  --dm-checkbox-checkmark-color: var(--white-color);
-  --dm-switch-slider-bg-color-checked: var(--dm-checkbox-checkmark-color);
 
   /* Dropdowns & tooltips */
   --dropdown-menu-border-width: var(--base-border-width);
@@ -330,16 +116,9 @@
   --dropdown-menu-padding: 0.4rem;
   --dropdown-menu-min-width: 16.8rem;
   --dropdown-divider-height: 1px;
-  --dm-dropdown-menu-text-color: var(--dm-base-text-color);
-  --dm-dropdown-menu-bg-color: var(--dark-color);
-  --dm-dropdown-menu-border-color: var(--dark-color-dim);
-  --dm-dropdown-menu-box-shadow: var(--dm-shadow);
-  --dm-dropdown-divider-bg-color: var(--dm-horizontal-rule-color);
-  --dm-dropdown-item-bg-color-hover: hsla(var(--white-color-hsl), 0.06);
   --tooltip-width: max-content;
 
   /* Modals */
-  --dm-modal-overlay-bg-color: hsla(var(--black-color-hsl), 0.95);
   --modal-content-width: 40rem;
   --modal-content-padding: var(--content-and-card-spacing);
   --modal-content-padding-xs: var(--content-and-card-spacing-xs);
@@ -348,13 +127,6 @@
   --modal-title-font-weight: var(--content-title-font-weight);
   --modal-close-font-size: 2rem;
   --modal-close-width-height: 4rem;
-  --dm-modal-close-text-color: var(--white-color);
-  --dm-modal-close-bg-color: hsla(var(--white-color-hsl), 0.1);
-  --dm-modal-close-bg-color-hover: hsla(var(--white-color-hsl), 0.2);
-  --dm-modal-close-border-color: transparent;
-  --dm-modal-close-border-color-focus: transparent;
-  --dm-modal-close-box-shadow: none;
-  --dm-modal-close-box-shadow-focus: none;
 
   /* Alerts, badges, tables, progress, code */
   --alert-padding: 1.2rem 2rem;
@@ -362,40 +134,24 @@
   --alert-close-font-size: 1.6rem;
   --alert-close-padding: 0.4rem 0.6rem;
   --alert-close-line-height: 1;
-  --dm-alert-text-color: var(--dm-base-text-color);
-  --dm-alert-bg-color: var(--dark-color-light);
 
   --badge-font-size: 1.2rem;
   --badge-line-height: 1.2;
   --badge-padding: 0.2rem 0.8rem;
   --badge-border-radius: var(--base-border-radius);
-  --dm-badge-text-color: var(--dm-base-text-color);
-  --dm-badge-bg-color: transparent;
-  --dm-badge-border-color: hsla(var(--white-color-hsl), 0.2);
 
   --table-padding: 1rem 1.4rem;
   --table-header-cell-font-weight: 700;
-  --dm-table-border-color: var(--gray-color-very-dim);
 
   --progress-height: 0.8rem;
   --progress-font-size: 1.2rem;
   --progress-border-radius: 3.2rem;
-  --dm-progress-bg-color: hsla(var(--white-color-hsl), 0.1);
 
   --code-font-size: 1.2rem;
   --code-padding: 0.1rem 0.5rem;
   --code-margin: 0 0.1rem;
   --code-border-radius: 0.2rem;
-  --dm-code-bg-color: hsla(var(--black-color-hsl), 0.1);
-  --dm-code-border-color: hsla(var(--black-color-hsl), 0.15);
 
-  /* Compatibility tokens kept for shiru.css / focus-ring overrides */
-  --dm-form-range-slider-thumb-border-color-focus: transparent;
-  --dm-form-range-slider-thumb-box-shadow: none;
-  --dm-form-range-slider-thumb-box-shadow-focus: none;
-  --dm-hyperlink-box-shadow-focus-visible: none;
-  --dm-link-badge-group-box-shadow-focus-visible: none;
-  --dm-collapse-header-focus-effect-box-shadow: none;
 }
 
 /* ==========================================================================
@@ -510,7 +266,7 @@ textarea { overflow: auto; }
 fieldset { padding: 0; border-width: 0; }
 legend { display: block; color: inherit; max-width: 100%; padding: 0; margin-bottom: var(--label-margin-bottom); white-space: normal; }
 label { display: inline-block; margin-bottom: var(--label-margin-bottom); }
-label.required::after { content: '*'; color: var(--danger-color); margin-left: 0.3rem; }
+label.required::after { content: '*'; color: var(--danger-ink); margin-left: 0.3rem; }
 
 table { border-collapse: collapse; border-spacing: 0; }
 td, th { padding: 0; }
@@ -1474,6 +1230,8 @@ select.form-control[multiple] {
 .py-10 { padding-top: 1rem !important; padding-bottom: 1rem !important; }
 .py-15 { padding-top: 1.5rem !important; padding-bottom: 1.5rem !important; }
 .py-20 { padding-top: 2rem !important; padding-bottom: 2rem !important; }
+/* Clear the native window-controls overlay with breathing room on every page toolbar (Library, Schedule, Settings, Search, W2G). */
+.pt-28px { padding-top: var(--titlebar-clearance) !important; }
 
 /* Margin */
 .m-0 { margin: 0 !important; }
@@ -1612,8 +1370,8 @@ select.form-control[multiple] {
 .border-dark { border-color: var(--dark-border-color) !important; }
 .border-secondary { border-color: var(--secondary-color) !important; }
 .border-success { border-color: var(--success-color) !important; }
-.border-danger { border-color: var(--danger-color) !important; }
-.border-danger-dim { border-color: var(--danger-color-dim) !important; }
+.border-danger { border-color: var(--danger-fill) !important; }
+.border-danger-dim { border-color: var(--danger-border) !important; }
 .border-transparent { border: var(--base-border-width) solid transparent !important; }
 
 .rounded-0 { border-radius: 0 !important; }
@@ -1640,7 +1398,10 @@ select.form-control[multiple] {
 .rounded-circle { border-radius: 50% !important; }
 
 /* Typography */
+.font-size-10 { font-size: 1rem !important; }
+.font-size-11 { font-size: 1.1rem !important; }
 .font-size-12 { font-size: 1.2rem !important; }
+.font-size-13 { font-size: 1.3rem !important; }
 .font-size-14 { font-size: 1.4rem !important; }
 .font-size-16 { font-size: 1.6rem !important; }
 .font-size-18 { font-size: 1.8rem !important; }
@@ -1682,11 +1443,13 @@ select.form-control[multiple] {
 .text-dark { color: var(--dark-ink-text-color) !important; }
 .text-primary { color: var(--primary-color) !important; }
 .text-secondary { color: var(--secondary-color) !important; }
-.text-success { color: var(--success-color) !important; }
+.text-success { color: var(--success-ink) !important; }
 .text-success-light { color: var(--success-color-light) !important; }
-.text-danger { color: var(--danger-color) !important; }
-.text-danger-light { color: var(--danger-color-light) !important; }
-.text-danger-dim { color: var(--danger-color-dim) !important; }
+.text-danger { color: var(--danger-ink) !important; }
+.text-danger-light { color: var(--danger-ink) !important; }
+.text-danger-dim { color: var(--danger-ink) !important; }
+.text-warning { color: var(--warning-color) !important; }
+.text-very-muted { color: hsla(var(--white-color-hsl), 0.38) !important; }
 
 /* Background Colors */
 .bg-transparent { background-color: transparent !important; }
@@ -1701,12 +1464,12 @@ select.form-control[multiple] {
 .bg-gray { background-color: var(--gray-color) !important; }
 .bg-gray-light { background-color: var(--gray-color-light) !important; }
 .bg-secondary { background-color: var(--secondary-color) !important; }
-.bg-success { background-color: var(--success-color) !important; }
+.bg-success { background-color: var(--success-fill) !important; }
 .bg-success-light { background-color: var(--success-color-light) !important; }
-.bg-danger { background-color: var(--danger-color) !important; }
-.bg-danger-light { background-color: var(--danger-color-light) !important; }
-.bg-danger-dim { background-color: var(--danger-color-dim) !important; }
-.bg-danger-very-dim { background-color: var(--danger-color-very-dim) !important; }
+.bg-danger { background-color: var(--danger-fill) !important; }
+.bg-danger-light { background-color: var(--danger-fill-hover) !important; }
+.bg-danger-dim { background-color: var(--danger-surface-strong) !important; }
+.bg-danger-very-dim { background-color: var(--danger-surface) !important; }
 
 /* Shadows, Pointer Events, Transitions & Misc */
 .shadow-none { box-shadow: none !important; }

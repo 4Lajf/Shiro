@@ -78,6 +78,7 @@
     {#if state === 'modal'}
       <SoftModal
         class='m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 pb-10 pl-20 pr-20 scrollbar-none'
+        isKit={true}
         bind:showModal
         close={closeModal}
         id='showcase-notifications'

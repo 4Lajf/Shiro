@@ -63,25 +63,25 @@
       <div class='quick-body'>
         <div class='quick-row'>
           <span class='quick-label'>Audio</span>
-          <div class='quick-seg' role='radiogroup' aria-label='Audio'>
-            <button type='button' role='radio' class='quick-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
-            <button type='button' role='radio' class='quick-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
+          <div class='ui-seg quick-seg' role='radiogroup' aria-label='Audio'>
+            <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
+            <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
           </div>
         </div>
         {#if showTitleLang}
           <div class='quick-row'>
             <span class='quick-label'>Titles</span>
-            <div class='quick-seg' role='radiogroup' aria-label='Title language'>
-              <button type='button' role='radio' class='quick-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
-              <button type='button' role='radio' class='quick-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+            <div class='ui-seg quick-seg' role='radiogroup' aria-label='Title language'>
+              <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
+              <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
             </div>
           </div>
         {/if}
         <div class='quick-row'>
           <span class='quick-label'>Theme</span>
-          <div class='quick-seg' role='radiogroup' aria-label='Theme'>
-            <button type='button' role='radio' class='quick-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
-            <button type='button' role='radio' class='quick-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
+          <div class='ui-seg quick-seg' role='radiogroup' aria-label='Theme'>
+            <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
+            <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
           </div>
         </div>
       </div>
@@ -91,25 +91,25 @@
   <div class='quick-body quick-panel-body'>
     <div class='quick-row'>
       <span class='quick-label'>Audio</span>
-      <div class='quick-seg' role='radiogroup' aria-label='Audio'>
-        <button type='button' role='radio' class='quick-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
-        <button type='button' role='radio' class='quick-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
+      <div class='ui-seg quick-seg' role='radiogroup' aria-label='Audio'>
+        <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!$settings.preferDubs} aria-checked={!$settings.preferDubs} on:click={() => setAudio(false)}>Sub</button>
+        <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!!$settings.preferDubs} aria-checked={!!$settings.preferDubs} on:click={() => setAudio(true)}>Dub</button>
       </div>
     </div>
     {#if showTitleLang}
       <div class='quick-row'>
         <span class='quick-label'>Titles</span>
-        <div class='quick-seg' role='radiogroup' aria-label='Title language'>
-          <button type='button' role='radio' class='quick-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
-          <button type='button' role='radio' class='quick-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
+        <div class='ui-seg quick-seg' role='radiogroup' aria-label='Title language'>
+          <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang !== 'english'} aria-checked={$settings.titleLang !== 'english'} on:click={() => setTitleLang('romaji')}>Romaji</button>
+          <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={$settings.titleLang === 'english'} aria-checked={$settings.titleLang === 'english'} on:click={() => setTitleLang('english')}>English</button>
         </div>
       </div>
     {/if}
     <div class='quick-row'>
       <span class='quick-label'>Theme</span>
-      <div class='quick-seg' role='radiogroup' aria-label='Theme'>
-        <button type='button' role='radio' class='quick-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
-        <button type='button' role='radio' class='quick-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
+      <div class='ui-seg quick-seg' role='radiogroup' aria-label='Theme'>
+        <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={!amoled} aria-checked={!amoled} on:click={() => setTheme('default-dark')}>Dark</button>
+        <button type='button' role='radio' class='ui-seg-btn quick-seg-opt' class:active={amoled} aria-checked={amoled} on:click={() => setTheme('default-amoled')}>AMOLED</button>
       </div>
     </div>
   </div>
@@ -216,43 +216,18 @@
     flex-shrink: 0;
     gap: 2px;
     padding: 2px;
-    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
   }
   .quick-seg-opt {
     position: relative;
     width: 100%;
-    height: 3.2rem;
+    --ui-seg-height: 3.2rem;
     padding: 0 0.8rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.64);
     font-size: 1.25rem;
-    font-weight: 600;
     text-align: center;
-    white-space: nowrap;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .quick-seg-opt:hover,
-  .quick-seg-opt:focus-visible {
-    color: hsl(var(--white-color-hsl));
-  }
-  .quick-seg-opt:active {
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-  }
-  .quick-seg-opt.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .quick-seg-opt.active:active {
-    background: var(--phone-press-filled, var(--gray-color-light));
   }
 
-  /* Native Android TV: crisp sofa-readable sizes and solid-white inverted focus pills. */
+  /* Native Android TV: crisp sofa-readable sizes. */
   :global(:root.tv) .quick-label {
     font-size: 1.45rem;
   }
@@ -262,17 +237,8 @@
     gap: 3px;
   }
   :global(:root.tv) .quick-seg-opt {
-    height: 3.8rem;
+    --ui-seg-height: 3.8rem;
     font-size: 1.38rem;
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, ease), background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .quick-seg-opt:focus,
-  :global(:root.gamepad-nav) .quick-seg-opt:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus, #f4f6fb) !important;
-    color: var(--tv-ink-focus, #0e1015) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
-    transform: scale(1.03) !important;
   }
 
   /* Phone: preserve exact compact pixel geometry inside Bottombar's More sheet. */

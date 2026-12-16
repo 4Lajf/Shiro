@@ -1079,7 +1079,7 @@
   /* Native Android TV Tier 5 raw release rows & Tier 1C release cards (clean elevation & inversion, zero boxy border). */
   :global(:root.tv) .raw-row:focus .raw-cell,
   :global(:root.gamepad-nav) .raw-row:focus .raw-cell {
-    color: var(--tv-ink-focus, #0e1015) !important;
+    color: var(--tv-ink-focus) !important;
   }
   :global(:root.tv) .scale,
   :global(:root.gamepad-nav) .scale {
