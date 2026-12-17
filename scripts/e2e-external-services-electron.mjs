@@ -484,6 +484,13 @@ try {
 
   assert.equal(cdp.exceptions.length, 0, `Expected 0 uncaught JS exceptions, got: ${JSON.stringify(cdp.exceptions)}`)
   console.log('ALL REAL ELECTRON EXTERNAL SERVICES E2E TESTS PASSED (0 uncaught JS exceptions)!')
+} catch (err) {
+  if (cdp) {
+    console.error('[E2E DIAG] exceptions:', JSON.stringify(cdp.exceptions))
+    const diag = await cdp.evBlock(`return { modals: [...document.querySelectorAll('.modal.show')].map(m => ({ id: m.id, cls: m.className, title: m.querySelector('.details-title')?.textContent?.trim() })), detailsBtn: !!document.querySelector('.details-pane button[aria-label="Details"]') }`).catch(() => null)
+    console.error('[E2E DIAG] dom:', JSON.stringify(diag))
+  }
+  throw err
 } finally {
   clearTimeout(watchdog)
   try { cdp?.close() } catch {}

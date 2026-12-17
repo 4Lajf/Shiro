@@ -5,16 +5,43 @@ import { SUPPORTS } from '@/modules/support.js'
 const noopVoid = () => {}
 const noopAsyncVoid = async () => {}
 
+// Lightweight in-memory reason map for Android Phone manual grabs (where Electron's persistent seasonal ledger is absent).
+const ephemeralLedger = new Map()
+const ledgerKey = (id, ep) => `${Number(id) || 0}:${Number(ep) || 0}`
+
 const seasonalDefaults = {
   getQueue: async () => [],
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
   cancelNzbDirect: async () => false,
   onNzbProgress: () => noopVoid,
-  ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0, grabNzbJob: null, nzbFailed: [] }),
+  ledgerFlags: async (opts) => {
+    const hit = opts ? ephemeralLedger.get(ledgerKey(opts.anilistId, opts.episode)) : null
+    return {
+      seenHash: false,
+      claimedEpisode: false,
+      declined: false,
+      grabStatus: hit?.grabStatus || null,
+      grabReason: hit?.grabReason || null,
+      grabHash: hit?.grabHash || null,
+      deadRetries: 0,
+      grabNzbJob: null,
+      nzbFailed: []
+    }
+  },
   nzbJobOutcome: async () => null,
   markSeen: noopAsyncVoid,
-  upsertGrab: noopAsyncVoid,
+  upsertGrab: async (ev) => {
+    if (ev && ev.anilistId != null && ev.episode != null) {
+      const k = ledgerKey(ev.anilistId, ev.episode)
+      ephemeralLedger.set(k, {
+        grabStatus: ev.status ?? null,
+        grabReason: ev.reason ?? null,
+        grabHash: ev.infoHash ?? null
+      })
+      if (ephemeralLedger.size > 200) ephemeralLedger.delete(ephemeralLedger.keys().next().value)
+    }
+  },
   dismissGrab: noopAsyncVoid,
   declineGrab: noopAsyncVoid,
   declineGrabs: noopAsyncVoid,

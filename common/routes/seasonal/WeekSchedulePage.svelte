@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import { ChevronLeft, ChevronRight, RefreshCw, Copy, Plus, SlidersHorizontal } from 'lucide-svelte'
+  import { ChevronLeft, ChevronRight, RefreshCw, Plus, SlidersHorizontal } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import Spinner from '@/components/Spinner.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
@@ -32,11 +32,10 @@
   import { scheduleCredited, scheduleDelaysByMedia } from '@/modules/seasonal/delayNotice.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { settings } from '@/modules/settings.js'
-  import { watchPlans, watchCalendarVersion, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
-  import { activeOwner, cursorInfoFor, getZeroOffsetForMedia, resolveCalendarMedia } from '@/modules/seasonal/watchCalendar.js'
-  import { formatCalendarWeekText, localDateKey, projectCalendarWeek } from '@/modules/seasonal/watchCalendarCore.js'
+  import { watchPlans, watchCalendarVersion, calendarConflicts, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
+  import { activeOwner, cursorInfoFor, getZeroOffsetForMedia, rebindAllLocalPlans, resolveCalendarConflict, resolveCalendarMedia } from '@/modules/seasonal/watchCalendar.js'
+  import { canRebindLocalPlan, localDateKey, projectCalendarWeek } from '@/modules/seasonal/watchCalendarCore.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, noteHueFor, matchesNoteFilter } from '@/modules/animeNotes.js'
-  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
@@ -111,8 +110,28 @@
 
   let activeNoteFilter = 'all'
   let filterSheetOpen = false
+  let batchMigrateDismissed = false
   /** @param {any} plan @param {any} media */
   const noteKeyOf = (plan, media) => parseAnimeNote(liveNoteOf(media)).key
+
+  $: currentOwner = ($watchCalendarVersion, $watchPlans, activeOwner())
+  $: rebindableLocalPlans = (!airing && currentOwner && currentOwner !== 'local')
+    ? $watchPlans.filter((p) => canRebindLocalPlan(p, $watchPlans, currentOwner))
+    : []
+  $: showBatchMigrate = !airing && !batchMigrateDismissed && rebindableLocalPlans.length > 0
+  $: activeConflicts = !airing ? ($calendarConflicts || []) : []
+
+  function migrateAllLocal () {
+    const res = rebindAllLocalPlans()
+    if (res?.ok) batchMigrateDismissed = true
+  }
+
+  function conflictTitle (conflict) {
+    const sample = conflict?.local || conflict?.remote
+    const media = sample ? resolveCalendarMedia(sample) : null
+    const t = media?.title || sample?.meta?.title || {}
+    return t.userPreferred || t.english || t.romaji || `Show #${conflict?.mediaId || ''}`
+  }
 
   $: calendarProjection = $scheduleView === 'calendar'
     ? ($watchPlans, $watchCalendarVersion, $notesVersion, projectCalendarWeek({
@@ -183,11 +202,6 @@
   function addToCalendar () {
     const day = $selectedScheduleDay != null ? localDateKey($selectedScheduleDay) : localDateKey(nowMs)
     openWatchPlanEditor({ mode: 'add', defaultDate: day })
-  }
-
-  function copyWeek () {
-    if (!visibleSessions) return
-    copyToClipboard(formatCalendarWeekText({ columns: calendarColumns, weekStart: $weekStart, filterLabel }), 'this week')
   }
 
   // ---- Both views ---------------------------------------------------------------------------------------------------------
@@ -361,11 +375,6 @@
           <SlidersHorizontal size='1.6rem' />
         </button>
       {:else if !$phoneLayout && !emptyCalendar}
-        {#if !SUPPORTS.isTV}
-          <button data-focus-tier='pill' type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-copy' disabled={!visibleSessions} on:click={copyWeek}>
-            <Copy size='1.5rem' /><span>Copy</span>
-          </button>
-        {/if}
         <button type='button' class='form-control control pointer bg-dark-light text-nowrap today-btn cal-add tv-focus-flat' on:click={addToCalendar}>
           <Plus size='1.6rem' /><span>Add</span>
         </button>
@@ -376,6 +385,37 @@
   {#if !airing && !$phoneLayout && hasNotedShows && !emptyCalendar}
     <div class='note-bar px-20 pb-10 flex-shrink-0'>
       <CalendarNoteFilters variant='bar' items={noteSummary.items} noNoteCount={noteSummary.noNote} activeFilter={activeNoteFilter} onSelect={chooseNoteFilter} />
+    </div>
+  {/if}
+
+  {#if showBatchMigrate}
+    <div class='cal-notice-bar px-20 pb-10 flex-shrink-0'>
+      <div class='cal-notice d-flex align-items-center flex-wrap'>
+        <span class='cal-notice-text'>
+          {rebindableLocalPlans.length === 1 ? '1 signed-out schedule can move to your account.' : `${rebindableLocalPlans.length} signed-out schedules can move to your account.`}
+        </span>
+        <div class='cal-notice-actions d-flex align-items-center'>
+          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={migrateAllLocal}>Move all to my account</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => { batchMigrateDismissed = true }}>Not now</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeConflicts.length}
+    <div class='cal-notice-bar px-20 pb-10 flex-shrink-0'>
+      {#each activeConflicts as conflict (conflict.planId)}
+        <div class='cal-notice d-flex align-items-center flex-wrap'>
+          <span class='cal-notice-text'>
+            Schedule conflict for {conflictTitle(conflict)}: {conflict.kind === 'delete' ? 'edited on one device and removed on another.' : 'edited differently on two devices.'}
+          </span>
+          <div class='cal-notice-actions d-flex align-items-center'>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' on:click={() => resolveCalendarConflict(conflict.planId, 'keep-mine')}>Keep mine</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => resolveCalendarConflict(conflict.planId, 'keep-theirs')}>Keep theirs</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => resolveCalendarConflict(conflict.planId, 'dismiss')}>Dismiss</button>
+          </div>
+        </div>
+      {/each}
     </div>
   {/if}
 
@@ -496,7 +536,11 @@
       {#if showCredit}
         <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some Delayed chips above). -->
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          {#if SUPPORTS.isTV}
+            Some delays from <span>AnimeSchedule.net</span>
+          {:else}
+            Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          {/if}
         </div>
       {/if}
     {/if}
@@ -512,6 +556,36 @@
 <style>
   .toolbar {
     gap: 1.6rem;
+  }
+  .cal-notice-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .cal-notice {
+    justify-content: space-between;
+    gap: 0.8rem 1.2rem;
+    padding: 0.8rem 1.2rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+  }
+  .cal-notice-text {
+    font-size: 1.3rem;
+    color: var(--ink-control);
+  }
+  .cal-notice-actions {
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  :global(:root.phone) .cal-notice-bar {
+    padding-left: var(--phone-gutter, 14px) !important;
+    padding-right: var(--phone-gutter, 14px) !important;
+  }
+  :global(:root.phone) .cal-notice {
+    padding: 8px 10px;
+  }
+  :global(:root.phone) .cal-notice-text {
+    font-size: 12.5px;
   }
   .min-h-0 {
     min-height: 0;

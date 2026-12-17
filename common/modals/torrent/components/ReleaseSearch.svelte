@@ -10,7 +10,7 @@
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
-  import { add, stage } from '@/modules/torrent.js'
+  import { add, stage, ensureTorrentEngineStarted } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
   import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
@@ -27,7 +27,9 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
-  import { TORRENT } from '@/modules/bridge.js'
+  import { TORRENT, COMMON } from '@/modules/bridge.js'
+  import { phoneLayout } from '@/modules/layout.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { getTorrentResults, getExtensionListResults } from '@/modules/extensions/handler.js'
@@ -37,25 +39,16 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import DialogShell from '@/components/DialogShell.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock, Server, Tv, MonitorSmartphone } from 'lucide-svelte'
+  import { X, Search, Timer, Play, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, PinOff, ExternalLink, Lock, Server, Tv, MonitorSmartphone } from 'lucide-svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { tabsRow, openingTab } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
-  import { readable } from 'svelte/store'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
-  // A phone-wide window (the stylesheet's own `max-width: 575px`): the toolbar's wide first slot goes to the server chooser, and
-  // Autoplay shrinks to an icon (as Miniplayer.svelte's media-query stores).
-  const phoneQuery = typeof matchMedia === 'function' ? matchMedia('(max-width: 575px)') : null
-  const phoneWidth = readable(!!phoneQuery?.matches, set => {
-    set(!!phoneQuery?.matches)
-    const check = ({ matches }) => set(matches)
-    phoneQuery?.addEventListener('change', check)
-    return () => phoneQuery?.removeEventListener('change', check)
-  })
   /** How long a hand queue waits for the episode's served answer (the files it proved) before it reads the files by name. */
   const SERVED_ANSWER_WAIT_MS = 3000
 
@@ -87,12 +80,11 @@
   const cardTypeOf = (r) => (r?.served ? r.served.cardType : displayCardType(r))
 
   /**
-   * Move a dialog layer to <body> while it is open, and close it on Esc.
+   * Registers Escape and Android Back for an open DialogShell overlay inside ReleaseSearch.
    * @param {HTMLElement} node @param {() => void} onEscape
    */
-  function onBody (node, onEscape) {
-    document.body.appendChild(node)
-    const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onEscape?.() } }
+  function dialogBack (node, onEscape) {
+    const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); onEscape?.() } }
     window.addEventListener('keydown', onKey, true)
     const unregBack = registerBackOverlay(() => {
       onEscape?.()
@@ -102,7 +94,6 @@
       destroy () {
         unregBack?.()
         window.removeEventListener('keydown', onKey, true)
-        node.remove()
       }
     }
   }
@@ -231,8 +222,23 @@
   }
 
   $: episodeSearch = search?.episode
-  /** One-shot from middle-click, or persistent RSS autoplay setting. */
-  $: autoplayEnabled = !!search?.autoplayBest || $settings.rssAutoplay
+  /**
+   * Autoplay only arms at the start of a new search (opening the modal or switching episodes).
+   * Turning Autoplay ON while already browsing results saves the preference for future searches
+   * without immediately starting a countdown on the current list; turning it OFF cancels right away.
+   */
+  let autoplayArmed = false
+  let lastAutoplayKey = null
+  $: autoplaySearchKey = search ? `${search.media?.id ?? ''}:${search.episode ?? ''}:${search.autoplayBest ? 1 : 0}` : null
+  $: if (autoplaySearchKey !== lastAutoplayKey) {
+    lastAutoplayKey = autoplaySearchKey
+    clearTimeout(timeoutHandle)
+    countdown = 5
+    autoplayArmed = Boolean(search && (search.autoplayBest || settings.value?.rssAutoplay))
+  }
+  $: autoplayEnabled = autoplayArmed
+  $: autoplayCounting = Boolean(autoplayArmed && $results?.resolved && best)
+  $: autoplayOn = Boolean($settings.rssAutoplay || autoplayArmed)
 
   /**
    * @param {any} best the row the player starts on (the server's `autoplay` row; an installed extension's first row)
@@ -240,19 +246,18 @@
    * @param {boolean} enabled
    */
   function autoPlay (best, ready, enabled) {
-    if (!search || !best || !ready) return
-    if (enabled) {
-      clearTimeout(timeoutHandle)
-      const decrement = () => {
-        countdown--
-        if (countdown === 0) {
-          play(best)
-        } else {
-          timeoutHandle = setTimeout(decrement, 1000)
-        }
+    clearTimeout(timeoutHandle)
+    if (!search || !best || !ready || !enabled) return
+    const decrement = () => {
+      if (!autoplayArmed) return
+      countdown--
+      if (countdown === 0) {
+        play(best)
+      } else {
+        timeoutHandle = setTimeout(decrement, 1000)
       }
-      timeoutHandle = setTimeout(decrement, 1000)
     }
+    timeoutHandle = setTimeout(decrement, 1000)
   }
 
   function dubFinished() {
@@ -666,6 +671,11 @@
   function toggleModalServer (id) {
     const res = toggleSourceId(serverOptions, selectedSourceIds, id)
     if (res.blockedLast) {
+      // Deselecting the sole active server resets back to all servers instead of trapping the user.
+      if (serverOptions.length > 1) {
+        selectAllModalServers()
+        return
+      }
       toast.message('Keep at least one server selected')
       return
     }
@@ -676,7 +686,21 @@
     saveSelectedSources(serverOptions.map((o) => o.id))
   }
 
+  $: allServersSelected = serverOptions.length > 1 && selectedSourceIds.length === serverOptions.length
   $: sourceMenuItems = [
+    ...(serverOptions.length > 1
+      ? [
+          {
+            label: `All sources (${serverOptions.length})`,
+            labelCSS: allServersSelected ? 'font-weight-semi-bold text-white' : 'text-muted',
+            value: allServersSelected ? '✓' : undefined,
+            valueCSS: 'text-white font-weight-very-bold',
+            close: true,
+            onSelect: selectAllModalServers
+          },
+          { type: 'separator' }
+        ]
+      : []),
     ...serverOptions.map((opt) => {
       const on = selectedSourceIds.includes(opt.id)
       const fetching = activeFetchingIds.includes(opt.id)
@@ -693,17 +717,7 @@
         close: false,
         onSelect: () => toggleModalServer(opt.id)
       }
-    }),
-    ...(serverOptions.length > 1 && selectedSourceIds.length < serverOptions.length
-      ? [
-          { type: 'separator' },
-          {
-            label: 'Use all servers',
-            close: true,
-            onSelect: selectAllModalServers
-          }
-        ]
-      : [])
+    })
   ]
 
   $: remoteModalRow = (remoteSourceSelected && matchingRemoteEpisode)
@@ -915,7 +929,7 @@
   $: rawRows = remoteModalRow ? [remoteModalRow, ...(queryResults?.rawResults || [])] : (queryResults?.rawResults || [])
   $: sectionTabs = [
     { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
-    { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
+    ...(!SUPPORTS.isAndroid ? [{ id: 'usenet', label: 'Usenet', rows: lookupUsenet }] : []),
     // Shown only when the episode has some (owner 2026-11-03: "shown after usenet if such torrents exist").
     { id: 'private', label: 'Private trackers', rows: lookupPrivate },
     { id: 'foreign', label: 'Other language', rows: lookupForeign },
@@ -951,6 +965,7 @@
   /** @param {string} key */
   async function fillCompleted (key) {
     if (completedAskedFor === key) return
+    if (SUPPORTS.isTV && !TORRENT.isPortReady?.()) return
     completedAskedFor = key
     const rows = rawRows.filter((r) => r.kind !== 'nzb' && !Number.isSafeInteger(r.downloads))
     const hashes = [...new Set(rows.map(scrapeableHash).filter(Boolean))]
@@ -1083,6 +1098,10 @@
     if (scraping || !hashes.length) return
     scraping = true
     try {
+      if (clicked && SUPPORTS.isTV && !TORRENT.isPortReady?.()) {
+        await ensureTorrentEngineStarted()
+        await TORRENT.whenPortReady?.(10_000).catch(() => {})
+      }
       const result = await TORRENT.scrape(`scrape-${Date.now()}`, hashes)
       const next = { ...scrapedSeeders }
       /** @type {Record<string, number | null>} */
@@ -1294,20 +1313,25 @@
    */
   async function queue (result, route = routeOf(result)) {
     if (starting) return
-    // On Android TV with a configured remote server (Shiru PC or custom anime-release-index server),
-    // offload the download to the remote server instead of keeping files on the TV (R528 / item 2.51).
-    if (SUPPORTS.isTV && $remoteServerCanDownload) {
+    if (SUPPORTS.isAndroid && (route === 'nzb' || result?.kind === 'nzb')) {
+      toast.message('Usenet is only available on PC.')
+      return
+    }
+    const target = await chooseDownloadTarget({
+      title: 'Where should this download?',
+      message: `Save this release on your phone or send it to ${$remoteServerLabel || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
+    if (target === 'remote') {
       if (result?.privateTracker) return
       let served = null
       starting = true
       try { served = await handQueueDelivery(result) } catch { served = null }
       let payloadId = result?.link || null
       let payloadBase64 = null
-      if (route !== 'nzb' && result?.kind !== 'nzb') {
-        const fetched = await clickedRowPayload(result).catch(() => ({ id: result?.link || null }))
-        if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
-        else if (typeof fetched?.id === 'string') payloadId = fetched.id
-      }
+      const fetched = await clickedRowPayload(result).catch(() => ({ id: result?.link || null }))
+      if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+      else if (typeof fetched?.id === 'string') payloadId = fetched.id
       starting = false
       const remotePayload = buildRemoteDownloadPayload({
         media: search?.media,
@@ -1315,7 +1339,7 @@
         result,
         payloadId,
         payloadBase64,
-        route: result?.kind === 'nzb' ? 'nzb' : route,
+        route: 'torrent',
         served
       })
       const res = await sendDownloadToRemote(remotePayload)
@@ -1744,6 +1768,11 @@
     if (groupModalQueueing) return
     const chosen = groupEpisodeItems.filter((item) => groupSelectedEps.has(item.episode))
     if (!chosen.length) return
+    const target = await chooseDownloadTarget({
+      title: `Download ${chosen.length} episode${chosen.length === 1 ? '' : 's'} from ${groupModalName}`,
+      message: `Save these episodes on your phone or send them to ${$remoteServerLabel || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
     groupModalQueueing = true
     groupModalQueuedCount = 0
     const cleanGroup = groupModalName
@@ -1754,23 +1783,20 @@
         const res = item.result
         const ep = item.episode
         if (!res) continue
-        if (SUPPORTS.isTV && $remoteServerCanDownload) {
-          if (res.privateTracker) continue
-          const route = routeOf(res)
+        if (target === 'remote') {
+          if (res.privateTracker || res.kind === 'nzb') continue
           let payloadId = res.link || null
           let payloadBase64 = null
-          if (route !== 'nzb' && res.kind !== 'nzb') {
-            const fetched = await clickedRowPayload(res).catch(() => ({ id: res.link || null }))
-            if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
-            else if (typeof fetched?.id === 'string') payloadId = fetched.id
-          }
+          const fetched = await clickedRowPayload(res).catch(() => ({ id: res.link || null }))
+          if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+          else if (typeof fetched?.id === 'string') payloadId = fetched.id
           const remotePayload = buildRemoteDownloadPayload({
             media: search?.media,
             episode: ep,
             result: res,
             payloadId,
             payloadBase64,
-            route: res.kind === 'nzb' ? 'nzb' : route
+            route: 'torrent'
           })
           const sent = await sendDownloadToRemote(remotePayload)
           if (sent?.ok) {
@@ -1861,16 +1887,17 @@
   function openExternal (url) {
     if (SUPPORTS.isTV) return
     if (!/^https?:\/\//i.test(String(url || ''))) return
-    window.open(url, '_blank', 'noreferrer,noopener')
+    COMMON.openURI(url)
     mirrorFor = null
   }
   $: { searchFoldKey; directFailure = null }
 
   // Never a TV, whatever its window's width: the remote's toolbar keeps the full Autoplay button.
-  $: mobileToolbar = $phoneWidth && !SUPPORTS.isTV
+  $: mobileToolbar = $phoneLayout && !SUPPORTS.isTV
   $: serverSlot = mobileToolbar && serverOptions.length > 1
 
   function episodeInput ({ target }) {
+    if (String(target.value ?? '').trim() === '') return
     const episode = Math.floor(Number(target.value))
     const episodeValue = episode > maxEpisode ? maxEpisode : episode
     if (episodeSearch === episodeValue) {
@@ -1884,9 +1911,39 @@
     }
   }
 
+  function episodeBlur ({ target }) {
+    if (String(target.value ?? '').trim() === '') {
+      target.value = episodeSearch ?? ''
+    }
+  }
+
+  function cancelOneShotAutoplay () {
+    if (!autoplayArmed) return
+    autoplayArmed = false
+    clearTimeout(timeoutHandle)
+  }
+
   function autoPlayToggle() {
-    $settings.rssAutoplay = !$settings.rssAutoplay
-    if ($settings.rssAutoplay) countdown = 5
+    if (autoplayOn) {
+      clearTimeout(timeoutHandle)
+      autoplayArmed = false
+      $settings.rssAutoplay = false
+    } else {
+      // Enable for new searches only — never auto-launch the currently open results list.
+      autoplayArmed = false
+      $settings.rssAutoplay = true
+    }
+  }
+
+  function onControlsPointerDown (e) {
+    // Tapping empty space in the header blurs any focused input or button so users can easily deselect on touch.
+    const active = document.activeElement
+    if (!active || active === document.body) return
+    const target = e.target
+    if (target instanceof Element && target.closest('input, textarea, button, [role="button"], .nd-panel')) return
+    if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.closest?.('.controls')) {
+      active.blur?.()
+    }
   }
 
   onDestroy(() => {
@@ -1906,7 +1963,8 @@
   })
 </script>
 <div bind:this={containerEl}>
-  <div class='controls w-full bg-very-dark position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10'>
+  <!-- svelte-ignore a11y-no-static-element-interactions -->
+  <div class='controls w-full bg-very-dark position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10' on:pointerdown={onControlsPointerDown}>
     <div class='d-flex align-items-center release-header-row'>
       <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
       <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 release-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
@@ -1931,18 +1989,23 @@
         <div class='position-absolute top-0 left-0 w-full h-full' style='background: var(--torrent-banner-gradient)' />
       </div>
     </div>
-    <div class='input-group mt-20 h-40 long-input z-11'>
-      <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+    <div class='input-group mt-20 h-40 long-input z-11 position-relative'>
+      <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none' />
       <input
         type='search'
-        class='form-control bg-dark-very-light pl-40 pr-30 rounded-3 h-40 text-truncate'
+        class='form-control bg-dark-very-light pl-40 pr-35 rounded-3 h-40 text-truncate release-filter-input'
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste} bind:value={searchText} />
+        placeholder={SUPPORTS.isTV ? 'Filter releases…' : WORDS.filterOrPaste} bind:value={searchText} on:focus={cancelOneShotAutoplay} />
+      {#if searchText}
+        <button type='button' class='release-filter-clear position-absolute z-10 d-flex align-items-center justify-content-center border-0 bg-transparent text-muted pointer' aria-label='Clear filter' use:click={() => { searchText = '' }}>
+          <X size='1.5rem' strokeWidth='2.5' />
+        </button>
+      {/if}
     </div>
     <!-- A phone (max-width 575px) wraps the toolbar to two rows. Several servers: the server chooser takes the wide first slot that
-         Autoplay has on a wider window, beside Episode and an icon-sized Autoplay; the tabs share the second row with the right-hand
+         Autoplay has on a wider window, beside Episode and a compact Autoplay; the tabs share the second row with the right-hand
          controls. One server: Episode, Autoplay and the right-hand controls share the first row, and the tabs get the whole second. -->
     <div class='toolbar-row d-flex flex-nowrap align-items-center mt-10' class:server-slot={serverSlot} use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
@@ -1950,21 +2013,23 @@
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap source-picker-wide' use:hoverTip={sourceTriggerTip}>
             <NestedDropdown direction='bottom' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-15 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
-                <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
+                <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
                 {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
-                <ChevronDown class='flex-shrink-0' size='1.6rem' />
+                <ChevronDown class='flex-shrink-0 text-muted' size='1.6rem' />
               </button>
             </NestedDropdown>
           </div>
         {/if}
         {#if !mobileToolbar}
-          <div class='d-flex align-items-center mr-5 autoplay-wrap'>
-            <Timer size='2.75rem' class='position-absolute z-10 pl-10 pointer-events-none {$settings.rssAutoplay ? `text-white` : `text-dark-light`}' />
-            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} use:click={() => autoPlayToggle()}>
-            <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
-              {#if $settings.rssAutoplay}
+          <div class='d-flex align-items-center mr-5 autoplay-wrap' use:hoverTip={autoplayCounting ? `Autoplay in ${countdown}s (click to cancel)` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'}>
+            <Timer size='2.4rem' class='position-absolute z-10 pl-10 pointer-events-none {autoplayOn ? `text-white` : `text-muted`}' />
+            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn {!autoplayOn ? `pl-15` : `px-25`}' class:bg-dark-very-light={!autoplayOn} class:active={autoplayOn} aria-pressed={autoplayOn} use:click={() => autoPlayToggle()}>
+            <span class:ml-20={!autoplayOn} class:ml-10={autoplayOn}>
+              {#if autoplayCounting}
                 Autoplay in {countdown}
+              {:else if autoplayOn}
+                Autoplay: on
               {:else}
                 Autoplay: off
               {/if}
@@ -1972,15 +2037,24 @@
             </button>
           </div>
         {/if}
-        <div class='d-flex align-items-center mr-5 episode-num-wrap' style='width: calc(5.2rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important'>
-          <Clapperboard size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <input type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
+        <div class='d-flex align-items-center position-relative mr-5 episode-num-wrap' style='width: calc(5.4rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important'>
+          <span class='ep-prefix position-absolute z-10 text-muted pointer-events-none' aria-hidden='true'>Ep</span>
+          <input type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-35 control' placeholder='1' step='1' value={episodeSearch} on:focus={cancelOneShotAutoplay} on:input={episodeInput} on:blur={episodeBlur} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
         {#if mobileToolbar}
-          <!-- Lit like the open tab (a plain lighter fill) while on, with the seconds left beside the icon; a held press shows its words. -->
-          <div class='d-flex align-items-center' use:hoverTip={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'}>
-            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!$settings.rssAutoplay} class:active={$settings.rssAutoplay} aria-pressed={$settings.rssAutoplay} aria-label={$settings.rssAutoplay ? `Autoplay in ${countdown}` : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
-              <Timer class='flex-shrink-0' size='1.8rem' />{#if $settings.rssAutoplay}<span class='autoplay-countdown'>{countdown}</span>{/if}
+          <!-- Lit like the open tab (a plain lighter fill) while on or counting down; toggling on applies to new searches only. -->
+          <div class='d-flex align-items-center' use:hoverTip={autoplayCounting ? `Autoplay in ${countdown}s (tap to cancel)` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'}>
+            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!autoplayOn} class:active={autoplayOn} aria-pressed={autoplayOn} aria-label={autoplayCounting ? `Autoplay in ${countdown}s, tap to cancel` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
+              {#if autoplayCounting}
+                <X class='flex-shrink-0' size='1.35rem' strokeWidth='2.5' />
+                <span class='autoplay-countdown'>{countdown}s</span>
+              {:else if autoplayOn}
+                <Play class='flex-shrink-0' size='1.35rem' />
+                <span class='autoplay-countdown'>Auto on</span>
+              {:else}
+                <Play class='flex-shrink-0 text-muted' size='1.35rem' />
+                <span class='autoplay-countdown text-muted'>Auto</span>
+              {/if}
             </button>
           </div>
         {/if}
@@ -2019,7 +2093,7 @@
               use:click={resetGroupPreference}
               aria-label={`Stop preferring ${groupPref?.group || 'this group'}`}
             >
-              <RotateCcw size='1.8rem' />
+              <PinOff size='1.65rem' />
             </button>
           </div>
         {/if}
@@ -2035,25 +2109,29 @@
             </button>
           </div>
         {/if}
-        <div class='d-flex align-items-center mr-5' title='Refresh'>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' aria-label='Refresh' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
+        <div class='d-flex align-items-center mr-5' title='Refresh' use:hoverTip={'Refresh results'}>
+          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' aria-label='Refresh' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.65rem' />{/if}</button>
         </div>
         {#if serverOptions.length > 1 && !mobileToolbar}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap' use:hoverTip={sourceTriggerTip}>
             <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-20 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
-                <Server size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
+                <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
                 {#if activeFetchingIds.length}<span class='source-fetching-dot' aria-hidden='true' />{/if}
+                <ChevronDown class='flex-shrink-0 text-muted' size='1.5rem' />
               </button>
             </NestedDropdown>
           </div>
         {/if}
-        <div class='d-flex align-items-center position-relative'>
+        <div class='d-flex align-items-center position-relative' use:hoverTip={`Quality: ${qualityLabel}`}>
           <NestedDropdown direction={mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
-            <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-20 control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn'>
-              <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' style='left: 0;' />
-              {qualityLabel}
+            <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light {mobileToolbar ? `px-10` : `pl-40 pr-15`} control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn' aria-label='Quality: {qualityLabel}'>
+              {#if !mobileToolbar}
+                <MonitorCog size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
+              {/if}
+              <span>{qualityLabel}</span>
+              <ChevronDown class='flex-shrink-0 text-muted' size='1.5rem' />
             </button>
           </NestedDropdown>
         </div>
@@ -2078,10 +2156,10 @@
         <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
         <div class='d-flex flex-wrap flex-shrink-0'>
           {#if directFailure.nzb}
-            <button type='button' class='btn btn-sm btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
           {:else if CLIENT_HELPS.has(directFailure.reason) && !SUPPORTS.isTV}
             <a
-              class='btn btn-sm btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
+              class='ui-btn ui-btn-primary ui-btn-sm text-decoration-none mr-5 mb-5 mb-sm-0'
               href='https://sabnzbd.org/downloads'
               target='_blank'
               rel='noreferrer noopener'
@@ -2123,10 +2201,10 @@
           {:else if errorResult.noSource}
             <div class='d-flex justify-content-center align-items-center flex-wrap gap-10 when-available'>
               {#if errorResult.offerDefaultInstall}
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={openExtensionPrompt}>Enable extension</button>
-                <button type='button' class='btn border-0' use:click={openExtensionsSettings}>Open Extensions</button>
+                <button type='button' class='ui-btn ui-btn-primary' use:click={openExtensionPrompt}>Enable extension</button>
+                <button type='button' class='ui-btn ui-btn-quiet' use:click={openExtensionsSettings}>Open Extensions</button>
               {:else}
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={openExtensionsSettings}>Open Extensions</button>
+                <button type='button' class='ui-btn ui-btn-primary' use:click={openExtensionsSettings}>Open Extensions</button>
               {/if}
             </div>
           {/if}
@@ -2253,7 +2331,7 @@
         </div>
       {/each}
     {/if}
-    {#if tab === 'usenet'}
+    {#if tab === 'usenet' && !SUPPORTS.isAndroid}
       {#if !usenetConfigured}
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
@@ -2340,59 +2418,65 @@
      user is about to leave the app for a file host we do not control, and that should be
      a decision, not a stray click. -->
 {#if mirrorFor}
-  <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
-       transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Direct download' use:onBody={() => { mirrorFor = null }}>
-    <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
-    <div class='mirror-box bg-very-dark rounded-3 p-20'>
-      <h4 class='font-weight-bold mb-5'>Direct download</h4>
-      <p class='font-size-12 text-muted mb-10 text-truncate' title={mirrorFor.title} data-tip-overflow>{mirrorFor.title}</p>
-      <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
-        <div class='font-weight-bold mb-5 d-flex align-items-center'>
-          <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
-          These open in your browser
+  <DialogShell
+    modalShow={true}
+    zIndex={100010}
+    maxWidth='46rem'
+    ariaLabel='Direct download'
+    scrimLabel='Close'
+    onScrimClick={() => { mirrorFor = null }}
+  >
+    <div use:dialogBack={() => { mirrorFor = null }}>
+      <div class='font-size-18 font-weight-semi-bold dialog-title mb-5'>Direct download</div>
+      <div class='font-size-13 text-muted text-truncate mb-15' title={mirrorFor.title} data-tip-overflow>{mirrorFor.title}</div>
+      <div class='mirror-warn d-flex align-items-start mb-15 font-size-13'>
+        <AlertTriangle size='1.55rem' class='mirror-warn-icon flex-shrink-0' />
+        <div class='mw-0'>
+          <div class='font-weight-semi-bold text-white'>Opens in your browser</div>
+          <div class='text-muted mt-2'>Third-party sites. Watch for fake download buttons and installers.</div>
         </div>
-        <div class='text-muted'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
       {#if !mirrors.length}
-        <p class='text-muted font-size-13'>No direct downloads found.</p>
+        <div class='text-muted font-size-13 dialog-body'>No direct downloads found for this release.</div>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
-            <button data-focus-tier='flat' type='button' class='mirror-item rounded-2 px-15 py-10' use:click={() => openExternal(m.url)}>
-              <span class='font-weight-semi-bold'>{m.label}</span>
-              <span class='font-size-11 text-muted text-truncate'>{m.url}</span>
+            <button data-focus-tier='flat' type='button' class='mirror-item' use:click={() => openExternal(m.url)}>
+              <div class='d-flex flex-column mw-0 flex-1'>
+                <span class='font-weight-semi-bold text-white text-truncate'>{m.label}</span>
+                <span class='font-size-12 text-muted text-truncate'>{m.url}</span>
+              </div>
+              <ExternalLink size='1.5rem' class='text-muted flex-shrink-0' />
             </button>
           {/each}
         </div>
       {/if}
-      <div class='d-flex flex-wrap justify-content-end mt-15' style='gap: 0.6rem;'>
-        <!--
-          The manual route: the release's own listing page, where the user can
-          read the description, the file list and the comments, and take a link from there.
-        -->
+      <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
+        <button type='button' class='ui-btn ui-btn-quiet' use:click={() => { mirrorFor = null }}>Close</button>
         {#if releasePageUrl(mirrorFor)}
-          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex align-items-center' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
-            <ExternalLink size='1.5rem' class='mr-5' />
-            Open its page on the site
+          <button type='button' class='ui-btn ui-btn-primary' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
+            <ExternalLink size='1.5rem' />
+            <span>Open listing page</span>
           </button>
         {/if}
-        <button type='button' class='btn bg-dark-very-light border-0 text-white' use:click={() => { mirrorFor = null }}>Close</button>
       </div>
     </div>
-  </div>
+  </DialogShell>
 {/if}
 
 {#if groupModalOpen}
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='All episodes from {groupModalName}' use:onBody={closeGroupModal}>
-    <button type='button' class='mirror-scrim' aria-label='Close' on:click={closeGroupModal}></button>
-    <div class='mirror-box group-eps-box bg-very-dark rounded-3 p-20 d-flex flex-column'>
-      <div class='d-flex align-items-center justify-content-between mb-5'>
-        <h4 class='font-weight-bold mb-0'>All episodes from {groupModalName}</h4>
-        <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close' on:click={closeGroupModal}>
-          <X size='1.5rem' />
-        </button>
-      </div>
+  <DialogShell
+    modalShow={true}
+    zIndex={100010}
+    maxWidth='56rem'
+    flexColumn={true}
+    overflowHidden={true}
+    ariaLabel='All episodes from {groupModalName}'
+    scrimLabel='Close'
+    onScrimClick={closeGroupModal}
+  >
+    <div class='d-flex flex-column mw-0 flex-1 overflow-hidden' use:dialogBack={closeGroupModal}>
+      <div class='font-size-18 font-weight-semi-bold dialog-title mb-5'>All episodes from {groupModalName}</div>
       <div class='d-flex flex-wrap align-items-center justify-content-between mb-10 font-size-12 text-muted' style='gap: 0.6rem;'>
         <span>
           {#if groupModalLoading}
@@ -2402,8 +2486,8 @@
           {/if}
         </span>
         <div class='d-flex align-items-center' style='gap: 0.5rem;'>
-          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-10 font-size-12' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
-          <button type='button' class='btn bg-dark-very-light border-0 text-white btn-sm py-0 px-10 font-size-12' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
+          <button type='button' class='ui-btn ui-btn-quiet group-eps-chip-btn' disabled={groupModalQueueing || !groupEpisodeItems.length} on:click={selectAllGroupEpisodes}>Select all</button>
+          <button type='button' class='ui-btn ui-btn-quiet group-eps-chip-btn' disabled={groupModalQueueing || !groupSelectedEps.size} on:click={clearGroupEpisodesSelection}>Clear</button>
         </div>
       </div>
       <div class='group-eps-list d-flex flex-column overflow-y-auto mb-15' style='gap: 0.4rem;'>
@@ -2433,11 +2517,11 @@
           </div>
         {/each}
       </div>
-      <div class='d-flex flex-wrap align-items-center justify-content-end' style='gap: 0.6rem;'>
-        <button type='button' class='btn bg-dark-very-light border-0 text-white' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
+      <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap gap-10'>
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={groupModalQueueing} on:click={closeGroupModal}>Close</button>
         <button
           type='button'
-          class='btn btn-secondary text-dark font-weight-bold border-0'
+          class='ui-btn ui-btn-primary'
           disabled={groupModalQueueing || !groupSelectedEps.size}
           on:click={downloadSelectedGroupEpisodes}
         >
@@ -2449,7 +2533,7 @@
         </button>
       </div>
     </div>
-  </div>
+  </DialogShell>
 {/if}
 
 <style>
@@ -2459,86 +2543,113 @@
     position: relative;
   }
 
-  .mirror-layer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 100010;
-    white-space: normal;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .mirror-scrim {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    border: 0;
-    padding: 0;
-    background: hsla(var(--black-color-hsl), 0.7);
-  }
-  .mirror-box {
-    position: relative;
-    width: min(52rem, calc(100vw - 4rem));
-    max-height: calc(100vh - 6rem);
-    overflow-y: auto;
-    border: 0.1rem solid hsla(var(--white-color-hsl), 0.12);
-    box-shadow: 0 1.2rem 3rem hsla(var(--black-color-hsl), 0.6);
-  }
-  .group-eps-box {
-    width: min(64rem, calc(100vw - 4rem));
-  }
   .group-eps-list {
     max-height: 52vh;
+  }
+  .group-eps-chip-btn {
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 1rem;
+    --ui-btn-font-size: 1.2rem;
+    min-height: 2.8rem !important;
+    padding: 0 1rem !important;
   }
   .group-ep-row {
     background: var(--dark-color-very-light);
     border: 0;
     transition: background-color 0.14s ease;
   }
-  .group-ep-row:hover {
-    background: var(--gray-color-light);
+  @media (hover: hover) {
+    .group-ep-row:hover {
+      background: var(--gray-color-light);
+    }
   }
-  /* Amber, not red: this is a caution about where the link goes, not an error. */
+  /* Calm borderless caution block matching Design Canvas surfaces; amber icon only. */
   .mirror-warn {
-    background: hsla(var(--warning-color-hsl), 0.16);
-    border: 0.1rem solid hsla(var(--warning-color-hsl), 0.42);
+    gap: 1rem;
+    padding: 1.1rem 1.3rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.05);
+    line-height: 1.4;
+  }
+  :global(.mirror-warn-icon) {
+    color: var(--warning-color);
+    margin-top: 0.15rem;
+  }
+  .mt-2 {
+    margin-top: 0.2rem;
   }
   .mirror-list {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 0.6rem;
   }
   .mirror-item {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.15rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
     width: 100%;
+    padding: 1rem 1.2rem;
     text-align: left;
     border: 0;
-    background: var(--dark-color-very-light);
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.06);
     color: inherit;
     cursor: pointer;
     min-width: 0;
+    transition: background-color 0.14s ease;
   }
-  .mirror-item:hover {
-    background: hsla(var(--white-color-hsl), 0.1);
-  }
-  .mirror-item span:last-child {
-    max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+  @media (hover: hover) {
+    .mirror-item:hover {
+      background: var(--gray-color-light);
+    }
   }
   .unavailable {
     opacity: 0.6;
   }
 
+  .controls {
+    isolation: isolate;
+    user-select: none;
+  }
+  .controls input {
+    user-select: text;
+  }
+  .release-filter-input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none !important;
+  }
+  .pr-35 {
+    padding-right: 3.4rem !important;
+  }
+  .release-filter-clear {
+    right: 0.4rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2.8rem;
+    height: 2.8rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  @media (hover: hover) {
+    .release-filter-clear:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  .ep-prefix {
+    left: 1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .pl-35 {
+    padding-left: 3.3rem !important;
+  }
+  .quality-picker-btn {
+    gap: 0.4rem;
+  }
   .toolbar-row {
     container-type: inline-size;
     row-gap: 0.5rem;
@@ -2684,9 +2795,13 @@
   .raw-head-cell.num {
     justify-content: flex-end;
   }
-  .raw-head-cell.sorted,
-  .raw-head-cell:hover {
+  .raw-head-cell.sorted {
     color: hsl(var(--white-color-hsl));
+  }
+  @media (hover: hover) {
+    .raw-head-cell:hover {
+      color: hsl(var(--white-color-hsl));
+    }
   }
   /* Native Android TV Tier 2/4 focus on release toolbar buttons, section tabs, and raw table header sort controls. */
   :global(:root.tv) .section-tabs {
@@ -2714,6 +2829,8 @@
   :global(:root.gamepad-nav) .long-input:focus-within :global(svg) {
     color: hsla(var(--white-color-hsl), 0.88) !important;
   }
+  :global(:root.tv) .episode-num-wrap:focus-within .ep-prefix,
+  :global(:root.gamepad-nav) .episode-num-wrap:focus-within .ep-prefix,
   :global(:root.tv) .autoplay-wrap:focus-within :global(svg),
   :global(:root.tv) .episode-num-wrap:focus-within :global(svg),
   :global(:root.tv) .toolbar-row button.form-control:focus :global(svg),
@@ -2806,8 +2923,10 @@
     cursor: pointer;
     scale: 1 !important;
   }
-  .swr-refresh-dismiss:hover {
-    color: hsl(var(--white-color-hsl));
+  @media (hover: hover) {
+    .swr-refresh-dismiss:hover {
+      color: hsl(var(--white-color-hsl));
+    }
   }
 
   .ext-progress-banner {
@@ -2833,6 +2952,16 @@
     transition: width 280ms ease-out;
   }
 
+  :global(:root.phone) .ep-prefix {
+    left: 9px;
+    font-size: 12px;
+  }
+  :global(:root.phone) .pl-35 {
+    padding-left: 30px !important;
+  }
+  :global(:root.phone) .autoplay-countdown {
+    font-size: 12px;
+  }
   :global(:root.phone) .controls {
     background: var(--phone-bg, var(--dark-color)) !important;
     padding: calc(12px + var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px)) !important;
@@ -2865,15 +2994,6 @@
     min-height: 36px;
     padding-top: 6px;
     padding-bottom: 6px;
-  }
-  :global(:root.phone) .mirror-box {
-    width: calc(100vw - 24px);
-    max-height: calc(100vh - 24px - var(--safe-area-top, 0px) - max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
-    max-height: calc(100dvh - 24px - var(--safe-area-top, 0px) - max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
-    padding: 16px !important;
-  }
-  :global(:root.phone) .mirror-box .btn {
-    min-height: 36px;
   }
   :global(:root.phone) .group-eps-list {
     flex: 1 1 auto;
@@ -2976,7 +3096,8 @@
       height: var(--input-height);
     }
     .quality-picker-btn {
-      padding-right: 1.2rem !important;
+      padding-left: 1rem !important;
+      padding-right: 0.8rem !important;
     }
     .release-body {
       padding-left: 1.4rem !important;
@@ -3057,7 +3178,9 @@
     text-overflow: ellipsis;
   }
   .dest-seg.active { background: var(--gray-color-light); color: hsl(var(--white-color-hsl)); }
-  .dest-seg:not(.active):hover { background: hsla(var(--white-color-hsl), 0.06); color: hsl(var(--white-color-hsl)); }
+  @media (hover: hover) {
+    .dest-seg:not(.active):hover { background: hsla(var(--white-color-hsl), 0.06); color: hsl(var(--white-color-hsl)); }
+  }
   :global(:root:not(.tv):not(.gamepad-nav)) .dest-seg:focus-visible { outline: 2px solid var(--white-color); outline-offset: 1px; box-shadow: none !important; }
   @media (max-width: 480px) {
     .dest-label { display: none; }
@@ -3095,18 +3218,15 @@
     min-width: 0;
     max-width: none;
   }
-  /* A phone's Autoplay: a field-height square with only the timer while off, the seconds beside it while on. */
+  /* A phone's Autoplay: clear Play icon + Auto label while off, countdown seconds while on. */
   .autoplay-compact {
     width: auto;
     min-width: var(--input-height);
-    padding: 0 1rem;
-    gap: 0.5rem;
-  }
-  .autoplay-compact:not(.active) {
-    width: var(--input-height);
-    padding: 0;
+    padding: 0 0.9rem;
+    gap: 0.45rem;
   }
   .autoplay-countdown {
+    font-size: 1.25rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }

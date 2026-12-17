@@ -296,8 +296,8 @@
         {/each}
       </div>
       <div class='d-flex gap-10'>
-        <button type='button' class='btn bg-dark-very-light border-0 text-white' use:click={openManageFromTvPicker}>Manage profiles</button>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0' use:click={close}>Continue</button>
+        <button type='button' class='ui-btn ui-btn-quiet' use:click={openManageFromTvPicker}>Manage profiles</button>
+        <button type='button' class='ui-btn ui-btn-primary' use:click={close}>Continue</button>
       </div>
     </div>
   {:else}

@@ -211,8 +211,8 @@
   </div>
 </SettingCard>
 {/if}
-<!-- An Android TV only plays (owner rule R528, review of 4 Dec): there is no choice to make. -->
-{#if !SUPPORTS.isTV}
+<!-- Android (Phone & TV) always plays on tap; desktop chooses between download and play right away. -->
+{#if !SUPPORTS.isAndroid}
   <SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
     <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='What a click does' options={CLICK_ACTION_OPTIONS} bind:value={settings.torrentClickAction} />
   </SettingCard>
@@ -227,7 +227,7 @@
       <div class='input-group flex-nowrap mw-full'>
         <input id='torrent-provider-{i}' type='text' class='form-control mw-0 bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
         <div class='input-group-append'>
-          <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
+          <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='ui-btn ui-btn-danger text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
         </div>
       </div>
     {/each}
@@ -448,7 +448,7 @@
                                     <button
                                         type='button'
                                         aria-label='Remove option'
-                                        class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'
+                                        class='ui-btn ui-btn-danger input-group-append text-nowrap'
                                         on:click={() => {
                                           const current = [...currentValues]
                                           current.splice(i, 1)

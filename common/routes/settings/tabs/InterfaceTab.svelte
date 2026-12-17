@@ -79,7 +79,7 @@
   <div class='scale-row d-flex align-items-center mw-full'>
     <input class='scale-slider' type='range' id='ui-scale' aria-label='Interface scale' min='0.5' max='2' step='0.05' style='--range-pct: {Math.round(((settings.uiScale - 0.5) / 1.5) * 100)}%;' bind:value={settings.uiScale} on:change={() => setScale()}/>
     <span class='scale-val font-size-12 text-nowrap flex-shrink-0'>{Math.round(settings.uiScale * 100)}%</span>
-    <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-sm btn-secondary scale-reset flex-shrink-0 d-inline-flex align-items-center justify-content-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.4rem' /><span class='ml-5'>Reset</span></button>
+    <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='ui-btn ui-btn-quiet ui-btn-sm scale-reset flex-shrink-0 text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.4rem' /><span>Reset</span></button>
   </div>
 </SettingCard>
 
@@ -248,7 +248,7 @@
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
         <input id='rss-feed-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
-          <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
+          <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='ui-btn ui-btn-danger input-group-append text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
         </div>
       </div>
     {/each}
@@ -283,7 +283,7 @@
         <div class='position-relative mw-0'>
           <CustomDropdown id={`tag-is-${i}`} label='Tags' searchable options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
         </div>
-        <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
+        <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='ui-btn ui-btn-danger text-nowrap'><Trash2 size='1.8rem' /><span>Remove</span></button>
       </div>
     {/each}
     <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='ui-btn ui-btn-primary'><span>Add Section</span></button>

@@ -1,0 +1,254 @@
+{
+  "nodes": [
+    {
+      "id": "grp-ext",
+      "type": "group",
+      "x": 20,
+      "y": -640,
+      "width": 1120,
+      "height": 300,
+      "label": "External APIs",
+      "color": "4"
+    },
+    {
+      "id": "ext-anilist",
+      "type": "text",
+      "x": 60,
+      "y": -580,
+      "width": 320,
+      "height": 210,
+      "text": "### AniList & MAL\n- AniList GraphQL primary lists & sync\n- System-browser OAuth (`shiru://`)\n- MAL pages backup when AniList is down\n- See [[Active Owner Rules]]"
+    },
+    {
+      "id": "ext-ext",
+      "type": "text",
+      "x": 420,
+      "y": -580,
+      "width": 320,
+      "height": 210,
+      "text": "### Opt-In Extensions\n- Zero built-in scrapers on fresh install\n- Post-login opt-in (`shiru-extensions`)\n- SeaDex trusted releases & `.list.json` v2\n- See [[Extension Release List Protocol]]"
+    },
+    {
+      "id": "ext-art",
+      "type": "text",
+      "x": 780,
+      "y": -580,
+      "width": 320,
+      "height": 210,
+      "text": "### Artwork & Trackers\n- AniZip, TVDB, AniSkip, Jimaku subs\n- Public WebTorrent WSS trackers\n- STUN fallback for direct WebRTC\n- See [[Services & Edge Relays]]"
+    },
+    {
+      "id": "grp-clients",
+      "type": "group",
+      "x": -780,
+      "y": -120,
+      "width": 480,
+      "height": 620,
+      "label": "Native Shells",
+      "color": "5"
+    },
+    {
+      "id": "shell-win",
+      "type": "text",
+      "x": -740,
+      "y": -60,
+      "width": 400,
+      "height": 230,
+      "text": "### Windows Desktop (`electron/`)\n- Electron 45 + zero-copy `vendor/electron-libmpv`\n- Built-in Remote Companion Host & LAN Sync\n- PC-only Usenet (`PAR2`), Syncplay, Discord RPC\n- Free Ed25519 update checks — [[Update Signing]]"
+    },
+    {
+      "id": "shell-and",
+      "type": "text",
+      "x": -740,
+      "y": 230,
+      "width": 400,
+      "height": 230,
+      "text": "### Android Phone & TV (`capacitor/`)\n- Native `MpvPlayer.kt` & `RemoteDiscovery.java`\n- Phone: direct WebTorrent, PiP, `ShiruOffline/`\n- TV: stream-only (`R528`), D-pad, PC offload\n- See [[Testing & Live Verification]]"
+    },
+    {
+      "id": "grp-core",
+      "type": "group",
+      "x": 20,
+      "y": -120,
+      "width": 1120,
+      "height": 620,
+      "label": "Shared Core (common/)",
+      "color": "6"
+    },
+    {
+      "id": "core-meta",
+      "type": "text",
+      "x": 60,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### Lists & My Calendar\n- Signed-out first-class local lists & notes\n- Today, Airing, Behind, Continue rows\n- **My calendar** (`WeekSchedulePage`)\n- See [[Product Overview]]"
+    },
+    {
+      "id": "core-rank",
+      "type": "text",
+      "x": 420,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### Worker & Local Ranking\n- 76 pure ES modules in `seasonal/grab/`\n- Fixed `Last used -> Curated Best -> Best`\n- Re-orders locally with zero re-fetch\n- See [[Release Ranking & Playback]]"
+    },
+    {
+      "id": "core-sync",
+      "type": "text",
+      "x": 780,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### Sync & Companion\n- Watch Together relay + P2P + TURN\n- Syncplay client & LAN UDP 41236 CRDT\n- Tailscale failover + metered guard\n- See [[Media Sync & Networking.canvas]]"
+    },
+    {
+      "id": "core-ui",
+      "type": "text",
+      "x": 60,
+      "y": 230,
+      "width": 500,
+      "height": 230,
+      "text": "### Svelte UI & Design System\n- 4-layer CSS in `common/styles/{tokens,themes,primitives,platforms}.css`\n- Dark & AMOLED themes, outline-less `.ui-btn*` primitives, `NOTE_HUES`\n- Live UI Kit (`DesignCanvasScene.svelte`) & WebView 80-110 guards\n- See [[Design Canvas]]"
+    },
+    {
+      "id": "core-lib",
+      "type": "text",
+      "x": 600,
+      "y": 230,
+      "width": 500,
+      "height": 230,
+      "text": "### Library, Downloads & AutoGrab\n- Personal Library (`common/modules/library/`) keeps finished files\n- `client/` WebTorrent + rarest-first seeding (limit 10, `R292`)\n- Always-on dangerous executable blocker (`R138`) & pack extract\n- See [[Release & Playback Pipeline.canvas]]"
+    },
+    {
+      "id": "grp-edge",
+      "type": "group",
+      "x": 1440,
+      "y": -120,
+      "width": 480,
+      "height": 620,
+      "label": "Edge & Home Services",
+      "color": "2"
+    },
+    {
+      "id": "edge-cf",
+      "type": "text",
+      "x": 1480,
+      "y": -60,
+      "width": 400,
+      "height": 230,
+      "text": "### Cloudflare Workers\n- `watch-worker` (`wss://watch.anithing.moe`)\n- `signal-worker` (`wss://signal.anithing.moe`)\n- `artwork-worker` (`https://artwork.anithing.moe`)\n- Control & artwork only — zero media proxied"
+    },
+    {
+      "id": "edge-turn",
+      "type": "text",
+      "x": 1480,
+      "y": 230,
+      "width": 400,
+      "height": 230,
+      "text": "### TURN & 6 NAS Backends\n- Go `turn-server/` (`shiru-turn`, RFC 5766)\n- PC Remote Companion Host (HTTP 206 + SSE)\n- Jellyfin, Emby, Plex, Komga, Kavita, WebDAV\n- See [[Services & Edge Relays]]"
+    },
+    {
+      "id": "grp-ops",
+      "type": "group",
+      "x": 20,
+      "y": 720,
+      "width": 1120,
+      "height": 300,
+      "label": "Verification & Wiki",
+      "color": "3"
+    },
+    {
+      "id": "ops-tests",
+      "type": "text",
+      "x": 60,
+      "y": 780,
+      "width": 500,
+      "height": 200,
+      "text": "### 4-Tier Verification\n- Fast Node & guards: `pnpm test` (251/251)\n- Offline Electron + `libmpv`: `pnpm test:e2e`\n- Android JUnit & physical `pnpm test:hardware`\n- See [[Testing & Live Verification]] & [[Daytona & Foundation Tooling]]"
+    },
+    {
+      "id": "ops-wiki",
+      "type": "text",
+      "x": 600,
+      "y": 780,
+      "width": 500,
+      "height": 200,
+      "text": "### Wiki Start & Governance\n- Hub: [[Shiru Wiki]] · Seams: [[Repository & Code Seams]]\n- Rules: [[Active Owner Rules]] · Archive: [[Decisions Log]]\n- Live state: [[Current State]] · Follow-ups: [[Open Work]]\n- Shell guide: [[Windows Machine & Shell Pitfalls]]"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-anilist-meta",
+      "fromNode": "ext-anilist",
+      "fromSide": "bottom",
+      "toNode": "core-meta",
+      "toSide": "top",
+      "label": "GraphQL / OAuth"
+    },
+    {
+      "id": "e-ext-rank",
+      "fromNode": "ext-ext",
+      "fromSide": "bottom",
+      "toNode": "core-rank",
+      "toSide": "top",
+      "label": "source.list v2"
+    },
+    {
+      "id": "e-art-sync",
+      "fromNode": "ext-art",
+      "fromSide": "bottom",
+      "toNode": "core-sync",
+      "toSide": "top",
+      "label": "Art / STUN"
+    },
+    {
+      "id": "e-win-meta",
+      "fromNode": "shell-win",
+      "fromSide": "right",
+      "toNode": "core-meta",
+      "toSide": "left",
+      "label": "Electron IPC"
+    },
+    {
+      "id": "e-and-ui",
+      "fromNode": "shell-and",
+      "fromSide": "right",
+      "toNode": "core-ui",
+      "toSide": "left",
+      "label": "Capacitor Bridge"
+    },
+    {
+      "id": "e-sync-cf",
+      "fromNode": "core-sync",
+      "fromSide": "right",
+      "toNode": "edge-cf",
+      "toSide": "left",
+      "label": "WSS Relay / P2P"
+    },
+    {
+      "id": "e-lib-turn",
+      "fromNode": "core-lib",
+      "fromSide": "right",
+      "toNode": "edge-turn",
+      "toSide": "left",
+      "label": "HTTP 206 / TURN"
+    },
+    {
+      "id": "e-ui-tests",
+      "fromNode": "core-ui",
+      "fromSide": "bottom",
+      "toNode": "ops-tests",
+      "toSide": "top",
+      "label": "Guards & E2E"
+    },
+    {
+      "id": "e-lib-wiki",
+      "fromNode": "core-lib",
+      "fromSide": "bottom",
+      "toNode": "ops-wiki",
+      "toSide": "top",
+      "label": "Rules & State"
+    }
+  ]
+}

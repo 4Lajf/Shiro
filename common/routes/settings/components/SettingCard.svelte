@@ -241,4 +241,40 @@
       }
     }
   }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .setting-card {
+      padding: 8px 12px !important;
+      margin-bottom: 6px !important;
+    }
+    :global(:root.phone) .setting-card .setting-copy {
+      margin-bottom: 6px;
+    }
+    :global(:root.phone) .setting-card .setting-copy > .font-size-16 {
+      font-size: 13.5px !important;
+      line-height: 18px !important;
+    }
+    :global(:root.phone) .setting-card .setting-copy > .text-muted {
+      font-size: 11.5px !important;
+      line-height: 15px !important;
+      margin-top: 1px;
+    }
+    :global(:root.phone) .setting-below {
+      margin-top: 8px;
+    }
+    @container (min-width: 440px) {
+      :global(:root.phone) .setting-card:not(.stacked):not(.has-below),
+      :global(:root.phone) .setting-head {
+        flex-direction: row;
+        align-items: center;
+      }
+      :global(:root.phone) .setting-card:not(.stacked):not(.has-below) > .setting-copy,
+      :global(:root.phone) .setting-head > .setting-copy {
+        margin-bottom: 0;
+      }
+      :global(:root.phone) .setting-control {
+        width: 210px;
+        margin-left: 16px;
+      }
+    }
+  }
 </style>

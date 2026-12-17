@@ -49,7 +49,7 @@
   }
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone) .banner-shell {
-      height: clamp(220px, 68vh, 270px);
+      height: clamp(196px, 54vh, 232px);
     }
   }
 </style>

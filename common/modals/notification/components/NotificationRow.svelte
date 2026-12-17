@@ -139,9 +139,9 @@
         You're at <b>Episode {media?.mediaListEntry?.progress}</b>
       {/if}
     </p>
-    <button type='button' class='continue-button btn btn-secondary text-dark font-weight-bold shadow-none border-0 d-flex align-items-center' use:click={handlePromptPlay}>
-      <Play class='mr-5' fill='currentColor' size='1.3rem' />
-      Continue anyway
+    <button type='button' class='continue-button ui-btn ui-btn-primary' use:click={handlePromptPlay}>
+      <Play fill='currentColor' size='1.3rem' />
+      <span>Continue anyway</span>
     </button>
   </div>
 </div>

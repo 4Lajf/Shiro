@@ -128,7 +128,7 @@
         use:click={markAllAsRead}
       >
         <MailCheck strokeWidth='2.2' size='1.5rem' />
-        <span>Mark all read</span>
+        <span>Mark all as read</span>
       </button>
     {/if}
     <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square d-flex align-items-center justify-content-center rounded flex-shrink-0 mr-20 mr-md-0 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>

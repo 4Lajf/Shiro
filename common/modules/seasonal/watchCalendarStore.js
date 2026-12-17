@@ -20,6 +20,15 @@ export const visiblePlansByMedia = writable(/** @type {Map<number, any>} */ (new
 /** Whether the signed-in AniList account's lists have loaded (`Helper.hasUserListData`). */
 export const aniListsReady = writable(false)
 
+/** Whether the signed-in MyAnimeList account's lists have loaded (`Helper.hasUserListData`). */
+export const malListsReady = writable(false)
+
+/**
+ * Unresolved concurrent offline schedule conflicts detected during LAN or Remote Host merges.
+ * Each item: `{ planId, mediaId, kind: 'edit' | 'delete', local, remote, winner, detectedAt }`.
+ */
+export const calendarConflicts = writable(/** @type {any[]} */ ([]))
+
 /** Whether a show has a schedule visible on this device. @param {number | string | null | undefined} mediaId */
 export function hasWatchPlan (mediaId) {
   const id = Number(mediaId)
@@ -45,4 +54,35 @@ export function openWatchPlanEditor (opts = {}) {
 
 export function closeWatchPlanEditor () {
   watchPlanEditorState.set(null)
+}
+
+/**
+ * Cycle-free bridge populated by `watchCalendar.js` so `remoteServer/client.js` and `hostBridge.js`
+ * can sync `watchCalendar` without pulling `anime.js` / `sections.js` ahead of `settings.js`.
+ */
+const pendingChangeListeners = new Set()
+export const calendarSyncBridge = {
+  /** @type {() => any} */
+  getSnapshot: () => null,
+  /** @type {(incoming: any) => boolean} */
+  applyRemote: () => false,
+  /** @type {(resets: any) => number} */
+  clearSeenRatios: () => 0,
+  /** @type {(fn: (e: { source: string }) => void) => () => void} */
+  onChange: (fn) => {
+    if (typeof fn !== 'function') return () => {}
+    pendingChangeListeners.add(fn)
+    return () => pendingChangeListeners.delete(fn)
+  },
+  /** @param {{ getSnapshot: () => any, applyRemote: (incoming: any) => boolean, clearSeenRatios: (resets: any) => number, onChange: (fn: any) => () => void }} impl */
+  bind (impl) {
+    this.getSnapshot = impl.getSnapshot
+    this.applyRemote = impl.applyRemote
+    this.clearSeenRatios = impl.clearSeenRatios
+    this.onChange = impl.onChange
+    for (const fn of [...pendingChangeListeners]) {
+      pendingChangeListeners.delete(fn)
+      try { impl.onChange(fn) } catch {}
+    }
+  }
 }

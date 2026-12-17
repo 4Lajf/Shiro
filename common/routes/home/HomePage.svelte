@@ -97,7 +97,7 @@
 
 <style>
   @media (min-width: 769px) {
-    .home-body {
+    :global(:root:not(.phone)) .home-body {
       padding-left: var(--sidebar-minimised);
     }
   }

@@ -10,22 +10,18 @@ body:
       description: The operating system you are running the app on.
       options:
         - Windows
-        - Linux (X11)
-        - Linux (Wayland)
-        - macOS (Intel)
-        - macOS (Apple Silicon)
-        - Android (arm64-v8a)
-        - Android (armeabi-v7a)
-        - Android (x86)
-        - Android (universal)
+        - Android Phone (arm64-v8a / armeabi-v7a / universal)
+        - Android TV (arm64-v8a / armeabi-v7a / universal)
+        - Linux (source-only / untested)
+        - macOS (source-only / untested)
     validations:
       required: true
 
   - type: input
     attributes:
       label: App Version
-      description: The version you're currently using (e.g., v6.0.0). Find this at the bottom of the settings menu, or on Android under Settings > App tab. Please provide the full version number, not "latest".
-      placeholder: v6.0.0
+      description: The version you're currently using (e.g., v6.8.0-beta.2). Find this at the bottom of the settings menu, or on Android under Settings > App tab. Please provide the full version number, not "latest".
+      placeholder: v6.8.0-beta.2
     validations:
       required: true
 
@@ -90,11 +86,9 @@ body:
       label: Checklist
       description: Let's make sure this report is valid.
       options:
-        - label: I am using the [latest stable](https://github.com/4Lajf/Shiru/releases/latest) version of the app.
-          required: true
-        - label: I have searched the [frequently asked questions](https://github.com/RockinChaos/Shiru/wiki/faq) and did not find a fix.
-          required: true
-        - label: I have searched the [issue tracker](https://github.com/4Lajf/Shiru/issues) and confirmed this bug has not been reported before.
+        - label: I am using the latest build or [release](https://github.com/4Lajf/Shiru/releases) of this fork.
+          required: false
+        - label: I have checked the [Shiru Wiki](https://github.com/4Lajf/Shiru/blob/master/docs/00%20-%20Start/Shiru%20Wiki.md) and the [issue tracker](https://github.com/4Lajf/Shiru/issues) and confirmed this bug has not been reported before.
           required: true
         - label: I ticked all of these boxes without actually reading them.
           required: false

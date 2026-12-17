@@ -1,0 +1,247 @@
+{
+  "nodes": [
+    {
+      "id": "grp-cloud",
+      "type": "group",
+      "x": 20,
+      "y": -640,
+      "width": 740,
+      "height": 300,
+      "label": "Edge Relays",
+      "color": "4"
+    },
+    {
+      "id": "cloud-w2g",
+      "type": "text",
+      "x": 60,
+      "y": -580,
+      "width": 310,
+      "height": 210,
+      "text": "### W2G & Signal Workers\n- `watch-worker` (`wss://watch.anithing.moe`)\n- Durable Object rooms + WebSocket hibernation\n- Auto failover to `signal-worker` + 3 trackers\n- Zero media traffic — [[Services & Edge Relays]]"
+    },
+    {
+      "id": "cloud-turn",
+      "type": "text",
+      "x": 410,
+      "y": -580,
+      "width": 310,
+      "height": 210,
+      "text": "### Go TURN (`turn-server/`)\n- Single-binary `shiru-turn` (RFC 5766)\n- Stateless HMAC-SHA1 shared with `watch-worker`\n- SSRF/LAN IP guard + 40 Mbps cap\n- Strict NAT / 5G CGNAT direct file relay"
+    },
+    {
+      "id": "grp-endpoints",
+      "type": "group",
+      "x": -780,
+      "y": -120,
+      "width": 480,
+      "height": 620,
+      "label": "Mobile & TV Clients",
+      "color": "5"
+    },
+    {
+      "id": "dev-phone",
+      "type": "text",
+      "x": -740,
+      "y": -60,
+      "width": 400,
+      "height": 230,
+      "text": "### Android Phone\n- Full-screen `TvRemoteModal` + `Browse & Cast`\n- Save next 3 offline (`ShiruOffline/` + `.ass`)\n- Auto Tailscale failover when leaving Wi-Fi\n- Metered guard blocks cellular prefetch"
+    },
+    {
+      "id": "dev-tv",
+      "type": "text",
+      "x": -740,
+      "y": 230,
+      "width": 400,
+      "height": 230,
+      "text": "### Android TV (`R528`)\n- Stream-only by default (no local downloads)\n- Pairs via `shiru://pair` + mDNS + Native SSE\n- Triggers `202 Accepted` download offload to PC\n- Uploads `PixelCopy` PNG + receives direct cast"
+    },
+    {
+      "id": "grp-pc",
+      "type": "group",
+      "x": 20,
+      "y": -120,
+      "width": 1120,
+      "height": 620,
+      "label": "Shiru PC Sync Hub",
+      "color": "6"
+    },
+    {
+      "id": "pc-w2g",
+      "type": "text",
+      "x": 60,
+      "y": -60,
+      "width": 310,
+      "height": 230,
+      "text": "### Watch Together (`w2g/`)\n- 0-P2P primary relay (`0 ms` frame-step)\n- Signed host handoff + 10 s vanish transfer\n- 30-min ephemeral download TTL (`R536`)\n- Mid-session drop -> P2P mesh automatically"
+    },
+    {
+      "id": "pc-direct",
+      "type": "text",
+      "x": 410,
+      "y": -60,
+      "width": 310,
+      "height": 230,
+      "text": "### Direct File Share\n- `common/modules/w2g/directShare.js`\n- Streams arbitrary local files over WebRTC\n- Requests `ice_config` STUN/TURN via relay\n- File-agnostic sync across peers"
+    },
+    {
+      "id": "pc-syncplay",
+      "type": "text",
+      "x": 760,
+      "y": -60,
+      "width": 340,
+      "height": 230,
+      "text": "### Syncplay (`syncplay/`)\n- PC-only TCP/TLS Syncplay client (`R106`)\n- Managed rooms, operator auth, shared playlist\n- Rapid seek & frame-step bounce protection\n- Verified live 2-PC — [[Testing & Live Verification]]"
+    },
+    {
+      "id": "pc-lan",
+      "type": "text",
+      "x": 60,
+      "y": 230,
+      "width": 490,
+      "height": 230,
+      "text": "### LAN Sync (UDP 41236)\n- `common/modules/lanSync/` + `electron/src/main/lanSync/`\n- Bidirectional PC <-> Phone <-> TV CRDT sync\n- Syncs `localList`, `notesAt` LWW, `watchCalendar` tombstones\n- Zero OAuth token or settings leakage"
+    },
+    {
+      "id": "pc-remote",
+      "type": "text",
+      "x": 590,
+      "y": 230,
+      "width": 510,
+      "height": 230,
+      "text": "### Remote Companion Host\n- `electron/src/main/remoteHost/` (6-digit PIN + `401` gate)\n- Opaque IDs, HTTP `206` Range + `.ass`/`.srt` sidecars\n- Auto-detected Tailscale `fallbackUrl` + Wake-on-LAN (`wol.js`)\n- Accepts TV download offload & streams saved Library"
+    },
+    {
+      "id": "grp-syncplay",
+      "type": "group",
+      "x": 1440,
+      "y": -120,
+      "width": 460,
+      "height": 280,
+      "label": "Syncplay Server",
+      "color": "2"
+    },
+    {
+      "id": "srv-syncplay",
+      "type": "text",
+      "x": 1480,
+      "y": -60,
+      "width": 380,
+      "height": 190,
+      "text": "### External Syncplay\n- Standard Syncplay TLS protocol\n- Room switching (`+managed-goal`)\n- Operator commands & playlist sync"
+    },
+    {
+      "id": "grp-nas",
+      "type": "group",
+      "x": 1440,
+      "y": 230,
+      "width": 460,
+      "height": 270,
+      "label": "6 NAS Backends",
+      "color": "2"
+    },
+    {
+      "id": "srv-nas",
+      "type": "text",
+      "x": 1480,
+      "y": 290,
+      "width": 380,
+      "height": 180,
+      "text": "### Media & File Servers\n- Jellyfin, Emby, Plex, Komga, Kavita, WebDAV\n- HTTP Directory + 5-step `Media Server Setup`\n- Live-verified on Xiaomi MiTV & Phone"
+    },
+    {
+      "id": "grp-guar",
+      "type": "group",
+      "x": 20,
+      "y": 720,
+      "width": 1120,
+      "height": 280,
+      "label": "Live Guarantees",
+      "color": "3"
+    },
+    {
+      "id": "guar-sync",
+      "type": "text",
+      "x": 60,
+      "y": 780,
+      "width": 490,
+      "height": 180,
+      "text": "### Convergence & Failover\n- `0 ms` delta PC <-> MiTV pause/seek/frame-step\n- Live 4G/5G Tailscale failover & Wi-Fi recovery\n- See [[Testing & Live Verification]]"
+    },
+    {
+      "id": "guar-sec",
+      "type": "text",
+      "x": 590,
+      "y": 780,
+      "width": 510,
+      "height": 180,
+      "text": "### Security & Governance\n- `401` auth, opaque media IDs, metered prompt\n- Zero background cellular prefetch on mobile data\n- See [[Services & Edge Relays]] & [[Active Owner Rules]]"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-w2g-relay",
+      "fromNode": "cloud-w2g",
+      "fromSide": "bottom",
+      "toNode": "pc-w2g",
+      "toSide": "top",
+      "label": "WSS + P2P"
+    },
+    {
+      "id": "e-turn-direct",
+      "fromNode": "cloud-turn",
+      "fromSide": "bottom",
+      "toNode": "pc-direct",
+      "toSide": "top",
+      "label": "ICE / TURN"
+    },
+    {
+      "id": "e-phone-w2g",
+      "fromNode": "dev-phone",
+      "fromSide": "right",
+      "toNode": "pc-w2g",
+      "toSide": "left",
+      "label": "W2G / Remote"
+    },
+    {
+      "id": "e-tv-lan",
+      "fromNode": "dev-tv",
+      "fromSide": "right",
+      "toNode": "pc-lan",
+      "toSide": "left",
+      "label": "UDP 41236 / SSE"
+    },
+    {
+      "id": "e-syncplay-srv",
+      "fromNode": "pc-syncplay",
+      "fromSide": "right",
+      "toNode": "srv-syncplay",
+      "toSide": "left",
+      "label": "TCP / TLS"
+    },
+    {
+      "id": "e-remote-nas",
+      "fromNode": "pc-remote",
+      "fromSide": "right",
+      "toNode": "srv-nas",
+      "toSide": "left",
+      "label": "6 NAS Adapters"
+    },
+    {
+      "id": "e-lan-guar",
+      "fromNode": "pc-lan",
+      "fromSide": "bottom",
+      "toNode": "guar-sync",
+      "toSide": "top",
+      "label": "CRDT Deltas"
+    },
+    {
+      "id": "e-remote-sec",
+      "fromNode": "pc-remote",
+      "fromSide": "bottom",
+      "toNode": "guar-sec",
+      "toSide": "top",
+      "label": "Auth & Metered"
+    }
+  ]
+}

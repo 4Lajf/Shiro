@@ -666,12 +666,15 @@ export function getMediaMaxEp (media) { return Number(media?.episodes) || 0 }`),
     '/common/modules/animeNotes.js': stub(`import { writable } from 'simple-store-svelte'
 export const notesVersion = writable(0)
 export function liveNoteOf (media) { return globalThis.__wc.notes[media?.id] ?? media?.mediaListEntry?.notes ?? '' }
-export function saveAnimeNote (media, note) { return globalThis.__wc.saveAnimeNote(media, note) }`),
+export function saveAnimeNote (media, note) { return globalThis.__wc.saveAnimeNote(media, note) }
+export function getLocalNotesSnapshot () { return globalThis.__wc.localNotesSnap ?? null }
+export function applyRemoteLocalNotes (incoming) { globalThis.__wc.order.push('localNotes'); globalThis.__wc.lastRemoteNotes = incoming; return Boolean(incoming?.entries && Object.keys(incoming.entries).length) }
+export function onLocalNotesChange (fn) { globalThis.__wc.on.notes = globalThis.__wc.on.notes || []; globalThis.__wc.on.notes.push(fn); return () => {} }`),
     '/common/modules/providers/helper.js': stub(`export default class Helper {
   static isAniAuth () { return globalThis.__wc.auth === 'ani' }
   static isMalAuth () { return globalThis.__wc.auth === 'mal' }
   static isAuthorized () { return globalThis.__wc.auth !== 'none' }
-  static hasUserListData (res) { return !!res?.data?.MediaListCollection?.lists }
+  static hasUserListData (res) { return Boolean(res?.data?.MediaListCollection?.lists || Array.isArray(res?.data?.MediaList)) }
 }`),
     '/common/modules/bridge.js': stub(`export const LAN_SYNC = globalThis.__wc.LAN_SYNC
 export const ANDROID = {}`),
@@ -1573,6 +1576,118 @@ async function runStage3Shell ({ W, S, C, mediaCache, localList, status, at, med
     W.checkDesktopReminders(at('2026-12-08', '20:06'))
     assert.equal(mine(), before + 1, 'not when it is too late')
     assert.equal(W.removeWatchPlan('local:980', { quiet: true }).ok, true)
+  })
+
+  await check('R529 follow-ups: shared group schedules across accounts, batch rebindAllLocalPlans + Undo', () => {
+    const { basePlan } = fixtures(C)
+    // Shared group schedule is visible across named accounts; non-shared stays hidden.
+    const own = basePlan({ id: 'ani:7:981', owner: 'ani:7', mediaId: 981, shared: true, sharedUpdatedAt: 100 })
+    const priv = basePlan({ id: 'ani:7:982', owner: 'ani:7', mediaId: 982, shared: false })
+    assert.equal(C.isPlanVisibleOnDevice(own, 'ani:99'), true, 'shared schedule visible to another named account')
+    assert.equal(C.isPlanVisibleOnDevice(priv, 'ani:99'), false, 'non-shared schedule stays hidden')
+    assert.equal(C.ownerSharedPatch(priv, 'ani:99', true, 200), null, 'non-owner cannot toggle shared')
+    assert.equal(C.ownerSharedPatch(priv, 'ani:7', true, 200)?.shared, true)
+
+    // Batch migration moves non-conflicting signed-out schedules and skips duplicates; Undo restores all.
+    signedOut()
+    putMedia({ ...mediaR(), id: 983, title: { userPreferred: 'Batch A' } })
+    putMedia({ ...mediaR(), id: 984, title: { userPreferred: 'Batch B' } })
+    W.saveWatchPlan(weekly(983), { now: created, quiet: true })
+    W.saveWatchPlan(weekly(984), { now: created, quiet: true })
+    ani()
+    W.saveWatchPlan(weekly(984, { time: '21:00' }), { now: created + 10, quiet: true }) // conflict on 984
+    const res = W.rebindAllLocalPlans({ now: created + 50, quiet: true })
+    assert.equal(res.ok, true)
+    assert.equal(W.getWatchPlan('local:983').owner, 'ani:7')
+    assert.equal(W.getWatchPlan('local:984').owner, 'local', 'duplicate show skipped')
+    assert.ok(res.skipped >= 1)
+    assert.equal(res.undo(), true)
+    assert.equal(W.getWatchPlan('local:983').owner, 'local', 'Undo restores all rebound schedules')
+    W.removeWatchPlan('local:983', { quiet: true })
+    W.removeWatchPlan('local:984', { quiet: true })
+    W.removeWatchPlan('ani:7:984', { quiet: true })
+    signedOut()
+  })
+
+  await check('R529 follow-ups: offline merge conflict detection and keep-mine / keep-theirs resolution', () => {
+    signedOut()
+    putMedia({ ...mediaR(), id: 985, title: { userPreferred: 'Conflict Show' } })
+    const t0 = at('2026-12-01', '10:00')
+    W.saveWatchPlan(weekly(985, { time: '20:00', weekdays: [2] }), { now: t0, quiet: true })
+    // Local edit after creation
+    W.saveWatchPlan(weekly(985, { time: '21:00', weekdays: [2] }), { now: t0 + 1000, quiet: true })
+    // Concurrent remote edit with a newer timestamp and different time
+    const localCopy = W.getWatchPlan('local:985')
+    const remotePlan = { ...localCopy, time: '19:30', updatedAt: t0 + 2000 }
+    W.applyRemoteWatchCalendar({ version: 1, plans: { 'local:985': remotePlan }, deleted: {} })
+    assert.equal(W.getWatchPlan('local:985').time, '19:30', 'LWW picks newer remote initially')
+    assert.ok(S.calendarConflicts.value.some((c) => c.planId === 'local:985' && c.kind === 'edit'), 'conflict surfaced in store')
+    assert.equal(W.resolveCalendarConflict('local:985', 'keep-mine', { now: t0 + 3000 }).ok, true)
+    assert.equal(W.getWatchPlan('local:985').time, '21:00', 'keep-mine restores local edit with higher stamp')
+    assert.equal(S.calendarConflicts.value.some((c) => c.planId === 'local:985'), false, 'resolved conflict cleared')
+    W.removeWatchPlan('local:985', { quiet: true })
+  })
+
+  await check('R529 follow-ups: MAL userLists listener updates malListsReady and observes progress directly', async () => {
+    const { malClient } = await import('@/modules/providers/myanimelist/myanimelist.js')
+    mal()
+    putMedia({ ...mediaR(), id: 986, idMal: 55986, title: { userPreferred: 'MAL Listener Show' }, mediaListEntry: { status: 'CURRENT', progress: 4 } })
+    const planId = W.saveWatchPlan(weekly(986, { progressMode: 'list', weekdays: [5] }), { now: created, quiet: true }).plan.id
+    W.setSeenProgress('mal:9', planId, 4)
+    malClient.userLists.set(Promise.resolve({
+      data: {
+        MediaList: [{
+          node: { id: 55986 },
+          list_status: { status: 'watching', num_episodes_watched: 6, score: 8, updated_at: new Date(at('2026-12-04', '21:00')).toISOString() }
+        }]
+      }
+    }))
+    await new Promise((r) => setTimeout(r, 25))
+    assert.equal(S.malListsReady.value, true)
+    assert.equal(W.getSeenProgress('mal:9', planId), 6, 'MAL userLists listener observed progress jump')
+    assert.equal(W.getWatchPlan(planId).exceptions['2026-12-04']?.action, 'done', 'MAL list change marked session watched')
+    W.removeWatchPlan(planId, { quiet: true })
+    signedOut()
+  })
+
+  await check('R529 follow-ups: older missed weeks are markable via isPastMarkable + markSessionWatched', async () => {
+    signedOut()
+    const now = at('2026-12-10', '12:00')
+    putMedia({ ...mediaR(), id: 987, title: { userPreferred: 'Older Missed Show' } })
+    const planId = W.saveWatchPlan(weekly(987, { weekdays: [2, 5], nextEpisode: 5 }), { now: at('2026-11-20', '10:00'), quiet: true }).plan.id
+    const prev = project(C, { plans: [W.getWatchPlan(planId)], weekStart: at('2026-12-01', '00:00'), now }).columns.flatMap((c) => c.entries)
+    const olderSlot = prev.find((e) => e.dateKey === '2026-12-01')
+    assert.equal(olderSlot.state, 'superseded')
+    assert.equal(olderSlot.isMarkable, false)
+    assert.equal(olderSlot.isPastMarkable, true)
+    assert.equal(C.markActionState(olderSlot).visible, true, 'older missed week exposes Mark session watched')
+    const marked = await W.markSessionWatched(planId, olderSlot.exKey, olderSlot, { now, quiet: true })
+    assert.equal(marked.ok, true)
+    assert.equal(W.getWatchPlan(planId).exceptions['2026-12-01']?.action, 'done')
+    assert.equal(W.getWatchPlan(planId).nextEpisode, 7)
+    assert.equal(marked.undo(), true)
+    assert.equal(W.getWatchPlan(planId).nextEpisode, 5)
+    W.removeWatchPlan(planId, { quiet: true })
+  })
+
+  await check('R529 follow-ups: multi-episode episodeRange & unmatched-file playback complete plan sessions', async () => {
+    signedOut()
+    const tCreate = at('2026-12-05', '10:00')
+    const fri = at('2026-12-11', '20:45')
+    putMedia({ ...mediaR(), id: 988, title: { userPreferred: 'Sousou no Frieren', english: 'Frieren: Beyond Journey\'s End' } })
+    const planId = W.saveWatchPlan(weekly(988, { weekdays: [5], episodesPerSession: 2, nextEpisode: 5 }), { now: tCreate, quiet: true }).plan.id
+    // 1. Joined multi-episode file (ep 5~6) completes a 2-episode session in one save
+    for (const fn of wc.on.saved) fn({ mediaId: 988, episode: 5, episodeRange: { first: 5, last: 6 }, currentTime: 2600, safeduration: 2880, updatedAt: fri })
+    await W.playbackWatcherIdle()
+    assert.equal(W.getWatchPlan(planId).exceptions['2026-12-11']?.action, 'done')
+    assert.equal(W.getWatchPlan(planId).nextEpisode, 7, 'joined ep 5~6 file advances nextEpisode to 7')
+
+    // 2. Unmatched local file (name only, no mediaId) matches scheduled show title & advances plan
+    const nextFri = at('2026-12-18', '20:30')
+    for (const fn of wc.on.saved) fn({ name: '[SubsPlease] Sousou no Frieren - 07 (1080p).mkv', currentTime: 1300, safeduration: 1440, updatedAt: nextFri })
+    await W.playbackWatcherIdle()
+    assert.equal(W.getWatchPlan(planId).nextEpisode, 8, 'unmatched file advances nextEpisode to 8')
+    W.removeWatchPlan(planId, { quiet: true })
   })
 
   for (const t of wc.toasts) assert.ok(!String(t.title).includes(EM_DASH) && !String(t.description || '').includes(EM_DASH), 'no em dashes in toasts')

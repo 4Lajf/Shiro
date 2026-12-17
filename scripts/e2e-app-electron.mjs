@@ -769,12 +769,8 @@ async function main () {
     `)
     await sleep(300)
 
-    await cdp.ev(`document.querySelector('.cal-copy')?.click()`)
-    await sleep(250)
-    const copiedWeek = await cdp.ev(`window.__e2eClip || ''`)
-    assert.match(copiedWeek, /My calendar/i, 'Copy Week populated clipboard')
-    assert.match(copiedWeek, /Episode/i, 'Copy Week uses full "Episode" wording')
-    assert.equal(copiedWeek.includes('\u2014'), false, 'Copy Week has zero em dashes')
+    // R537: "Copy week" was removed across all platforms.
+    assert.equal(await cdp.ev(`!!document.querySelector('.cal-copy')`), false, 'Copy Week button removed per R537')
 
     // Narrow desktop 760x720 check: zero horizontal overflow
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 720, deviceScaleFactor: 1, mobile: false })

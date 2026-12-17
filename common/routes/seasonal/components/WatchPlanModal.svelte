@@ -97,6 +97,7 @@
   /** The next episode as shown (Episode 0 shows count from 0). */
   let nextShown = 1
   let nextTouched = false
+  let shared = false
   let label = ''
   let details = ''
   let detailsOpen = false
@@ -177,6 +178,7 @@
       perSession = Math.max(1, Number(plan.episodesPerSession) || 1)
       progressMode = plan.progressMode === 'plan' ? 'plan' : 'list'
       progressTouched = true
+      shared = Boolean(plan.shared)
       const listed = liveListEntryOf(plan.mediaId)
       nextShown = (plan.progressMode === 'plan' ? Number(plan.nextEpisode) || 1 : (Number(listed?.progress) || 0) + 1) - zeroOffsetOf(plan.mediaId)
       return
@@ -203,6 +205,7 @@
     anyEpisodes = true
     perSession = 1
     nextShown = next - (media ? zeroOffsetOf(media.id) : 0)
+    shared = false
     progressMode = defaultProgressMode()
   }
 
@@ -415,7 +418,8 @@
         episodesPerSession: single ? 1 : (anyEpisodes ? null : perSession),
         progressMode,
         nextEpisode: progressMode === 'plan' ? Math.max(1, Number(nextShown) + zeroOffset) : undefined,
-        ...(canNote && ownsPlan ? { group: parseAnimeNote(label).people.length > 0 } : {})
+        ...(canNote && ownsPlan ? { group: parseAnimeNote(label).people.length > 0 } : {}),
+        ...(ownsPlan ? { shared } : {})
       }
       const res = saveWatchPlan(input)
       if (!res?.ok) return
@@ -668,6 +672,17 @@
                 {#if detailsOpen}
                   <textarea transition:smoothSlide={{ duration: 170 }} class='plan-field plan-details' aria-label='Details' rows='3' maxlength={MAX_NOTE_LENGTH} bind:value={details}></textarea>
                 {/if}
+              </div>
+            {/if}
+
+            {#if !plan || plan.owner === owner}
+              <div class='plan-section'>
+                <div class='plan-caption'>Group sharing</div>
+                <div class='time-row d-flex align-items-center'>
+                  <button type='button' class='plan-toggle tv-focus-pill pointer' class:on={shared} aria-pressed={shared} on:click={() => { shared = !shared }}>
+                    Share with other accounts
+                  </button>
+                </div>
               </div>
             {/if}
 

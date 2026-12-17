@@ -122,6 +122,9 @@ export class MpvAdapterBase extends BasePlayerEngine {
         }
         break
       }
+      case 'miniplayer-action':
+        this._emit('miniplayer-action', { action: ev.action })
+        break
       case 'property-change': {
         const { name, value } = ev
         if ((this._pendingStartFiles > 0 || !this._fileLoaded) && (name === 'time-pos' || name === 'duration' || name === 'eof-reached' || name === 'track-list' || name === 'chapter-list')) break

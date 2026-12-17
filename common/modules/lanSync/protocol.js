@@ -25,6 +25,8 @@ export const MAX_PROGRESS_RESETS = 2000
 export const MAX_CALENDAR_PLANS = 200
 export const MAX_CALENDAR_EXCEPTIONS = 60
 export const MAX_CALENDAR_DELETED = 500
+export const MAX_LOCAL_NOTES = 2000
+export const MAX_LOCAL_NOTE_LENGTH = 2000
 
 export const UNSAFE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']))
 
@@ -211,6 +213,78 @@ export function sanitizeProgressResets (raw) {
   return Object.fromEntries(list.slice(0, MAX_PROGRESS_RESETS))
 }
 
+export function sanitizeLocalNotes (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const src = (raw.entries && typeof raw.entries === 'object' && !Array.isArray(raw.entries)) ? raw.entries : raw
+  const list = []
+  for (const [k, v] of Object.entries(src)) {
+    if (UNSAFE_KEYS.has(k) || !v || typeof v !== 'object' || Array.isArray(v)) continue
+    const mediaId = Number(k)
+    if (!Number.isSafeInteger(mediaId) || mediaId <= 0) continue
+    if (typeof v.text !== 'string') continue
+    const updatedAt = Math.max(0, Math.floor(Number(v.updatedAt) || 0))
+    if (updatedAt <= 0) continue
+    list.push([String(mediaId), { text: v.text.slice(0, MAX_LOCAL_NOTE_LENGTH), updatedAt }])
+  }
+  if (!list.length) return null
+  list.sort((a, b) => (b[1].updatedAt - a[1].updatedAt) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return { entries: Object.fromEntries(list.slice(0, MAX_LOCAL_NOTES)) }
+}
+
+/**
+ * Deterministic LWW merge for Shiru's local in-app anime notes (`shiru-local-anime-notes`).
+ * Empty `text: ''` with a newer `updatedAt` acts as a clear tombstone so cleared notes stay cleared across devices.
+ * @param {any} prevRaw
+ * @param {any} incomingRaw
+ * @returns {{ localNotes: ReturnType<typeof sanitizeLocalNotes>, changed: boolean }}
+ */
+export function mergeLocalNotes (prevRaw, incomingRaw) {
+  const prev = sanitizeLocalNotes(prevRaw)
+  const incoming = sanitizeLocalNotes(incomingRaw)
+  if (!incoming) return { localNotes: prev, changed: false }
+  if (!prev) return { localNotes: incoming, changed: true }
+  const merged = { ...prev.entries }
+  let changed = false
+  for (const [id, inc] of Object.entries(incoming.entries)) {
+    const cur = merged[id]
+    if (!cur) {
+      merged[id] = { ...inc }
+      changed = true
+      continue
+    }
+    const wins = inc.updatedAt > cur.updatedAt || (
+      inc.updatedAt === cur.updatedAt && (
+        (inc.text.trim().length > 0 && cur.text.trim().length === 0) ||
+        (Boolean(inc.text.trim()) === Boolean(cur.text.trim()) && inc.text > cur.text)
+      )
+    )
+    if (wins && (cur.text !== inc.text || cur.updatedAt !== inc.updatedAt)) {
+      merged[id] = { ...inc }
+      changed = true
+    }
+  }
+  const clean = sanitizeLocalNotes({ entries: merged })
+  return { localNotes: clean, changed }
+}
+
+/**
+ * Compact delta of changed in-app notes for a single UDP datagram.
+ * @param {any} prevRaw
+ * @param {any} nextRaw
+ */
+export function diffLocalNotesSnapshots (prevRaw, nextRaw) {
+  const prev = sanitizeLocalNotes(prevRaw)?.entries || {}
+  const next = sanitizeLocalNotes(nextRaw)?.entries || {}
+  const entries = {}
+  for (const [id, entry] of Object.entries(next)) {
+    const old = prev[id]
+    if (!old || old.text !== entry.text || old.updatedAt !== entry.updatedAt) {
+      entries[id] = entry
+    }
+  }
+  return Object.keys(entries).length ? { entries } : null
+}
+
 /**
  * Sanitize an incoming or outgoing LAN library sync payload.
  * Explicitly drops any app settings or unexpected fields.
@@ -235,11 +309,13 @@ export function sanitizeLibrarySyncPayload (raw) {
     .slice(0, MAX_PROGRESS_ENTRIES)
   const progressResets = sanitizeProgressResets(raw.progressResets)
   const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar)
+  const localNotes = sanitizeLocalNotes(raw.localNotes)
   return {
     localList,
     progress,
     progressResets,
-    watchCalendar
+    watchCalendar,
+    localNotes
   }
 }
 
@@ -248,7 +324,8 @@ export function emptyLibrarySyncSnapshot () {
     localList: null,
     progress: [],
     progressResets: {},
-    watchCalendar: null
+    watchCalendar: null,
+    localNotes: null
   }
 }
 
@@ -382,12 +459,17 @@ export function mergeLibrarySyncPayloads (base, rawIncoming) {
   const calRes = mergeWatchCalendars(safeBase.watchCalendar, incoming.watchCalendar)
   if (calRes.changed) changed = true
 
+  // 5. Merge Shiru in-app anime notes (listed & unlisted shows)
+  const notesRes = mergeLocalNotes(safeBase.localNotes, incoming.localNotes)
+  if (notesRes.changed) changed = true
+
   return {
     snapshot: {
       localList: listRes.localList,
       progress,
       progressResets: trimmedResets,
-      watchCalendar: calRes.watchCalendar
+      watchCalendar: calRes.watchCalendar,
+      localNotes: notesRes.localNotes
     },
     changed
   }
@@ -517,6 +599,10 @@ export function sanitizeWatchPlan (raw) {
     out.group = raw.group
     out.groupUpdatedAt = calTs(raw.groupUpdatedAt)
   }
+  if (typeof raw.shared === 'boolean') {
+    out.shared = raw.shared
+    out.sharedUpdatedAt = calTs(raw.sharedUpdatedAt)
+  }
   if (progressMode === 'plan') {
     const next = calEp(raw.nextEpisode)
     if (next != null) {
@@ -605,6 +691,14 @@ function mergeWatchPlanPair (a, b) {
     out.group = group.value
     out.groupUpdatedAt = group.ts
   }
+  const shared = pickRegister(
+    typeof a.shared === 'boolean' && a.sharedUpdatedAt >= winningCreatedAt ? { value: a.shared, ts: a.sharedUpdatedAt } : null,
+    typeof b.shared === 'boolean' && b.sharedUpdatedAt >= winningCreatedAt ? { value: b.shared, ts: b.sharedUpdatedAt } : null
+  )
+  if (shared) {
+    out.shared = shared.value
+    out.sharedUpdatedAt = shared.ts
+  }
   if (out.progressMode === 'plan') {
     const next = pickRegister(
       a.nextEpisode != null && a.nextEpisodeUpdatedAt >= winningCreatedAt ? { value: a.nextEpisode, ts: a.nextEpisodeUpdatedAt } : null,
@@ -665,6 +759,68 @@ export function mergeWatchCalendars (prevRaw, incomingRaw) {
   }
   const merged = sanitizeWatchCalendar({ plans, deleted })
   return { watchCalendar: merged, changed: !prev ? Boolean(merged) : stableStringify(merged) !== stableStringify(prev) }
+}
+
+const CONFLICT_CORE_FIELDS = ['kind', 'weekdays', 'date', 'time', 'episodesPerSession', 'progressMode']
+const conflictCoreSig = (plan) => stableStringify(Object.fromEntries(CONFLICT_CORE_FIELDS.filter((k) => plan?.[k] !== undefined).map((k) => [k, plan[k]])))
+
+/**
+ * Detect genuine concurrent offline conflicts between a local calendar snapshot and an incoming remote snapshot:
+ * - Both devices edited the same schedule's core fields (days, date, time, episodesPerSession, kind, progressMode)
+ *   independently since the schedule was created, resulting in different values.
+ * - One device edited a schedule while another deleted it (or vice versa) with overlapping timestamps.
+ * Never flags identical edits, exception-only progress marks, or fresh arrivals.
+ * @param {any} prevRaw
+ * @param {any} incomingRaw
+ * @returns {Array<{ planId: string, mediaId: number, kind: 'edit' | 'delete', local: any | null, remote: any | null, winner: 'local' | 'remote', detectedAt: number }>}
+ */
+export function detectWatchCalendarConflicts (prevRaw, incomingRaw, now = Date.now()) {
+  const prev = sanitizeWatchCalendar(prevRaw)
+  const incoming = sanitizeWatchCalendar(incomingRaw)
+  if (!prev || !incoming) return []
+  const conflicts = []
+  for (const id of new Set([...Object.keys(prev.plans), ...Object.keys(incoming.plans)])) {
+    const localPlan = prev.plans[id] || null
+    const remotePlan = incoming.plans[id] || null
+    const localDel = prev.deleted[id] || 0
+    const remoteDel = incoming.deleted[id] || 0
+    if (localPlan && remotePlan) {
+      const localEdited = localPlan.updatedAt > localPlan.createdAt
+      const remoteEdited = remotePlan.updatedAt > remotePlan.createdAt
+      if (localEdited && remoteEdited && localPlan.updatedAt !== remotePlan.updatedAt && conflictCoreSig(localPlan) !== conflictCoreSig(remotePlan)) {
+        conflicts.push({
+          planId: id,
+          mediaId: localPlan.mediaId,
+          kind: 'edit',
+          local: localPlan,
+          remote: remotePlan,
+          winner: remotePlan.updatedAt > localPlan.updatedAt ? 'remote' : 'local',
+          detectedAt: now
+        })
+      }
+    } else if (localPlan && !remotePlan && remoteDel > 0 && localPlan.updatedAt > localPlan.createdAt) {
+      conflicts.push({
+        planId: id,
+        mediaId: localPlan.mediaId,
+        kind: 'delete',
+        local: localPlan,
+        remote: null,
+        winner: remoteDel >= localPlan.updatedAt ? 'remote' : 'local',
+        detectedAt: now
+      })
+    } else if (!localPlan && remotePlan && localDel > 0 && remotePlan.updatedAt > remotePlan.createdAt) {
+      conflicts.push({
+        planId: id,
+        mediaId: remotePlan.mediaId,
+        kind: 'delete',
+        local: null,
+        remote: remotePlan,
+        winner: remotePlan.updatedAt > localDel ? 'remote' : 'local',
+        detectedAt: now
+      })
+    }
+  }
+  return conflicts
 }
 
 /**

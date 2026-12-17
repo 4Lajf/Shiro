@@ -27,8 +27,8 @@
     <div id='local-list-warning-title' class='warning-title'>{WARNING_TITLE}</div>
     <div id='local-list-warning-text' class='warning-text text-muted pre-wrap'>{warningText(active.service)}</div>
     <div class='warning-actions'>
-      <button type='button' class='btn warning-btn warning-btn-cancel border-0' use:click={() => choose(false)}>{WARNING_STOP}</button>
-      <button type='button' class='btn btn-secondary warning-btn warning-btn-go text-dark font-weight-bold border-0' use:click={() => choose(true)}>{WARNING_GO}</button>
+      <button type='button' class='ui-btn ui-btn-quiet warning-btn warning-btn-cancel' use:click={() => choose(false)}>{WARNING_STOP}</button>
+      <button type='button' class='ui-btn ui-btn-primary warning-btn warning-btn-go' use:click={() => choose(true)}>{WARNING_GO}</button>
     </div>
   </div>
 {/if}
@@ -56,19 +56,9 @@
     gap: 0.8rem;
   }
   .warning-btn {
-    height: 3.6rem;
-    padding: 0 1.4rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    font-size: 1.35rem;
-    font-weight: 600;
-  }
-  .warning-btn-cancel {
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  .warning-btn-cancel:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-height: 3.6rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-font-size: 1.35rem;
   }
   :global(:root.phone:not(.tv)) .local-list-warning {
     padding: 2px 0 4px;
@@ -87,9 +77,8 @@
     gap: 8px;
   }
   :global(:root.phone:not(.tv)) .warning-btn {
-    height: 44px;
-    min-height: 44px;
-    font-size: 14px;
+    --ui-btn-height: 44px;
+    --ui-btn-font-size: 14px;
   }
   :global(:root.phone:not(.tv):not(.gamepad-nav)) .warning-btn:focus {
     outline: none !important;

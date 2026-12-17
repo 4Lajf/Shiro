@@ -5,6 +5,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { prefersReducedMotion } from '@/modules/motion.js'
   import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+  import { openedByKeys } from '@/modules/lib/contextMenu.js'
 
   export let id
   export let showModal
@@ -62,7 +63,7 @@
     active: () => (document.activeElement === document.body ? null : document.activeElement),
     frame: () => dialogEl,
     isOpen: () => !!showModal,
-    controls: windowControls,
+    controls: (el) => ($phoneLayout && !openedByKeys() ? [] : windowControls(el)),
     later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
   })
   $: openChanged(!!showModal)
@@ -118,7 +119,7 @@
   }
   :global(:root.phone) .modal-soft-dialog.hide {
     transition: transform var(--phone-out, 190ms) var(--phone-ease-out, cubic-bezier(0.4, 0, 1, 1));
-    transform: translate3d(0, 36px, 0) scale(0.985);
+    transform: translate3d(0, 20px, 0);
   }
   /* Android TV (R256): instant modal open/close without opacity or scale fade. */
   :global(:root.tv) .modal-soft,

@@ -7,12 +7,12 @@
 
 <!-- Mark the relevant option with an "x" -->
 
-- [ ] 🐛 **Fix** — Bug or regression fix (`fix:`)
-- [ ] ✨ **Feature** — New feature or enhancement (`feat:`)
-- [ ] 🧹 **Chore** — Build, CI, or tooling update (`chore:`)
-- [ ] 🧠 **Refactor** — Code improvement without functional change (`refactor:`)
-- [ ] 🧾 **Docs** — Documentation only (`docs:`)
-- [ ] ⚙️ **Other** — Please explain below
+- [ ] 🐛 **Fix** - Bug or regression fix (`fix:`)
+- [ ] ✨ **Feature** - New feature or enhancement (`feat:`)
+- [ ] 🧹 **Chore** - Build, CI, or tooling update (`chore:`)
+- [ ] 🧠 **Refactor** - Code improvement without functional change (`refactor:`)
+- [ ] 🧾 **Docs** - Documentation only (`docs:`)
+- [ ] ⚙️ **Other** - Please explain below
 
 
 ## Platforms Affected
@@ -20,9 +20,9 @@
 <!-- Mark all platforms this change affects -->
 
 - [ ] 🪟 **Windows**
-- [ ] 🐧 **Linux**
-- [ ] 🍎 **macOS**
-- [ ] 📱 **Android**
+- [ ] 📱 **Android Phone**
+- [ ] 📺 **Android TV**
+- [ ] 🐧 **Linux / macOS (source-only / untested)**
 
 
 ## Testing
@@ -38,7 +38,7 @@ Example:
 ### Test Configuration:
 - **OS:** <!-- e.g., Windows 11, macOS Sonoma, Android 14 -->
 - **Architecture:** <!-- e.g., x64, arm64, arm64-v8a -->
-- **App Version:** <!-- e.g., v6.0.0 -->
+- **App Version:** <!-- e.g., v6.8.0-beta.2 -->
 
 
 ### Steps to Test:

@@ -115,6 +115,36 @@ export default class Volume {
     return true
   }
 
+  /** Set explicit volume boost percentage (100 = Off, 150/200/250/300 = boosted). */
+  setBoostPercent (percent, media) {
+    const pct = Math.max(100, Math.min(300, Math.round(Number(percent) || 100)))
+    const previous = this.level
+    if (pct <= 100) {
+      this.boosted = false
+      this.gain = 1
+      this.level = 1
+    } else {
+      this.boosted = true
+      this.level = 1
+      this.gain = pct / 100
+      this.muted = false
+    }
+    this.boostCount = 0
+    clearTimeout(this.#boostResetTimer)
+    if (this.level !== previous) this.#syncSettings()
+    cache.setEntry(caches.HISTORY, 'lastBoosted', { ...(cache.getEntry(caches.HISTORY, 'lastBoosted') || {}), [this.#historyKey(media)]: { boosted: this.boosted, gain: this.gain } })
+    this.showTemporarily()
+    return this.effectivePercent
+  }
+
+  /** Cycle volume boost across 100% -> 150% -> 200% -> 250% -> 300% -> 100%. */
+  cycleBoost (media) {
+    const steps = [100, 150, 200, 250, 300]
+    const cur = this.boosted && this.gain > 1 ? Math.round(this.gain * 100) : 100
+    const next = steps.find((s) => s > cur + 5) || 100
+    return this.setBoostPercent(next, media)
+  }
+
   toggleMute () {
     this.muted = !this.muted
     this.#update()

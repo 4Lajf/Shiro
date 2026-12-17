@@ -8,10 +8,10 @@ body:
       label: Which Platforms Should This Feature Apply To?
       description: Select all platforms where this feature would be relevant.
       options:
-        - label: Android
         - label: Windows
-        - label: Linux
-        - label: macOS
+        - label: Android Phone
+        - label: Android TV
+        - label: Linux / macOS (source-only / untested)
     validations:
       required: true
 
@@ -63,9 +63,7 @@ body:
       label: Checklist
       description: Let's make sure this report is valid.
       options:
-        - label: I have searched the [frequently asked questions](https://github.com/RockinChaos/Shiru/wiki/faq) and found this request has not been already implemented.
-          required: true
-        - label: I have searched the [issue tracker](https://github.com/4Lajf/Shiru/issues) and confirmed this feature has not been requested before.
+        - label: I have checked the [Shiru Wiki](https://github.com/4Lajf/Shiru/blob/master/docs/00%20-%20Start/Shiru%20Wiki.md) and the [issue tracker](https://github.com/4Lajf/Shiru/issues) and confirmed this feature has not been requested before.
           required: true
         - label: I ticked all of these boxes without actually reading them.
           required: false

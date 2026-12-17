@@ -10,6 +10,7 @@ import { toast } from 'svelte-sonner'
 import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
+import { ANDROID } from '@/modules/bridge.js'
 import { normalizeRemoteServerConfig, normalizeServerUrl, remoteServerConfigured } from './protocol.js'
 import { confirmCellularMedia, isMeteredCellularAsync } from '@/modules/cellularGuard.js'
 import Debug from 'debug'
@@ -225,65 +226,108 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
       await Filesystem.deleteFile({ path: partVideoPath, directory: Directory.Data })
     } catch {}
 
-    const res = await fetch(streamUrl, {
-      headers: reqHeaders,
-      signal: controller.signal
-    })
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
-
-    const totalBytes = Number(res.headers.get('content-length')) || expectedBytes || 0
-    if (totalBytes > capBytes) {
-      try { controller.abort() } catch {}
-      throw new Error(`Episode exceeds the ${maxGb} GB offline cache limit`)
-    }
-    const reader = res.body.getReader()
     let receivedBytes = 0
-    let firstWrite = true
-    let buffer = new Uint8Array(0)
-    const FLUSH_BYTES = 1024 * 1024 // 1 MiB chunks keep JS memory flat on Android
-
-    const flushChunk = async (chunkBytes) => {
-      if (!chunkBytes.byteLength) return
-      const b64 = uint8ToBase64(chunkBytes)
-      if (firstWrite) {
-        await Filesystem.writeFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
-        firstWrite = false
-      } else {
-        await Filesystem.appendFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
-      }
-    }
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (!value || !value.byteLength) continue
-      receivedBytes += value.byteLength
-      if (receivedBytes > capBytes) {
-        try { await reader.cancel() } catch {}
-        throw new Error(`Download exceeded the ${maxGb} GB offline cache limit`)
-      }
-      const combined = new Uint8Array(buffer.byteLength + value.byteLength)
-      combined.set(buffer, 0)
-      combined.set(value, buffer.byteLength)
-      buffer = combined
-      if (buffer.byteLength >= FLUSH_BYTES) {
-        const toWrite = buffer
-        buffer = new Uint8Array(0)
-        await flushChunk(toWrite)
-      }
-      offlineDownloads.update((m) => ({
-        ...m,
-        [id]: {
-          id,
-          anilistId: Number(remoteEp.anilistId) || null,
-          name: remoteEp.name || `Episode ${remoteEp.episode}`,
-          progress: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0,
-          receivedBytes,
-          totalBytes
+    let totalBytes = expectedBytes || 0
+    const useNativeDownload = typeof ANDROID?.mediaServerDownloadFile === 'function'
+    if (useNativeDownload) {
+      const unsubProgress = ANDROID.onMediaServerDownloadProgress?.((ev) => {
+        if (!ev || ev.downloadId !== id) return
+        const rec = Number(ev.receivedBytes) || 0
+        const tot = Number(ev.totalBytes) || totalBytes || 0
+        offlineDownloads.update((m) => ({
+          ...m,
+          [id]: {
+            id,
+            anilistId: Number(remoteEp.anilistId) || null,
+            name: remoteEp.name || `Episode ${remoteEp.episode}`,
+            progress: tot > 0 ? Math.min(1, rec / tot) : 0,
+            receivedBytes: rec,
+            totalBytes: tot
+          }
+        }))
+      })
+      const onAbort = () => { ANDROID.cancelMediaServerDownload?.(id) }
+      controller.signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        const dl = await ANDROID.mediaServerDownloadFile({
+          url: streamUrl,
+          headers: reqHeaders,
+          relativePath: partVideoPath,
+          downloadId: id,
+          maxBytes: capBytes
+        })
+        if (controller.signal.aborted || dl?.cancelled) {
+          const abortErr = new Error('Offline download cancelled')
+          abortErr.name = 'AbortError'
+          throw abortErr
         }
-      }))
+        if (!dl?.ok) throw new Error(dl?.error || 'Offline download failed')
+        receivedBytes = Number(dl.size) || 0
+        totalBytes = Number(dl.totalBytes) || receivedBytes
+      } finally {
+        controller.signal.removeEventListener('abort', onAbort)
+        unsubProgress?.()
+      }
+    } else {
+      const res = await fetch(streamUrl, {
+        headers: reqHeaders,
+        signal: controller.signal
+      })
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+
+      totalBytes = Number(res.headers.get('content-length')) || expectedBytes || 0
+      if (totalBytes > capBytes) {
+        try { controller.abort() } catch {}
+        throw new Error(`Episode exceeds the ${maxGb} GB offline cache limit`)
+      }
+      const reader = res.body.getReader()
+      let firstWrite = true
+      let buffer = new Uint8Array(0)
+      const FLUSH_BYTES = 1024 * 1024 // 1 MiB chunks keep JS memory flat on Android
+
+      const flushChunk = async (chunkBytes) => {
+        if (!chunkBytes.byteLength) return
+        const b64 = uint8ToBase64(chunkBytes)
+        if (firstWrite) {
+          await Filesystem.writeFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
+          firstWrite = false
+        } else {
+          await Filesystem.appendFile({ path: partVideoPath, directory: Directory.Data, data: b64 })
+        }
+      }
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || !value.byteLength) continue
+        receivedBytes += value.byteLength
+        if (receivedBytes > capBytes) {
+          try { await reader.cancel() } catch {}
+          throw new Error(`Download exceeded the ${maxGb} GB offline cache limit`)
+        }
+        const combined = new Uint8Array(buffer.byteLength + value.byteLength)
+        combined.set(buffer, 0)
+        combined.set(value, buffer.byteLength)
+        buffer = combined
+        if (buffer.byteLength >= FLUSH_BYTES) {
+          const toWrite = buffer
+          buffer = new Uint8Array(0)
+          await flushChunk(toWrite)
+        }
+        offlineDownloads.update((m) => ({
+          ...m,
+          [id]: {
+            id,
+            anilistId: Number(remoteEp.anilistId) || null,
+            name: remoteEp.name || `Episode ${remoteEp.episode}`,
+            progress: totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0,
+            receivedBytes,
+            totalBytes
+          }
+        }))
+      }
+      if (buffer.byteLength) await flushChunk(buffer)
     }
-    if (buffer.byteLength) await flushChunk(buffer)
 
     if (controller.signal.aborted) {
       const abortErr = new Error('Offline download cancelled')
@@ -319,9 +363,16 @@ export async function saveRemoteEpisodeOffline (remoteEp, meta = {}) {
         : reqHeaders
       if (!subUrl) continue
       try {
-        const subRes = await fetch(subUrl, { headers: subHeaders, signal: controller.signal })
-        if (!subRes.ok) continue
-        const subText = await subRes.text()
+        let subText = ''
+        if (typeof ANDROID?.mediaServerFetch === 'function') {
+          const nativeSub = await ANDROID.mediaServerFetch({ url: subUrl, method: 'GET', headers: subHeaders, timeoutMs: 15_000 })
+          if (!nativeSub?.ok) continue
+          subText = typeof nativeSub.text === 'string' ? nativeSub.text : ''
+        } else {
+          const subRes = await fetch(subUrl, { headers: subHeaders, signal: controller.signal })
+          if (!subRes.ok) continue
+          subText = await subRes.text()
+        }
         const relSubPath = `${OFFLINE_DIR}/${id}.sub${subIdx}.${safeSubExt(sub.ext)}`
         await Filesystem.writeFile({ path: relSubPath, directory: Directory.Data, data: subText, encoding: Encoding.UTF8 })
         const subUriRes = await Filesystem.getUri({ path: relSubPath, directory: Directory.Data })

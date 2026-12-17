@@ -22,6 +22,7 @@
   } from 'lucide-svelte'
   import { typedLobbyCode } from '@/modules/lobbyAsks.js'
   import { phoneLayout } from '@/modules/layout.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { toast } from 'svelte-sonner'
   import {
     LOBBY_HOST_EVENTS,
@@ -411,7 +412,7 @@
                   {#if canMakeHost(peerId, hostChanges)}
                     <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-tool-btn wt-sm' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
                   {/if}
-                  {#if user?.name && (user?.avatar?.medium || user?.picture)}
+                  {#if !SUPPORTS.isTV && user?.name && (user?.avatar?.medium || user?.picture)}
                     <button data-focus-tier='flat' type='button' class='form-control control pointer bg-dark-very-light wt-icon-btn' title='Open profile' aria-label='Open profile' on:click={() => profileClick(user)}>
                       <ExternalLink size='1.05em' />
                     </button>

@@ -2017,10 +2017,13 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'externalPlay': {
         const startTime = Date.now()
+        const isRemote = !!(data.data?.current?.remoteFile && typeof data.data?.current?.url === 'string' && /^https?:\/\//i.test(data.data.current.url))
         const isLocal = !!(data.data?.current?.localFile && this.currentLocalFile && this.currentLocalFile.path === data.data.current.path)
-        const found = isLocal
-          ? this.currentLocalFile
-          : this.torrents.find(_torrent => _torrent.current)?.files?.find(file => file.path === data.data.current.path)
+        const found = isRemote
+          ? data.data.current
+          : (isLocal
+              ? this.currentLocalFile
+              : this.torrents.find(_torrent => _torrent.current)?.files?.find(file => file.path === data.data.current.path))
         if (!found) return
         this.ipc.removeAllListeners('external-close')
         if (this.playerProcess) {
@@ -2028,7 +2031,9 @@ export default class TorrentClient extends WebTorrent {
           this.playerProcess.kill()
           this.playerProcess = null
         }
-        const targetUrl = isLocal ? this.currentLocalUrl : ('' + new URL(streamAddress(this.server, found.streamURL)))
+        const targetUrl = isRemote
+          ? data.data.current.url
+          : (isLocal ? this.currentLocalUrl : ('' + new URL(streamAddress(this.server, found.streamURL))))
         const allowedPlayer = this._resolveAllowedPlayer(this.player)
         if (allowedPlayer && targetUrl) {
           const proc = spawn(allowedPlayer, [targetUrl], { stdio: 'ignore' })

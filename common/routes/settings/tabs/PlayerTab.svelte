@@ -643,8 +643,8 @@
         on:open={loadFonts}
         on:change={changeFont}
       />
-      <button type='button' use:click={removeFont} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap' disabled={!settings.font}>
-        <Eraser size='1.6rem' /><span class='ml-5'>Reset to default font</span>
+      <button type='button' use:click={removeFont} class='ui-btn ui-btn-danger text-nowrap' disabled={!settings.font}>
+        <Eraser size='1.6rem' /><span>Reset to default font</span>
       </button>
     </div>
   </SettingCard>
@@ -679,7 +679,7 @@
                 <span class='font-weight-semi-bold'>{f.family}</span>
                 <span class='text-muted ml-5'>({f.name})</span>
               </div>
-              <button type='button' class='btn btn-square btn-sm btn-danger flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
+              <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon flex-shrink-0' title='Delete font' on:click={() => deleteAndroidFontFile(f)}>
                 <Trash2 size='1.3rem' />
               </button>
             </div>
@@ -740,7 +740,7 @@
     <span class='sub-pos-val font-size-12 text-nowrap flex-shrink-0'>{previewSubPos}%</span>
     <button
       type='button'
-      class='btn btn-sm btn-secondary sub-pos-reset flex-shrink-0'
+      class='ui-btn ui-btn-quiet ui-btn-sm sub-pos-reset flex-shrink-0'
       disabled={previewSubPos === 100}
       on:click={() => { settings.subtitlePos = 100 }}
     >Reset</button>
@@ -911,8 +911,8 @@
     </div>
   </SettingCard>
 {/if}
-{#if !SUPPORTS.isAndroid}
-  <SettingCard title='Keep playing in a small window' description='When you switch to another window, the episode keeps playing in a small window on top. It closes when you come back.'>
+{#if !SUPPORTS.isTV}
+  <SettingCard title='Keep playing in a small window' description='When you switch to another app or window, the episode keeps playing in a small window on top. It closes when you come back.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-auto-pip' bind:checked={settings.playerAutoPiP} />
       <label for='player-auto-pip'>{settings.playerAutoPiP ? 'On' : 'Off'}</label>
@@ -1034,14 +1034,14 @@
           </div>
           <div class='d-flex align-items-center gap-5 flex-shrink-0'>
             {#if enabled}
-              <button type='button' class='btn btn-square btn-sm btn-secondary d-inline-flex align-items-center justify-content-center' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
                 <ArrowUp size='1.3rem' />
               </button>
-              <button type='button' class='btn btn-square btn-sm btn-secondary d-inline-flex align-items-center justify-content-center' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
                 <ArrowDown size='1.3rem' />
               </button>
             {/if}
-            <button type='button' class='btn btn-square btn-sm btn-danger d-inline-flex align-items-center justify-content-center' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
+            <button type='button' class='ui-btn ui-btn-danger ui-btn-sm ui-btn-icon' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
               <Trash2 size='1.3rem' />
             </button>
           </div>
@@ -1050,8 +1050,8 @@
     </div>
   </SettingCard>
 {/if}
-{#if SUPPORTS.isTV}
-  <SettingCard title='Match TV refresh rate' description='Switches compatible Android 11+ TV displays seamlessly to 23.976 / 24 fps to eliminate playback judder.'>
+{#if SUPPORTS.isAndroid}
+  <SettingCard title='Match display refresh rate' description='Switches compatible Android 12+ TV and Android 11+ phone displays seamlessly to 23.976 / 24 fps to reduce playback judder.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-match-fps' bind:checked={settings.playerMatchFrameRate} />
       <label for='player-match-fps'>{settings.playerMatchFrameRate ? 'On' : 'Off'}</label>
@@ -1115,7 +1115,7 @@
         <button type='button' use:click={setPlayerPath} class='ui-btn ui-btn-primary'>
           <span>Select Player</span>
         </button>
-        <button type='button' use:click={() => { settings.playerPath = '' }} disabled={!settings.playerPath} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.5rem' /><span class='ml-5'>Clear</span></button>
+        <button type='button' use:click={() => { settings.playerPath = '' }} disabled={!settings.playerPath} class='ui-btn ui-btn-danger text-nowrap'><Eraser size='1.5rem' /><span>Clear</span></button>
       </div>
     </div>
   </SettingCard>
@@ -1212,8 +1212,7 @@
         <span class='font-size-12 text-muted'>Click any key to remap (Esc cancels)</span>
         <button
           type='button'
-          class='btn btn-secondary btn-sm d-inline-flex align-items-center'
-          style='gap: 0.4rem;'
+          class='ui-btn ui-btn-quiet ui-btn-sm'
           disabled={!hasCustomKeybinds}
           on:click={handleResetAllKeybinds}
         >

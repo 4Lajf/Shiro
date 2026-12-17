@@ -1165,4 +1165,69 @@ await check('classifyRemoteHostReachability & evaluateRemoteNetworkAccess handle
   assert.deepEqual(cellPublic.reachableUrls, ['https://anime.example.com'])
 })
 
+await check('PC Remote Host /remote/v1/profile merges and syncs watchCalendar and localNotes away from home', async () => {
+  const port = await freePort()
+  const host = createRemoteHostServer({ port, exposeMode: 'local', serverName: 'Sync Host' })
+  try {
+    await host.start()
+    const base = `http://127.0.0.1:${port}`
+    const token = host.getStatus().token
+    const authHeaders = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+
+    const planPc = {
+      id: 'local:154587',
+      mediaId: 154587,
+      owner: 'local',
+      kind: 'weekly',
+      weekdays: [5],
+      time: '20:00',
+      episodesPerSession: 2,
+      progressMode: 'plan',
+      nextEpisode: 5,
+      nextEpisodeUpdatedAt: 2000,
+      shared: true,
+      sharedUpdatedAt: 2000,
+      startDate: '2026-12-01',
+      exceptions: {},
+      createdAt: 1000,
+      updatedAt: 2000
+    }
+    const push1 = await fetch(`${base}/remote/v1/profile`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        updatedAt: 3000,
+        watchCalendar: { version: 1, plans: { 'local:154587': planPc }, deleted: {} },
+        localNotes: { entries: { '154587': { text: 'With Sarah', updatedAt: 200 }, '888888': { text: 'Unlisted note', updatedAt: 210 } } }
+      })
+    })
+    assert.equal(push1.status, 200)
+
+    // Away-from-home device pushes a newer skip + cleared unlisted note + second show note
+    const push2 = await fetch(`${base}/remote/v1/profile`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        updatedAt: 4000,
+        watchCalendar: {
+          version: 1,
+          plans: { 'local:154587': { ...planPc, exceptions: { '2026-12-11': { action: 'skip', updatedAt: 2500 } } } },
+          deleted: {}
+        },
+        localNotes: { entries: { '888888': { text: '', updatedAt: 220 }, '21': { text: 'With Alex', updatedAt: 230 } } }
+      })
+    })
+    assert.equal(push2.status, 200)
+
+    const pull = await (await fetch(`${base}/remote/v1/profile`, { headers: { authorization: `Bearer ${token}` } })).json()
+    assert.equal(pull.profile.watchCalendar.plans['local:154587'].shared, true)
+    assert.equal(pull.profile.watchCalendar.plans['local:154587'].exceptions['2026-12-11'].action, 'skip')
+    assert.equal(pull.profile.localNotes.entries['154587'].text, 'With Sarah')
+    assert.equal(pull.profile.localNotes.entries['888888'].text, '')
+    assert.equal(pull.profile.localNotes.entries['21'].text, 'With Alex')
+  } finally {
+    await host.destroy()
+  }
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

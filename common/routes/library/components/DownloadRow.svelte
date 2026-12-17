@@ -715,7 +715,7 @@
 </div>
 
 {#if menuOpen}
-  <div class='menu-layer' bind:this={menuLayerEl} use:portal>
+  <div class='menu-layer menu-open' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
     <div
       bind:this={menuEl}
@@ -1216,10 +1216,10 @@
     gap: 2px;
   }
   :global(:root.phone:not(.tv)) .menu-btn {
-    width: 30px;
-    height: 30px;
-    min-width: 30px;
-    min-height: 30px;
+    width: var(--phone-touch-min, 36px);
+    height: var(--phone-touch-min, 36px);
+    min-width: var(--phone-touch-min, 36px);
+    min-height: var(--phone-touch-min, 36px);
     border-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone:not(.tv)) .episode-bring,

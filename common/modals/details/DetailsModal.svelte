@@ -51,7 +51,8 @@
   import { isOnDisk } from '@/modules/seasonal/grab/localDisk.js'
   import { libraryHasEpisode } from '@/modules/library/diskMap.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
-  import { remoteServerCanDownload, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { Play, ArrowDown01, ArrowUp10, Download, ArrowRight, ArrowLeft, MoreHorizontal, ExternalLink, StickyNote, PencilLine, FileText, GitBranch, Sparkles } from 'lucide-svelte'
@@ -183,10 +184,15 @@
   async function downloadRemainingEpisodes () {
     if (!staticMedia?.id || remainingUnwatched < 1 || downloadingRemaining) return
     const showName = anilistClient.title(staticMedia) || 'Anime'
+    const target = await chooseDownloadTarget({
+      title: `Download remaining episodes of ${showName}`,
+      message: `Save ${remainingUnwatched} remaining episode${remainingUnwatched === 1 ? '' : 's'} on your phone or send them to ${remoteServerLabel.value || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
     downloadingRemaining = true
     try {
       const startEp = Math.max(1, watchedForShow + 1)
-      if ((SUPPORTS.isTV || SUPPORTS.isAndroid) && remoteServerCanDownload.value) {
+      if (target === 'remote') {
         const endEp = Math.min(airedMaxForShow, startEp + 23)
         let queued = 0
         let failedCount = 0
@@ -433,11 +439,13 @@
       breaks: true,
       gfm: true
     })
-    return descriptionCleaner.sanitize(marked.parse(cleanBody).trim(), { ALLOWED_TAGS: DESCRIPTION_TAGS, ALLOWED_ATTR: DESCRIPTION_ATTR })
+    const allowedTags = SUPPORTS.isTV ? DESCRIPTION_TAGS.filter((t) => t !== 'a') : DESCRIPTION_TAGS
+    return descriptionCleaner.sanitize(marked.parse(cleanBody).trim(), { ALLOWED_TAGS: allowedTags, ALLOWED_ATTR: DESCRIPTION_ATTR })
   }
   const descriptionCleaner = DOMPurify(window)
   descriptionCleaner.addHook('afterSanitizeAttributes', webLinksOnly)
   function openDescriptionLink (event) {
+    if (SUPPORTS.isTV) return
     const link = clickedLink(event)
     if (link === null) return
     event.preventDefault()
@@ -801,12 +809,12 @@
                 </div>
                 <div class='hero-actions'>
                   <div class='play d-flex flex-row flex-wrap align-items-center' use:watchPlayRow>
-                    <button class='btn btn-lg btn-secondary cta w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center'
+                    <button type='button' class='ui-btn ui-btn-primary ui-btn-lg cta w-250'
                             data-dpad-entry
                             use:click={() => { if (media) play(media) }}
                             disabled={staticMedia.status === 'NOT_YET_RELEASED'}>
-                      <Play class='mr-10' fill='currentColor' size='1.6rem' />
-                      {playButtonText}
+                      <Play fill='currentColor' size='1.6rem' />
+                      <span>{playButtonText}</span>
                     </button>
                     {#if Helper.keepsList()}
                       <Scoring class='hero-list-btn' media={liveMedia} viewAnime={true} labeled={true} bind:open={listEditorOpen} />
@@ -1355,20 +1363,10 @@
     border-radius: var(--base-border-radius, .4rem) !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .play .cta.btn-secondary {
-    background: var(--tv-primary-rest-bg) !important;
-    color: #ffffff !important;
-    border: 0 !important;
-    opacity: 1 !important;
-  }
-  :global(:root.tv) .play .cta.btn-secondary:focus,
-  :global(:root.gamepad-nav) .play .cta.btn-secondary:focus {
-    background: #ffffff !important;
-    color: var(--tv-ink-focus) !important;
-    border-color: transparent !important;
+  :global(:root.tv) .play .cta:focus,
+  :global(:root.gamepad-nav) .play .cta:focus {
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
     transform: scale(1.035) !important;
-    box-shadow: var(--tv-shadow-pill) !important;
   }
   :global(:root.tv) .icon-tray > :global(.btn),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
@@ -1970,8 +1968,46 @@
   }
   @media (orientation: landscape) {
     :global(:root.phone) .play .cta {
-      flex: 0 1 260px;
-      max-width: 260px;
+      flex: 0 1 220px;
+      max-width: 220px;
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .modal-content :global(.anime-details) {
+      height: 164px !important;
+      min-height: 164px !important;
+    }
+    :global(:root.phone) .row {
+      padding-top: calc(44px + var(--safe-area-top, 0px)) !important;
+      padding-left: max(20px, var(--safe-area-left, 0px)) !important;
+      padding-right: max(20px, var(--safe-area-right, 0px)) !important;
+    }
+    :global(:root.phone) .hero {
+      grid-template-columns: 96px minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      column-gap: 16px;
+      row-gap: 8px;
+      align-items: end;
+      padding-bottom: 10px !important;
+    }
+    :global(:root.phone) .cover {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      align-self: end;
+    }
+    :global(:root.phone) .identity {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    :global(:root.phone) .hero-actions {
+      grid-column: 2;
+      grid-row: 2;
+      align-self: start;
+    }
+    :global(:root.phone) .details-title {
+      font-size: 20px !important;
+      line-height: 24px !important;
+      -webkit-line-clamp: 2;
     }
   }
   :global(:root.phone) .play .cta :global(svg) {

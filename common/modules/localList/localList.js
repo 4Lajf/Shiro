@@ -1,8 +1,7 @@
 /**
  * The list kept on this device while signed out (owner 2026-11-13, R344: "make it save the episodes and lists watched ... it will
  * only be visible locally - and should work the same way like the user was signed in ... at all times write the events in a way so
- * than API calls to anilist or my can replicate it"). Step 1 of the plan (docs/foundation/autopilot/state/plans/
- * read-plans-local-history.md): the list itself, no screen. Nothing uses it yet; the app's calls are wired to it in later steps.
+ * than API calls to anilist or my can replicate it"). Core local list store and event log.
  *
  * - It answers the calls the app makes of the AniList client, in AniList's shapes: `entry(variables)` (the app's variables: `id`,
  *   `status`, `episode`, `repeat`, `score` on 100, `startedAt`, `completedAt`, `lists`) answers `{ data: { SaveMediaListEntry } }`;

@@ -7,6 +7,8 @@
   export let cards = []
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
+  /** True when rendering Continue Watching cards so tapping resumes the episode directly. */
+  export let continueWatching = false
   /**
    * One row that scrolls sideways, as Home's own rows (owner 2026-11-10: "yeah do that"), instead of a grid of every card: a list of
    * 107 shows pushed the rest of Home fourteen rows down. Only the cards near the visible part are built; more as the row is scrolled.
@@ -79,14 +81,14 @@
     <div class="position-relative">
       <div class="seasonal-gallery seasonal-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow} on:focusin={loadAheadOfFocus}>
         {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
-          <MissedPosterCard {card} {previewMode} />
+          <MissedPosterCard {card} {previewMode} {continueWatching} />
         {/each}
       </div>
     </div>
   {:else}
     <div class="seasonal-grid">
       {#each cards as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
-        <MissedPosterCard {card} {previewMode} />
+        <MissedPosterCard {card} {previewMode} {continueWatching} />
       {/each}
     </div>
   {/if}

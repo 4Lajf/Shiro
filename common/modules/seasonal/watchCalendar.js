@@ -26,7 +26,12 @@ import { getAllAnimeProgress, onAnimeProgressSaved, onAnimeProgressMerged, onAni
 import { settings } from '@/modules/settings.js'
 import { liveNoteOf, notesVersion, saveAnimeNote } from '@/modules/animeNotes.js'
 import { parseAnimeNote } from '@/modules/animeNotesCore.js'
-import { mergeWatchCalendars, sanitizeWatchCalendar, sanitizeWatchPlan } from '@/modules/lanSync/protocol.js'
+import {
+  mergeWatchCalendars,
+  sanitizeWatchCalendar,
+  sanitizeWatchPlan,
+  detectWatchCalendarConflicts
+} from '@/modules/lanSync/protocol.js'
 // A namespace import: the reminders call what the platform's bridge has (COMMON.notify on a PC, ANDROID on a phone).
 import * as bridge from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
@@ -34,7 +39,10 @@ import {
   watchPlans,
   watchCalendarVersion,
   visiblePlansByMedia,
-  aniListsReady
+  aniListsReady,
+  malListsReady,
+  calendarConflicts,
+  calendarSyncBridge
 } from './watchCalendarStore.js'
 import {
   attachLocalListEntry,
@@ -55,10 +63,12 @@ import {
   listPlanSlots,
   markActionState as coreMarkActionState,
   matchPlaybackToSession,
+  matchUnmatchedTitleToPlan,
   nextFieldTimestamp,
   nextPlanTimestamp,
   normalizeMalListStatus,
   ownerGroupPatch,
+  ownerSharedPatch,
   playbackThreshold,
   resolvePlanCursor,
   selectPrimaryVisiblePlan,
@@ -650,6 +660,10 @@ export function saveWatchPlan (input, { now = Date.now(), quiet = false } = {}) 
       plan.group = Boolean(input.group)
       plan.groupUpdatedAt = ts
     }
+    if (input.shared != null) {
+      plan.shared = Boolean(input.shared)
+      plan.sharedUpdatedAt = ts
+    }
     if (core.progressMode === 'plan') {
       plan.nextEpisode = Math.max(1, Math.floor(Number(input.nextEpisode) || 1))
       plan.nextEpisodeUpdatedAt = ts
@@ -690,6 +704,10 @@ export function saveWatchPlan (input, { now = Date.now(), quiet = false } = {}) 
     if (input.group != null) {
       const patch = ownerGroupPatch(existing, owner, input.group, now)
       if (patch) Object.assign(plan, patch)
+    }
+    if (input.shared != null) {
+      const sp = ownerSharedPatch(existing, owner, input.shared, now)
+      if (sp) Object.assign(plan, sp)
     }
     plan.exceptions = clearOrphanedExceptions(existing, plan, now)
     for (const k of ['date', 'weekdays']) if (plan[k] === undefined) delete plan[k]
@@ -849,6 +867,55 @@ export function rebindLocalPlan (planId, { now = Date.now(), quiet = false } = {
 }
 
 /**
+ * Move every signed-out (`owner === 'local'`) schedule that does not conflict with an existing account schedule
+ * onto the signed-in account in one click, with a single Undo restoring all of them back to `'local'`.
+ * @returns {{ ok: boolean, count: number, skipped: number, undo?: () => boolean }}
+ */
+export function rebindAllLocalPlans ({ now = Date.now(), quiet = false } = {}) {
+  const owner = activeOwner()
+  if (!owner || owner === 'local') return { ok: false, count: 0, skipped: 0 }
+  const plans = allPlans()
+  const localOnes = plans.filter((p) => p.owner === 'local')
+  const movable = localOnes.filter((p) => canRebindLocalPlan(p, plans, owner))
+  const skipped = localOnes.length - movable.length
+  if (!movable.length) return { ok: false, count: 0, skipped }
+  const nextPlans = { ...state.plans }
+  const movedIds = []
+  for (const plan of movable) {
+    const updatedAt = nextPlanTimestamp(plan, now)
+    nextPlans[plan.id] = { ...plan, owner, updatedAt }
+    movedIds.push(plan.id)
+  }
+  commit({ ...state, plans: nextPlans, deleted: { ...state.deleted } })
+  for (const id of movedIds) seedListSeenProgress(state.plans[id])
+  const undo = () => {
+    const curPlans = { ...state.plans }
+    let restored = 0
+    for (const id of movedIds) {
+      const cur = curPlans[id]
+      if (!cur || cur.owner !== owner) continue
+      curPlans[id] = { ...cur, owner: 'local', updatedAt: nextPlanTimestamp(cur, Date.now()) }
+      restored++
+    }
+    if (!restored) return false
+    commit({ ...state, plans: curPlans, deleted: { ...state.deleted } })
+    return true
+  }
+  if (!quiet) {
+    try {
+      toast.success(
+        movedIds.length === 1 ? 'Moved 1 schedule to your account' : `Moved ${movedIds.length} schedules to your account`,
+        {
+          description: skipped ? `${skipped} kept as signed-out (already scheduled on your account)` : undefined,
+          action: { label: 'Undo', onClick: () => { undo() } }
+        }
+      )
+    } catch {}
+  }
+  return { ok: true, count: movedIds.length, skipped, undo }
+}
+
+/**
  * Write the owner-only `group` register from what the show's note says now (never bumps the schedule's core stamp).
  * @returns {boolean} whether it changed
  */
@@ -875,9 +942,9 @@ export function stampException (planId, exKey, exception, { source = 'local' } =
 /** How many sessions one merge of playback from another device may advance a schedule. */
 const MERGE_SCAN_LIMIT = 12
 
-/** Whether watching on this device moves a `'plan'` schedule on (its own account's, or any while signed out). */
+/** Whether watching on this device moves a `'plan'` schedule on (its own account's, shared group plans, or any while signed out). */
 function isPlaybackEligible (plan, owner = activeOwner()) {
-  return Boolean(plan && plan.progressMode === 'plan' && owner && (owner === plan.owner || owner === 'local'))
+  return Boolean(plan && plan.progressMode === 'plan' && (plan.shared === true || (owner && (owner === plan.owner || owner === 'local'))))
 }
 
 /** Whether a schedule is watched together: the note's "With …" people when this device has the note, else the schedule's flag. */
@@ -914,29 +981,68 @@ function applyPlaybackMatch (planId, { nextEpisode, exceptions }, eventMs) {
 
 const withStamp = (exceptions, stamp) => (stamp ? { ...(exceptions || {}), [stamp.exKey]: stamp.exception } : exceptions)
 
-/** One playback save on this device. */
+/** Expand a playback record's episode or multi-episode `episodeRange` (`{ first, last }`) into raw episode numbers. */
+function rawEpisodesFromRecord (record) {
+  const range = record?.episodeRange
+  const first = Number(range?.first)
+  const last = Number(range?.last)
+  if (Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last > first && last - first < MAX_EPISODES_PER_SESSION) {
+    const eps = []
+    for (let e = first; e <= last; e++) eps.push(e)
+    return eps
+  }
+  if (record?.episode != null && record.episode !== '' && Number.isFinite(Number(record.episode))) {
+    return [Number(record.episode)]
+  }
+  return []
+}
+
+/** One playback save on this device (supports single episodes, joined `episodeRange` files, and unmatched local files). */
 async function handleProgressSaved (record) {
-  const mediaId = Number(record?.mediaId)
-  if (!Number.isInteger(mediaId) || mediaId <= 0 || record?.episode == null || record.episode === '' || !Number.isFinite(Number(record.episode))) return
+  let mediaId = Number(record?.mediaId)
+  let rawEps = rawEpisodesFromRecord(record)
+  if (!Number.isInteger(mediaId) || mediaId <= 0 || !rawEps.length) {
+    const eligible = allPlans().filter((p) => isPlaybackEligible(p))
+    const unmatched = matchUnmatchedTitleToPlan(record, eligible, resolveCalendarMedia)
+    if (!unmatched) return
+    mediaId = unmatched.mediaId
+    rawEps = unmatched.episodeRange
+      ? rawEpisodesFromRecord({ episodeRange: unmatched.episodeRange })
+      : [unmatched.episode]
+  }
   if (!allPlans().some((p) => p.mediaId === mediaId && isPlaybackEligible(p))) return
   const gen = resetGen.get(String(mediaId)) || 0
   const z = await zeroOffsetForWatch(mediaId)
   if ((resetGen.get(String(mediaId)) || 0) !== gen) return
-  const listEp = Number(record.episode) + z
   const eventMs = Number(record.updatedAt) || Date.now()
+  const listEps = rawEps.map((e) => e + z).filter((e) => e >= 1)
+  if (!listEps.length) return
   const records = progressRecordsOf(mediaId, z)
-  if (listEp >= 1 && (!records[listEp] || (Number(records[listEp].updatedAt) || 0) < eventMs)) records[listEp] = record
+  for (const listEp of listEps) {
+    if (!records[listEp] || (Number(records[listEp].updatedAt) || 0) < eventMs) {
+      records[listEp] = { ...record, mediaId, episode: listEp - z, updatedAt: eventMs }
+    }
+  }
   const threshold = playbackThreshold(settings?.value?.playerAutocompleteThreshold)
   const seen = getSeenRatios(mediaId)
   const owner = activeOwner()
   for (const plan of allPlans()) {
     if (plan.mediaId !== mediaId || !isPlaybackEligible(plan, owner)) continue
-    const media = resolveCalendarMedia(plan)
-    const res = matchPlaybackToSession({ plan, media, eventMs, episode: listEp, records, seenRatios: seen, threshold, isGroup: isGroupPlan(plan, media) })
-    if (res) applyPlaybackMatch(plan.id, { nextEpisode: res.nextEpisode, exceptions: withStamp(plan.exceptions, res.stamp) }, eventMs)
+    let work = plan
+    for (const listEp of listEps) {
+      const media = resolveCalendarMedia(work)
+      const res = matchPlaybackToSession({ plan: work, media, eventMs, episode: listEp, records, seenRatios: seen, threshold, isGroup: isGroupPlan(work, media) })
+      if (res) {
+        applyPlaybackMatch(work.id, { nextEpisode: res.nextEpisode, exceptions: withStamp(work.exceptions, res.stamp) }, eventMs)
+        work = state.plans[work.id] || work
+      }
+    }
   }
   // Only after the match: the share seen before this save decides whether it newly crossed the threshold.
-  if (listEp >= 1 && (resetGen.get(String(mediaId)) || 0) === gen) raiseSeenRatios(mediaId, [[listEp, ratioOf(record)]])
+  if ((resetGen.get(String(mediaId)) || 0) === gen) {
+    const ratio = ratioOf(record)
+    raiseSeenRatios(mediaId, listEps.map((ep) => [ep, ratio]))
+  }
 }
 
 /** Playback merged from another device: walk each schedule forward over what was watched there, at most 12 sessions. */
@@ -1223,11 +1329,13 @@ function keepMalNote (id, notes) {
  */
 export async function markSessionWatched (planId, exKey, slot, { now = Date.now(), quiet = false } = {}) {
   const plan = state.plans[planId]
-  if (!plan || !slot || !slot.isMarkable || !(Number(slot.readyCount) > 0) || slot.epStart == null) return { ok: false, reason: 'invalid' }
+  const canMarkNow = Boolean(slot?.isMarkable) && Number(slot?.readyCount) > 0 && slot?.epStart != null
+  const canMarkPast = !canMarkNow && Boolean(slot?.isPastMarkable) && Number(slot?.pastReadyCount ?? slot?.readyCount) > 0 && (slot?.pastEpStart ?? slot?.epStart) != null
+  if (!plan || !slot || (!canMarkNow && !canMarkPast)) return { ok: false, reason: 'invalid' }
   if (!/^(add:)?\d{4}-\d{2}-\d{2}$/.test(String(exKey))) return { ok: false, reason: 'invalid' }
   if (markingPlanIds.has(planId)) return { ok: false, reason: 'busy' }
-  const epStart = Number(slot.epStart)
-  const epEnd = Number(slot.epEnd ?? slot.epStart)
+  const epStart = Number(canMarkNow ? slot.epStart : (slot.pastEpStart ?? slot.epStart))
+  const epEnd = Number(canMarkNow ? (slot.epEnd ?? slot.epStart) : (slot.pastEpEnd ?? slot.pastEpStart ?? slot.epStart))
   if (plan.progressMode !== 'list') return markPlanOnly(plan, exKey, epStart, epEnd, { now, quiet })
   const gate = markActionState({ ...slot, plan })
   if (gate.disabled) return { ok: false, reason: gate.reason || 'disabled' }
@@ -1431,7 +1539,15 @@ export function getWatchCalendarSnapshot () {
  * @returns {boolean} whether anything here changed
  */
 export function applyRemoteWatchCalendar (incoming) {
+  const detected = detectWatchCalendarConflicts(state, incoming)
   const { watchCalendar, changed } = mergeWatchCalendars(state, incoming)
+  if (detected.length) {
+    calendarConflicts.update((cur) => {
+      const byId = new Map((cur || []).map((c) => [c.planId, c]))
+      for (const c of detected) byId.set(c.planId, c)
+      return [...byId.values()]
+    })
+  }
   if (!changed) return false
   state = watchCalendar || emptyCalendar()
   writeJson(CALENDAR_KEY, state)
@@ -1444,8 +1560,54 @@ export function applyRemoteWatchCalendar (incoming) {
   return true
 }
 
+/**
+ * Resolve an offline merge conflict detected during LAN or Remote Host sync.
+ * @param {string} planId
+ * @param {'keep-mine' | 'keep-theirs' | 'dismiss'} choice
+ * @param {{ now?: number }} [opts]
+ */
+export function resolveCalendarConflict (planId, choice = 'dismiss', { now = Date.now() } = {}) {
+  const curList = calendarConflicts.value || []
+  const conflict = curList.find((c) => c.planId === planId)
+  calendarConflicts.set(curList.filter((c) => c.planId !== planId))
+  if (!conflict || choice === 'dismiss') return { ok: Boolean(conflict) }
+  const wanted = choice === 'keep-mine' ? conflict.local : conflict.remote
+  const curPlan = state.plans[planId] || null
+  const bump = Math.max(
+    now,
+    (Number(curPlan?.updatedAt) || 0) + 1,
+    (Number(conflict.local?.updatedAt) || 0) + 1,
+    (Number(conflict.remote?.updatedAt) || 0) + 1,
+    (Number(state.deleted?.[planId]) || 0) + 1
+  )
+  if (!wanted) {
+    const ts = curPlan ? Math.max(deleteTimestamp(curPlan, now), bump) : bump
+    const next = { ...state, plans: { ...state.plans }, deleted: { ...state.deleted, [planId]: ts } }
+    delete next.plans[planId]
+    commit(next)
+    return { ok: true, choice }
+  }
+  const revived = {
+    ...wanted,
+    exceptions: { ...(curPlan?.exceptions || {}), ...(wanted.exceptions || {}) },
+    updatedAt: bump
+  }
+  const next = withPlan(revived)
+  delete next.deleted[planId]
+  commit(next)
+  seedWatchersFor(state.plans[planId])
+  return { ok: true, choice }
+}
+
 /** For tests: validate a schedule the way peers will. */
 export { sanitizeWatchPlan }
+
+calendarSyncBridge.bind({
+  getSnapshot: getWatchCalendarSnapshot,
+  applyRemote: applyRemoteWatchCalendar,
+  clearSeenRatios: clearSeenEpisodeRatiosForResets,
+  onChange: onWatchCalendarChange
+})
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Session reminders
@@ -1603,11 +1765,17 @@ let remindersStarted = false
 function startReminders () {
   if (remindersStarted || SUPPORTS.isTV) return
   remindersStarted = true
-  if (!SUPPORTS.isAndroid) {
-    const timer = setInterval(() => checkDesktopReminders(), DESKTOP_CHECK_MS)
-    timer.unref?.()
-    return
-  }
+  // Both PC and Android Phone check every 30s for foreground in-app toasts (and fallback when systemNotify is off).
+  const timer = setInterval(() => {
+    if (SUPPORTS.isAndroid) {
+      const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' && document.hasFocus()
+      const systemOn = settings?.value?.systemNotify !== false
+      if (!focused && systemOn) return
+    }
+    checkDesktopReminders()
+  }, DESKTOP_CHECK_MS)
+  timer.unref?.()
+  if (!SUPPORTS.isAndroid) return
   onReminderDepsChanged(() => rescheduleAndroidReminders())
   let systemOn = settings?.value?.systemNotify !== false
   settings?.subscribe?.((value) => {
@@ -1653,6 +1821,51 @@ export function initWatchCalendar () {
       }
     }).catch(() => {
       if (seq === listSeq && aniListsReady.value) aniListsReady.set(false)
+    })
+  })
+
+  // MyAnimeList lists loaded/updated (observe MAL progress changes directly without waiting for mediaCache hydration)
+  let malListSeq = 0
+  malClient.userLists?.subscribe?.((value) => {
+    const seq = ++malListSeq
+    if (!Helper.isMalAuth()) {
+      if (malListsReady.value) malListsReady.set(false)
+      return
+    }
+    Promise.resolve(value).then((res) => {
+      if (seq !== malListSeq) return
+      const ready = Boolean(Helper.hasUserListData(res))
+      let changed = false
+      if (malListsReady.value !== ready) {
+        malListsReady.set(ready)
+        changed = true
+      }
+      const list = res?.data?.MediaList
+      if (Array.isArray(list) && list.length && allPlans().length) {
+        const owner = activeOwner()
+        const byMalId = new Map()
+        for (const row of list) {
+          const idMal = Number(row?.node?.id)
+          if (idMal > 0 && row?.list_status) byMalId.set(idMal, row.list_status)
+        }
+        for (const plan of allPlans()) {
+          if (plan.progressMode !== 'list' || plan.owner !== owner) continue
+          const media = resolveCalendarMedia(plan)
+          const idMal = Number(media?.idMal) || Number(plan?.meta?.idMal) || 0
+          if (!idMal || !byMalId.has(idMal)) continue
+          const norm = normalizeMalListStatus(byMalId.get(idMal))
+          if (norm) {
+            if (observeListProgress(plan, norm, { owner })) changed = true
+            patchCachedListEntry(plan.mediaId, { ...(mediaCache?.value?.[plan.mediaId]?.mediaListEntry || {}), ...norm })
+          }
+        }
+      }
+      if (changed) {
+        bumpWatchCalendarVersion()
+        scheduleRemindersHook('list')
+      }
+    }).catch(() => {
+      if (seq === malListSeq && malListsReady.value) malListsReady.set(false)
     })
   })
 

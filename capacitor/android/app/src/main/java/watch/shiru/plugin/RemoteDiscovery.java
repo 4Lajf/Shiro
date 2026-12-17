@@ -15,6 +15,8 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import android.text.format.DateFormat;
+import android.util.Base64;
 
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.pm.ShortcutInfoCompat;
@@ -37,6 +39,8 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -77,6 +81,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
@@ -98,6 +103,7 @@ public class RemoteDiscovery extends Plugin {
   private static final int MAX_HEADER_COUNT = 64;
   private static final long MAX_REQUEST_MS = 5000L;
   private static final byte[] DISCOVERY_PAYLOAD = "SHIRU-DISCOVER-V1".getBytes(StandardCharsets.UTF_8);
+  private final ConcurrentHashMap<String, AtomicBoolean> activeOfflineDownloads = new ConcurrentHashMap<>();
   private static final int MAX_DISCOVERED_SERVERS = 32;
   private static final int MAX_EXTENSION_FETCH_BYTES = 10 * 1024 * 1024;
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -416,7 +422,8 @@ public class RemoteDiscovery extends Plugin {
     final int timeoutMs = Math.max(1000, Math.min(30_000, call.getInt("timeoutMs", 15_000)));
     final int maxBytes = Math.max(1024, Math.min(MAX_EXTENSION_FETCH_BYTES, call.getInt("maxBytes", MAX_EXTENSION_FETCH_BYTES)));
 
-    if (!method.equals("GET") && !method.equals("POST") && !method.equals("HEAD")) {
+    if (!method.equals("GET") && !method.equals("POST") && !method.equals("HEAD")
+        && !method.equals("PUT") && !method.equals("DELETE") && !method.equals("PATCH")) {
       call.resolve(new JSObject().put("ok", false).put("error", "Unsupported HTTP method"));
       return;
     }
@@ -507,7 +514,8 @@ public class RemoteDiscovery extends Plugin {
               HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session));
         }
 
-        if ("POST".equals(method) && body != null && !body.isEmpty()) {
+        if (("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method) || "DELETE".equals(method))
+            && body != null && !body.isEmpty()) {
           conn.setDoOutput(true);
           byte[] outBytes = body.getBytes(StandardCharsets.UTF_8);
           try (OutputStream os = conn.getOutputStream()) {
@@ -535,6 +543,7 @@ public class RemoteDiscovery extends Plugin {
         }
 
         String text = "";
+        String bodyBase64 = "";
         if (!"HEAD".equals(method) && status != 204 && status != 304) {
           InputStream rawStream = (status >= 400) ? conn.getErrorStream() : conn.getInputStream();
           if (rawStream != null) {
@@ -556,13 +565,17 @@ public class RemoteDiscovery extends Plugin {
               baos.write(buf, 0, n);
             }
             try { in.close(); } catch (Exception ignored) {}
-            text = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            byte[] rawBytes = baos.toByteArray();
+            bodyBase64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP);
+            text = new String(rawBytes, StandardCharsets.UTF_8);
           }
         }
         call.resolve(new JSObject()
             .put("ok", status >= 200 && status < 300)
             .put("status", status)
+            .put("statusText", conn.getResponseMessage() != null ? conn.getResponseMessage() : "")
             .put("headers", respHeaders)
+            .put("bodyBase64", bodyBase64)
             .put("text", text));
       } catch (Exception e) {
         call.resolve(new JSObject().put("ok", false).put("error", e.getMessage() != null ? e.getMessage() : "Network request failed"));
@@ -677,6 +690,139 @@ public class RemoteDiscovery extends Plugin {
         call.resolve(new JSObject().put("ok", false).put("status", 0).put("error", e.getMessage() != null ? e.getMessage() : "Network request failed"));
       }
     });
+  }
+
+  /**
+   * Streams an episode or subtitle directly from a configured remote server / NAS into app-private
+   * ShiruOffline/ storage without WebView CORS restrictions or base64 JS memory spikes.
+   */
+  @PluginMethod
+  public void mediaServerDownloadFile(PluginCall call) {
+    final String rawUrl = call.getString("url", "").trim();
+    final String relativePath = call.getString("relativePath", "").trim().replace('\\', '/');
+    final String downloadId = call.getString("downloadId", "").trim();
+    final JSObject reqHeaders = call.getObject("headers");
+    final long maxBytes = call.getLong("maxBytes", 0L);
+
+    if (rawUrl.isEmpty() || relativePath.isEmpty() || !relativePath.startsWith("ShiruOffline/") || relativePath.contains("..")) {
+      call.resolve(new JSObject().put("ok", false).put("error", "Invalid offline download path or URL"));
+      return;
+    }
+
+    final AtomicBoolean cancelled = new AtomicBoolean(false);
+    if (!downloadId.isEmpty()) {
+      activeOfflineDownloads.put(downloadId, cancelled);
+    }
+
+    new Thread(() -> {
+      HttpURLConnection conn = null;
+      File outFile = null;
+      try {
+        URL parsed = new URL(rawUrl);
+        String proto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
+        if (!"http".equals(proto) && !"https".equals(proto)) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Only http and https URLs are permitted."));
+          return;
+        }
+        File baseDir = getContext().getFilesDir().getCanonicalFile();
+        outFile = new File(baseDir, relativePath).getCanonicalFile();
+        File allowedRoot = new File(baseDir, "ShiruOffline").getCanonicalFile();
+        if (!outFile.getPath().startsWith(allowedRoot.getPath() + File.separator)) {
+          call.resolve(new JSObject().put("ok", false).put("error", "Path escapes offline storage root"));
+          return;
+        }
+        File parent = outFile.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+
+        conn = (HttpURLConnection) parsed.openConnection();
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15_000);
+        conn.setReadTimeout(30_000);
+        if (reqHeaders != null) {
+          Iterator<String> keys = reqHeaders.keys();
+          while (keys.hasNext()) {
+            String k = keys.next();
+            if (k == null || k.equalsIgnoreCase("host") || k.equalsIgnoreCase("content-length")) continue;
+            String v = reqHeaders.optString(k, "");
+            if (k.indexOf('\r') >= 0 || k.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\0') >= 0) continue;
+            conn.setRequestProperty(k, v);
+          }
+        }
+        int status = conn.getResponseCode();
+        if (status < 200 || status >= 300) {
+          call.resolve(new JSObject().put("ok", false).put("status", status).put("error", "HTTP " + status));
+          return;
+        }
+        long totalBytes = conn.getContentLengthLong();
+        if (maxBytes > 0 && totalBytes > maxBytes) {
+          call.resolve(new JSObject().put("ok", false).put("error", "File exceeds offline cache limit"));
+          return;
+        }
+        long received = 0L;
+        long lastEmit = 0L;
+        byte[] buf = new byte[65536];
+        try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(outFile, false)) {
+          int n;
+          while ((n = in.read(buf)) != -1) {
+            if (cancelled.get()) {
+              try { outFile.delete(); } catch (Exception ignored) {}
+              call.resolve(new JSObject().put("ok", false).put("cancelled", true).put("error", "Cancelled"));
+              return;
+            }
+            received += n;
+            if (maxBytes > 0 && received > maxBytes) {
+              try { outFile.delete(); } catch (Exception ignored) {}
+              call.resolve(new JSObject().put("ok", false).put("error", "Download exceeded offline cache limit"));
+              return;
+            }
+            fos.write(buf, 0, n);
+            long now = System.currentTimeMillis();
+            if (!downloadId.isEmpty() && (now - lastEmit >= 250)) {
+              lastEmit = now;
+              notifyListeners("mediaServerDownloadProgress", new JSObject()
+                  .put("downloadId", downloadId)
+                  .put("receivedBytes", received)
+                  .put("totalBytes", totalBytes > 0 ? totalBytes : 0));
+            }
+          }
+          fos.flush();
+        }
+        if (!downloadId.isEmpty()) {
+          notifyListeners("mediaServerDownloadProgress", new JSObject()
+              .put("downloadId", downloadId)
+              .put("receivedBytes", received)
+              .put("totalBytes", totalBytes > 0 ? totalBytes : received));
+        }
+        call.resolve(new JSObject()
+            .put("ok", true)
+            .put("size", received)
+            .put("totalBytes", totalBytes > 0 ? totalBytes : received));
+      } catch (Exception e) {
+        if (outFile != null && outFile.exists()) {
+          try { outFile.delete(); } catch (Exception ignored) {}
+        }
+        call.resolve(new JSObject()
+            .put("ok", false)
+            .put("cancelled", cancelled.get())
+            .put("error", e.getMessage() != null ? e.getMessage() : "Offline download failed"));
+      } finally {
+        if (!downloadId.isEmpty()) activeOfflineDownloads.remove(downloadId);
+        if (conn != null) {
+          try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+      }
+    }, "shiru-offline-dl").start();
+  }
+
+  @PluginMethod
+  public void cancelMediaServerDownload(PluginCall call) {
+    String downloadId = call.getString("downloadId", "").trim();
+    if (!downloadId.isEmpty()) {
+      AtomicBoolean flag = activeOfflineDownloads.get(downloadId);
+      if (flag != null) flag.set(true);
+    }
+    call.resolve(new JSObject().put("ok", true));
   }
 
   private static JSObject performRawHttpRequest(URL parsed, String method, JSObject reqHeaders, String body, int timeoutMs, int maxBytes) throws Exception {
@@ -1333,6 +1479,9 @@ public class RemoteDiscovery extends Plugin {
       res.put("tailscaleConnected", !tailscaleIp.isEmpty());
       res.put("tailscaleIp", tailscaleIp);
       res.put("batteryUnrestricted", batteryUnrestricted);
+      boolean is24Hour = false;
+      try { is24Hour = DateFormat.is24HourFormat(ctx); } catch (Exception ignored) {}
+      res.put("is24Hour", is24Hour);
       call.resolve(res);
     });
   }

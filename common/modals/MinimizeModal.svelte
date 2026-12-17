@@ -50,13 +50,13 @@
     </div>
   </div>
   <div class='mt-10 d-flex justify-content-end flex-wrap gap-10 w-auto'>
-    <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
+    <button type='button' class='ui-btn ui-btn-primary w-130' on:click={minimizeTray}>
       <Minimize2 size='1.7rem' />
-      <span class='ml-10 mr-5'>Minimize</span>
+      <span>Minimize</span>
     </button>
-    <button type='button' class='btn btn-danger border-0 d-flex justify-content-center align-items-center w-130' on:click={exitApp}>
+    <button type='button' class='ui-btn ui-btn-danger w-130' on:click={exitApp}>
       <SquareX size='1.7rem' />
-      <span class='ml-10 mr-5'>Exit</span>
+      <span>Exit</span>
     </button>
   </div>
 </SoftModal>

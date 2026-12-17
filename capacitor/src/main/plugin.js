@@ -4,7 +4,14 @@ const FileManagerPlugin = registerPlugin('FileManager')
 export const FileManager = {
   hasAllFilesAccess: async () => (await FileManagerPlugin.hasAllFilesAccess()).granted,
   requestAllFilesAccess: () => FileManagerPlugin.requestAllFilesAccess(),
-  pickFolder: async () => (await FileManagerPlugin.pickFolder()).path
+  pickFolder: async () => (await FileManagerPlugin.pickFolder()).path,
+  hashDownloadedUpdate: async () => {
+    try {
+      return await FileManagerPlugin.hashDownloadedUpdate()
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) }
+    }
+  }
 }
 
 const ExtensionApprovalsPlugin = registerPlugin('ExtensionApprovals')
@@ -53,6 +60,23 @@ export const RemoteDiscovery = {
     }
   },
   mediaServerFetch: (opts) => RemoteDiscoveryPlugin.mediaServerFetch(opts),
+  extensionFetch: (opts) => RemoteDiscoveryPlugin.extensionFetch(opts),
+  mediaServerDownloadFile: (opts) => RemoteDiscoveryPlugin.mediaServerDownloadFile(opts),
+  cancelMediaServerDownload: (downloadId) => RemoteDiscoveryPlugin.cancelMediaServerDownload({ downloadId }).catch(() => ({ ok: false })),
+  onMediaServerDownloadProgress: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('mediaServerDownloadProgress', (ev) => {
+      if (!removed && ev) callback(ev)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  },
   startRemoteEvents: (opts) => RemoteDiscoveryPlugin.startRemoteEvents(opts).catch((err) => ({ ok: false, error: String(err?.message || err) })),
   stopRemoteEvents: () => RemoteDiscoveryPlugin.stopRemoteEvents().catch(() => ({ ok: false })),
   onRemoteSseEvent: (callback) => {
@@ -237,6 +261,16 @@ export const MpvPlayer = {
     const res = await MpvPlayerPlugin.screenshot(opts)
     const bytes = base64ToBytes(res?.base64)
     return bytes ? { bytes } : null
+  },
+  saveScreenshot: async (opts = {}) => {
+    const raw = opts?.bytes
+    if (!raw?.byteLength) return { ok: false, error: 'Empty screenshot data' }
+    const u8 = raw instanceof Uint8Array ? raw : new Uint8Array(raw)
+    let bin = ''
+    for (let i = 0; i < u8.length; i += 0x8000) {
+      bin += String.fromCharCode(...u8.subarray(i, i + 0x8000))
+    }
+    return MpvPlayerPlugin.saveScreenshot({ base64: btoa(bin), filename: opts?.filename || 'Shiru-screenshot.png' })
   },
   getThumbnail: async (opts = {}) => {
     const res = await MpvPlayerPlugin.getThumbnail(opts)

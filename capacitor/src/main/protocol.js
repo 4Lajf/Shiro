@@ -11,11 +11,16 @@ export default class Protocol {
     alauth: token => this.sendToken(token),
     malauth: token => this.sendMalToken(token),
     anime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
-    show: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
+    // Bare `shiru://show/` simply focuses the running app (matching Electron, used by Update Now notification);
+    // only open anime details when an explicit numeric id is provided.
+    show: id => {
+      const clean = String(id || '').replace(/^\/+|\/+$/g, '').trim()
+      if (/^\d+$/.test(clean)) ipcWire.send('common:onRequestModal', 'anime_details', { id: clean })
+    },
     malanime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id, isMal: true }),
     torrent: (magnet, outside) => this.add(magnet, false, outside),
     search: id => this.play(id),
-    syncplay: link => ipcWire.send('common:onLobbyInvite', { syncplay: true, query: link }),
+    syncplay: (link, outside) => ipcWire.send('common:onLobbyInvite', { syncplay: true, query: link }, !outside),
     w2g: (link, outside) => ipcWire.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
     home: () => ipcWire.send('common:onRequestPage', 'home'),
     player: () => ipcWire.send('common:onRequestPage', 'player'),

@@ -48,7 +48,7 @@
 
 <SceneShell
   title='Design canvas'
-  hint='Live shared .ui-* primitives and tokens from common/styles/ documented in docs/design-canvas.md.'
+  hint='Live shared .ui-* primitives and tokens from common/styles/ documented in docs/03 - Design System/Design Canvas.md.'
   states={STATES}
   {state}
   onState={(id) => { state = id }}
@@ -56,7 +56,7 @@
   <div class='dc-wrap h-full overflow-y-auto' data-theme-preview={previewTheme}>
     <div class='dc-meta-bar'>
       <div class='dc-meta-left'>
-        <span class='dc-meta-spec'>Spec: <code>docs/design-canvas.md</code></span>
+        <span class='dc-meta-spec'>Spec: <code>docs/03 - Design System/Design Canvas.md</code></span>
         <div class='ui-seg' role='radiogroup' aria-label='Preview theme'>
           <button type='button' role='radio' aria-checked={previewTheme === 'default-dark'} class='ui-seg-btn' class:active={previewTheme === 'default-dark'} on:click={() => { previewTheme = 'default-dark'; noteAction('Preview theme: Dark') }}>Dark</button>
           <button type='button' role='radio' aria-checked={previewTheme === 'default-amoled'} class='ui-seg-btn' class:active={previewTheme === 'default-amoled'} on:click={() => { previewTheme = 'default-amoled'; noteAction('Preview theme: AMOLED') }}>AMOLED</button>

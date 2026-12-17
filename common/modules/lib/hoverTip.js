@@ -65,6 +65,105 @@ export function focusTipSpot (box, rect, view, gap) {
   return { left: Math.max(gap, left), top: Math.max(gap, top) }
 }
 
+/**
+ * Where a touch popout goes on mobile: centered horizontally over the anchor (or touch point) and placed ABOVE both
+ * the element and the user's finger so the thumb never covers the text; falls back below only when near the top edge.
+ * @param {{ width: number, height: number }} box
+ * @param {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null} anchor
+ * @param {{ x: number, y: number } | null} touch
+ * @param {{ width: number, height: number }} view
+ * @param {{ gap?: number, fingerClearance?: number, safeTop?: number }} [opts]
+ * @returns {{ left: number, top: number }}
+ */
+export function touchTipSpot (box, anchor, touch, view, { gap = 12, fingerClearance = 44, safeTop = 0 } = {}) {
+  const edge = 12
+  const centerX = anchor ? (anchor.left + anchor.width / 2) : (touch?.x ?? view.width / 2)
+  const left = Math.max(edge, Math.min(centerX - box.width / 2, view.width - edge - box.width))
+  const minTop = Math.max(edge, safeTop + 8)
+  const maxTop = Math.max(minTop, view.height - edge - box.height)
+  const aboveRef = Math.min(
+    anchor ? anchor.top - gap : Infinity,
+    touch ? touch.y - fingerClearance : Infinity
+  )
+  const aboveTop = (Number.isFinite(aboveRef) ? aboveRef : (view.height / 2)) - box.height
+  if (aboveTop >= minTop) return { left: Math.round(left), top: Math.round(aboveTop) }
+  const belowRef = Math.max(
+    anchor ? anchor.bottom + gap : -Infinity,
+    touch ? touch.y + fingerClearance : -Infinity
+  )
+  const belowTop = Number.isFinite(belowRef) ? belowRef : minTop
+  return { left: Math.round(left), top: Math.round(Math.max(minTop, Math.min(belowTop, maxTop))) }
+}
+
+function readSafeTop () {
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue('--safe-area-top')
+    const n = parseFloat(raw)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  } catch {
+    return 0
+  }
+}
+
+function isPhoneViewport () {
+  try {
+    return document.documentElement?.classList?.contains('phone') ||
+      (!!globalThis.matchMedia?.('(pointer: coarse)')?.matches && !onTV())
+  } catch {
+    return false
+  }
+}
+
+/** Puts a touch popout above the anchor/finger so the hand never obstructs it. */
+function placeForTouch (tip, anchorEl, touchPoint = null) {
+  if (!tip) return
+  tip.classList.add('shiru-hover-tip-touch')
+  const box = tip.getBoundingClientRect()
+  const anchorRect = anchorEl?.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null
+  const view = { width: window.innerWidth, height: window.innerHeight }
+  const spot = touchTipSpot(box, anchorRect, touchPoint, view, { safeTop: readSafeTop() })
+  tip.style.left = `${spot.left}px`
+  tip.style.top = `${spot.top}px`
+}
+
+let activeTouchTip = null
+let activeTouchTipTimer = null
+let activeTouchTipCleanup = null
+
+/** Shows a finger-clear mobile popout for an info icon/badge (e.g. Batch, SeaDex, Trusted) without triggering card actions. */
+export function showTouchTip (anchorEl, text, { touchX = null, touchY = null, duration = HELD_TIP_MS } = {}) {
+  const words = shownTipText(text)
+  if (!words || !anchorEl) return
+  hideTouchTip()
+  hideHoverTips()
+  const tip = document.createElement('div')
+  tip.className = 'shiru-hover-tip shiru-hover-tip-touch'
+  tip.setAttribute('role', 'tooltip')
+  tip.textContent = words
+  document.body.appendChild(tip)
+  const pt = (Number.isFinite(touchX) && Number.isFinite(touchY)) ? { x: touchX, y: touchY } : null
+  placeForTouch(tip, anchorEl, pt)
+  activeTouchTip = tip
+  const dismiss = () => hideTouchTip()
+  window.addEventListener('pointerdown', dismiss, true)
+  window.addEventListener('scroll', dismiss, true)
+  window.addEventListener('keydown', dismiss, true)
+  activeTouchTipCleanup = () => {
+    window.removeEventListener('pointerdown', dismiss, true)
+    window.removeEventListener('scroll', dismiss, true)
+    window.removeEventListener('keydown', dismiss, true)
+  }
+  activeTouchTipTimer = setTimeout(dismiss, duration)
+}
+
+export function hideTouchTip () {
+  if (activeTouchTipTimer) { clearTimeout(activeTouchTipTimer); activeTouchTipTimer = null }
+  activeTouchTipCleanup?.()
+  activeTouchTipCleanup = null
+  activeTouchTip?.remove()
+  activeTouchTip = null
+}
+
 /** Puts a tip shown by focus at its spot under or above `rect`. @param {HTMLElement | null} tip @param {DOMRect} rect @param {number} gap @param {boolean} [preferTop] */
 function placeForFocus (tip, rect, gap, preferTop = false) {
   if (!tip) return
@@ -263,13 +362,16 @@ export function hoverTip (node, param) {
   /** Clicked since the pointer came in: no tip until it leaves. */
   let clicked = false
 
-  /** No hover: shown at once, taken away by itself. */
-  function showFor (atX, atY) {
+  /** No hover: shown at once, taken away by itself; on touch phones placed above the finger/element so the hand never covers it. */
+  function showFor (atX, atY, { touch = isPhoneViewport() } = {}) {
     hide()
     show(atX, atY)
-    if (tip) heldTimer = setTimeout(hide, HELD_TIP_MS)
+    if (tip) {
+      if (touch) placeForTouch(tip, node, (Number.isFinite(atX) && Number.isFinite(atY)) ? { x: atX, y: atY } : null)
+      heldTimer = setTimeout(hide, HELD_TIP_MS)
+    }
   }
-  const hold = createHold({ onHold: (press) => { showFor(press.x, press.y); if (tip) swallowNextClick() } })
+  const hold = createHold({ onHold: (press) => { showFor(press.x, press.y, { touch: true }); if (tip) swallowNextClick() } })
 
   function onFocusIn (e) {
     if (!hasContent() || !focusedByKeys(e.target)) return
@@ -281,7 +383,7 @@ export function hoverTip (node, param) {
       const anchor = onTV() ? (node.closest?.('.small-card-ct, .episode-card, .full-card-ct') ?? node) : node
       const rect = anchor.getBoundingClientRect()
       const preferTop = onTV() && node.dataset?.shiruTipPlace === 'top'
-      showFor(rect.left - GAP, rect.bottom)
+      showFor(rect.left - GAP, rect.bottom, { touch: false })
       placeForFocus(tip, rect, GAP, preferTop)
     }
     if (onTV()) {
@@ -301,7 +403,7 @@ export function hoverTip (node, param) {
     if (!hasContent() || e.target !== node || !keyShowsTip(e.key, node)) return
     e.preventDefault()
     const rect = node.getBoundingClientRect()
-    showFor(rect.left - GAP, rect.bottom)
+    showFor(rect.left - GAP, rect.bottom, { touch: false })
     // Shown by a key, like focus: under or above the element, not beside it (review of 4 Dec).
     placeForFocus(tip, rect, GAP)
   }
@@ -327,10 +429,24 @@ export function hoverTip (node, param) {
     else if (!timer && !clicked && hasContent() && e.pointerType !== 'touch') timer = setTimeout(() => show(x, y), delay)
   }
 
+  let trackingTouchHold = false
+  function stopTouchHoldTracking () {
+    if (!trackingTouchHold) return
+    trackingTouchHold = false
+    window.removeEventListener('pointerup', onUp, true)
+    window.removeEventListener('pointercancel', onCancel, true)
+  }
   function onDown (e) {
     clicked = true
     hide()
-    if (e.pointerType === 'touch' && hasContent()) hold.down(e.clientX, e.clientY, null)
+    if (e.pointerType === 'touch' && hasContent()) {
+      hold.down(e.clientX, e.clientY, null)
+      if (!trackingTouchHold) {
+        trackingTouchHold = true
+        window.addEventListener('pointerup', onUp, true)
+        window.addEventListener('pointercancel', onCancel, true)
+      }
+    }
   }
   function onTouchMove (e) {
     if (e.pointerType === 'touch') hold.move(e.clientX, e.clientY)
@@ -340,8 +456,14 @@ export function hoverTip (node, param) {
     if (e.pointerType === 'touch') return
     hide()
   }
-  const onUp = () => { hold.up() }
-  const onCancel = () => hold.cancel()
+  const onUp = () => {
+    stopTouchHoldTracking()
+    hold.up()
+  }
+  const onCancel = () => {
+    stopTouchHoldTracking()
+    hold.cancel()
+  }
 
   // Any click means the user has moved on to doing something; a tip left hanging over a
   // context menu they just opened is pure obstruction.
@@ -349,13 +471,14 @@ export function hoverTip (node, param) {
   node.addEventListener('pointermove', onMove)
   node.addEventListener('pointermove', onTouchMove)
   node.addEventListener('pointerleave', onLeave)
-  node.addEventListener('pointerdown', onDown)
-  node.addEventListener('pointerup', onUp)
-  node.addEventListener('pointercancel', onCancel)
+  node.addEventListener('pointerdown', onDown, true)
+  node.addEventListener('pointerup', onUp, true)
+  node.addEventListener('pointercancel', onCancel, true)
   node.addEventListener('focusin', onFocusIn)
   node.addEventListener('focusout', hide)
   node.addEventListener('click', onClick)
   node.addEventListener('keydown', onKey)
+  window.addEventListener('scroll', hide, { capture: true, passive: true })
 
   apply(param)
 
@@ -363,18 +486,20 @@ export function hoverTip (node, param) {
     update: apply,
     destroy () {
       hide()
+      stopTouchHoldTracking()
       hold.cancel()
       node.removeEventListener('pointerenter', onEnter)
       node.removeEventListener('pointermove', onMove)
       node.removeEventListener('pointermove', onTouchMove)
       node.removeEventListener('pointerleave', onLeave)
-      node.removeEventListener('pointerdown', onDown)
-      node.removeEventListener('pointerup', onUp)
-      node.removeEventListener('pointercancel', onCancel)
+      node.removeEventListener('pointerdown', onDown, true)
+      node.removeEventListener('pointerup', onUp, true)
+      node.removeEventListener('pointercancel', onCancel, true)
       node.removeEventListener('focusin', onFocusIn)
       node.removeEventListener('focusout', hide)
       node.removeEventListener('click', onClick)
       node.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', hide, true)
     }
   }
 }
@@ -631,14 +756,17 @@ export function installTitleTips () {
     return target instanceof Element ? findTipOwner(target, { textOf }) : null
   }
 
-  /** No hover: the tip at once, at this spot, taken away by itself. @param {Element} el @param {number} atX @param {number} atY */
-  function showFor (el, atX, atY) {
+  /** No hover: the tip at once, at this spot, taken away by itself; on touch phones placed above the finger/element. @param {Element} el @param {number} atX @param {number} atY */
+  function showFor (el, atX, atY, { touch = isPhoneViewport() } = {}) {
     hide()
     owner = el
     x = atX
     y = atY
     show()
-    heldTimer = setTimeout(hide, HELD_TIP_MS)
+    if (tip) {
+      if (touch) placeForTouch(tip, el, (Number.isFinite(atX) && Number.isFinite(atY)) ? { x: atX, y: atY } : null)
+      heldTimer = setTimeout(hide, HELD_TIP_MS)
+    }
   }
 
   // Touch: a press held in place opens the element's own menu when it has one (heldMenu.js: the right-click event, which a held
@@ -653,7 +781,7 @@ export function installTitleTips () {
         return
       }
       if (!el || !el.isConnected) return
-      showFor(el, press.x, press.y)
+      showFor(el, press.x, press.y, { touch: true })
       if (tip) swallowNextClick()
     }
   })
@@ -689,7 +817,7 @@ export function installTitleTips () {
     const showUnder = () => {
       if (!el.isConnected || !el.contains(document.activeElement)) return
       const rect = el.getBoundingClientRect()
-      showFor(el, rect.left - GAP, rect.bottom)
+      showFor(el, rect.left - GAP, rect.bottom, { touch: false })
       placeForFocus(tip, rect, GAP)
     }
     if (onTV()) {
@@ -722,7 +850,7 @@ export function installTitleTips () {
     e.preventDefault()
     if (ownsItsClick(focused)) e.stopPropagation()
     const rect = focused.getBoundingClientRect()
-    showFor(focused, rect.left - GAP, rect.bottom)
+    showFor(focused, rect.left - GAP, rect.bottom, { touch: false })
     // Shown by a key, like focus: under or above the element, not beside it (review of 4 Dec).
     placeForFocus(tip, rect, GAP)
   }
@@ -829,6 +957,7 @@ export function installTitleTips () {
   document.addEventListener('focusin', onFocusIn, true)
   document.addEventListener('focusout', hide, true)
   document.addEventListener('wheel', hide, { capture: true, passive: true })
+  document.addEventListener('scroll', hide, { capture: true, passive: true })
   document.addEventListener('keydown', onKey, true)
   document.addEventListener('click', onClick, true)
   window.addEventListener('blur', hide)
@@ -847,6 +976,7 @@ export function installTitleTips () {
     document.removeEventListener('focusin', onFocusIn, true)
     document.removeEventListener('focusout', hide, true)
     document.removeEventListener('wheel', hide, true)
+    document.removeEventListener('scroll', hide, true)
     document.removeEventListener('keydown', onKey, true)
     window.removeEventListener('blur', hide)
   }

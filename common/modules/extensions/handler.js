@@ -151,7 +151,7 @@ export async function getExtensionListResults ({ media, episode, resolution = ''
         /** @type {Record<string, { seeders: number, at: number }>} */
         const scrapedChecks = {}
         const missing = settings.value.torrentAutoScrape ? hashesMissingSeeders(reply.list) : []
-        if (missing.length && status.value !== 'offline') {
+        if (missing.length && status.value !== 'offline' && !(SUPPORTS.isTV && !TORRENT.isPortReady?.())) {
           try {
             const id = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString()
             const scraped = await Promise.race([
@@ -303,6 +303,11 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
 
   if (!toScrape.length) {
     debug('All peer counts are fresh, returning cached entries...')
+    return entries
+  }
+
+  if (SUPPORTS.isTV && !TORRENT.isPortReady?.()) {
+    debug('Skipping passive peer scrape while TV torrent engine is dormant')
     return entries
   }
 

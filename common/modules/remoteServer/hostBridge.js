@@ -16,6 +16,8 @@ import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
 import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { localList } from '@/modules/localList/index.js'
+import { calendarSyncBridge } from '@/modules/seasonal/watchCalendarStore.js'
+import { onLocalNotesChange } from '@/modules/animeNotes.js'
 import { handleDeletedPathsForShelvedTorrents } from '@/modules/storageCleanup.js'
 import { buildLocalSyncedProfile, applyRemoteSyncedProfile, isApplyingRemoteProfile, syncedSettingsFingerprint } from './client.js'
 import Debug from 'debug'
@@ -401,6 +403,12 @@ export function initRemoteHostBridge () {
     }
   })
   localList.onChange?.(({ source }) => {
+    if (source === 'local') scheduleHostProfilePush()
+  })
+  calendarSyncBridge.onChange?.(({ source }) => {
+    if (source === 'local') scheduleHostProfilePush()
+  })
+  onLocalNotesChange?.(({ source }) => {
     if (source === 'local') scheduleHostProfilePush()
   })
   onAnimeProgressReset(() => scheduleHostProfilePush())

@@ -184,7 +184,7 @@
         {#if !SUPPORTS.isTV}
           <DownloadDrawer appLevel />
         {/if}
-        {#if $remoteServerEnabled && (SUPPORTS.isTV || SUPPORTS.isAndroid) && $page !== page.PLAYER}
+        {#if $remoteServerEnabled && $page !== page.PLAYER && $page !== page.SETTINGS}
           <RemoteDownloadsDrawer />
         {/if}
       </div>
@@ -207,12 +207,12 @@
   }
   /* Keep .content-wrapper stationary across route changes so Home's edge-to-edge hero bleed never shifts outgoing/incoming pages sideways during crossfades; offset modals and bottom docks clear of the left sidebar on desktop/TV. */
   @media (min-width: 769px) {
-    .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-soft),
-    .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-full) {
+    :global(:root:not(.phone)) .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-soft),
+    :global(:root:not(.phone)) .page-wrapper > .content-wrapper:not(.is-fullscreen) > :global(.modal-full) {
       left: var(--sidebar-minimised) !important;
       width: calc(100% - var(--sidebar-minimised)) !important;
     }
-    .page-wrapper .app-bottom-dock {
+    :global(:root:not(.phone)) .page-wrapper .app-bottom-dock {
       padding-left: var(--sidebar-minimised);
     }
   }

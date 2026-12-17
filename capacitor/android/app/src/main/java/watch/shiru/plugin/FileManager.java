@@ -17,6 +17,11 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.security.MessageDigest;
+import java.util.Locale;
+
 @CapacitorPlugin(name = "FileManager")
 public class FileManager extends Plugin {
 
@@ -82,5 +87,63 @@ public class FileManager extends Plugin {
     } else {
       call.reject("Folder selection was cancelled or an error occurred");
     }
+  }
+
+  /**
+   * Computes exact byte size and SHA-512 hex digest of the APK downloaded by ApkUpdater
+   * inside app-private filesDir/update/ so the JS updater gate can verify its Ed25519 .sig note
+   * before invoking ApkUpdater.install().
+   */
+  @PluginMethod
+  public void hashDownloadedUpdate(PluginCall call) {
+    new Thread(() -> {
+      try {
+        File updateDir = new File(getContext().getFilesDir(), "update");
+        File target = findLatestApk(updateDir);
+        if (target == null || !target.isFile()) {
+          call.resolve(new JSObject().put("ok", false).put("error", "No downloaded update APK found"));
+          return;
+        }
+        MessageDigest md = MessageDigest.getInstance("SHA-512");
+        long size = 0L;
+        byte[] buf = new byte[65536];
+        try (FileInputStream fis = new FileInputStream(target)) {
+          int n;
+          while ((n = fis.read(buf)) != -1) {
+            size += n;
+            md.update(buf, 0, n);
+          }
+        }
+        byte[] digest = md.digest();
+        StringBuilder hex = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+          hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        }
+        call.resolve(new JSObject()
+            .put("ok", true)
+            .put("name", target.getName())
+            .put("size", size)
+            .put("sha512", hex.toString()));
+      } catch (Exception e) {
+        call.resolve(new JSObject()
+            .put("ok", false)
+            .put("error", e.getMessage() != null ? e.getMessage() : "Failed to hash downloaded update"));
+      }
+    }, "shiru-update-hash").start();
+  }
+
+  private static File findLatestApk(File dir) {
+    if (dir == null || !dir.isDirectory()) return null;
+    File[] children = dir.listFiles();
+    if (children == null) return null;
+    File best = null;
+    for (File f : children) {
+      if (f == null) continue;
+      File candidate = f.isDirectory() ? findLatestApk(f) : (f.getName().toLowerCase(Locale.ROOT).endsWith(".apk") ? f : null);
+      if (candidate != null && (best == null || candidate.lastModified() >= best.lastModified())) {
+        best = candidate;
+      }
+    }
+    return best;
   }
 }

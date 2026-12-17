@@ -229,10 +229,11 @@
     ? 'Paused: not enough free space'
     : (hasBulkJobs && baseHeading === 'No downloads' ? `Queueing ${bulkPendingTotal || 1} episode${bulkPendingTotal === 1 ? '' : 's'}…` : baseHeading)
   // Always docked on the Library page on PC; on phones, only dock above the Bottombar when something is active/present or expanded
-  // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar).
+  // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar, and the phone Player needs full viewport height).
   $: onLibrary = $page === page.TORRENT_MANAGER
+  $: onPhonePlayer = $phoneLayout && $page === page.PLAYER
   $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded || hasBulkJobs || hasNoSpace
-  $: visible = $phoneLayout ? (activeDownloads > 0 || hasNoSpace || hasBulkJobs || expanded || (onLibrary && hasAnyDownloadRows)) : (onLibrary || activeDownloads > 0 || hasNoSpace || hasBulkJobs)
+  $: visible = $phoneLayout ? (!onPhonePlayer && (activeDownloads > 0 || hasNoSpace || hasBulkJobs || expanded || (onLibrary && hasAnyDownloadRows))) : (onLibrary || activeDownloads > 0 || hasNoSpace || hasBulkJobs)
   $: if (expanded) refreshDrawerDiskSpace()
   // On Phone, delay unmounting the drawer bar until its 340ms collapse animation finishes instead of snapping it off mid-close.
   $: if (visible) {
@@ -772,7 +773,7 @@
 {/if}
 
 {#if bulkMenuOpen}
-  <div class='menu-layer' bind:this={bulkMenuLayerEl} use:portal>
+  <div class='menu-layer menu-open' bind:this={bulkMenuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeBulkMenu} on:contextmenu|preventDefault={closeBulkMenu}></button>
     <div
       bind:this={bulkMenuEl}
@@ -1212,6 +1213,9 @@
     padding-bottom: max(16px, var(--safe-area-gesture-bottom, 0px)) !important;
     max-height: min(68vh, calc(100vh - max(var(--safe-area-top, 0px), 24px) - 110px));
     max-height: min(68dvh, calc(100dvh - max(var(--safe-area-top, 0px), 24px) - 110px));
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
   }
   :global(:root.phone.ime-open:not(.tv)) .drawer-body {
     max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px) - 110px);

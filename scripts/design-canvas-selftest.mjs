@@ -1,5 +1,5 @@
 /**
- * Keeps Shiru's Shared Design Canvas (`docs/design-canvas.md`), live UI Kit scene
+ * Keeps Shiru's Shared Design Canvas (`docs/03 - Design System/Design Canvas.md`), live UI Kit scene
  * (`DesignCanvasScene.svelte`), model discovery entrypoints, and all 8 permanent
  * design-system invariant groups (13 sub-assertions, Blueprint §4.1 / R531) in sync.
  *
@@ -420,15 +420,16 @@ for (const file of allActiveSvelteFiles) {
 // ---------------------------------------------------------------------------
 // 1. Canonical spec exists and names every live NOTE_HUES entry (row-aligned) & core tokens
 // ---------------------------------------------------------------------------
-const canvas = read('docs/design-canvas.md')
+const DESIGN_CANVAS_DOC = 'docs/03 - Design System/Design Canvas.md'
+const canvas = read(DESIGN_CANVAS_DOC)
 const canvasLines = canvas.split(/\r?\n/)
 for (const hue of NOTE_HUES) {
-  assert.ok(canvas.includes(`\`${hue.name}\``), `docs/design-canvas.md missing NOTE_HUES name "${hue.name}"`)
-  assert.ok(canvas.toLowerCase().includes(hue.hex.toLowerCase()), `docs/design-canvas.md missing NOTE_HUES hex "${hue.hex}"`)
+  assert.ok(canvas.includes(`\`${hue.name}\``), `${DESIGN_CANVAS_DOC} missing NOTE_HUES name "${hue.name}"`)
+  assert.ok(canvas.toLowerCase().includes(hue.hex.toLowerCase()), `${DESIGN_CANVAS_DOC} missing NOTE_HUES hex "${hue.hex}"`)
   const rowMatch = canvasLines.some(
     (line) => line.includes(`\`${hue.name}\``) && line.toLowerCase().includes(hue.hex.toLowerCase())
   )
-  assert.ok(rowMatch, `docs/design-canvas.md must pair NOTE_HUES "${hue.name}" with ${hue.hex} on the same table row`)
+  assert.ok(rowMatch, `${DESIGN_CANVAS_DOC} must pair NOTE_HUES "${hue.name}" with ${hue.hex} on the same table row`)
 }
 for (const token of [
   '--dark-color',
@@ -442,25 +443,25 @@ for (const token of [
   '--tv-surface-focus',
   '--phone-touch-min'
 ]) {
-  assert.ok(canvas.includes(token), `docs/design-canvas.md missing token "${token}"`)
+  assert.ok(canvas.includes(token), `${DESIGN_CANVAS_DOC} missing token "${token}"`)
 }
 
 // ---------------------------------------------------------------------------
-// 2. Every cross-provider discovery entrypoint points models to docs/design-canvas.md
+// 2. Every cross-provider discovery entrypoint points models to Design Canvas
 // ---------------------------------------------------------------------------
 const DISCOVERY_FILES = [
   'CLAUDE.md',
   'AGENTS.md',
   '.github/copilot-instructions.md',
-  'docs/foundation/README.md',
-  'docs/README.md',
-  'docs/foundation/handbook/claude-home/CLAUDE.md'
+  'docs/00 - Start/Shiru Wiki.md',
+  'docs/05 - Rules & State/Active Owner Rules.md'
 ]
 for (const rel of DISCOVERY_FILES) {
   assert.ok(existsSync(join(ROOT, rel)), `Missing discovery file: ${rel}`)
+  const text = read(rel)
   assert.ok(
-    read(rel).includes('design-canvas.md'),
-    `${rel} must reference docs/design-canvas.md so future models know the shared design canvas exists`
+    text.includes('Design Canvas.md') || text.includes('[[Design Canvas]]'),
+    `${rel} must reference ${DESIGN_CANVAS_DOC} (or [[Design Canvas]]) so future models know the shared design canvas exists`
   )
 }
 
@@ -500,7 +501,7 @@ for (const { rel, raw } of parsedSvelteCache.values()) {
 assert.deepEqual(
   primaryViolations,
   [],
-  `Default Quartermoon blue / unthemed badge / pill classes or vars found (read docs/design-canvas.md):\n  ${primaryViolations.join('\n  ')}`
+  `Default Quartermoon blue / unthemed badge / pill classes or vars found (read ${DESIGN_CANVAS_DOC}):\n  ${primaryViolations.join('\n  ')}`
 )
 
 // ---------------------------------------------------------------------------
@@ -758,7 +759,7 @@ assert.deepEqual(
   `Guardrail #1b: platform rules must not shadow Block B derived tokens (breaks [data-theme-preview] parity):\n  ${platformBlockBViolations.join('\n  ')}`
 )
 
-// Guardrail #6: 3-way NOTE_HUES exact 1:1 sync (animeNotesCore.js <-> tokens.css --note-hue-* <-> docs/design-canvas.md) & zero hardcoded slate fallback.
+// Guardrail #6: 3-way NOTE_HUES exact 1:1 sync (animeNotesCore.js <-> tokens.css --note-hue-* <-> Design Canvas.md) & zero hardcoded slate fallback.
 const slateHex = NOTE_HUES.find((h) => h.name === 'slate')?.hex?.toLowerCase()
 assert.ok(slateHex, 'NOTE_HUES must include slate fallback hue')
 const expectedNoteHueTokens = NOTE_HUES.map((h) => `--note-hue-${h.name}`).sort()
@@ -861,7 +862,7 @@ for (const file of EM_DASH_UI_FILES) {
 assert.deepEqual(
   emDashViolations,
   [],
-  `Em dashes (— / &mdash;) are forbidden in user-facing app copy (R532 / docs/design-canvas.md):\n  ${emDashViolations.join('\n  ')}`
+  `Em dashes (— / &mdash;) are forbidden in user-facing app copy (R532 / ${DESIGN_CANVAS_DOC}):\n  ${emDashViolations.join('\n  ')}`
 )
 
 // ---------------------------------------------------------------------------

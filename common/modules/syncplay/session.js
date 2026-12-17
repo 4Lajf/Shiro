@@ -5,6 +5,7 @@
 import { writable } from 'simple-store-svelte'
 import { SYNCPLAY } from '@/modules/bridgeShiru.js'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
 import { page, files as navFiles, registerPlayerKeepAlive } from '@/modules/navigation.js'
 import { settings } from '@/modules/settings.js'
 import { add as addTorrent, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
@@ -194,6 +195,10 @@ page.subscribe((nextPage) => {
 if (typeof COMMON.onLobbyInvite === 'function') {
   COMMON.onLobbyInvite(async (payload, fromApp) => {
     if (!payload || typeof payload !== 'object' || !payload.syncplay) return
+    if (SUPPORTS.isAndroid) {
+      toast.error('Syncplay is only available on PC.')
+      return
+    }
     const enabled = settings.value.syncplay || COMMON.getPlatformInfo().development
     if (!enabled) return
     const parsed = parseInviteQuery(payload.query)

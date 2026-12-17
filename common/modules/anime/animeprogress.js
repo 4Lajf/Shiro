@@ -281,12 +281,15 @@ export function mergeRemoteAnimeProgress (entries = []) {
 }
 
 // Set an individual episode's progress
-export function setAnimeProgress ({ name, mediaId, episode, currentTime, safeduration }) {
+export function setAnimeProgress ({ name, mediaId, episode, episodeRange, currentTime, safeduration }) {
   if ((!name && !mediaId) || (!name && !isValidNumber(episode)) || (!currentTime && currentTime !== 0) || !safeduration) return
   const data = read()
   ensureIndex(data)
   const now = Date.now()
   let savedEntry
+  const validRange = episodeRange && isValidNumber(episodeRange.first) && isValidNumber(episodeRange.last) && Number(episodeRange.last) > Number(episodeRange.first)
+    ? { first: Number(episodeRange.first), last: Number(episodeRange.last) }
+    : null
   // Update the existing entry or create a new one in O(1)
   const existing = mediaId ? byMediaIndex.get(mediaId)?.get(episode) : byNameIndex.get(name)
   if (existing) {
@@ -317,7 +320,7 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
     write(data, false)
   }
   for (const fn of saveListeners) {
-    try { fn({ ...savedEntry }) } catch {}
+    try { fn({ ...savedEntry, ...(validRange ? { episodeRange: validRange } : {}) }) } catch {}
   }
 }
 

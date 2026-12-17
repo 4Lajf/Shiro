@@ -19,6 +19,7 @@
   import { toast } from 'svelte-sonner'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
+  import { state as w2gState, joinLobby } from '@/routes/w2g/WatchTogetherPage.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AnimeNoteBadge from '@/components/AnimeNoteBadge.svelte'
@@ -154,6 +155,16 @@
     skipSession(entry.planId, entry.exKey)
   }
   /** @param {() => void} close */
+  async function startWatchTogether (close) {
+    close()
+    if (!w2gState.value) {
+      await joinLobby()
+    }
+    if (media && hasEp && entry.airedNow) {
+      modal.open(modal.TORRENT_MENU, { media, episode: fileEpStart, autoplayBest: false })
+    }
+  }
+  /** @param {() => void} close */
   function remove (close) {
     close()
     removeWatchPlan(entry.planId)
@@ -187,7 +198,7 @@
 
   function onClick () {
     if (Date.now() - keyOpenedAt < 600) return
-    if ($phoneLayout) {
+    if (SUPPORTS.isPhone) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -204,7 +215,7 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    if ($phoneLayout) return
+    if (SUPPORTS.isPhone) return
     if (!hasEp || !entry.airedNow) {
       unairedToast()
       if (media) openAnimeDetails(media)
@@ -218,7 +229,7 @@
     if (e.key !== 'Enter' && e.key !== ' ') return
     e.preventDefault()
     keyOpenedAt = Date.now()
-    if ($phoneLayout || SUPPORTS.isTV) {
+    if (SUPPORTS.isPhone) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -255,6 +266,9 @@
           <span class='menu-item-text'>Use my account</span>
         </button>
       {/if}
+      <button type='button' class='card-menu-item' on:click={() => startWatchTogether(close)}>
+        <span class='menu-item-text'>Watch Together</span>
+      </button>
       {#if !entry.dimmed}
         <button type='button' class='card-menu-item' on:click={() => openEditor(close, 'move')}>
           <span class='menu-item-text'>{weekly ? 'Move this week…' : 'Move session…'}</span>

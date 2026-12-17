@@ -48,7 +48,7 @@ Have an idea to improve Shiru? We'd love to hear it:
 
 Need help or clarification? We're here to assist:
 
-1. **Check the FAQ** - Visit our [frequently asked questions](https://github.com/RockinChaos/Shiru/wiki/faq)
+1. **Check the docs / FAQ** - Check the [Shiru Wiki](../docs/00%20-%20Start/Shiru%20Wiki.md) and the [upstream FAQ](https://github.com/RockinChaos/Shiru/wiki/faq)
 2. **Use the assistance request template** - Click "New Issue" and select "Assistance Request"
 3. **Be clear** - Describe what you're trying to do and what you've already tried
 
@@ -208,7 +208,7 @@ pnpm build:app
 ### 💬 Getting Help
 
 - **Issues** - For bugs, features, and questions
-- **Wiki** - Check the [project wiki](https://github.com/RockinChaos/Shiru/wiki) for documentation
+- **Docs** - Check the [Shiru Wiki](../docs/00%20-%20Start/Shiru%20Wiki.md) (and the [upstream wiki](https://github.com/RockinChaos/Shiru/wiki) for original Shiru background)
 
 ### 🏆 Recognition
 

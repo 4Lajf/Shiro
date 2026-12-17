@@ -83,6 +83,7 @@ export function buildFirstLaunchPatch ({
   remoteServerPatch,
   keepsDownloadRecords = true,
   isAndroid = false,
+  isTV = false,
   relaunch = false
 }) {
   const folder = String(downloadFolder || '').trim()
@@ -146,13 +147,13 @@ export function buildFirstLaunchPatch ({
     }
   }
 
-  if (!isAndroid) {
+  if (!isTV) {
     if (folder) {
       if (action === 'save' || !relaunch) {
         settingsPatch.torrentPathNew = folder
         settingsPatch.downloadFolderAsked = true
       }
-    } else if (action === 'save' && !relaunch) {
+    } else if (!isAndroid && action === 'save' && !relaunch) {
       // User explicitly continued with the temporary folder rather than skipping.
       settingsPatch.downloadFolderAsked = true
     }

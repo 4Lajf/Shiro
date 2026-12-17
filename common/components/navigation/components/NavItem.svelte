@@ -1,7 +1,9 @@
 <script>
-  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate, SlidersHorizontal } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, Tv, LayoutTemplate, SlidersHorizontal } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import { page, modal, playPage, quickSettingsOpen } from '@/modules/navigation.js'
+  import { tvRemoteOpen } from '@/modules/remoteServer/tvCast.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { unreadCount } from '@/modules/notification/manager.js'
   import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
@@ -48,6 +50,7 @@
   function getClick(item) {
     if (item === 'QUICK_SETTINGS') return () => { closeDrawer(); quickSettingsOpen.set(!quickSettingsOpen.value) }
     const closeAll = () => { closeDrawer(); quickSettingsOpen.set(false) }
+    if (item === 'TV_REMOTE') return () => { closeAll(); tvRemoteOpen.set(true) }
     if (item === 'DONATE') return () => { closeAll(); donatePressed() }
     else if (item === 'UPDATE_DOWNLOADING') return () => { closeAll(); toast('The update will be ready shortly.') }
     else if (item === 'UPDATE_READY') {
@@ -81,7 +84,7 @@
       }
     } else if (Object.values(page).includes(item)) return () => {
       const clickedNav = document.activeElement
-      const wantsSearchFocus = !SUPPORTS.isTV && !document.documentElement?.classList?.contains('gamepad-nav') && item === page.SEARCH
+      const wantsSearchFocus = !SUPPORTS.isTV && !SUPPORTS.isPhone && !$phoneLayout && !document.documentElement?.classList?.contains('gamepad-nav') && item === page.SEARCH
       closeAll()
       page.navigateTo(item)
       if (wantsSearchFocus) {
@@ -184,6 +187,10 @@
     {:else}
       <LogIn class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
     {/if}
+  </NavLink>
+{:else if item === 'TV_REMOTE'}
+  <NavLink click={getClick(item)} text='TV Remote' class={$$restProps.class} {drawer} {sidebar}>
+    <Tv class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === 'DONATE'}
   <NavLink click={getClick(item)} text='Donate' class={$$restProps.class} {drawer} {sidebar}>

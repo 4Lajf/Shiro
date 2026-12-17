@@ -6,7 +6,8 @@
   import { settings } from '@/modules/settings.js'
   import { mediaCache } from '@/modules/cache.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
-  import { registerBackOverlay } from '@/modules/navigation.js'
+  import { page, registerBackOverlay } from '@/modules/navigation.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { escapePopover } from '@/modules/lib/popover.js'
   import { SUPPORTS } from '@/modules/support.js'
@@ -68,7 +69,15 @@
     collapse()
   }
 
-  $: if (!$remoteServerEnabled && expanded) {
+  $: onLibrary = $page === page.TORRENT_MANAGER
+  $: hasActiveTransfer = activeList.length > 0 || offlineQueueList.length > 0
+  // Keep the idle PC connection bar off Home, Search, Schedule, Watch Together, and Settings (Settings > Client shows full status).
+  $: showDrawer = $remoteServerEnabled && (
+    hasActiveTransfer ||
+    expanded ||
+    (onLibrary && (!$phoneLayout || connected || offlineSavedList.length > 0))
+  )
+  $: if (!showDrawer && expanded) {
     collapse()
   }
   $: if (expanded && !unregBack) {
@@ -166,7 +175,7 @@
 </script>
 
 <svelte:window on:keydown|capture={onWindowKey} />
-{#if $remoteServerEnabled}
+{#if showDrawer}
   <section class='remote-drawer' class:expanded bind:this={drawerEl} aria-label='Downloads on {label}'>
     <div class='remote-bar'>
       <button data-focus-tier='row'
@@ -865,6 +874,24 @@
     }
     :global(:root.phone) .remote-panel {
       padding-bottom: calc(14px + var(--safe-area-gesture-bottom, 0px));
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .remote-bar {
+      min-height: 36px;
+      padding-top: 2px;
+      padding-bottom: calc(2px + var(--safe-area-gesture-bottom, 0px));
+    }
+    :global(:root.phone) .remote-bar-toggle {
+      min-height: 36px;
+      padding: 4px 6px;
+      font-size: 12px;
+      line-height: 16px;
+    }
+    :global(:root.phone) .remote-bar-refresh {
+      width: 32px;
+      height: 32px;
+      min-height: 32px;
     }
   }
   :global(.spin) {

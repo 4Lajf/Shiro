@@ -29,15 +29,12 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { cache, caches } from '@/modules/cache.js'
-  import { page, modal, playPage } from '@/modules/navigation.js'
+  import { page, modal } from '@/modules/navigation.js'
   import { baseFontSize } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { click } from '@/modules/lib/click.js'
-  import { unload } from '@/modules/torrent.js'
-  import { onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
-  import { Minus, X } from 'lucide-svelte'
 
   export let playbackPaused = true
   export let active = false
@@ -483,6 +480,7 @@
   class:shelved-right={shelved && !shelveLeft}
   class:miniplayer-border={!shelved}
   class:player-page={playerPage}
+  class:android-native-mini={SUPPORTS.isAndroid && !SUPPORTS.isTV}
   class:bouncing
   style:--left={left}
   style:--top={top}
@@ -523,20 +521,8 @@
   {/if}
   <div class='resize resize-{position ? (position.match(/top/i) ? `b` : `t`) + (position.match(/left/i) ? `r` : `l`) : `tl`}' class:d-none={!resize || !active || shelved} use:resizable/>
   <slot/>
-  <div class='miniplayer-footer touch-none' class:dragging class:android-mini-footer={SUPPORTS.isAndroid && !SUPPORTS.isTV} use:draggable tabindex='-1' data-focus-keep-bg>
-    {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && active && !shelved}
-      <span class='mini-footer-grip'>::::</span>
-      <span class='mini-footer-actions' on:pointerdown|stopPropagation on:touchstart|stopPropagation>
-        <button type='button' class='mini-footer-btn' title='Minimize' aria-label='Minimize' use:click|stopPropagation={() => playPage.set(!playPage.value)}>
-          <Minus size='1.5rem' strokeWidth='2.8' />
-        </button>
-        <button type='button' class='mini-footer-btn' title='Exit' aria-label='Exit' use:click|stopPropagation={() => { unload(null, null, true); onSyncplayPlayerUnload(); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
-          <X size='1.5rem' strokeWidth='2.8' />
-        </button>
-      </span>
-    {:else}
-      ::::
-    {/if}
+  <div class='miniplayer-footer touch-none' class:dragging use:draggable tabindex='-1' data-focus-keep-bg>
+    ::::
   </div>
   <div class='h-full w-20 position-absolute top-0 z--1' class:mr--10={shelveTabLeft} class:ml--10={!shelveTabLeft} class:right-0={shelveTabLeft}/>
   <div class='h-20 w-full position-absolute mt--10 z--1'/>
@@ -612,43 +598,27 @@
   .active > .miniplayer-footer {
     display: block !important;
   }
-  .active > .miniplayer-footer.android-mini-footer {
-    display: flex !important;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.25rem 0.6rem 0.3rem;
+  /* Android phone/tablet: native MpvPlayer MiniPipContainer renders the rounded card, drag-to-move,
+     and overlaid Play/Pause, Expand, and Close controls on top of the TextureView (no bottom bar below it).
+     Keep the WebView layout anchor invisible and non-blocking so dragging the native PiP window leaves no ghost box. */
+  .miniplayer-container.android-native-mini.active:not(.player-page) {
+    pointer-events: none !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
   }
-  .mini-footer-grip {
-    flex: 1;
-    text-align: center;
-  }
-  .mini-footer-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .mini-footer-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.6rem;
-    height: 2.6rem;
-    border: 0;
-    border-radius: 0.5rem;
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: var(--white-color);
-    padding: 0;
-    cursor: pointer;
-    transition: background-color 0.14s ease, transform var(--phone-tap, 95ms) ease;
+  .miniplayer-container.android-native-mini.active:not(.player-page) > .miniplayer-footer,
+  .miniplayer-container.android-native-mini.active:not(.player-page) > .shelf-tab {
+    display: none !important;
   }
   /* Phone: Compact floating bottom-right corner mini-PiP (never full-width blocking half the screen,
      and no tiny edge shelf colliding with Android gesture Back). */
   :global(:root.phone) .miniplayer-container.active:not(.player-page) {
     left: auto !important;
-    right: 12px !important;
-    bottom: 10px !important;
+    right: max(12px, var(--safe-area-right, 0px)) !important;
+    bottom: max(12px, var(--safe-area-bottom, 0px)) !important;
     top: auto !important;
-    width: 176px !important;
+    width: 184px !important;
     min-width: 160px !important;
     max-width: 48vw !important;
     border-radius: 0.6rem !important;
@@ -658,42 +628,17 @@
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     animation: phone-mini-in 200ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
   }
+  :global(:root.phone) .miniplayer-container.android-native-mini.active:not(.player-page) {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
   @keyframes phone-mini-in {
     from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.96); }
     to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
   }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab,
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-grip {
+  :global(:root.phone) .miniplayer-container.active:not(.player-page) .shelf-tab {
     display: none !important;
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) > .miniplayer-footer.android-mini-footer {
-    justify-content: flex-end;
-    padding: 4px 6px;
-    background: var(--phone-surface-1, var(--dark-color-light));
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-actions {
-    gap: 6px;
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn {
-    position: relative;
-    width: 32px;
-    height: 32px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--phone-surface-2, var(--dark-color-very-light));
-    color: hsla(var(--white-color-hsl), 0.9);
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn::after {
-    content: '';
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    bottom: -4px;
-    left: -4px;
-  }
-  :global(:root.phone) .miniplayer-container.active:not(.player-page) .mini-footer-btn:active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   .miniplayer-container.animate:not(.player-page) {
     transition-duration: 0.5s;

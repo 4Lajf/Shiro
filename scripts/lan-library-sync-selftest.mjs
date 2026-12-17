@@ -41,6 +41,10 @@ const {
   sanitizeWatchCalendar,
   mergeWatchCalendars,
   diffWatchCalendarSnapshots,
+  sanitizeLocalNotes,
+  mergeLocalNotes,
+  diffLocalNotesSnapshots,
+  detectWatchCalendarConflicts,
   MAX_CALENDAR_PLANS,
   MAX_CALENDAR_EXCEPTIONS,
   MAX_CALENDAR_DELETED,
@@ -557,6 +561,40 @@ await check('watchCalendar: live peers exchange schedules, deletes and late join
     await peerB.destroy()
     await peerC.destroy()
   }
+})
+
+await check('localNotes: LAN sync merges listed & unlisted notes with LWW clear tombstones across live peers', async () => {
+  const a = sanitizeLocalNotes({ entries: { '154587': { text: 'With Sarah', updatedAt: 100 }, '999999': { text: 'Unlisted gem', updatedAt: 110 } } })
+  const b = sanitizeLocalNotes({ entries: { '154587': { text: 'With Sarah & Alex', updatedAt: 120 }, '999999': { text: '', updatedAt: 130 } } })
+  const merged = mergeLocalNotes(a, b)
+  assert.equal(merged.changed, true)
+  assert.equal(merged.localNotes.entries['154587'].text, 'With Sarah & Alex')
+  assert.equal(merged.localNotes.entries['999999'].text, '', 'newer empty clear tombstone wins over older note')
+  assert.equal(mergeLocalNotes(merged.localNotes, a).changed, false, 'older note never resurrects cleared note')
+  const delta = diffLocalNotesSnapshots(a, merged.localNotes)
+  assert.deepEqual(Object.keys(delta.entries).sort(), ['154587', '999999'])
+
+  const TEST_UDP_PORT = 41298
+  const peerA = createLanSyncService({ port: TEST_UDP_PORT, deviceId: 'notes-peer-a', deviceName: 'Notes PC', deviceKind: 'desktop', onRemoteUpdate: () => {} })
+  const peerB = createLanSyncService({ port: TEST_UDP_PORT, deviceId: 'notes-peer-b', deviceName: 'Notes Phone', deviceKind: 'mobile', onRemoteUpdate: () => {} })
+  try {
+    await peerA.start()
+    await peerB.start()
+    peerA.broadcastDelta({ localList: null, progress: [], progressResets: {}, localNotes: { entries: { '777123': { text: 'With Kai (unlisted)', updatedAt: 500 } } } })
+    assert.equal(await waitUntil(() => peerB.getSnapshot().localNotes?.entries?.['777123']?.text === 'With Kai (unlisted)'), true, 'Peer B receives unlisted in-app note')
+    peerB.broadcastDelta({ localList: null, progress: [], progressResets: {}, localNotes: { entries: { '777123': { text: '', updatedAt: 505 } } } })
+    assert.equal(await waitUntil(() => peerA.getSnapshot().localNotes?.entries?.['777123']?.text === ''), true, 'Peer A receives clear tombstone')
+  } finally {
+    await peerA.destroy()
+    await peerB.destroy()
+  }
+
+  const cLocal = calPlan({ createdAt: 1000, updatedAt: 1500, time: '20:00' })
+  const cRemote = calPlan({ createdAt: 1000, updatedAt: 1600, time: '21:30' })
+  const conflicts = detectWatchCalendarConflicts(cal(cLocal), cal(cRemote))
+  assert.equal(conflicts.length, 1)
+  assert.equal(conflicts[0].kind, 'edit')
+  assert.equal(conflicts[0].winner, 'remote')
 })
 
 console.log(`lan-library-sync-selftest: ok (${passed} checks passed)`)

@@ -1,8 +1,0 @@
-exit.json: {"attempt":"20261114T120529Z-43172-15101","code":1,"verdict":null,"at":"2026-11-14T12:05:30Z"}
-steps: 
-job.out tail:
-== attempt 20261114T120529Z-43172-15101 start 2026-11-14T12:05:29Z
-2026-11-14T12:05:30Z job gate-638ff2cf-1 attempt 20261114T120529Z-43172-15101 commit 39022272e3a7bb8dec9941acdfadd82c5fee6041 side s638ff2cf_1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
-2026-11-14T12:05:30Z sides
-2026-11-14T12:05:30Z EXIT=1 ATTEMPT=20261114T120529Z-43172-15101 VERDICT=none
-docker top: none

@@ -10,6 +10,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { unreadCount } from '@/modules/notification/manager.js'
+  import { onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
   import { Bell, Menu, X } from 'lucide-svelte'
   import { onMount, onDestroy } from 'svelte'
 
@@ -27,13 +28,13 @@
    *
    * @type {string[]}
    */
-  const bottomGroup = ['DONATE', modal.NOTIFICATIONS, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
+  const bottomGroup = ['TV_REMOTE', 'DONATE', modal.NOTIFICATIONS, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
   /**
    * Priority map for determining which items get pushed to the drawer first
    *
    * @type {Record<string, number>}
    */
-  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, DONATE: 11, QUICK_SETTINGS: 11.5, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
+  const PRIORITY = { [page.HOME]: 1, [page.SEARCH]: 2, [page.SCHEDULE]: 3, [modal.ANIME_DETAILS]: 4, [modal.NOTIFICATIONS]: 5, [page.TORRENT_MANAGER]: 6, [page.WATCH_TOGETHER]: 7, [page.UI_SHOWCASE]: 8, UPDATE_DOWNLOADING: 9, UPDATE_READY: 10, TV_REMOTE: 10.5, DONATE: 11, QUICK_SETTINGS: 11.5, [modal.PROFILE]: 12, [page.SETTINGS]: 13 }
 
   /** @type {number} */
   let navbarSize = 768
@@ -64,7 +65,7 @@
       ...($updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted' ? ['UPDATE_READY'] : []),
     ]
     const tail = sidebar
-      ? [...($settings.donate && !SUPPORTS.isTV ? ['DONATE'] : []), modal.NOTIFICATIONS, ...append, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
+      ? [...(!SUPPORTS.isTV && $onlineTvDevices.length > 0 ? ['TV_REMOTE'] : []), ...($settings.donate && !SUPPORTS.isTV ? ['DONATE'] : []), modal.NOTIFICATIONS, ...append, 'QUICK_SETTINGS', page.SETTINGS, modal.PROFILE]
       : [modal.NOTIFICATIONS, ...append, page.SETTINGS, modal.PROFILE, ...($settings.donate && !SUPPORTS.isTV ? ['DONATE'] : [])]
     return [...base, ...tail]
   })()

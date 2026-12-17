@@ -86,9 +86,13 @@
   let signInDismissed = (() => {
     try { return localStorage.getItem(DISMISS_SIGN_IN_KEY) === '1' } catch { return false }
   })()
-  function dismissSignIn () {
+  async function dismissSignIn () {
     signInDismissed = true
     try { localStorage.setItem(DISMISS_SIGN_IN_KEY, '1') } catch {}
+    if (SUPPORTS.isTV) {
+      await tick()
+      prevDayButton?.focus?.()
+    }
   }
 
   onMount(() => {
@@ -298,10 +302,7 @@
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span class="signin-text">Add shows to your list or sign in to track them here.</span>
           <button type="button" class="btn btn-sm bg-dark-very-light text-white font-weight-semi-bold shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
-          <!-- Not on a TV: the remote's focus would be left on a button that is gone. -->
-          {#if !SUPPORTS.isTV}
-            <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
-          {/if}
+          <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
         </div>
       </div>
     {/if}
@@ -391,8 +392,9 @@
                     <span>Auto-download on{#if $waitingShows.length > 0} · {$waitingShows.length} waiting{/if}</span>
                   </button>
                 {/if}
-                <!-- A TV keeps nothing it plays, so it offers no downloads (R528, review of 4 Dec). -->
-                {#if !SUPPORTS.isTV}
+              {/if}
+              <!-- A TV keeps nothing it plays, so it offers no local downloads (R528); PC and Android Phone both allow manual catch-up. -->
+              {#if signedIn && !SUPPORTS.isTV}
                 <button
                   type="button"
                   class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
@@ -407,7 +409,6 @@
                   {/if}
                   <span class="font-size-12">Download missing episodes</span>
                 </button>
-                {/if}
               {/if}
               <button
                 type="button"
@@ -456,7 +457,7 @@
               {/if}
             </div>
             {#if $catchUpCards.length}
-              <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
+              <MissedPosterGrid cards={sortedCatchUp} row continueWatching bind:this={catchUpRow} />
             {:else}
               <div class="position-relative" aria-busy="true">
                 <div class="sk-catchup-row tv-carousel-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0">

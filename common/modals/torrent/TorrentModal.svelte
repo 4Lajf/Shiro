@@ -1,7 +1,7 @@
 <script context='module'>
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import TorrentResults from '@/modals/torrent/components/ReleaseSearch.svelte'
-  import { findInCurrent } from '@/components/MediaHandler.svelte'
+  import { findInCurrent, nowPlaying, files as currentFiles } from '@/components/MediaHandler.svelte'
   import { page, modal } from '@/modules/navigation.js'
   import { tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
   import { tvCastBrowseMode, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
@@ -11,6 +11,10 @@
     episode = Number(episode)
     episode = isNaN(episode) ? 1 : episode
     const castingToTv = !SUPPORTS.isTV && tvCastBrowseMode.value && (onlineTvDevices.value?.length > 0)
+    if (!force && !castingToTv && nowPlaying.value?.media?.id === media?.id && Number(nowPlaying.value?.episode) === episode && currentFiles.value?.length > 0) {
+      page.navigateTo(page.PLAYER)
+      return
+    }
     if (!force && !castingToTv && findInCurrent({ media, episode })) {
       page.navigateTo(page.PLAYER)
       return

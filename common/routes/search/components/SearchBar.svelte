@@ -267,7 +267,7 @@
     form.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
-  $: useMyAnimeCycle = !!search.scheduleList
+  $: useMyAnimeCycle = !!search.scheduleList || SUPPORTS.isTV
   $: myAnimeMode = search.showMyAnime ? 'show' : search.hideMyAnime ? 'hide' : 'all'
   $: myAnimeTooltip = myAnimeMode === 'show' ? 'Show my anime' : myAnimeMode === 'hide' ? 'Hide my anime' : 'Show all'
   $: myAnimeIcon = myAnimeMode === 'show' ? Hourglass : myAnimeMode === 'hide' ? EyeOff : Eye
@@ -362,7 +362,7 @@
             <X size='17' strokeWidth='2.5' />
           </button>
         {/if}
-        {#if !search.disableSearch}
+        {#if SUPPORTS.isAndroid && !search.disableSearch}
           <button type='button' class='phone-search-inline-btn' aria-label='Voice search' disabled={voiceSearching} on:click={handleVoiceSearch}>
             <Mic size='18' class={voiceSearching ? 'voice-active' : ''} />
           </button>

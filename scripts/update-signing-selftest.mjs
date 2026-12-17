@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeUpdateGate, publicKeyOf, verifyNote } from '../electron/src/main/updateCheck.js'
+import { makeAndroidUpdateGate, verifyUpdateNote as verifyAndroidUpdateNote } from '../capacitor/src/main/updaterCore.js'
+import { createHash } from 'node:crypto'
 import { repositoryInUse, repositoryOf } from './update-signing-lib.mjs'
 
 let passed = 0
@@ -181,6 +183,48 @@ await ok('nothing is signed with a wrong passphrase, on a build server, with a k
   mkdirSync(empty)
   writeFileSync(path.join(empty, 'latest.yml'), 'version: 6.5.0\n')
   notDone(command('sign-release.mjs', ['6.5.0', '--key', keyFile, '--dir', empty], [PASS]), /no file to sign/, 'no installer')
+})
+
+await ok('Android updaterCore verifies the same Ed25519 .sig notes and SHA-512 hash as Electron', async () => {
+  const folder = release('release-android')
+  const apkName = 'android-Shiru-v6.5.0-universal.apk'
+  const apkPath = path.join(folder, apkName)
+  const apkBody = Buffer.from('android apk payload for ' + apkName)
+  writeFileSync(apkPath, apkBody)
+  const out = command('sign-release.mjs', ['6.5.0', '--key', keyFile, '--dir', folder], [PASS])
+  assert.equal(out.code, 0, out.text)
+  const sigText = readFileSync(path.join(folder, apkName + '.sig'), 'utf8')
+  const note = await verifyAndroidUpdateNote(sigText, [publicText])
+  assert.deepEqual([note.version, note.file], ['6.5.0', apkName])
+  const sha512 = createHash('sha512').update(apkBody).digest('hex')
+  const androidGate = (key = publicText, hashOverride = null) => makeAndroidUpdateGate({
+    keys: [key],
+    fetchNote: async (address) => readFileSync(path.join(folder, decodeURIComponent(address.split('/').pop())), 'utf8'),
+    hashApk: async () => hashOverride || { ok: true, sha512, size: apkBody.length },
+    removeApk: async () => {}
+  })
+  const accepted = await androidGate().verifyDownloaded({
+    version: '6.5.0',
+    fileName: apkName
+  })
+  assert.equal(accepted.ok, true)
+  // Tampered APK hash, wrong version, or wrong key must all be refused.
+  const tampered = await androidGate(publicText, { ok: true, sha512: '0'.repeat(128), size: apkBody.length }).verifyDownloaded({
+    version: '6.5.0',
+    fileName: apkName
+  })
+  assert.equal(tampered.ok, false)
+  const wrongVersion = await androidGate().verifyDownloaded({
+    version: '6.6.0',
+    fileName: apkName
+  })
+  assert.equal(wrongVersion.ok, false)
+  const other = /^ {4}'([A-Za-z0-9+/]{43}=)',$/m.exec(command('update-key.mjs', ['show', path.join(keys, 'shiru-update-key-spare.pem')], [PASS + ' 2']).text)[1]
+  const wrongKey = await androidGate(other).verifyDownloaded({
+    version: '6.5.0',
+    fileName: apkName
+  })
+  assert.equal(wrongKey.ok, false)
 })
 
 console.log(`update signing commands: ${passed} passed`)

@@ -7,6 +7,7 @@
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { resizeObserver } from '@/modules/util.js'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
@@ -204,7 +205,7 @@
                     <div class='fallback-title'>Could not play {current.label}</div>
                     <div class='fallback-actions d-flex align-items-center'>
                       <button type='button' class='btn btn-sm pointer' use:click={start}>Retry</button>
-                      {#if current.pageUrl}
+                      {#if current.pageUrl && !SUPPORTS.isTV}
                         <button type='button' class='btn btn-sm d-inline-flex align-items-center pointer' use:click={() => COMMON.openURI(current.pageUrl)}>
                           <ExternalLink size='1.3rem' class='mr-5' />AnimeThemes
                         </button>

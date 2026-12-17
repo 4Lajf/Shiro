@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import { ChevronDown, SlidersHorizontal } from 'lucide-svelte'
   import Helper from '@/modules/providers/helper.js'
   import { settings } from '@/modules/settings.js'
@@ -38,15 +39,24 @@
     ...(showTitleLang ? [$settings.titleLang === 'english' ? 'English' : 'Romaji'] : []),
     amoled ? 'AMOLED' : 'Dark'
   ].join(' · ')
+  let quickBoxEl = null
+  function toggleFoldable () {
+    open = !open
+    if (open) {
+      tick().then(() => {
+        try { quickBoxEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) } catch {}
+      })
+    }
+  }
 </script>
 
 {#if foldable}
-  <section class='quick-box' aria-label='Quick settings'>
+  <section bind:this={quickBoxEl} class='quick-box' aria-label='Quick settings'>
     <button
       type='button'
       class='quick-toggle'
       aria-expanded={open}
-      on:click={() => { open = !open }}
+      on:click={toggleFoldable}
     >
       <span class='quick-toggle-left'>
         <SlidersHorizontal size='18' class='quick-icon' />
@@ -117,6 +127,7 @@
 
 <style>
   .quick-box {
+    flex-shrink: 0;
     background: var(--dark-color);
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);

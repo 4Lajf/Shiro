@@ -32,13 +32,29 @@ export default class Protocol {
   protocolMap = {
     alauth: token => this.sendToken(token),
     malauth: token => this.sendMalToken(token),
-    anime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id }),
+    anime: raw => {
+      const text = String(raw || '').trim()
+      const [pathPart, queryPart] = text.split('?')
+      const id = pathPart.replace(/^\/+|\/+$/g, '').split('/')[0]
+      if (!id) return
+      if (queryPart) {
+        const params = new URLSearchParams(queryPart)
+        const epParam = params.get('episode')
+        const epNum = epParam != null && epParam !== '' ? Number(epParam) : null
+        if (Number.isFinite(epNum) && epNum >= 0) {
+          this.window?.webContents?.send('common:onRequestPlay', { id, episode: epNum })
+          return
+        }
+      }
+      this.window?.webContents?.send('common:onRequestModal', 'anime_details', { id })
+    },
     malanime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id, isMal: true}),
     torrent: (magnet, outside) => this.add(magnet, outside),
     notified: pass => this.openNotified(pass), // the app's own notification button (ownLinks.js): its download, not an outside link
     search: id => this.play(id),
-    syncplay: link => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }),
+    syncplay: (link, outside) => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }, !outside),
     w2g: (link, outside) => this.window.webContents.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
+    home: () => this.window.webContents.send('common:onRequestPage', 'home'),
     schedule: () => this.window.webContents.send('common:onRequestPage', 'schedule'),
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),
     // No `update` link: a link (any web page can carry one) must not make the app quit and install an update. Installing is started
@@ -47,7 +63,7 @@ export default class Protocol {
     show: () => ipcMain.emit('electron:showAndFocus')
   }
 
-  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))$/i
+  protocolRx = /^shiru:\/\/([a-z0-9]+)(?:\/(.*)|([?#].*))?$/i
 
   /**
    * @param {import('electron').BrowserWindow} window

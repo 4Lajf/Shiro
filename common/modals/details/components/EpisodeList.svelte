@@ -96,7 +96,8 @@
   import { wrongEpisodeChanged } from '@/modules/library/wrongEpisode.js'
   import { getAniMappings, getMappedEpisodeCount, hasZeroEpisode, durationMap, dueDateOf, setStatus } from '@/modules/anime/anime.js'
   import { mediaCache } from '@/modules/cache.js'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, registerBackOverlay } from '@/modules/navigation.js'
+  import { portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
   import Helper from '@/modules/providers/helper.js'
   import BottomSheet from '@/components/BottomSheet.svelte'
   import { toast } from 'svelte-sonner'
@@ -520,31 +521,80 @@
 
   /** @type {{ episode: number, listEpisode: number, name: string } | null} */
   let sheetFor = null
-  $: if (id) sheetFor = null
+  let menuX = 0
+  let menuY = 0
+  let menuEl = null
+  let menuByKeys = false
+  const menuFocus = createMenuFocusKeeper({
+    frame: () => menuEl,
+    isOpen: () => !!sheetFor && !$phoneLayout,
+    isByKeys: () => menuByKeys
+  })
+  $: menuFocus(!!sheetFor && !$phoneLayout)
+  let unregisterBackMenu = null
+  $: if (id) closeEpisodeMenu()
   $: sheetEntry = sheetFor ? ($mediaCache[id]?.mediaListEntry ?? media?.mediaListEntry) : null
   $: sheetCanMark = !!sheetFor && Helper.keepsList() && !media?.unlinked && Number(sheetEntry?.progress || 0) !== sheetFor.listEpisode
 
-  /** @param {number} episode @param {any} zeroEpisode @param {string | null} name */
-  function openEpisodeSheet (episode, zeroEpisode, name) {
-    sheetFor = { episode, listEpisode: episode + (zeroEpisode ? 1 : 0), name: name || `Episode ${episode}` }
+  function closeEpisodeMenu () {
+    sheetFor = null
+    unregisterBackMenu?.()
+    unregisterBackMenu = null
   }
-  /** Long-press on Phone opens the same episode action sheet as the three-dot button; PC/TV right-click keeps release search. */
-  function handleEpisodeContextMenu (episode, zeroEpisode, name, unreleased) {
-    if ($phoneLayout) {
-      if (unreleased) return
-      try { navigator.vibrate?.(18) } catch {}
-      openEpisodeSheet(episode, zeroEpisode, name)
-      return
+
+  /** @param {number} episode @param {any} zeroEpisode @param {string | null} name @param {MouseEvent | Event | null} [event] */
+  async function openEpisodeSheet (episode, zeroEpisode, name, event = null) {
+    menuByKeys = openedByKeys(event, SUPPORTS.isTV)
+    sheetFor = { episode, listEpisode: episode + (zeroEpisode ? 1 : 0), name: name || `Episode ${episode}` }
+    if (!$phoneLayout) {
+      unregisterBackMenu?.()
+      unregisterBackMenu = registerBackOverlay(() => {
+        if (!sheetFor) return false
+        closeEpisodeMenu()
+        return true
+      })
+      const ev = /** @type {any} */ (event)
+      let x = Number(ev?.clientX) || 0
+      let y = Number(ev?.clientY) || 0
+      if (!x && !y && ev?.currentTarget?.getBoundingClientRect) {
+        const rect = ev.currentTarget.getBoundingClientRect()
+        x = Math.round(rect.left + Math.min(rect.width * 0.5, 180))
+        y = Math.round(rect.top + rect.height * 0.5)
+      }
+      menuX = x
+      menuY = y
+      await tick()
+      if (menuEl) {
+        const clamped = clampMenuPosition(x, y, menuEl)
+        menuX = clamped.x
+        menuY = clamped.y
+        menuEl.querySelector('button:not([disabled])')?.focus?.({ preventScroll: true })
+      }
     }
-    play(media, episode, true)
+  }
+  /** Context menu / long-press / TV Hold-OK opens the unified episode actions menu (Play, Choose release, Mark watched up to episode N) on PC, Phone, and TV. */
+  function handleEpisodeContextMenu (episode, zeroEpisode, name, unreleased, event = null) {
+    if (unreleased) return
+    if ($phoneLayout) {
+      try { navigator.vibrate?.(18) } catch {}
+    }
+    openEpisodeSheet(episode, zeroEpisode, name, event)
   }
   /** @param {(picked: { episode: number, listEpisode: number, name: string }) => void} action */
   async function fromSheet (action) {
     const picked = sheetFor
-    sheetFor = null
+    closeEpisodeMenu()
     if (!picked) return
     await tick()
     action(picked)
+  }
+  function onMenuKey (e) {
+    if (!sheetFor || $phoneLayout) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      closeEpisodeMenu()
+    }
   }
   /** @param {{ episode: number, listEpisode: number }} picked */
   async function markWatchedUpTo (picked) {
@@ -563,6 +613,8 @@
   }
 
   onDestroy(() => {
+    unregisterBackMenu?.()
+    unregisterBackMenu = null
     cancelHoverWarm()
     mobileWaiting = null
     episodeList = []
@@ -651,7 +703,7 @@
                   class:not-reactive={!$reactive}
                   class:has-filler={hasFiller}
                   use:click={() => play(media, episode)}
-                  on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
+                  on:contextmenu|preventDefault={(e) => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased, e)}
                   data-held-menu
                   on:keydown={stayOnCard}
                   on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
@@ -727,7 +779,7 @@
                   class:bg-dark-light={!completed && !target}
                   class:bg-dark-very-light={!completed && target}
                   use:click={() => play(media, episode)}
-                  on:contextmenu|preventDefault={() => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased)}
+                  on:contextmenu|preventDefault={(e) => handleEpisodeContextMenu(episode, zeroEpisode, resolvedTitle, unreleased, e)}
                   data-held-menu
                   on:keydown={stayOnCard}
                   on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
@@ -846,8 +898,9 @@
   {/await}
 </div>
 
+<svelte:window on:keydown|capture={onMenuKey} />
 {#if $phoneLayout}
-  <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={() => { sheetFor = null }}>
+  <BottomSheet open={!!sheetFor} title={sheetFor ? (media?.episodes === 1 ? sheetFor.name : `${sheetFor.episode}. ${sheetFor.name}`) : ''} onClose={closeEpisodeMenu}>
     {#if sheetFor}
       <div class='ep-sheet'>
         <button type='button' class='ep-sheet-row' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
@@ -867,6 +920,26 @@
       </div>
     {/if}
   </BottomSheet>
+{:else if sheetFor}
+  <div class='menu-layer menu-open' use:portal>
+    <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={closeEpisodeMenu} on:contextmenu|preventDefault={closeEpisodeMenu}></button>
+    <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
+        <Play size='1.7rem' class='menu-icon' />
+        <span class='menu-item-text'>Play episode {sheetFor.episode}</span>
+      </button>
+      <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => modal.open(modal.TORRENT_MENU, { media, episode: picked.episode }))}>
+        <ListVideo size='1.7rem' class='menu-icon' />
+        <span class='menu-item-text'>Choose release</span>
+      </button>
+      {#if sheetCanMark}
+        <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet(markWatchedUpTo)}>
+          <CheckCheck size='1.7rem' class='menu-icon' />
+          <span class='menu-item-text'>Mark watched up to episode {sheetFor.episode}</span>
+        </button>
+      {/if}
+    </div>
+  </div>
 {/if}
 
 <style>

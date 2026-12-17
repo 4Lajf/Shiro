@@ -1,3 +1,0 @@
-history already there
-attempt 20261114T120510Z-42874-15543
-started gate gate-638ff2cf-1 of 9d1130759bd2123bc2b52cbc5455d0d36525cf8b, tools 9d1130759bd2123bc2b52cbc5455d0d36525cf8b, in index-test-1 at 2026-11-14T12:05:12Z; read it with: bash tools/daytona/server_job.sh status gate-638ff2cf-1

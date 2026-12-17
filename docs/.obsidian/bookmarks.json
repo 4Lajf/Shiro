@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "type": "file",
+      "ctime": 1797505000000,
+      "path": "00 - Start/Shiru Wiki.md",
+      "title": "Shiru Wiki (Start)"
+    },
+    {
+      "type": "file",
+      "ctime": 1797505000001,
+      "path": "00 - Start/Shiru Architecture.canvas",
+      "title": "Shiru Architecture Map"
+    },
+    {
+      "type": "file",
+      "ctime": 1797505000002,
+      "path": "01 - Architecture/Media Sync & Networking.canvas",
+      "title": "Media Sync & Networking Map"
+    },
+    {
+      "type": "file",
+      "ctime": 1797505000003,
+      "path": "02 - Features & Protocols/Release & Playback Pipeline.canvas",
+      "title": "Release & Playback Pipeline"
+    },
+    {
+      "type": "file",
+      "ctime": 1797505000004,
+      "path": "03 - Design System/Design Canvas.md",
+      "title": "Design Canvas"
+    },
+    {
+      "type": "file",
+      "ctime": 1797505000005,
+      "path": "05 - Rules & State/Active Owner Rules.md",
+      "title": "Active Owner Rules"
+    }
+  ]
+}

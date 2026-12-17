@@ -17,6 +17,8 @@
   } from '@/routes/w2g/WatchTogetherPage.svelte'
   import { DIRECT_SHARE_NOTICE_BODY } from '@/modules/w2g/directShare.js'
   import { completedTorrents, seedingTorrents } from '@/modules/torrent.js'
+  import { remoteLibraryEpisodes, playRemoteEpisode } from '@/modules/remoteServer/client.js'
+  import { offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { libraryDiskMap } from '@/modules/library/diskMap.js'
   import { mediaCache } from '@/modules/cache.js'
   import { collectLocalEpisodes, findBestLocalMatch, evaluatePeerMismatch } from '@/modules/syncplay/episodeMatch.js'
@@ -132,12 +134,51 @@
             ? 'Direct stream failed'
             : ''
   $: localEpisodes = (open && !miniplayer && client)
-    ? collectLocalEpisodes({
-        diskMap: $libraryDiskMap,
-        completedTorrents: $completedTorrents,
-        seedingTorrents: $seedingTorrents,
-        mediaCache: $mediaCache
-      })
+    ? (() => {
+        const base = collectLocalEpisodes({
+          diskMap: $libraryDiskMap,
+          completedTorrents: $completedTorrents,
+          seedingTorrents: $seedingTorrents,
+          mediaCache: $mediaCache
+        })
+        const seen = new Set(base.map((item) => item.id))
+        const extras = []
+        for (const rec of Object.values($offlineEpisodes || {})) {
+          if (!rec?.id || !rec?.path) continue
+          const cid = `offline:${rec.id}`
+          if (seen.has(cid)) continue
+          seen.add(cid)
+          const m = rec.anilistId ? ($mediaCache || {})[rec.anilistId] : null
+          extras.push({
+            id: cid,
+            kind: 'offline',
+            name: rec.name || `Episode ${rec.episode ?? ''}`.trim(),
+            title: rec.title || m?.title?.userPreferred || m?.title?.english || m?.title?.romaji || '',
+            episode: rec.episode != null ? Number(rec.episode) : null,
+            mediaId: Number(rec.anilistId) || null,
+            size: Number(rec.size) || 0,
+            offlineRecord: rec
+          })
+        }
+        for (const ep of ($remoteLibraryEpisodes || [])) {
+          if (!ep?.id) continue
+          const cid = `remote:${ep.id}`
+          if (seen.has(cid)) continue
+          seen.add(cid)
+          const m = ep.anilistId ? ($mediaCache || {})[ep.anilistId] : null
+          extras.push({
+            id: cid,
+            kind: 'remote',
+            name: ep.name || `Episode ${ep.episode ?? ''}`.trim(),
+            title: ep.title || m?.title?.userPreferred || m?.title?.english || m?.title?.romaji || '',
+            episode: ep.episode != null ? Number(ep.episode) : null,
+            mediaId: Number(ep.anilistId) || null,
+            size: Number(ep.size) || 0,
+            remoteEpisode: ep
+          })
+        }
+        return [...base, ...extras]
+      })()
     : []
   $: filteredLibrary = (() => {
     const q = libraryQuery.trim().toLowerCase()
@@ -190,6 +231,18 @@
     if (!candidate || openingLocalFile) return
     openingLocalFile = true
     try {
+      if (candidate.kind === 'offline' && candidate.offlineRecord) {
+        const m = candidate.mediaId ? ($mediaCache || {})[candidate.mediaId] : null
+        await playRemoteEpisode(candidate.offlineRecord, { media: m, episode: candidate.episode, navigate: false })
+        libraryPickerOpen = false
+        return
+      }
+      if (candidate.kind === 'remote' && candidate.remoteEpisode) {
+        const m = candidate.mediaId ? ($mediaCache || {})[candidate.mediaId] : null
+        await playRemoteEpisode(candidate.remoteEpisode, { media: m, episode: candidate.episode, navigate: false })
+        libraryPickerOpen = false
+        return
+      }
       const res = await openLocalEpisodeInLobby(candidate, { navigate: false })
       if (res?.ok) libraryPickerOpen = false
     } finally {
@@ -429,7 +482,7 @@
               {#if canMakeHost(peerId, hostChanges)}
                 <button type='button' class='ol-small-btn tv-focus-flat' on:click={() => client?.makeHost(client.memberIdOf(peerId))}>{MAKE_HOST}</button>
               {/if}
-              {#if user?.name && (user?.avatar?.medium || user?.picture)}
+              {#if !SUPPORTS.isTV && user?.name && (user?.avatar?.medium || user?.picture)}
                 <button type='button' class='ol-icon-btn ol-icon-sm tv-focus-flat' title='Open profile' aria-label='Open profile' on:click={() => openProfile(user)}>
                   <ExternalLink size='1.35rem' />
                 </button>

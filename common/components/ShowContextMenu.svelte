@@ -8,7 +8,7 @@
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { modal, registerBackOverlay } from '@/modules/navigation.js'
+  import { page, modal, registerBackOverlay } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
   import { grabShow, grabQueue } from '@/modules/seasonal/grab/client.js'
   import { confirmDownloadPlan, needsMissingConfirm } from '@/modules/seasonal/grab/bulkConfirm.js'
@@ -31,10 +31,13 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { remoteServerCanDownload, remoteServerLabel, sendDownloadToRemote, tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { getOfflineEpisode, offlineEpisodes } from '@/modules/remoteServer/offlineCache.js'
   import { status as networkStatus } from '@/modules/networking.js'
   import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
+  import { findInCurrent, nowPlaying, files as currentFiles } from '@/components/MediaHandler.svelte'
+  import { tvCastBrowseMode, onlineTvDevices } from '@/modules/remoteServer/tvCast.js'
   import { availableEpisodes, filesByMedia, torrentInfoForAllMedia, resolveNextPlayEpisode } from '@/modules/library/index.js'
   import { notesVersion, liveNoteOf, parseAnimeNote, getKnownNoteLabels, openNoteEditor, saveAnimeNote } from '@/modules/animeNotes.js'
   import { hasWatchPlan, openWatchPlanEditor } from '@/modules/seasonal/watchCalendarStore.js'
@@ -361,8 +364,17 @@
       openAnimeDetails(targetMedia)
       return
     }
-    // Match Library playback: honor locally saved offline copy / paired remote server / on-disk or tracked torrent first.
-    if (tryPlayRemoteEpisode(targetMedia, ep)) return
+    // Match Library playback: honor locally saved offline copy / paired remote server / currently loaded or active release first.
+    const castingToTv = !SUPPORTS.isTV && tvCastBrowseMode.value && (onlineTvDevices.value?.length > 0)
+    if (!castingToTv && tryPlayRemoteEpisode(targetMedia, ep)) return
+    if (!castingToTv && nowPlaying.value?.media?.id === targetMedia.id && Number(nowPlaying.value?.episode) === ep && currentFiles.value?.length > 0) {
+      page.navigateTo(page.PLAYER)
+      return
+    }
+    if (!castingToTv && findInCurrent({ media: targetMedia, episode: ep }, { ignoreAutofile: true })) {
+      page.navigateTo(page.PLAYER)
+      return
+    }
     if (playState.avail.has(ep)) {
       playAnime(targetMedia, ep, false)
       return
@@ -411,17 +423,19 @@
    * never opened: whether the viewer is signed in is read now. False when there is no episode to take (the caller may open the
    * downloads window instead).
    */
-  export function downloadBest () {
+  export async function downloadBest () {
     let signedInNow = true
     try { signedInNow = !!Helper.hasList() } catch { signedInNow = true }
     const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn: signedInNow }).downloadEpisode
     if (ep == null || !media?.id) return false
-    if (SUPPORTS.isTV) {
-      if (remoteServerCanDownload.value) {
-        close()
-        return sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
-      }
-      return false
+    close()
+    const target = await chooseDownloadTarget({
+      title: `Download episode ${ep}`,
+      message: `Save ${showName()} episode ${ep} on your phone or send it to ${remoteServerLabel.value || 'your PC'}?`
+    })
+    if (!target || target === 'none') return false
+    if (target === 'remote') {
+      return sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
     }
     // Signed out the show is on no list: the app's stored data of the show goes with the request (grab/client.js `grabShow`).
     return runGrab(() => grabShow({ anilistId: media.id, episode: ep, media }), `Episode ${ep} queued`)
@@ -456,6 +470,31 @@
   async function runBulkShowDownload ({ startEp, endEp, title, alwaysConfirm = false, allowRangeSelect = false }) {
     if (!media?.id || endEp < startEp) return
     close()
+    const target = await chooseDownloadTarget({
+      title,
+      message: `Save these episodes of ${showName()} on your phone or send them to ${remoteServerLabel.value || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
+    if (target === 'remote') {
+      const cappedEnd = Math.min(endEp, startEp + 23)
+      let queued = 0
+      let failedCount = 0
+      for (let ep = startEp; ep <= cappedEnd; ep += 1) {
+        const res = await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }), { quiet: true })
+        if (res?.ok) queued += 1
+        else failedCount += 1
+      }
+      if (queued > 0) {
+        toast.success(showName(), {
+          description: failedCount > 0
+            ? `Queued ${queued} episode${queued === 1 ? '' : 's'} on ${remoteServerLabel.value || 'your PC'} (${failedCount} failed).`
+            : `Queued ${queued} episode${queued === 1 ? '' : 's'} on ${remoteServerLabel.value || 'your PC'}.`
+        })
+      } else {
+        toast.error(showName(), { description: `Could not queue episodes on ${remoteServerLabel.value || 'your PC'}.` })
+      }
+      return
+    }
     const targets = buildShowEpisodeTargets(startEp, endEp)
     const ctx = await gatherDownloadContext()
     const remaining = targets.filter((t) => !t.onDisk && !t.queued)
@@ -761,16 +800,16 @@
           <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
           {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && !$phoneLayout && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
-        {#if !SUPPORTS.isTV}
+        {#if !SUPPORTS.isTV || $remoteServerCanDownload}
           <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
             <Download size='1.8rem' class='menu-icon' />
-            <span class='menu-item-text'>Download missing episodes</span>
+            <span class='menu-item-text'>{SUPPORTS.isTV ? `Download missing on ${$remoteServerLabel}` : 'Download missing episodes'}</span>
             {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
           </button>
           {#if airedCount > 1}
             <button type='button' class='card-menu-item' on:click={downloadEntireAnime} disabled={grabbing || isOffline || !airedCount}>
               <Download size='1.8rem' class='menu-icon' />
-              <span class='menu-item-text'>Download entire anime</span>
+              <span class='menu-item-text'>{SUPPORTS.isTV ? `Download entire anime on ${$remoteServerLabel}` : 'Download entire anime'}</span>
               {#if isOffline}<span class='menu-gesture'>Offline</span>{/if}
             </button>
           {/if}

@@ -166,7 +166,7 @@
     <div class='form-control'></div>
     <div class='form-control'></div>
     <div class='input-group-append'>
-      <button type='button' class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+      <button type='button' class='ui-btn ui-btn-danger ui-btn-icon input-group-append'><Trash2 size='1.8rem' /></button>
     </div>
   </div>
 {/if}
@@ -220,7 +220,7 @@
       <CustomDropdown id={`format-hs-${index}`} label='Format' options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} placeholder='Any format' bind:value={homeSections[index][2]} disabled={homeSections[index][2]?.includes('N/A')}/>
     </div>
     <div class='input-group-append hs-del'>
-      <button type='button' aria-label='Remove section' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+      <button type='button' aria-label='Remove section' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='ui-btn ui-btn-danger ui-btn-icon input-group-append'><Trash2 size='1.8rem' /></button>
     </div>
   </div>
   {/if}

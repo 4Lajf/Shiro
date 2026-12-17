@@ -1011,7 +1011,7 @@ export const defaults = {
   offlineMaxGb: 5,
   remoteNotifyNewEpisodes: false,
   remoteStreamQuality: 'auto',
-  playerMatchFrameRate: SUPPORTS.isTV,
+  playerMatchFrameRate: SUPPORTS.isAndroid,
   tvProfilePicker: true,
   playerSkip: false,
   playerTitleTop: true,

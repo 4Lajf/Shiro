@@ -17,12 +17,12 @@ for (const [name, src] of [['PlayerPage.svelte', player], ['PlayerTab.svelte', t
 
 // Off at first: the setting has no default, so it reads as off until it is switched on.
 assert.ok(!/playerAutoPiP/.test(util), 'no default for playerAutoPiP: off at first')
-// The card, on the Player tab, where Pause On Lost Focus is (not on Android: a phone has no window to leave).
-const card = tab.indexOf("title='Keep playing in a small window' description='When you switch to another window, the episode keeps playing in a small window on top. It closes when you come back.'")
+// The card, on the Player tab, where Pause On Lost Focus is (PC + Android Phone; hidden on TV).
+const card = tab.indexOf("title='Keep playing in a small window'")
 assert.ok(card > 0, 'the Settings card')
 assert.match(tab.slice(card, card + 600), /bind:checked=\{settings\.playerAutoPiP\}/)
-const android = tab.lastIndexOf('{#if !SUPPORTS.isAndroid}', card)
-assert.ok(android > 0 && tab.indexOf('{/if}', android) > card, 'inside the not-Android block')
+const tvGuard = tab.lastIndexOf('{#if !SUPPORTS.isTV}', card)
+assert.ok(tvGuard > 0 && tab.indexOf('{/if}', tvGuard) > card, 'inside the not-TV block')
 assert.ok(tab.indexOf("id='player-pause'") < card, 'below Pause On Lost Focus')
 
 // The player: losing focus opens the player's own picture-in-picture (togglePopout) while it plays; coming back closes it only

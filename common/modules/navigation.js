@@ -460,8 +460,7 @@ class HistoryManager {
 
     // Native Android Phone Back ergonomics: on a non-Home root tab with no modals/overlays open,
     // pressing Back returns cleanly to Home instead of replaying every historical tab hop.
-    const isPhone = typeof document !== 'undefined' && !!document.documentElement?.classList?.contains('phone')
-    if (isPhone && !hasOpenModal && page.value !== page.HOME && page.value !== page.PLAYER) {
+    if (SUPPORTS.isPhone && !hasOpenModal && page.value !== page.HOME && page.value !== page.PLAYER) {
       page.navigateTo(page.HOME)
       return
     }
@@ -552,6 +551,11 @@ class HistoryManager {
       if (sidePanelClose.value && !modal.length) {
         sidePanelClose.value()
         debug('Called goBack but side panel is open, closing...')
+        return
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch?.(() => {})
+        debug('Called goBack while fullscreen, exiting fullscreen')
         return
       }
       if (this.navigationLocked) {

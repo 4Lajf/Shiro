@@ -22,6 +22,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { scrimFade, drawerSlide, smoothSlide } from '@/modules/motion.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { offlineEpisodes, isOfflineCacheSupported } from '@/modules/remoteServer/offlineCache.js'
   import RemoteStatusBanner from '@/components/RemoteStatusBanner.svelte'
   import BottomSheet from '@/components/BottomSheet.svelte'
@@ -527,7 +528,7 @@
     const metaById = new Map()
     for (const media of mediaList || []) {
       const info = torrents.get(media.id)
-      const card = buildLibraryCard({ media, diskFiles: files.get(media.id) || [], torrentEpisodes: info?.episodes || [], torrentHashes: info?.hashes || [] })
+      const card = buildLibraryCard({ media, diskFiles: files.get(media.id) || [], torrentEpisodes: info?.episodes || [], torrentHashes: info?.hashes || [], torrentBytes: info?.bytes || 0 })
       byId.set(media.id, card)
       const t = media?.title
       const titles = [t?.userPreferred, t?.english, t?.romaji, t?.native].filter(Boolean)
@@ -1238,17 +1239,20 @@
     modal.open(modal.TORRENT_MENU, { media: card.media, episode, autoplayBest: true })
   }
 
-  function handleDownload (card) {
+  async function handleDownload (card) {
     if (!card?.media || card.media.unlinked) return
     const episode = nextDownloadEpisode(card, offlineEpisodesByMedia.get(Number(card.media.id)))
     if (!episode) {
       toast.info('No missing episodes', { duration: 5000 })
       return
     }
-    if (SUPPORTS.isTV) {
-      if (remoteServerCanDownload.value) {
-        sendDownloadToRemote(buildRemoteDownloadPayload({ media: card.media, episode }))
-      }
+    const target = await chooseDownloadTarget({
+      title: `Download episode ${episode}`,
+      message: `Save ${anilistClient.title(card.media) || 'this anime'} episode ${episode} on your phone or send it to ${remoteServerLabel.value || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
+    if (target === 'remote') {
+      sendDownloadToRemote(buildRemoteDownloadPayload({ media: card.media, episode }))
       return
     }
     playAnime(card.media, episode, true)

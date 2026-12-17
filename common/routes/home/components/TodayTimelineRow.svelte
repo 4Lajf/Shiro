@@ -351,7 +351,7 @@
       >
         {#if catchUpLeadActive}
           {#each shownCatchUp as card (`catchup-${card.media.id}`)}
-            <MissedPosterCard {card} previewMode='show' />
+            <MissedPosterCard {card} previewMode='show' continueWatching />
           {/each}
 
           {#if hasUpcoming}
@@ -462,7 +462,7 @@
             </div>
 
             {#each shownCatchUp as card (`catchup-${card.media.id}`)}
-              <MissedPosterCard {card} previewMode='show' />
+              <MissedPosterCard {card} previewMode='show' continueWatching />
             {/each}
           {/if}
         {/if}

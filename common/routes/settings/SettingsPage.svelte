@@ -180,14 +180,26 @@
   function keepNavPillInView (key) {
     const navEl = navEls[key]
     const tabRow = navEl?.parentElement
-    if (!navEl || !tabRow || tabRow.scrollWidth <= tabRow.clientWidth) return
-    const navLeft = navEl.offsetLeft
-    const navRight = navLeft + navEl.offsetWidth
+    if (!navEl || !tabRow) return
     const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
-    if (navLeft < tabRow.scrollLeft) {
-      tabRow.scrollTo({ left: Math.max(0, navLeft - 12), behavior })
-    } else if (navRight > tabRow.scrollLeft + tabRow.clientWidth) {
-      tabRow.scrollTo({ left: navRight - tabRow.clientWidth + 12, behavior })
+    if (tabRow.scrollWidth > tabRow.clientWidth) {
+      const navLeft = navEl.offsetLeft
+      const navRight = navLeft + navEl.offsetWidth
+      if (navLeft < tabRow.scrollLeft) {
+        tabRow.scrollTo({ left: Math.max(0, navLeft - 12), behavior })
+      } else if (navRight > tabRow.scrollLeft + tabRow.clientWidth) {
+        tabRow.scrollTo({ left: navRight - tabRow.clientWidth + 12, behavior })
+      }
+      return
+    }
+    const scroller = tabRow.scrollHeight > tabRow.clientHeight ? tabRow : tabRow.parentElement
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return
+    const sRect = scroller.getBoundingClientRect()
+    const nRect = navEl.getBoundingClientRect()
+    if (nRect.top < sRect.top + 8) {
+      scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + (nRect.top - sRect.top) - 8), behavior })
+    } else if (nRect.bottom > sRect.bottom - 8) {
+      scroller.scrollTo({ top: scroller.scrollTop + (nRect.bottom - sRect.bottom) + 8, behavior })
     }
   }
 
@@ -964,5 +976,130 @@
   }
   :global(:root.phone) .settings-section-title {
     font-size: 17px;
+  }
+  /* Landscape phone (e.g. 904x407): switch Settings to a 2-column split with a compact labelled
+     vertical category rail on the left and a dense full-height settings pane on the right. */
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone:not(.tv)) .settings {
+      flex-direction: row !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-container {
+      position: relative !important;
+      width: 162px !important;
+      flex: 0 0 162px !important;
+      height: 100% !important;
+      padding-top: max(6px, var(--safe-area-top, 0px)) !important;
+      padding-right: 0 !important;
+      padding-bottom: 0 !important;
+      border-right: 1px solid hsla(var(--white-color-hsl), 0.08) !important;
+      border-bottom: 0 !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-column {
+      width: 100% !important;
+      height: 100% !important;
+      border-bottom: 0 !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+    }
+    :global(:root.phone:not(.tv)) .settings-heading,
+    :global(:root.phone:not(.tv)) .settings-foot {
+      display: none !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row {
+      flex-direction: column !important;
+      justify-content: flex-start !important;
+      align-items: stretch !important;
+      overflow-x: hidden !important;
+      overflow-y: visible !important;
+      margin-top: 0 !important;
+      padding: 4px 8px 12px !important;
+      gap: 3px !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label) {
+      width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      height: auto !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label > span) {
+      width: 100% !important;
+      height: auto !important;
+      min-height: 36px !important;
+      padding: 6px 9px !important;
+      gap: 8px !important;
+      justify-content: flex-start !important;
+      background: transparent;
+      border-radius: 0.4rem !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label[data-dpad-active] > span),
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label[aria-selected='true'] > span),
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label.active > span) {
+      background: var(--gray-color-light) !important;
+      color: hsl(var(--white-color-hsl)) !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label svg) {
+      width: 16px !important;
+      height: 16px !important;
+    }
+    :global(:root.phone:not(.tv)) .tab-row > :global(.tab-label .d-none.d-sm-block) {
+      display: flex !important;
+      font-size: 12.5px !important;
+      line-height: 16px !important;
+      font-weight: 500;
+      margin-right: 0 !important;
+      min-width: 0 !important;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :global(:root.phone:not(.tv)) .settings-pages {
+      flex: 1 1 0 !important;
+      min-width: 0 !important;
+      min-height: 0 !important;
+      height: 100% !important;
+      margin-top: 0 !important;
+      padding-top: 0 !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-pages :global(.root) {
+      padding: max(8px, var(--safe-area-top, 0px)) max(14px, var(--safe-area-right, 0px)) 16px 14px !important;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+    }
+    :global(:root.phone:not(.tv)) .page.pb-100 {
+      padding-bottom: 24px !important;
+    }
+    :global(:root.phone:not(.tv)) .page :global(h4) {
+      font-size: 14px !important;
+      line-height: 18px !important;
+      margin-top: 10px !important;
+      margin-bottom: 6px !important;
+    }
+    :global(:root.phone:not(.tv)) .page :global(h4:first-child) {
+      margin-top: 2px !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-section {
+      scroll-margin-top: 8px;
+    }
+    :global(:root.phone:not(.tv)) .settings-section:not(.first-section) {
+      margin-top: 14px !important;
+      padding-top: 12px !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-section-bar {
+      gap: 7px !important;
+      margin-bottom: 6px !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-section-icon {
+      width: 24px !important;
+      height: 24px !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-section-icon :global(svg) {
+      width: 14px !important;
+      height: 14px !important;
+    }
+    :global(:root.phone:not(.tv)) .settings-section-title {
+      font-size: 15px !important;
+      line-height: 20px !important;
+    }
   }
 </style>

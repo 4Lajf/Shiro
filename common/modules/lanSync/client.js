@@ -28,7 +28,17 @@ import {
   onWatchCalendarChange,
   clearSeenEpisodeRatiosForResets
 } from '@/modules/seasonal/watchCalendar.js'
-import { sanitizeLibrarySyncPayload, sanitizeProgressEntry, diffWatchCalendarSnapshots } from './protocol.js'
+import {
+  getLocalNotesSnapshot,
+  applyRemoteLocalNotes,
+  onLocalNotesChange
+} from '@/modules/animeNotes.js'
+import {
+  sanitizeLibrarySyncPayload,
+  sanitizeProgressEntry,
+  diffWatchCalendarSnapshots,
+  diffLocalNotesSnapshots
+} from './protocol.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:lan-sync')
@@ -81,11 +91,16 @@ export function buildFullLibrarySnapshot () {
   try {
     watchCalendar = getWatchCalendarSnapshot()
   } catch {}
+  let localNotes = null
+  try {
+    localNotes = getLocalNotesSnapshot()
+  } catch {}
   return {
     localList: localListSnap,
     progress,
     progressResets,
-    watchCalendar
+    watchCalendar,
+    localNotes
   }
 }
 
@@ -162,6 +177,11 @@ export function applyIncomingLanPayload (rawPayload) {
       if (applyRemoteWatchCalendar(clean.watchCalendar)) changed = true
     } catch {}
   }
+  if (clean.localNotes) {
+    try {
+      if (applyRemoteLocalNotes(clean.localNotes)) changed = true
+    } catch {}
+  }
   if (Array.isArray(clean.progress) && clean.progress.length > 0) {
     try {
       if (mergeRemoteAnimeProgress(clean.progress) > 0) changed = true
@@ -191,8 +211,10 @@ export function initLanLibrarySync () {
   let lastEnabled = null
   let lastLocalSnap = localList.snapshot()
   let lastWatchCalendarSnap = getWatchCalendarSnapshot()
+  let lastLocalNotesSnap = getLocalNotesSnapshot()
   let listBroadcastTimer = null
   let calendarBroadcastTimer = null
+  let notesBroadcastTimer = null
   let progressBroadcastTimer = null
   const pendingProgress = new Map()
 
@@ -227,6 +249,7 @@ export function initLanLibrarySync () {
       debug('Merged LAN library update from', msg?.peer?.deviceName || msg?.peer?.ip || 'peer')
       lastLocalSnap = localList.snapshot()
       lastWatchCalendarSnap = getWatchCalendarSnapshot()
+      lastLocalNotesSnap = getLocalNotesSnapshot()
       LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
     }
   })
@@ -281,6 +304,31 @@ export function initLanLibrarySync () {
       }
     }, 250)
     calendarBroadcastTimer.unref?.()
+  })
+
+  // Broadcast Shiru in-app anime notes (for both listed and unlisted shows)
+  onLocalNotesChange(({ source }) => {
+    if (source !== 'local') {
+      lastLocalNotesSnap = getLocalNotesSnapshot()
+      return
+    }
+    if (settings.value?.lanLibrarySync === false) {
+      lastLocalNotesSnap = getLocalNotesSnapshot()
+      return
+    }
+    if (notesBroadcastTimer) clearTimeout(notesBroadcastTimer)
+    notesBroadcastTimer = setTimeout(() => {
+      notesBroadcastTimer = null
+      const currentSnap = getLocalNotesSnapshot()
+      const deltaNotes = diffLocalNotesSnapshots(lastLocalNotesSnap, currentSnap)
+      lastLocalNotesSnap = currentSnap
+      if (settings.value?.lanLibrarySync === false || bgPaused) return
+      LAN_SYNC.syncSnapshot(buildFullLibrarySnapshot()).catch(() => {})
+      if (deltaNotes) {
+        LAN_SYNC.broadcastDelta({ localList: null, progress: [], progressResets: {}, localNotes: deltaNotes }).catch(() => {})
+      }
+    }, 250)
+    notesBroadcastTimer.unref?.()
   })
 
   // Broadcast per-episode playback timestamps (minutes/seconds) as you watch/pause/seek

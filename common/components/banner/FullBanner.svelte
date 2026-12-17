@@ -517,7 +517,7 @@
   <div class='hero-stagecol cursor-default'>
     {#key currentStatic?.id}
       <div class='hero-stage-anim'>
-      {#if logoUrl && !$phoneLayout}
+      {#if logoUrl}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button data-focus-tier='none'
@@ -531,7 +531,7 @@
               {#key logoUrl}
                 <img
                   class='hero-logo hero-logo-switchable'
-                  style='height: {logoHeightRem}rem;'
+                  style='height: {$phoneLayout ? Math.min(logoHeightRem, 4.2) : logoHeightRem}rem;'
                   src={displayLogoSrc}
                   alt={anilistClient.title(currentStatic)}
                   decoding='sync'
@@ -547,13 +547,13 @@
               <img
                 class='hero-logo cursor-default'
                 data-shiru-tip-place='top'
-                style='height: {logoHeightRem}rem;'
+                style='height: {$phoneLayout ? Math.min(logoHeightRem, 4.2) : logoHeightRem}rem;'
                 src={displayLogoSrc}
                 alt={anilistClient.title(currentStatic)}
                 decoding='sync'
                 draggable='false'
                 referrerpolicy='no-referrer'
-                use:hoverTip={logoTooltip}
+                use:hoverTip={!SUPPORTS.isTV ? logoTooltip : null}
                 on:load={(e) => onLogoLoad(e, logoUrl)}
                 on:error={() => onLogoError(logoUrl)}
               />
@@ -566,7 +566,6 @@
           title={anilistClient.title(currentStatic)}
           data-tip-overflow
           data-shiru-tip-place='top'
-          use:hoverTip={SUPPORTS.isTV ? logoTooltip : null}
         >
           {anilistClient.title(currentStatic)}
         </h1>
@@ -1611,18 +1610,74 @@
   }
   @media (max-height: 500px) and (orientation: landscape) {
     :global(:root.phone) .hero-picture {
-      height: 168px !important;
+      top: 0 !important;
+      bottom: 0 !important;
+      left: 26% !important;
+      right: 0 !important;
+      height: 100% !important;
+    }
+    :global(:root.phone) .hero-art :global(.hero-backdrop) {
+      object-position: center 22%;
+    }
+    :global(:root.phone) .hero-mobile-scrim {
+      background:
+        linear-gradient(
+          90deg,
+          var(--dark-color) 0%,
+          var(--dark-color) 28%,
+          hsla(var(--dark-color-hsl), 0.78) 46%,
+          hsla(var(--dark-color-hsl), 0.24) 68%,
+          hsla(var(--dark-color-hsl), 0) 86%
+        ),
+        linear-gradient(
+          0deg,
+          var(--dark-color) 0%,
+          hsla(var(--dark-color-hsl), 0.65) 18%,
+          hsla(var(--dark-color-hsl), 0) 44%
+        ) !important;
     }
     :global(:root.phone) .hero-stagecol {
-      right: max(14px, var(--safe-area-right, 0px)) !important;
+      top: max(10px, var(--safe-area-top, 0px)) !important;
+      left: 18px !important;
+      right: max(18px, var(--safe-area-right, 0px)) !important;
+      bottom: 12px !important;
+      justify-content: flex-end !important;
+    }
+    :global(:root.phone) .hero-title-fallback {
+      max-width: min(460px, 58%) !important;
+      font-size: 20px !important;
+      line-height: 1.18 !important;
+      margin-bottom: 4px !important;
+    }
+    :global(:root.phone) .hero-meta {
+      max-width: min(460px, 58%) !important;
+      margin-bottom: 5px !important;
     }
     :global(:root.phone) .hero-desc {
-      -webkit-line-clamp: 1 !important;
-      line-clamp: 1 !important;
-      margin-bottom: 8px !important;
+      max-width: min(440px, 56%) !important;
+      -webkit-line-clamp: 2 !important;
+      line-clamp: 2 !important;
+      margin-bottom: 10px !important;
+      font-size: 12px !important;
+      line-height: 1.4 !important;
     }
     :global(:root.phone) .hero-actions {
-      max-width: 380px;
+      width: auto !important;
+      max-width: none !important;
+      gap: 8px !important;
+    }
+    :global(:root.phone) .hero-btn {
+      flex: 0 0 auto !important;
+      padding: 0 18px !important;
+      height: 36px !important;
+    }
+    :global(:root.phone) .hero-mobile-dashes {
+      position: absolute;
+      right: 0;
+      bottom: 4px;
+      width: 148px !important;
+      margin-top: 0 !important;
+      gap: 5px !important;
     }
   }
   :global(:root.tv) .hero-amb,

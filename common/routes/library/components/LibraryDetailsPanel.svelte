@@ -10,6 +10,7 @@
   import { phoneLayout } from '@/modules/layout.js'
   import { status } from '@/modules/networking.js'
   import { remoteServerEnabled, remoteServerCanDownload, remoteServerLabel, remoteEpisodesByMedia, playRemoteEpisode, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { chooseDownloadTarget } from '@/modules/remoteServer/downloadTarget.js'
   import { isOfflineCacheSupported, offlineDownloads, saveRemoteEpisodeOffline, getOfflineEpisode } from '@/modules/remoteServer/offlineCache.js'
   import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
@@ -416,19 +417,11 @@
   /** Double click: AutoGrab best match when missing (or send to remote server on TV) */
   async function autoGrabEpisode (ep) {
     if (!media || isBlank(ep)) return
-    if (SUPPORTS.isTV) {
-      if (remoteServerCanDownload.value) {
-        if (isRemoteAvailable(ep)) {
-          tryPlayRemoteEpisode(media, ep)
-          return
-        }
-        await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
-      } else if (isRemoteAvailable(ep)) {
-        tryPlayRemoteEpisode(media, ep)
-      }
+    if (SUPPORTS.isTV && isRemoteAvailable(ep)) {
+      tryPlayRemoteEpisode(media, ep)
       return
     }
-    if ((available.has(ep) || !!offlineEpisodeSet?.has(ep)) && !grabbingEps.has(ep)) {
+    if (!SUPPORTS.isTV && (available.has(ep) || !!offlineEpisodeSet?.has(ep)) && !grabbingEps.has(ep)) {
       if (offlineEpisodeSet?.has(ep) && !available.has(ep)) {
         const offlineRec = getOfflineEpisode(media.id, ep)
         if (offlineRec) {
@@ -437,6 +430,19 @@
         }
       }
       playAnime(media, ep, false)
+      return
+    }
+    const target = await chooseDownloadTarget({
+      title: `Download episode ${ep}`,
+      message: `Save ${showName()} episode ${ep} on your phone or send it to ${remoteServerLabel.value || 'your PC'}?`
+    })
+    if (!target || target === 'none') return
+    if (target === 'remote') {
+      if (isRemoteAvailable(ep)) {
+        tryPlayRemoteEpisode(media, ep)
+        return
+      }
+      await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
       return
     }
     if (offline) {
@@ -1084,6 +1090,11 @@
     flex: 0 0 auto;
     min-height: 0;
   }
+  :global(:root.tv) .ep-list {
+    flex: 0 0 auto !important;
+    overflow-y: visible !important;
+    overscroll-behavior: auto !important;
+  }
   /* A TV: the show's details, the watched count, the group and the episode range readable from the sofa (they were 12 pixels on a
      960-wide TV), the count kept on one line (review of 4 Dec). */
   :global(:root.tv) .stats,
@@ -1123,6 +1134,11 @@
       flex: 0 0 auto;
       min-height: 0;
     }
+    .ep-list {
+      flex: 0 0 auto !important;
+      overflow-y: visible !important;
+      overscroll-behavior: auto !important;
+    }
     .stats,
     .group-pref,
     .synopsis,
@@ -1137,9 +1153,15 @@
   :global(:root.phone) .details.drawer {
     border-left: 0;
     background: var(--phone-bg, var(--dark-color));
-    padding-bottom: max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding-bottom: 0;
   }
   :global(:root.phone) .close-btn {
+    position: fixed;
     top: max(12px, var(--safe-area-top, 0px));
     right: calc(12px + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px)));
     width: 36px;
@@ -1170,8 +1192,15 @@
     height: calc(108px + var(--safe-area-top, 0px));
   }
   :global(:root.phone) .body {
-    padding: 0 calc(var(--phone-gutter, 14px) + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) 12px calc(var(--phone-gutter, 14px) + var(--safe-area-left, 0px));
+    flex: 0 0 auto !important;
+    overflow: visible !important;
+    padding: 0 calc(var(--phone-gutter, 14px) + max(var(--safe-area-right, 0px), var(--safe-area-navigation-right, 0px))) max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) calc(var(--phone-gutter, 14px) + var(--safe-area-left, 0px));
     margin-top: -52px;
+  }
+  :global(:root.phone) .static {
+    flex: 0 0 auto !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
   :global(:root.phone) .hero {
     gap: 12px;
@@ -1316,10 +1345,16 @@
     opacity: 0.45;
   }
   :global(:root.phone) .episodes {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     border-top-color: var(--phone-hairline, hsla(var(--white-color-hsl), 0.07));
     padding-top: 10px;
   }
   :global(:root.phone) .ep-list {
+    flex: 0 0 auto !important;
+    overflow-y: visible !important;
+    overscroll-behavior: auto !important;
     gap: 8px;
   }
   :global(:root.phone) .episodes-head {
@@ -1382,28 +1417,43 @@
     }
   }
   @media (max-height: 500px) and (orientation: landscape) {
-    :global(:root.phone) .details.drawer {
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      padding-bottom: 0;
-    }
-    :global(:root.phone) .close-btn {
-      position: fixed;
+    :global(:root.phone) .banner {
+      height: calc(82px + var(--safe-area-top, 0px));
     }
     :global(:root.phone) .body {
-      flex: 0 0 auto;
-      overflow: visible;
+      margin-top: -40px;
       padding-left: calc(var(--phone-gutter, 14px) + max(0px, calc(var(--safe-area-left, 0px) - max(0px, 100vw - 560px))));
-      padding-bottom: max(14px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+      padding-bottom: max(18px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
     }
-    :global(:root.phone) .static {
-      flex: 0 0 auto;
-      max-height: none;
-      overflow: visible;
+    :global(:root.phone) .hero {
+      margin-bottom: 10px;
     }
-    :global(:root.phone) .episodes {
+    :global(:root.phone) .poster {
+      width: 60px;
+      height: 86px;
+    }
+    :global(:root.phone) .actions {
+      flex-wrap: nowrap;
+      gap: 6px;
+    }
+    :global(:root.phone) .action-main {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    :global(:root.phone) .action-icons {
       flex: 0 0 auto;
-      min-height: 0;
+      width: auto;
+      gap: 6px;
+    }
+    :global(:root.phone) .action-icons button.btn-square {
+      flex: 0 0 auto;
+      width: 38px;
+      height: 40px;
+      min-height: 40px;
+      padding: 0;
+    }
+    :global(:root.phone) .action-icons .action-icon-label {
+      display: none;
     }
   }
 </style>

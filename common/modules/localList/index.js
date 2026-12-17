@@ -1,6 +1,6 @@
 /**
  * The app's side of the list kept on this device while signed out (owner 2026-11-13, R344: "should work the same way like the user
- * was signed in"; step 2 of its plan, docs/foundation/autopilot/state/plans/read-plans-local-history.md). `localClient` answers the
+ * was signed in"). `localClient` answers the
  * calls the app makes of a list site's client (`userLists`, `getUserLists`, `entry`, `delete`), so `Helper.getClient()` hands it
  * out when no account is signed in; `hasList()` is what a screen asks when it means "the viewer has a list" rather than "the viewer
  * has an account" (signed in: the account's; signed out: this device's).

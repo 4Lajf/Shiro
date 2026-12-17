@@ -125,6 +125,7 @@
   --dm-badge-bg-color: transparent;
   --dm-badge-border-color: transparent;
   --dm-table-border-color: var(--gray-color-very-dim);
+  --nav-inactive-color: var(--gray-color-very-dim);
   --dm-code-bg-color: hsla(var(--black-color-hsl), 0.1);
   --dm-code-border-color: hsla(var(--black-color-hsl), 0.15);
   --accent-color: #e5204c;

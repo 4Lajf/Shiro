@@ -13,7 +13,8 @@
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
-  import { Database, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
+  import { Layers, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
+  import { showTouchTip } from '@/modules/lib/hoverTip.js'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
@@ -636,12 +637,12 @@
   let menuLayerEl = null
   // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): a click there always plays, and only the episode
   // watched is fetched from a download of several.
-  $: clickAction = SUPPORTS.isTV ? 'play' : ($settings.torrentClickAction || 'download')
+  $: clickAction = SUPPORTS.isAndroid ? 'play' : ($settings.torrentClickAction || 'download')
   // A download of several episodes: the row says that only this one is downloaded (packWords.js).
   $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: SUPPORTS.isTV || $settings.torrentStreamedDownload !== false }) : ''
   $: isRemote = result?.kind === 'remote' || !!result?.source?.remote
   $: hasTorrent = !isRemote && result?.kind !== 'nzb' && !!result?.link
-  $: hasNzb = !isRemote && (result?.kind === 'nzb' || !!result?.nzbUrl)
+  $: hasNzb = !SUPPORTS.isAndroid && !isRemote && (result?.kind === 'nzb' || !!result?.nzbUrl)
   // Why the row is trusted: a group the user trusts, a curated pick, or a trusted uploader flag from the connected source.
   $: curatedTip = $releaseIndexManifest?.copy?.curatedTip || 'Curated release'
   $: trustedUploaderTip = $releaseIndexManifest?.copy?.trustedUploaderTip || 'Trusted uploader'
@@ -686,12 +687,17 @@
     action()
   }
 
+  function showBadgeTip (event, text) {
+    if (!text) return
+    showTouchTip(event.currentTarget, text, { touchX: event.clientX, touchY: event.clientY })
+  }
+
   function onCardActivate () {
     if (type === 'error' || result?.privateTracker) return
     if (castArmed && castToTv && !SUPPORTS.isTV && result?.kind !== 'nzb') return castToTv(result)
     if (isRemote) return play(result)
-    // The click action setting (owner 2026-11-01). On an Android TV a click plays and never downloads (owner rule R528, review of 4 Dec).
-    const action = SUPPORTS.isTV ? 'play' : settings.value?.torrentClickAction
+    // The click action setting (owner 2026-11-01). On Android (Phone & TV) tapping a release plays immediately instead of queueing a download.
+    const action = SUPPORTS.isAndroid ? 'play' : settings.value?.torrentClickAction
     if (action === 'play' && hasTorrent) return play(result)
     if (SUPPORTS.isTV) return
     if (typeof queue === 'function') queue(result)
@@ -710,7 +716,7 @@
 
   /** The release's page on its listing site (nyaa, Anime Tosho, ...), in the system browser (owner 2026-11-03: "just open the listing page"). */
   function openListing () {
-    if (!pageUrl) return
+    if (SUPPORTS.isTV || !pageUrl) return
     let safeUrl = ''
     try {
       const u = new URL(String(pageUrl).trim())
@@ -770,7 +776,7 @@
       <!-- A placeholder, back where it was until 10 Nov: after Play now, before the ways to download (owner 2026-11-13: "this
            would be opening the unoficial streams from other websites but isint implemented yet hence it should be a button
            placeholder disabled now"). Never enabled and no setting; why it cannot be pressed is said in the row itself. -->
-      <button type='button' class='card-menu-item' role='menuitem' disabled>
+      <button type='button' class='card-menu-item' class:d-none={$phoneLayout} role='menuitem' disabled>
         <span class='menu-item-text'>Watch online</span>
         <span class='menu-gesture'>not available yet</span>
       </button>
@@ -783,10 +789,10 @@
           {#if !SUPPORTS.isTV && clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb && (!SUPPORTS.isTV || $remoteServerCanDownload)}
-        <button type='button' class='card-menu-item' role='menuitem' disabled={!SUPPORTS.isTV && (!usenetReady || !!blocked)} title={!SUPPORTS.isTV && !usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
-          <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel} (Usenet)` : 'Download (Usenet)'}</span>
-          {#if !SUPPORTS.isTV}{#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}{/if}
+      {#if hasNzb}
+        <button type='button' class='card-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={!usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+          <span class='menu-item-text'>Download (Usenet)</span>
+          {#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
       {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
@@ -799,10 +805,10 @@
       {#if openMirrors && !SUPPORTS.isTV && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}><span class='menu-item-text'>Download from a website…</span></button>
       {/if}
-      {#if pageUrl}
+      {#if pageUrl && !SUPPORTS.isTV}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}><span class='menu-item-text'>Open its page on the site</span></button>
       {/if}
-      {#if hasTorrent}
+      {#if hasTorrent && !SUPPORTS.isTV}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}><span class='menu-item-text'>Copy download link</span></button>
       {/if}
       {/if}
@@ -880,15 +886,15 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={curatedTip}>
+        <button type='button' class='card-info-btn torrent-button d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={curatedTip} aria-label={curatedTip} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, curatedTip)}>
           <Award size='2.5rem' />
-        </div>
+        </button>
       {:else if result.trusted}
         <!-- Sized to the group name, in the chip palette's green (owner 2026-11-03: the loud green check did not fit the app).
              The tooltip says why: Nyaa's flag on the uploader, or a group the user trusts by name (`trustedBy: 'group'`). -->
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 trust-mark' title={trustTip}>
+        <button type='button' class='card-info-btn torrent-button d-flex align-items-center justify-content-center mr-10 z-1 trust-mark' title={trustTip} aria-label={trustTip} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, trustTip)}>
           <BadgeCheck size='2.2rem' />
-        </div>
+        </button>
       {/if}
       <div class='font-size-22 font-weight-bold d-flex align-items-center mw-0 flex-shrink-1 group-name-wrap' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
         <span class='text-truncate'>
@@ -909,14 +915,24 @@
       {#if type !== 'error'}
         <div class='d-flex align-items-center ml-auto z-1 card-actions'>
           {#if result.batch}
-            <div class='d-flex mr-10' title='Several episodes in one download'><Database size='2.5rem'/></div>
+            <button type='button' class='card-info-btn batch-badge torrent-button d-inline-flex align-items-center mr-10' title='Batch release: several episodes in one download' aria-label='Batch release: several episodes in one download' tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, 'Batch release: several episodes in one download')}>
+              <Layers size='1.35rem' />
+              <span>Batch</span>
+            </button>
           {/if}
           {#if result.source?.icon && result.source.icon !== 'none'}
-            <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+            <button type='button' class='card-info-btn torrent-button d-flex mr-10' title={result.source.name} aria-label={result.source.name} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, result.source.name)}>
+              <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} on:error={(e) => { e.currentTarget.style.display = 'none' }}>
+            </button>
           {:else if result.source?.remote}
-            <div class='d-flex mr-10 remote-source-icon' title={result.source.serverUrl ? `${result.source.name} (${result.source.serverUrl})` : result.source.name}><Server size='2.3rem'/></div>
+            {@const remoteTip = result.source.serverUrl ? `${result.source.name} (${result.source.serverUrl})` : result.source.name}
+            <button type='button' class='card-info-btn torrent-button d-flex mr-10 remote-source-icon' title={remoteTip} aria-label={remoteTip} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, remoteTip)}>
+              <Server size='2.2rem'/>
+            </button>
           {:else if result.source?.managed}
-            <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
+            <button type='button' class='card-info-btn torrent-button d-flex mr-10' title={result.source.name} aria-label={result.source.name} tabindex={SUPPORTS.isTV ? -1 : 0} on:click|stopPropagation={(e) => showBadgeTip(e, result.source.name)}>
+              <HardDrive size='2.2rem'/>
+            </button>
           {/if}
           <!-- The button only when the row has mirrors (owner 2026-11-09: "Display only Mirrors button when there are mirrors");
                the right-click menu's Mirrors… still looks a release up. -->
@@ -1357,6 +1373,35 @@
     }
     .pack-only { display: contents !important; }
     .pack-words { flex-basis: 100%; }
+  }
+  .card-info-btn {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    flex-shrink: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+  }
+  .batch-badge {
+    gap: 0.4rem;
+    padding: 0.3rem 0.65rem;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsla(var(--white-color-hsl), 0.88);
+    font-size: 1.15rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  @media (hover: hover) {
+    .batch-badge:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
+  :global(:root.phone) .batch-badge {
+    font-size: 11px;
+    padding: 4px 7px;
   }
   .group-name-wrap {
     min-width: 0;

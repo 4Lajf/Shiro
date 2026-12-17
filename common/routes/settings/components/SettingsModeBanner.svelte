@@ -179,4 +179,36 @@
     line-height: 20px !important;
     padding-left: 44px !important;
   }
+  @media (max-height: 500px) and (orientation: landscape) {
+    :global(:root.phone) .mode-banner {
+      flex-direction: row !important;
+      flex-wrap: wrap;
+      align-items: center !important;
+      justify-content: space-between;
+      gap: 6px 12px !important;
+      padding: 6px 10px !important;
+      margin-bottom: 8px !important;
+    }
+    :global(:root.phone) .mode-banner-copy > .font-size-16 {
+      font-size: 13px !important;
+      line-height: 17px !important;
+    }
+    :global(:root.phone) .mode-banner-actions {
+      flex-direction: row !important;
+      flex-wrap: wrap;
+      align-items: center !important;
+      gap: 6px 10px !important;
+    }
+    :global(:root.phone) .mode-banner-btn {
+      min-height: 36px !important;
+      height: 36px !important;
+      padding: 0 10px !important;
+      font-size: 12.5px !important;
+    }
+    :global(:root.phone) .mode-default-switch :global(label) {
+      font-size: 12.5px !important;
+      line-height: 18px !important;
+      padding-left: 42px !important;
+    }
+  }
 </style>

@@ -107,7 +107,7 @@
       </div>
     </div>
     <div class='remote-banner-actions'>
-      <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm d-inline-flex align-items-center justify-content-center remote-banner-btn is-primary' disabled={waking} on:click={handleWake}>
+      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={waking} on:click={handleWake}>
         <Power size='1.4rem' />
         <span>{waking ? 'Waking…' : 'Wake PC'}</span>
       </button>
@@ -132,7 +132,7 @@
       </div>
     </div>
     <div class='remote-banner-actions'>
-      <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm d-inline-flex align-items-center justify-content-center remote-banner-btn is-primary' disabled={resuming} on:click={handleResume}>
+      <button type='button' class='ui-btn ui-btn-primary ui-btn-sm remote-banner-btn is-primary' disabled={resuming} on:click={handleResume}>
         <Play size='1.4rem' />
         <span>{resuming ? 'Opening…' : 'Continue here'}</span>
       </button>

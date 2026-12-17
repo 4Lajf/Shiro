@@ -51,6 +51,8 @@
    *  (owner 2026-11-02: "i dont like how the hover works can we remove it from the entire app and make it like in the home page"). */
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
+  /** True for Continue Watching cards: clicking directly opens/resumes the next episode from the release you left off on. */
+  export let continueWatching = false
 
   let media
   $: media = fromCache($mediaCache, media ?? mediaCache.value[card?.media?.id] ?? card?.media)
@@ -382,6 +384,7 @@
   // What each gesture on the poster does, named in its right-click menu (owner 2026-11-10: "as long as context menu documents this").
   // One click opens the download search, a double click plays the first-choice download, a middle click opens the show's details.
   const POSTER_GESTURES = { search: 'Click', play: 'Double-click', details: 'Middle-click' }
+  $: posterGestures = continueWatching ? { play: 'Click', details: 'Middle-click' } : POSTER_GESTURES
 
   /** @param {MouseEvent} [e] */
   // A remote's OK can arrive as a key and then a click: the search opened by the key is not opened again by the click.
@@ -390,6 +393,14 @@
     if (e.key !== 'Enter' && e.key !== ' ') return
     e.preventDefault()
     keyOpenedAt = Date.now()
+    if (continueWatching) {
+      streamBest()
+      return
+    }
+    if (SUPPORTS.isPhone) {
+      if (media) openAnimeDetails(media)
+      return
+    }
     openTorrentSearch()
   }
   // The AutoGrab mark opens its popover for keyboard and remote too (it opened on pointer hover only): focus opens it, focus
@@ -411,7 +422,15 @@
     // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (Date.now() - keyOpenedAt < 600) return
-    if ($phoneLayout) {
+    if (continueWatching) {
+      if (clickTimer) {
+        clearTimeout(clickTimer)
+        clickTimer = null
+      }
+      streamBest()
+      return
+    }
+    if (SUPPORTS.isPhone) {
       if (media) openAnimeDetails(media)
       return
     }
@@ -539,7 +558,7 @@
 </script>
 
 <svelte:window on:keydown={onPopoverWindowKey} on:scroll|capture={onPopoverViewportChange} on:resize={onPopoverViewportChange} />
-<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} gestures={POSTER_GESTURES} />
+<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} gestures={posterGestures} />
 
 <div
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"

@@ -21,7 +21,17 @@ import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
 import { listenHttpServer, closeHttpServer, readJsonBody as readJsonBodyShared } from '../lib/httpServer.js'
 import { videoMimeType, listSiblingSubtitles } from '../../../../client/lib/localFileServer.js'
-import { MAX_PROGRESS_ENTRIES, MAX_PROGRESS_RESETS, UNSAFE_KEYS, progressKey, sanitizeProgressResets } from '../../../../common/modules/lanSync/protocol.js'
+import {
+  MAX_PROGRESS_ENTRIES,
+  MAX_PROGRESS_RESETS,
+  UNSAFE_KEYS,
+  progressKey,
+  sanitizeProgressResets,
+  sanitizeWatchCalendar,
+  mergeWatchCalendars,
+  sanitizeLocalNotes,
+  mergeLocalNotes
+} from '../../../../common/modules/lanSync/protocol.js'
 import { createLanDiscoveryResponder } from './discovery.js'
 import { detectLanMacAddress } from './wol.js'
 import { detectFfmpegPath, streamTranscodedEpisode, killAllTranscodes } from './transcode.js'
@@ -202,8 +212,8 @@ export function createRemoteHostServer (opts = {}) {
   function getActiveStreamPaths () {
     return [...activeStreamPaths.keys()]
   }
-  /** Synced library snapshot (offline watchlist, notes, deletions, progress resets). App settings are NEVER synced. */
-  let profileSnapshot = { updatedAt: 0, settings: {}, localList: null, progressResets: {} }
+  /** Synced library snapshot (offline watchlist, in-app notes, watch calendar, deletions, progress resets). */
+  let profileSnapshot = { updatedAt: 0, settings: {}, localList: null, progressResets: {}, watchCalendar: null, localNotes: null }
   /** Active authenticated SSE connections (`GET /remote/v1/events`). */
   /** @type {Map<string, { id: string, res: http.ServerResponse, deviceId: string, deviceName: string, deviceKind: string, connectedAt: number, heartbeat: any }>} */
   const sseClients = new Map()
@@ -331,7 +341,9 @@ export function createRemoteHostServer (opts = {}) {
     }
     const progressResets = sanitizeProgressResets(raw.progressResets)
     const settings = sanitizeSyncedSettings(raw.settings)
-    return { updatedAt, settings, localList, progressResets }
+    const watchCalendar = sanitizeWatchCalendar(raw.watchCalendar)
+    const localNotes = sanitizeLocalNotes(raw.localNotes)
+    return { updatedAt, settings, localList, progressResets, watchCalendar, localNotes }
   }
 
   function listConnectedDevices () {
@@ -429,6 +441,8 @@ export function createRemoteHostServer (opts = {}) {
     const mergedLocalList = mergeLocalListSnapshots(profileSnapshot.localList, clean.localList)
     const mergedProgressResets = mergeProgressResets(profileSnapshot.progressResets, clean.progressResets)
     const mergedSettings = mergeSyncedSettings(profileSnapshot.settings, clean.settings)
+    const mergedWatchCalendar = mergeWatchCalendars(profileSnapshot.watchCalendar, clean.watchCalendar).watchCalendar
+    const mergedLocalNotes = mergeLocalNotes(profileSnapshot.localNotes, clean.localNotes).localNotes
     const nextUpdatedAt = preserveTimestamp
       ? clean.updatedAt
       : Math.max(nowFn(), profileSnapshot.updatedAt + 1)
@@ -436,7 +450,9 @@ export function createRemoteHostServer (opts = {}) {
       updatedAt: nextUpdatedAt,
       settings: mergedSettings,
       localList: mergedLocalList,
-      progressResets: mergedProgressResets
+      progressResets: mergedProgressResets,
+      watchCalendar: mergedWatchCalendar,
+      localNotes: mergedLocalNotes
     }
     if (notifyHost) {
       try { opts.onProfileUpdate?.(profileSnapshot) } catch {}

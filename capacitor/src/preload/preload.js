@@ -10,6 +10,8 @@ import { SUPPORTS } from '../main/support.js'
 import { ExtensionApprovals, FileManager, MediaSession, MpvPlayer, QrScanner, RemoteDiscovery, TvChannels } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
+import { parseMalTrailers } from '../../../common/modules/anime/showVideos.js'
+import { parseMalEpisodePage, MAL_EPISODES_PER_PAGE } from '../../../common/modules/anime/malEpisodePage.js'
 import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
 import { ForegroundService, Importance, ServiceType } from '@capawesome-team/capacitor-android-foreground-service'
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb'
@@ -115,7 +117,17 @@ window.torrent = {
   rescan: () => {
     if (SUPPORTS.isTV && !_port) return Promise.resolve()
     return new Promise(resolve => {
-      once('rescan_done', resolve)
+      let settled = false
+      const onDone = (result) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        listeners['rescan_done'] = (listeners['rescan_done'] || []).filter(fn => fn !== onDone)
+        resolve(result)
+      }
+      const timer = setTimeout(() => onDone(null), 60_000)
+      if (!listeners['rescan_done']) listeners['rescan_done'] = []
+      listeners['rescan_done'].push(onDone)
       send('rescan')
     })
   },
@@ -123,10 +135,15 @@ window.torrent = {
     // On TV, nodejs-mobile is started lazily only for local torrent playback; skip passive tracker scraping while Node is asleep.
     if (SUPPORTS.isTV && !_port) return Promise.resolve([])
     return new Promise(resolve => {
+      let settled = false
       const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
         listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
         resolve(result)
       }
+      const timer = setTimeout(() => finish(null), 30_000)
       function check(detail) {
         if (detail.id !== id) return
         finish(detail.result)
@@ -219,6 +236,80 @@ window.torrent = {
   }
 }
 
+const _malTrailerCache = new Map()
+const _malTrailerInFlight = new Map()
+const MAL_TRAILER_TTL_MS = 6 * 60 * 60 * 1000
+const MAL_TRAILER_404_TTL_MS = 30 * 60 * 1000
+
+function _decodeBase64Bytes (b64) {
+  if (!b64 || typeof b64 !== 'string') return new Uint8Array(0)
+  const bin = atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+async function _androidExtensionFetch (rawUrl, options = {}) {
+  const MAX_REDIRECTS = 5
+  const TIMEOUT_MS = Math.max(1000, Math.min(30_000, Number(options?.timeoutMs) || 20_000))
+  const MAX_BYTES = 10 * 1024 * 1024
+  let currentUrl = String(rawUrl || '').trim()
+  let currentMethod = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(String(options?.method || 'GET').toUpperCase())
+    ? String(options.method).toUpperCase()
+    : 'GET'
+  let currentBody = options?.body
+  let currentHeaders = { ...(options?.headers || {}) }
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await RemoteDiscovery.extensionFetch({
+      url: currentUrl,
+      method: currentMethod,
+      headers: currentHeaders,
+      body: typeof currentBody === 'string' ? currentBody : (currentBody != null ? String(currentBody) : ''),
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: MAX_BYTES
+    })
+    if (!res || res.error) return { ok: false, error: res?.error || 'Network request failed' }
+    const status = Number(res.status) || 0
+    if (status >= 300 && status < 400) {
+      const hdrs = res.headers || {}
+      const locKey = Object.keys(hdrs).find((k) => k.toLowerCase() === 'location')
+      const loc = locKey ? hdrs[locKey] : ''
+      if (loc) {
+        if (hop === MAX_REDIRECTS) return { ok: false, error: 'Too many redirects.' }
+        const prevOrigin = new URL(currentUrl).origin
+        currentUrl = new URL(loc, currentUrl).toString()
+        if (new URL(currentUrl).origin !== prevOrigin) {
+          const stripped = {}
+          for (const [k, v] of Object.entries(currentHeaders)) {
+            if (k.toLowerCase() === 'authorization' || k.toLowerCase() === 'proxy-authorization') continue
+            stripped[k] = v
+          }
+          currentHeaders = stripped
+        }
+        if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
+          currentMethod = 'GET'
+          currentBody = undefined
+        }
+        continue
+      }
+    }
+    const headersArray = Object.entries(res.headers || {}).map(([k, v]) => [k, String(v)])
+    const body = typeof res.bodyBase64 === 'string' && res.bodyBase64.length > 0
+      ? _decodeBase64Bytes(res.bodyBase64)
+      : (typeof res.text === 'string' && res.text.length > 0 ? new TextEncoder().encode(res.text) : new Uint8Array(0))
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: res.statusText || '',
+      url: currentUrl,
+      headers: headersArray,
+      body
+    }
+  }
+  return { ok: false, error: 'Too many redirects.' }
+}
+
 window.common = {
   getAppVersion: async () => (await Capacitor.getInfo())?.version,
   getPlatformInfo: () => ({
@@ -241,6 +332,59 @@ window.common = {
       return Browser.open({ url: parsed.href })
     } catch {}
   },
+  extensionFetch: (url, options) => _androidExtensionFetch(url, options),
+  malTrailers: async (idMal) => {
+    const id = Number(idMal)
+    if (!Number.isSafeInteger(id) || id <= 0) return []
+    const hit = _malTrailerCache.get(id)
+    if (hit && Date.now() < hit.until) return hit.trailers
+    if (_malTrailerInFlight.has(id)) return _malTrailerInFlight.get(id)
+    const job = (async () => {
+      try {
+        const res = await _androidExtensionFetch(`https://myanimelist.net/anime/${id}/_/video`, {
+          headers: { Accept: 'text/html', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' }
+        })
+        if (res?.status === 404) {
+          _malTrailerCache.set(id, { until: Date.now() + MAL_TRAILER_404_TTL_MS, trailers: [] })
+          return []
+        }
+        if (!res?.ok) return null
+        const html = new TextDecoder().decode(res.body)
+        const trailers = parseMalTrailers(html)
+        _malTrailerCache.set(id, { until: Date.now() + MAL_TRAILER_TTL_MS, trailers })
+        if (_malTrailerCache.size > 64) _malTrailerCache.delete(_malTrailerCache.keys().next().value)
+        return trailers
+      } catch {
+        return null
+      } finally {
+        _malTrailerInFlight.delete(id)
+      }
+    })()
+    _malTrailerInFlight.set(id, job)
+    return job
+  },
+  malEpisodes: async (idMal, page) => {
+    const id = Number(idMal)
+    const n = Number(page) || 1
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(n) || n < 1) return null
+    try {
+      const res = await _androidExtensionFetch(`https://myanimelist.net/anime/${id}/_/episode?offset=${(n - 1) * MAL_EPISODES_PER_PAGE}`, {
+        headers: { Accept: 'text/html', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' }
+      })
+      if (!res?.ok) return null
+      return parseMalEpisodePage(new TextDecoder().decode(res.body), n)
+    } catch {
+      return null
+    }
+  },
+  datePatterns: () => {
+    try {
+      const fmt = typeof document !== 'undefined' ? document.documentElement?.dataset?.timeFormat : ''
+      if (fmt === '24') return { shortTime: 'HH:mm' }
+      if (fmt === '12') return { shortTime: 'h:mm tt' }
+    } catch {}
+    return null
+  },
   pickFile: async (title) => '', // Currently not used for Capacitor...
   pickFolder: async (title) => ipcWire.invoke('common:pickFolder'),
   linkAccount: async (uri) => {
@@ -262,6 +406,7 @@ window.common = {
   onUpdateDownloaded: (callback) => {}, // Currently not used in updating for Capacitor...
   onUpdateProgress: (callback) => ipcWire.on('common:onUpdateProgress', (event, progress) => callback(progress)),
   onUpdateAborted: (callback) => ipcWire.on('common:onUpdateAborted', (event, aborted) => callback(aborted)),
+  onUpdateRefused: (callback) => ipcWire.on('common:onUpdateRefused', (event, sentence) => callback(sentence)),
   quitAndInstall: () => ipcWire.send('common:quitAndInstall'),
   onLobbyInvite: (callback) => ipcWire.on('common:onLobbyInvite', (event, link, fromApp) => callback(link, fromApp)),
   onRequestPage: (callback) => ipcWire.on('common:onRequestPage', (event, page) => callback(page)),
@@ -378,6 +523,9 @@ window.android = {
   },
   discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs),
   mediaServerFetch: (opts) => RemoteDiscovery.mediaServerFetch(opts),
+  mediaServerDownloadFile: (opts) => RemoteDiscovery.mediaServerDownloadFile(opts),
+  cancelMediaServerDownload: (downloadId) => RemoteDiscovery.cancelMediaServerDownload(downloadId),
+  onMediaServerDownloadProgress: (callback) => RemoteDiscovery.onMediaServerDownloadProgress(callback),
   startRemoteEvents: (opts) => RemoteDiscovery.startRemoteEvents(opts),
   stopRemoteEvents: () => RemoteDiscovery.stopRemoteEvents(),
   onRemoteSseEvent: (callback) => RemoteDiscovery.onRemoteSseEvent(callback),
@@ -439,7 +587,11 @@ window.android = {
       const due = (Array.isArray(items) ? items : []).filter((item) => Number(item?.fireAtMs) > Date.now() && Number(item?.mediaId) > 0)
       if (!due.length) return true
       const perm = await LocalNotifications.checkPermissions()
-      if (perm?.display !== 'granted') return false
+      if (perm?.display !== 'granted') {
+        if (SUPPORTS.isTV) return false
+        const req = await LocalNotifications.requestPermissions().catch(() => null)
+        if (req?.display !== 'granted') return false
+      }
       const seen = new Set()
       const notifications = []
       for (const item of due) {

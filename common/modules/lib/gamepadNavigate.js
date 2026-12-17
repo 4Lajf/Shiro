@@ -12,6 +12,8 @@ import { MENU_OWNER } from './heldMenu.js'
 
 const AXIS_DEADZONE = 0.55
 const SCROLL_AXIS_DEADZONE = 0.25
+import { SUPPORTS } from '../support.js'
+
 const REPEAT_INITIAL_MS = 320
 const REPEAT_RATE_MS = 115
 const HOLD_OK_MS = 480
@@ -20,7 +22,8 @@ const STALE_GAMEPAD_MS = 650
 const REMOTE_ID_RE = /\b(remote|rc|ir\b|consumer\s*control|tv\s*keypad|hdmi[\s_-]*cec|virtual[\s_-]*search)\b/i
 
 function isAndroidRuntime () {
-  if (typeof document !== 'undefined' && (document.documentElement?.classList?.contains('tv') || document.documentElement?.classList?.contains('phone'))) {
+  if (SUPPORTS.isAndroid) return true
+  if (typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv')) {
     return true
   }
   return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '')

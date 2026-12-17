@@ -3,7 +3,7 @@
 // clickable rows no, and where there is no hover a plain one is put in the focus order.
 import assert from 'node:assert/strict'
 import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, holdsControl, CONTROLS, FOCUS_STOP } from '../common/modules/lib/tipPress.js'
-import { findTipOwner, focusTipSpot, shownTipText, TITLE_STASH } from '../common/modules/lib/hoverTip.js'
+import { findTipOwner, focusTipSpot, touchTipSpot, shownTipText, TITLE_STASH } from '../common/modules/lib/hoverTip.js'
 
 /**
  * A stand-in element: its own tag and attributes, its ancestors, the cursor it shows. `closest` and `matches` answer for the
@@ -131,7 +131,19 @@ assert.equal(shownTipText('Show - 05 [V2]', true), 'Show - 05 [V2]')
 assert.equal(shownTipText('Play/Pause [Space]', true), 'Play/Pause')
 assert.equal(shownTipText('Keybinds [`]', true), 'Keybinds')
 
+// 7. Mobile touch popout sits ABOVE the element and finger so the thumb never covers it, flipping below only near the top edge.
+const phoneView = { width: 406, height: 904 }
+const midAnchor = { left: 300, top: 320, right: 360, bottom: 356, width: 60, height: 36 }
+const midPop = touchTipSpot({ width: 220, height: 42 }, midAnchor, { x: 330, y: 338 }, phoneView, { safeTop: 32 })
+assert.ok(midPop.top + 42 <= midAnchor.top - 12, 'placed above anchor')
+assert.ok(midPop.top + 42 <= 338 - 44, 'clear above finger')
+assert.ok(midPop.left >= 12 && midPop.left + 220 <= phoneView.width - 12, 'clamped inside phone width')
+const topAnchor = { left: 20, top: 44, right: 90, bottom: 80, width: 70, height: 36 }
+const topPop = touchTipSpot({ width: 200, height: 42 }, topAnchor, { x: 55, y: 62 }, phoneView, { safeTop: 36 })
+assert.ok(topPop.top >= topAnchor.bottom + 12, 'flips below when too close to status bar')
+assert.ok(topPop.top >= 62 + 44, 'flipped popout stays clear below finger')
+
 // The stand-in understands every selector in the list (a new one must be added to it, or this test says nothing about it).
 for (const s of CONTROLS.split(',')) assert.doesNotThrow(() => el().matches(s), s)
 
-console.log('tip-press selftest: ok (click, keys, focus order, wrappers, focus tip spot, TV key hints)')
+console.log('tip-press selftest: ok (click, keys, focus order, wrappers, focus tip spot, touch tip spot, TV key hints)')

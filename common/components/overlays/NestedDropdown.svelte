@@ -59,6 +59,8 @@
   $: HEADER_HEIGHT = compact ? 4.4 : 6
 
   let isSliding = false
+  let positioned = false
+  let openSeq = 0
   let stack = []
   let depth = 0
   let headerDepth = 0
@@ -70,6 +72,8 @@
   let activeRaf = 0
   let activeObserver = null
   let unregBack = null
+  let suppressClickTimer = 0
+  let suppressNextClick = null
   let listHeight = 0
   /** The whole height (rem) of the level shown, however tall: the list scrolls only when this is more than the panel gives it. */
   let naturalHeight = 0
@@ -148,8 +152,10 @@
   }
 
   /** Resets navigation state and opens the panel, then positions it relative to the trigger. */
-  function open() {
+  async function open() {
     cancelPendingTransition()
+    const seq = ++openSeq
+    positioned = false
     stack = [{ label: title, items }]
     depth = 0
     headerDepth = 0
@@ -161,21 +167,11 @@
     scrollbarWidth = 0
     isOpen = true
 
-    const observer = new MutationObserver(() => {
-      if (!panelEl) return
-      observer.disconnect()
-      if (activeObserver === observer) activeObserver = null
-      measureContentWidth(0)
-      listHeight = measureListHeight(0)
-      headerHeight = targetHeaderHeight(0)
-      position()
-    })
-    activeObserver = observer
-    observer.observe(document.body, { childList: true, subtree: true })
-
     window.addEventListener('pointerdown', onOutsideClick, true)
     window.addEventListener('keydown', onEscapeKey, true)
     window.addEventListener('resize', onResize, true)
+    window.addEventListener('scroll', onOutsideScroll, true)
+    window.visualViewport?.addEventListener('resize', onResize)
     unregBack?.()
     unregBack = registerBackOverlay(() => {
       if (!isOpen) return false
@@ -183,17 +179,28 @@
       else close()
       return true
     })
+
+    await tick()
+    if (!isOpen || seq !== openSeq || !panelEl) return
+    measureContentWidth(0)
+    listHeight = measureListHeight(0)
+    headerHeight = targetHeaderHeight(0)
+    position()
+    positioned = true
   }
 
   /** Closes the panel and removes all global event listeners. */
   function close() {
+    openSeq++
     cancelPendingTransition()
     unregBack?.()
     unregBack = null
     // A keyboard or TV remote in the menu goes back to what opened it, not to nothing (Back/Escape left it on the page body, 3 Dec).
-    const hadFocus = !!panelEl?.contains(document.activeElement)
+    // Touch taps must not force-focus the trigger, or Android WebView paints a stuck :focus-visible ring on it.
+    const hadKeyFocus = !!panelEl?.contains(document.activeElement) && isKeyFocus(document.activeElement)
     isOpen = false
-    if (hadFocus) {
+    positioned = false
+    if (hadKeyFocus) {
       /** @type {HTMLElement | null | undefined} */
       const target = triggerWrapEl?.tabIndex === -1 ? triggerWrapEl.querySelector("button:not([tabindex='-1']), a[href], input, [tabindex]:not([tabindex='-1'])") : triggerWrapEl
       target?.focus({ preventScroll: true })
@@ -201,6 +208,38 @@
     window.removeEventListener('pointerdown', onOutsideClick, true)
     window.removeEventListener('keydown', onEscapeKey, true)
     window.removeEventListener('resize', onResize, true)
+    window.removeEventListener('scroll', onOutsideScroll, true)
+    window.visualViewport?.removeEventListener('resize', onResize)
+  }
+
+  function clearClickSuppressor() {
+    if (suppressClickTimer) {
+      clearTimeout(suppressClickTimer)
+      suppressClickTimer = 0
+    }
+    if (suppressNextClick) {
+      window.removeEventListener('click', suppressNextClick, true)
+      window.removeEventListener('pointerup', suppressNextClick, true)
+      suppressNextClick = null
+    }
+  }
+
+  function swallowOutsideTap() {
+    clearClickSuppressor()
+    suppressNextClick = (ev) => {
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      if (ev.type === 'click') clearClickSuppressor()
+    }
+    window.addEventListener('pointerup', suppressNextClick, true)
+    window.addEventListener('click', suppressNextClick, true)
+    suppressClickTimer = setTimeout(clearClickSuppressor, 350)
+  }
+
+  function onOutsideScroll(event) {
+    if (!isOpen || !panelEl) return
+    if (event.target instanceof Node && panelEl.contains(event.target)) return
+    close()
   }
 
   /**
@@ -565,6 +604,9 @@
    */
   function onOutsideClick(event) {
     if (!panelEl || panelEl.contains(event.target) || triggerWrapEl.contains(event.target)) return
+    event.preventDefault()
+    event.stopPropagation()
+    swallowOutsideTap()
     close()
   }
 
@@ -611,7 +653,10 @@
     }
   }
 
-  onDestroy(close)
+  onDestroy(() => {
+    clearClickSuppressor()
+    close()
+  })
 
   // A trigger that is itself a control (a button in the slot) is the one focus stop: the wrapping button was a second one, so a TV
   // remote stopped twice on the same quality menu (TV walk of 3 Dec). Its click still reaches the wrapper and opens the menu.
@@ -628,7 +673,8 @@
   <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
   <div
       bind:this={panelEl}
-      class='nd-panel position-absolute z-10 cursor-default not-reactive'
+      class='nd-panel position-absolute z-30 cursor-default not-reactive'
+      class:nd-measuring={!positioned}
       style={panelStyle}
       style:--panel-color={panelColor}
       role='dialog'
@@ -636,6 +682,8 @@
       aria-label={stack[depth]?.label ?? title}
       in:fadeIn={{ startScale: .95, duration: SUPPORTS.isTV ? 0 : 150 }}
       out:fadeOut={{ endScale: 1, duration: SUPPORTS.isTV ? 0 : 120 }}
+      on:introstart={(e) => { e.currentTarget.style.pointerEvents = '' }}
+      on:outrostart={(e) => { e.currentTarget.style.pointerEvents = 'none' }}
       on:click|stopPropagation
       on:pointerup|stopPropagation
       on:pointerleave|stopPropagation
@@ -651,7 +699,8 @@
         aria-hidden='true'
     />
     <div class='nd-card w-full rounded-5 overflow-hidden mw-0 {$$restProps.class}' class:nd-compact={compact}>
-      <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+      <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' class:pointer={headerDepth !== 0} style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};' on:click={() => { if (headerDepth !== 0) drillBack(false) }}>
         {#if headerDepth !== 0}
           <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
           <button type='button' class='nd-back tv-focus-pill d-flex align-items-center justify-content-center border-0 rounded bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = isKeyFocus(e?.currentTarget); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
@@ -745,8 +794,13 @@
 
 <style>
   .nd-panel {
+    z-index: 65 !important;
     filter: drop-shadow(0 1rem 3.5rem hsla(var(--black-color-hsl), .60)) drop-shadow(0 .5rem 1rem hsla(var(--black-color-hsl), .38));
     max-width: var(--panel-max-width);
+  }
+  .nd-panel.nd-measuring {
+    visibility: hidden;
+    pointer-events: none;
   }
   :global(:root.tv) .nd-panel,
   :global(:root.phone) .nd-panel {
@@ -796,7 +850,13 @@
     color: var(--dm-base-text-color-light);
     transition: background .12s, color .12s;
   }
-  .nd-back:hover,
+  @media (hover: hover) {
+    .nd-back:hover {
+      background: var(--dm-button-bg-color-hover) !important;
+      color: var(--dm-base-text-color) !important;
+      outline: none;
+    }
+  }
   .nd-back:focus-visible {
     background: var(--dm-button-bg-color-hover) !important;
     color: var(--dm-base-text-color) !important;
@@ -827,6 +887,9 @@
   .nd-list {
     list-style: none;
     max-height: var(--list-max-height);
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
   }
   /* A list that fits has no scrollbar at all. */
   .nd-list.nd-fits {
@@ -852,8 +915,10 @@
     outline: none;
     transition: background .1s;
   }
-  .nd-item:hover {
-    background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
+  @media (hover: hover) {
+    .nd-item:hover {
+      background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
+    }
   }
   .nd-item:focus-visible {
     box-shadow: none !important;

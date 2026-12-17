@@ -35,7 +35,17 @@
   /** The account signed in now, the one the list is sent to: none signed out. */
   const service = Helper.isAniAuth() ? 'AniList' : Helper.isMalAuth() ? 'MyAnimeList' : null
 
-  function downloadTextFile (filename, text, mime) {
+  async function downloadTextFile (filename, text, mime) {
+    if (SUPPORTS.isAndroid) {
+      const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem')
+      try {
+        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Documents, encoding: Encoding.UTF8 })
+        return { location: `Documents/${filename}` }
+      } catch {
+        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Data, encoding: Encoding.UTF8 })
+        return { location: filename }
+      }
+    }
     const blob = new Blob([text], { type: mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -43,18 +53,27 @@
     a.download = filename
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 4_000)
+    return { location: filename }
   }
 
-  function exportXml () {
+  async function exportXml () {
     const xml = exportLocalListToMalXml(localList.entries(), mediaCache.value || {})
-    downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
-    toast.success('Exported MAL XML', { description: `${entries.length} list entries saved.` })
+    try {
+      const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.xml`, xml, 'application/xml')
+      toast.success('Exported MAL XML', { description: `${entries.length} list entries saved (${res.location}).` })
+    } catch (err) {
+      toast.error('Export failed', { description: err?.message || 'Could not save file on this device.' })
+    }
   }
 
-  function exportJson () {
+  async function exportJson () {
     const json = exportLocalListToJson(localList.entries(), mediaCache.value || {})
-    downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
-    toast.success('Exported Local List JSON', { description: `${entries.length} list entries saved.` })
+    try {
+      const res = await downloadTextFile(`shiru-local-list-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json')
+      toast.success('Exported Local List JSON', { description: `${entries.length} list entries saved (${res.location}).` })
+    } catch (err) {
+      toast.error('Export failed', { description: err?.message || 'Could not save file on this device.' })
+    }
   }
 
   async function handleImportFile (event) {
@@ -160,16 +179,20 @@
           <button type='button' class='ui-btn ui-btn-quiet' use:click={exportXml}><span class='text-truncate'>{EXPORT_XML}</span></button>
           <button type='button' class='ui-btn ui-btn-quiet' use:click={exportJson}><span class='text-truncate'>{EXPORT_JSON}</span></button>
         </div>
-        <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
-          <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
-        </button>
+        {#if !SUPPORTS.isTV}
+          <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
+            <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
+          </button>
+        {/if}
         <button type='button' class='ui-btn ui-btn-danger' use:click={() => { confirming = true }}><span class='text-truncate'>{cardDelete}</span></button>
       {/if}
     {:else}
       <div class='text-muted font-size-12 text-md-right'>{CARD_EMPTY}</div>
-      <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
-        <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
-      </button>
+      {#if !SUPPORTS.isTV}
+        <button type='button' class='ui-btn ui-btn-quiet' disabled={importing} on:click={() => importFileInput?.click()}>
+          <span class='text-truncate'>{importing ? IMPORTING_LIST : IMPORT_LIST}</span>
+        </button>
+      {/if}
     {/if}
   </div>
 </SettingCard>

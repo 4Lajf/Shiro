@@ -7,6 +7,7 @@
   import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
   import { click } from '@/modules/lib/click.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { EyeOff, ChevronDown, Heart, TrendingUp, Users } from 'lucide-svelte'
 
@@ -506,7 +507,7 @@
               </div>
             </div>
           {/if}
-          {#if links.length}
+          {#if links.length && !SUPPORTS.isTV}
             <div class='more-row'>
               <div class='row-label'>Links</div>
               <div class='row-chips'>

@@ -633,7 +633,7 @@
             class='form-control text-right bg-dark'
           />
         </div>
-        <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
+        <button type='button' class='ui-btn ui-btn-primary' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
       </div>
     </SettingCard>
     {/if}
@@ -644,7 +644,7 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>LAN</span>
             <code class='remote-code text-truncate'>{host.lanUrl}</code>
-            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
               {#if copiedKey === 'lan'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -653,7 +653,7 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>Tailscale</span>
             <code class='remote-code text-truncate'>{host.tailscaleUrl}</code>
-            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
               {#if copiedKey === 'ts'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -662,7 +662,7 @@
           <div class='remote-url-row'>
             <span class='remote-badge'>Local</span>
             <code class='remote-code text-truncate'>{host.localUrl || `http://127.0.0.1:${hostPort}`}</code>
-            <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
               {#if copiedKey === 'local'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
             </button>
           </div>
@@ -708,13 +708,13 @@
     <SettingCard title='Access token' description='Used internally by paired devices. Only needed if you set up a connection manually.'>
       <div class='remote-url-row'>
         <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
           {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
           {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
         </button>
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
           <RefreshCw size='1.5rem' />
         </button>
       </div>
@@ -764,16 +764,16 @@
             {#if wolGuideOpen}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}
             <span>Setup guide</span>
           </button>
-          <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('power-settings')}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => openPcHelper('power-settings')}>
             Power & Sleep settings
           </button>
           {#if !host?.tailscaleIp}
-            <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('tailscale')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => openPcHelper('tailscale')}>
               Install Tailscale
             </button>
           {/if}
           {#if wolStatus?.platform === 'win32' && !wolStatus?.osReady}
-            <button type='button' class='btn btn-secondary btn-sm' on:click={() => openPcHelper('device-manager')}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={() => openPcHelper('device-manager')}>
               Device Manager
             </button>
           {/if}
@@ -899,7 +899,7 @@
           {#each discoveredServers as srv (srv.url)}
             <button
               type='button'
-              class='btn btn-sm btn-secondary discovered-chip'
+              class='ui-btn ui-btn-quiet ui-btn-sm discovered-chip'
               on:click={() => selectDiscoveredServer(srv)}
             >
               <span>{srv.serverName}</span>
@@ -974,11 +974,11 @@
             {deviceSetup.batteryUnrestricted ? 'Battery: Unrestricted ✓' : 'Allow background battery'}
           </button>
           {#if SUPPORTS.isTV}
-            <button type='button' class='btn btn-secondary btn-sm' on:click={openAndroidPower}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={openAndroidPower}>
               TV Power & Standby settings
             </button>
           {/if}
-          <button type='button' class='btn btn-secondary btn-sm' on:click={refreshTvRelay}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={refreshTvRelay}>
             Re-check
           </button>
         </div>
@@ -1091,7 +1091,7 @@
               bind:value={settings.remoteServer.password}
             />
           {/if}
-          <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showClientPassword ? 'Hide password' : 'Show password'} on:click={() => { showClientPassword = !showClientPassword }}>
             {#if showClientPassword}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
           </button>
         </div>
@@ -1126,7 +1126,7 @@
             bind:value={settings.remoteServer.token}
           />
         {/if}
-        <button type='button' class='btn btn-square btn-secondary flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
           {#if showClientToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
         </button>
       </div>

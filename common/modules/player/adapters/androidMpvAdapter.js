@@ -97,9 +97,20 @@ export class AndroidMpvAdapter extends MpvAdapterBase {
     return spec
   }
 
+  async setSubtitleStyle (opts = {}) {
+    await super.setSubtitleStyle(opts)
+    if (!SUPPORTS.isTV && opts.missingFont !== undefined) {
+      await MPV.setProperty('sub-font-provider', opts.missingFont ? 'auto' : 'none')
+    }
+  }
+
   async setMatchFrameRate (enabled) {
     this._matchFrameRate = !!enabled
     await MPV.setProperty('shiru-match-frame-rate', !!enabled)
+  }
+
+  async setAutoPiP (enabled) {
+    await MPV.setProperty('shiru-auto-pip', !!enabled)
   }
 
   async enterPiP () {

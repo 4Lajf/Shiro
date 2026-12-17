@@ -350,15 +350,19 @@
 
 <SettingCard title='Settings backup' description='Passwords and keys are left out of backups, importing keeps the ones on this device, and resetting to defaults keeps your downloads, offline sync queue, and paired media server connection.'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-    <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
-    <div class='backup-btn-row'>
+    {#if !SUPPORTS.isTV}
+      <input type='file' accept='.json,application/json' class='d-none' bind:this={settingsFileInput} on:change={importSettingsFile} />
+      <div class='backup-btn-row'>
+        <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
+        <button on:click={() => settingsFileInput?.click()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Import .json</span></button>
+      </div>
+      <div class='backup-btn-row'>
+        <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
+        <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
+      </div>
+    {:else}
       <button use:click={() => exportSettingsFile(getExtSecrets())} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Export .json</span></button>
-      <button on:click={() => settingsFileInput?.click()} class='ui-btn ui-btn-primary' type='button'><span class='text-truncate'>Import .json</span></button>
-    </div>
-    <div class='backup-btn-row'>
-      <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'), getExtSecrets())), 'settings')} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Copy backup</span></button>
-      <button use:click={importSettings} class='ui-btn ui-btn-quiet' type='button'><span class='text-truncate'>Paste backup</span></button>
-    </div>
+    {/if}
     <ConfirmButton click={() => resetSettings()} class='ui-btn ui-btn-danger' confirmText='Confirm Reset' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
     </ConfirmButton>
@@ -415,7 +419,9 @@
 </SettingCard>
 <SettingCard title='Log output'>
   <div class='d-inline-flex flex-column' style='gap: 0.5rem;'>
-    <button type='button' use:click={exportLog} class='ui-btn ui-btn-primary'><span class='text-truncate'>Save Log</span></button>
+    {#if !SUPPORTS.isTV}
+      <button type='button' use:click={exportLog} class='ui-btn ui-btn-primary'><span class='text-truncate'>Save Log</span></button>
+    {/if}
     <ConfirmButton click={resetLog} class='ui-btn ui-btn-danger' confirmText='Confirm Clear' confirmClass='ui-btn-danger-quiet long-button' cancelClass='ui-btn-quiet long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Clear Log</span>
     </ConfirmButton>

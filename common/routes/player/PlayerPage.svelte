@@ -1018,6 +1018,7 @@
 
   $: if (engineMounted && SUPPORTS.isAndroid) {
     engine.setMatchFrameRate($settings.playerMatchFrameRate !== false).catch(() => {})
+    engine.setAutoPiP?.(Boolean($settings.playerAutoPiP)).catch(() => {})
   }
 
   let pip = false
@@ -1131,6 +1132,10 @@
       if (orientationLockable) screen.orientation.unlock()
     }
     syncAndroidViewport()
+    if (SUPPORTS.isAndroid) {
+      requestAnimationFrame(() => syncAndroidViewport())
+      setTimeout(() => syncAndroidViewport(), 160)
+    }
   }
   document.addEventListener('fullscreenchange', onFullscreenChange)
 
@@ -1342,10 +1347,12 @@
     } else {
       engine.stop().catch(() => {})
       externalPlaying = false
-      if (file.remoteFile && SUPPORTS.isAndroid && (file.externalUrl || file.url)) {
+      if ((file.remoteFile || file.offlineCached) && (file.externalUrl || file.url || file.path)) {
         hideBuffering()
         externalPlayerReady = true
-        ANDROID.launchExternal(file.externalUrl || file.url)
+        setTimeout(() => {
+          if (current === file && externalPlayerReady && !externalPlaying) autoPlay()
+        }, 1_500)
       } else if (!file.remoteFile) {
         TORRENT.onExternalReady(() => {
           if (current !== file) return
@@ -1475,7 +1482,7 @@
     }
     const pos = error ? 0 : getEffectiveTime()
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
-    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: pos, safeduration })
+    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, ...(current.media.episodeRange || media.episodeRange ? { episodeRange: current.media.episodeRange || media.episodeRange } : {}), currentTime: pos, safeduration })
     if (paused || error) cache.flush?.().catch?.(() => {})
   }
   const progressSaveInterval = setInterval(() => {
@@ -1875,6 +1882,20 @@
       onSelect: () => toggleDialogueBoost()
     },
     {
+      icon: SlidersVertical,
+      label: 'Volume Boost (300%)',
+      value: ($volume.boosted && $volume.gain > 1) ? `${$volume.effectivePercent}%` : 'Off',
+      children: [100, 150, 200, 250, 300].map((pct) => ({
+        label: pct === 100 ? 'Off (100%)' : `${pct}%`,
+        value: (($volume.boosted && $volume.gain > 1) ? Math.round($volume.gain * 100) : 100) === pct ? '✓' : undefined,
+        valueCSS: 'text-white font-size-18 font-weight-very-bold',
+        onSelect: () => {
+          volume.setBoostPercent(pct, media)
+          showGestureOsd(pct === 100 ? 'Volume Boost: Off' : `Volume Boost: ${pct}%`)
+        }
+      }))
+    },
+    {
       icon: Volume1,
       label: 'Channel Mix',
       value: AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto',
@@ -2094,11 +2115,15 @@
       return videos.map((file, idx) => {
         const parsedEp = Number(file?.media?.episode)
         const epNum = Number.isFinite(parsedEp) && parsedEp >= 0 ? parsedEp : (idx + 1)
+        const isCurrent = file === current
+        const epTitle = (isCurrent && media?.episodeTitle) || file?.media?.episodeTitle || ''
+        const cleanedName = AnimeResolver.cleanFileName(file?.name || '')
+        const looksLikeRawRelease = !cleanedName || /^\[[^\]]+\]/.test(cleanedName) || /\b(?:1080p|720p|2160p|480p|hevc|x264|x265|10bit|web-?dl|bluray|bdrip|dual[\s-]?audio|multi[\s-]?sub)\b/i.test(cleanedName)
         return {
           key: `file-${idx}-${file?.name || idx}`,
           ep: epNum,
-          title: file?.media?.episodeTitle || AnimeResolver.cleanFileName(file?.name || '') || `Episode ${epNum}`,
-          active: file === current,
+          title: epTitle || (looksLikeRawRelease ? `Episode ${epNum}` : cleanedName),
+          active: isCurrent,
           watched: watchedProgress > 0 && epNum <= watchedProgress,
           onPc: Boolean(file?.remoteFile || file?.localFile),
           file
@@ -2755,15 +2780,31 @@
         targetTime = watchTime > watchDuration ? watchDuration : watchTime
         launchedExternal = false
       }
-      TORRENT.onExternalWatched(watchTime => externalWatched(watchTime))
-      TORRENT.onAndroidExternal(url => {
-        if (SUPPORTS.isAndroid && url && current === file) {
+      if (SUPPORTS.isAndroid && (file.remoteFile || file.offlineCached)) {
+        const rawTarget = file.externalUrl || file.url || file.path || ''
+        if (rawTarget) {
+          let intentUrl = rawTarget
+          try {
+            const parsed = new URL(rawTarget)
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+              const scheme = parsed.protocol.slice(0, -1)
+              intentUrl = `intent://${parsed.host}${parsed.pathname}${parsed.search}#Intent;type=video/any;scheme=${scheme};end;`
+            }
+          } catch {}
           externalPlaying = true
-          ANDROID.launchExternal?.(url)?.then?.(() => externalWatched())
+          Promise.resolve(ANDROID.launchExternal?.(intentUrl)).then(() => externalWatched()).catch(() => {})
         }
-      })
-      externalPlaying = true
-      TORRENT.launchExternal(current)
+      } else {
+        TORRENT.onExternalWatched(watchTime => externalWatched(watchTime))
+        TORRENT.onAndroidExternal(url => {
+          if (SUPPORTS.isAndroid && url && current === file) {
+            externalPlaying = true
+            ANDROID.launchExternal?.(url)?.then?.(() => externalWatched())
+          }
+        })
+        externalPlaying = true
+        TORRENT.launchExternal(current)
+      }
     } else {
       localSync.onExplicitPlayPause()
       setPaused(!paused)
@@ -3304,7 +3345,7 @@
       desc: 'Toggle Mute'
     },
     KeyP: {
-      fn: () => !viewAnime && togglePopout(),
+      fn: () => !viewAnime && !SUPPORTS.isTV && togglePopout(),
       id: 'picture_in_picture',
       icon: PictureInPicture2,
       type: 'icon',
@@ -3427,6 +3468,13 @@
     ArrowUp: {
       fn: e => {
         if (viewAnime) return
+        if (SUPPORTS.isTV && immersed && !quickActionsOpen && !externalPlayback) {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          immersed = false
+          resetImmerse()
+          return
+        }
         e.stopImmediatePropagation()
         e.preventDefault()
         volume.adjust(0.05, media)
@@ -4001,6 +4049,19 @@
         videoHeightPx = h
       }
     }
+    const onMiniplayerAction = ({ detail }) => {
+      if (destroyed) return
+      const action = detail?.action
+      if (action === 'expand') {
+        if (modal.exists(modal.ANIME_DETAILS)) modal.close(modal.ANIME_DETAILS)
+        if (modal.exists(modal.TORRENT_MENU)) modal.close(modal.TORRENT_MENU)
+        page.navigateTo(page.PLAYER)
+      } else if (action === 'close') {
+        unload(null, null, true)
+        onSyncplayPlayerUnload()
+        if ($page === page.PLAYER) page.navigateTo(page.HOME)
+      }
+    }
     const engineListeners = [
       ['loadedmetadata', onLoadedMetadata],
       ['videoresize', onVideoResize],
@@ -4015,7 +4076,8 @@
       ['ended', onEnded],
       ['trackschange', onTracksChange],
       ['chapterschange', onChaptersChange],
-      ['error', onEngineError]
+      ['error', onEngineError],
+      ['miniplayer-action', onMiniplayerAction]
     ]
     for (const [evName, fn] of engineListeners) engine.addEventListener(evName, fn)
 
@@ -4295,7 +4357,7 @@
           </p>
           <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
           <div class='empty-drop-actions' on:click|stopPropagation>
-            <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' disabled={openingEmptyFile} on:click={handleEmptyPickVideo}>
+            <button type='button' class='ui-btn ui-btn-primary empty-btn' disabled={openingEmptyFile} on:click={handleEmptyPickVideo}>
               <FolderOpen size='1.55rem' />
               <span>{openingEmptyFile ? 'Opening…' : 'Choose video file'}</span>
             </button>
@@ -4312,7 +4374,7 @@
                 <span class='empty-peer-label'>{emptyPeerMatch.label}</span>
                 <span class='empty-peer-name text-truncate' title={emptyPeerMatch.candidate.name}>{emptyPeerMatch.candidate.name}</span>
               </div>
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(emptyPeerMatch.candidate)}>
+              <button type='button' class='ui-btn ui-btn-primary empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(emptyPeerMatch.candidate)}>
                 <Play size='1.35rem' /><span>Open</span>
               </button>
             </div>
@@ -4378,7 +4440,7 @@
           {/if}
           <div class='empty-drop-actions'>
             {#if $lobbyState?.isHost}
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
+              <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
                 <Library size='1.55rem' /><span>Browse Library</span>
               </button>
               <button data-focus-tier='pill' type='button' class='empty-btn empty-btn-sec' on:click={() => page.navigateTo(page.SEARCH)}>
@@ -4394,11 +4456,11 @@
               {/if}
             {:else}
               {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={retryDirectShareInLobby}>
+                <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={retryDirectShareInLobby}>
                   <RefreshCcw size='1.55rem' /><span>Retry stream</span>
                 </button>
               {:else if lobbyHostHasCopy && ($directShareStatus.state === 'available' || lobbyUseOwnCopy)}
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-btn' on:click={switchToHostCopyInLobby}>
+                <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={switchToHostCopyInLobby}>
                   <Play size='1.55rem' /><span>{$directShareStatus.file ? 'Stream from host' : "Use host's copy"}</span>
                 </button>
               {/if}
@@ -4421,7 +4483,7 @@
                 <span class='empty-peer-label'>{lobbyPeerMatch.label}</span>
                 <span class='empty-peer-name text-truncate' title={lobbyPeerMatch.candidate.name}>{lobbyPeerMatch.candidate.name}</span>
               </div>
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(lobbyPeerMatch.candidate)}>
+              <button type='button' class='ui-btn ui-btn-primary empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(lobbyPeerMatch.candidate)}>
                 <Play size='1.35rem' /><span>Use local copy</span>
               </button>
             </div>
@@ -4466,9 +4528,9 @@
       {/if}
     </div>
   {/if}
-  <div bind:this={topBarEl} class='top z-40 row d-title' class:justify-content-center={!$settings.playerTitleTop} class:align-items-center={!$settings.playerTitleTop}>
+  <div bind:this={topBarEl} class='top z-40 top-bar-grid' class:has-top-title={$settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)} class:player-menu-open={playerMenuOpen}>
     {#if $settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)}
-      <div class='stats pl-20 col-4 d-title'>
+      <div class='stats pl-20 top-title-slot mw-0'>
         <div class='font-weight-bold overflow-hidden text-truncate font-scale-23'>
           {#if media?.title}
             {media?.title}
@@ -4491,7 +4553,7 @@
         </div>
       </div>
     {/if}
-    <div class='d-flex justify-content-center bottom-0 d-title d-filler' class:col-4={$settings.playerTitleTop}>
+    <div class='d-flex justify-content-center align-items-center bottom-0 top-stats-slot d-filler'>
       <TorrentStats visible={!current?.localFile && !current?.directShare && $settings.playerTorrentStats !== false && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
       {#if resolvePrompt}
         <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
@@ -4528,7 +4590,7 @@
       {/if}
     </div>
   </div>
-  <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage}>
+  <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage} class:player-menu-open={playerMenuOpen}>
     {#if !SUPPORTS.isAndroid && playerBrightness < 0.99}
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
@@ -4541,7 +4603,7 @@
     {#if tvCompatBanner && !miniplayer}
       <div class='tv-compat-banner position-absolute z-50 d-flex align-items-center flex-wrap' in:popoverPop|global={{ duration: 170, y: -8 }} out:popoverPop|global={{ duration: 130, y: -8, out: true }}>
         <span class='font-size-13 font-weight-semi-bold'>{tvCompatReason || 'Video may stutter on this TV'}</span>
-        <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={reloadTvCompatibleStream}>
+        <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={reloadTvCompatibleStream}>
           Stream TV-friendly version from PC
         </button>
         <button type='button' class='btn pl-btn-quiet btn-sm' on:click|stopPropagation={() => { tvCompatBanner = false }}>
@@ -4556,7 +4618,7 @@
           {media?.title || media?.media?.title?.userPreferred || 'Next Episode'}{#if media?.episode != null} · Ep {Number(lastEpisodePlaying(media)) + 1}{/if}
         </div>
         <div class='d-flex align-items-center' style='gap: 0.6rem;'>
-          <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm d-flex align-items-center' style='gap: 0.4rem;' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={() => playNext()}>
+          <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={() => playNext()}>
             <Play size='1.4rem' fill='currentColor' /><span>Play Now</span>
           </button>
           <button type='button' class='btn pl-btn-quiet btn-sm' on:click|stopPropagation={cancelUpNext}>
@@ -4565,478 +4627,11 @@
         </div>
       </div>
     {/if}
-    {#if quickActionsOpen && !miniplayer && !externalPlayback}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
-        <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
-          <div class='d-flex align-items-center justify-content-between mb-10'>
-            <strong class='font-size-16 text-white'>Quick Actions</strong>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Quick Actions' on:click={closeQuickActions}>
-              <X size='1.6rem' />
-            </button>
-          </div>
-          <div class='qa-section-label'>Audio</div>
-          <div class='quick-actions-grid'>
-            <button data-focus-tier='none' type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
-              <ListMusic size='2rem' />
-              <span class='qa-title'>Audio Track</span>
-              <span class='qa-val'>{audioTracks.length ? `${audioTracks.findIndex((t) => t.selected) + 1}/${audioTracks.length}` : 'Default'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
-              <Moon size='2rem' />
-              <span class='qa-title'>Night Mode</span>
-              <span class='qa-val'>{AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
-              <Volume2 size='2rem' />
-              <span class='qa-title'>5.1 Dialogue Boost</span>
-              <span class='qa-val'>{$settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
-              <Volume1 size='2rem' />
-              <span class='qa-title'>Channel Mix</span>
-              <span class='qa-val'>{AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
-              <SlidersVertical size='2rem' />
-              <span class='qa-title'>Equalizer</span>
-              <span class='qa-val'>{AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat'}</span>
-            </button>
-          </div>
-          <div class='qa-section-label'>Video</div>
-          <div class='quick-actions-grid'>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
-              const order = playerShaderMenuPresets.map((p) => p.id)
-              const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
-              const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
-              selectPlayerShader(next)
-            }}>
-              <Sparkles size='2rem' />
-              <span class='qa-title'>Enhancement</span>
-              <span class='qa-val'>{activeShaderDisplay}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={compareOriginalShader} on:click={() => toggleCompareOriginal()}>
-              <Eye size='2rem' />
-              <span class='qa-title'>Compare</span>
-              <span class='qa-val'>{compareOriginalShader ? 'Showing Original' : 'Enhanced'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
-              <Proportions size='2rem' />
-              <span class='qa-title'>Zoom &amp; Aspect</span>
-              <span class='qa-val'>{ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
-              <Sun size='2rem' />
-              <span class='qa-title'>HDR Tone-Map</span>
-              <span class='qa-val'>{TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
-              $settings.playerDeband = !$settings.playerDeband
-              showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`)
-            }}>
-              <Contrast size='2rem' />
-              <span class='qa-title'>Deband Video</span>
-              <span class='qa-val'>{$settings.playerDeband ? 'On' : 'Off'}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
-              const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
-              $settings.playerHwdecMode = next
-              showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
-            }}>
-              <Cpu size='2rem' />
-              <span class='qa-title'>Decoding</span>
-              <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
-            </button>
-            {#if !SUPPORTS.isAndroid}
-              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
-                $settings.playerSmoothMotion = !$settings.playerSmoothMotion
-                showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`)
-              }}>
-                <Film size='2rem' />
-                <span class='qa-title'>Smooth Motion</span>
-                <span class='qa-val'>{$settings.playerSmoothMotion ? 'On' : 'Off'}</span>
-              </button>
-            {/if}
-            {#if SUPPORTS.isTV}
-              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
-                $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false
-                showGestureOsd(`Match TV Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`)
-              }}>
-                <Tv size='2rem' />
-                <span class='qa-title'>TV Refresh Rate</span>
-                <span class='qa-val'>{$settings.playerMatchFrameRate !== false ? 'On' : 'Off'}</span>
-              </button>
-            {/if}
-          </div>
-          <div class='qa-section-label'>Playback &amp; Tools</div>
-          <div class='quick-actions-grid'>
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
-              <Captions size='2rem' />
-              <span class='qa-title'>Subtitles</span>
-              <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
-              const order = ['off', 'episode', 15, 30, 45, 60]
-              const next = order[(order.indexOf(sleepTimerMode) + 1) % order.length]
-              setSleepTimer(next)
-            }}>
-              <Timer size='2rem' />
-              <span class='qa-title'>Sleep Timer</span>
-              <span class='qa-val'>{sleepTimerLabel}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) - 0.1).toFixed(1)))}>
-              <ClockArrowDown size='2rem' />
-              <span class='qa-title'>Sub Delay -0.1s</span>
-              <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) + 0.1).toFixed(1)))}>
-              <ClockArrowUp size='2rem' />
-              <span class='qa-title'>Sub Delay +0.1s</span>
-              <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
-            </button>
-            {#if drawerEpisodes.length}
-              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
-                <ListOrdered size='2rem' />
-                <span class='qa-title'>Episodes</span>
-                <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
-              </button>
-            {/if}
-            {#if orderedChapters.length}
-              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
-                <Milestone size='2rem' />
-                <span class='qa-title'>Chapters</span>
-                <span class='qa-val'>{activeChapterIndex >= 0 ? orderedChapters[activeChapterIndex].title : `${orderedChapters.length} chapters`}</span>
-              </button>
-            {/if}
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
-              <Camera size='2rem' />
-              <span class='qa-title'>Screenshot</span>
-              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'Send to PC' : ($settings.screenshotIncludeSubs === false ? 'No subs' : 'With subs')}</span>
-            </button>
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
-              <ScreenShare size='2rem' />
-              <span class='qa-title'>Clean Shot</span>
-              <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : (SUPPORTS.keybinds ? 'No subtitles [Z]' : 'No subtitles')}</span>
-            </button>
-            {#if !SUPPORTS.isAndroid}
-              <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
-                <Film size='2rem' />
-                <span class='qa-title'>Clip / GIF</span>
-                <span class='qa-val'>{clipMarkingLive ? 'Recording IN...' : 'MP4 / GIF [R]'}</span>
-              </button>
-            {/if}
-            {#if activeSubId !== 'no'}
-              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
-                <Copy size='2rem' />
-                <span class='qa-title'>Copy Sub Line</span>
-                <span class='qa-val'>{SUPPORTS.keybinds ? '[K]' : 'To clipboard'}</span>
-              </button>
-            {/if}
-            {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
-              <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
-                <Send size='2rem' />
-                <span class='qa-title'>Continue on TV</span>
-              </button>
-            {/if}
-          </div>
-        </div>
-      </div>
-    {/if}
-    {#if episodeDrawerOpen && !miniplayer}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-      <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
-        <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
-          <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
-            <div class='mw-0'>
-              <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
-              <span class='font-size-12 text-muted'>
-                {#if drawerTab === 'chapters'}
-                  {orderedChapters.length} chapter{orderedChapters.length === 1 ? '' : 's'}
-                {:else}
-                  {drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}
-                {/if}
-              </span>
-            </div>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
-              <X size='1.6rem' />
-            </button>
-          </div>
-          {#if drawerEpisodes.length && orderedChapters.length}
-            <div class='d-flex mb-10' style='gap: 0.45rem;'>
-              <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
-                Episodes ({drawerEpisodes.length})
-              </button>
-              <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
-                Chapters ({orderedChapters.length})
-              </button>
-            </div>
-          {/if}
-          <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
-            {#key drawerTab}
-            <div class='d-flex flex-column' style:gap='0.45rem' in:scrimFade|global={{ duration: 140 }}>
-            {#if drawerTab === 'chapters' && orderedChapters.length}
-              {#each orderedChapters as ch, idx (ch.index)}
-                <button data-focus-tier='none'
-                  type='button'
-                  class='episode-row d-flex align-items-center justify-content-between text-left'
-                  class:ep-active={idx === activeChapterIndex}
-                  data-dpad-entry={idx === activeChapterIndex && SUPPORTS.isTV ? '' : undefined}
-                  on:click={() => { seekTo(ch.startSec, 'exact'); showGestureOsd(`Chapter: ${ch.title}`); closeEpisodeDrawer() }}
-                >
-                  <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
-                    <span class='ep-num flex-shrink-0'>{toTS(ch.startSec)}</span>
-                    <span class='font-size-13 text-truncate'>{ch.title}</span>
-                  </div>
-                  {#if idx === activeChapterIndex}
-                    <span class='pl-chip pl-chip-active font-size-10 flex-shrink-0'>Now</span>
-                  {/if}
-                </button>
-              {/each}
-            {:else}
-              {#each drawerEpisodes as item (item.key)}
-                <button data-focus-tier='none'
-                  type='button'
-                  class='episode-row d-flex align-items-center justify-content-between text-left'
-                  class:ep-active={item.active}
-                  data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
-                  on:click={() => selectDrawerEpisode(item)}
-                >
-                  <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
-                    <span class='ep-num flex-shrink-0'>Ep {item.ep}</span>
-                    <span class='font-size-13 text-truncate'>{item.title}</span>
-                  </div>
-                  <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
-                    {#if item.onPc}
-                      <span class='pl-chip font-size-10'>Ready</span>
-                    {/if}
-                    {#if item.active}
-                      <span class='pl-chip pl-chip-active font-size-10'>Playing</span>
-                    {:else if item.watched}
-                      <CheckCircle2 size='1.4rem' class='text-success' />
-                    {/if}
-                  </div>
-                </button>
-              {/each}
-            {/if}
-            </div>
-            {/key}
-          </div>
-        </div>
-      </div>
-    {/if}
-    {#if seriesRateOpen && !miniplayer && media?.media}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
-        <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
-          <div class='d-flex align-items-center justify-content-between w-full mb-10'>
-            <span class='pl-chip pl-chip-success font-size-12 px-10 py-5'>Series Completed</span>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
-              <X size='1.6rem' />
-            </button>
-          </div>
-          {#if media.media.coverImage?.large || media.media.coverImage?.medium}
-            <img
-              src={media.media.coverImage.large || media.media.coverImage.medium}
-              alt={anilistClient.title(media.media)}
-              class='series-rate-poster mb-10'
-            />
-          {/if}
-          <h4 class='font-weight-bold text-white mb-15 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
-          <div class='series-stars-row d-flex align-items-center justify-content-center flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
-            {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
-              {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
-              <button data-focus-tier='pill'
-                type='button'
-                class='series-star-btn'
-                class:star-filled={filled}
-                role='radio'
-                aria-checked={seriesRateStars === starVal}
-                aria-label={`${starVal} of 10 stars`}
-                data-dpad-entry={starVal === (seriesRateStars || 8) && SUPPORTS.isTV ? '' : undefined}
-                on:mouseenter={() => { seriesRateHover = starVal }}
-                on:mouseleave={() => { seriesRateHover = 0 }}
-                on:focus={() => { seriesRateHover = starVal }}
-                on:blur={() => { seriesRateHover = 0 }}
-                on:click={() => { seriesRateStars = starVal }}
-              >
-                <Star size='2.2rem' fill={filled ? 'currentColor' : 'none'} />
-                <span class='font-size-10'>{starVal}</span>
-              </button>
-            {/each}
-          </div>
-          <div class='font-size-14 font-weight-semi-bold text-white mb-15'>
-            {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
-          </div>
-          <div class='d-flex flex-wrap align-items-center justify-content-center mb-15 font-size-12 text-muted' style='gap: 0.75rem;'>
-            <span class='pl-chip px-10 py-5'>Completed: {seriesCompletedTodayLabel}</span>
-            {#if media.media.episodes}
-              <span class='pl-chip px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
-            {/if}
-          </div>
-          <div class='d-flex align-items-center justify-content-center w-full' style='gap: 0.85rem;'>
-            <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 px-20' disabled={seriesRateSaving} on:click={saveSeriesRating}>
-              {seriesRateSaving ? 'Saving...' : (seriesRateStars > 0 ? `Save ${seriesRateStars}/10 & Complete` : 'Mark Completed')}
-            </button>
-            <button type='button' class='btn pl-btn-quiet px-15' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
-              Skip
-            </button>
-          </div>
-          {#if nextSequelMedia}
-            <div class='sequel-card d-flex align-items-center justify-content-between w-full mt-15 text-left'>
-              <div class='d-flex align-items-center mw-0' style='gap: 0.9rem;'>
-                {#if nextSequelMedia.coverImage?.medium || nextSequelMedia.coverImage?.large}
-                  <img src={nextSequelMedia.coverImage.medium || nextSequelMedia.coverImage.large} alt='' class='sequel-thumb flex-shrink-0' />
-                {/if}
-                <div class='mw-0'>
-                  <div class='font-size-11 text-muted font-weight-bold text-uppercase'>Up Next: Sequel</div>
-                  <div class='font-size-14 font-weight-bold text-white text-truncate'>{anilistClient.title(nextSequelMedia)}</div>
-                  <div class='font-size-12 text-muted'>
-                    {nextSequelMedia.format || 'ANIME'}{#if nextSequelMedia.episodes} · {nextSequelMedia.episodes} eps{/if}{#if nextSequelMedia.status === 'NOT_YET_RELEASED'} · Upcoming{/if}
-                  </div>
-                </div>
-              </div>
-              <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;' on:click={startNextSequel}>
-                <span>{nextSequelMedia.status === 'NOT_YET_RELEASED' ? 'View Sequel' : 'Start Sequel'}</span>
-                <ArrowRight size='1.4rem' />
-              </button>
-            </div>
-          {/if}
-        </div>
-      </div>
-    {/if}
     {#if clipMarkingLive && !clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
-      <button type='button' class='clip-live-pill btn btn-danger border-0 btn-sm position-absolute z-50 d-flex align-items-center' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
+      <button type='button' class='clip-live-pill ui-btn ui-btn-danger ui-btn-sm position-absolute z-50' in:popoverPop|global={{ duration: 170, y: -6 }} out:popoverPop|global={{ duration: 130, y: -6, out: true }} on:click|stopPropagation={toggleQuickRecord}>
         <Film size='1.4rem' />
         <span>Clip IN {toTS(clipLiveStartSec || 0)} · Finish [Shift+R]</span>
       </button>
-    {/if}
-    {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-      <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
-        <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
-          <div class='d-flex align-items-center justify-content-between mb-10'>
-            <div class='d-flex align-items-center' style='gap: 0.6rem;'>
-              <Film size='1.9rem' class='text-white' />
-              <strong class='text-white' style='font-size: 1.7rem;'>Clip &amp; GIF Recorder</strong>
-            </div>
-            <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
-              <X size='1.6rem' />
-            </button>
-          </div>
-          {#if !$settings.clipRecorderEnabled || !clipEngineInstalled}
-            <div class='d-flex flex-column' style='gap: 1rem;'>
-              <div class='font-size-13 text-muted' style='line-height: 1.5;'>
-                Downloads the Clip Maker add-on (~45 MB). Turn it off in Settings &gt; Player to remove it.
-              </div>
-              {#if clipEngineInstalling}
-                <div class='d-flex flex-column' style='gap: 0.45rem;'>
-                  <div class='font-size-12 text-white font-weight-semi-bold'>
-                    {clipEnginePercent >= 99 ? 'Finishing setup...' : `Downloading Clip Maker add-on... ${clipEnginePercent}%`}
-                  </div>
-                  <div class='clip-install-bar'>
-                    <div class='clip-install-bar-fill' style='width: {Math.max(5, clipEnginePercent)}%;'></div>
-                  </div>
-                </div>
-              {/if}
-              {#if clipEngineError}
-                <div class='font-size-12 text-danger'>{clipEngineError}</div>
-              {/if}
-              <div class='d-flex align-items-center justify-content-end pt-10 clip-foot-sep' style='gap: 0.65rem;'>
-                <button type='button' class='btn pl-btn-quiet btn-sm' on:click={closeClipRecorder}>Not now</button>
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm px-15' disabled={clipEngineInstalling} on:click={enableAndInstallClipMaker}>
-                  {clipEngineInstalling ? 'Downloading...' : 'Enable & Download Clip Maker'}
-                </button>
-              </div>
-            </div>
-          {:else}
-          <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.45rem;'>
-            <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
-            <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
-            <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
-            <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
-            {#if abLoopState.a != null && abLoopState.b != null}
-              <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
-            {/if}
-          </div>
-          <div class='clip-bounds-grid mb-10'>
-            <div class='clip-bound-box'>
-              <div class='d-flex align-items-center justify-content-between mb-5'>
-                <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
-                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
-              </div>
-              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
-                <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
-              </div>
-            </div>
-            <div class='clip-bound-box'>
-              <div class='d-flex align-items-center justify-content-between mb-5'>
-                <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
-                <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
-              </div>
-              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
-                <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
-                <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
-              </div>
-            </div>
-          </div>
-          <div class='d-flex flex-wrap align-items-center justify-content-between mb-10' style='gap: 0.75rem;'>
-            <div class='d-flex align-items-center' style='gap: 0.4rem;'>
-              <span class='font-size-12 text-muted mr-5'>Format:</span>
-              <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
-              <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
-              <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
-            </div>
-            <div class='custom-checkbox d-flex align-items-center mb-0'>
-              <input type='checkbox' id='clip-burn-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
-              <label for='clip-burn-subs' class='font-size-13 text-white mb-0 pointer'>Burn in subtitles</label>
-            </div>
-          </div>
-          {#if clipFormat === 'gif'}
-            <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.75rem;'>
-              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <span class='font-size-12 text-muted'>Width:</span>
-                {#each [480, 640, 720] as w}
-                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
-                {/each}
-              </div>
-              <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-                <span class='font-size-12 text-muted'>FPS:</span>
-                {#each [15, 24] as f}
-                  <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
-                {/each}
-              </div>
-            </div>
-          {/if}
-          <div class='d-flex align-items-center justify-content-between flex-wrap pt-10 clip-foot-sep' style='gap: 0.65rem;'>
-            <div class='font-size-12 text-muted'>
-              Duration: <strong class='text-white'>{Math.max(0, Number(clipEndSec) - Number(clipStartSec)).toFixed(1)}s</strong>
-              {#if clipFormat === 'gif' && (Number(clipEndSec) - Number(clipStartSec)) > 30}
-                <span class='text-warning ml-5'>(GIF capped at 30s)</span>
-              {/if}
-            </div>
-            <div class='d-flex align-items-center' style='gap: 0.55rem;'>
-              <button type='button' class='btn pl-btn-quiet btn-sm d-inline-flex align-items-center' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
-                <FolderOpen size='1.4rem' class='mr-5' />Open Folder
-              </button>
-              {#if clipExporting}
-                <button type='button' class='btn btn-danger border-0 btn-sm' on:click={cancelClipExport}>Cancel Export</button>
-              {:else}
-                <button type='button' class='btn btn-secondary text-dark font-weight-bold border-0 btn-sm px-15' disabled={Number(clipEndSec) <= Number(clipStartSec) + 0.2} on:click={runClipExport}>
-                  Export {clipFormat.toUpperCase()}
-                </button>
-              {/if}
-            </div>
-          </div>
-          {/if}
-        </div>
-      </div>
     {/if}
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
@@ -5095,7 +4690,7 @@
       {/if}
     {/if}
   </div>
-  <div bind:this={bottomBarEl} class='bottom d-flex z-40 flex-column px-20' class:hidden={SUPPORTS.isAndroid && $pictureInPicture}>
+  <div bind:this={bottomBarEl} class='bottom d-flex z-40 flex-column px-20' class:player-menu-open={playerMenuOpen} class:hidden={SUPPORTS.isAndroid && $pictureInPicture}>
     {#if !$settings.playerTitleTop}
       <div class='stats pl-5 d-title'>
         <div class='font-weight-bold overflow-hidden text-truncate font-scale-23'>
@@ -5179,6 +4774,11 @@
       {/if}
       {#if !externalPlayback && !miniplayer}
         <div class='player-status-pills d-flex align-items-center' style='gap: 0.45rem; margin-right: 0.6rem;'>
+          {#if $volume.boosted && $volume.gain > 1}
+            <button data-focus-tier='pill' type='button' class='status-pill' title='Reset volume boost' on:click={() => { volume.setBoostPercent(100, media); showGestureOsd('Volume Boost: Off') }}>
+              <SlidersVertical size='1.25rem' /><span>{$volume.effectivePercent}%</span>
+            </button>
+          {/if}
           {#if activeAudioNormEffective !== 'off'}
             <button data-focus-tier='pill' type='button' class='status-pill' title='Cycle Night Mode' on:click={cycleAudioNorm}>
               <Moon size='1.25rem' /><span>{activeAudioNormEffective === 'night' ? 'Night' : 'Balanced'}</span>
@@ -5206,379 +4806,21 @@
           {/if}
         </div>
       {/if}
-      {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && !miniplayer && !externalPlayback}
-        <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Lock Screen Touches' use:click={() => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }}>
-          <Lock size='2rem' strokeWidth={2.2} />
+      {#if !externalPlayback && !miniplayer && drawerEpisodes.length}
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title={orderedChapters.length ? 'Episodes & Chapters [E]' : 'Episodes [E]'} use:click={() => { if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer(); else openPlayerDrawer('episodes') }}>
+          <ListOrdered size='2.2rem' strokeWidth={2.2} />
         </span>
-      {/if}
-      {#if !externalPlayback && !miniplayer && orderedChapters.length}
+      {:else if !externalPlayback && !miniplayer && orderedChapters.length}
         <span class='icon text-white ctrl d-flex align-items-center h-full' title='Chapters [PgUp / PgDn]' use:click={() => { if (episodeDrawerOpen && drawerTab === 'chapters') closeEpisodeDrawer(); else openPlayerDrawer('chapters') }}>
           <Milestone size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
-      {#if !externalPlayback && !miniplayer && drawerEpisodes.length}
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Episodes [E]' use:click={() => { if (episodeDrawerOpen && drawerTab === 'episodes') closeEpisodeDrawer(); else openPlayerDrawer('episodes') }}>
-          <ListOrdered size='2.2rem' strokeWidth={2.2} />
-        </span>
-      {/if}
-      {#if !externalPlayback && !miniplayer}
+      {#if !externalPlayback && !miniplayer && !$phoneLayout}
         <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Quick Actions [Q]' use:click={() => { if (quickActionsOpen) closeQuickActions(); else { episodeDrawerOpen = false; quickActionsOpen = true } }}>
           <SlidersVertical size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
-      <!-- Grouped Player Settings menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
-      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='Player Settings' items={[
-          ...(!externalPlayback ? [{
-            icon: Sparkles,
-            label: 'Video',
-            value: activeShaderDisplay !== 'Off' ? activeShaderDisplay : (ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'),
-            children: [
-              {
-                icon: Sparkles,
-                label: 'Enhancement',
-                value: activeShaderDisplay,
-                children: [
-                  ...playerShaderMenuPresets.map((preset) => ({
-                    label: preset.shortLabel,
-                    value: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? '✓' : preset.costDots,
-                    valueCSS: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? 'text-white font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
-                    onSelect: () => selectPlayerShader(preset.id)
-                  })),
-                  ...(activeShaderPresetMeta.requiresAnime4K && !SUPPORTS.isTV ? [{
-                    label: 'Performance Tier',
-                    value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === 'hq' ? 'High Quality' : 'Fast',
-                    children: [
-                      { id: 'fast', label: 'Fast (recommended)' },
-                      { id: 'hq', label: 'High Quality (heavy GPU)' }
-                    ].map((tier) => ({
-                      label: tier.label,
-                      value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === tier.id ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerShaderQuality = tier.id; showGestureOsd(`Enhancement Tier: ${tier.id === 'hq' ? 'High Quality' : 'Fast'}`) }
-                    }))
-                  }] : []),
-                  ...(normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' ? [{
-                    label: compareOriginalShader ? 'Show Enhanced' : 'Compare Original',
-                    onSelect: () => toggleCompareOriginal()
-                  }] : [])
-                ]
-              },
-              {
-                icon: Proportions,
-                label: 'Zoom & Aspect',
-                value: ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit',
-                children: [
-                  { id: 'auto', label: 'Fit (original)' },
-                  { id: 'fill', label: 'Fill screen (crop)' },
-                  { id: '16:9', label: 'Stretch 16:9' },
-                  { id: '4:3', label: 'Stretch 4:3' }
-                ].map((asp) => ({
-                  label: asp.label,
-                  value: ($settings.playerVideoAspect || 'auto') === asp.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => {
-                    $settings.playerVideoAspect = asp.id
-                    showGestureOsd(`Zoom: ${asp.label}`)
-                  }
-                }))
-              },
-              {
-                icon: Sun,
-                label: 'Picture & HDR',
-                value: hasCustomPictureEq ? 'Custom' : 'Default',
-                children: [
-                  {
-                    label: 'HDR Tone-Mapping',
-                    value: TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto',
-                    children: [
-                      { id: 'auto', label: 'Auto (mpv default)' },
-                      { id: 'bt.2446a', label: 'BT.2446a (accurate HDR)' },
-                      { id: 'spline', label: 'Spline (balanced)' },
-                      { id: 'reinhard', label: 'Reinhard (brighter)' },
-                      { id: 'clip', label: 'Clip (off)' }
-                    ].map((opt) => ({
-                      label: opt.label,
-                      value: ($settings.playerToneMapping || 'auto') === opt.id ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerToneMapping = opt.id; showGestureOsd(`Tone-Mapping: ${TONE_MAPPING_LABELS[opt.id]}`) }
-                    }))
-                  },
-                  {
-                    label: 'Brightness',
-                    value: Number($settings.playerVideoBrightness) ? `${Number($settings.playerVideoBrightness) > 0 ? '+' : ''}${Number($settings.playerVideoBrightness)}` : '0',
-                    children: EQ_STEPS.map((val) => ({
-                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
-                      value: (Number($settings.playerVideoBrightness) || 0) === val ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerVideoBrightness = val; showGestureOsd(`Brightness: ${val > 0 ? '+' : ''}${val}`) }
-                    }))
-                  },
-                  {
-                    label: 'Contrast',
-                    value: Number($settings.playerVideoContrast) ? `${Number($settings.playerVideoContrast) > 0 ? '+' : ''}${Number($settings.playerVideoContrast)}` : '0',
-                    children: EQ_STEPS.map((val) => ({
-                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
-                      value: (Number($settings.playerVideoContrast) || 0) === val ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerVideoContrast = val; showGestureOsd(`Contrast: ${val > 0 ? '+' : ''}${val}`) }
-                    }))
-                  },
-                  {
-                    label: 'Saturation',
-                    value: Number($settings.playerVideoSaturation) ? `${Number($settings.playerVideoSaturation) > 0 ? '+' : ''}${Number($settings.playerVideoSaturation)}` : '0',
-                    children: EQ_STEPS.map((val) => ({
-                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
-                      value: (Number($settings.playerVideoSaturation) || 0) === val ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerVideoSaturation = val; showGestureOsd(`Saturation: ${val > 0 ? '+' : ''}${val}`) }
-                    }))
-                  },
-                  {
-                    label: 'Gamma',
-                    value: Number($settings.playerVideoGamma) ? `${Number($settings.playerVideoGamma) > 0 ? '+' : ''}${Number($settings.playerVideoGamma)}` : '0',
-                    children: EQ_STEPS.map((val) => ({
-                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
-                      value: (Number($settings.playerVideoGamma) || 0) === val ? '✓' : undefined,
-                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                      onSelect: () => { $settings.playerVideoGamma = val; showGestureOsd(`Gamma: ${val > 0 ? '+' : ''}${val}`) }
-                    }))
-                  },
-                  {
-                    label: 'Reset Picture Settings',
-                    onSelect: () => resetVideoEq()
-                  }
-                ]
-              },
-              {
-                icon: Contrast,
-                label: 'Deband Video',
-                value: $settings.playerDeband ? 'On' : 'Off',
-                onSelect: () => { $settings.playerDeband = !$settings.playerDeband; showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`) }
-              },
-              {
-                icon: Cpu,
-                label: 'Decoding',
-                value: ($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW',
-                children: [
-                  { id: 'auto', label: 'Auto (hardware)' },
-                  { id: 'software', label: 'Software (fix glitches)' }
-                ].map((m) => ({
-                  label: m.label,
-                  value: ($settings.playerHwdecMode || 'auto') === m.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => { $settings.playerHwdecMode = m.id; showGestureOsd(`Decoding: ${m.label}`) }
-                }))
-              },
-              ...(!SUPPORTS.isAndroid ? [{
-                icon: Film,
-                label: 'Smooth Motion',
-                value: $settings.playerSmoothMotion ? 'On' : 'Off',
-                onSelect: () => { $settings.playerSmoothMotion = !$settings.playerSmoothMotion; showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`) }
-              }] : []),
-              ...(SUPPORTS.isTV ? [{
-                icon: Tv,
-                label: 'Match TV Refresh Rate',
-                value: $settings.playerMatchFrameRate !== false ? 'On' : 'Off',
-                onSelect: () => { $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false; showGestureOsd(`Match TV Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`) }
-              }] : []),
-              ...(current?.remoteFile && current?.remoteEpisodeId ? [{
-                icon: Tv,
-                label: 'Stream Quality',
-                value: current.remoteStreamQuality === 'tv-compat' ? 'TV-Friendly' : (current.remoteStreamQuality || 'original'),
-                children: [
-                  { id: 'original', label: 'Original (direct)' },
-                  { id: '720p', label: '720p (transcode)' },
-                  { id: '480p', label: '480p (low data)' },
-                  { id: 'tv-compat', label: 'TV-Friendly (8-bit H.264)' }
-                ].map((q) => ({
-                  label: q.label,
-                  value: (current.remoteStreamQuality || 'original') === q.id ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  close: true,
-                  onSelect: () => switchRemoteStreamQuality(q.id)
-                }))
-              }] : [])
-            ]
-          }] : []),
-          ...(!externalPlayback ? [{
-            icon: Volume2,
-            label: 'Audio',
-            value: activeAudioSummary,
-            children: audioSettingsMenuItems
-          }] : []),
-          ...(!externalPlayback ? [{
-            icon: Gauge,
-            label: 'Playback',
-            value: sleepTimerMode !== 'off' ? sleepTimerLabel : (playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`),
-            children: [
-              ...(!syncplayActive ? [{
-                icon: Gauge,
-                label: 'Playback speed',
-                value: playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`,
-                children: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8].map(rate => ({
-                  label: rate === 1 ? 'Normal' : `${rate}x`,
-                  value: playbackRate === rate ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => setRate(rate)
-                }))
-              }] : []),
-              {
-                icon: Timer,
-                label: 'Sleep Timer',
-                value: sleepTimerLabel,
-                children: [
-                  { label: 'Off', mode: 'off' },
-                  { label: 'End of this episode', mode: 'episode' },
-                  { label: '15 minutes', mode: 15 },
-                  { label: '30 minutes', mode: 30 },
-                  { label: '45 minutes', mode: 45 },
-                  { label: '60 minutes', mode: 60 }
-                ].map((opt) => ({
-                  label: opt.label,
-                  value: sleepTimerMode === opt.mode ? '✓' : undefined,
-                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                  onSelect: () => setSleepTimer(opt.mode)
-                }))
-              },
-              {
-                icon: RefreshCcw,
-                label: 'A-B Loop & Frame Step',
-                value: abLoopState.a != null ? (abLoopState.b != null ? 'Active' : 'A set') : 'Off',
-                children: [
-                  { label: 'Set Loop Start (A)', onSelect: () => triggerAbLoop('set-a') },
-                  { label: 'Set Loop End (B)', onSelect: () => triggerAbLoop('set-b') },
-                  { label: 'Clear A-B Loop', onSelect: () => triggerAbLoop('clear') },
-                  { label: SUPPORTS.keybinds ? 'Step Back 1 Frame (,)' : 'Step Back 1 Frame', onSelect: () => stepFrame(-1) },
-                  { label: SUPPORTS.keybinds ? 'Step Forward 1 Frame (.)' : 'Step Forward 1 Frame', onSelect: () => stepFrame(1) }
-                ]
-              },
-              ...(orderedChapters.length ? [{
-                icon: Milestone,
-                label: 'Chapters',
-                value: `${orderedChapters.length}`,
-                children: orderedChapters.map((ch) => ({
-                  label: ch.title.slice(0, 32),
-                  value: toTS(ch.startSec),
-                  valueCSS: 'text-muted font-size-12',
-                  close: true,
-                  onSelect: () => {
-                    seekTo(ch.startSec, 'exact')
-                    showGestureOsd(`Chapter: ${ch.title}`)
-                  }
-                }))
-              }] : []),
-              {
-                icon: Milestone,
-                label: 'Chapter Source',
-                value: $settings.playerChapterSkip === 'embedded' ? 'Video file' : 'AniSkip',
-                children: [
-                  {
-                    label: 'Video file',
-                    value: $settings.playerChapterSkip === 'embedded' ? '✓' : undefined,
-                    valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                    onSelect: () => { $settings.playerChapterSkip = 'embedded'; chapters?.useEmbedded() }
-                  },
-                  {
-                    label: 'AniSkip',
-                    value: $settings.playerChapterSkip === 'aniskip' ? '✓' : undefined,
-                    valueCSS: 'text-white font-size-18 font-weight-very-bold',
-                    onSelect: () => { $settings.playerChapterSkip = 'aniskip'; chapters?.load(current, safeduration) }
-                  }
-                ]
-              }
-            ]
-          }] : []),
-          {
-            icon: Settings,
-            label: 'Tools',
-            children: [
-              ...(!externalPlayback ? [{
-                icon: FilePlus2,
-                label: 'Add Subtitles',
-                close: true,
-                onSelect: () => fileInput.click()
-              }] : []),
-              ...(!externalPlayback ? [{
-                icon: Search,
-                label: onlineSubsLoading ? 'Searching online subs...' : 'Search Online Subtitles',
-                value: onlineSubResults.length ? `${onlineSubResults.length}` : undefined,
-                onSelect: () => runOnlineSubSearch()
-              }] : []),
-              ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
-                icon: Wand2,
-                label: subSyncBusy ? 'Auto-syncing subtitles...' : 'Auto-Sync Subtitles',
-                value: subSyncTool || undefined,
-                close: true,
-                onSelect: () => autoSyncSubtitleTiming()
-              }] : []),
-              ...(media?.media?.id && Helper.keepsList() ? [{
-                icon: Star,
-                label: 'Rate Series',
-                close: true,
-                onSelect: () => openSeriesRatingScreen(true)
-              }] : []),
-              ...(!externalPlayback ? [{
-                icon: Camera,
-                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot (Send to PC)' : 'Screenshot',
-                close: true,
-                onSelect: () => takePlayerScreenshot()
-              }] : []),
-              ...(!externalPlayback ? [{
-                icon: ScreenShare,
-                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Clean Screenshot (No Subs to PC)' : (SUPPORTS.keybinds ? 'Clean Screenshot (No Subs) [Z]' : 'Clean Screenshot (No Subs)'),
-                close: true,
-                onSelect: () => takePlayerScreenshot({ includeSubs: false })
-              }] : []),
-              ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
-                icon: Film,
-                label: 'Clip & GIF Recorder [R]',
-                value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
-                close: true,
-                onSelect: () => openClipRecorder()
-              }] : []),
-              {
-                icon: SquarePen,
-                label: 'File Manager',
-                close: true,
-                onSelect: () => { resolvePrompt = false; modal.toggle(modal.FILE_MANAGER) }
-              },
-              ...(!syncplayActive && (!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
-                icon: SquareArrowOutUpRight,
-                label: 'External Player',
-                close: true,
-                onSelect: () => setCurrent(current, true)
-              }] : []),
-              ...($phoneLayout && !miniplayer && !externalPlayback ? [{
-                icon: SlidersVertical,
-                label: 'Quick Actions',
-                close: true,
-                onSelect: () => { episodeDrawerOpen = false; quickActionsOpen = true }
-              }, {
-                icon: Lock,
-                label: 'Lock Screen Touches',
-                close: true,
-                onSelect: () => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }
-              }] : []),
-              {
-                icon: Info,
-                label: 'Transfer stats',
-                value: $settings.playerTorrentStats !== false ? 'On' : 'Off',
-                onSelect: () => { $settings.playerTorrentStats = $settings.playerTorrentStats === false }
-              }
-            ]
-          },
-          {
-            icon: List,
-            label: 'Stats',
-            value: $stats ? 'On' : 'Off',
-            onSelect: () => toggleStats()
-          }
-        ]}>
-        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Player Settings'>
-          <EllipsisVertical size='2.5rem' strokeWidth={2.5} />
-        </span>
-      </NestedDropdown>
       <span class='icon text-white ctrl d-flex align-items-center keybinds' title='Keybinds [`]' use:click={() => (showKeybinds = true)}>
         <Keyboard size='2.5rem' strokeWidth={2.5} />
       </span>
@@ -5593,7 +4835,7 @@
         </span>
       {/if}
       {#if audioTracks.length && !externalPlayback}
-        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={[
+        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
           {
             icon: Settings,
             label: 'Options',
@@ -5614,7 +4856,7 @@
         </NestedDropdown>
       {/if}
       {#if videoTracks.length > 1 && !externalPlayback}
-        <NestedDropdown bind:isOpen={videoMenuOpen} title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={videoTracks.map((track, i, list) => ({
+        <NestedDropdown bind:isOpen={videoMenuOpen} title='Video Tracks' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={videoTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
           value: track.selected ? '✓' : undefined,
           valueCSS: 'text-white font-size-18 font-weight-very-bold',
@@ -5626,12 +4868,12 @@
         </NestedDropdown>
       {/if}
       {#if subTracks.length && !externalPlayback}
-        <NestedDropdown bind:isOpen={subMenuOpen} title='Subtitles/CC' direction='top' panelWidth={25} panelHeightPadding={3} panelColor='var(--dark-color-glass)' containerEl={container} items={[
+        <NestedDropdown bind:isOpen={subMenuOpen} title='Subtitles/CC' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 3} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
             {
               icon: Settings,
               label: 'Options',
               children: [
-                {
+                ...(!$phoneLayout ? [{
                   type: 'input',
                   icon: Timer,
                   label: 'Offset (sec)',
@@ -5642,7 +4884,7 @@
                   max: 9999,
                   value: subDelay,
                   onInput: (/** @type {number} */ value) => setSubDelay(Number(value) || 0)
-                },
+                }] : []),
                 {
                   label: 'Timing Nudge',
                   value: subDelay ? `${subDelay > 0 ? '+' : ''}${subDelay.toFixed(2)}s` : '0s',
@@ -5817,6 +5059,322 @@
           </span>
         </NestedDropdown>
       {/if}
+      <!-- Grouped Player Settings menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
+      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} triggerTitle='Player Settings' items={[
+          ...(!externalPlayback ? [{
+            icon: Sparkles,
+            label: 'Video',
+            value: activeShaderDisplay !== 'Off' ? activeShaderDisplay : (ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'),
+            children: [
+              {
+                icon: Sparkles,
+                label: 'Enhancement',
+                value: activeShaderDisplay,
+                children: [
+                  ...playerShaderMenuPresets.map((preset) => ({
+                    label: preset.shortLabel,
+                    value: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? '✓' : preset.costDots,
+                    valueCSS: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? 'text-white font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
+                    onSelect: () => selectPlayerShader(preset.id)
+                  })),
+                  ...(activeShaderPresetMeta.requiresAnime4K && !SUPPORTS.isTV ? [{
+                    label: 'Performance Tier',
+                    value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === 'hq' ? 'High Quality' : 'Fast',
+                    children: [
+                      { id: 'fast', label: 'Fast (recommended)' },
+                      { id: 'hq', label: 'High Quality (heavy GPU)' }
+                    ].map((tier) => ({
+                      label: tier.label,
+                      value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === tier.id ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerShaderQuality = tier.id; showGestureOsd(`Enhancement Tier: ${tier.id === 'hq' ? 'High Quality' : 'Fast'}`) }
+                    }))
+                  }] : []),
+                  ...(normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' ? [{
+                    label: compareOriginalShader ? 'Show Enhanced' : 'Compare Original',
+                    onSelect: () => toggleCompareOriginal()
+                  }] : [])
+                ]
+              },
+              {
+                icon: Proportions,
+                label: 'Zoom & Aspect',
+                value: ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit',
+                children: [
+                  { id: 'auto', label: 'Fit (original)' },
+                  { id: 'fill', label: 'Fill screen (crop)' },
+                  { id: '16:9', label: 'Stretch 16:9' },
+                  { id: '4:3', label: 'Stretch 4:3' }
+                ].map((asp) => ({
+                  label: asp.label,
+                  value: ($settings.playerVideoAspect || 'auto') === asp.id ? '✓' : undefined,
+                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                  onSelect: () => {
+                    $settings.playerVideoAspect = asp.id
+                    showGestureOsd(`Zoom: ${asp.label}`)
+                  }
+                }))
+              },
+              {
+                icon: Sun,
+                label: 'Picture & HDR',
+                value: hasCustomPictureEq ? 'Custom' : 'Default',
+                children: [
+                  {
+                    label: 'HDR Tone-Mapping',
+                    value: TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto',
+                    children: [
+                      { id: 'auto', label: 'Auto (mpv default)' },
+                      { id: 'bt.2446a', label: 'BT.2446a (accurate HDR)' },
+                      { id: 'spline', label: 'Spline (balanced)' },
+                      { id: 'reinhard', label: 'Reinhard (brighter)' },
+                      { id: 'clip', label: 'Clip (off)' }
+                    ].map((opt) => ({
+                      label: opt.label,
+                      value: ($settings.playerToneMapping || 'auto') === opt.id ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerToneMapping = opt.id; showGestureOsd(`Tone-Mapping: ${TONE_MAPPING_LABELS[opt.id]}`) }
+                    }))
+                  },
+                  {
+                    label: 'Brightness',
+                    value: Number($settings.playerVideoBrightness) ? `${Number($settings.playerVideoBrightness) > 0 ? '+' : ''}${Number($settings.playerVideoBrightness)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoBrightness) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoBrightness = val; showGestureOsd(`Brightness: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Contrast',
+                    value: Number($settings.playerVideoContrast) ? `${Number($settings.playerVideoContrast) > 0 ? '+' : ''}${Number($settings.playerVideoContrast)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoContrast) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoContrast = val; showGestureOsd(`Contrast: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Saturation',
+                    value: Number($settings.playerVideoSaturation) ? `${Number($settings.playerVideoSaturation) > 0 ? '+' : ''}${Number($settings.playerVideoSaturation)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoSaturation) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoSaturation = val; showGestureOsd(`Saturation: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Gamma',
+                    value: Number($settings.playerVideoGamma) ? `${Number($settings.playerVideoGamma) > 0 ? '+' : ''}${Number($settings.playerVideoGamma)}` : '0',
+                    children: EQ_STEPS.map((val) => ({
+                      label: val === 0 ? '0 (Default)' : `${val > 0 ? '+' : ''}${val}`,
+                      value: (Number($settings.playerVideoGamma) || 0) === val ? '✓' : undefined,
+                      valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                      onSelect: () => { $settings.playerVideoGamma = val; showGestureOsd(`Gamma: ${val > 0 ? '+' : ''}${val}`) }
+                    }))
+                  },
+                  {
+                    label: 'Reset Picture Settings',
+                    onSelect: () => resetVideoEq()
+                  }
+                ]
+              },
+              {
+                icon: Contrast,
+                label: 'Deband Video',
+                value: $settings.playerDeband ? 'On' : 'Off',
+                onSelect: () => { $settings.playerDeband = !$settings.playerDeband; showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`) }
+              },
+              {
+                icon: Cpu,
+                label: 'Decoding',
+                value: ($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW',
+                children: [
+                  { id: 'auto', label: 'Auto (hardware)' },
+                  { id: 'software', label: 'Software (fix glitches)' }
+                ].map((m) => ({
+                  label: m.label,
+                  value: ($settings.playerHwdecMode || 'auto') === m.id ? '✓' : undefined,
+                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                  onSelect: () => { $settings.playerHwdecMode = m.id; showGestureOsd(`Decoding: ${m.label}`) }
+                }))
+              },
+              ...(!SUPPORTS.isAndroid ? [{
+                icon: Film,
+                label: 'Smooth Motion',
+                value: $settings.playerSmoothMotion ? 'On' : 'Off',
+                onSelect: () => { $settings.playerSmoothMotion = !$settings.playerSmoothMotion; showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`) }
+              }] : []),
+              ...(SUPPORTS.isAndroid ? [{
+                icon: Tv,
+                label: 'Match Refresh Rate',
+                value: $settings.playerMatchFrameRate !== false ? 'On' : 'Off',
+                onSelect: () => { $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false; showGestureOsd(`Match Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`) }
+              }] : []),
+              ...(current?.remoteFile && current?.remoteEpisodeId ? [{
+                icon: Tv,
+                label: 'Stream Quality',
+                value: current.remoteStreamQuality === 'tv-compat' ? 'TV-Friendly' : (current.remoteStreamQuality || 'original'),
+                children: [
+                  { id: 'original', label: 'Original (direct)' },
+                  { id: '720p', label: '720p (transcode)' },
+                  { id: '480p', label: '480p (low data)' },
+                  { id: 'tv-compat', label: 'TV-Friendly (8-bit H.264)' }
+                ].map((q) => ({
+                  label: q.label,
+                  value: (current.remoteStreamQuality || 'original') === q.id ? '✓' : undefined,
+                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                  close: true,
+                  onSelect: () => switchRemoteStreamQuality(q.id)
+                }))
+              }] : [])
+            ]
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: Volume2,
+            label: 'Audio',
+            value: activeAudioSummary,
+            children: audioSettingsMenuItems
+          }] : []),
+          ...(!externalPlayback ? [{
+            icon: Gauge,
+            label: 'Playback',
+            value: sleepTimerMode !== 'off' ? sleepTimerLabel : (playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`),
+            children: [
+              ...(!syncplayActive ? [{
+                icon: Gauge,
+                label: 'Playback speed',
+                value: playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`,
+                children: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8].map(rate => ({
+                  label: rate === 1 ? 'Normal' : `${rate}x`,
+                  value: playbackRate === rate ? '✓' : undefined,
+                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                  onSelect: () => setRate(rate)
+                }))
+              }] : []),
+              {
+                icon: Timer,
+                label: 'Sleep Timer',
+                value: sleepTimerLabel,
+                children: [
+                  { label: 'Off', mode: 'off' },
+                  { label: 'End of this episode', mode: 'episode' },
+                  { label: '15 minutes', mode: 15 },
+                  { label: '30 minutes', mode: 30 },
+                  { label: '45 minutes', mode: 45 },
+                  { label: '60 minutes', mode: 60 }
+                ].map((opt) => ({
+                  label: opt.label,
+                  value: sleepTimerMode === opt.mode ? '✓' : undefined,
+                  valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                  onSelect: () => setSleepTimer(opt.mode)
+                }))
+              },
+              {
+                icon: RefreshCcw,
+                label: 'A-B Loop & Frame Step',
+                value: abLoopState.a != null ? (abLoopState.b != null ? 'Active' : 'A set') : 'Off',
+                children: [
+                  { label: 'Set Loop Start (A)', onSelect: () => triggerAbLoop('set-a') },
+                  { label: 'Set Loop End (B)', onSelect: () => triggerAbLoop('set-b') },
+                  { label: 'Clear A-B Loop', onSelect: () => triggerAbLoop('clear') },
+                  { label: SUPPORTS.keybinds ? 'Step Back 1 Frame (,)' : 'Step Back 1 Frame', onSelect: () => stepFrame(-1) },
+                  { label: SUPPORTS.keybinds ? 'Step Forward 1 Frame (.)' : 'Step Forward 1 Frame', onSelect: () => stepFrame(1) }
+                ]
+              },
+              ...(orderedChapters.length ? [{
+                icon: Milestone,
+                label: 'Chapters',
+                value: `${orderedChapters.length}`,
+                children: orderedChapters.map((ch) => ({
+                  label: ch.title.slice(0, 32),
+                  value: toTS(ch.startSec),
+                  valueCSS: 'text-muted font-size-12',
+                  close: true,
+                  onSelect: () => {
+                    seekTo(ch.startSec, 'exact')
+                    showGestureOsd(`Chapter: ${ch.title}`)
+                  }
+                }))
+              }] : []),
+              {
+                icon: Milestone,
+                label: 'Chapter Source',
+                value: $settings.playerChapterSkip === 'embedded' ? 'Video file' : 'AniSkip',
+                children: [
+                  {
+                    label: 'Video file',
+                    value: $settings.playerChapterSkip === 'embedded' ? '✓' : undefined,
+                    valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.playerChapterSkip = 'embedded'; chapters?.useEmbedded() }
+                  },
+                  {
+                    label: 'AniSkip',
+                    value: $settings.playerChapterSkip === 'aniskip' ? '✓' : undefined,
+                    valueCSS: 'text-white font-size-18 font-weight-very-bold',
+                    onSelect: () => { $settings.playerChapterSkip = 'aniskip'; chapters?.load(current, safeduration) }
+                  }
+                ]
+              }
+            ]
+          }] : []),
+          {
+            icon: Settings,
+            label: 'Tools',
+            children: [
+              ...(!externalPlayback ? [{
+                icon: Camera,
+                label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot (Send to PC)' : 'Screenshot',
+                close: true,
+                onSelect: () => takePlayerScreenshot()
+              }] : []),
+              ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
+                icon: Film,
+                label: 'Clip & GIF Recorder [R]',
+                value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
+                close: true,
+                onSelect: () => openClipRecorder()
+              }] : []),
+              {
+                icon: SquarePen,
+                label: 'File Manager',
+                close: true,
+                onSelect: () => { resolvePrompt = false; modal.toggle(modal.FILE_MANAGER) }
+              },
+              ...(!syncplayActive && (!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
+                icon: SquareArrowOutUpRight,
+                label: 'External Player',
+                close: true,
+                onSelect: () => setCurrent(current, true)
+              }] : []),
+              ...(media?.media?.id && Helper.keepsList() ? [{
+                icon: Star,
+                label: 'Rate Series',
+                close: true,
+                onSelect: () => openSeriesRatingScreen(true)
+              }] : []),
+              {
+                icon: Info,
+                label: 'Transfer stats',
+                value: $settings.playerTorrentStats !== false ? 'On' : 'Off',
+                onSelect: () => { $settings.playerTorrentStats = $settings.playerTorrentStats === false }
+              }
+            ]
+          },
+          {
+            icon: List,
+            label: 'Stats',
+            value: $stats ? 'On' : 'Off',
+            onSelect: () => toggleStats()
+          }
+        ]}>
+        <span class='icon text-white ctrl d-flex align-items-center h-full' title='Player Settings'>
+          <EllipsisVertical size='2.5rem' strokeWidth={2.5} />
+        </span>
+      </NestedDropdown>
       {#if syncplayActive && !miniplayer}
         <button data-focus-tier='pill'
           type='button'
@@ -5866,6 +5424,11 @@
           {/if}
         </button>
       {/if}
+      {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && !miniplayer && !externalPlayback}
+        <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Lock Screen Touches' use:click={() => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }}>
+          <Lock size='2rem' strokeWidth={2.2} />
+        </span>
+      {/if}
       {#if SUPPORTS.isAndroid ? !SUPPORTS.isTV : ('pictureInPictureEnabled' in document)}
         <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Popout Window [P]' data-name='togglePopout' use:click={togglePopout}>
           {#if $pictureInPicture}
@@ -5884,6 +5447,481 @@
       </span>
     </div>
   </div>
+  {#if quickActionsOpen && !miniplayer && !externalPlayback}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
+      <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
+        <div class='d-flex align-items-center justify-content-between mb-10'>
+          <strong class='font-size-16 text-white'>Quick Actions</strong>
+          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Quick Actions' on:click={closeQuickActions}>
+            <X size='1.6rem' />
+          </button>
+        </div>
+        <div class='qa-section-label'>Audio</div>
+        <div class='quick-actions-grid'>
+          <button data-focus-tier='none' type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
+            <ListMusic size='2rem' />
+            <span class='qa-title'>Audio Track</span>
+            <span class='qa-val'>{audioTracks.length ? `${audioTracks.findIndex((t) => t.selected) + 1}/${audioTracks.length}` : 'Default'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
+            <Moon size='2rem' />
+            <span class='qa-title'>Night Mode</span>
+            <span class='qa-val'>{AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
+            <Volume2 size='2rem' />
+            <span class='qa-title'>5.1 Dialogue Boost</span>
+            <span class='qa-val'>{$settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$volume.boosted && $volume.gain > 1} on:click={() => {
+            const pct = volume.cycleBoost(media)
+            showGestureOsd(pct <= 100 ? 'Volume Boost: Off' : `Volume Boost: ${pct}%`)
+          }}>
+            <SlidersVertical size='2rem' />
+            <span class='qa-title'>Volume Boost</span>
+            <span class='qa-val'>{($volume.boosted && $volume.gain > 1) ? `${$volume.effectivePercent}%` : 'Off'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
+            <Volume1 size='2rem' />
+            <span class='qa-title'>Channel Mix</span>
+            <span class='qa-val'>{AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
+            <SlidersVertical size='2rem' />
+            <span class='qa-title'>Equalizer</span>
+            <span class='qa-val'>{AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat'}</span>
+          </button>
+        </div>
+        <div class='qa-section-label'>Video</div>
+        <div class='quick-actions-grid'>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
+            const order = playerShaderMenuPresets.map((p) => p.id)
+            const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
+            const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
+            selectPlayerShader(next)
+          }}>
+            <Sparkles size='2rem' />
+            <span class='qa-title'>Enhancement</span>
+            <span class='qa-val'>{activeShaderDisplay}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={compareOriginalShader} on:click={() => toggleCompareOriginal()}>
+            <Eye size='2rem' />
+            <span class='qa-title'>Compare</span>
+            <span class='qa-val'>{compareOriginalShader ? 'Showing Original' : 'Enhanced'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
+            <Proportions size='2rem' />
+            <span class='qa-title'>Zoom &amp; Aspect</span>
+            <span class='qa-val'>{ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
+            <Sun size='2rem' />
+            <span class='qa-title'>HDR Tone-Map</span>
+            <span class='qa-val'>{TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
+            $settings.playerDeband = !$settings.playerDeband
+            showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`)
+          }}>
+            <Contrast size='2rem' />
+            <span class='qa-title'>Deband Video</span>
+            <span class='qa-val'>{$settings.playerDeband ? 'On' : 'Off'}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
+            const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
+            $settings.playerHwdecMode = next
+            showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
+          }}>
+            <Cpu size='2rem' />
+            <span class='qa-title'>Decoding</span>
+            <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
+          </button>
+          {#if !SUPPORTS.isAndroid}
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
+              $settings.playerSmoothMotion = !$settings.playerSmoothMotion
+              showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`)
+            }}>
+              <Film size='2rem' />
+              <span class='qa-title'>Smooth Motion</span>
+              <span class='qa-val'>{$settings.playerSmoothMotion ? 'On' : 'Off'}</span>
+            </button>
+          {/if}
+          {#if SUPPORTS.isAndroid}
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
+              $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false
+              showGestureOsd(`Match Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`)
+            }}>
+              <Tv size='2rem' />
+              <span class='qa-title'>Match Refresh Rate</span>
+              <span class='qa-val'>{$settings.playerMatchFrameRate !== false ? 'On' : 'Off'}</span>
+            </button>
+          {/if}
+        </div>
+        <div class='qa-section-label'>Playback &amp; Tools</div>
+        <div class='quick-actions-grid'>
+          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
+            <Captions size='2rem' />
+            <span class='qa-title'>Subtitles</span>
+            <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
+            const order = ['off', 'episode', 15, 30, 45, 60]
+            const next = order[(order.indexOf(sleepTimerMode) + 1) % order.length]
+            setSleepTimer(next)
+          }}>
+            <Timer size='2rem' />
+            <span class='qa-title'>Sleep Timer</span>
+            <span class='qa-val'>{sleepTimerLabel}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) - 0.1).toFixed(1)))}>
+            <ClockArrowDown size='2rem' />
+            <span class='qa-title'>Sub Delay -0.1s</span>
+            <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) + 0.1).toFixed(1)))}>
+            <ClockArrowUp size='2rem' />
+            <span class='qa-title'>Sub Delay +0.1s</span>
+            <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
+          </button>
+          {#if drawerEpisodes.length}
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
+              <ListOrdered size='2rem' />
+              <span class='qa-title'>Episodes</span>
+              <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
+            </button>
+          {/if}
+          {#if orderedChapters.length}
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
+              <Milestone size='2rem' />
+              <span class='qa-title'>Chapters</span>
+              <span class='qa-val'>{activeChapterIndex >= 0 ? orderedChapters[activeChapterIndex].title : `${orderedChapters.length} chapters`}</span>
+            </button>
+          {/if}
+          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
+            <Camera size='2rem' />
+            <span class='qa-title'>Screenshot</span>
+            <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'Send to PC' : ($settings.screenshotIncludeSubs === false ? 'No subs' : 'With subs')}</span>
+          </button>
+          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
+            <ScreenShare size='2rem' />
+            <span class='qa-title'>Clean Shot</span>
+            <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : (SUPPORTS.keybinds ? 'No subtitles [Z]' : 'No subtitles')}</span>
+          </button>
+          {#if !SUPPORTS.isAndroid}
+            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
+              <Film size='2rem' />
+              <span class='qa-title'>Clip / GIF</span>
+              <span class='qa-val'>{clipMarkingLive ? 'Recording IN...' : 'MP4 / GIF [R]'}</span>
+            </button>
+          {/if}
+          {#if activeSubId !== 'no'}
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
+              <Copy size='2rem' />
+              <span class='qa-title'>Copy Sub Line</span>
+              <span class='qa-val'>{SUPPORTS.keybinds ? '[K]' : 'To clipboard'}</span>
+            </button>
+          {/if}
+          {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
+            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
+              <Send size='2rem' />
+              <span class='qa-title'>Continue on TV</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+  {#if episodeDrawerOpen && !miniplayer}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+    <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
+      <div class='episode-drawer d-flex flex-column' in:drawerSlide|global={{ side: 'right', duration: 260 }} out:drawerSlide|global={{ side: 'right', duration: 200, out: true }}>
+        <div class='episode-drawer-head d-flex align-items-center justify-content-between pb-10 mb-10'>
+          <div class='mw-0'>
+            <strong class='font-size-16 text-white d-block text-truncate'>{media?.title || media?.media?.title?.userPreferred || (drawerTab === 'chapters' ? 'Chapters' : 'Episodes')}</strong>
+            <span class='font-size-12 text-muted'>
+              {#if drawerTab === 'chapters'}
+                {orderedChapters.length} chapter{orderedChapters.length === 1 ? '' : 's'}
+              {:else}
+                {drawerEpisodes.length} episode{drawerEpisodes.length === 1 ? '' : 's'}
+              {/if}
+            </span>
+          </div>
+          <button type='button' class='btn pl-btn-quiet btn-sm btn-square flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
+            <X size='1.6rem' />
+          </button>
+        </div>
+        {#if drawerEpisodes.length && orderedChapters.length}
+          <div class='d-flex mb-10' style='gap: 0.45rem;'>
+            <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
+              Episodes ({drawerEpisodes.length})
+            </button>
+            <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
+              Chapters ({orderedChapters.length})
+            </button>
+          </div>
+        {/if}
+        <div class='episode-drawer-list d-flex flex-column flex-grow-1 overflow-y-auto' style='gap: 0.45rem;'>
+          {#key drawerTab}
+          <div class='d-flex flex-column' style:gap='0.45rem' in:scrimFade|global={{ duration: 140 }}>
+          {#if drawerTab === 'chapters' && orderedChapters.length}
+            {#each orderedChapters as ch, idx (ch.index)}
+              <button data-focus-tier='none'
+                type='button'
+                class='episode-row d-flex align-items-center justify-content-between text-left'
+                class:ep-active={idx === activeChapterIndex}
+                data-dpad-entry={idx === activeChapterIndex && SUPPORTS.isTV ? '' : undefined}
+                on:click={() => { seekTo(ch.startSec, 'exact'); showGestureOsd(`Chapter: ${ch.title}`); closeEpisodeDrawer() }}
+              >
+                <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
+                  <span class='ep-num flex-shrink-0'>{toTS(ch.startSec)}</span>
+                  <span class='font-size-13 text-truncate'>{ch.title}</span>
+                </div>
+                {#if idx === activeChapterIndex}
+                  <span class='pl-chip pl-chip-active font-size-10 flex-shrink-0'>Now</span>
+                {/if}
+              </button>
+            {/each}
+          {:else}
+            {#each drawerEpisodes as item (item.key)}
+              <button data-focus-tier='none'
+                type='button'
+                class='episode-row d-flex align-items-center justify-content-between text-left'
+                class:ep-active={item.active}
+                data-dpad-entry={item.active && SUPPORTS.isTV ? '' : undefined}
+                on:click={() => selectDrawerEpisode(item)}
+              >
+                <div class='d-flex align-items-center mw-0' style='gap: 0.7rem;'>
+                  <span class='ep-num flex-shrink-0'>Ep {item.ep}</span>
+                  <span class='font-size-13 text-truncate'>{item.title}</span>
+                </div>
+                <div class='d-flex align-items-center flex-shrink-0' style='gap: 0.4rem;'>
+                  {#if item.onPc}
+                    <span class='pl-chip font-size-10'>Ready</span>
+                  {/if}
+                  {#if item.active}
+                    <span class='pl-chip pl-chip-active font-size-10'>Playing</span>
+                  {:else if item.watched}
+                    <CheckCircle2 size='1.4rem' class='text-success' />
+                  {/if}
+                </div>
+              </button>
+            {/each}
+          {/if}
+          </div>
+          {/key}
+        </div>
+      </div>
+    </div>
+  {/if}
+  {#if seriesRateOpen && !miniplayer && media?.media}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Rate Completed Series' on:click|self={closeSeriesRatingScreen}>
+      <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
+        <div class='d-flex align-items-center justify-content-between w-full mb-10'>
+          <span class='pl-chip pl-chip-success font-size-12 px-10 py-5'>Series Completed</span>
+          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
+            <X size='1.6rem' />
+          </button>
+        </div>
+        {#if media.media.coverImage?.large || media.media.coverImage?.medium}
+          <img
+            src={media.media.coverImage.large || media.media.coverImage.medium}
+            alt={anilistClient.title(media.media)}
+            class='series-rate-poster mb-10'
+          />
+        {/if}
+        <h4 class='font-weight-bold text-white mb-15 text-truncate mw-full'>{anilistClient.title(media.media)}</h4>
+        <div class='series-stars-row d-flex align-items-center justify-content-center flex-wrap mb-10' role='radiogroup' aria-label='Score from 1 to 10 stars'>
+          {#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as starVal (starVal)}
+            {@const filled = (seriesRateHover || seriesRateStars) >= starVal}
+            <button data-focus-tier='pill'
+              type='button'
+              class='series-star-btn'
+              class:star-filled={filled}
+              role='radio'
+              aria-checked={seriesRateStars === starVal}
+              aria-label={`${starVal} of 10 stars`}
+              data-dpad-entry={starVal === (seriesRateStars || 8) && SUPPORTS.isTV ? '' : undefined}
+              on:mouseenter={() => { seriesRateHover = starVal }}
+              on:mouseleave={() => { seriesRateHover = 0 }}
+              on:focus={() => { seriesRateHover = starVal }}
+              on:blur={() => { seriesRateHover = 0 }}
+              on:click={() => { seriesRateStars = starVal }}
+            >
+              <Star size='2.2rem' fill={filled ? 'currentColor' : 'none'} />
+              <span class='font-size-10'>{starVal}</span>
+            </button>
+          {/each}
+        </div>
+        <div class='font-size-14 font-weight-semi-bold text-white mb-15'>
+          {SERIES_SCORE_LABELS[seriesRateHover || seriesRateStars] || SERIES_SCORE_LABELS[0]}
+        </div>
+        <div class='d-flex flex-wrap align-items-center justify-content-center mb-15 font-size-12 text-muted' style='gap: 0.75rem;'>
+          <span class='pl-chip px-10 py-5'>Completed: {seriesCompletedTodayLabel}</span>
+          {#if media.media.episodes}
+            <span class='pl-chip px-10 py-5'>Episodes: {media.media.episodes} / {media.media.episodes}</span>
+          {/if}
+        </div>
+        <div class='d-flex align-items-center justify-content-center w-full' style='gap: 0.85rem;'>
+          <button type='button' class='ui-btn ui-btn-primary px-20' disabled={seriesRateSaving} on:click={saveSeriesRating}>
+            {seriesRateSaving ? 'Saving...' : (seriesRateStars > 0 ? `Save ${seriesRateStars}/10 & Complete` : 'Mark Completed')}
+          </button>
+          <button type='button' class='btn pl-btn-quiet px-15' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
+            Skip
+          </button>
+        </div>
+        {#if nextSequelMedia}
+          <div class='sequel-card d-flex align-items-center justify-content-between w-full mt-15 text-left'>
+            <div class='d-flex align-items-center mw-0' style='gap: 0.9rem;'>
+              {#if nextSequelMedia.coverImage?.medium || nextSequelMedia.coverImage?.large}
+                <img src={nextSequelMedia.coverImage.medium || nextSequelMedia.coverImage.large} alt='' class='sequel-thumb flex-shrink-0' />
+              {/if}
+              <div class='mw-0'>
+                <div class='font-size-11 text-muted font-weight-bold text-uppercase'>Up Next: Sequel</div>
+                <div class='font-size-14 font-weight-bold text-white text-truncate'>{anilistClient.title(nextSequelMedia)}</div>
+                <div class='font-size-12 text-muted'>
+                  {nextSequelMedia.format || 'ANIME'}{#if nextSequelMedia.episodes} · {nextSequelMedia.episodes} eps{/if}{#if nextSequelMedia.status === 'NOT_YET_RELEASED'} · Upcoming{/if}
+                </div>
+              </div>
+            </div>
+            <button type='button' class='ui-btn ui-btn-primary ui-btn-sm flex-shrink-0' on:click={startNextSequel}>
+              <span>{nextSequelMedia.status === 'NOT_YET_RELEASED' ? 'View Sequel' : 'Start Sequel'}</span>
+              <ArrowRight size='1.4rem' />
+            </button>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#if clipRecorderOpen && !SUPPORTS.isAndroid && !miniplayer}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Clip and GIF Recorder' on:click|self={closeClipRecorder}>
+      <div class='clip-recorder-card d-flex flex-column' in:modalPop|global={{ duration: 200 }} out:modalPop|global={{ duration: 150, out: true }}>
+        <div class='d-flex align-items-center justify-content-between mb-10'>
+          <div class='d-flex align-items-center' style='gap: 0.6rem;'>
+            <Film size='1.9rem' class='text-white' />
+            <strong class='text-white' style='font-size: 1.7rem;'>Clip &amp; GIF Recorder</strong>
+          </div>
+          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
+            <X size='1.6rem' />
+          </button>
+        </div>
+        {#if !$settings.clipRecorderEnabled || !clipEngineInstalled}
+          <div class='d-flex flex-column' style='gap: 1rem;'>
+            <div class='font-size-13 text-muted' style='line-height: 1.5;'>
+              Downloads the Clip Maker add-on (~45 MB). Turn it off in Settings &gt; Player to remove it.
+            </div>
+            {#if clipEngineInstalling}
+              <div class='d-flex flex-column' style='gap: 0.45rem;'>
+                <div class='font-size-12 text-white font-weight-semi-bold'>
+                  {clipEnginePercent >= 99 ? 'Finishing setup...' : `Downloading Clip Maker add-on... ${clipEnginePercent}%`}
+                </div>
+                <div class='clip-install-bar'>
+                  <div class='clip-install-bar-fill' style='width: {Math.max(5, clipEnginePercent)}%;'></div>
+                </div>
+              </div>
+            {/if}
+            {#if clipEngineError}
+              <div class='font-size-12 text-danger'>{clipEngineError}</div>
+            {/if}
+            <div class='d-flex align-items-center justify-content-end pt-10 clip-foot-sep' style='gap: 0.65rem;'>
+              <button type='button' class='btn pl-btn-quiet btn-sm' on:click={closeClipRecorder}>Not now</button>
+              <button type='button' class='ui-btn ui-btn-primary ui-btn-sm px-15' disabled={clipEngineInstalling} on:click={enableAndInstallClipMaker}>
+                {clipEngineInstalling ? 'Downloading...' : 'Enable & Download Clip Maker'}
+              </button>
+            </div>
+          </div>
+        {:else}
+        <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.45rem;'>
+          <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
+          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
+          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
+          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
+          {#if abLoopState.a != null && abLoopState.b != null}
+            <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
+          {/if}
+        </div>
+        <div class='clip-bounds-grid mb-10'>
+          <div class='clip-bound-box'>
+            <div class='d-flex align-items-center justify-content-between mb-5'>
+              <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
+              <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
+            </div>
+            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
+              <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
+            </div>
+          </div>
+          <div class='clip-bound-box'>
+            <div class='d-flex align-items-center justify-content-between mb-5'>
+              <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
+              <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
+            </div>
+            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
+              <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
+              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
+            </div>
+          </div>
+        </div>
+        <div class='d-flex flex-wrap align-items-center justify-content-between mb-10' style='gap: 0.75rem;'>
+          <div class='d-flex align-items-center' style='gap: 0.4rem;'>
+            <span class='font-size-12 text-muted mr-5'>Format:</span>
+            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
+            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
+            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
+          </div>
+          <div class='custom-checkbox d-flex align-items-center mb-0'>
+            <input type='checkbox' id='clip-burn-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
+            <label for='clip-burn-subs' class='font-size-13 text-white mb-0 pointer'>Burn in subtitles</label>
+          </div>
+        </div>
+        {#if clipFormat === 'gif'}
+          <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.75rem;'>
+            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+              <span class='font-size-12 text-muted'>Width:</span>
+              {#each [480, 640, 720] as w}
+                <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
+              {/each}
+            </div>
+            <div class='d-flex align-items-center' style='gap: 0.35rem;'>
+              <span class='font-size-12 text-muted'>FPS:</span>
+              {#each [15, 24] as f}
+                <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        <div class='d-flex align-items-center justify-content-between flex-wrap pt-10 clip-foot-sep' style='gap: 0.65rem;'>
+          <div class='font-size-12 text-muted'>
+            Duration: <strong class='text-white'>{Math.max(0, Number(clipEndSec) - Number(clipStartSec)).toFixed(1)}s</strong>
+            {#if clipFormat === 'gif' && (Number(clipEndSec) - Number(clipStartSec)) > 30}
+              <span class='text-warning ml-5'>(GIF capped at 30s)</span>
+            {/if}
+          </div>
+          <div class='d-flex align-items-center' style='gap: 0.55rem;'>
+            <button type='button' class='btn pl-btn-quiet btn-sm d-inline-flex align-items-center' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
+              <FolderOpen size='1.4rem' class='mr-5' />Open Folder
+            </button>
+            {#if clipExporting}
+              <button type='button' class='ui-btn ui-btn-danger ui-btn-sm' on:click={cancelClipExport}>Cancel Export</button>
+            {:else}
+              <button type='button' class='ui-btn ui-btn-primary ui-btn-sm px-15' disabled={Number(clipEndSec) <= Number(clipStartSec) + 0.2} on:click={runClipExport}>
+                Export {clipFormat.toUpperCase()}
+              </button>
+            {/if}
+          </div>
+        </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
 </div>
 <SyncplayOverlay mode='panel' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
 <OnlineLobbyPanel bind:open={lobbyPanelOpen} {miniplayer} {isFullscreen} bind:unreadCount={lobbyUnread} />
@@ -6222,6 +6260,11 @@
     display: none;
   }
 
+  .middle.player-menu-open .ctrl,
+  .middle.player-menu-open .skip {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
   .middle .ctrl {
     font-size: 4rem;
     z-index: 3;
@@ -6271,7 +6314,7 @@
     color: hsla(var(--white-color-hsl), 0.92);
     font-variant-numeric: tabular-nums;
   }
-  :fullscreen {
+  :global(html:not(.mpv-transparent-surface)) :fullscreen {
     background: var(--black-color) !important;
   }
 
@@ -6318,9 +6361,38 @@
     background: linear-gradient(to top, hsla(var(--black-color-hsl), 0.8), hsla(var(--black-color-hsl), 0.6) 25%, hsla(var(--black-color-hsl), 0.4) 50%, hsla(var(--black-color-hsl), 0.1) 75%, transparent);
     transition: 0.2s opacity ease 0s;
   }
+  .bottom.player-menu-open {
+    z-index: 70 !important;
+  }
   .top {
     background: linear-gradient(to bottom, hsla(var(--black-color-hsl), 0.8), hsla(var(--black-color-hsl), 0.4) 25%, hsla(var(--black-color-hsl), 0.2) 50%, hsla(var(--black-color-hsl), 0.1) 75%, transparent);
     transition: 0.2s opacity ease 0s;
+  }
+  :global(:root.phone) .top.player-menu-open {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  .top-bar-grid {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+  }
+  .top-bar-grid.has-top-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: 1.2rem;
+  }
+  .top-title-slot {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .top-stats-slot {
+    position: relative;
+    grid-column: 2;
+    justify-self: center;
+    min-width: 0;
   }
   .mb-50 {
     margin-bottom: 5rem !important;
@@ -6725,15 +6797,22 @@
     }
   }
 
-  @media (max-width: 60rem) {
-    .d-title {
-      display: block !important;
-      max-width: none !important;
-      grid-row: unset !important;
-      grid-column: unset !important;
+  @media (max-width: 575px) {
+    .top-bar-grid.has-top-title {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
     }
-    .d-filler {
-      display: flex !important;
+    .top-stats-slot {
+      order: -1;
+      width: 100%;
+      justify-content: center;
+    }
+    .top-title-slot {
+      order: 1;
+      padding-left: 0 !important;
+      width: 100%;
     }
     .player-prompt {
       margin-top: 5.8rem;
@@ -6804,50 +6883,68 @@
   :global(:root.phone:not(.tv)) .mini-minimize {
     margin-right: 5.8rem !important;
   }
-  /* Phone HUD ergonomics: prevent bottom bar right-edge clipping, keep >= 36px touch targets, and respect safe areas across overlays. */
+  /* Phone HUD ergonomics: clean left-timestamp / right-controls spacing, >= 38px touch targets, and centered transport controls. */
+  :global(:root.phone:not(.tv)) .middle .mb-50 {
+    margin-bottom: 0 !important;
+  }
+  :global(:root.phone:not(.tv)) .top-title-slot {
+    padding-left: 0 !important;
+  }
+  :global(:root.phone:not(.tv)) .top-title-slot .font-scale-23 {
+    font-size: 16px !important;
+    line-height: 1.25;
+  }
+  :global(:root.phone:not(.tv)) .top-title-slot .font-scale-16 {
+    font-size: 12px !important;
+    line-height: 1.3;
+  }
   :global(:root.phone:not(.tv)) .player-bottom-row {
     overflow-x: auto;
     overflow-y: hidden;
     align-items: center;
+    gap: 4px;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  @media (max-width: 400px) {
+  @media (max-width: 420px) {
+    :global(:root.phone:not(.tv)) .player-bottom-row {
+      gap: 2px;
+    }
     :global(:root.phone:not(.tv)) .player-bottom-row .phone-compact-hide {
       display: none !important;
     }
     :global(:root.phone:not(.tv)) .player-bottom-row .ts {
-      font-size: 11px !important;
-      padding: 0 2px !important;
-      margin-right: auto !important;
+      font-size: 11.5px !important;
+      padding: 0 4px 0 0 !important;
     }
     :global(:root.phone:not(.tv)) .player-bottom-row .icon {
       padding: 6px 4px;
       margin: 0 !important;
+      min-width: 36px;
+      min-height: 36px;
     }
   }
   :global(:root.phone:not(.tv)) .player-bottom-row::-webkit-scrollbar {
     display: none;
   }
   :global(:root.phone:not(.tv)) .player-bottom-row .icon {
-    padding: 6px 5px;
-    margin: 0 1px !important;
-    min-width: 36px;
-    min-height: 36px;
+    padding: 7px 6px;
+    margin: 0 !important;
+    min-width: 38px;
+    min-height: 38px;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
   :global(:root.phone:not(.tv)) .player-bottom-row .icon :global(svg) {
-    width: 20px;
-    height: 20px;
+    width: 21px;
+    height: 21px;
   }
   :global(:root.phone:not(.tv)) .player-bottom-row .ts {
     font-size: 1.3rem !important;
     margin-left: 0 !important;
-    margin-right: 4px !important;
     padding-left: 0 !important;
-    padding-right: 0 !important;
+    padding-right: 8px !important;
     flex-shrink: 0;
   }
   :global(:root.phone:not(.tv)) .status-pill {
@@ -6902,6 +6999,9 @@
     flex-wrap: wrap;
   }
   @media (max-height: 500px) {
+    .middle .mb-50 {
+      margin-bottom: 0 !important;
+    }
     .empty-stage {
       padding: max(10px, var(--safe-area-top, 0px)) 16px max(10px, var(--safe-area-bottom, 0px));
     }
@@ -7278,6 +7378,7 @@
     right: 0;
     bottom: 0;
     left: 0;
+    z-index: 80 !important;
     background: hsla(var(--black-color-hsl), 0.68);
     backdrop-filter: blur(6px);
   }
@@ -7285,6 +7386,9 @@
     width: min(56rem, calc(100% - 3rem));
     max-height: calc(100% - 3rem);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     background: var(--dark-color-light);
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     border-radius: 0.75rem;
@@ -7348,16 +7452,22 @@
     right: 0;
     bottom: 0;
     left: 0;
+    z-index: 80 !important;
     background: hsla(var(--black-color-hsl), 0.56);
     backdrop-filter: blur(4px);
   }
   .episode-drawer {
-    width: min(35rem, 90vw);
+    width: min(36rem, 88vw);
     height: 100%;
     background: var(--dark-color-light);
     border-left: 1px solid hsla(var(--white-color-hsl), 0.1);
     padding: 1.4rem;
     box-shadow: -12px 0 36px hsla(var(--black-color-hsl), 0.6);
+  }
+  .episode-drawer-list {
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
   }
   .episode-drawer-head {
     border-bottom: 1px solid hsla(var(--white-color-hsl), 0.08);

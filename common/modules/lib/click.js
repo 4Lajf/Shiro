@@ -118,9 +118,12 @@ export function click(node, cb = noop) {
   node.addEventListener('pointerleave', e => {
     e.stopPropagation()
   })
-  if (!SUPPORTS.isAndroid) {
+  if (!SUPPORTS.isAndroid || SUPPORTS.isTV) {
     node.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
+        const tag = String(node.tagName || '').toUpperCase()
+        // Native interactive tags already synthesize click on Enter; avoid double-firing on TV remotes.
+        if (SUPPORTS.isTV && (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) return
         e.preventDefault()
         e.stopPropagation()
         cb(e)

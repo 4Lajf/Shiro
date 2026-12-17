@@ -284,7 +284,7 @@
     cursor: default;
     animation: note-scrim-in .15s ease;
   }
-  /* Aligned with Shiru's Design Canvas (docs/design-canvas.md) and Scoring.svelte / DialogShell.svelte:
+  /* Aligned with Shiru's Design Canvas (docs/03 - Design System/Design Canvas.md) and Scoring.svelte / DialogShell.svelte:
      --dark-color-light modal surface, recessed --dark-color inputs, outline-less rounded-rectangle buttons, plain fills. */
   .note-dialog {
     position: relative;

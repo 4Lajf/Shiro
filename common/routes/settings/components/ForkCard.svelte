@@ -5,10 +5,13 @@
    */
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import { click } from '@/modules/lib/click.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { FORK_NOTICE } from '@/modules/forkNoticeCore.js'
   import { openOriginalSupport } from '@/modules/forkNotice.js'
 </script>
 
 <SettingCard title={FORK_NOTICE.cardTitle} description={`${FORK_NOTICE.title}. ${FORK_NOTICE.text}`}>
-  <button type='button' class='ui-btn ui-btn-primary' use:click={openOriginalSupport}><span>{FORK_NOTICE.support}</span></button>
+  {#if !SUPPORTS.isTV}
+    <button type='button' class='ui-btn ui-btn-primary' use:click={openOriginalSupport}><span>{FORK_NOTICE.support}</span></button>
+  {/if}
 </SettingCard>

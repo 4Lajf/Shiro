@@ -18,7 +18,7 @@
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { COMMON } from '@/modules/bridge.js'
+import { COMMON, ANDROID } from '@/modules/bridge.js'
 
 /** The question on screen, if any: `done(proceed)` closes it; `true` lets the waiting download proceed, `false` cancels it. */
 export const folderQuestion = writable(/** @type {{ done: (proceed?: boolean) => void } | null} */ (null))
@@ -161,6 +161,10 @@ export function dismissFolderQuestion () {
 export async function pickDownloadFolder () {
   const { path, cancelled = false } = await COMMON.pickFolder('Choose where downloads are saved')
   if (cancelled || !path) return false
+  if (SUPPORTS.isAndroid && typeof ANDROID?.requestFileAccess === 'function') {
+    const access = await ANDROID.requestFileAccess().catch(() => ({ granted: false }))
+    if (!access?.granted) return false
+  }
   setDownloadFolder(path)
   return true
 }

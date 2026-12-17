@@ -199,11 +199,11 @@
           </p>
           <button
             type='button'
-            class='cont-button btn btn-lg btn-secondary w-250 mw-full text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mt-10'
+            class='cont-button ui-btn ui-btn-primary ui-btn-lg w-250 mw-full mt-10'
             use:click={continueAnyway}
           >
-            <Play class='mr-10' fill='currentColor' size='1.6rem' />
-            Continue anyway
+            <Play fill='currentColor' size='1.6rem' />
+            <span>Continue anyway</span>
           </button>
         </div>
       {/if}

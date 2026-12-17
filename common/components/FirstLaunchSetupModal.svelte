@@ -192,7 +192,7 @@
   $: isKit = !!kit
   $: supportsHost = kit ? (kit.supportsHost ?? (kit.showFolderRow ?? true)) : (REMOTE_HOST.supported && !SUPPORTS.isAndroid)
   $: showTitleLangRow = kit ? (kit.showTitleLangRow ?? true) : !Helper.isAniAuth()
-  $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isAndroid
+  $: showFolderRow = kit ? (kit.showFolderRow ?? true) : !SUPPORTS.isTV
   $: showAutoGrabRow = kit ? (kit.showAutoGrabRow ?? true) : KEEPS_DOWNLOAD_RECORDS
   $: showStartupRow = kit ? (kit.showStartupRow ?? (kit.showFolderRow ?? true)) : (!SUPPORTS.isAndroid && loginItemSupported)
   $: showClipRecorderRow = kit ? (kit.showClipRecorderRow ?? (kit.showFolderRow ?? true)) : !SUPPORTS.isAndroid
@@ -507,6 +507,9 @@
     }
     pickingFolder = true
     try {
+      if (SUPPORTS.isAndroid && typeof ANDROID.requestFileAccess === 'function') {
+        await ANDROID.requestFileAccess().catch(() => {})
+      }
       const res = await COMMON.pickFolder('Choose where downloads are saved')
       if (!res?.cancelled && res?.path) {
         chosenFolder = String(res.path).trim()
@@ -859,6 +862,7 @@
         : {}),
       keepsDownloadRecords: KEEPS_DOWNLOAD_RECORDS,
       isAndroid: SUPPORTS.isAndroid,
+      isTV: SUPPORTS.isTV,
       relaunch: isRelaunch
     })
 
@@ -1460,12 +1464,12 @@
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Connect to another media server or NAS</div>
                     <div class='setup-row-desc'>
-                      {clientToken ? `Paired to ${clientUrl || 'remote server'}.` : 'Optional: pair this PC as a client to another Shiru PC or custom Shiru server.'}
+                      {clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? `Configured for ${clientUrl || 'remote server'}.` : 'Optional: connect this PC to another Shiru PC, Jellyfin, Emby, Plex, or WebDAV server.'}
                     </div>
                   </div>
                   <button data-focus-tier='pill' type='button' class='setup-folder-btn' on:click={() => { showConnectOtherOnPc = !showConnectOtherOnPc }}>
                     <Link2 size='1.4rem' />
-                    <span>{showConnectOtherOnPc ? 'Hide' : (clientToken ? 'Manage' : 'Add server')}</span>
+                    <span>{showConnectOtherOnPc ? 'Hide' : (clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim()) ? 'Manage' : 'Add server')}</span>
                   </button>
                 </div>
 
@@ -1476,6 +1480,15 @@
                         <Wifi size='1.45rem' />
                         <span>{discoveringBusy ? 'Searching…' : 'Discover on Wi-Fi'}</span>
                       </button>
+                      <div class='setup-inline-control'>
+                        <SelectMenu
+                          variant='control'
+                          class='bg-dark w-full'
+                          label='Server type'
+                          options={SERVER_MODE_OPTIONS}
+                          bind:value={clientMode}
+                        />
+                      </div>
                       {#if discoveredServers.length}
                         <div class='setup-discovered-list'>
                           {#each discoveredServers as srv (srv.url)}
@@ -1487,11 +1500,33 @@
                       {/if}
                     </div>
                     <div class='setup-connect-fields'>
-                      <input type='url' class='setup-input' placeholder='http://192.168.1.50:8789' bind:value={clientUrl} />
-                      <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
-                        <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                      <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
+                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
+                        <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
                       </button>
+                      {#if clientMode === 'pc'}
+                        <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
+                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
+                          <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                        </button>
+                      {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
+                        <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
+                        <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
+                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
+                          <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
+                        </button>
+                      {:else if modeSupportsBasicAuth(clientMode)}
+                        <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
+                        <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
+                      {:else}
+                        <input type='password' class='setup-input' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
+                      {/if}
+                      {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
+                        <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
+                          <RefreshCw size='1.35rem' />
+                          <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
+                        </button>
+                      {/if}
                     </div>
                   </div>
                 {/if}
@@ -1678,6 +1713,17 @@
                 <div class='setup-seg' role='radiogroup' aria-label='Sync library and watch progress'>
                   <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenSyncProfile} class='seg-opt' class:active={!chosenSyncProfile} on:click={() => { chosenSyncProfile = false }}>Off</button>
                   <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenSyncProfile} class='seg-opt' class:active={chosenSyncProfile} on:click={() => { chosenSyncProfile = true }}>On</button>
+                </div>
+              </div>
+
+              <div class='setup-card-row'>
+                <div class='setup-row-text'>
+                  <div class='setup-row-title'>Local network library sync</div>
+                  <div class='setup-row-desc'>Automatically sync your on-device library and progress with other Shiru devices on the same Wi-Fi without manual pairing.</div>
+                </div>
+                <div class='setup-seg' role='radiogroup' aria-label='Local network library sync'>
+                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={!chosenLanLibrarySync} class='seg-opt' class:active={!chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = false }}>Off</button>
+                  <button data-focus-tier='pill' type='button' role='radio' aria-checked={chosenLanLibrarySync} class='seg-opt' class:active={chosenLanLibrarySync} on:click={() => { chosenLanLibrarySync = true }}>On</button>
                 </div>
               </div>
 

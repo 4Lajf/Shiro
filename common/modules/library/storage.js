@@ -23,22 +23,29 @@ export function formatBytes (bytes) {
  * @param {{ files?: Array<{ path?: string, size?: number }> }} card
  */
 export function showBytes (card) {
-  return (card?.files || []).reduce((sum, f) => sum + (Number(f?.size) || 0), 0)
+  const disk = (card?.files || []).reduce((sum, f) => sum + (Number(f?.size) || 0), 0)
+  return disk > 0 ? disk : (Number(card?.torrentBytes) || 0)
 }
 
 /**
  * Everything the Library's shows hold on disk, each file once (a download shared by two shows is not added twice: coordinator's
- * change 1 to the spec).
- * @param {Array<{ files?: Array<{ path?: string, size?: number }> }>} cards
+ * change 1 to the spec). Falls back to tracked torrent sizes on platforms without a local folder scanner (Android Phone).
+ * @param {Array<{ files?: Array<{ path?: string, size?: number }>, torrentBytes?: number, torrentHashes?: string[] }>} cards
  */
 export function libraryBytes (cards) {
   const seen = new Map()
+  let torrentOnlySum = 0
   for (const card of cards || []) {
-    for (const f of card?.files || []) {
-      if (f?.path && !seen.has(f.path)) seen.set(f.path, Number(f.size) || 0)
+    const files = card?.files || []
+    if (files.length) {
+      for (const f of files) {
+        if (f?.path && !seen.has(f.path)) seen.set(f.path, Number(f.size) || 0)
+      }
+    } else if (Number(card?.torrentBytes) > 0) {
+      torrentOnlySum += Number(card.torrentBytes)
     }
   }
-  let sum = 0
+  let sum = torrentOnlySum
   for (const v of seen.values()) sum += v
   return sum
 }
@@ -73,7 +80,8 @@ export function watchedAndFinished (cards) {
   const out = []
   for (const card of cards || []) {
     const media = card?.media
-    if (!media?.id || !(card.files || []).length) continue
+    const hasLocal = (card?.files || []).length > 0 || (card?.torrentHashes || []).length > 0
+    if (!media?.id || !hasLocal) continue
     if (media.status !== 'FINISHED') continue
     const entry = media.mediaListEntry
     const total = Number(card.total) || Number(media.episodes) || 0

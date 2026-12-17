@@ -152,6 +152,7 @@ export function deleteTimestamp (plan, now = Date.now()) {
     (Number(plan?.updatedAt) || 0) + 1,
     (Number(plan?.nextEpisodeUpdatedAt) || 0) + 1,
     (Number(plan?.groupUpdatedAt) || 0) + 1,
+    (Number(plan?.sharedUpdatedAt) || 0) + 1,
     maxEx + 1
   )
 }
@@ -167,17 +168,29 @@ export function ownerGroupPatch (plan, activeOwner, nextGroup, now = Date.now())
   return { group: want, groupUpdatedAt: nextFieldTimestamp(plan, plan.groupUpdatedAt, now) }
 }
 
+/**
+ * The owner-only `shared` register: lets a group schedule appear across accounts on this device and LAN.
+ * @returns {{ shared: boolean, sharedUpdatedAt: number } | null}
+ */
+export function ownerSharedPatch (plan, activeOwner, nextShared, now = Date.now()) {
+  if (!plan || !activeOwner || plan.owner !== activeOwner) return null
+  const want = Boolean(nextShared)
+  if (want === Boolean(plan.shared)) return null
+  return { shared: want, sharedUpdatedAt: nextFieldTimestamp(plan, plan.sharedUpdatedAt, now) }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Accounts & visibility
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
  * Whether a schedule shows on this device for the account signed in now (`'local'` when signed out, null while the
- * account is still loading). Another named account's schedules stay hidden in v1.
+ * account is still loading). Another named account's schedules stay hidden unless explicitly marked `shared`.
  */
 export function isPlanVisibleOnDevice (plan, activeOwner) {
   if (!plan?.owner) return false
   if (plan.owner === 'local') return true
+  if (plan.shared === true) return true
   if (!activeOwner) return false
   if (activeOwner === 'local') return true
   return plan.owner === activeOwner
@@ -577,22 +590,35 @@ export function walkPlan (plan, { media = null, cursorInfo, nowMs, fromKey, unti
   }
   let missedSlot = null
   pastCandidates.forEach(({ slot, phase, start }, i) => {
+    const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : (slot.span || 1)
+    const ready = readyCountFrom(media, start, maxSpan, totalEps, slot.evalMs, nowMs)
+    const epEnd = start + Math.max(1, ready) - 1
     if (i === pastCandidates.length - 1) {
-      const maxSpan = slot.action === 'partial' && slot.epEnd != null ? slot.epEnd - start + 1 : (slot.span || 1)
-      const ready = readyCountFrom(media, start, maxSpan, totalEps, slot.evalMs, nowMs)
       missedSlot = {
         ...slot,
         phase,
         state: 'missed',
         epStart: start,
-        epEnd: start + Math.max(1, ready) - 1,
+        epEnd,
         readyCount: ready,
         consumed: 0,
         episodeAirsAtMs: episodeAirsAtMs(media, start, nowMs)
       }
       out.push(missedSlot)
     } else {
-      out.push({ ...slot, phase, state: 'superseded', epStart: null, epEnd: null, readyCount: 0, consumed: 0 })
+      out.push({
+        ...slot,
+        phase,
+        state: 'superseded',
+        epStart: null,
+        epEnd: null,
+        readyCount: 0,
+        consumed: 0,
+        isPastMarkable: ready > 0,
+        pastEpStart: start,
+        pastEpEnd: epEnd,
+        pastReadyCount: ready
+      })
     }
   })
 
@@ -640,7 +666,15 @@ export function walkPlan (plan, { media = null, cursorInfo, nowMs, fromKey, unti
     (missedSlot && missedSlot.readyCount > 0 ? missedSlot : null) ||
     out.filter((s) => s.state === 'upcoming' && s.readyCount > 0 && airedNowFor(s)).sort((a, b) => a.sortMs - b.sortMs)[0] ||
     null
-  for (const s of out) s.isMarkable = s === markable
+  for (const s of out) {
+    s.isMarkable = s === markable
+    if (!s.isMarkable && s.state === 'missed' && (Number(s.readyCount) || 0) > 0 && s.epStart != null) {
+      s.isPastMarkable = true
+      s.pastEpStart = s.epStart
+      s.pastEpEnd = s.epEnd ?? s.epStart
+      s.pastReadyCount = s.readyCount
+    }
+  }
 
   out.sort((a, b) => a.sortMs - b.sortMs || a.exKey.localeCompare(b.exKey))
   return { slots: out, cursorAfter: cursor, missedSlot, finished }
@@ -705,9 +739,9 @@ export function projectCalendarRange (o) {
     const info = cursorOf(plan, media) || { cursor: null }
     const noteKey = o.noteKeyOf ? String(o.noteKeyOf(plan, media) || '') : ''
     const walk = walkPlan(plan, { media, cursorInfo: info, nowMs, fromKey: prevWeekKey, untilKey })
-    // Weeks before the previous one show only what was watched.
+    // Weeks before the previous one show watched history plus older missed slots that can still be marked watched.
     const history = fromKey < prevWeekKey
-      ? walkPlan(plan, { media, cursorInfo: { cursor: null }, nowMs, fromKey, untilKey: prevWeekKey }).slots.filter((s) => s.state === 'done' && s.dateKey < prevWeekKey)
+      ? walkPlan(plan, { media, cursorInfo: info, nowMs, fromKey, untilKey: prevWeekKey }).slots.filter((s) => s.dateKey < prevWeekKey && (s.state === 'done' || s.isPastMarkable))
       : []
     const totalEps = totalEpisodesOf(media, plan)
     const missedActive = walk.missedSlot != null
@@ -749,6 +783,10 @@ export function projectCalendarRange (o) {
         airedNow,
         episodeAirsAtMs: s.epStart != null ? episodeAirsAtMs(media, s.epStart, nowMs) : null,
         isMarkable: Boolean(s.isMarkable),
+        isPastMarkable: Boolean(s.isPastMarkable),
+        pastEpStart: s.pastEpStart ?? null,
+        pastEpEnd: s.pastEpEnd ?? null,
+        pastReadyCount: s.pastReadyCount || 0,
         isOtherAccount: Boolean(info.isOtherAccount),
         isLoadingList: Boolean(info.isLoadingList),
         isNotOnList: Boolean(info.isNotOnList),
@@ -884,7 +922,9 @@ export function listProgressTransition ({ plan, media = null, liveProgress, prev
  * @returns {{ visible: boolean, disabled: boolean, reason: string | null }}
  */
 export function markActionState (entry, { activeOwner = null, signedIn = false, isAniAuth = false, viewerId = null, aniListsReady = false, offline = false } = {}) {
-  const visible = Boolean(entry?.isMarkable) && (Number(entry?.readyCount) || 0) > 0
+  const canMarkNow = Boolean(entry?.isMarkable) && (Number(entry?.readyCount) || 0) > 0
+  const canMarkPast = !canMarkNow && Boolean(entry?.isPastMarkable) && (Number(entry?.pastReadyCount ?? entry?.readyCount) || 0) > 0
+  const visible = canMarkNow || canMarkPast
   if (!visible) return { visible: false, disabled: true, reason: null }
   const plan = entry.plan
   if (!plan || plan.progressMode !== 'list') return { visible: true, disabled: false, reason: null }
@@ -894,6 +934,116 @@ export function markActionState (entry, { activeOwner = null, signedIn = false, 
   if (signedIn && offline) return { visible: true, disabled: true, reason: 'Offline' }
   if (isAniAuth && !aniListsReady) return { visible: true, disabled: true, reason: 'Loading…' }
   return { visible: true, disabled: false, reason: null }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Unmatched-file title matching (for 'plan' schedules when a local file wasn't linked to AniList)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Normalize a show or file title for loose alphanumeric comparison. */
+export function normalizeWatchTitle (raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ')
+    .replace(/\.(mkv|mp4|avi|webm|mov|m4v|ts)$/i, '')
+    .replace(/\b(?:s\d{1,2}\s*e\d{1,4}|ep\.?\s*\d{1,4}|episode\s*\d{1,4}|1080p|720p|480p|2160p|4k|x264|x265|hevc|av1|flac|aac|10bit|bluray|bdrip|webrip|web-dl)\b/gi, ' ')
+    .replace(/[^a-z0-9\u3040-\u30ff\u3400-\u9fff]+/g, ' ')
+    .trim()
+}
+
+/**
+ * Extract `{ titleKey, episode, episodeRange }` from an unmatched playback progress record (`name` only).
+ * @param {any} record
+ * @returns {{ titleKey: string, episode: number, episodeRange?: { first: number, last: number } } | null}
+ */
+export function parseUnmatchedProgressRecord (record) {
+  const rawName = String(record?.name || '').trim()
+  if (!rawName) return null
+  const stripped = rawName
+    .replace(/\.(mkv|mp4|avi|webm|mov|m4v|ts)$/i, '')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  let ep = null
+  let episodeRange = null
+  let titlePart = stripped
+
+  // Range: "Title - 01~02" or "Title E01-E02" or "Title S1 E01-02"
+  const rangeMatch = stripped.match(/^(.*?)(?:\s+-\s+|\s+(?:s\d{1,2}\s*)?(?:ep?\.?|episode)\s*)(\d{1,4})\s*(?:~|-|to)\s*(?:e(?:p\.?)?)?(\d{1,4})\b/i)
+  if (rangeMatch) {
+    const first = Number(rangeMatch[2])
+    const last = Number(rangeMatch[3])
+    if (Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last > first && last - first < MAX_EPISODES_PER_SESSION) {
+      titlePart = rangeMatch[1]
+      ep = first
+      episodeRange = { first, last }
+    }
+  }
+  if (ep == null) {
+    const singleMatch = stripped.match(/^(.*?)(?:\s+(?:s\d{1,2}\s*)?(?:ep?\.?|episode)\s*|\s+-\s+)(\d{1,4})(?:\s*v\d+)?(?:\s|$)/i)
+    if (singleMatch) {
+      const n = Number(singleMatch[2])
+      if (Number.isInteger(n) && n >= 0) {
+        titlePart = singleMatch[1]
+        ep = n
+      }
+    }
+  }
+  if (ep == null) return null
+  const titleKey = normalizeWatchTitle(titlePart)
+  if (titleKey.length < 3) return null
+  return { titleKey, episode: ep, ...(episodeRange ? { episodeRange } : {}) }
+}
+
+/**
+ * Match an unmatched local playback record against eligible `'plan'` schedules by normalized title.
+ * Returns null if zero or ambiguous (>1 show) matches occur.
+ * @param {any} record
+ * @param {any[]} plans
+ * @param {(plan: any) => any} [mediaOf]
+ */
+export function matchUnmatchedTitleToPlan (record, plans, mediaOf = () => null) {
+  const parsed = parseUnmatchedProgressRecord(record)
+  if (!parsed) return null
+  const exact = []
+  const fuzzy = []
+  for (const plan of plans || []) {
+    if (!plan || plan.progressMode !== 'plan') continue
+    const media = mediaOf(plan)
+    const titles = [
+      media?.title?.userPreferred,
+      media?.title?.english,
+      media?.title?.romaji,
+      media?.title?.native,
+      ...(Array.isArray(media?.synonyms) ? media.synonyms : []),
+      plan.meta?.title?.userPreferred,
+      plan.meta?.title?.english,
+      plan.meta?.title?.romaji,
+      plan.meta?.title?.native
+    ].map(normalizeWatchTitle).filter((t) => t.length >= 3)
+    let matchedExact = false
+    let matchedFuzzy = false
+    for (const t of titles) {
+      if (t === parsed.titleKey) {
+        matchedExact = true
+        break
+      }
+      if (parsed.titleKey.length >= 4 && t.length >= 4 && (t.includes(parsed.titleKey) || parsed.titleKey.includes(t))) {
+        matchedFuzzy = true
+      }
+    }
+    if (matchedExact) exact.push(plan)
+    else if (matchedFuzzy) fuzzy.push(plan)
+  }
+  const winners = exact.length ? exact : fuzzy
+  const uniqueShows = new Set(winners.map((p) => p.mediaId))
+  if (uniqueShows.size !== 1) return null
+  return {
+    plans: winners,
+    mediaId: winners[0].mediaId,
+    episode: parsed.episode,
+    ...(parsed.episodeRange ? { episodeRange: parsed.episodeRange } : {})
+  }
 }
 
 /** The completion share a calendar match needs: the player setting, capped at 70% (external players stop early). */

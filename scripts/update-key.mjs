@@ -1,4 +1,4 @@
-// Makes a key for signing Shiru's updates, on the owner's own computer. See docs/signing-updates.md.
+// Makes a key for signing Shiru's updates, on the owner's own computer. See docs/04 - Platforms & Operations/Update Signing.md.
 //
 //   node scripts/update-key.mjs new <folder> [--name everyday]    a new key file in <folder>, and its public half printed
 //   node scripts/update-key.mjs show <key file>                   the public half of a key file, printed again

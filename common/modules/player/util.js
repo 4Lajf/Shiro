@@ -103,7 +103,7 @@ export async function screenshot (engine, opts = {}) {
     }
 
     let savedDisk = null
-    if (!SUPPORTS.isAndroid && settings.value?.screenshotSaveToDisk !== false && typeof MPV.saveScreenshot === 'function') {
+    if (!SUPPORTS.isTV && (SUPPORTS.isAndroid || settings.value?.screenshotSaveToDisk !== false) && typeof MPV.saveScreenshot === 'function') {
       const res = await MPV.saveScreenshot({
         bytes,
         filename,
@@ -114,7 +114,7 @@ export async function screenshot (engine, opts = {}) {
 
     let copiedClipboard = false
     const blob = new Blob([bytes], { type: 'image/png' })
-    if ('clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
+    if (!SUPPORTS.isTV && 'clipboard' in navigator && typeof ClipboardItem !== 'undefined') {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
         copiedClipboard = true
@@ -133,7 +133,15 @@ export async function screenshot (engine, opts = {}) {
       toast.success('Screenshot', { description: `Saved screenshot to clipboard${includeSubs ? '' : ' (no subtitles)'}.` })
       return { ok: true, copiedClipboard: true }
     }
-    // Fallback download in browser/phone without PC connection or clipboard image API
+    if (SUPPORTS.isAndroid) {
+      toast.error('Screenshot failed', {
+        description: SUPPORTS.isTV
+          ? 'Pair with a Shiru PC to save TV screenshots.'
+          : 'Could not save screenshot to Pictures/Shiru on this device.'
+      })
+      return { ok: false }
+    }
+    // Fallback download in desktop/web without folder save or clipboard image API
     try {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -144,7 +152,7 @@ export async function screenshot (engine, opts = {}) {
       toast.success('Screenshot downloaded', { description: filename })
       return { ok: true, downloaded: true }
     } catch {
-      toast.error('Screenshot failed', { description: SUPPORTS.isTV ? 'Pair with a Shiru PC to save TV screenshots.' : 'Could not save screenshot on this device.' })
+      toast.error('Screenshot failed', { description: 'Could not save screenshot on this device.' })
       return { ok: false }
     }
   } catch (error) {

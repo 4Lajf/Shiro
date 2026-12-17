@@ -121,7 +121,7 @@
       updateVersion.set(version)
       if (settings.value.updateVersion !== version) {
         updateState.value = 'ready'
-        if (settings.value.systemNotify || SUPPORTS.isAndroid) {
+        if (settings.value.systemNotify && !SUPPORTS.isTV) {
           COMMON.notify({
             title: 'Update Available!',
             message: `An update to v${version}${semver.prerelease(version) ? ' (Nightly)' : ''} ${SUPPORTS.isAndroid || manualInstall ? 'is available for download and installation' : 'has been downloaded and is ready for installation'}.`,

@@ -1,5 +1,5 @@
 // Signs the files of a Shiru release with the owner's key, on the owner's own computer, BEFORE the release is published.
-// See docs/signing-updates.md.
+// See docs/04 - Platforms & Operations/Update Signing.md.
 //
 //   node scripts/sign-release.mjs <version> --key <key file>                    the draft release v<version> on GitHub:
 //                                                                              its files are downloaded with your own GitHub

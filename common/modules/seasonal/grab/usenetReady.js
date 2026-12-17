@@ -6,12 +6,14 @@
  */
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { nzbDownloadUrl } from './nzbDelivery.js'
+import { SUPPORTS } from '@/modules/support.js'
 
 /**
  * @param {import('../types.js').SeasonalSettings['usenet'] | null | undefined} usenet
  * @returns {boolean}
  */
 export function usenetDownloadReady (usenet) {
+  if (SUPPORTS.isAndroid) return false
   if (!usenet?.enabled) return false
   const key = String(usenet.clientApiKey || '').trim()
   const url = String(usenet.clientUrl || '').trim()

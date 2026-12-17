@@ -97,6 +97,7 @@ export function onSameLine (a, b) {
  */
 export function tabsRow (node) {
   let last = ''
+  let rafId = 0
   // Keep the natural width of the unfolded "More" button so folding all tabs into an active-tab dropdown never feeds back
   // its wider label into the fit calculation when the window widens again.
   let baseMoreWidth = 0
@@ -112,14 +113,15 @@ export function tabsRow (node) {
     const tabsStyle = getComputedStyle(tabs)
     const gap = parseFloat(tabsStyle.columnGap) || 0
     const margin = (parseFloat(tabsStyle.marginLeft) || 0) + (parseFloat(tabsStyle.marginRight) || 0)
+    const rowGap = parseFloat(getComputedStyle(node).columnGap) || 0
     // Never a row of their own (R8, 14 Nov): the tabs stay beside the controls, the rest go into More.
     tabs.classList.remove('own-row')
     const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
     if (more && !tabs.hasAttribute('data-folded') && !more.hasAttribute('data-folded') && more.offsetWidth > 0) baseMoreWidth = more.offsetWidth
     const box = (/** @type {HTMLElement} */ el) => ({ top: el.offsetTop, height: el.offsetHeight })
-    const beside = (/** @type {HTMLElement | null} */ el) => el && onSameLine(box(el), box(tabs)) ? el.offsetWidth : 0
+    const beside = (/** @type {HTMLElement | null} */ el) => el && onSameLine(box(el), box(tabs)) ? el.offsetWidth + rowGap : 0
     const kept = tabsKeptInline({
-      rowWidth: node.clientWidth,
+      rowWidth: Math.max(0, node.clientWidth - 2),
       leftWidth: beside(left),
       rightWidth: beside(right),
       tabWidths,
@@ -134,11 +136,34 @@ export function tabsRow (node) {
       node.dispatchEvent(new CustomEvent('tabsoverflow', { detail: { hidden } }))
     }
   }
-  const resize = new ResizeObserver(() => fit())
+  const scheduleFit = () => {
+    if (rafId) return
+    rafId = requestAnimationFrame(() => {
+      rafId = 0
+      fit()
+    })
+  }
+  const resize = new ResizeObserver(() => scheduleFit())
   resize.observe(node)
-  const text = new MutationObserver(() => fit())
+  const text = new MutationObserver((records) => {
+    // Ignore dropdown popup mount/unmount/animation mutations inside .nd-panel so opening/hiding menus never glitches the tab bar.
+    const onlyDropdown = records.length > 0 && records.every((r) => {
+      const target = r.target instanceof Element ? r.target : r.target?.parentElement
+      if (target?.closest?.('.nd-panel')) return true
+      const touched = [...r.addedNodes, ...r.removedNodes]
+      return touched.length > 0 && touched.every((n) => n instanceof Element && (n.classList.contains('nd-panel') || n.closest('.nd-panel')))
+    })
+    if (onlyDropdown) return
+    scheduleFit()
+  })
   // aria-selected: choosing a tab from the menu brings it onto the row.
   text.observe(node, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-selected'] })
   fit()
-  return { destroy () { resize.disconnect(); text.disconnect() } }
+  return {
+    destroy () {
+      if (rafId) cancelAnimationFrame(rafId)
+      resize.disconnect()
+      text.disconnect()
+    }
+  }
 }

@@ -18,6 +18,12 @@ import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
 import { mergeRemoteAnimeProgress, mergeRemoteAnimeProgressResets, getAnimeProgressResets, onAnimeProgressSaved, onAnimeProgressReset } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { localList } from '@/modules/localList/index.js'
+import { calendarSyncBridge } from '@/modules/seasonal/watchCalendarStore.js'
+import {
+  getLocalNotesSnapshot,
+  applyRemoteLocalNotes,
+  onLocalNotesChange
+} from '@/modules/animeNotes.js'
 import { getOfflineEpisodeById, getOfflineEpisode, initOfflineCache, isMeteredCellularConnection, isValidOfflineEpisodeId } from './offlineCache.js'
 import { askConfirm } from '@/modules/confirmDialog.js'
 import { confirmCellularStream } from '@/modules/cellularGuard.js'
@@ -359,13 +365,23 @@ export function buildLocalSyncedProfile () {
     const resets = getAnimeProgressResets()
     if (resets && Object.keys(resets).length > 0) progressResets = resets
   } catch {}
+  let watchCalendar = null
+  try {
+    watchCalendar = calendarSyncBridge.getSnapshot()
+  } catch {}
+  let localNotes = null
+  try {
+    localNotes = getLocalNotesSnapshot()
+  } catch {}
   const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
   const syncedSettings = syncSettingsEnabled ? pickSyncedSettings(settings.value) : {}
   return {
     updatedAt: Date.now(),
     settings: syncedSettings,
     localList: localListSnap,
-    ...(progressResets ? { progressResets } : {})
+    ...(progressResets ? { progressResets } : {}),
+    ...(watchCalendar ? { watchCalendar } : {}),
+    ...(localNotes ? { localNotes } : {})
   }
 }
 
@@ -419,6 +435,19 @@ export function applyRemoteSyncedProfile (profile) {
     if (profile.progressResets && typeof profile.progressResets === 'object') {
       try {
         if (mergeRemoteAnimeProgressResets(profile.progressResets) > 0) changed = true
+      } catch {}
+      try {
+        calendarSyncBridge.clearSeenRatios(profile.progressResets)
+      } catch {}
+    }
+    if (profile.watchCalendar && typeof profile.watchCalendar === 'object') {
+      try {
+        if (calendarSyncBridge.applyRemote(profile.watchCalendar)) changed = true
+      } catch {}
+    }
+    if (profile.localNotes && typeof profile.localNotes === 'object') {
+      try {
+        if (applyRemoteLocalNotes(profile.localNotes)) changed = true
       } catch {}
     }
   } finally {
@@ -2333,6 +2362,12 @@ export function initRemoteServerClient () {
     clientProfilePushTimer.unref?.()
   }
   localList.onChange?.(({ source }) => {
+    if (source === 'local') scheduleClientProfilePush()
+  })
+  calendarSyncBridge.onChange?.(({ source }) => {
+    if (source === 'local') scheduleClientProfilePush()
+  })
+  onLocalNotesChange?.(({ source }) => {
     if (source === 'local') scheduleClientProfilePush()
   })
   onAnimeProgressReset(() => scheduleClientProfilePush())

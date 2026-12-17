@@ -486,8 +486,10 @@ public class MainActivity extends BridgeActivity {
       int safeTop = (int) Math.ceil(Math.max(statusBarInsets.top, cutoutInsets.top) / density);
       int safeLeft = (int) Math.ceil(Math.max(systemInsets.left, cutoutInsets.left) / density);
       int safeRight = (int) Math.ceil(Math.max(systemInsets.right, cutoutInsets.right) / density);
+      final boolean is24Hour = android.text.format.DateFormat.is24HourFormat(this);
       getBridge().getWebView().evaluateJavascript(
           "if (document.documentElement) {" +
+              "  document.documentElement.dataset.timeFormat = '" + (is24Hour ? "24" : "12") + "';" +
               "  document.documentElement.style.setProperty('--notch-inset-left', '" + cutoutLeft + "px');" +
               "  document.documentElement.style.setProperty('--notch-inset-top', '" + cutoutTop + "px');" +
               "  document.documentElement.style.setProperty('--notch-inset-right', '" + cutoutRight + "px');" +

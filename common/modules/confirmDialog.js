@@ -15,9 +15,11 @@ import { modal } from '@/modules/navigation.js'
  *   message?: string,
  *   detail?: string,
  *   confirmLabel?: string,
+ *   secondaryLabel?: string,
  *   cancelLabel?: string,
  *   danger?: boolean,
- *   resolve: (confirmed: boolean) => void
+ *   mode?: 'confirm' | 'choice',
+ *   resolve: (result: any) => void
  * }} ConfirmRequest
  */
 
@@ -57,8 +59,10 @@ export function askConfirm (opts) {
       message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : '',
       detail: spec.detail ? String(spec.detail) : '',
       confirmLabel: String(spec.confirmLabel || 'Confirm'),
+      secondaryLabel: '',
       cancelLabel: String(spec.cancelLabel || 'Cancel'),
       danger: !!spec.danger,
+      mode: 'confirm',
       resolve
     }
     if (!confirmDialog.value) {
@@ -71,12 +75,54 @@ export function askConfirm (opts) {
 }
 
 /**
- * Resolve the currently shown confirmation dialog and advance to any queued one.
- * @param {boolean} confirmed
+ * Ask the user to pick between two concrete actions (plus Cancel) using Shiru's in-app dialog.
+ * Returns `'primary'`, `'secondary'`, or `null` when cancelled/dismissed.
+ *
+ * @param {{
+ *   title: string,
+ *   message?: string,
+ *   detail?: string,
+ *   primaryLabel: string,
+ *   secondaryLabel: string,
+ *   cancelLabel?: string
+ * }} opts
+ * @returns {Promise<'primary' | 'secondary' | null>}
  */
-export function resolveConfirm (confirmed) {
+export function askChoice (opts) {
+  if (typeof window === 'undefined') return Promise.resolve('secondary')
+  const spec = opts || {}
+  return new Promise((resolve) => {
+    /** @type {ConfirmRequest} */
+    const request = {
+      title: String(spec.title || 'Choose an option'),
+      message: (spec.message ?? spec.body) ? String(spec.message ?? spec.body) : '',
+      detail: spec.detail ? String(spec.detail) : '',
+      confirmLabel: String(spec.primaryLabel || 'Confirm'),
+      secondaryLabel: String(spec.secondaryLabel || 'Other'),
+      cancelLabel: String(spec.cancelLabel || 'Cancel'),
+      danger: false,
+      mode: 'choice',
+      resolve
+    }
+    if (!confirmDialog.value) {
+      confirmDialog.value = request
+      modal.open(modal.CONFIRM_DIALOG, { title: request.title })
+    } else {
+      queue.push(request)
+    }
+  })
+}
+
+/**
+ * Resolve the currently shown confirmation/choice dialog and advance to any queued one.
+ * @param {boolean | 'primary' | 'secondary' | null} result
+ */
+export function resolveConfirm (result) {
   const active = confirmDialog.value
   if (!active) return
   confirmDialog.value = null
-  try { active.resolve(!!confirmed) } finally { showNext() }
+  const out = active.mode === 'choice'
+    ? (result === 'primary' || result === true ? 'primary' : (result === 'secondary' ? 'secondary' : null))
+    : !!result
+  try { active.resolve(out) } finally { showNext() }
 }

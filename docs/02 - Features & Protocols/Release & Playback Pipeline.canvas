@@ -1,0 +1,262 @@
+{
+  "nodes": [
+    {
+      "id": "grp-inputs",
+      "type": "group",
+      "x": 20,
+      "y": -640,
+      "width": 1120,
+      "height": 300,
+      "label": "Context & Rules",
+      "color": "4"
+    },
+    {
+      "id": "in-meta",
+      "type": "text",
+      "x": 60,
+      "y": -580,
+      "width": 320,
+      "height": 200,
+      "text": "### Show Metadata\n- AniList IDs + MAL fallback\n- AniZip, AniDB, TVDB episode maps\n- Passed into Worker `query` object"
+    },
+    {
+      "id": "in-seadex",
+      "type": "text",
+      "x": 420,
+      "y": -580,
+      "width": 320,
+      "height": 200,
+      "text": "### Trust & Curated\n- SeaDex counts as trusted (`R514`)\n- `Allowed` / `Last resort` / `Only trusted`\n- User trusted groups keep safety scan"
+    },
+    {
+      "id": "in-prefs",
+      "type": "text",
+      "x": 780,
+      "y": -580,
+      "width": 320,
+      "height": 200,
+      "text": "### Viewer Preferences\n- Resolution, AV1/HEVC, MKV, dual audio\n- 4 size bands (Standard `<= 1,500 MB`)\n- `Last group`: `Prefer` (1 h) vs `Always wait`"
+    },
+    {
+      "id": "grp-sources",
+      "type": "group",
+      "x": -780,
+      "y": -120,
+      "width": 480,
+      "height": 620,
+      "label": "Release Sources",
+      "color": "5"
+    },
+    {
+      "id": "src-ext",
+      "type": "text",
+      "x": -740,
+      "y": -60,
+      "width": 400,
+      "height": 230,
+      "text": "### Sandboxed Extensions\n- `common/modules/extensions/worker.js`\n- `source.list(query)` returns `.list.json` v2\n- Falls back to flat `single`/`batch`/`movie`\n- See [[Extension Release List Protocol]]"
+    },
+    {
+      "id": "src-local",
+      "type": "text",
+      "x": -740,
+      "y": 230,
+      "width": 400,
+      "height": 230,
+      "text": "### Local & Remote Files\n- Personal Library (`common/modules/library/`)\n- Paired Shiru PC Companion Host\n- 6 NAS backends & Phone `ShiruOffline/`\n- Works cleanly with 0 extensions enabled"
+    },
+    {
+      "id": "grp-engine",
+      "type": "group",
+      "x": 20,
+      "y": -120,
+      "width": 1120,
+      "height": 620,
+      "label": "Local Ranking & Safety",
+      "color": "6"
+    },
+    {
+      "id": "eng-rank",
+      "type": "text",
+      "x": 60,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### Client-Side Ranking\n- 76 pure ES modules (`seasonal/grab/`)\n- Fixed `Last used -> Curated Best -> Best`\n- Re-orders locally with zero re-fetch (`R-ONCE`)\n- See [[Release Ranking & Playback]]"
+    },
+    {
+      "id": "eng-modal",
+      "type": "text",
+      "x": 420,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### ReleaseSearch UI\n- At most 2 toolbar rows (`R8`)\n- Rows never jump while acting (`R48`)\n- Hand-picked res shows only that res (`R233`)\n- Recommended, Raw list, Unseeded tabs"
+    },
+    {
+      "id": "eng-auto",
+      "type": "text",
+      "x": 780,
+      "y": -60,
+      "width": 320,
+      "height": 230,
+      "text": "### Desktop AutoGrab\n- Off on fresh installs, hidden on Android\n- Airing unwatched Watching/Rewatching\n- Finale grace on Finished (`R439`)\n- Oversized curated cap (`R269`)"
+    },
+    {
+      "id": "eng-safe",
+      "type": "text",
+      "x": 60,
+      "y": 230,
+      "width": 500,
+      "height": 230,
+      "text": "### Safety & Pack Extraction\n- Dangerous executable blocker always ON (`R138`, read-only)\n- Pack grabs extract only target episode + subs/fonts/audio\n- Blocks non-video hand-pasted torrents & file overwrites\n- See [[Active Owner Rules]]"
+    },
+    {
+      "id": "eng-seed",
+      "type": "text",
+      "x": 600,
+      "y": 230,
+      "width": 500,
+      "height": 230,
+      "text": "### Library & Rarest Seeding\n- Finished downloads kept by default (`R109`)\n- Default seeding limit 10, keeping rarest swarms alive (`R292`)\n- Sustained trickling-download threshold (`5.27`)\n- Native `TORRENT.scrape` fills missing seeders"
+    },
+    {
+      "id": "grp-play",
+      "type": "group",
+      "x": 1440,
+      "y": -120,
+      "width": 480,
+      "height": 620,
+      "label": "Transport & Player",
+      "color": "2"
+    },
+    {
+      "id": "play-trans",
+      "type": "text",
+      "x": 1480,
+      "y": -60,
+      "width": 400,
+      "height": 230,
+      "text": "### Delivery Transports\n- BitTorrent / WebTorrent (`client/`)\n- PC-only Usenet NNTP + `PAR2` (`R534`)\n- HTTP `206` Range + `.ass`/`.srt` sidecars\n- Local disk direct open"
+    },
+    {
+      "id": "play-mpv",
+      "type": "text",
+      "x": 1480,
+      "y": 230,
+      "width": 400,
+      "height": 230,
+      "text": "### Native Playback\n- Desktop: zero-copy `vendor/electron-libmpv`\n- Android: `MpvPlayer.kt` (`mediacodec` / `hwdec=no`)\n- Anime4K, Quick Actions (`KeyQ`), A-B Loop (`KeyL`)\n- Multi-source subtitle search (`subtitleSearch.js`)"
+    },
+    {
+      "id": "grp-plat",
+      "type": "group",
+      "x": 20,
+      "y": 720,
+      "width": 1120,
+      "height": 280,
+      "label": "Platform Rules",
+      "color": "3"
+    },
+    {
+      "id": "pol-phone",
+      "type": "text",
+      "x": 60,
+      "y": 780,
+      "width": 500,
+      "height": 180,
+      "text": "### Android Phone\n- Direct `capacitor-nodejs` WebTorrent + `ShiruOffline/`\n- Asks PC vs Phone when paired (`R533`); no AutoGrab (`R322`)\n- Native PiP & Match Frame Rate (`R537`)"
+    },
+    {
+      "id": "pol-tv",
+      "type": "text",
+      "x": 600,
+      "y": 780,
+      "width": 500,
+      "height": 180,
+      "text": "### Android TV (`R528`)\n- Stream-only by default; download buttons hidden\n- Offloads downloads to paired Shiru PC (`202 Accepted`)\n- `hwdec=no` + `0.035 s` exact W2G sync on MiTV"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-meta-rank",
+      "fromNode": "in-meta",
+      "fromSide": "bottom",
+      "toNode": "eng-rank",
+      "toSide": "top",
+      "label": "IDs & Maps"
+    },
+    {
+      "id": "e-seadex-modal",
+      "fromNode": "in-seadex",
+      "fromSide": "bottom",
+      "toNode": "eng-modal",
+      "toSide": "top",
+      "label": "Trust Labels"
+    },
+    {
+      "id": "e-prefs-auto",
+      "fromNode": "in-prefs",
+      "fromSide": "bottom",
+      "toNode": "eng-auto",
+      "toSide": "top",
+      "label": "Size & Wait"
+    },
+    {
+      "id": "e-ext-rank",
+      "fromNode": "src-ext",
+      "fromSide": "right",
+      "toNode": "eng-rank",
+      "toSide": "left",
+      "label": "list.json v2"
+    },
+    {
+      "id": "e-local-safe",
+      "fromNode": "src-local",
+      "fromSide": "right",
+      "toNode": "eng-safe",
+      "toSide": "left",
+      "label": "Library / NAS"
+    },
+    {
+      "id": "e-auto-trans",
+      "fromNode": "eng-auto",
+      "fromSide": "right",
+      "toNode": "play-trans",
+      "toSide": "left",
+      "label": "Torrent / NZB"
+    },
+    {
+      "id": "e-seed-mpv",
+      "fromNode": "eng-seed",
+      "fromSide": "right",
+      "toNode": "play-mpv",
+      "toSide": "left",
+      "label": "Saved / Stream"
+    },
+    {
+      "id": "e-trans-mpv",
+      "fromNode": "play-trans",
+      "fromSide": "bottom",
+      "toNode": "play-mpv",
+      "toSide": "top",
+      "label": "Stream"
+    },
+    {
+      "id": "e-safe-phone",
+      "fromNode": "eng-safe",
+      "fromSide": "bottom",
+      "toNode": "pol-phone",
+      "toSide": "top",
+      "label": "Phone Rules"
+    },
+    {
+      "id": "e-seed-tv",
+      "fromNode": "eng-seed",
+      "fromSide": "bottom",
+      "toNode": "pol-tv",
+      "toSide": "top",
+      "label": "TV Rules"
+    }
+  ]
+}

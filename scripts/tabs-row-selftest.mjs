@@ -116,16 +116,16 @@ try {
   ok('mobile toolbar wiring: the server chooser takes the wide slot with several servers, Autoplay shrinks to an icon, one server gives the tabs line 2', () => {
     const modal = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
     const action = readFileSync(new URL('../common/modules/lib/tabsRow.js', import.meta.url), 'utf8')
-    assert.match(modal, /matchMedia\('\(max-width: 575px\)'\)/)
-    assert.match(modal, /\$: mobileToolbar = \$phoneWidth && !SUPPORTS\.isTV/)
+    assert.match(modal, /import \{ phoneLayout \} from '@\/modules\/layout\.js'/)
+    assert.match(modal, /\$: mobileToolbar = \$phoneLayout && !SUPPORTS\.isTV/)
     assert.match(modal, /\$: serverSlot = mobileToolbar && serverOptions\.length > 1/)
     assert.match(modal, /class='toolbar-row [^']*' class:server-slot=\{serverSlot\}/)
     assert.match(modal, /source-picker-wide' use:hoverTip=\{sourceTriggerTip\}/)
     // The kit has `text-left`, not `text-start`: without it the stretched chooser centres its label.
     assert.doesNotMatch(modal, /text-start[^']*source-picker-btn/)
-    // Icon only, so its words come by hover or a held press (R152).
-    assert.match(modal, /use:hoverTip=\{\$settings\.rssAutoplay \? `Autoplay in \$\{countdown\}` : 'Autoplay: off'\}/)
-    assert.match(modal, /class='form-control control [^']*autoplay-compact' class:bg-dark-very-light=\{!\$settings\.rssAutoplay\} class:active=\{\$settings\.rssAutoplay\}/)
+    // Compact button carries a hover/hold tip and lights up while on or counting down (R152).
+    assert.match(modal, /use:hoverTip=\{autoplayCounting \? `Autoplay in \$\{countdown\}s \(tap to cancel\)` : \$settings\.rssAutoplay \? 'Autoplay: on for new searches' : 'Autoplay: off'\}/)
+    assert.match(modal, /class='form-control control [^']*autoplay-compact' class:bg-dark-very-light=\{!autoplayOn\} class:active=\{autoplayOn\}/)
     assert.match(modal, /\.toolbar-row:not\(\.server-slot\) \.section-tabs \{\s*order: 1;\s*flex: 1 0 100%;/)
     // Theme tokens only: the controls' own surfaces and the app's colours, never a raw hex or rgba of their own.
     const css = modal.slice(modal.indexOf('.source-picker-btn {'), modal.indexOf('.px-25 {'))

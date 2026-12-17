@@ -15,5 +15,11 @@ export async function resolve (specifier, context, nextResolve) {
   if (specifier === '@silentbot1/nat-api') {
     return { shortCircuit: true, url: 'data:text/javascript,export default null' }
   }
+  if (specifier === 'node-datachannel' || specifier === 'node-datachannel/polyfill') {
+    return {
+      shortCircuit: true,
+      url: 'data:text/javascript,export default {}; export class PeerConnection {}; export class RtcpReceivingSession {}; export class Video {}; export class Audio {}; export const cleanup = () => {}; export const RTCPeerConnection = undefined; export const RTCSessionDescription = undefined; export const RTCIceCandidate = undefined;'
+    }
+  }
   return nextResolve(specifier, context)
 }

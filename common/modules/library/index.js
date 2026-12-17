@@ -46,7 +46,24 @@ function currentTorrentHashes () {
 export function torrentInfoForAllMedia () {
   // Without the episodes a download is marked as not being ("Wrong episode", wrongEpisode.js).
   // A file only played from the release window counts for every episode its proven file holds (playedFiles.js, R325).
-  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: withoutWrong(hash, withPlayedFile(hash, getId(hash, {}, true))) })))
+  const byMedia = torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: withoutWrong(hash, withPlayedFile(hash, getId(hash, {}, true))) })))
+  const sizeByHash = new Map()
+  for (const t of [loadedTorrent.value, ...(stagingTorrents.value || []), ...(seedingTorrents.value || []), ...(completedTorrents.value || [])]) {
+    const h = String(t?.infoHash || '').toLowerCase()
+    if (!h || sizeByHash.has(h)) continue
+    const bytes = Number(t?.downloaded) > 0
+      ? Number(t.downloaded)
+      : Math.round((Number(t?.size) || 0) * Math.min(1, Math.max(0, Number(t?.progress) || 0)))
+    sizeByHash.set(h, bytes)
+  }
+  for (const info of byMedia.values()) {
+    let bytes = 0
+    for (const h of info.hashes || []) {
+      bytes += sizeByHash.get(String(h).toLowerCase()) || 0
+    }
+    info.bytes = bytes
+  }
+  return byMedia
 }
 
 /**
@@ -169,7 +186,7 @@ export async function scanLibraryNow () {
       libraryScanPending = false
       await libraryOpenScan
       const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
-      await verifyDiskMap((p) => COMMON.pathExists(p))
+      if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
       debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
       lastResult = { ran: true, again: noAnswer > 0 }
     } while (libraryScanPending && getLibraryRoots().length)

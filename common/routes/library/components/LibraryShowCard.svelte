@@ -16,6 +16,7 @@
   import { status } from '@/modules/networking.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import { CONTROL_SELECTOR } from '@/modules/lib/windowFocus.js'
   import { rememberContentFocus } from '@/modules/lib/dpadNavigate.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -242,7 +243,7 @@
       <svelte:fragment slot='extra'>
         <!-- What a click or Enter on the row does, named (owner 2026-11-10: gestures "as long as context menu documents this"). -->
         <button type='button' class='card-menu-item' on:click={runSelect}>
-          <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>{#if !SUPPORTS.isTV}<span class='menu-gesture'>Click</span>{/if}
+          <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span>{#if !SUPPORTS.isTV && !$phoneLayout}<span class='menu-gesture'>Click</span>{/if}
         </button>
         {#if card?.files?.length && !SUPPORTS.isAndroid}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>

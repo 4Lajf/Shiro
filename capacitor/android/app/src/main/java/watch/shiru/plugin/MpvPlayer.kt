@@ -5,37 +5,49 @@ import android.app.ActivityManager
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
+import android.provider.MediaStore
 import android.system.Os
 import android.util.Base64
 import android.util.Log
 import android.util.Rational
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -67,6 +79,26 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
         private val HEADER_NAME_RX = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
         private val EXPLICIT_51_LAYOUT_RX = Regex("^(?:5\\.1(?:\\(|$|\\s)|fl-fr-fc-lfe-(?:bl-br|sl-sr)$)", RegexOption.IGNORE_CASE)
         private val EXPLICIT_NON_51_LAYOUT_RX = Regex("^(?:mono|stereo|1\\.0|2\\.0|2\\.1|3\\.0|3\\.1|4\\.0|4\\.1|5\\.0|6\\.0|6\\.1|7\\.0|7\\.1|quad|hexagonal|octagonal)(?:\\(|$|\\s)", RegexOption.IGNORE_CASE)
+
+        @JvmStatic
+        fun clampMiniPosition(
+            x: Int,
+            y: Int,
+            width: Int,
+            height: Int,
+            parentWidth: Int,
+            parentHeight: Int,
+            insetLeft: Int,
+            insetTop: Int,
+            insetRight: Int,
+            insetBottom: Int
+        ): Pair<Int, Int> {
+            val minX = insetLeft.coerceAtLeast(0)
+            val maxX = (parentWidth - width - insetRight.coerceAtLeast(0)).coerceAtLeast(minX)
+            val minY = insetTop.coerceAtLeast(0)
+            val maxY = (parentHeight - height - insetBottom.coerceAtLeast(0)).coerceAtLeast(minY)
+            return Pair(x.coerceIn(minX, maxX), y.coerceIn(minY, maxY))
+        }
 
         @JvmStatic
         fun is51ChannelSpec(channels: String?, channelCount: Int): Boolean {
@@ -132,7 +164,7 @@ vec4 hook() {
 """
         private const val BUILTIN_HQ_GLSL = """//!HOOK LUMA
 //!BIND HOOKED
-//!DESC Shiru Quick Line Darken
+//!DESC Shiru Light Sharpen Plus v2
 vec4 hook() {
   float c  = HOOKED_texOff(0).x;
   float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;
@@ -145,10 +177,8 @@ vec4 hook() {
   float sw = HOOKED_texOff(vec2(-1.0,  1.0)).x;
   float avg = (n + s + e + w) * 0.15 + (ne + nw + se + sw) * 0.10;
   float diff = c - avg;
-  float sharp = clamp(c + diff * 0.65 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
-  float lineDark = max(0.0, avg - c);
-  float outLuma = clamp(sharp - lineDark * 0.14 * smoothstep(0.04, 0.16, lineDark), 0.0, 1.0);
-  return vec4(outLuma, 0.0, 0.0, 1.0);
+  float sharp = clamp(c + diff * 0.55 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
+  return vec4(sharp, 0.0, 0.0, 1.0);
 }
 """
         private var instance: WeakReference<MpvPlayer> = WeakReference(null)
@@ -200,12 +230,271 @@ vec4 hook() {
     private var thumbLoadingSinceMs: Long = 0L
 
     private var surfaceView: SurfaceView? = null
+    private var miniContainer: MiniPipContainer? = null
     private var miniTextureView: TextureView? = null
+    private var miniOverlay: FrameLayout? = null
+    private var miniPlayPauseBtn: MiniIconButton? = null
+    private var miniOverlayVisible: Boolean = false
+    private var miniHasUserPos: Boolean = false
+    private val hideMiniOverlayRunnable = Runnable { setMiniOverlayVisible(false) }
     private var fullSurface: Surface? = null
     private var miniSurface: Surface? = null
     private var attachedSurface: Surface? = null
     private var currentMode: String = "full" // "full" | "mini" | "pip"
     private var viewportVisible: Boolean = false
+
+    private fun dp(value: Float): Int = (value * context.resources.displayMetrics.density).toInt()
+
+    private fun miniSafeInsets(parent: ViewGroup): IntArray {
+        val margin = dp(10f)
+        var left = margin
+        var top = margin
+        var right = margin
+        var bottom = margin
+        try {
+            val wi = parent.rootWindowInsets
+            if (wi != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    left = (bars.left + dp(8f)).coerceAtLeast(margin)
+                    top = (bars.top + dp(8f)).coerceAtLeast(margin)
+                    right = (bars.right + dp(8f)).coerceAtLeast(margin)
+                    bottom = (bars.bottom + dp(8f)).coerceAtLeast(margin)
+                } else {
+                    @Suppress("DEPRECATION")
+                    left = (wi.systemWindowInsetLeft + dp(8f)).coerceAtLeast(margin)
+                    @Suppress("DEPRECATION")
+                    top = (wi.systemWindowInsetTop + dp(8f)).coerceAtLeast(margin)
+                    @Suppress("DEPRECATION")
+                    right = (wi.systemWindowInsetRight + dp(8f)).coerceAtLeast(margin)
+                    @Suppress("DEPRECATION")
+                    bottom = (wi.systemWindowInsetBottom + dp(8f)).coerceAtLeast(margin)
+                }
+            }
+        } catch (_: Exception) {}
+        return intArrayOf(left, top, right, bottom)
+    }
+
+    private fun emitMiniplayerAction(action: String) {
+        val ev = JSObject()
+        ev.put("type", "miniplayer-action")
+        ev.put("action", action)
+        notifyListeners("mpvEvent", ev)
+    }
+
+    private fun setMiniOverlayVisible(visible: Boolean, autoHideMs: Long = 3500L) {
+        mainHandler.removeCallbacks(hideMiniOverlayRunnable)
+        val overlay = miniOverlay ?: return
+        miniOverlayVisible = visible
+        overlay.animate().cancel()
+        if (visible) {
+            miniPlayPauseBtn?.setPausedState(cachedPaused)
+            if (overlay.visibility != View.VISIBLE) {
+                overlay.alpha = 0f
+                overlay.visibility = View.VISIBLE
+            }
+            overlay.animate().alpha(1f).setDuration(140L).start()
+            if (autoHideMs > 0L) {
+                mainHandler.postDelayed(hideMiniOverlayRunnable, autoHideMs)
+            }
+        } else {
+            if (overlay.visibility == View.VISIBLE) {
+                overlay.animate().alpha(0f).setDuration(120L).withEndAction {
+                    if (!miniOverlayVisible) overlay.visibility = View.GONE
+                }.start()
+            }
+        }
+    }
+
+    private fun toggleMiniOverlay() {
+        setMiniOverlayVisible(!miniOverlayVisible)
+    }
+
+    private inner class MiniIconButton(ctx: Context, private val kind: String, circle: Boolean = false) : View(ctx) {
+        private var pausedIcon: Boolean = true
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2.2f).toFloat().coerceAtLeast(2f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        private val playPath = Path()
+
+        init {
+            isClickable = true
+            isFocusable = false
+            background = GradientDrawable().apply {
+                setColor(if (circle) 0x88000000.toInt() else 0x73000000.toInt())
+                cornerRadius = if (circle) dp(99f).toFloat() else dp(6f).toFloat()
+            }
+        }
+
+        fun setPausedState(isPaused: Boolean) {
+            if (pausedIcon != isPaused) {
+                pausedIcon = isPaused
+                contentDescription = if (isPaused) "Play" else "Pause"
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            when (kind) {
+                "close" -> {
+                    val r = w * 0.21f
+                    canvas.drawLine(cx - r, cy - r, cx + r, cy + r, strokePaint)
+                    canvas.drawLine(cx + r, cy - r, cx - r, cy + r, strokePaint)
+                }
+                "expand" -> {
+                    val r = w * 0.23f
+                    val arm = w * 0.14f
+                    // Top-right corner arrow
+                    canvas.drawLine(cx + r - arm, cy - r, cx + r, cy - r, strokePaint)
+                    canvas.drawLine(cx + r, cy - r, cx + r, cy - r + arm, strokePaint)
+                    canvas.drawLine(cx + r, cy - r, cx + r * 0.18f, cy - r * 0.18f, strokePaint)
+                    // Bottom-left corner arrow
+                    canvas.drawLine(cx - r + arm, cy + r, cx - r, cy + r, strokePaint)
+                    canvas.drawLine(cx - r, cy + r, cx - r, cy + r - arm, strokePaint)
+                    canvas.drawLine(cx - r, cy + r, cx - r * 0.18f, cy + r * 0.18f, strokePaint)
+                }
+                "play-pause" -> {
+                    if (pausedIcon) {
+                        val halfH = h * 0.22f
+                        val leftX = cx - w * 0.14f
+                        val rightX = cx + w * 0.22f
+                        playPath.reset()
+                        playPath.moveTo(leftX, cy - halfH)
+                        playPath.lineTo(rightX, cy)
+                        playPath.lineTo(leftX, cy + halfH)
+                        playPath.close()
+                        canvas.drawPath(playPath, fillPaint)
+                    } else {
+                        val barW = w * 0.11f
+                        val barH = h * 0.36f
+                        val gap = w * 0.08f
+                        val r = dp(1.5f).toFloat()
+                        canvas.drawRoundRect(cx - gap - barW, cy - barH * 0.5f, cx - gap, cy + barH * 0.5f, r, r, fillPaint)
+                        canvas.drawRoundRect(cx + gap, cy - barH * 0.5f, cx + gap + barW, cy + barH * 0.5f, r, r, fillPaint)
+                    }
+                }
+            }
+        }
+    }
+
+    private inner class MiniPipContainer(ctx: Context) : FrameLayout(ctx) {
+        private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startLeft = 0
+        private var startTop = 0
+        private var dragging = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    val lp = layoutParams as? ViewGroup.MarginLayoutParams
+                    startLeft = lp?.leftMargin ?: 0
+                    startTop = lp?.topMargin ?: 0
+                    dragging = false
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) {
+                        dragging = true
+                        miniHasUserPos = true
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            val parentGroup = parent as? ViewGroup ?: return true
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    val lp = layoutParams as? ViewGroup.MarginLayoutParams
+                    startLeft = lp?.leftMargin ?: 0
+                    startTop = lp?.topMargin ?: 0
+                    dragging = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                        dragging = true
+                        miniHasUserPos = true
+                    }
+                    if (dragging) {
+                        val lp = layoutParams as? ViewGroup.MarginLayoutParams ?: return true
+                        val insets = miniSafeInsets(parentGroup)
+                        val (cx, cy) = clampMiniPosition(
+                            (startLeft + dx).toInt(),
+                            (startTop + dy).toInt(),
+                            lp.width.coerceAtLeast(width),
+                            lp.height.coerceAtLeast(height),
+                            parentGroup.width,
+                            parentGroup.height,
+                            insets[0], insets[1], insets[2], insets[3]
+                        )
+                        lp.leftMargin = cx
+                        lp.topMargin = cy
+                        layoutParams = lp
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        val lp = layoutParams as? ViewGroup.MarginLayoutParams ?: return true
+                        val insets = miniSafeInsets(parentGroup)
+                        val w = lp.width.coerceAtLeast(width)
+                        val h = lp.height.coerceAtLeast(height)
+                        val minX = insets[0]
+                        val maxX = (parentGroup.width - w - insets[2]).coerceAtLeast(minX)
+                        val snapX = if (lp.leftMargin + w / 2 < parentGroup.width / 2) minX else maxX
+                        val (_, snapY) = clampMiniPosition(
+                            snapX, lp.topMargin, w, h,
+                            parentGroup.width, parentGroup.height,
+                            insets[0], insets[1], insets[2], insets[3]
+                        )
+                        val fromDx = (lp.leftMargin - snapX).toFloat()
+                        val fromDy = (lp.topMargin - snapY).toFloat()
+                        lp.leftMargin = snapX
+                        lp.topMargin = snapY
+                        layoutParams = lp
+                        translationX = fromDx
+                        translationY = fromDy
+                        animate().translationX(0f).translationY(0f).setDuration(180L).start()
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        toggleMiniOverlay()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+    }
 
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -231,6 +520,7 @@ vec4 hook() {
     private var currentVolume: Double = 100.0
     @Volatile
     private var isPlaying: Boolean = false
+    private var autoPiPEnabled: Boolean = false
     private var matchFrameRateEnabled: Boolean = true
     private var surfaceFrameRateApplied: Boolean = false
     @Volatile
@@ -370,7 +660,6 @@ vec4 hook() {
     }
 
     private fun isLowMemoryOr32BitTv(): Boolean {
-        if (isTelevisionDevice()) return true
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (am != null) {
             if (am.isLowRamDevice) return true
@@ -442,12 +731,90 @@ vec4 hook() {
         val existingTv = parent.findViewById<TextureView>(R.id.mpv_mini_texture_view)
         val tv = existingTv ?: TextureView(act).apply {
             id = R.id.mpv_mini_texture_view
-            visibility = View.GONE
             isClickable = false
             isFocusable = false
+        }
+        val existingContainer = tv.parent as? MiniPipContainer
+        val mc = existingContainer ?: MiniPipContainer(act).apply {
+            visibility = View.GONE
+            setBackgroundColor(0xFF0E1015.toInt())
+            elevation = dp(10f).toFloat()
             layoutParams = ViewGroup.MarginLayoutParams(0, 0)
+            (tv.parent as? ViewGroup)?.removeView(tv)
+            tv.visibility = View.VISIBLE
+            tv.isClickable = false
+            tv.isFocusable = false
+            addView(
+                tv,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            val overlay = FrameLayout(act).apply {
+                setBackgroundColor(0x66000000.toInt())
+                visibility = View.GONE
+                alpha = 0f
+            }
+            val btnSize = dp(34f)
+            val btnMargin = dp(6f)
+            val expandBtn = MiniIconButton(act, "expand").apply {
+                contentDescription = "Expand player"
+                setOnClickListener {
+                    setMiniOverlayVisible(false)
+                    emitMiniplayerAction("expand")
+                }
+            }
+            overlay.addView(
+                expandBtn,
+                FrameLayout.LayoutParams(btnSize, btnSize, Gravity.TOP or Gravity.START).apply {
+                    leftMargin = btnMargin
+                    topMargin = btnMargin
+                }
+            )
+            val closeBtn = MiniIconButton(act, "close").apply {
+                contentDescription = "Close miniplayer"
+                setOnClickListener {
+                    setMiniOverlayVisible(false)
+                    miniHasUserPos = false
+                    miniContainer?.visibility = View.GONE
+                    emitMiniplayerAction("close")
+                }
+            }
+            overlay.addView(
+                closeBtn,
+                FrameLayout.LayoutParams(btnSize, btnSize, Gravity.TOP or Gravity.END).apply {
+                    rightMargin = btnMargin
+                    topMargin = btnMargin
+                }
+            )
+            val playBtnSize = dp(42f)
+            val playPauseBtn = MiniIconButton(act, "play-pause", circle = true).apply {
+                setPausedState(cachedPaused)
+                setOnClickListener {
+                    val nextPaused = !cachedPaused
+                    cachedPaused = nextPaused
+                    setPausedState(nextPaused)
+                    runMpvAsync { p -> p.setPropertyBoolean("pause", nextPaused) }
+                    setMiniOverlayVisible(true, 3500L)
+                }
+            }
+            overlay.addView(
+                playPauseBtn,
+                FrameLayout.LayoutParams(playBtnSize, playBtnSize, Gravity.CENTER)
+            )
+            addView(
+                overlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            miniOverlay = overlay
+            miniPlayPauseBtn = playPauseBtn
             parent.addView(this)
         }
+        miniContainer = mc
         miniTextureView = tv
         tv.surfaceTextureListener = miniTextureListener
     }
@@ -824,46 +1191,66 @@ vec4 hook() {
             updateAutoPiP(isPlaying && visible && mode != "mini")
             val sv = surfaceView
             val tv = miniTextureView
+            val mc = miniContainer
 
             if (!visible) {
                 setWebViewTransparent(false)
+                setMiniOverlayVisible(false)
+                miniHasUserPos = false
                 detachActiveSurfaceAsync(stopPlayback = false) {
                     if (!viewportVisible) {
                         sv?.visibility = View.GONE
-                        tv?.visibility = View.GONE
+                        mc?.visibility = View.GONE
                     }
                     call.resolve()
                 }
                 return@post
             }
 
-            if (mode == "mini" && tv != null) {
+            if (mode == "mini" && tv != null && mc != null) {
                 setWebViewTransparent(false)
                 sv?.visibility = View.GONE
-                val lp = (tv.layoutParams as? ViewGroup.MarginLayoutParams)
-                    ?: ViewGroup.MarginLayoutParams(width.coerceAtLeast(1), height.coerceAtLeast(1))
-                lp.width = width.coerceAtLeast(1)
-                lp.height = height.coerceAtLeast(1)
-                lp.leftMargin = x.coerceAtLeast(0)
-                lp.topMargin = y.coerceAtLeast(0)
-                tv.layoutParams = lp
-                if (cornerRadius > 0) {
-                    tv.clipToOutline = true
-                    tv.outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(view: View, outline: Outline) {
-                            outline.setRoundRect(0, 0, view.width, view.height, cornerRadius.toFloat())
-                        }
-                    }
+                val targetW = width.coerceAtLeast(1)
+                val targetH = height.coerceAtLeast(1)
+                val lp = (mc.layoutParams as? ViewGroup.MarginLayoutParams)
+                    ?: ViewGroup.MarginLayoutParams(targetW, targetH)
+                val parentGroup = mc.parent as? ViewGroup
+                val desiredX = if (miniHasUserPos) lp.leftMargin else x
+                val desiredY = if (miniHasUserPos) lp.topMargin else y
+                lp.width = targetW
+                lp.height = targetH
+                if (parentGroup != null && parentGroup.width > 0 && parentGroup.height > 0) {
+                    val insets = miniSafeInsets(parentGroup)
+                    val (cx, cy) = clampMiniPosition(
+                        desiredX, desiredY, targetW, targetH,
+                        parentGroup.width, parentGroup.height,
+                        insets[0], insets[1], insets[2], insets[3]
+                    )
+                    lp.leftMargin = cx
+                    lp.topMargin = cy
                 } else {
-                    tv.clipToOutline = false
+                    lp.leftMargin = desiredX.coerceAtLeast(0)
+                    lp.topMargin = desiredY.coerceAtLeast(0)
                 }
+                mc.layoutParams = lp
+                val radiusPx = if (cornerRadius > 0) cornerRadius.toFloat() else dp(10f).toFloat()
+                mc.clipToOutline = true
+                mc.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
+                miniPlayPauseBtn?.setPausedState(cachedPaused)
                 tv.visibility = View.VISIBLE
-                tv.bringToFront()
+                mc.visibility = View.VISIBLE
+                mc.bringToFront()
                 if (miniSurface?.isValid == true) {
                     attachTargetSurface(miniSurface, lp.width, lp.height)
                 }
             } else if (sv != null) {
-                tv?.visibility = View.GONE
+                setMiniOverlayVisible(false)
+                miniHasUserPos = false
+                mc?.visibility = View.GONE
                 val lp = (sv.layoutParams as? ViewGroup.MarginLayoutParams)
                     ?: ViewGroup.MarginLayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1083,6 +1470,14 @@ vec4 hook() {
             }
             return
         }
+        if (name == "shiru-auto-pip") {
+            mainHandler.post {
+                autoPiPEnabled = (raw as? Boolean) ?: false
+                updateAutoPiP(isPlaying)
+                call.resolve()
+            }
+            return
+        }
         if (name == "shiru-screen-brightness") {
             mainHandler.post {
                 val level = (raw as? Number)?.toFloat() ?: -1f
@@ -1262,18 +1657,28 @@ vec4 hook() {
                     val file = File(subDir, "${UUID.randomUUID()}-$safeName")
                     file.writeText(content, Charsets.UTF_8)
                     val title = safeName.substringBeforeLast('.')
-                    mainHandler.post {
-                        if (destroyed || mpv == null) {
-                            try { file.delete() } catch (_: Exception) {}
-                            call.resolve(JSObject().put("ok", false))
-                            return@post
+                    mpvExecutor.execute {
+                        var added = false
+                        var errMsg: String? = null
+                        synchronized(mpvLock) {
+                            val player = if (destroyed) null else mpv
+                            if (player != null) {
+                                try {
+                                    tempSubFiles.add(file)
+                                    player.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
+                                    added = true
+                                } catch (e: Exception) {
+                                    errMsg = e.message
+                                }
+                            }
                         }
-                        try {
-                            tempSubFiles.add(file)
-                            mpv?.command("sub-add", file.absolutePath, if (select) "select" else "auto", title)
+                        if (!added) {
+                            try { file.delete() } catch (_: Exception) {}
+                            val out = JSObject().put("ok", false)
+                            if (errMsg != null) out.put("error", errMsg)
+                            call.resolve(out)
+                        } else {
                             call.resolve(JSObject().put("ok", true))
-                        } catch (e: Exception) {
-                            call.resolve(JSObject().put("ok", false).put("error", e.message))
                         }
                     }
                 } catch (e: Exception) {
@@ -1296,10 +1701,13 @@ vec4 hook() {
                         val vp = player.getPropertyNode("video-params")
                         val primaries = vp?.get("primaries")?.asString() ?: ""
                         val gamma = vp?.get("gamma")?.asString() ?: ""
-                        res.put("fps", player.getPropertyDouble("estimated-vf-fps") ?: player.getPropertyDouble("container-fps") ?: 0.0)
-                        res.put("presented", 0)
+                        val fpsVal = player.getPropertyDouble("estimated-vf-fps") ?: player.getPropertyDouble("container-fps") ?: 0.0
+                        val estFrames = player.getPropertyInt("estimated-frame-number") ?: 0
+                        val voDelayed = player.getPropertyInt("vo-delayed-frame-count") ?: 0
+                        res.put("fps", fpsVal)
+                        res.put("presented", if (estFrames > 0) estFrames else 0)
                         res.put("dropped", (player.getPropertyInt("frame-drop-count") ?: 0) + (player.getPropertyInt("decoder-frame-drop-count") ?: 0))
-                        res.put("processingMs", 0.0)
+                        res.put("processingMs", if (fpsVal > 0.0) ((1000.0 / fpsVal) * (1.0 + voDelayed * 0.1)) else 0.0)
                         res.put("videoWidth", vp?.get("dw")?.asInt() ?: vp?.get("w")?.asInt() ?: 0)
                         res.put("videoHeight", vp?.get("dh")?.asInt() ?: vp?.get("h")?.asInt() ?: 0)
                         res.put("bufferSec", player.getPropertyDouble("demuxer-cache-duration") ?: 0.0)
@@ -1334,6 +1742,27 @@ vec4 hook() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 val sv = surfaceView
                 if (sv != null && sv.holder.surface?.isValid == true && sv.width > 0 && sv.height > 0) {
+                    var hidSubs = false
+                    if (!includeSubs) {
+                        val hideLatch = CountDownLatch(1)
+                        try {
+                            mpvExecutor.execute {
+                                synchronized(mpvLock) {
+                                    val p = if (destroyed) null else mpv
+                                    if (p != null) {
+                                        val wasVis = p.getPropertyBoolean("sub-visibility") ?: true
+                                        if (wasVis) {
+                                            p.setPropertyBoolean("sub-visibility", false)
+                                            hidSubs = true
+                                        }
+                                    }
+                                }
+                                hideLatch.countDown()
+                            }
+                            hideLatch.await(800, TimeUnit.MILLISECONDS)
+                            if (hidSubs) Thread.sleep(120)
+                        } catch (_: Exception) {}
+                    }
                     val w = sv.width.coerceAtMost(1920)
                     val h = sv.height.coerceAtMost(1080)
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1357,6 +1786,9 @@ vec4 hook() {
                         }
                     } catch (_: Exception) {
                     } finally {
+                        if (hidSubs) {
+                            runMpvAsync { it.setPropertyBoolean("sub-visibility", true) }
+                        }
                         if (!bmp.isRecycled) bmp.recycle()
                         try { cbThread.quitSafely() } catch (_: Exception) {}
                     }
@@ -1387,6 +1819,71 @@ vec4 hook() {
                 call.resolve(JSObject())
             } finally {
                 try { tmpFile.delete() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Saves PNG screenshot bytes to the device's Pictures/Shiru gallery on Android Phone
+     * via MediaStore (API 29+) or external Pictures directory (API < 29).
+     */
+    @PluginMethod
+    fun saveScreenshot(call: PluginCall) {
+        if (isTelevisionDevice()) {
+            call.resolve(JSObject().put("ok", false).put("error", "Pair with a Shiru PC to save TV screenshots."))
+            return
+        }
+        val b64 = call.getString("base64", "") ?: ""
+        val rawName = call.getString("filename", "Shiru-screenshot.png") ?: "Shiru-screenshot.png"
+        val safeName = File(rawName).name.replace(Regex("[^\\w.\\-()\\[\\] ]+"), "_").ifEmpty { "Shiru-screenshot.png" }
+        val finalName = if (safeName.lowercase().endsWith(".png")) safeName else "$safeName.png"
+        if (b64.isEmpty()) {
+            call.resolve(JSObject().put("ok", false).put("error", "Empty screenshot data"))
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, finalName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Shiru")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw Exception("Could not create MediaStore entry")
+                    try {
+                        resolver.openOutputStream(uri)?.use { os ->
+                            os.write(bytes)
+                            os.flush()
+                        } ?: throw Exception("Could not open screenshot output stream")
+                        val doneValues = ContentValues().apply {
+                            put(MediaStore.Images.Media.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, doneValues, null, null)
+                        call.resolve(JSObject()
+                            .put("ok", true)
+                            .put("filename", finalName)
+                            .put("path", "Pictures/Shiru/$finalName"))
+                    } catch (e: Exception) {
+                        try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+                        throw e
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Shiru")
+                    if (!picDir.exists()) picDir.mkdirs()
+                    val outFile = File(picDir, finalName)
+                    outFile.writeBytes(bytes)
+                    call.resolve(JSObject()
+                        .put("ok", true)
+                        .put("filename", finalName)
+                        .put("path", outFile.absolutePath))
+                }
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Could not save screenshot"))
             }
         }
     }
@@ -1521,7 +2018,7 @@ vec4 hook() {
                 val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(rational)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    builder.setAutoEnterEnabled(isPlaying)
+                    builder.setAutoEnterEnabled(autoPiPEnabled && isPlaying && !isTelevisionDevice())
                     builder.setSeamlessResizeEnabled(true)
                 }
                 val params = builder.build()
@@ -1540,9 +2037,10 @@ vec4 hook() {
         mainHandler.post {
             if (destroyed) return@post
             try {
+                val shouldAutoEnter = autoPiPEnabled && active && viewportVisible && !isTelevisionDevice()
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
-                    .setAutoEnterEnabled(active && viewportVisible)
+                    .setAutoEnterEnabled(shouldAutoEnter)
                     .setSeamlessResizeEnabled(true)
                     .build()
                 act.setPictureInPictureParams(params)
@@ -1577,7 +2075,9 @@ vec4 hook() {
         if (inPiP && viewportVisible) {
             mainHandler.post {
                 val sv = surfaceView ?: return@post
-                miniTextureView?.visibility = View.GONE
+                setMiniOverlayVisible(false)
+                miniHasUserPos = false
+                miniContainer?.visibility = View.GONE
                 val lp = (sv.layoutParams as? ViewGroup.MarginLayoutParams)
                     ?: ViewGroup.MarginLayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1611,7 +2111,12 @@ vec4 hook() {
             isPlaying = !value
             updateScreenWakeLock(isPlaying)
             updateAutoPiP(isPlaying)
-            if (isPlaying) mainHandler.post { if (!destroyed) requestAudioFocus() }
+            mainHandler.post {
+                if (!destroyed) {
+                    miniPlayPauseBtn?.setPausedState(value)
+                    if (isPlaying) requestAudioFocus()
+                }
+            }
         } else if (property == "mute") {
             cachedMute = value
         } else if (property == "eof-reached") {

@@ -475,6 +475,17 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
   return foundHashes.reduce((best, current) => getPriority(current) < getPriority(best) ? current : best)
 }
 
+export function getLastBatchHash (mediaId, episode) {
+  if (mediaId == null) return null
+  const byShow = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[String(mediaId)]
+  const candidate = String(byShow?.batch?.hash || '').trim()
+  if (!candidate) return null
+  const { availableHashes } = getActiveTorrentHashSets()
+  if (!availableHashes.has(candidate.toLowerCase())) return null
+  if (Number.isFinite(Number(episode)) && markedWrong(candidate, mediaId, Number(episode))) return null
+  return candidate
+}
+
 export function getId(hash, data, ignoreExpiry = false) {
     ensureHashIndexes()
     const lowerHash = typeof hash === 'string' ? hash.toLowerCase() : ''

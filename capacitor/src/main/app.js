@@ -1,4 +1,5 @@
 import { LocalNotifications } from '@capacitor/local-notifications'
+import { Browser } from '@capacitor/browser'
 import { SystemBars, SystemBarType } from '@capacitor/core'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { Keyboard } from '@capacitor/keyboard'
@@ -149,25 +150,36 @@ export default class App {
     })
 
     LocalNotifications.registerActionTypes({ types: this.notifyTypes })
-    LocalNotifications.checkPermissions().then(value => {
-      if (value?.display !== 'granted') {
-        LocalNotifications.requestPermissions()
-          .then(res => { this.canNotify = res?.display === 'granted' })
-          .catch(error => console.debug(error))
-      } else this.canNotify = true
-    }).catch(() => {})
+    if (!SUPPORTS.isTV) {
+      LocalNotifications.checkPermissions().then(value => {
+        if (value?.display !== 'granted') {
+          LocalNotifications.requestPermissions()
+            .then(res => { this.canNotify = res?.display === 'granted' })
+            .catch(error => console.debug(error))
+        } else this.canNotify = true
+      }).catch(() => {})
+    }
     LocalNotifications.addListener('localNotificationActionPerformed', (notification) => {
-      const url = ['watch_anime', 'update_now'].includes(notification.actionId) ? notification.notification.extra?.buttons?.[0]?.activation : notification.notification.extra?.buttons?.[notification.notification.extra?.buttons?.length - 1]?.activation
+      const extra = notification.notification.extra || {}
+      const buttons = Array.isArray(extra.buttons) ? extra.buttons : []
+      let url = ''
+      if (notification.actionId === 'tap') {
+        url = extra.launch || buttons[0]?.activation || ''
+      } else if (['watch_anime', 'update_now'].includes(notification.actionId)) {
+        url = buttons[0]?.activation || extra.launch || ''
+      } else {
+        url = buttons[buttons.length - 1]?.activation || extra.launch || ''
+      }
       if (url) {
         loadingClient.promise.then(() => {
           // Route all internal shiru:// notification actions directly through Protocol (never navigate WebView to custom scheme or open external web links on TV).
           if (/^shiru:\/\//i.test(url)) this.protocol.handleProtocol(url, true)
-          else if (!SUPPORTS.isTV && /^https?:\/\//i.test(url)) window.location.href = url
+          else if (!SUPPORTS.isTV && /^https?:\/\//i.test(url)) Browser.open({ url }).catch(() => {})
         }).catch(() => {})
       }
     })
     ipcWire.on('common:notify', (event, opts) => {
-      if (!this.canNotify) return
+      if (!this.canNotify || SUPPORTS.isTV) return
       LocalNotifications.schedule({
         notifications: [{
           smallIcon: 'ic_filled',
@@ -179,7 +191,7 @@ export default class App {
           body: opts.message,
           actionTypeId: opts.button?.length > 1 ? opts.button[0].text?.includes('Start') ? 'start_watching' : (opts.button[0].text?.includes('Continue') ? 'continue_watching' : (opts.button[0].text?.includes('Update') ? 'update_app' : 'watch_now')) : (opts.button?.length ? 'view_anime' : undefined),
           attachments: [{ id: 'my_preview', url: opts.heroImg || opts.iconXL || opts.icon }],
-          extra: { buttons: opts.button },
+          extra: { buttons: opts.button, launch: opts.activation?.launch || '' },
           isExactNotification: false
         }]
       })

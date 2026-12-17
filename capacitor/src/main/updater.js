@@ -7,7 +7,9 @@ import { App as Capacitor } from '@capacitor/app'
 import semver from 'semver'
 import YAML from 'yaml'
 import Debug from 'debug'
-import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease } from './updaterCore.js'
+import { isTrustedApkDownloadUrl, pickAndroidApkAsset, selectLatestGithubRelease, makeAndroidUpdateGate, NOTE_LIMIT, UPDATE_REFUSED } from './updaterCore.js'
+import { FileManager } from './plugin.js'
+import { UPDATE_KEYS } from '../../../electron/src/main/updateKeys.js'
 
 const debug = Debug('android:updater')
 
@@ -270,11 +272,45 @@ export default class Updater {
           this.updateAborted()
           return false
         }
+        const fileName = (() => {
+          try {
+            const p = new URL(downloadUrl).pathname
+            return decodeURIComponent(p.substring(p.lastIndexOf('/') + 1))
+          } catch {
+            return ''
+          }
+        })()
+        const resetApk = () => new Promise((resolve) => {
+          try { ApkUpdater.reset(resolve, resolve) } catch { resolve() }
+        })
+        const fetchNote = async (address) => {
+          const res = await fetch(address, { redirect: 'follow' })
+          if (!res.ok) throw new Error(`no note (${res.status})`)
+          const len = Number(res.headers.get('content-length'))
+          if (len > NOTE_LIMIT) throw new Error('not a note: too long')
+          const txt = await res.text()
+          if (new TextEncoder().encode(txt).byteLength > NOTE_LIMIT) throw new Error('not a note: too long')
+          return txt
+        }
+        const gate = makeAndroidUpdateGate({
+          keys: UPDATE_KEYS,
+          fetchNote,
+          hashApk: () => FileManager.hashDownloadedUpdate(),
+          removeApk: resetApk,
+          log: debug
+        })
         await ApkUpdater.download(downloadUrl, {
           onDownloadProgress: (progress) => {
             ipcWire.emit('common:onUpdateProgress', progress.progress ?? 0)
           }
-        }, () => {
+        }, async () => {
+          const check = await gate.verifyDownloaded({ version: this.latestRelease, fileName })
+          if (!check.ok) {
+            this.hasUpdate = false
+            this.updateAvailable = false
+            ipcWire.emit('common:onUpdateRefused', UPDATE_REFUSED)
+            return
+          }
           const listener = Capacitor.addListener('appStateChange', (state) => {
             if (state.isActive) {
               listener.remove()
@@ -285,13 +321,14 @@ export default class Updater {
             () => {},
             (installErr) => {
               console.error('ApkUpdater.install failed:', installErr)
+              listener.remove()
               if (!SUPPORTS.isTV) Browser.open({ url: htmlUrl }).catch(() => {})
-              this.updateAborted(true)
+              this.updateAborted(false)
             }
           )
         }, (error) => {
           debug('Failed to download update', error)
-          this.updateAborted()
+          this.updateAborted(false)
         })
         return true
       } catch (error) {

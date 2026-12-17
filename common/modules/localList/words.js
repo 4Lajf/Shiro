@@ -1,6 +1,5 @@
 /**
- * The words and the one question of the list kept on this PC while signed out (R344, step 4 of its plan,
- * docs/foundation/autopilot/state/plans/read-plans-local-history.md): the warning when signing in while a list is kept here, and the
+ * The words and the one question of the list kept on this PC while signed out (R344): the warning when signing in while a list is kept here, and the
  * Settings card that counts and deletes it. The words are the item's (local-list-words, words_on_screen), decided for the owner on
  * his "just decide on a name"; nothing else is said on screen.
  *

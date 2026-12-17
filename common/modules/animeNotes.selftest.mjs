@@ -51,7 +51,8 @@ const labels = collectKnownNoteLabels([
   { id: 2, mediaListEntry: { notes: 'with sarah\nep 2', updatedAt: 200 } },
   { id: 3, mediaListEntry: { notes: 'With Alex', updatedAt: 300 } },
   { id: 4, mediaListEntry: { notes: '' } },
-  { id: 2, mediaListEntry: { notes: 'with sarah', updatedAt: 200 } } // duplicate id ignored
+  { id: 2, mediaListEntry: { notes: 'with sarah', updatedAt: 200 } }, // duplicate id ignored
+  { id: 1, text: 'With Sarah', updatedAt: 150 } // same canonical mediaId from local notes deduplicated
 ])
 assert.equal(labels.length, 2)
 assert.equal(labels[0].label, 'With Sarah')

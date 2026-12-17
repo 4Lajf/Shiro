@@ -12,18 +12,39 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { W2GCoreClient } from './client.js'
-import {
+
+// Stub `p2pt` so directShare selftest never loads native `node-datachannel` or hits external trackers.
+const stubModule = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+const p2ptStub = stubModule(`
+  export default class P2PT {
+    on () {}
+    start () { return Promise.resolve() }
+    requestMorePeers () {}
+    send () { return Promise.resolve() }
+    destroy () {}
+  }
+`)
+register(stubModule(`
+  const p2ptStub = ${JSON.stringify(p2ptStub)}
+  export async function resolve (specifier, context, next) {
+    if (specifier === 'p2pt') return { shortCircuit: true, url: p2ptStub }
+    return next(specifier, context)
+  }
+`))
+
+const { W2GCoreClient } = await import('./client.js')
+const {
   createDirectShareController,
   DIRECT_SHARE_NOTICE_BODY,
   DIRECT_SHARE_NOTICE_TITLE,
   encodeChunkFrame,
   decodeChunkFrame
-} from './directShare.js'
-import { evaluatePeerMismatch } from '../syncplay/episodeMatch.js'
-import { LocalDiskFile, LocalFileServer, VirtualDirectFile } from '../../../client/lib/localFileServer.js'
+} = await import('./directShare.js')
+const { evaluatePeerMismatch } = await import('../syncplay/episodeMatch.js')
+const { LocalDiskFile, LocalFileServer, VirtualDirectFile } = await import('../../../client/lib/localFileServer.js')
 
 const waitFor = async (predicate, timeoutMs = 4_000, label = 'condition') => {
   const deadline = Date.now() + timeoutMs

@@ -174,7 +174,7 @@
   <div class="folder">
     <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download location'}</div>
     <div class="folder-buttons">
-      <button type="button" use:click={setDownloadPath} class="btn btn-secondary border-0 d-flex align-items-center justify-content-center text-nowrap">Select Folder</button>
+      <button type="button" use:click={setDownloadPath} class="ui-btn ui-btn-primary text-nowrap">Select Folder</button>
       <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="ui-btn ui-btn-danger"><Eraser size='1.5rem' /><span>Clear</span></button>
     </div>
   </div>
@@ -196,7 +196,8 @@
   </div>
 </SettingCard>
 
-<!-- Usenet shows with Seasonal mode on or off in Advanced settings: its details fold under Enable Usenet like every other toggle-gated section. -->
+<!-- Usenet is PC-only (owner decision R534). -->
+{#if !SUPPORTS.isAndroid}
 <h4 class="mb-10 font-weight-bold">Usenet</h4>
 <SettingCard
   title="Enable Usenet"
@@ -377,6 +378,7 @@
         }}
       />
     </SettingCard>
+{/if}
 {/if}
 {/if}
 

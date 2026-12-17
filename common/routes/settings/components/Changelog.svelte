@@ -169,7 +169,8 @@
     // The same list as a show's description (descriptionHtml.js): text formatting and links. No pictures (one loaded from any
     // host tells that host the notes were opened), no form fields, none of the app's own styles; a link keeps only a web
     // address (security audit 2026-11-12).
-    return notesCleaner.sanitize(marked.parse(body.trim()).trim(), { ALLOWED_TAGS: DESCRIPTION_TAGS, ALLOWED_ATTR: DESCRIPTION_ATTR })
+    const tags = SUPPORTS.isTV ? DESCRIPTION_TAGS.filter((t) => t !== 'a') : DESCRIPTION_TAGS
+    return notesCleaner.sanitize(marked.parse(body.trim()).trim(), { ALLOWED_TAGS: tags, ALLOWED_ATTR: DESCRIPTION_ATTR })
   }
 
   /**
@@ -178,6 +179,7 @@
    * @param {Event} event Click event
    */
   function hrefListener(event) {
+    if (SUPPORTS.isTV) return
     const anchor = event.composedPath().find(element => element.tagName === 'A')
     if (!anchor?.href) return
     event.preventDefault()

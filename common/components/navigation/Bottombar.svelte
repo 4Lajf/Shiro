@@ -227,15 +227,31 @@
   .phone-sheet-scroll {
     max-height: min(74vh, calc(100vh - 80px));
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding-bottom: 4px;
   }
+  .phone-sheet-scroll > :global(*) {
+    flex-shrink: 0;
+  }
   @supports (height: 100dvh) {
     .phone-sheet-scroll {
       max-height: min(74dvh, calc(100dvh - 80px));
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    .phone-sheet-scroll {
+      max-height: calc(100vh - 56px);
+    }
+    @supports (height: 100dvh) {
+      .phone-sheet-scroll {
+        max-height: calc(100dvh - 56px);
+      }
     }
   }
   .phone-sheet-scroll::-webkit-scrollbar {

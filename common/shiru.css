@@ -75,6 +75,35 @@
     font-size: 1.3rem;
   }
 }
+:root.phone .shiru-hover-tip,
+.shiru-hover-tip.shiru-hover-tip-touch {
+  max-width: min(32rem, calc(100vw - 24px));
+  padding: 0.75rem 1.15rem;
+  border-radius: var(--base-border-radius, 0.4rem);
+  background: var(--dark-color-light);
+  border: 0;
+  box-shadow: 0 1rem 2.8rem hsla(var(--black-color-hsl), 0.74);
+  color: hsl(var(--white-color-hsl));
+  font-size: 1.35rem;
+  line-height: 1.4;
+  animation: shiru-touch-tip-in 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes shiru-touch-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root.phone .shiru-hover-tip,
+  .shiru-hover-tip.shiru-hover-tip-touch {
+    animation: none;
+  }
+}
 :root.tv .shiru-hover-tip {
   font-size: 1.5rem;
   padding: 0.65rem 1.15rem;
@@ -88,6 +117,25 @@
   .shiru-hover-tip {
     font-size: 1.4rem;
   }
+}
+
+/* Android libmpv fullscreen: Chromium's UA :fullscreen::backdrop and :fullscreen rules paint opaque black over the
+   transparent WebView, hiding the native SurfaceView behind it. Split into separate blocks for WebView 80+ safety. */
+html.mpv-transparent-surface :fullscreen {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html.mpv-transparent-surface :fullscreen::backdrop {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html.mpv-transparent-surface :-webkit-full-screen {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html.mpv-transparent-surface :-webkit-full-screen::backdrop {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
 /* While a lobby or Syncplay room is open on the Watch Together page, pop-ups sit beside its 35rem right column, not over it:

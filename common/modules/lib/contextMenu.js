@@ -35,8 +35,23 @@ export function clampMenuPosition (menuEl, menuLayerEl, clientX, clientY, pad = 
   if (!menuEl || typeof window === 'undefined') return null
   const w = menuEl.offsetWidth || 220
   const h = menuEl.offsetHeight || 200
-  let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
-  let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
+  let padLeft = pad
+  let padRight = pad
+  let padTop = pad
+  let padBottom = pad
+  try {
+    const rs = getComputedStyle(document.documentElement)
+    const inset = (name) => {
+      const v = parseFloat(rs.getPropertyValue(name))
+      return Number.isFinite(v) && v > 0 ? v : 0
+    }
+    padLeft = Math.max(pad, inset('--safe-area-left') + 4)
+    padRight = Math.max(pad, inset('--safe-area-right') + 4)
+    padTop = Math.max(pad, inset('--safe-area-top') + 4)
+    padBottom = Math.max(pad, inset('--safe-area-bottom') + 4)
+  } catch {}
+  let x = Math.min(Math.max(padLeft, clientX), Math.max(padLeft, window.innerWidth - w - padRight))
+  let y = Math.min(Math.max(padTop, clientY), Math.max(padTop, window.innerHeight - h - padBottom))
 
   if (menuLayerEl && typeof document !== 'undefined' && menuLayerEl.parentNode !== document.body) {
     menuEl.style.left = `${x}px`

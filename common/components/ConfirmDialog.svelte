@@ -39,7 +39,10 @@
     {/if}
     <div class='dialog-actions d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
       <button type='button' class='ui-btn ui-btn-quiet' on:click={() => resolveConfirm(false)} use:focusFirst>{$confirmDialog.cancelLabel}</button>
-      <button type='button' class='ui-btn' class:ui-btn-danger={$confirmDialog.danger} class:ui-btn-primary={!$confirmDialog.danger} on:click={() => resolveConfirm(true)}>{$confirmDialog.confirmLabel}</button>
+      {#if $confirmDialog.mode === 'choice' && $confirmDialog.secondaryLabel}
+        <button type='button' class='ui-btn ui-btn-quiet' on:click={() => resolveConfirm('secondary')}>{$confirmDialog.secondaryLabel}</button>
+      {/if}
+      <button type='button' class='ui-btn' class:ui-btn-danger={$confirmDialog.danger} class:ui-btn-primary={!$confirmDialog.danger} on:click={() => resolveConfirm($confirmDialog.mode === 'choice' ? 'primary' : true)}>{$confirmDialog.confirmLabel}</button>
     </div>
   </DialogShell>
 {/if}

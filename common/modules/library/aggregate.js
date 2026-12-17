@@ -1,10 +1,10 @@
 import { resolveAiredCount, resolveTotalCount, uniqueEpisodeCount } from './episodeMath.js'
 
 /**
- * @param {{ media: any, diskFiles?: any[], torrentEpisodes?: number[], torrentHashes?: string[] }} opts
+ * @param {{ media: any, diskFiles?: any[], torrentEpisodes?: number[], torrentHashes?: string[], torrentBytes?: number }} opts
  * @returns {import('./types.js').LibraryCard}
  */
-export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [], torrentHashes = [] }) {
+export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [], torrentHashes = [], torrentBytes = 0 }) {
   const fromTorrent = torrentEpisodes.map(episode => ({
     path: '', episode, mtime: 0, size: 0, source: 'torrent'
   }))
@@ -21,7 +21,8 @@ export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [],
     // availability as "already have it" for play/download decisions without callers mistaking
     // a torrent episode for a deletable on-disk path (see `planRemoval`).
     torrentEpisodes: [...torrentEpisodes],
-    torrentHashes: torrentHashes || []
+    torrentHashes: torrentHashes || [],
+    torrentBytes: Number(torrentBytes) || 0
   }
 }
 

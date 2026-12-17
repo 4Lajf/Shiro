@@ -1,0 +1,7 @@
+{
+ "_about": "Shared defaults for the active Daytona runner (tools/boxq.py). Machine-specific overrides (app_repo, server_repo, guards_dir, pool_dir, boxq_tools_commit) live in gitignored config.local.json; when null, boxq.py defaults to this checkout and sibling folders. Never store keys, tokens, or passwords here.",
+ "app_repo": null,
+ "server_repo": null,
+ "guards_dir": null,
+ "coordinator_name": "coordinator"
+}

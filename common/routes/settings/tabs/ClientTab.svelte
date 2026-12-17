@@ -95,7 +95,7 @@
       <button type='button' use:click={setTorrentPath} class='ui-btn ui-btn-primary'>
         <span>Select Folder</span>
       </button>
-      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.6rem' /><span class='ml-5'>Use the default folder</span></button>
+      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='ui-btn ui-btn-danger text-nowrap'><Eraser size='1.6rem' /><span>Use the default folder</span></button>
     </div>
   </SettingCard>
   <SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
