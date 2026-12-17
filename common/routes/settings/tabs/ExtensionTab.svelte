@@ -48,7 +48,7 @@
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
-  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap, SlidersHorizontal } from 'lucide-svelte'
+  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap } from 'lucide-svelte'
   import { getExtensionSetupSpec } from '@/modules/extensions/extensionSetup.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
   import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
@@ -237,13 +237,13 @@
 {/if}
 
 <h4 class='mb-10 font-weight-bold'>Extensions</h4>
-<div class='d-flex flex-wrap align-items-stretch gap-10 mb-20'>
-  <div class='ext-tabs d-flex bg-dark-light p-4'>
-    <button type='button' class='ext-tab btn shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:active={mainTab} use:click={()=> { mainTab = true }}>Installed</button>
-    <button type='button' class='ext-tab btn shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:active={!mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+<div class='ext-toolbar d-flex flex-wrap align-items-stretch gap-10 mb-20 wm-1200 w-full'>
+  <div class='ui-seg ext-tabs'>
+    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate font-scale-16' class:active={mainTab} aria-pressed={mainTab} use:click={()=> { mainTab = true }}>Installed</button>
+    <button type='button' class='ui-seg-btn ext-tab overflow-hidden text-truncate font-scale-16' class:active={!mainTab} aria-pressed={!mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
   </div>
   {#if Object.keys(availableExtensions || {}).length}
-    <button type='button' class='ext-updates-btn btn bg-dark-light shadow-none border-0 d-inline-flex align-items-center justify-content-center font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
+    <button type='button' class='ui-btn ui-btn-quiet ext-updates-btn font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
       <RefreshCw size='1.6rem' class={checkingUpdates ? 'ext-spin' : ''} />
       <span>{checkingUpdates ? 'Checking…' : 'Check for updates'}</span>
     </button>
@@ -263,7 +263,7 @@
             {@const extensionName = `${(extension?.name || extension?.id).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
             <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || [extension?.update].flat()[0])} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
               {#if enabled && isInactive}
-                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
+                <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon position-absolute p-0 z-10 icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load. Click to retry.' aria-label='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
                   <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-ink)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
                 </button>
               {:else if enabled && !isActive}
@@ -282,18 +282,23 @@
                     <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word mw-0 flex-1' title={extension?.name?.length > 25 ? extension.name : undefined}>
                       {extensionName}
                     </div>
-                    <div class='d-flex ml-auto pl-10 align-items-center gap-10 ext-card-actions'>
-                      {#if getExtensionSetupSpec(extension)}
-                        <button type='button' class='btn ext-icon-btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' title='Run setup' aria-label='Run setup' use:click={() => openExtensionSetup(key, extension, { manual: true })}><SlidersHorizontal size='1.9rem'/></button>
-                      {/if}
-                      {#if extension?.settings?.length}
-                        <button type='button' class='btn ext-icon-btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} title='Settings' aria-label='Extension settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
+                    <div class='d-flex ml-auto pl-10 align-items-center ext-card-actions'>
+                      {#if getExtensionSetupSpec(extension) || extension?.settings?.length}
+                        {@const hasSetupModal = Boolean(getExtensionSetupSpec(extension))}
+                        <button
+                          type='button'
+                          class='ui-btn ui-btn-ghost ui-btn-icon ext-icon-btn'
+                          class:text-white={!hasSetupModal && viewSettings[key]}
+                          title='Settings'
+                          aria-label='Extension settings'
+                          use:click={() => hasSetupModal ? openExtensionSetup(key, extension, { manual: true }) : toggleSettings(key)}
+                        ><Settings size='2rem'/></button>
                       {/if}
                       {#if extension?.deprecated}
                         <div class='d-flex align-items-center' title='No longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
                       {/if}
                       {#if settings.extensionsNew[key]}
-                        <div class='custom-switch fit-content'>
+                        <div class='custom-switch fit-content ext-card-switch'>
                           <input type='checkbox' id={`extension-${key}`} checked={Boolean(settings.extensionsNew[key].enabled)}
                             on:change={(event) => {
                               viewSettings = {}
@@ -315,7 +320,7 @@
                               }
                             }}
                           />
-                          <label for={`extension-${key}`}><br/></label>
+                          <label for={`extension-${key}`} class='blank ext-switch-label' aria-label={`Enable ${extensionName}`}></label>
                         </div>
                       {/if}
                     </div>
@@ -367,17 +372,17 @@
                       {/if}
                     </div>
                     <div class='local-index-actions'>
-                      <button type='button' class='local-index-btn' use:click={() => openExtensionSetup(key, extension, { manual: true })}>
-                        {li.running ? 'Configure' : 'Set up local index'}
+                      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => openExtensionSetup(key, extension, { manual: true })}>
+                        <span>{li.running ? 'Configure' : 'Set up local index'}</span>
                       </button>
                       {#if li.running}
-                        <button type='button' class='local-index-btn local-index-btn-muted' use:click={() => stopLocalIndexAndUnwire()}>Stop</button>
+                        <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm local-index-btn' use:click={() => stopLocalIndexAndUnwire()}><span>Stop</span></button>
                       {/if}
                     </div>
                   </div>
                 {/if}
               {/if}
-              {#if extension?.settings?.length && viewSettings[key]}
+              {#if !getExtensionSetupSpec(extension) && extension?.settings?.length && viewSettings[key]}
                 <div transition:slide={{ duration: 250, axis: 'y' }}>
                   <div class='pt-15'>
                     <div class='bt-10 pt-15 mx-5'>
@@ -454,7 +459,7 @@
                                           current.splice(i, 1)
                                           setSettingValue(key, fieldKey, current)
                                         }}>
-                                      <Trash2 size='1.8rem' /><span class='ml-5'>Remove</span>
+                                      <Trash2 size='1.8rem' /><span>Remove</span>
                                     </button>
                                   </div>
                                 </div>
@@ -508,7 +513,7 @@
     <span class='ml-10'>Only add extensions from people you trust.</span>
   </div>
   {#if failedSource}
-    <div class='alert bg-danger-dim border-danger-dim wm-1200 p-10 pl-15 mb-5 d-flex'>
+    <div class='alert bg-danger-dim border-0 wm-1200 p-10 pl-15 mb-5 d-flex align-items-center'>
       <CircleX size='1.8rem' />
       <span class='ml-10'>{failedSource}</span>
     </div>
@@ -552,7 +557,7 @@
             </span>
           </button>
           <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} Extensions</span>
-          <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='btn btn-square d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='btn-square text-success w-auto' cancelClass='ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
+          <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='ui-btn ui-btn-ghost ui-btn-icon {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-ghost text-success w-auto' cancelClass='ui-btn-ghost ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>
         </div>
@@ -591,7 +596,7 @@
             </span>
           </button>
           <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} Sources</span>
-          <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='btn btn-square d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='btn-square text-success w-auto' cancelClass='ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
+          <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='ui-btn ui-btn-ghost ui-btn-icon {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='ui-btn-ghost text-success w-auto' cancelClass='ui-btn-ghost ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
           </ConfirmButton>
         </div>
@@ -602,7 +607,7 @@
     {@const missingSources = Object.values(availableSources).flat().filter(entry => !Object.values(availableExtensions).some(existing => [entry.main].flat().map(m => normalizeUrl(m)).includes(normalizeUrl([existing.update].flat()[0])))).map(entry => [entry.main].flat()[0])}
     {#if missingSources.length}
       <div class='wm-1200'>
-        <button type='button' class='btn w-full h-full p-5 rounded-2 d-flex align-items-center long-button' class:bg-dark-light={!viewSources} class:bg-dark-very-light={viewSources} class:text-white={viewSources} use:click={() => { viewSources = !viewSources }}>
+        <button type='button' class='ui-btn ui-btn-quiet w-full p-5 justify-content-start long-button' class:bg-dark-light={!viewSources} class:bg-dark-very-light={viewSources} class:text-white={viewSources} use:click={() => { viewSources = !viewSources }}>
           <span class='ml-10 text-truncate'>{missingSources.length} Available Source{missingSources.length > 1 ? 's' : ''}</span>
           <svelte:component this={ viewSources ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
         </button>
@@ -637,7 +642,7 @@
                   {/if}
                 </span>
               </button>
-              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='btn btn-square d-flex align-items-center justify-content-center ml-10 bg-transparent shadow-none border-0 ml-auto text-success' title='Add Source' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
+              <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='ui-btn ui-btn-ghost ui-btn-icon ml-auto text-success' title='Add Source' aria-label='Add Source' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
             </div>
           {/each}
         </div>
@@ -657,51 +662,79 @@
     width: 31.2rem;
     max-width: 100%;
     height: 4rem;
+    padding: 0.4rem;
     gap: 0.4rem;
-    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-light);
+    --ui-seg-height: 3.2rem;
   }
   .ext-tab {
     flex: 1 1 0;
     min-width: 0;
-    height: 3.2rem;
-    line-height: 1;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: var(--dm-muted-text-color);
-    scale: 1 !important;
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-  .ext-tab.active {
-    background: var(--gray-color-light);
-    color: var(--white-color);
-  }
-  .ext-tab:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: var(--white-color) !important;
-  }
-  .ext-tab.active:hover {
-    background: var(--gray-color-light);
   }
   /* A touch screen: Installed and Sources are as tall as the app's other buttons, so a finger hits them (review of 3 Dec). */
   @media (pointer: coarse) {
     .ext-tabs {
       height: calc(var(--button-height) + .8rem);
+      --ui-seg-height: var(--button-height);
     }
-    .ext-tab {
-      height: var(--button-height);
-    }
+  }
+  .ext-card-actions {
+    gap: 0.6rem;
+    flex-shrink: 0;
+  }
+  .ext-icon-btn {
+    --ui-btn-height: 3rem;
+  }
+  .ext-card-switch {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+  }
+  .ext-switch-label {
+    margin: 0;
+    min-height: 2.4rem;
+  }
+  :global(:root.phone:not(.tv)) .ext-toolbar {
+    gap: 8px;
+    margin-bottom: 12px !important;
+  }
+  :global(:root.phone:not(.tv)) .ext-tabs {
+    flex: 1 1 160px;
+    width: auto;
+    height: auto;
+    padding: 3px;
+    gap: 3px;
+    --ui-seg-height: 36px;
   }
   :global(:root.phone:not(.tv)) .ext-tab {
     min-height: var(--phone-touch-min, 36px);
-    height: 36px;
+    padding: 0 10px;
+    font-size: 13px !important;
   }
-  :global(:root.phone:not(.tv)) .ext-tabs {
-    height: auto;
+  :global(:root.phone:not(.tv)) .ext-updates-btn {
+    flex: 0 0 auto;
+    --ui-btn-height: 42px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    min-height: 42px;
+    font-size: 13px !important;
+  }
+  :global(:root.phone:not(.tv)) .ext-updates-btn :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  :global(:root.phone:not(.tv)) .ext-card-actions {
+    gap: 6px;
   }
   :global(:root.phone:not(.tv)) .ext-icon-btn {
-    min-width: 36px;
+    --ui-btn-height: 36px;
+  }
+  :global(:root.phone:not(.tv)) .ext-card-switch {
     min-height: 36px;
-    height: 36px !important;
+  }
+  :global(:root.phone:not(.tv)) .ext-switch-label {
+    padding-left: 36px !important;
+    min-height: 36px;
   }
   @media (max-width: 575px) {
     .ext-source-group {
@@ -718,18 +751,11 @@
     }
   }
   .ext-updates-btn {
-    height: 4rem;
-    line-height: 1;
-    padding: 0 1.6rem;
-    gap: 0.75rem;
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: 4rem;
+    --ui-btn-px: 1.6rem;
+    --ui-btn-gap: 0.75rem;
+    background: var(--dark-color-light);
     color: var(--dm-muted-text-color);
-    scale: 1 !important;
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-  .ext-updates-btn:not(:disabled):hover {
-    background: var(--gray-color-light);
-    color: var(--white-color);
   }
   .ext-updates-btn :global(.ext-spin) {
     animation: ext-spin 1s linear infinite;
@@ -857,26 +883,10 @@
     gap: 0.6rem;
   }
   .local-index-btn {
-    padding: 0.45rem 0.95rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.2rem;
+    --ui-btn-height: 2.8rem;
+    --ui-btn-px: 0.95rem;
+    --ui-btn-font-size: 1.2rem;
     font-weight: 700;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .local-index-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.16);
-  }
-  .local-index-btn-muted {
-    background: transparent;
-    color: var(--dm-muted-text-color);
-  }
-  .local-index-btn-muted:hover {
-    background: hsla(var(--white-color-hsl), 0.08);
-    color: hsl(var(--white-color-hsl));
   }
   @keyframes wiggle {
     0% { transform: rotate(0deg); }

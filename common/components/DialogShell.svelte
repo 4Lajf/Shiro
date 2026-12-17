@@ -15,14 +15,17 @@
   export let sheetOnPhone = true
   export let flexColumn = false
   export let overflowHidden = false
+  export let padless = false
+  export let layerClass = ''
+  export let dialogClass = ''
   /** Optional element ref for Tab focus trapping. @type {HTMLElement | null} */
   export let dialogEl = null
-  /** @type {() => void} */
+  /** @type {(e?: MouseEvent) => void} */
   export let onScrimClick = () => {}
 </script>
 
 <div
-  class='dialog-layer'
+  class='dialog-layer {layerClass}'
   class:modal={modalShow}
   class:show={modalShow}
   class:is-kit={isKit}
@@ -42,9 +45,10 @@
     on:click={onScrimClick}
   ></button>
   <div
-    class='dialog'
+    class='dialog {dialogClass}'
     class:flex-col={flexColumn}
     class:clip-overflow={overflowHidden}
+    class:padless={padless}
     style:--dialog-max-width={maxWidth}
     bind:this={dialogEl}
     role='dialog'
@@ -107,6 +111,9 @@
   .dialog.clip-overflow {
     overflow: hidden;
   }
+  .dialog.padless {
+    padding: 0;
+  }
   .dialog :global(.dialog-title) {
     color: hsl(var(--white-color-hsl));
     line-height: 1.3;
@@ -146,12 +153,18 @@
     max-height: 100%;
     padding: 16px;
   }
+  :global(:root.phone:not(.tv)) .dialog.padless {
+    padding: 0;
+  }
   :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone {
     align-items: flex-end;
     padding: max(16px, var(--safe-area-top, 0px)) 0 0;
   }
   :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .sheet-handle-row {
     display: flex;
+  }
+  :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .dialog.padless .sheet-handle-row {
+    padding: 10px 0 4px;
   }
   :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .dialog {
     width: 100%;
@@ -162,12 +175,15 @@
     border-bottom: 0;
     padding: 10px max(16px, var(--safe-area-right, 0px)) max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(16px, var(--safe-area-left, 0px));
   }
+  :global(:root.phone:not(.tv)) .dialog-layer.sheet-on-phone .dialog.padless {
+    padding: 0 0 max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
+  }
   :global(:root.phone:not(.tv)) .dialog :global(.dialog-actions) {
     display: grid !important;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
     gap: 8px !important;
   }
-  :global(:root.phone:not(.tv)) .dialog :global(.ui-btn) {
+  :global(:root.phone:not(.tv)) .dialog :global(.dialog-actions .ui-btn) {
     --ui-btn-height: 44px;
     min-height: 44px;
     height: auto;

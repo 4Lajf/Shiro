@@ -741,7 +741,11 @@ export function projectCalendarRange (o) {
     const walk = walkPlan(plan, { media, cursorInfo: info, nowMs, fromKey: prevWeekKey, untilKey })
     // Weeks before the previous one show watched history plus older missed slots that can still be marked watched.
     const history = fromKey < prevWeekKey
-      ? walkPlan(plan, { media, cursorInfo: info, nowMs, fromKey, untilKey: prevWeekKey }).slots.filter((s) => s.dateKey < prevWeekKey && (s.state === 'done' || s.isPastMarkable))
+      ? walkPlan(plan, { media, cursorInfo: info, nowMs, fromKey, untilKey: prevWeekKey }).slots
+        .filter((s) => s.dateKey < prevWeekKey && (s.state === 'done' || s.isPastMarkable || (s.state === 'missed' && s.readyCount > 0)))
+        .map((s) => (s.state === 'missed'
+          ? { ...s, state: 'superseded', epStart: null, epEnd: null, readyCount: 0, isPastMarkable: true, pastEpStart: s.epStart, pastEpEnd: s.epEnd, pastReadyCount: s.readyCount }
+          : s))
       : []
     const totalEps = totalEpisodesOf(media, plan)
     const missedActive = walk.missedSlot != null
@@ -968,8 +972,8 @@ export function parseUnmatchedProgressRecord (record) {
   let episodeRange = null
   let titlePart = stripped
 
-  // Range: "Title - 01~02" or "Title E01-E02" or "Title S1 E01-02"
-  const rangeMatch = stripped.match(/^(.*?)(?:\s+-\s+|\s+(?:s\d{1,2}\s*)?(?:ep?\.?|episode)\s*)(\d{1,4})\s*(?:~|-|to)\s*(?:e(?:p\.?)?)?(\d{1,4})\b/i)
+  // Range: "Title - 01~02", "Title E01-E02", "Title S1 E01-02", or anitomy array join "Title E01,02"
+  const rangeMatch = stripped.match(/^(.*?)(?:\s+-\s+|\s+(?:s\d{1,2}\s*)?(?:ep?\.?|episode)\s*)(\d{1,4})\s*(?:~|-|,|to)\s*(?:e(?:p\.?)?)?(\d{1,4})\b/i)
   if (rangeMatch) {
     const first = Number(rangeMatch[2])
     const last = Number(rangeMatch[3])

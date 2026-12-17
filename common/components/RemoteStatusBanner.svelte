@@ -111,7 +111,7 @@
         <Power size='1.4rem' />
         <span>{waking ? 'Waking…' : 'Wake PC'}</span>
       </button>
-      <button type='button' class='btn btn-sm btn-square border-0 d-inline-flex align-items-center justify-content-center remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Retry connection' aria-label='Retry connection' on:click={() => refreshRemoteLibrary({ quiet: false })}>
         <RefreshCw size='1.4rem' />
       </button>
     </div>
@@ -136,7 +136,7 @@
         <Play size='1.4rem' />
         <span>{resuming ? 'Opening…' : 'Continue here'}</span>
       </button>
-      <button type='button' class='btn btn-sm btn-square border-0 d-inline-flex align-items-center justify-content-center remote-banner-btn is-icon' title='Dismiss' aria-label='Dismiss handoff' on:click={() => { dismissedHandoffAt = handoff.updatedAt }}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon remote-banner-btn is-icon' title='Dismiss' aria-label='Dismiss handoff' on:click={() => { dismissedHandoffAt = handoff.updatedAt }}>
         <X size='1.4rem' />
       </button>
     </div>
@@ -154,15 +154,11 @@
     margin: 0.6rem 0 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
-    border: 1px solid hsla(var(--white-color-hsl), 0.08);
+    border: 0;
     box-shadow: 0 4px 16px hsla(var(--black-color-hsl), 0.28);
   }
   .wake-banner {
     flex-wrap: nowrap;
-    border-color: hsla(var(--warning-color-hsl), 0.28);
-  }
-  .handoff-banner {
-    border-color: hsla(var(--white-color-hsl), 0.12);
   }
   .remote-banner-copy {
     display: flex;
@@ -186,38 +182,18 @@
     flex-shrink: 0;
   }
   .remote-banner-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
     flex-shrink: 0;
   }
   .remote-banner-btn.is-primary {
-    gap: 0.45rem;
-  }
-  .remote-banner-btn.is-icon {
-    padding: 0;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.86);
-  }
-  .remote-banner-btn.is-icon:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+    --ui-btn-gap: 0.45rem;
   }
   :global(:root.tv) .remote-banner-btn {
-    height: 3.4rem;
-    min-height: 3.4rem;
-    font-size: 1.3rem;
-    line-height: 1;
+    --ui-btn-height: 3.4rem;
+    --ui-btn-font-size: 1.3rem;
   }
   :global(:root.tv) .remote-banner-btn.is-primary {
-    padding: 0 1.25rem;
-    gap: 0.55rem;
-  }
-  :global(:root.tv) .remote-banner-btn.is-icon {
-    width: 3.4rem;
-    min-width: 3.4rem;
-    padding: 0;
+    --ui-btn-px: 1.25rem;
+    --ui-btn-gap: 0.55rem;
   }
   :global(:root.phone) .remote-status-banner {
     margin: 0 0 8px;
@@ -225,7 +201,7 @@
     gap: 10px;
     border-radius: 0.4rem;
     background: var(--phone-surface-1, var(--dark-color-light));
-    border: 1px solid var(--phone-hairline, hsla(var(--white-color-hsl), 0.08));
+    border: 0;
     box-shadow: none;
   }
   :global(:root.phone) .remote-banner-copy {
@@ -252,17 +228,9 @@
   }
   :global(:root.phone) .remote-banner-btn {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 36px;
-    min-height: 36px;
-    border: 0 !important;
-    border-radius: 0.4rem !important;
-    font-size: 13px !important;
-    line-height: 1 !important;
-    box-shadow: none;
-    transition: background-color 0.12s ease;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
+    --ui-btn-radius: 0.4rem;
   }
   :global(:root.phone) .remote-banner-btn::after {
     content: '';
@@ -277,22 +245,7 @@
     height: 15px;
   }
   :global(:root.phone) .remote-banner-btn.is-primary {
-    padding: 0 12px;
-    gap: 6px;
-    background: hsl(var(--white-color-hsl)) !important;
-    color: var(--dark-color) !important;
-  }
-  :global(:root.phone) .remote-banner-btn.is-primary:not(:disabled):active {
-    background: var(--white-color-dim) !important;
-  }
-  :global(:root.phone) .remote-banner-btn.is-icon {
-    width: 36px;
-    min-width: 36px;
-    padding: 0;
-    background: var(--phone-surface-2, var(--dark-color-very-light)) !important;
-    color: hsla(var(--white-color-hsl), 0.88) !important;
-  }
-  :global(:root.phone) .remote-banner-btn.is-icon:not(:disabled):active {
-    background: var(--gray-color-light) !important;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
   }
 </style>

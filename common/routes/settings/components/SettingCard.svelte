@@ -125,29 +125,29 @@
     width: 100% !important;
     max-width: 100% !important;
   }
-  .setting-control > :global(.btn:not(.btn-square)),
-  .setting-control :global(.flex-column > .btn:not(.btn-square)),
-  .setting-control :global(div:not(.d-flex):not(.input-group) > .btn:not(.btn-square)) {
+  .setting-control > :global(.ui-btn:not(.ui-btn-icon)),
+  .setting-control :global(.flex-column > .ui-btn:not(.ui-btn-icon)),
+  .setting-control :global(div:not(.d-flex):not(.input-group) > .ui-btn:not(.ui-btn-icon)) {
     width: 100%;
   }
   /* Standalone action buttons in stacked cards share the exact same width as non-stacked card buttons
      (full card width on narrow/phone, 28rem column on wide desktop). */
-  .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
-  .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+  .setting-card.stacked > :global(div > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)),
+  .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)) {
     width: 100%;
     max-width: 100%;
   }
   @supports not (container-type: inline-size) {
     @media (min-width: 700px) {
-      .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
-      .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+      .setting-card.stacked > :global(div > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)),
+      .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)) {
         width: 28rem;
       }
     }
   }
   @container (min-width: 560px) {
-    .setting-card.stacked > :global(div > .btn:not(.btn-square):not(.btn-link)),
-    .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .btn:not(.btn-square):not(.btn-link)) {
+    .setting-card.stacked > :global(div > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)),
+    .setting-card.stacked > :global(div > .d-contents:not(.action-container) > .ui-btn:not(.ui-btn-icon):not(.ui-btn-ghost)) {
       width: 28rem;
     }
   }

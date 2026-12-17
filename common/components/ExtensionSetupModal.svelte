@@ -7,10 +7,11 @@
    * - Renders the extension's basic setup questions dynamically from its manifest.
    */
   import { onDestroy } from 'svelte'
-  import { scrimFade, modalPop, smoothSlide as slide } from '@/modules/motion.js'
-  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
+  import { smoothSlide as slide } from '@/modules/motion.js'
+  import DialogShell from '@/components/DialogShell.svelte'
   import { Zap, Shield, Copy, Check, RefreshCw, TriangleAlert, CircleCheck, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { LOCAL_INDEX } from '@/modules/bridge.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -40,10 +41,24 @@
   let copiedUrl = ''
   let copiedTimer = null
 
+  // Internal/overly technical legacy keys from older extension manifests that should stay automatic instead of cluttering user settings.
+  const HIDDEN_TECH_KEYS = new Set(['useAnizip', 'sourcesUrl', 'feedUrls'])
+
   $: req = $extensionSetupRequest
   $: extension = req?.extension || null
   $: spec = getExtensionSetupSpec(extension)
   $: hasLocalIndex = !!spec?.localIndex && !!LOCAL_INDEX.supported
+  $: visiblePrimaryFields = (spec?.fields || []).filter((f) => {
+    if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
+    if (f.key === 'amenzbApiKey' && fieldValues.enableUsenet === false) return false
+    return true
+  })
+  $: visibleAdvancedFields = (spec?.advancedFields || []).filter((f) => {
+    if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
+    if (spec?.localIndex && f.key === spec.localIndex.indexSetting && hasLocalIndex && enableLocalIndex) return false
+    return true
+  })
+  $: hasAdvancedSection = (hasLocalIndex && enableLocalIndex) || visibleAdvancedFields.length > 0
   $: speedBadge = spec?.localIndex ? formatSpeedBallpark(spec.localIndex) : ''
   $: status = $localIndexStatus
   $: progress = $localIndexProgress
@@ -70,13 +85,21 @@
     busy = false
     const stored = settings.value.extensionsNew?.[key]?.settings || {}
     const nextFields = {}
-    for (const field of setupSpec.fields) {
+    for (const field of [...(setupSpec.fields || []), ...(setupSpec.advancedFields || [])]) {
+      if (HIDDEN_TECH_KEYS.has(field.key)) continue
       if (field.key in stored && stored[field.key] !== undefined && stored[field.key] !== null) {
         nextFields[field.key] = stored[field.key]
       } else if ('default' in field) {
         nextFields[field.key] = field.default
       } else {
         nextFields[field.key] = field.type === 'toggle' ? false : ''
+      }
+    }
+    if (setupSpec.localIndex?.indexSetting) {
+      const idxKey = setupSpec.localIndex.indexSetting
+      const existingIdx = String(nextFields[idxKey] || '').trim()
+      if (existingIdx && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(existingIdx)) {
+        nextFields[idxKey] = ''
       }
     }
     fieldValues = nextFields
@@ -216,27 +239,18 @@
 <svelte:window on:keydown|capture={onKey} />
 
 {#if req && spec}
-  <div class='setup-layer' use:portal>
-    <button
-      type='button'
-      class='setup-scrim'
-      tabindex='-1'
-      data-focus-keep-bg
-      data-focus-tier='none'
-      aria-label='Close setup'
-      in:scrimFade|global={{ duration: 180 }}
-      out:scrimFade|global={{ duration: 140 }}
-      on:click={() => (busy && isImporting ? runInBackground() : !busy && submit('skip'))}
-    ></button>
-
-    <div
-      class='setup-dialog'
-      role='dialog'
-      aria-modal='true'
-      aria-label={spec.title}
-      in:modalPop|global={{ duration: 200 }}
-      out:modalPop|global={{ duration: 150, out: true }}
-    >
+  <DialogShell
+    modalShow={true}
+    zIndex={100002}
+    maxWidth='calc(58 * var(--su))'
+    sheetOnPhone={false}
+    padless={true}
+    layerClass='setup-layer'
+    dialogClass='setup-dialog'
+    ariaLabel={spec.title}
+    scrimLabel='Close setup'
+    onScrimClick={() => (busy && isImporting ? runInBackground() : !busy && submit('skip'))}
+  >
       <div class='setup-head'>
         {#if typeof extension?.icon === 'string' && extension.icon}
           <img
@@ -271,16 +285,16 @@
               {#if status?.seedReady && status?.seedEpisodes > 0}
                 <div class='setup-meta-ok'>
                   <CircleCheck size='1.35rem' />
-                  <span>Already downloaded on this PC ({status.seedEpisodes.toLocaleString()} episodes indexed)</span>
+                  <span>Already downloaded on {SUPPORTS.isAndroid ? 'this device' : 'this PC'} ({status.seedEpisodes.toLocaleString()} episodes indexed)</span>
                 </div>
               {/if}
             </div>
-            <div class='setup-seg' role='radiogroup' aria-label='Download search index'>
+            <div class='ui-seg setup-seg' role='radiogroup' aria-label='Download search index'>
               <button
                 type='button'
                 role='radio'
                 aria-checked={!enableLocalIndex}
-                class='seg-opt tv-focus-pill'
+                class='ui-seg-btn seg-opt'
                 class:active={!enableLocalIndex}
                 disabled={busy}
                 on:click={() => { enableLocalIndex = false }}
@@ -289,125 +303,16 @@
                 type='button'
                 role='radio'
                 aria-checked={enableLocalIndex}
-                class='seg-opt tv-focus-pill'
+                class='ui-seg-btn seg-opt'
                 class:active={enableLocalIndex}
                 disabled={busy}
                 on:click={() => { enableLocalIndex = true }}
               >On</button>
             </div>
           </div>
-
-          {#if enableLocalIndex}
-            <div class='setup-adv-wrap'>
-              <button
-                type='button'
-                class='setup-adv-toggle'
-                aria-expanded={showAdvanced}
-                on:click={() => { showAdvanced = !showAdvanced }}
-              >
-                <span>Advanced options</span>
-                {#if !showAdvanced && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
-                  <span class='setup-adv-summary'>
-                    {exposeMode === 'tailscale' ? 'Tailscale' : exposeMode === 'lan' ? 'LAN' : 'This PC'} · :{safePort}
-                  </span>
-                {:else if !showAdvanced}
-                  <span class='setup-adv-hint'>Tailscale, LAN, port</span>
-                {/if}
-                <span class='setup-adv-chevron'>
-                  {#if showAdvanced}
-                    <ChevronUp size='1.5rem' />
-                  {:else}
-                    <ChevronDown size='1.5rem' />
-                  {/if}
-                </span>
-              </button>
-
-              {#if showAdvanced}
-                <div class='setup-row setup-row-sub' transition:slide={{ duration: 180 }}>
-                  <div class='setup-row-text'>
-                    <div class='setup-row-title-line'>
-                      <Shield size='1.45rem' class='text-teal' />
-                      <span class='setup-row-title'>Network access &amp; Tailscale</span>
-                    </div>
-                    <div class='setup-row-desc'>
-                      {#if exposeMode === 'local'}
-                        Only this PC can reach the local index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
-                      {:else if exposeMode === 'tailscale'}
-                        {#if tailscaleIp}
-                          Reachable on this PC and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code>, never exposed on public Wi-Fi.
-                        {:else}
-                          Tailscale wasn't detected yet. The server will bind locally and attach automatically once Tailscale connects.
-                        {/if}
-                      {:else}
-                        Reachable on your local network and Tailscale ({#if previewTailscaleUrl}<code class='setup-code'>{previewTailscaleUrl}</code>{:else if previewLanUrl}<code class='setup-code'>{previewLanUrl}</code>{:else}<code class='setup-code'>0.0.0.0:{safePort}</code>{/if}).
-                      {/if}
-                    </div>
-                    <div class='setup-inline-tools'>
-                      <label class='setup-port-wrap'>
-                        <span>Port</span>
-                        <input
-                          type='number'
-                          min='1024'
-                          max='65535'
-                          class='setup-port-input'
-                          disabled={busy}
-                          bind:value={port}
-                        />
-                      </label>
-                      {#if exposeMode === 'tailscale' && previewTailscaleUrl}
-                        <button type='button' class='setup-mini-btn tv-focus-pill' on:click={() => copyUrl(previewTailscaleUrl)}>
-                          {#if copiedUrl === previewTailscaleUrl}
-                            <Check size='1.25rem' />
-                            <span>Copied</span>
-                          {:else}
-                            <Copy size='1.25rem' />
-                            <span>Copy Tailscale URL</span>
-                          {/if}
-                        </button>
-                      {:else if exposeMode === 'tailscale' && !tailscaleIp}
-                        <button type='button' class='setup-mini-btn tv-focus-pill' on:click={refreshNetwork}>
-                          <RefreshCw size='1.25rem' />
-                          <span>Re-check Tailscale</span>
-                        </button>
-                      {/if}
-                    </div>
-                  </div>
-                  <div class='setup-seg' role='radiogroup' aria-label='Network exposure'>
-                    <button
-                      type='button'
-                      role='radio'
-                      aria-checked={exposeMode === 'local'}
-                      class='seg-opt tv-focus-pill'
-                      class:active={exposeMode === 'local'}
-                      disabled={busy}
-                      on:click={() => { exposeMode = 'local' }}
-                    >This PC</button>
-                    <button
-                      type='button'
-                      role='radio'
-                      aria-checked={exposeMode === 'tailscale'}
-                      class='seg-opt tv-focus-pill'
-                      class:active={exposeMode === 'tailscale'}
-                      disabled={busy}
-                      on:click={() => { exposeMode = 'tailscale' }}
-                    >Tailscale</button>
-                    <button
-                      type='button'
-                      role='radio'
-                      aria-checked={exposeMode === 'lan'}
-                      class='seg-opt tv-focus-pill'
-                      class:active={exposeMode === 'lan'}
-                      disabled={busy}
-                      on:click={() => { exposeMode = 'lan' }}
-                    >LAN</button>
-                  </div>
-                </div>
-              {/if}
-            </div>
-          {/if}
         {/if}
 
-        {#each spec.fields as field (field.key)}
+        {#each visiblePrimaryFields as field (field.key)}
           <div class='setup-row'>
             <div class='setup-row-text'>
               <div class='setup-row-title'>{field.label}</div>
@@ -416,12 +321,12 @@
               {/if}
             </div>
             {#if field.type === 'toggle'}
-              <div class='setup-seg' role='radiogroup' aria-label={field.label}>
+              <div class='ui-seg setup-seg' role='radiogroup' aria-label={field.label}>
                 <button
                   type='button'
                   role='radio'
                   aria-checked={!fieldValues[field.key]}
-                  class='seg-opt tv-focus-pill'
+                  class='ui-seg-btn seg-opt'
                   class:active={!fieldValues[field.key]}
                   disabled={busy}
                   on:click={() => setField(field.key, false)}
@@ -430,7 +335,7 @@
                   type='button'
                   role='radio'
                   aria-checked={!!fieldValues[field.key]}
-                  class='seg-opt tv-focus-pill'
+                  class='ui-seg-btn seg-opt'
                   class:active={!!fieldValues[field.key]}
                   disabled={busy}
                   on:click={() => setField(field.key, true)}
@@ -439,7 +344,7 @@
             {:else if field.type === 'text'}
               <input
                 type={field.secret ? 'password' : 'text'}
-                class='setup-text-input'
+                class='ui-input setup-text-input'
                 placeholder={field.placeholder || ''}
                 disabled={busy}
                 value={fieldValues[field.key] ?? ''}
@@ -448,6 +353,160 @@
             {/if}
           </div>
         {/each}
+
+        {#if hasAdvancedSection}
+          <div class='setup-adv-wrap'>
+            <button
+              type='button'
+              class='setup-adv-toggle'
+              aria-expanded={showAdvanced}
+              on:click={() => { showAdvanced = !showAdvanced }}
+            >
+              <span>Advanced options</span>
+              {#if !showAdvanced && hasLocalIndex && enableLocalIndex && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
+                <span class='setup-adv-summary'>
+                  {exposeMode === 'tailscale' ? 'Tailscale' : exposeMode === 'lan' ? 'LAN' : (SUPPORTS.isAndroid ? 'This device' : 'This PC')} · :{safePort}
+                </span>
+              {:else if !showAdvanced}
+                <span class='setup-adv-hint'>{hasLocalIndex && enableLocalIndex ? 'Tailscale, LAN, port' : 'Custom server URL'}</span>
+              {/if}
+              <span class='setup-adv-chevron'>
+                {#if showAdvanced}
+                  <ChevronUp size='1.5rem' />
+                {:else}
+                  <ChevronDown size='1.5rem' />
+                {/if}
+              </span>
+            </button>
+
+            {#if showAdvanced}
+              <div class='setup-adv-body' transition:slide={{ duration: 180 }}>
+                {#if hasLocalIndex && enableLocalIndex}
+                  <div class='setup-row setup-row-sub'>
+                    <div class='setup-row-text'>
+                      <div class='setup-row-title-line'>
+                        <Shield size='1.45rem' class='text-teal' />
+                        <span class='setup-row-title'>Network access &amp; Tailscale</span>
+                      </div>
+                      <div class='setup-row-desc'>
+                        {#if exposeMode === 'local'}
+                          Only {SUPPORTS.isAndroid ? 'this device' : 'this PC'} can reach the local index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
+                        {:else if exposeMode === 'tailscale'}
+                          {#if tailscaleIp}
+                            Reachable on {SUPPORTS.isAndroid ? 'this device' : 'this PC'} and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code>, never exposed on public Wi-Fi.
+                          {:else}
+                            Tailscale wasn't detected yet. The server will bind locally and attach automatically once Tailscale connects.
+                          {/if}
+                        {:else}
+                          Reachable on your local network and Tailscale ({#if previewTailscaleUrl}<code class='setup-code'>{previewTailscaleUrl}</code>{:else if previewLanUrl}<code class='setup-code'>{previewLanUrl}</code>{:else}<code class='setup-code'>0.0.0.0:{safePort}</code>{/if}).
+                        {/if}
+                      </div>
+                      <div class='setup-inline-tools'>
+                        <label class='setup-port-wrap'>
+                          <span>Port</span>
+                          <input
+                            type='number'
+                            min='1024'
+                            max='65535'
+                            class='ui-input setup-port-input'
+                            disabled={busy}
+                            bind:value={port}
+                          />
+                        </label>
+                        {#if exposeMode === 'tailscale' && previewTailscaleUrl}
+                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm setup-mini-btn' on:click={() => copyUrl(previewTailscaleUrl)}>
+                            {#if copiedUrl === previewTailscaleUrl}
+                              <Check size='1.25rem' />
+                              <span>Copied</span>
+                            {:else}
+                              <Copy size='1.25rem' />
+                              <span>Copy Tailscale URL</span>
+                            {/if}
+                          </button>
+                        {:else if exposeMode === 'tailscale' && !tailscaleIp}
+                          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm setup-mini-btn' on:click={refreshNetwork}>
+                            <RefreshCw size='1.25rem' />
+                            <span>Re-check Tailscale</span>
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                    <div class='ui-seg setup-seg' role='radiogroup' aria-label='Network exposure'>
+                      <button
+                        type='button'
+                        role='radio'
+                        aria-checked={exposeMode === 'local'}
+                        class='ui-seg-btn seg-opt'
+                        class:active={exposeMode === 'local'}
+                        disabled={busy}
+                        on:click={() => { exposeMode = 'local' }}
+                      >{SUPPORTS.isAndroid ? 'This device' : 'This PC'}</button>
+                      <button
+                        type='button'
+                        role='radio'
+                        aria-checked={exposeMode === 'tailscale'}
+                        class='ui-seg-btn seg-opt'
+                        class:active={exposeMode === 'tailscale'}
+                        disabled={busy}
+                        on:click={() => { exposeMode = 'tailscale' }}
+                      >Tailscale</button>
+                      <button
+                        type='button'
+                        role='radio'
+                        aria-checked={exposeMode === 'lan'}
+                        class='ui-seg-btn seg-opt'
+                        class:active={exposeMode === 'lan'}
+                        disabled={busy}
+                        on:click={() => { exposeMode = 'lan' }}
+                      >LAN</button>
+                    </div>
+                  </div>
+                {/if}
+                {#each visibleAdvancedFields as field (field.key)}
+                  <div class='setup-row setup-row-sub'>
+                    <div class='setup-row-text'>
+                      <div class='setup-row-title'>{field.label}</div>
+                      {#if field.description}
+                        <div class='setup-row-desc'>{field.description}</div>
+                      {/if}
+                    </div>
+                    {#if field.type === 'toggle'}
+                      <div class='ui-seg setup-seg' role='radiogroup' aria-label={field.label}>
+                        <button
+                          type='button'
+                          role='radio'
+                          aria-checked={!fieldValues[field.key]}
+                          class='ui-seg-btn seg-opt'
+                          class:active={!fieldValues[field.key]}
+                          disabled={busy}
+                          on:click={() => setField(field.key, false)}
+                        >Off</button>
+                        <button
+                          type='button'
+                          role='radio'
+                          aria-checked={!!fieldValues[field.key]}
+                          class='ui-seg-btn seg-opt'
+                          class:active={!!fieldValues[field.key]}
+                          disabled={busy}
+                          on:click={() => setField(field.key, true)}
+                        >On</button>
+                      </div>
+                    {:else if field.type === 'text'}
+                      <input
+                        type={field.secret ? 'password' : 'text'}
+                        class='ui-input setup-text-input'
+                        placeholder={field.placeholder || ''}
+                        disabled={busy}
+                        value={fieldValues[field.key] ?? ''}
+                        on:input={(e) => setField(field.key, e.target.value)}
+                      />
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
 
         {#if isImporting || doneMessage || errorMessage}
           <div class='setup-status-box' class:is-error={!!errorMessage} class:is-done={!!doneMessage && !errorMessage}>
@@ -475,7 +534,7 @@
                 <div class='status-share'>
                   <span>Tailscale URL for other devices:</span>
                   <code class='setup-code'>{status.tailscaleUrl}</code>
-                  <button type='button' class='setup-mini-btn tv-focus-pill' on:click={() => copyUrl(status.tailscaleUrl)}>
+                  <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm setup-mini-btn' on:click={() => copyUrl(status.tailscaleUrl)}>
                     {#if copiedUrl === status.tailscaleUrl}
                       <Check size='1.25rem' />
                       <span>Copied</span>
@@ -511,8 +570,8 @@
               type='button'
               class='ui-btn ui-btn-ghost setup-btn'
               disabled={busy}
-              on:click={() => submit('skip')}
-            >Skip</button>
+              on:click={() => req?.manual ? closeExtensionSetup() : submit('skip')}
+            >{req?.manual ? 'Cancel' : 'Skip'}</button>
             <button
               type='button'
               class='ui-btn ui-btn-primary setup-btn'
@@ -526,54 +585,29 @@
               {:else if hasLocalIndex && enableLocalIndex}
                 Save &amp; start server
               {:else}
-                Save &amp; continue
+                {req?.manual ? 'Save' : 'Save & continue'}
               {/if}
             </button>
           {/if}
         </div>
       </div>
-    </div>
-  </div>
+  </DialogShell>
 {/if}
 
 <style>
-  .setup-layer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 100002;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+  :global(.setup-layer) {
     --su: 1rem;
   }
   /* Match FirstLaunchSetupModal desktop scale floor so non-fullscreen desktop windows keep full size. */
   @media (hover: hover), (pointer: fine) {
-    :global(:root:not(.tv):not(.phone)) .setup-layer {
+    :global(:root:not(.tv):not(.phone)) :global(.setup-layer) {
       --su: max(1rem, calc(9.92px * var(--ui-scale, 1)));
     }
   }
-  .setup-scrim {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    border: 0;
-    padding: 0;
-    background: hsla(var(--black-color-hsl), 0.68);
-  }
-  .setup-dialog {
-    position: relative;
-    width: min(calc(58 * var(--su)), calc(100vw - calc(3.6 * var(--su))));
-    max-height: calc(100vh - calc(5 * var(--su)));
-    overflow-y: auto;
-    background: var(--dark-color-light);
-    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: calc(0.9 * var(--su));
-    box-shadow: 0 calc(1.6 * var(--su)) calc(4.4 * var(--su)) hsla(var(--black-color-hsl), 0.65);
+  :global(.setup-dialog) {
+    width: min(calc(58 * var(--su)), calc(100vw - calc(3.6 * var(--su)))) !important;
+    max-height: calc(100vh - calc(5 * var(--su))) !important;
+    border-radius: calc(0.9 * var(--su)) !important;
   }
 
   .setup-head {
@@ -636,6 +670,12 @@
   .setup-row-hero {
     background: hsla(var(--white-color-hsl), 0.025);
     background: color-mix(in srgb, var(--current-color) 6%, transparent);
+  }
+  .setup-adv-body {
+    display: flex;
+    flex-direction: column;
+    gap: calc(1 * var(--su));
+    margin-top: calc(0.8 * var(--su));
   }
   .setup-row-sub {
     background: hsla(var(--white-color-hsl), 0.02);
@@ -780,85 +820,41 @@
   }
   .setup-port-input {
     width: calc(7.4 * var(--su));
-    height: calc(2.8 * var(--su));
+    --ui-input-height: calc(2.8 * var(--su));
     padding: 0 calc(0.75 * var(--su));
-    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.12);
-    border-radius: calc(0.45 * var(--su));
-    background: var(--dark-color);
-    color: hsl(var(--white-color-hsl));
     font-size: calc(1.25 * var(--su));
     font-weight: 600;
   }
   .setup-text-input {
     width: calc(21 * var(--su));
     max-width: 100%;
-    height: calc(3.3 * var(--su));
+    --ui-input-height: calc(3.3 * var(--su));
     padding: 0 calc(1 * var(--su));
-    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.12);
-    border-radius: calc(0.5 * var(--su));
-    background: var(--dark-color);
-    color: hsl(var(--white-color-hsl));
     font-size: calc(1.25 * var(--su));
   }
   .setup-mini-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(0.45 * var(--su));
-    height: calc(2.8 * var(--su));
-    padding: 0 calc(0.9 * var(--su));
-    border: 0;
-    border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsla(var(--white-color-hsl), 0.9);
-    font-size: calc(1.18 * var(--su));
-    font-weight: 700;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
+    --ui-btn-gap: calc(0.45 * var(--su));
+    --ui-btn-height: calc(2.8 * var(--su));
+    --ui-btn-px: calc(0.9 * var(--su));
+    --ui-btn-font-size: calc(1.18 * var(--su));
+    --ui-btn-font-weight: 700;
   }
   .setup-mini-btn :global(svg) {
     width: calc(1.25 * var(--su));
     height: calc(1.25 * var(--su));
   }
-  .setup-mini-btn:hover {
-    background: hsla(var(--white-color-hsl), 0.13);
-    color: hsl(var(--white-color-hsl));
-  }
 
   .setup-seg {
     flex: none;
-    display: inline-flex;
-    align-items: center;
     padding: calc(0.25 * var(--su));
     gap: calc(0.25 * var(--su));
-    border-radius: calc(0.5 * var(--su));
-    background: var(--dark-color);
-    border: 0;
   }
   .seg-opt {
     min-width: calc(4.8 * var(--su));
-    height: calc(2.9 * var(--su));
+    --ui-seg-height: calc(2.9 * var(--su));
     padding: 0 calc(0.95 * var(--su));
-    border: 0;
-    border-radius: calc(0.4 * var(--su));
-    background: transparent;
-    color: var(--dm-muted-text-color);
     font-size: calc(1.22 * var(--su));
     font-weight: 700;
-    line-height: 1;
-    cursor: pointer;
-    white-space: nowrap;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .seg-opt:hover:not(:disabled) {
-    background: hsla(var(--white-color-hsl), 0.07);
-    color: hsl(var(--white-color-hsl));
-  }
-  .seg-opt.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
 
   .setup-status-box {
@@ -866,16 +862,14 @@
     padding: calc(1.2 * var(--su)) calc(1.4 * var(--su));
     border-radius: calc(0.6 * var(--su));
     background: hsla(var(--white-color-hsl), 0.045);
-    border: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.09);
+    border: 0;
   }
   .setup-status-box.is-done {
     background: hsla(var(--completed-hsl), 0.12);
-    border-color: hsla(var(--completed-hsl), 0.32);
     color: var(--completed-color);
   }
   .setup-status-box.is-error {
     background: hsla(var(--danger-fill-hsl), 0.16);
-    border-color: var(--danger-border);
     color: var(--danger-ink);
   }
   .status-line {
@@ -936,10 +930,10 @@
     flex-wrap: wrap;
     gap: calc(0.8 * var(--su));
   }
-  :global(:root.phone:not(.tv)) .setup-dialog {
-    max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
-    max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)));
-    width: calc(100vw - 24px);
+  :global(:root.phone:not(.tv)) :global(.setup-dialog) {
+    max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+    max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+    width: calc(100vw - 24px) !important;
   }
   :global(:root.phone:not(.tv)) .seg-opt,
   :global(:root.phone:not(.tv)) .setup-mini-btn,
@@ -958,17 +952,6 @@
   .seg-opt:disabled {
     opacity: 0.45;
     cursor: default;
-  }
-  /* Native Android TV Tier 2 scale overrides (colors/shadows come from shared .tv-focus-* classes in platforms.css). */
-  :global(:root.tv) .setup-mini-btn,
-  :global(:root.tv) .seg-opt {
-    transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 140ms ease, background-color 110ms ease, color 110ms ease;
-  }
-  :global(:root.tv) .setup-mini-btn:not(:disabled):focus,
-  :global(:root.tv) .seg-opt:not(:disabled):focus,
-  :global(:root.gamepad-nav) .setup-mini-btn:not(:disabled):focus,
-  :global(:root.gamepad-nav) .seg-opt:not(:disabled):focus {
-    transform: scale(var(--tv-scale-btn, 1.04)) !important;
   }
 
   @media (max-width: 580px) {

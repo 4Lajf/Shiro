@@ -20,7 +20,7 @@
 {#if shown}
   <div class='error-details d-flex align-items-start justify-content-center mt-5'>
     <span class='error-details-text text-break'>{text}</span>
-    <button type='button' class='btn btn-sm error-details-copy flex-shrink-0 ml-10' on:click|stopPropagation={() => copyErrorDetails(detailsToCopy('', line, text))}>Copy</button>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm error-details-copy flex-shrink-0 ml-10' on:click|stopPropagation={() => copyErrorDetails(detailsToCopy('', line, text))}>Copy</button>
   </div>
 {/if}
 
@@ -37,9 +37,8 @@
     user-select: text;
   }
   .error-details-copy {
-    height: 2.4rem;
-    line-height: 1;
-    padding: 0 0.8rem;
-    font-size: 1.2rem;
+    --ui-btn-height: 2.4rem;
+    --ui-btn-px: 0.8rem;
+    --ui-btn-font-size: 1.2rem;
   }
 </style>

@@ -447,12 +447,12 @@
   <div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class} class:is-labeled={labeled}>
     {#if labeled}
       {@const st = media?.mediaListEntry?.status}
-      <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='btn scoring-btn scoring-labeled shadow-none d-inline-flex align-items-center justify-content-center' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
+      <button type='button' id='list-btn' data-placement='top' title={st ? `Edit list entry (${Helper.statusName[st] || st})` : 'Add to your list'} aria-expanded={open} class='ui-btn ui-btn-quiet scoring-btn scoring-labeled' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
         <PencilLine size='1.5rem' />
         <span>{st ? 'Edit' : 'Add'}</span>
       </button>
     {:else}
-      <button type='button' id='list-btn' data-placement='top' title='Your list entry' aria-expanded={open} class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center bg-dark-light' class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
+      <button type='button' id='list-btn' data-placement='top' title='Your list entry' aria-expanded={open} class='ui-btn ui-btn-quiet ui-btn-icon scoring-btn' class:ui-btn-lg={viewAnime} class:is-open={open} use:click={() => toggleModal({ toggle: !open })} disabled={!Helper.keepsList()}>
         {#if media?.mediaListEntry}
           <PencilLine size='1.7rem' />
         {:else}
@@ -586,18 +586,12 @@
 
 <style>
   .scoring-labeled {
-    height: 4.4rem;
-    padding: 0 1.6rem;
-    gap: 0.7rem;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: 4.4rem;
+    --ui-btn-px: 1.6rem;
+    --ui-btn-gap: 0.7rem;
+    --ui-btn-font-size: 1.45rem;
     background: var(--dark-color-light);
     color: hsl(var(--white-color-hsl));
-    font-size: 1.45rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    transition: background-color 0.15s ease;
   }
   .scoring-labeled:not([disabled]):hover,
   .scoring-labeled:focus-visible {
@@ -607,14 +601,11 @@
     background: var(--gray-color-light);
   }
   :global(:root.phone) .scoring-labeled {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 12px;
-    gap: 6px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: 36px;
+    --ui-btn-px: 12px;
+    --ui-btn-gap: 6px;
+    --ui-btn-font-size: 13px;
     background: var(--dark-color-light);
-    font-size: 13px;
   }
   :global(:root.phone) .scoring-labeled.is-open {
     background: var(--gray-color-light);

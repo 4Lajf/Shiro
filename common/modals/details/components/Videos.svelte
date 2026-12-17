@@ -204,10 +204,11 @@
                   <div class='fallback position-absolute w-full h-full d-flex flex-column align-items-center justify-content-center text-center p-20'>
                     <div class='fallback-title'>Could not play {current.label}</div>
                     <div class='fallback-actions d-flex align-items-center'>
-                      <button type='button' class='btn btn-sm pointer' use:click={start}>Retry</button>
+                      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={start}>Retry</button>
                       {#if current.pageUrl && !SUPPORTS.isTV}
-                        <button type='button' class='btn btn-sm d-inline-flex align-items-center pointer' use:click={() => COMMON.openURI(current.pageUrl)}>
-                          <ExternalLink size='1.3rem' class='mr-5' />AnimeThemes
+                        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={() => COMMON.openURI(current.pageUrl)}>
+                          <ExternalLink size='1.3rem' />
+                          <span>AnimeThemes</span>
                         </button>
                       {/if}
                     </div>

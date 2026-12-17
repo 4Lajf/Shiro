@@ -28,7 +28,7 @@ export default class App {
   ensureNodeStarted() {
     if (this.ready) return this.ready
     this.nodeStarted = true
-    const maxOldSpaceMb = SUPPORTS.isTV ? 96 : 192
+    const maxOldSpaceMb = SUPPORTS.isTV ? 96 : 256
     // CapacitorNodeJS.start() blocks in Java on node::Start() and only resolves when Node exits,
     // so launch it fire-and-forget and await NodeJS.whenReady() for readiness.
     NodeJS.start({
@@ -148,6 +148,55 @@ export default class App {
     ipcWire.on('torrent:reload', () => {
       if (this.nodeStarted) NodeJS.send({ eventName: 'torrent:reload', args: [] }).catch(() => {})
     })
+
+    if (!SUPPORTS.isTV) {
+      let localIndexSeq = 0
+      /** @type {Map<string, { resolve: Function, reject: Function, timer: any }>} */
+      const pendingLocalIndex = new Map()
+      NodeJS.addListener('localIndex:res', ({ args }) => {
+        const msg = args?.[0]
+        if (!msg?.reqId) return
+        const entry = pendingLocalIndex.get(msg.reqId)
+        if (!entry) return
+        clearTimeout(entry.timer)
+        pendingLocalIndex.delete(msg.reqId)
+        if (msg.error) entry.reject(new Error(String(msg.error)))
+        else entry.resolve(msg.result)
+      })
+      NodeJS.addListener('localIndex:status', ({ args }) => {
+        if (args?.[0]) ipcWire.send('localIndex:status', args[0])
+      })
+      NodeJS.addListener('localIndex:progress', ({ args }) => {
+        if (args?.[0]) ipcWire.send('localIndex:progress', args[0])
+      })
+      NodeJS.addListener('localIndex:buildRequest', ({ args }) => {
+        if (args?.[0]) ipcWire.send('localIndex:buildRequest', args[0])
+      })
+      ipcWire.handle('localIndex:invoke', async (_event, { method, payload } = {}) => {
+        await this.ensureNodeStarted()
+        const reqId = `li-${++localIndexSeq}-${Date.now()}`
+        const timeoutMs = (method === 'configure' && payload?.waitForSeed) ? 1_800_000 : 30_000
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            pendingLocalIndex.delete(reqId)
+            reject(new Error(`Local index request timed out (${method})`))
+          }, timeoutMs)
+          timer.unref?.()
+          pendingLocalIndex.set(reqId, { resolve, reject, timer })
+          NodeJS.send({ eventName: 'localIndex:req', args: [{ reqId, method, payload }] }).catch((err) => {
+            clearTimeout(timer)
+            pendingLocalIndex.delete(reqId)
+            reject(err)
+          })
+        })
+      })
+      ipcWire.on('localIndex:buildUpdate', (_event, msg) => {
+        if (this.nodeStarted && msg) NodeJS.send({ eventName: 'localIndex:buildUpdate', args: [msg] }).catch(() => {})
+      })
+      ipcWire.on('localIndex:buildResult', (_event, msg) => {
+        if (this.nodeStarted && msg) NodeJS.send({ eventName: 'localIndex:buildResult', args: [msg] }).catch(() => {})
+      })
+    }
 
     LocalNotifications.registerActionTypes({ types: this.notifyTypes })
     if (!SUPPORTS.isTV) {

@@ -11,7 +11,7 @@
   import DialogShell from '@/components/DialogShell.svelte'
   import { focusFirst } from '@/modules/lib/dialogActions.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
-  import { settings, isAuthorized } from '@/modules/settings.js'
+  import { settings, profiles, isAuthorized } from '@/modules/settings.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
@@ -58,6 +58,8 @@
 
   $: if ($firstLaunchSetupOpen) seenFirstLaunchOpen = true
   $: if (ready && !$firstLaunchSetupOpen && $status !== 'offline') {
+    void $profiles
+    void $settings
     evaluateAutoPrompt()
   }
 

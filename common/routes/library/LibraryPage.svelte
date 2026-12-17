@@ -1591,7 +1591,7 @@
             <button
               type='button'
               bind:this={filterBtnEl}
-              class='btn d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-filter-btn'
+              class='ui-btn ui-btn-quiet flex-shrink-0 lib-toolbar-btn lib-filter-btn'
               class:is-open={filtersBarOpen || activeFacetCount > 0 || showSortChip}
               aria-expanded={filtersBarOpen}
               title='Sort and filter'
@@ -1609,7 +1609,7 @@
           {/if}
           <button
             type='button'
-            class='btn d-flex align-items-center font-weight-semi-bold shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-random-btn'
+            class='ui-btn ui-btn-quiet flex-shrink-0 lib-toolbar-btn lib-random-btn'
             title='Pick a random anime from this tab'
             disabled={!filteredCards.length}
             on:click={pickRandomAnime}
@@ -1632,7 +1632,7 @@
           </div>
           <button
             type='button'
-            class='btn btn-square d-flex align-items-center justify-content-center shadow-none border-0 flex-shrink-0 lib-toolbar-btn lib-refresh-btn'
+            class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 lib-toolbar-btn lib-refresh-btn'
             aria-label='Refresh library'
             title='Refresh library'
             disabled={!SUPPORTS.isTV && (refreshing || loadingLists)}
@@ -1672,7 +1672,7 @@
           {#if sortAppliesToHome}
             <span class='facet-home-hint'>Also sets Continue Watching order on Home</span>
           {:else if canSyncSortToHome}
-            <button type='button' class='btn btn-sm btn-link text-muted facet-home-sync' on:click={applyCurrentSortToHome}>Use on Home</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted facet-home-sync' on:click={applyCurrentSortToHome}>Use on Home</button>
           {/if}
         </div>
 
@@ -1755,7 +1755,7 @@
             />
           {/if}
           {#if hasAnyFilter || !isDefaultSort}
-            <button type='button' class='btn btn-sm btn-link text-muted d-inline-flex align-items-center clear-facet-btn' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted clear-facet-btn' on:click={() => { clearAllFilters(); resetSortToTabDefault() }}>
               <X size='1.4rem' />
               <span>Reset</span>
             </button>
@@ -1771,7 +1771,7 @@
       <div class='d-flex align-items-center mb-10' style='gap: 0.8rem;'>
         <button
           type='button'
-          class='btn btn-sm shadow-none border-0 lib-offline-btn'
+          class='ui-btn ui-btn-quiet ui-btn-sm lib-offline-btn'
           class:active={offlineOnly}
           aria-pressed={offlineOnly}
           on:click={toggleOfflineOnly}
@@ -1784,7 +1784,7 @@
       <!-- No download folder chosen (desktop only, when viewing library): say where downloads go, that it is temporary, and offer the choice. -->
       <div class='temp-folder d-flex align-items-center justify-content-between flex-wrap text-muted font-size-13 mb-10'>
         <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there can be cleared by your system.</span>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose folder</button>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={pickDownloadFolder}>Choose folder</button>
       </div>
     {/if}
     {#if !canAccessLibrary()}
@@ -1852,7 +1852,7 @@
         <button
           type='button'
           bind:this={tryAgainBtnEl}
-          class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn'
+          class='ui-btn ui-btn-quiet ui-btn-sm lib-empty-btn'
           on:click={() => refreshLists(true)}>Try again</button>
       </div>
     {:else if isEmptyOnboarding}
@@ -1897,9 +1897,9 @@
       <div class='storage-line d-flex align-items-center flex-wrap text-muted mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Select watched and finished</button>
-          <button type='button' class='btn btn-sm delete-action-btn shadow-none' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
-          <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={!watchedFinishedCount} on:click={selectWatchedFinished}>Select watched and finished</button>
+          <button type='button' class='ui-btn ui-btn-danger ui-btn-sm delete-action-btn' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted' on:click={endSelect}>Cancel</button>
         {:else}
           <span>Library: {formatBytes(usedBytes)}</span>
           {#each drives as drive (drive.drive)}
@@ -1911,14 +1911,14 @@
           {#if otherBytes > 0}
             <button
               type='button'
-              class='btn btn-link btn-sm text-muted p-0 other-link'
+              class='ui-btn ui-btn-ghost ui-btn-sm text-muted other-link'
               title='Downloads not tied to a show in your Library (unfinished, paused, or not on your list).'
               on:click={() => { drawerRequest.value = { sort: 'size' } }}
             >Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
           <!-- The files the viewer placed under a show themselves ("Wrong show…"), with the way back for each. -->
           <PlacedFiles />
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 select-btn' disabled={!usedBytes} on:click={startSelect}>Select</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm select-btn' disabled={!usedBytes} on:click={startSelect}>Select</button>
         {/if}
       </div>
       {/if}
@@ -1940,10 +1940,10 @@
               <div class='lib-empty-filter text-muted py-20 text-center'>
                 {#if hasAnyFilter}
                   <div class='mb-10'>No downloaded shows match your filters.</div>
-                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
+                  <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm lib-empty-btn' on:click={clearAllFilters}>Reset filters</button>
                 {:else}
                   <div class='mb-10'>No downloaded shows in {Helper.statusName[activeStatus] || activeStatus}.</div>
-                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={endSelect}>Done</button>
+                  <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm lib-empty-btn' on:click={endSelect}>Done</button>
                 {/if}
               </div>
             {:else if hasAnyFilter}
@@ -1973,13 +1973,13 @@
               {/if}
               <div class='lib-empty-filter text-muted py-20 text-center'>
                 <div class='mb-10'>{isContinueWatchingOnlyFilter ? 'You’re caught up on finished shows.' : (searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'No shows match your search.' : 'No shows match your filters.')}</div>
-                <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={clearAllFilters}>{searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'Clear search' : 'Reset filters'}</button>
+                <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm lib-empty-btn' on:click={clearAllFilters}>{searchText.trim() && !activeFacetCount && !offlineOnly && noteFilter === 'all' ? 'Clear search' : 'Reset filters'}</button>
               </div>
             {:else}
               <div class='lib-empty-status text-muted py-20 text-center'>
                 <div class='mb-10'>Nothing in {Helper.statusName[activeStatus] || activeStatus} yet.</div>
                 {#if !listSource}
-                  <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 lib-empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
+                  <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm lib-empty-btn' on:click={() => page.navigateTo(page.SEARCH)}>Browse anime</button>
                 {/if}
               </div>
             {/if}
@@ -3956,14 +3956,13 @@
     color: hsl(var(--white-color-hsl));
   }
   @media (pointer: coarse) {
-    .storage-line .btn:not(.other-link) { height: 3.8rem; line-height: 3.8rem; }
+    .storage-line .ui-btn:not(.other-link) { --ui-btn-height: 3.8rem; }
     .other-link { min-height: 3.8rem; }
     /* Select as tall as a button and its word readable on a phone (it was 33 pixels with 10.4-pixel text; review of 4 Dec). */
-    .storage-line .btn.select-btn {
+    .storage-line .ui-btn.select-btn {
       position: relative;
-      height: 4.2rem;
-      line-height: 4.2rem;
-      font-size: 1.3rem;
+      --ui-btn-height: 4.2rem;
+      --ui-btn-font-size: 1.3rem;
     }
     /* "Other downloads" with an unseen area above and below it for the finger, as Select has: it was 33 pixels tall on a phone
        and 28 held sideways (review of 4 Dec). */
@@ -4005,10 +4004,10 @@
     .temp-folder {
       margin-bottom: 0.6rem !important;
     }
-    .storage-line .btn:not(.other-link) { height: 3.2rem; line-height: 3.2rem; }
+    .storage-line .ui-btn:not(.other-link) { --ui-btn-height: 3.2rem; }
     .other-link { min-height: 3.2rem; }
     /* Select keeps the tighter height here, with an unseen area round it as tall as a button for the finger (review of 4 Dec). */
-    .storage-line .btn.select-btn::after {
+    .storage-line .ui-btn.select-btn::after {
       content: '';
       position: absolute;
       top: -0.5rem;

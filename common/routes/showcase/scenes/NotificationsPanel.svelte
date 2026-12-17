@@ -25,7 +25,7 @@
 
 <div class='notif-head d-flex align-items-center flex-shrink-0'>
   <h3 class='mb-0 font-weight-bold text-white notif-title'>Inbox</h3>
-  <button type='button' class='btn btn-square border-0 notif-close-btn ml-auto d-flex align-items-center justify-content-center flex-shrink-0' aria-label='Close' use:click={onClose}>
+  <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon notif-close-btn ml-auto flex-shrink-0' aria-label='Close' use:click={onClose}>
     <X size='1.7rem' strokeWidth='2.5' />
   </button>
 </div>
@@ -65,7 +65,7 @@
   {#if state !== 'empty' && state !== 'loading'}
     <button
       type='button'
-      class='btn bg-dark-very-light text-white border-0 notif-read-btn d-inline-flex align-items-center'
+      class='ui-btn ui-btn-quiet notif-read-btn'
       disabled={!unread}
       use:click={onMarkAll}
     >
@@ -84,15 +84,7 @@
     line-height: 1.2;
   }
   .notif-close-btn {
-    width: 3.4rem;
-    height: 3.4rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.85);
-  }
-  .notif-close-btn:focus:not(:focus-visible) {
-    outline: none !important;
-    box-shadow: none !important;
+    --ui-btn-height: 3.4rem;
   }
   .notif-search {
     padding: 0 1.6rem 1rem;
@@ -125,15 +117,9 @@
     color: var(--dm-muted-text-color, hsla(var(--white-color-hsl), 0.65));
   }
   .notif-read-btn {
-    gap: 0.6rem;
-    font-weight: 600;
-    padding: 0 1.4rem;
-    height: 3.6rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-  }
-  .notif-read-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
+    --ui-btn-gap: 0.6rem;
+    --ui-btn-px: 1.4rem;
+    --ui-btn-height: 3.6rem;
   }
   .h-40 { height: 4rem; }
   .min-h-0 { min-height: 0; }

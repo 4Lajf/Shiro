@@ -614,9 +614,9 @@
     <div class='row-detail d-flex flex-wrap align-items-center' style='gap: 0.6rem;' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <p class='episode-warning mb-0'>Free up space on this drive or choose another download folder, then press Resume.</p>
       {#if !SUPPORTS.isAndroid && !SUPPORTS.isTV}
-        <button type='button' class='btn btn-sm bg-dark-very-light text-white border-0' use:click={() => pickDownloadFolder()}>Change folder</button>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={() => pickDownloadFolder()}>Change folder</button>
       {/if}
-      <button type='button' class='btn btn-sm bg-dark-very-light text-white border-0' use:click={() => { requestedSettingsTab.set('Client'); page.navigateTo(page.SETTINGS) }}>Storage settings</button>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={() => { requestedSettingsTab.set('Client'); page.navigateTo(page.SETTINGS) }}>Storage settings</button>
     </div>
   {/if}
 
@@ -690,7 +690,7 @@
             {/if}
             <!-- A video of the release that was left out (another episode of a pack): one click brings it in. -->
             {#if !row.wanted && row.index != null && infoHash}
-              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
             {/if}
           </li>
         {/each}
@@ -1223,7 +1223,7 @@
     border-radius: var(--base-border-radius, 0.4rem);
   }
   :global(:root.phone:not(.tv)) .episode-bring,
-  :global(:root.phone:not(.tv)) .row-note .btn {
+  :global(:root.phone:not(.tv)) .row-note .ui-btn {
     min-height: var(--phone-touch-min, 36px);
   }
   @media (max-height: 500px) and (orientation: landscape) {

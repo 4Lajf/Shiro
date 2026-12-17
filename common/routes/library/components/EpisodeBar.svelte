@@ -101,7 +101,7 @@
   <button
     type='button'
     bind:this={decBtnEl}
-    class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
+    class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-btn'
     disabled={!decAllowed}
     aria-label='Decrease progress'
     on:click={(e) => bump(e, -1)}
@@ -154,7 +154,7 @@
   <button
     type='button'
     bind:this={incBtnEl}
-    class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
+    class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-btn'
     disabled={!incAllowed}
     aria-label='Increase progress'
     on:click={(e) => bump(e, 1)}

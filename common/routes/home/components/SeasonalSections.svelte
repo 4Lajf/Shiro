@@ -283,7 +283,7 @@
         <div class="text-muted font-size-14 mb-15">Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
         <button
           type="button"
-          class="btn btn-sm bg-dark-light shadow-none border-0"
+          class="ui-btn ui-btn-quiet ui-btn-sm"
           use:click={refresh}
           aria-disabled={refreshBusy}
         >
@@ -301,7 +301,7 @@
       <div class="px-20 phone-signin-wrap">
         <div class="quiet-line phone-signin-row d-flex align-items-center flex-wrap mb-20">
           <span class="signin-text">Add shows to your list or sign in to track them here.</span>
-          <button type="button" class="btn btn-sm bg-dark-very-light text-white font-weight-semi-bold shadow-none border-0 phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+          <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm phone-signin-cta" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
           <button type="button" class="signin-dismiss" aria-label="Dismiss" title="Dismiss" use:click={dismissSignIn}><X size="1.6rem" strokeWidth="2.5" /></button>
         </div>
       </div>
@@ -397,22 +397,22 @@
               {#if signedIn && !SUPPORTS.isTV}
                 <button
                   type="button"
-                  class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
+                  class="ui-btn ui-btn-ghost ui-btn-sm text-muted"
                   bind:this={missingButton}
                   on:click={runGrabCheck}
                   aria-disabled={grabBusy}
                 >
                   {#if grabBusy}
-                    <Spinner size="1.5rem" class="mr-5" />
+                    <Spinner size="1.5rem" />
                   {:else}
-                    <Download size="1.5rem" class="mr-5" />
+                    <Download size="1.5rem" />
                   {/if}
                   <span class="font-size-12">Download missing episodes</span>
                 </button>
               {/if}
               <button
                 type="button"
-                class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5"
+                class="ui-btn ui-btn-ghost ui-btn-icon text-muted"
                 use:click={refresh}
                 aria-disabled={refreshBusy}
                 title="Refresh"
@@ -429,7 +429,7 @@
           {#if timelineHasScheduleCredit}
             <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
             <div class="text-muted font-size-12 mb-20 schedule-credit">
-              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="btn btn-link text-muted p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
+              Some delay dates from {#if SUPPORTS.isTV}<span>AnimeSchedule.net</span>{:else}<button type="button" class="ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline" style="--ui-btn-height: auto; --ui-btn-px: 0.3rem;" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>{/if}
             </div>
           {/if}
         </div>
@@ -438,7 +438,7 @@
           <section class="mb-30">
             <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
               <div class="d-flex align-items-baseline">
-                <button type="button" class="btn btn-link p-0 catchup-title-btn" use:click={openContinueWatching}>
+                <button type="button" class="ui-btn ui-btn-ghost p-0 catchup-title-btn" style="--ui-btn-height: auto; --ui-btn-px: 0;" use:click={openContinueWatching}>
                   <h3 class="m-0 font-weight-semi-bold font-size-20 text-white">Continue Watching</h3>
                 </button>
               </div>
@@ -446,13 +446,15 @@
                 <div class="d-flex align-items-center catchup-controls">
                   <button
                     type="button"
-                    class="btn btn-sm btn-link text-muted more-btn d-inline-flex align-items-center"
+                    class="ui-btn ui-btn-ghost ui-btn-sm text-muted more-btn"
                     use:click={openContinueWatching}
                   >
                     <span>More</span>
                   </button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5 catchup-arrow" class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  {#if !SUPPORTS.isAndroid && !$phoneLayout}
+                    <button type="button" tabindex="-1" aria-hidden="true" class="ui-btn ui-btn-ghost ui-btn-icon text-muted catchup-arrow" on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                    <button type="button" tabindex="-1" aria-hidden="true" class="ui-btn ui-btn-ghost ui-btn-icon text-muted catchup-arrow" on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -550,21 +552,21 @@
   }
   /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
   @media (pointer: coarse) {
-    .quiet-line .btn {
+    .quiet-line .ui-btn {
       /* A touch button's full height: 3.6rem came to only 31 pixels at a phone's text size (review of 3 Dec). */
-      height: max(3.6rem, var(--button-height, 3.6rem));
-      padding: 0 1.4rem;
+      --ui-btn-height: max(3.6rem, var(--button-height, 3.6rem));
+      --ui-btn-px: 1.4rem;
       /* The line's own text size: "Sign in" was 10.4 pixels on a phone (review of 4 Dec). */
-      font-size: inherit;
+      --ui-btn-font-size: inherit;
     }
   }
   /* "Sign in" at the line's own text size from the sofa: it was 11.5 pixels on a TV (review of 4 Dec). */
-  :global(:root.tv) .quiet-line .btn {
-    font-size: inherit;
+  :global(:root.tv) .quiet-line .ui-btn {
+    --ui-btn-font-size: inherit;
   }
   @media (hover: none) and (pointer: none) {
-    .quiet-line .btn {
-      font-size: inherit;
+    .quiet-line .ui-btn {
+      --ui-btn-font-size: inherit;
     }
   }
   /* Unified rounded-rectangle toolbar status control (matches Backlog Guard & Shiru chrome, no 999px pills). */

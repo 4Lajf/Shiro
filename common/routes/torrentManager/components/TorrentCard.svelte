@@ -139,7 +139,7 @@
           onSelect: () => copyToClipboard(data.magnetURI, 'magnet URL')
         }] : [])
       ]}>
-      <span class='btn btn-square h-full bg-transparent shadow-none border-0 options d-flex align-items-center muted justify-content-center flex-shrink-0 w-40' title='Options'>
+      <span class='ui-btn ui-btn-ghost ui-btn-icon h-full options muted flex-shrink-0 w-40' title='Options'>
         <EllipsisVertical size='2rem' />
       </span>
     </NestedDropdown>

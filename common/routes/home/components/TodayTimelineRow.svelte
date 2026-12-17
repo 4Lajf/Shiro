@@ -248,7 +248,8 @@
         {#if onContinueWatchingClick}
           <button
             type='button'
-            class='btn btn-link p-0 catchup-lead-title-btn'
+            class='ui-btn ui-btn-ghost p-0 catchup-lead-title-btn'
+            style='--ui-btn-height: auto; --ui-btn-px: 0;'
             bind:this={prevDayButton}
             use:click={onContinueWatchingClick}
           >
@@ -261,7 +262,7 @@
         {#if onPrevDay}
           <button
             type='button'
-            class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5'
+            class='ui-btn ui-btn-ghost ui-btn-icon text-muted'
             bind:this={prevDayButton}
             use:click={onPrevDay}
             title='Yesterday in Schedule'
@@ -273,7 +274,8 @@
         {#if onTodayClick}
           <button
             type='button'
-            class='btn btn-link p-0 mx-5'
+            class='ui-btn ui-btn-ghost p-0 mx-5'
+            style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;'
             use:click={onTodayClick}
             title='Open Schedule'
           >
@@ -285,7 +287,7 @@
         {#if onNextDay}
           <button
             type='button'
-            class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5'
+            class='ui-btn ui-btn-ghost ui-btn-icon text-muted'
             use:click={onNextDay}
             title='Tomorrow in Schedule'
             aria-label='Tomorrow in Schedule'
@@ -301,16 +303,16 @@
       {#if catchUpLeadActive && onContinueWatchingClick}
         <button
           type='button'
-          class='btn btn-sm btn-link text-muted combined-more-btn d-inline-flex align-items-center'
+          class='ui-btn ui-btn-ghost ui-btn-sm text-muted combined-more-btn'
           use:click={onContinueWatchingClick}
         >
           <span>More</span>
         </button>
       {/if}
-      {#if hasAny}
+      {#if hasAny && !SUPPORTS.isAndroid && !$phoneLayout}
         <div class='d-flex align-items-center row-arrows'>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
-          <button type='button' tabindex='-1' aria-hidden='true' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center p-5' class:d-none={SUPPORTS.isAndroid || $phoneLayout} on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='ui-btn ui-btn-ghost ui-btn-icon text-muted' on:click={() => scroll('left')} title='Scroll left'><ChevronLeft size='2rem' /></button>
+          <button type='button' tabindex='-1' aria-hidden='true' class='ui-btn ui-btn-ghost ui-btn-icon text-muted' on:click={() => scroll('right')} title='Scroll right'><ChevronRight size='2rem' /></button>
         </div>
       {/if}
     </div>
@@ -536,7 +538,7 @@
     height: auto !important;
     z-index: 10;
   }
-  :global(:root.tv) .timeline-header :global(.btn-link:not(.btn-square)) {
+  :global(:root.tv) .timeline-header :global(.ui-btn-ghost:not(.ui-btn-icon)) {
     border-radius: 0.65rem;
     padding: 0.3rem 0.9rem !important;
     margin-top: -0.3rem !important;
@@ -807,7 +809,7 @@
     font-size: 16px !important;
     line-height: 22px;
   }
-  :global(:root.phone) .timeline-header .btn-square {
+  :global(:root.phone) .timeline-header .ui-btn-icon {
     position: relative;
     width: 28px !important;
     height: 28px !important;
@@ -817,7 +819,7 @@
     align-items: center;
     justify-content: center;
   }
-  :global(:root.phone) .timeline-header .btn-square::after {
+  :global(:root.phone) .timeline-header .ui-btn-icon::after {
     content: '';
     position: absolute;
     top: -4px;
@@ -825,7 +827,7 @@
     bottom: -4px;
     left: -4px;
   }
-  :global(:root.phone) .timeline-header .btn-square :global(svg) {
+  :global(:root.phone) .timeline-header .ui-btn-icon :global(svg) {
     width: 16px !important;
     height: 16px !important;
   }

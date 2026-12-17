@@ -531,7 +531,7 @@
     gap: 0.5rem;
     width: 100%;
   }
-  .folder-buttons .btn {
+  .folder-buttons .ui-btn {
     width: 100%;
     min-width: 0;
   }

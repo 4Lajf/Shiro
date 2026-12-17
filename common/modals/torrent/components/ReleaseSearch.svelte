@@ -130,7 +130,7 @@
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { onDestroy } from 'svelte'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
-  import { writable } from 'simple-store-svelte'
+  import { writable, readable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
   import {
@@ -1967,7 +1967,7 @@
   <div class='controls w-full bg-very-dark position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10' on:pointerdown={onControlsPointerDown}>
     <div class='d-flex align-items-center release-header-row'>
       <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
-      <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 release-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon mt-20 ml-auto flex-shrink-0 release-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
       <div class='position-absolute top-0 left-0 w-full h-full z--1 pointer-events-none'>
         <div class='position-absolute w-full h-full overflow-hidden' >
           <!-- Widest artwork first (owner 2026-11-02: "the image in the background is low quality"). The header is ~1440 device px wide:
@@ -2089,7 +2089,7 @@
           >
             <button
               type='button'
-              class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0'
+              class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0'
               use:click={resetGroupPreference}
               aria-label={`Stop preferring ${groupPref?.group || 'this group'}`}
             >
@@ -2110,7 +2110,7 @@
           </div>
         {/if}
         <div class='d-flex align-items-center mr-5' title='Refresh' use:hoverTip={'Refresh results'}>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' aria-label='Refresh' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.65rem' />{/if}</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0' aria-label='Refresh' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.65rem' />{/if}</button>
         </div>
         {#if serverOptions.length > 1 && !mobileToolbar}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap' use:hoverTip={sourceTriggerTip}>
@@ -2167,7 +2167,7 @@
           {/if}
           <!-- An Android TV offers no downloads (owner rule R528, review of 4 Dec). -->
           {#if directFailure.torrent && !SUPPORTS.isTV}
-            <button type='button' class='btn btn-sm d-flex align-items-center' use:click={() => queue(directFailure.torrent, 'torrent')}>Try another source instead</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={() => queue(directFailure.torrent, 'torrent')}>Try another source instead</button>
           {/if}
         </div>
       </div>
@@ -2256,7 +2256,7 @@
       <div class='swr-refresh-notice d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' role='status' aria-live='polite'>
         <RefreshCw size='1.45rem' class='mr-10 flex-shrink-0 swr-refresh-icon' />
         <span class='flex-1'>{extRefreshedNotice}</span>
-        <button type='button' class='swr-refresh-dismiss btn bg-transparent border-0 shadow-none p-0 ml-10 d-flex align-items-center' aria-label='Dismiss notice' use:click={clearExtRefreshedNotice}>
+        <button type='button' class='swr-refresh-dismiss ui-btn ui-btn-ghost ui-btn-icon ui-btn-sm ml-10 flex-shrink-0' aria-label='Dismiss notice' use:click={clearExtRefreshedNotice}>
           <X size='1.45rem' />
         </button>
       </div>
@@ -2336,7 +2336,7 @@
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
           <span class='mr-10'>Usenet is a separate download network. It isn't set up here.</span>
-          <button type='button' class='btn btn-sm flex-shrink-0 d-flex align-items-center' use:click={openUsenetSettings}>Set up Usenet</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0' use:click={openUsenetSettings}>Set up Usenet</button>
         </div>
       {/if}
       <!-- Every Usenet release is listed (owner 2026-11-06); one this app cannot download is dimmed and its card says why. -->
@@ -2885,10 +2885,10 @@
     white-space: normal;
   }
 
-  /* Amber, not red: a caveat, not a failure. */
+  /* Calm borderless caution row matching Design Canvas surfaces. */
   .timeout-notice {
-    background: hsla(var(--warning-color-hsl), 0.16);
-    border: 1px solid hsla(var(--warning-color-hsl), 0.42);
+    background: hsla(var(--warning-color-hsl), 0.14);
+    border: 0;
     color: hsl(var(--white-color-hsl));
   }
 
@@ -2900,38 +2900,31 @@
   /* Information, not a warning: the list is complete, just wider than asked. */
   .relax-note {
     background: hsla(var(--white-color-hsl), 0.05);
-    border: 1px solid hsla(var(--white-color-hsl), 0.14);
+    border: 0;
     color: hsla(var(--white-color-hsl), 0.8);
   }
 
   .swr-refresh-notice {
     background: hsla(var(--white-color-hsl), 0.06);
-    border: 1px solid hsla(var(--white-color-hsl), 0.14);
+    border: 0;
     color: hsl(var(--white-color-hsl));
   }
   @supports (color: color-mix(in srgb, red, blue)) {
     .swr-refresh-notice {
       background: color-mix(in srgb, var(--current-color) 11%, transparent);
-      border-color: color-mix(in srgb, var(--current-color) 32%, transparent);
     }
   }
   :global(.swr-refresh-icon) {
     color: var(--current-color);
   }
   .swr-refresh-dismiss {
+    --ui-btn-height: 2.6rem;
     color: hsla(var(--white-color-hsl), 0.65);
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  @media (hover: hover) {
-    .swr-refresh-dismiss:hover {
-      color: hsl(var(--white-color-hsl));
-    }
   }
 
   .ext-progress-banner {
     background: hsla(var(--white-color-hsl), 0.05);
-    border: 1px solid hsla(var(--white-color-hsl), 0.12);
+    border: 0;
   }
   .ext-progress-meta {
     font-variant-numeric: tabular-nums;
@@ -2974,13 +2967,13 @@
     min-height: 36px;
   }
   :global(:root.phone) .toolbar-row .control,
-  :global(:root.phone) .toolbar-right .btn-square,
+  :global(:root.phone) .toolbar-right .ui-btn-icon,
   :global(:root.phone) .dest-toggle,
   :global(:root.phone) .swr-refresh-dismiss {
     min-height: 36px;
     height: 36px;
   }
-  :global(:root.phone) .toolbar-right .btn-square,
+  :global(:root.phone) .toolbar-right .ui-btn-icon,
   :global(:root.phone) .swr-refresh-dismiss {
     width: 36px;
     justify-content: center;
@@ -3091,7 +3084,7 @@
       flex: 1 0 100%;
     }
     /* A phone's buttons are 2px shorter than its fields (css.css :root.phone): the toolbar's square buttons match the fields. */
-    .toolbar-right .btn-square {
+    .toolbar-right .ui-btn-icon {
       width: var(--input-height);
       height: var(--input-height);
     }

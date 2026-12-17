@@ -1270,7 +1270,7 @@
     gap: 0.5rem;
     width: 100%;
   }
-  .btn-pair > .btn {
+  .btn-pair > .ui-btn {
     width: 100%;
     min-width: 0;
   }
@@ -1292,7 +1292,7 @@
     width: 0;
     min-width: 0;
   }
-  .input-action-row > .btn:not(.btn-square) {
+  .input-action-row > .ui-btn:not(.ui-btn-icon) {
     width: auto !important;
     flex-shrink: 0;
   }

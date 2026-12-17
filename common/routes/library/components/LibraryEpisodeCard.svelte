@@ -159,7 +159,7 @@
     <button
       type='button'
       data-focus-tier='danger'
-      class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-delete'
+      class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-delete'
       title='Delete file'
       aria-label='Delete episode {episode} file'
       on:click={handleDelete}
@@ -170,7 +170,7 @@
   {#if $phoneLayout && !blank && !notAired}
     <button
       type='button'
-      class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 ep-more'
+      class='ui-btn ui-btn-ghost ui-btn-icon flex-shrink-0 ep-more'
       aria-label='More options for episode {episode}'
       on:click={handleContextMenu}
     >

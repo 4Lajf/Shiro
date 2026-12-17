@@ -106,12 +106,12 @@
         <button type='button' tabindex='-1' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {notification.hash || resolvedHash ? `w-90` : `w-50`}' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
         {#if notification.hash || resolvedHash}
           <TorrentButton
-              class='torrent-button btn btn-square mr-5 z-1'
+              class='torrent-button ui-btn ui-btn-ghost ui-btn-icon mr-5 z-1'
               hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]}
               torrentID={notification.magnet}
               search={{ media: { id: notification.id }, episode: notification.episode }}/>
         {/if}
-        <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' class:not-allowed={completed} class:not-reactive={completed} use:click={handleToggleRead}>
+        <button type='button' class='read-button ui-btn ui-btn-ghost ui-btn-icon z-1' class:not-allowed={completed} class:not-reactive={completed} use:click={handleToggleRead}>
           {#if !isUnread}
             <MailOpen size='1.7rem' strokeWidth='3' />
           {:else}

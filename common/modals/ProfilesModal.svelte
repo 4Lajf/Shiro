@@ -307,7 +307,7 @@
       <h5 class='modal-title profiles-title mr-auto'>{warningActive ? 'Before signing in' : 'Sign in'}</h5>
     {/if}
     <div class='d-flex justify-content-end align-items-center w-auto ml-auto'>
-      <button type='button' class='btn border-0 text-white btn-square d-flex align-items-center justify-content-center profiles-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.5'/></button>
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon profiles-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.5'/></button>
     </div>
   </div>
   {#if kit}
@@ -348,7 +348,7 @@
             {#if !profile.reauth}
               <div class='custom-switch fit-content bg-transparent border-0 z-1' role='presentation' title="Also update this profile's list" on:click|stopPropagation on:keydown|stopPropagation>
                 <input type='checkbox' id='sync-{getProfileKey(profile)}' checked={viewSync.includes(getProfileKey(profile))} use:click={() => handleToggleSync(profile)} />
-                <label for='sync-{getProfileKey(profile)}'><br/></label>
+                <label for='sync-{getProfileKey(profile)}' class='blank' aria-label="Also update this profile's list"></label>
               </div>
             {:else}
               <button data-focus-tier='row' type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => handleReauth(profile)}>
@@ -389,10 +389,10 @@
       </div>
     {:else if viewShowSignIn && viewProfiles.length < 5}
       <div class='box border-0 info d-flex flex-column signin-providers {viewCurrent || viewProfiles.length ? `align-items-center` : `bg-transparent pointer`}' class:rounded-top-30={!viewProfiles.length}>
-        <button class='btn anilist signin-provider-btn d-flex align-items-center justify-content-center border-0' type='button' data-dpad-entry aria-label='Sign in with AniList' use:click={handleAnilist}>
+        <button class='ui-btn anilist signin-provider-btn' type='button' data-dpad-entry aria-label='Sign in with AniList' use:click={handleAnilist}>
           <img class='al-logo rounded pointer-events-none z-10' src='./anilist_logo.png' alt='logo' />
         </button>
-        <button class='btn myanimelist signin-provider-btn d-flex align-items-center justify-content-center border-0' type='button' aria-label='Sign in with MyAnimeList' use:click={handleMAL}>
+        <button class='ui-btn myanimelist signin-provider-btn' type='button' aria-label='Sign in with MyAnimeList' use:click={handleMAL}>
           <img class='mal-logo rounded pointer-events-none' src='./myanimelist_logo.png' alt='logo' />
         </button>
       </div>
@@ -527,19 +527,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .profiles-close-btn {
-    width: 3.2rem;
-    height: 3.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-  }
-  .profiles-close-btn:hover {
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .profiles-close-btn:focus:not(:focus-visible) {
-    outline: none !important;
-    box-shadow: none !important;
+    --ui-btn-height: 3.2rem;
   }
   .signin-providers {
     gap: 1rem;
@@ -549,8 +537,7 @@
   .signin-provider-btn {
     width: 100%;
     max-width: 24rem;
-    height: 4.2rem;
-    border-radius: var(--base-border-radius, 0.4rem);
+    --ui-btn-height: 4.2rem;
   }
   :global(.profiles-modal-sheet.profiles-modal-tv) {
     max-width: 70rem;

@@ -413,7 +413,7 @@
       {#if isSoftShell}
         <button
           type="button"
-          class="btn btn-square ov-close-btn border-0 d-flex align-items-center justify-content-center flex-shrink-0"
+          class="ui-btn ui-btn-ghost ui-btn-icon ov-close-btn flex-shrink-0"
           use:click={closePanel}
           aria-label="Close"
         >
@@ -508,10 +508,10 @@
                   {rowSummary(row)}
                 </div>
               </div>
-              <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Edit" on:click={() => startEdit(row)}>
+              <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0" aria-label="Edit" on:click={() => startEdit(row)}>
                 <Pencil size="1.4rem" />
               </button>
-              <button type="button" class="btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 p-5" aria-label="Delete" on:click={() => deleteRow(row.id)}>
+              <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0" aria-label="Delete" on:click={() => deleteRow(row.id)}>
                 <Trash2 size="1.4rem" />
               </button>
             </div>
@@ -570,8 +570,8 @@
               </div>
             </div>
             <div class="ov-learned-actions">
-              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={pinLearnedGroup}>Always use it</button>
-              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={resetLearnedGroup}>Forget it</button>
+              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm ov-btn" on:click={pinLearnedGroup}>Always use it</button>
+              <button type="button" class="ui-btn ui-btn-quiet ui-btn-sm ov-btn" on:click={resetLearnedGroup}>Forget it</button>
             </div>
           </div>
         {/if}
@@ -665,7 +665,7 @@
         <div class="ov-actions">
           <button
             type="button"
-            class="btn btn-link ov-link text-muted font-size-12 mr-auto"
+            class="ui-btn ui-btn-ghost ui-btn-sm ov-link text-muted font-size-12 mr-auto"
             on:click={() => { showDetails = !showDetails }}
           >
             {showDetails ? 'Hide details' : 'Edit details'}
@@ -1055,12 +1055,12 @@
   :global(:root.phone:not(.tv)) .ov-empty-sub {
     font-size: 12.5px;
   }
-  :global(:root.phone:not(.tv)) .ov-row .btn-square {
+  :global(:root.phone:not(.tv)) .ov-row .ui-btn-icon {
     min-width: 36px;
     min-height: 36px;
   }
-  :global(:root.phone:not(.tv)) .ov-learned-actions .btn,
-  :global(:root.phone:not(.tv)) .ov-actions .btn {
+  :global(:root.phone:not(.tv)) .ov-learned-actions .ui-btn,
+  :global(:root.phone:not(.tv)) .ov-actions .ui-btn {
     min-height: 36px;
   }
   .min-w-0 { min-width: 0; }

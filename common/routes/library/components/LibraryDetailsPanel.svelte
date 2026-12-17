@@ -587,7 +587,7 @@
 {:else}
   <div class='details' class:drawer>
     {#if drawer}
-      <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center close-btn' aria-label='Close' on:click={onClose}>
+      <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon close-btn' aria-label='Close' on:click={onClose}>
         <X size='1.8rem' />
       </button>
     {/if}
@@ -654,21 +654,21 @@
           </button>
           {/if}
           {#if canSaveShowOffline}
-          <button type='button' class='btn border-0 shadow-none pointer d-flex align-items-center justify-content-center action-main action-secondary' disabled={savingOfflineThisShow} on:click={saveNextEpisodesOffline}>
+          <button type='button' class='ui-btn ui-btn-quiet action-main action-secondary' disabled={savingOfflineThisShow} on:click={saveNextEpisodesOffline}>
             <Download size='1.5rem' />
             <span>{savingOfflineThisShow ? 'Saving offline…' : 'Save next 3 offline'}</span>
           </button>
           {/if}
           <div class='action-icons d-flex align-items-center flex-shrink-0'>
-            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon' data-dpad-entry={drawer && primaryPlayDisabled && (offline || (SUPPORTS.isTV && !$remoteServerCanDownload)) ? '' : undefined} title='Details' aria-label='Details' on:click={viewDetails}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 action-icon' data-dpad-entry={drawer && primaryPlayDisabled && (offline || (SUPPORTS.isTV && !$remoteServerCanDownload)) ? '' : undefined} title='Details' aria-label='Details' on:click={viewDetails}>
               <Info size='1.8rem' /><span class='action-icon-label'>Details</span>
             </button>
-            <button type='button' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 action-icon' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
               <Wrench size='1.8rem' /><span class='action-icon-label'>Fix search</span>
             </button>
             <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
             {#if !SUPPORTS.isTV}
-            <button type='button' data-focus-tier='danger' class='btn btn-square border-0 shadow-none d-flex align-items-center justify-content-center flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+            <button type='button' data-focus-tier='danger' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 action-icon action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
               <Trash2 size='1.8rem' /><span class='action-icon-label'>Delete</span>
             </button>
             {/if}
@@ -705,7 +705,7 @@
                 <span class='text-muted'>From</span>
                 <strong class='group-pref-name text-truncate'>{groupPref.group}</strong>
                 {#if groupPref.source === 'learned'}
-                  <button type='button' class='btn btn-square btn-link text-muted d-flex align-items-center justify-content-center group-pref-reset' title='Reset' aria-label='Forget this group' on:click={resetGroupPreference}>
+                  <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted group-pref-reset' title='Reset' aria-label='Forget this group' on:click={resetGroupPreference}>
                     <RotateCcw size='1.3rem' />
                   </button>
                 {/if}
@@ -880,7 +880,7 @@
     border-radius: var(--base-border-radius, 0.4rem);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
-  .actions button.btn-square {
+  .actions button.ui-btn-icon {
     width: 3.6rem;
     min-width: 3.6rem;
     padding: 0;
@@ -903,7 +903,7 @@
       height: 4.2rem;
       min-height: 4.2rem;
     }
-    .actions button.btn-square {
+    .actions button.ui-btn-icon {
       width: 4.2rem;
       min-width: 4.2rem;
     }
@@ -1290,29 +1290,29 @@
     bottom: -2px;
     left: -2px;
   }
-  :global(:root.phone) .action-icons button.btn-square {
+  :global(:root.phone) .action-icons button.ui-btn-icon {
     flex: 1 1 0;
     width: auto;
     min-width: 0;
     height: 36px;
     min-height: 36px;
     padding: 0 8px;
-    gap: 6px;
+    --ui-btn-gap: 6px;
     color: hsla(var(--white-color-hsl), 0.9);
     font-size: 12px;
     font-weight: 600;
   }
-  :global(:root.phone:not(.gamepad-nav)) .action-icons button.btn-square,
-  :global(:root.phone.gamepad-nav) .action-icons button.btn-square:not(:focus) {
+  :global(:root.phone:not(.gamepad-nav)) .action-icons button.ui-btn-icon,
+  :global(:root.phone.gamepad-nav) .action-icons button.ui-btn-icon:not(:focus) {
     background: var(--phone-surface-1, var(--dark-color-light)) !important;
   }
-  :global(:root.phone) .action-icons button.btn-square::after {
+  :global(:root.phone) .action-icons button.ui-btn-icon::after {
     top: -4px;
     right: -2px;
     bottom: -4px;
     left: -2px;
   }
-  :global(:root.phone) .action-icons button.btn-square :global(svg) {
+  :global(:root.phone) .action-icons button.ui-btn-icon :global(svg) {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
@@ -1445,7 +1445,7 @@
       width: auto;
       gap: 6px;
     }
-    :global(:root.phone) .action-icons button.btn-square {
+    :global(:root.phone) .action-icons button.ui-btn-icon {
       flex: 0 0 auto;
       width: 38px;
       height: 40px;

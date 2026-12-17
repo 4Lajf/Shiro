@@ -34,6 +34,35 @@ if (typeof indexedDB === 'undefined') {
 window.mpv = MpvPlayer
 // Native SharedPreferences-backed pin store out of reach of extension Web Workers.
 window.extensionApprovals = ExtensionApprovals
+// Embedded local search index bridge on Android mobile (runs in nodejs-mobile Node 24; off on TV per R528).
+if (!SUPPORTS.isTV) {
+  window.localIndex = {
+    supported: true,
+    getStatus: () => ipcWire.invoke('localIndex:invoke', { method: 'getStatus' }),
+    detectNetwork: () => ipcWire.invoke('localIndex:invoke', { method: 'detectNetwork' }),
+    syncExtension: (payload) => ipcWire.invoke('localIndex:invoke', { method: 'syncExtension', payload }),
+    configure: (opts) => ipcWire.invoke('localIndex:invoke', { method: 'configure', payload: opts }),
+    start: () => ipcWire.invoke('localIndex:invoke', { method: 'start' }),
+    stop: () => ipcWire.invoke('localIndex:invoke', { method: 'stop' }),
+    sendBuildUpdate: (msg) => ipcWire.send('localIndex:buildUpdate', msg),
+    sendBuildResult: (msg) => ipcWire.send('localIndex:buildResult', msg),
+    onStatus: (callback) => {
+      const handler = (_event, status) => callback(status)
+      ipcWire.on('localIndex:status', handler)
+      return () => ipcWire.off('localIndex:status', handler)
+    },
+    onProgress: (callback) => {
+      const handler = (_event, progress) => callback(progress)
+      ipcWire.on('localIndex:progress', handler)
+      return () => ipcWire.off('localIndex:progress', handler)
+    },
+    onBuildRequest: (callback) => {
+      const handler = (_event, req) => callback(req)
+      ipcWire.on('localIndex:buildRequest', handler)
+      return () => ipcWire.off('localIndex:buildRequest', handler)
+    }
+  }
+}
 // Native Android LAN Library Sync bridge (same shape as Electron preload's window.lanSync).
 let _androidLanSnapshotJson = '{"localList":null,"progress":[],"progressResets":{}}'
 window.lanSync = {

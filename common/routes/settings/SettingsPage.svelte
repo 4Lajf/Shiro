@@ -659,10 +659,10 @@
     flex: 1 1 0 !important;
     min-height: 0 !important;
   }
-  :global(:root.phone:not(.tv)) .page :global(.btn) {
+  :global(:root.phone:not(.tv)) .page :global(.ui-btn) {
     min-height: var(--phone-touch-min, 36px);
   }
-  :global(:root.phone:not(.tv)) .page :global(.btn-square) {
+  :global(:root.phone:not(.tv)) .page :global(.ui-btn-icon) {
     min-width: var(--phone-touch-min, 36px);
     min-height: var(--phone-touch-min, 36px);
   }

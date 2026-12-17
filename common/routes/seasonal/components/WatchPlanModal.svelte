@@ -11,9 +11,8 @@
   import { mediaCache } from '@/modules/cache.js'
   import { localList } from '@/modules/localList/index.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { phoneLayout } from '@/modules/layout.js'
-  import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
-  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
+  import { smoothSlide } from '@/modules/motion.js'
+  import DialogShell from '@/components/DialogShell.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import CalendarPicker from '@/components/CalendarPicker.svelte'
   import TimePicker from '@/components/TimePicker.svelte'
@@ -501,28 +500,27 @@
 
 <svelte:window on:keydown|capture={onKey} />
 {#if open}
-  <div class='plan-layer modal show' use:portal>
-    <button type='button' class='ui-scrim plan-scrim' tabindex='-1' data-focus-keep-bg data-focus-tier='none' aria-label='Close' out:scrimFade|global={{ duration: 160 }} on:click={onScrim}></button>
+  <DialogShell
+    modalShow={true}
+    zIndex={100000}
+    maxWidth='48rem'
+    sheetOnPhone={true}
+    flexColumn={true}
+    overflowHidden={true}
+    padless={true}
+    dialogClass='plan-dialog'
+    ariaLabel={title ? `Schedule for ${title}` : 'Add to calendar'}
+    scrimLabel='Close'
+    onScrimClick={onScrim}
+  >
     {#key openedAt}
-      <div
-        class='plan-dialog'
-        role='dialog'
-        aria-modal='true'
-        aria-label={title ? `Schedule for ${title}` : 'Add to calendar'}
-        out:modalPop|global={{ duration: 190, sheetOnPhone: true, out: true }}
-        use:focusStart
-      >
-        {#if $phoneLayout}
-          <button type='button' class='phone-handle-wrap' tabindex='-1' aria-label='Close' on:click={onScrim}>
-            <span class='phone-handle'></span>
-          </button>
-        {/if}
+      <div class='plan-shell d-flex flex-column mw-0 flex-1 overflow-hidden' use:focusStart>
         <header class='plan-head d-flex align-items-center'>
           <span class='plan-head-icon d-flex flex-shrink-0' aria-hidden='true'><CalendarDays size='1.8rem' /></span>
           <div class='plan-title text-truncate' title={!compact && media ? title : undefined} data-tip-overflow>
             {#if mode === 'move'}Move session{:else if mode === 'add-extra'}Extra session{:else if media}{title}{:else}Add to calendar{/if}
           </div>
-          <button type='button' class='plan-close hover-fill-soft tv-focus-pill d-flex align-items-center justify-content-center flex-shrink-0 pointer' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
+          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon plan-close flex-shrink-0' aria-label='Close' title='Close' on:click={close}><X size='1.7rem' strokeWidth='2.5' /></button>
         </header>
 
         <div class='plan-body'>
@@ -706,42 +704,12 @@
         {/if}
       </div>
     {/key}
-  </div>
+  </DialogShell>
 {/if}
 
 <style>
-  .plan-layer.modal.show {
-    background: none;
-    transition: none;
-    overflow: visible;
-  }
-  .plan-layer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 100000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4.4rem 1.6rem 1.6rem;
-    cursor: auto;
-  }
-  .plan-scrim {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    padding: 0;
-    border: 0;
-    background: hsla(var(--black-color-hsl), 0.68);
-    cursor: default;
-    animation: plan-scrim-in .15s ease;
-  }
   /* The note editor's window (AnimeNoteModal): the same surface, edges, corners and field fills. */
-  .plan-dialog {
+  .plan-shell {
     --field-fill: hsla(var(--white-color-hsl), 0.05);
     --field-fill-hover: hsla(var(--white-color-hsl), 0.08);
     --field-edge: hsla(var(--white-color-hsl), 0.1);
@@ -751,34 +719,12 @@
     --time-field-border: var(--field-edge);
     --time-field-border-active: var(--field-edge-hover);
     --input-height: 4.2rem;
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(48rem, 100%);
-    max-height: 100%;
-    overflow: hidden;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
-    border-radius: .75rem;
-    background: hsl(var(--dark-color-light-hsl));
-    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+    min-height: 0;
     color: hsla(var(--white-color-hsl), 0.9);
     text-align: left;
     white-space: normal;
-    animation: plan-in .18s cubic-bezier(.2, .8, .2, 1);
   }
-  @keyframes plan-scrim-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @keyframes plan-in {
-    from { opacity: 0; transform: translateY(.8rem) scale(.98); }
-    to { opacity: 1; transform: none; }
-  }
-  :global(:root.tv) .plan-scrim,
-  :global(:root.tv) .plan-dialog {
-    animation: none !important;
-  }
-  .plan-layer button:hover {
+  .plan-shell button:hover {
     scale: 1;
   }
 
@@ -799,14 +745,7 @@
     color: hsl(var(--white-color-hsl));
   }
   .plan-close {
-    width: 3.4rem;
-    height: 3.4rem;
-    padding: 0;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.72);
-    transition: background-color .15s ease, color .15s ease;
+    --ui-btn-height: 3.4rem;
   }
 
   .plan-body {
@@ -1132,21 +1071,7 @@
     --ui-btn-min-width: 10rem;
   }
 
-  /* A phone: a sheet along the bottom of the screen, under the thumb. */
   @media (max-width: 640px) {
-    .plan-layer {
-      align-items: flex-end;
-      padding: 4.4rem 0 0;
-    }
-    .plan-dialog {
-      width: 100%;
-      border-right: 0;
-      border-bottom: 0;
-      border-left: 0;
-      border-radius: 1.2rem 1.2rem 0 0;
-      padding-bottom: max(var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px));
-      animation-name: plan-sheet-in;
-    }
     .plan-head {
       padding: 1.6rem 1rem 1.2rem 1.6rem;
     }
@@ -1162,13 +1087,9 @@
       order: -1;
     }
   }
-  @keyframes plan-sheet-in {
-    from { opacity: 0; transform: translateY(2.4rem); }
-    to { opacity: 1; transform: none; }
-  }
   /* A finger: fields, chips and buttons a finger's size; text fields at 16 pixels so the phone does not zoom in. */
   @media (pointer: coarse) {
-    .plan-dialog {
+    .plan-shell {
       --input-height: 5rem;
       --field-height: 5rem;
     }
@@ -1179,8 +1100,7 @@
       font-size: 16px;
     }
     .plan-close {
-      width: max(4.4rem, var(--button-height, 4.4rem));
-      height: max(4.4rem, var(--button-height, 4.4rem));
+      --ui-btn-height: max(4.4rem, var(--button-height, 4.4rem));
     }
     .plan-btn, .plan-seg-btn, .day-btn, .plan-toggle, .step-btn, .suggestion, .details-toggle {
       min-height: 44px;
@@ -1192,55 +1112,14 @@
       height: 5rem;
     }
   }
-  :global(:root.phone) .plan-layer {
-    align-items: flex-end;
-    padding: max(24px, var(--safe-area-top, 0px)) 0 0;
-  }
-  :global(:root.phone) .plan-dialog {
-    width: 100%;
-    max-width: 560px;
-    border-right: 0;
-    border-bottom: 0;
-    border-left: 0;
-    background: var(--dark-color-light) !important;
-    border-radius: 1rem 1rem 0 0 !important;
-    padding-bottom: max(var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px), var(--safe-area-bottom, 0px));
-    max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
-    max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
-  }
   :global(:root.phone) .plan-foot {
     flex-wrap: wrap;
-  }
-  @media (max-height: 500px) and (orientation: landscape) {
-    :global(:root.phone) .plan-layer {
-      align-items: flex-start;
-      padding: max(10px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) max(10px, var(--safe-area-bottom, 0px)) max(12px, var(--safe-area-left, 0px));
-    }
-    :global(:root.phone) .plan-dialog {
-      border-radius: 0.75rem !important;
-      max-height: calc(100vh - max(20px, var(--safe-area-top, 0px) + var(--safe-area-bottom, 0px)));
-      max-height: calc(100dvh - max(20px, var(--safe-area-top, 0px) + var(--safe-area-bottom, 0px)));
-    }
   }
   :global(:root.phone) .plan-field {
     font-size: 16px;
   }
   :global(:root.phone) .day-btn {
     font-size: 12px;
-  }
-  .phone-handle-wrap {
-    width: 100%;
-    padding: 10px 0 4px;
-    border: 0;
-    background: transparent;
-    display: flex;
-    justify-content: center;
-  }
-  .phone-handle {
-    width: 38px;
-    height: 4px;
-    border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl), 0.24);
   }
   /* A TV: read from the sofa (button/chip focus uses shared .tv-focus-* classes in common/styles/platforms.css). */
   :global(:root.tv) .plan-seg-btn, :global(:root.tv) .day-btn, :global(:root.tv) .plan-toggle,
@@ -1258,10 +1137,5 @@
   :global(:root.tv) .plan-field:focus::placeholder,
   :global(:root.gamepad-nav) .plan-field:focus::placeholder {
     color: var(--tv-ink-focus-faint) !important;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .plan-dialog, .plan-scrim {
-      animation: none;
-    }
   }
 </style>

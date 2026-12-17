@@ -1518,7 +1518,7 @@
                         <button type='button' class='playlist-select flex-1 mw-0 text-truncate' aria-current={idx === playlistIndex ? 'true' : undefined} disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => selectPlaylistItem(idx)} title={item} data-tip-overflow>
                           <span class='text-muted sp-idx-gap tabular-clock'>{idx + 1}.</span>{item}
                         </button>
-                        <button type='button' class='btn btn-square btn-link text-muted d-inline-flex align-items-center justify-content-center flex-shrink-0 playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
+                        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon text-muted flex-shrink-0 playlist-del' title='Remove' aria-label='Remove' disabled={!$syncplayState?.connected || !playlistsEnabled || openingVideo} on:click={() => removePlaylistItem(idx)}>
                           <Trash2 size='1.3rem' />
                         </button>
                       </div>
@@ -1538,7 +1538,7 @@
                   />
                   <button
                     type='submit'
-                    class='btn btn-square bg-dark-very-light h-32 d-inline-flex align-items-center justify-content-center flex-shrink-0 playlist-add-btn'
+                    class='ui-btn ui-btn-quiet ui-btn-icon h-32 flex-shrink-0 playlist-add-btn'
                     title='Add to playlist'
                     aria-label='Add to playlist'
                     disabled={!$syncplayState?.connected || !playlistsEnabled || !(playlistInput.trim() || ownFile || torrentName)}
@@ -2343,8 +2343,8 @@
     gap: 0.8rem;
     padding: 0.85rem 1rem;
     border-radius: var(--base-border-radius, 0.4rem);
-    background: var(--danger-surface-strong);
-    border: 0.1rem solid var(--danger-border);
+    background: var(--danger-fill-soft);
+    border: 0;
     color: var(--danger-ink);
   }
 

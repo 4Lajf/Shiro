@@ -824,7 +824,7 @@
                         {#if canEditNote}
                           <button
                             type='button'
-                            class='btn btn-lg btn-square note-tray-btn d-flex align-items-center justify-content-center shadow-none border-0'
+                            class='ui-btn ui-btn-ghost ui-btn-icon note-tray-btn'
                             class:has-note={hasExistingNote}
                             style:--note-hue={noteHue.hex}
                             title={hasExistingNote ? `Edit note: ${parsedNote.label}` : 'Add note'}
@@ -836,12 +836,12 @@
                         {/if}
                         {#if moreMenuItems.length}
                           {#if $phoneLayout}
-                            <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options' on:click={() => { phoneMoreOpen = true }}>
+                            <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon more-opts-btn' aria-label='More options' title='More options' on:click={() => { phoneMoreOpen = true }}>
                               <MoreHorizontal size='1.7rem' />
                             </button>
                           {:else}
                             <NestedDropdown direction='bottom' align='right' compact panelWidth={34} items={moreMenuItems}>
-                              <button type='button' class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 more-opts-btn' aria-label='More options' title='More options'>
+                              <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon more-opts-btn' aria-label='More options' title='More options'>
                                 <MoreHorizontal size='1.7rem' />
                               </button>
                             </NestedDropdown>
@@ -852,12 +852,12 @@
                     {#if !SUPPORTS.isTV && !$phoneLayout && !foldExtLinks && (staticMedia.id || staticMedia.idMal)}
                       <div class='icon-tray ext-links' role='group' aria-label='External links'>
                         {#if staticMedia.id}
-                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='AniList' title='Open on AniList' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)}>
+                          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ext-icon-btn' aria-label='AniList' title='Open on AniList' use:click={() => openExtUrl(`https://anilist.co/anime/${staticMedia.id}`)}>
                             <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
                           </button>
                         {/if}
                         {#if staticMedia.idMal}
-                          <button type='button' class='btn btn-lg btn-square ext-icon-btn d-flex align-items-center justify-content-center shadow-none border-0 pointer' aria-label='MyAnimeList' title='Open on MyAnimeList' use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
+                          <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon ext-icon-btn' aria-label='MyAnimeList' title='Open on MyAnimeList' use:click={() => openExtUrl(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
                             <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
                           </button>
                         {/if}
@@ -977,19 +977,19 @@
             <div class='d-lg-block'>
               {#if filteredRelations.length}
                 <div class='relations-view-bar d-flex align-items-center mt-15 mb-5'>
-                  <div class='relations-seg d-inline-flex' role='tablist' aria-label='Relations view'>
-                    <button data-focus-tier='flat'
+                  <div class='ui-seg relations-seg' role='tablist' aria-label='Relations view'>
+                    <button
                       type='button'
                       role='tab'
-                      class='relations-seg-btn'
+                      class='ui-seg-btn relations-seg-btn'
                       class:active={relationsViewMode === 'cards'}
                       aria-selected={relationsViewMode === 'cards'}
                       on:click={() => { relationsViewMode = 'cards' }}
                     >Cards</button>
-                    <button data-focus-tier='flat'
+                    <button
                       type='button'
                       role='tab'
-                      class='relations-seg-btn'
+                      class='ui-seg-btn relations-seg-btn'
                       class:active={relationsViewMode === 'timeline'}
                       aria-selected={relationsViewMode === 'timeline'}
                       on:click={() => { relationsViewMode = 'timeline' }}
@@ -1270,9 +1270,10 @@
     margin: 0 !important;
     display: inline-flex;
   }
-  .icon-tray > :global(.btn),
+  .icon-tray > :global(.ui-btn),
   .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   .icon-tray :global(.more-opts-btn) {
+    --ui-btn-height: 3.6rem;
     width: 3.6rem !important;
     height: 3.6rem !important;
     min-width: 0;
@@ -1283,8 +1284,8 @@
     color: hsla(var(--white-color-hsl), 0.85);
     transition: scale .2s ease, background-color .15s ease, color .15s ease;
   }
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.btn:not([disabled]):hover),
-  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.btn:focus-visible),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.ui-btn:not([disabled]):hover),
+  :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.ui-btn:focus-visible),
   :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover),
   :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible),
   :global(:root:not(.tv):not(.gamepad-nav)) .icon-tray :global(.more-opts-btn:hover),
@@ -1368,16 +1369,16 @@
     transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 110ms ease, color 110ms ease;
     transform: scale(1.035) !important;
   }
-  :global(:root.tv) .icon-tray > :global(.btn),
+  :global(:root.tv) .icon-tray > :global(.ui-btn),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   :global(:root.tv) .icon-tray :global(.more-opts-btn) {
     border-radius: var(--base-border-radius, .4rem) !important;
     transition: transform var(--tv-out, 120ms) var(--tv-ease-out, cubic-bezier(0.4, 0, 1, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .icon-tray > :global(.btn:focus),
+  :global(:root.tv) .icon-tray > :global(.ui-btn:focus),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
   :global(:root.tv) .icon-tray :global(.more-opts-btn:focus),
-  :global(:root.gamepad-nav) .icon-tray > :global(.btn:focus),
+  :global(:root.gamepad-nav) .icon-tray > :global(.ui-btn:focus),
   :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus),
   :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus) {
     outline: none !important;
@@ -1388,10 +1389,10 @@
     transform: scale(var(--tv-scale-btn, 1.05)) !important;
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .icon-tray > :global(.btn:focus svg),
+  :global(:root.tv) .icon-tray > :global(.ui-btn:focus svg),
   :global(:root.tv) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
   :global(:root.tv) .icon-tray :global(.more-opts-btn:focus svg),
-  :global(:root.gamepad-nav) .icon-tray > :global(.btn:focus svg),
+  :global(:root.gamepad-nav) .icon-tray > :global(.ui-btn:focus svg),
   :global(:root.gamepad-nav) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus svg),
   :global(:root.gamepad-nav) .icon-tray :global(.more-opts-btn:focus svg) {
     color: var(--tv-ink-focus) !important;
@@ -1455,7 +1456,7 @@
   }
   @media (pointer: coarse) {
     .icon-tray { padding: 0; gap: .6rem; }
-    .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
+    .icon-tray > :global(.ui-btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
   }
 
   @media (max-width: 576px) {
@@ -1555,7 +1556,7 @@
       gap: 0.3rem;
       flex-shrink: 0;
     }
-    .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+    .icon-tray > :global(.ui-btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
       width: 3.6rem !important;
       height: 3.6rem !important;
     }
@@ -2029,7 +2030,7 @@
     background: var(--dark-color-light) !important;
     flex-shrink: 0;
   }
-  :global(:root.phone) .icon-tray > :global(.btn),
+  :global(:root.phone) .icon-tray > :global(.ui-btn),
   :global(:root.phone) .icon-tray > :global(.score-dropdown) > :global(.scoring-btn),
   :global(:root.phone) .icon-tray :global(.more-opts-btn) {
     width: 36px !important;
@@ -2081,45 +2082,22 @@
   .relations-seg {
     padding: 2px;
     gap: 2px;
-    border-radius: var(--base-border-radius, 0.4rem);
     background: var(--dark-color-light);
   }
   .relations-seg-btn {
-    height: 28px;
-    min-height: 28px;
+    --ui-seg-height: 28px;
     padding: 0 11px;
-    border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.65);
     font-size: 12.5px;
     font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    transition: background-color .15s ease, color .15s ease;
   }
   :global(:root.phone) .relations-seg-btn {
+    --ui-seg-height: 36px;
     min-height: 36px;
-    height: 36px;
-  }
-  .relations-seg-btn:hover, .relations-seg-btn:focus-visible {
-    color: hsl(var(--white-color-hsl));
   }
   .relations-seg-btn.active {
-    color: hsl(var(--white-color-hsl));
     font-weight: 600;
-    background: var(--gray-color-light);
   }
   :global(:root.tv) .relations-seg-btn { font-size: 1.35rem; }
-  :global(:root.tv) .relations-seg-btn:focus,
-  :global(:root.gamepad-nav) .relations-seg-btn:focus {
-    outline: none !important;
-    background: var(--tv-surface-focus) !important;
-    color: var(--tv-ink-focus) !important;
-    box-shadow: none !important;
-  }
   .phone-more-actions {
     display: flex;
     flex-direction: column;

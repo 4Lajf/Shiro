@@ -7,9 +7,8 @@
   import { registerBackOverlay } from '@/modules/navigation.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { phoneLayout } from '@/modules/layout.js'
-  import { scrimFade, modalPop, smoothSlide } from '@/modules/motion.js'
-  import { dialogPortal as portal } from '@/modules/lib/dialogActions.js'
+  import { smoothSlide } from '@/modules/motion.js'
+  import DialogShell from '@/components/DialogShell.svelte'
   import {
     MAX_NOTE_LENGTH,
     noteEditorState,
@@ -157,32 +156,21 @@
 
 <svelte:window on:keydown|capture={onKey} />
 {#if open && media}
-  <!-- 'modal show': keeps TV-remote / keyboard arrow focus inside the window (click.js). -->
-  <div class='note-layer modal show' use:portal>
-    <button
-      type='button'
-      class='ui-scrim note-scrim'
-      tabindex='-1'
-      data-focus-keep-bg
-      data-focus-tier='none'
-      aria-label='Close'
-      out:scrimFade|global={{ duration: 160 }}
-      on:click={close}
-    ></button>
+  <DialogShell
+    modalShow={true}
+    zIndex={100000}
+    maxWidth='46rem'
+    sheetOnPhone={true}
+    flexColumn={true}
+    overflowHidden={true}
+    padless={true}
+    dialogClass='note-dialog'
+    ariaLabel='Note for {title}'
+    scrimLabel='Close'
+    onScrimClick={close}
+  >
     {#key openedAt}
-      <div
-        class='note-dialog'
-        role='dialog'
-        aria-modal='true'
-        aria-label='Note for {title}'
-        out:modalPop|global={{ duration: 190, sheetOnPhone: true, out: true }}
-        use:focusStart
-      >
-        {#if $phoneLayout}
-          <button type='button' class='phone-note-handle-wrap' aria-label='Close' on:click={close}>
-            <span class='phone-note-handle' aria-hidden='true'></span>
-          </button>
-        {/if}
+      <div class='note-shell d-flex flex-column mw-0 flex-1 overflow-hidden' use:focusStart>
         <header class='note-head d-flex align-items-center'>
           <span class='note-head-icon d-flex flex-shrink-0' aria-hidden='true'><StickyNote size='1.7rem' /></span>
           <div class='note-title text-truncate' title={title} data-tip-overflow>{title}</div>
@@ -250,72 +238,18 @@
         </footer>
       </div>
     {/key}
-  </div>
+  </DialogShell>
 {/if}
 
 <style>
-  .note-layer.modal.show {
-    background: none;
-    transition: none;
-    overflow: visible;
-  }
-  .note-layer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 100000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4.4rem 1.6rem 1.6rem;
-    cursor: auto;
-  }
-  .note-scrim {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    padding: 0;
-    border: 0;
-    background: hsla(var(--black-color-hsl), 0.68);
-    cursor: default;
-    animation: note-scrim-in .15s ease;
-  }
-  /* Aligned with Shiru's Design Canvas (docs/03 - Design System/Design Canvas.md) and Scoring.svelte / DialogShell.svelte:
-     --dark-color-light modal surface, recessed --dark-color inputs, outline-less rounded-rectangle buttons, plain fills. */
-  .note-dialog {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(46rem, 100%);
-    max-height: 100%;
-    overflow: hidden;
-    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
-    border-radius: 0.6rem;
-    background: var(--dark-color-light);
-    box-shadow: 0 1.4rem 4rem hsla(var(--black-color-hsl), 0.62);
+  .note-shell {
+    min-height: 0;
     color: hsla(var(--white-color-hsl), 0.9);
     text-align: left;
     white-space: normal;
-    animation: note-in .18s cubic-bezier(.2, .8, .2, 1);
-  }
-  @keyframes note-scrim-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @keyframes note-in {
-    from { opacity: 0; transform: translateY(.8rem) scale(.98); }
-    to { opacity: 1; transform: none; }
-  }
-  :global(:root.tv) .note-scrim,
-  :global(:root.tv) .note-dialog {
-    animation: none !important;
   }
   /* No button of the window grows under the pointer: each answers with its own fill. */
-  .note-layer button:hover {
+  .note-shell button:hover {
     scale: 1;
   }
 
@@ -480,21 +414,7 @@
     opacity: 0.4 !important;
   }
 
-  /* A phone: a sheet along the bottom of the screen, under the thumb. */
   @media (max-width: 640px) {
-    .note-layer {
-      align-items: flex-end;
-      padding: 4.4rem 0 0;
-    }
-    .note-dialog {
-      width: 100%;
-      border-right: 0;
-      border-bottom: 0;
-      border-left: 0;
-      border-radius: 1.2rem 1.2rem 0 0;
-      padding-bottom: max(var(--safe-area-navigation-bottom, 0px), var(--safe-area-gesture-bottom, 0px));
-      animation-name: note-sheet-in;
-    }
     .note-head {
       padding: 1.6rem 1rem 1.2rem 1.6rem;
     }
@@ -504,10 +424,6 @@
     .note-foot {
       padding: 1.2rem 1.6rem 1.4rem;
     }
-  }
-  @keyframes note-sheet-in {
-    from { opacity: 0; transform: translateY(2.4rem); }
-    to { opacity: 1; transform: none; }
   }
   /* A finger: fields, chips and buttons a finger's size. */
   @media (pointer: coarse) {
@@ -559,49 +475,6 @@
     }
     .note-caption {
       font-size: 1.35rem;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .note-dialog, .note-scrim {
-      animation: none;
-    }
-  }
-
-  /* Android Phone Note Sheet Polish (:root.phone only) */
-  .phone-note-handle-wrap {
-    width: 100%;
-    padding: 10px 0 4px;
-    border: 0;
-    background: transparent;
-    display: flex;
-    justify-content: center;
-  }
-  .phone-note-handle {
-    width: 38px;
-    height: 4px;
-    border-radius: 0.4rem;
-    background: hsla(var(--white-color-hsl), 0.24);
-  }
-  :global(:root.phone) .note-layer {
-    align-items: flex-end;
-    padding: max(24px, var(--safe-area-top, 0px)) 0 0;
-  }
-  :global(:root.phone) .note-dialog {
-    width: 100%;
-    max-width: 560px;
-    background: var(--dark-color-light) !important;
-    border-radius: 1rem 1rem 0 0 !important;
-    padding-bottom: max(var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px));
-    max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px));
-    max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px));
-  }
-  @media (max-height: 500px) and (orientation: landscape) {
-    :global(:root.phone) .note-layer {
-      padding: max(12px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) 0 max(12px, var(--safe-area-left, 0px));
-    }
-    :global(:root.phone) .note-dialog {
-      max-height: calc(100vh - max(12px, var(--safe-area-top, 0px)));
-      max-height: calc(100dvh - max(12px, var(--safe-area-top, 0px)));
     }
   }
   :global(:root.phone) .note-close {

@@ -67,7 +67,7 @@ export async function syncExtensionToLocalIndex (key, extension) {
   if (!spec?.localIndex) return false
   const extState = settings.value.extensionsNew?.[key]
   const sourcesKey = spec.localIndex.sourcesSetting
-  const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || ''
+  const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
   const sourcesUrl = String(extState?.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
   let code = null
   try {
@@ -298,7 +298,7 @@ export async function applyExtensionSetup ({
   let nextStatus = prevStatus
   if (LOCAL_INDEX.supported && spec?.localIndex) {
     const sourcesKey = spec.localIndex.sourcesSetting
-    const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || ''
+    const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
     const sourcesUrl = String(fieldValues?.[sourcesKey] ?? currentEntry.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
 
     await syncExtensionToLocalIndex(key, extension).catch(() => {})

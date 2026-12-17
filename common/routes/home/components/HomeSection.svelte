@@ -74,8 +74,10 @@
 
 <span class='home-section-head d-flex px-20 align-items-end text-decoration-none' use:deferredLoad on:focusin={ensureLoaded}>
   <div class='home-section-title font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={_click}>{homeRowTitle(opts.title)}</div>
-  <div class='home-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='home-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  {#if !SUPPORTS.isAndroid && !$phoneLayout}
+    <div class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
+    <div class='home-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  {/if}
 </span>
 <div class='position-relative' class:isRSS={opts.isRSS}>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery {!opts.isRSS ? `pl-15 pl-sm-10 pl-md-0` : ``}' use:dragScroll use:trackSectionWidth bind:this={scrollContainer} on:focusin={loadAheadOfFocus}>
@@ -96,8 +98,8 @@
 </div>
 
 <style>
-  .btn {
-    border-radius: var(--base-border-radius, 0.4rem);
+  .home-carousel-arrow {
+    --ui-btn-height: 3.2rem;
   }
   @media (hover: hover) and (pointer: fine) {
     .glow:hover {

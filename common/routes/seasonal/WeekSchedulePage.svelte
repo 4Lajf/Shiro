@@ -502,14 +502,14 @@
           <div class='week-empty text-muted'>
             <div>{airing ? 'Nothing airing on this day.' : 'Nothing scheduled on this day.'}</div>
             {#if filtered}
-              <button type='button' class='btn btn-link show-all hover-fill-soft tv-focus-pill' on:click={() => chooseNoteFilter('all')}>Show all</button>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
             {/if}
           </div>
         {/if}
       </div>
       {#if showCredit}
         <div class='text-muted font-size-12 pt-10'>
-          Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+          Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
         </div>
       {/if}
     {:else}
@@ -526,7 +526,7 @@
               Nothing airing this week.
             {:else if filtered}
               <div>No sessions this week · {filterLabel}</div>
-              <button type='button' class='btn btn-link show-all hover-fill-soft tv-focus-pill' on:click={() => chooseNoteFilter('all')}>Show all</button>
+              <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm show-all' on:click={() => chooseNoteFilter('all')}>Show all</button>
             {:else}
               Nothing scheduled this week.
             {/if}
@@ -539,7 +539,7 @@
           {#if SUPPORTS.isTV}
             Some delays from <span>AnimeSchedule.net</span>
           {:else}
-            Some delays from <button type='button' class='btn btn-link text-muted p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+            Some delays from <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted p-0 font-size-12 align-baseline' style='--ui-btn-height: auto; --ui-btn-px: 0.3rem;' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
           {/if}
         </div>
       {/if}

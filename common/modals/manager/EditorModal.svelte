@@ -62,7 +62,7 @@
       <h3 class='mb-0 font-weight-bold text-white title font-size-24 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
       <h4 class='mb-0 mt-5 text-muted title font-size-12 line-height-1'>{$asked?.fileEditNote ?? 'The series that is currently playing.'}</h4>
     </div>
-    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square ml-auto d-flex align-items-center justify-content-center rounded flex-shrink-0 fe-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 fe-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
   {#if asked}
     <SearchPage {key} search={asked}/>

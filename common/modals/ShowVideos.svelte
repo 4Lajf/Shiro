@@ -224,7 +224,7 @@
         </button>
       </div>
     {/if}
-    <button type='button' class='btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
   <div class='pointer-events-auto ratio-16-9 position-relative w-full wm-calc overflow-hidden rounded-bottom-5'>
     {#if current?.youtubeId}
@@ -262,7 +262,7 @@
               {#if currentSpoiler && hasSpoiler && current.songTitle}
                 <div class='text-muted mt-5 text-spoiler'>{current.songTitle}</div>
               {/if}
-              <button type='button' class='btn btn-lg d-flex align-items-center mt-15 pointer' use:click={revealCurrent}>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-lg mt-15' use:click={revealCurrent}>
                 Watch anyway
               </button>
             </div>
@@ -445,11 +445,10 @@
     .spoiler-title {
       font-size: 14px;
     }
-    .spoiler-warning :global(.btn-lg) {
+    .spoiler-warning :global(.ui-btn-lg) {
       margin-top: 10px !important;
-      min-height: 36px;
-      height: 36px;
-      font-size: 13px;
+      --ui-btn-height: 36px;
+      --ui-btn-font-size: 13px;
     }
   }
   :global(:root.phone:not(.tv)) .video-select {

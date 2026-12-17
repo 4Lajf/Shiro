@@ -10,14 +10,15 @@
 {#if size > rowSize}
   <div class='d-flex justify-content-center mb-30'>
     <hr class='w-full' />
-    <button type='button' class='btn btn-square h-40 w-40 rounded border-0 bg-dark-light position-absolute d-flex align-items-center justify-content-center pointer toggle-btn' class:expanded={showMore} title={showMore ? 'Show Less' : 'Show More'} use:click={toggleList}>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon position-absolute toggle-btn' class:expanded={showMore} title={showMore ? 'Show Less' : 'Show More'} use:click={toggleList}>
       <ChevronDown size='2.2rem' style='margin-right: .05rem' strokeWidth='3' />
     </button>
   </div>
 {/if}
 
 <style>
-  .btn {
+  .toggle-btn {
+    --ui-btn-height: 4rem;
     margin-top: -1rem;
   }
   .toggle-btn :global(svg) {
@@ -25,8 +26,5 @@
   }
   .toggle-btn.expanded :global(svg) {
     transform: rotate(180deg);
-  }
-  :global(:root.tv) .btn {
-    border-radius: var(--base-border-radius, 0.4rem) !important;
   }
 </style>

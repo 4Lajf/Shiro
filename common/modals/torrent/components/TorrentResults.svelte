@@ -413,7 +413,7 @@
   <div class='controls w-full bg-very-dark position-sticky top-0 z-10 pt-md-wh-20 pb-5 px-30 mb-10'>
     <div class='d-flex'>
       <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
-      <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon mt-20 ml-auto flex-shrink-0' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
       <div class='position-absolute top-0 left-0 w-full h-full z--1'>
         <div class='position-absolute w-full h-full overflow-hidden' >
           <SmartImage class='img-cover w-full h-full' images={[
@@ -489,10 +489,10 @@
       </div>
       <div class='col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end'>
         <div class='d-flex align-items-center mr-5' title='Scrape Peer Data'>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={handleScrape} disabled={!$results?.resolved || !$results?.torrents?.length || scraping}><Radio size='1.8rem' class={scraping ? 'pulsing' : ''} /></button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0' aria-label='Scrape Peer Data' use:click={handleScrape} disabled={!$results?.resolved || !$results?.torrents?.length || scraping}><Radio size='1.8rem' class={scraping ? 'pulsing' : ''} /></button>
         </div>
         <div class='d-flex align-items-center mr-5' title='Refresh Search Results'>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={() => queries = queryExtensions({...search}, resolution)} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0' aria-label='Refresh Search Results' use:click={() => queries = queryExtensions({...search}, resolution)} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
         </div>
         <div class='d-flex align-items-center position-relative pr-5' title='Sorting Preference'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
@@ -551,7 +551,7 @@
       {/each}
     {/if}
     {#if lookupHidden?.length && $results?.torrents?.length && filterResults(lookupHidden, searchText)?.length}
-      <button type='button' class='long-button mb-10 control bd-highlight h-50 btn border-0 w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewHidden} class:bg-dark-very-light={viewHidden} use:click={()=> { viewHidden = !viewHidden }}>
+      <button type='button' class='long-button mb-10 control bd-highlight h-50 ui-btn ui-btn-quiet w-full p-5 justify-content-start font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewHidden} class:bg-dark-very-light={viewHidden} use:click={()=> { viewHidden = !viewHidden }}>
         <span class='ml-20'>{lookupHidden?.length} Unseeded Result{lookupHidden?.length > 1 ? 's' : ''} (Unavailable)</span>
         <svelte:component this={ viewHidden ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
       </button>

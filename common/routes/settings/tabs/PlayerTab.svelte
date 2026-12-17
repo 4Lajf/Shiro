@@ -1236,7 +1236,8 @@
                     {#if item.isCustom}
                       <button
                         type='button'
-                        class='btn btn-sm btn-link text-muted p-0 font-size-11'
+                        class='ui-btn ui-btn-ghost ui-btn-sm text-muted font-size-11'
+                        style='--ui-btn-height: 2.2rem; --ui-btn-px: 0.5rem;'
                         title='Reset to default ({item.defaultLabel})'
                         on:click={() => handleResetSingleKeybind(item.id)}
                       >Reset</button>
@@ -1277,7 +1278,7 @@
     gap: 0.5rem;
     width: 100%;
   }
-  .btn-pair > .btn {
+  .btn-pair > .ui-btn {
     width: 100%;
     min-width: 0;
   }

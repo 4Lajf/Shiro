@@ -117,13 +117,13 @@
     <button type='button' tabindex='-1' class='n-safe-area position-absolute bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
     {#if notification.hash || resolvedHash}
       <TorrentButton
-          class='torrent-button btn btn-square shadow-none border-0 bg-transparent h-35 w-35 z-1'
+          class='torrent-button ui-btn ui-btn-ghost ui-btn-icon h-35 w-35 z-1'
           hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]}
           torrentID={notification.magnet}
           search={{ media: { id: notification.id }, episode: notification.episode }}
           size='1.8rem'/>
     {/if}
-    <button type='button' class='read-button btn btn-square shadow-none border-0 bg-transparent h-35 w-35 d-flex align-items-center justify-content-center z-1' class:not-allowed={completed} class:not-reactive={completed} title={isUnread ? 'Mark as read' : 'Mark as unread'} use:click={handleToggleRead}>
+    <button type='button' class='read-button ui-btn ui-btn-ghost ui-btn-icon h-35 w-35 z-1' class:not-allowed={completed} class:not-reactive={completed} title={isUnread ? 'Mark as read' : 'Mark as unread'} use:click={handleToggleRead}>
       {#if !isUnread}
         <MailOpen size='1.7rem' strokeWidth='2.5' />
       {:else}
@@ -225,10 +225,6 @@
   .actions {
     gap: 0.2rem;
     color: hsla(var(--white-color-hsl), 0.7);
-  }
-  .actions :global(.btn:hover) {
-    background: hsla(var(--white-color-hsl), 0.08) !important;
-    color: hsl(var(--white-color-hsl));
   }
   .n-safe-area {
     top: -0.5rem;

@@ -157,14 +157,14 @@
             Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
           </div>
         </div>
-        <button type='button' class='air-close tv-focus-pill btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon air-close flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
           <X size='1.8rem' strokeWidth='2.5' />
         </button>
       </div>
 
       <div class='air-list flex-1' bind:this={listEl}>
         {#if more && displayMedia}
-          <button type='button' class='air-earlier tv-focus-pill btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(displayMedia.id)}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm air-earlier w-full mb-5' disabled={loading} on:click={() => load(displayMedia.id)}>
             {loading ? 'Loading earlier episodes…' : 'Earlier episodes'}
           </button>
         {/if}
@@ -266,25 +266,13 @@
   .air-dot {
     padding: 0 0.6rem;
   }
-  /* A plain lighter fill on focus, the same for a click and a key, not the app's blue ring (R6). */
   .air-close {
-    color: hsla(var(--white-color-hsl), 0.7);
-    border-radius: var(--base-border-radius, 0.4rem) !important;
-    width: 3.6rem;
-    height: 3.6rem;
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-close:hover,
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-close:focus-visible {
-    background-color: hsla(var(--white-color-hsl), 0.1) !important;
-    color: hsl(var(--white-color-hsl));
-    box-shadow: none !important;
+    --ui-btn-height: 3.6rem;
   }
   /* A finger: Close is as large as the app's other touch buttons (31 pixels on a phone; look of 3 Dec). */
   @media (pointer: coarse) {
     .air-close {
-      width: 4.2rem;
-      height: 4.2rem;
+      --ui-btn-height: 4.2rem;
     }
   }
 
@@ -295,15 +283,7 @@
     overscroll-behavior: contain;
   }
   .air-earlier {
-    background: hsla(var(--white-color-hsl), 0.04);
-    color: hsla(var(--white-color-hsl), 0.6);
-    border-radius: 0.6rem;
-  }
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-earlier:hover:not(:disabled),
-  :global(:root:not(.tv):not(.gamepad-nav)) .air-earlier:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.09);
-    color: hsl(var(--white-color-hsl));
-    box-shadow: none !important;
+    --ui-btn-radius: 0.6rem;
   }
 
   .air-row {

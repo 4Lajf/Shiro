@@ -42,14 +42,14 @@
           <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '-'}</span>
           <span class='other-status'>{words.status}</span>
           {#if words.action}
-            <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>
           {/if}
         </li>
         {#if asking === file.index && words.ask}
           <li class='other-ask'>
             <span>{words.question}</span>
-            <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={() => yes(file)}>{OTHER_FILES_WORDS.archiveYes}</button>
-            <button type='button' class='btn btn-sm btn-link text-muted' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm other-action' use:click={() => yes(file)}>{OTHER_FILES_WORDS.archiveYes}</button>
+            <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm other-action text-muted' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
           </li>
         {/if}
       {/each}
@@ -116,10 +116,9 @@
   /* A quiet button, as the app's other small ones (not a blue link). */
   .other-action {
     flex-shrink: 0;
-    padding: 0 0.9rem;
-    height: 2.4rem;
-    line-height: 1;
-    font-size: 1.2rem;
+    --ui-btn-height: 2.4rem;
+    --ui-btn-px: 0.9rem;
+    --ui-btn-font-size: 1.2rem;
   }
   @media (max-width: 720px) {
     .other-row {

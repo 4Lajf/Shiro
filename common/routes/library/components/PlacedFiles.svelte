@@ -16,7 +16,7 @@
 </script>
 
 {#if files.length}
-  <button type='button' class='btn btn-link btn-sm text-muted p-0 placed-link' aria-expanded={open} on:click={() => { open = !open }}>{placedCountLabel(files.length)}</button>
+  <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted placed-link' aria-expanded={open} on:click={() => { open = !open }}>{placedCountLabel(files.length)}</button>
   {#if open}
     <div class='placed-list w-full'>
       {#each files as file (file.path)}
@@ -25,7 +25,7 @@
             <div class='text-white text-truncate' title={file.path}>{fileName(file.path)}</div>
             <div class='text-muted text-truncate'>{placedUnderLine({ showName: showName(file.mediaId, $mediaCache), episode: file.episode })}</div>
           </div>
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 flex-shrink-0 ml-10' on:click={() => giveBackFiles([file.path])}>{MATCH_AGAIN}</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm flex-shrink-0 ml-10' on:click={() => giveBackFiles([file.path])}>{MATCH_AGAIN}</button>
         </div>
       {/each}
     </div>
@@ -71,7 +71,7 @@
     min-width: 0;
   }
   :global(:root.phone:not(.tv)) .placed-link,
-  :global(:root.phone:not(.tv)) .placed-row .btn {
+  :global(:root.phone:not(.tv)) .placed-row .ui-btn {
     min-height: var(--phone-touch-min, 36px);
     height: auto;
   }
@@ -80,7 +80,7 @@
       flex-wrap: wrap;
       gap: 6px 10px;
     }
-    :global(:root.phone:not(.tv)) .placed-row .btn {
+    :global(:root.phone:not(.tv)) .placed-row .ui-btn {
       margin-left: 0 !important;
     }
   }

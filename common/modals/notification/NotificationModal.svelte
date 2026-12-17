@@ -123,7 +123,7 @@
     {#if $phoneLayout && $localNotifications?.length}
       <button
         type='button'
-        class='btn bg-dark-very-light border-0 text-white notif-head-read ml-auto mr-10 d-inline-flex align-items-center'
+        class='ui-btn ui-btn-quiet notif-head-read ml-auto mr-10'
         disabled={!!searchText?.length || !$unreadCount}
         use:click={markAllAsRead}
       >
@@ -131,7 +131,7 @@
         <span>Mark all as read</span>
       </button>
     {/if}
-    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square d-flex align-items-center justify-content-center rounded flex-shrink-0 mr-20 mr-md-0 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon flex-shrink-0 mr-20 mr-md-0 notif-close-btn' class:ml-auto={!($phoneLayout && $localNotifications?.length)} aria-label='Close' use:click={close}>
       <X size='1.7rem' strokeWidth='2.5' />
     </button>
   </div>
@@ -178,7 +178,7 @@
       <div class='notif-empty'>
         <div class='notif-empty-title'>No notifications yet.</div>
         <p class='notif-empty-sub'>Choose what you are told about in Settings → Interface → Notifications.</p>
-        <button type='button' class='btn bg-dark-very-light text-white border-0 notif-empty-btn' use:click={openNotificationSettings}>
+        <button type='button' class='ui-btn ui-btn-quiet notif-empty-btn' use:click={openNotificationSettings}>
           Notification settings
         </button>
       </div>
@@ -187,11 +187,11 @@
     <div class='d-flex flex-column justify-content-between align-items-center'>
       <button
           type='button'
-          class='read-button form-control bg-dark-very-light pointer d-flex align-items-center justify-content-center w-auto px-15 mt-15'
+          class='ui-btn ui-btn-quiet read-button mt-15'
           disabled={!!searchText?.length || !$unreadCount}
           on:click={markAllAsRead}>
-        <MailCheck strokeWidth='2.5' class='mr-10' size='1.6rem' />
-        Mark all as read
+        <MailCheck strokeWidth='2.5' size='1.6rem' />
+        <span>Mark all as read</span>
       </button>
     </div>
   {/if}
@@ -208,17 +208,11 @@
     outline: none !important;
   }
   .notif-head-read {
-    gap: 6px;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 10px;
-    font-size: 12.5px;
-    font-weight: 600;
-    border-radius: var(--base-border-radius, 0.4rem);
-  }
-  .notif-head-read:disabled {
-    opacity: 0.4;
-    cursor: default;
+    --ui-btn-gap: 6px;
+    --ui-btn-height: 36px;
+    --ui-btn-px: 10px;
+    --ui-btn-font-size: 12.5px;
+    --ui-btn-font-weight: 600;
   }
   .notif-empty-wrap {
     flex: 1;

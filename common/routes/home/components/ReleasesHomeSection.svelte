@@ -90,8 +90,10 @@
   <button data-focus-tier='pill' type='button' class='title-btn font-scale-24 font-weight-semi-bold glow text-muted pointer' use:click={openFull}>
     New episodes
   </button>
-  <div class='release-carousel-arrow ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='release-carousel-arrow pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid && !$phoneLayout} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  {#if !SUPPORTS.isAndroid && !$phoneLayout}
+    <div class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-auto font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
+    <div class='release-carousel-arrow ui-btn ui-btn-ghost ui-btn-icon ml-10 font-size-12 glow text-muted' aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
+  {/if}
 </span>
 
 <div class='position-relative isRSS'>
@@ -190,8 +192,8 @@
   :global(:root.phone) .gallery::after {
     width: 36px;
   }
-  .btn {
-    border-radius: var(--base-border-radius, 0.4rem);
+  .release-carousel-arrow {
+    --ui-btn-height: 3.2rem;
   }
   @media (hover: hover) and (pointer: fine) {
     .glow:hover {

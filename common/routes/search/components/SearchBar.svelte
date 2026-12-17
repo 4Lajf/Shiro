@@ -459,7 +459,7 @@
             <label class='phone-fs-toggle-text' for='phone-fs-dubbed'>Dubbed only</label>
             <div class='custom-switch phone-fs-switch'>
               <input type='checkbox' id='phone-fs-dubbed' checked={!!search.hideSubs} disabled={search.disableSearch} on:change={toggleSubs} />
-              <label for='phone-fs-dubbed' aria-label='Dubbed only'></label>
+              <label for='phone-fs-dubbed' class='blank' aria-label='Dubbed only'></label>
             </div>
           </div>
         </div>
@@ -590,18 +590,18 @@
         {#if Helper.hasList()}
           <div class='phone-fs-row'>
             <span class='phone-fs-row-label'>My anime</span>
-            <div class='phone-fs-seg' role='radiogroup' aria-label='My anime'>
+            <div class='ui-seg phone-fs-seg' role='radiogroup' aria-label='My anime'>
               {#each [['all', 'All'], ['hide', 'Hide'], ['show', 'Only']] as [mode, label] (mode)}
-                <button type='button' role='radio' class='phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
+                <button type='button' role='radio' class='ui-seg-btn phone-fs-seg-opt' class:active={myAnimeMode === mode} aria-checked={myAnimeMode === mode} disabled={search.disableHide || search.disableSearch} on:click={() => setMyAnimeMode(mode)}>{label}</button>
               {/each}
             </div>
           </div>
         {/if}
         <div class='phone-fs-row'>
           <span class='phone-fs-row-label'>Card size</span>
-          <div class='phone-fs-seg' role='radiogroup' aria-label='Card size'>
-            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'small'} aria-checked={$settings.cards === 'small'} on:click={() => { if ($settings.cards !== 'small') changeCardMode('small') }}>Compact</button>
-            <button type='button' role='radio' class='phone-fs-seg-opt' class:active={$settings.cards === 'full'} aria-checked={$settings.cards === 'full'} on:click={() => { if ($settings.cards !== 'full') changeCardMode('full') }}>Large</button>
+          <div class='ui-seg phone-fs-seg' role='radiogroup' aria-label='Card size'>
+            <button type='button' role='radio' class='ui-seg-btn phone-fs-seg-opt' class:active={$settings.cards === 'small'} aria-checked={$settings.cards === 'small'} on:click={() => { if ($settings.cards !== 'small') changeCardMode('small') }}>Compact</button>
+            <button type='button' role='radio' class='ui-seg-btn phone-fs-seg-opt' class:active={$settings.cards === 'full'} aria-checked={$settings.cards === 'full'} on:click={() => { if ($settings.cards !== 'full') changeCardMode('full') }}>Large</button>
           </div>
         </div>
       </div>
@@ -609,8 +609,8 @@
 
     <svelte:fragment slot='footer' let:close>
       <div class='phone-fs-footer'>
-        <button type='button' class='phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; searchClear() }}>Reset all</button>
-        <button type='button' class='phone-fs-btn-primary' on:click={close}>Show results</button>
+        <button type='button' class='ui-btn ui-btn-quiet phone-fs-btn-secondary' on:click={() => { phoneGenreQuery = ''; phoneAllTagsOpen = false; searchClear() }}>Reset all</button>
+        <button type='button' class='ui-btn ui-btn-primary phone-fs-btn-primary' on:click={close}>Show results</button>
       </div>
     </svelte:fragment>
   </BottomSheet>
@@ -638,7 +638,7 @@
           <div class='input-group-append'>
             <button
               type='button'
-              class='btn btn-square bg-dark-light border-0 d-flex align-items-center justify-content-center'
+              class='ui-btn ui-btn-quiet ui-btn-icon'
               title='Voice search'
               aria-label='Voice search'
               disabled={voiceSearching}
@@ -745,7 +745,7 @@
     </div>
     <div class='col-auto p-10 d-flex align-items-end search-action-group'>
       <div class='d-none d-advanced-search-toggle'>
-        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:search-toggle-on={!advancedSearch?.length}>
+        <button class='ui-btn ui-btn-quiet ui-btn-icon bg-dark-light z-1' type='button' title='Advanced Search' use:click={toggleAdvancedSearch} disabled={search.disableHide || search.disableSearch} class:search-toggle-on={!advancedSearch?.length}>
           <label for='d-advanced-search-toggle' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <SlidersHorizontal size='1.625rem' />
           </label>
@@ -753,7 +753,7 @@
       </div>
       {#if !search.fileEdit}
         <button
-          class='btn btn-square bg-dark-light px-5 border-0 z-1'
+          class='ui-btn ui-btn-quiet ui-btn-icon bg-dark-light z-1'
           type='button'
           title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
           use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
@@ -767,13 +767,13 @@
             <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
           </label>
         </button>
-        <button class='btn btn-square bg-dark-light px-5 border-0 z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:search-toggle-on={search.hideSubs}>
+        <button class='ui-btn ui-btn-quiet ui-btn-icon bg-dark-light z-1' type='button' title='Dubbed Audio' use:click={toggleSubs} disabled={search.disableSearch} class:search-toggle-on={search.hideSubs}>
           <label for='hide-subs' class='pointer mb-0 d-flex align-items-center justify-content-center'>
             <AudioLines size='1.625rem' />
           </label>
         </button>
       {/if}
-      <button class='btn btn-square bg-dark-light d-flex align-items-center justify-content-center px-5 border-0 z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
+      <button class='ui-btn ui-btn-quiet ui-btn-icon bg-dark-light z-1' type='button' title='Reset Filters' use:click={searchClear} disabled={(sanitisedSearch.length <= 0) && !search.clearNext} class:text-danger={!!sanitisedSearch?.length || search.disableSearch || search.clearNext}>
         {#if !!sanitisedSearch?.length || search.disableSearch || search.clearNext}
           <FilterX size='1.625rem' />
         {:else}
@@ -1202,26 +1202,14 @@
     align-items: center;
     gap: 2px;
     padding: 2px;
-    border-radius: 0.4rem;
-    background: var(--dark-color);
     flex-shrink: 0;
+    --ui-seg-height: 36px;
   }
   .phone-fs-seg-opt {
     min-height: 36px;
     padding: 0 10px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.62);
     font-size: 12.5px;
-    font-weight: 600;
-    white-space: nowrap;
     text-align: center;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .phone-fs-seg-opt.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
   }
   .phone-fs-footer {
     display: flex;
@@ -1229,22 +1217,14 @@
   }
   .phone-fs-btn-secondary {
     flex: 1 1 0;
-    height: 36px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.88);
-    font-size: 13px;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
     font-weight: 700;
   }
   .phone-fs-btn-primary {
     flex: 1.5 1 0;
-    height: 36px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: hsl(var(--white-color-hsl));
-    color: var(--dark-color);
-    font-size: 13px;
+    --ui-btn-height: 36px;
+    --ui-btn-font-size: 13px;
     font-weight: 700;
   }
   .search-tags-row {

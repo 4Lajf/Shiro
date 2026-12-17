@@ -49,12 +49,15 @@ export function getExtensionSetupSpec (extension) {
   const fields = requestedKeys
     .map((k) => byKey.get(String(k)))
     .filter(Boolean)
+  const primaryKeys = new Set(fields.map((f) => f.key))
+  const advancedFields = allSettings.filter((s) => s && typeof s.key === 'string' && !primaryKeys.has(s.key))
 
   let localIndex = null
   if (raw.localIndex && typeof raw.localIndex === 'object' && !Array.isArray(raw.localIndex)) {
     const li = raw.localIndex
     localIndex = {
       sourcesSetting: typeof li.sourcesSetting === 'string' && li.sourcesSetting.trim() ? li.sourcesSetting.trim() : 'sourcesUrl',
+      sourcesUrl: typeof li.sourcesUrl === 'string' ? li.sourcesUrl.trim() : '',
       indexSetting: typeof li.indexSetting === 'string' && li.indexSetting.trim() ? li.indexSetting.trim() : 'indexUrl',
       defaultPort: normalizeLocalIndexPort(li.defaultPort, DEFAULT_PORT),
       sizeMb: Number(li.sizeMb) > 0 ? Math.round(Number(li.sizeMb)) : 210,
@@ -64,13 +67,14 @@ export function getExtensionSetupSpec (extension) {
     }
   }
 
-  if (!fields.length && !localIndex) return null
+  if (!fields.length && !advancedFields.length && !localIndex) return null
 
   const name = String(extension.name || extension.id || 'Extension').trim()
   return {
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : `${name} setup`,
     subtitle: typeof raw.subtitle === 'string' && raw.subtitle.trim() ? raw.subtitle.trim() : 'Choose how this extension searches before you start.',
     fields,
+    advancedFields,
     localIndex
   }
 }

@@ -254,7 +254,10 @@
   $: lobbyHostPick = lobbyHostPickStore ? $lobbyHostPickStore : null
   $: lobbyUseOwnCopyStore = $lobbyState?.useOwnCopy
   $: lobbyUseOwnCopy = lobbyUseOwnCopyStore ? $lobbyUseOwnCopyStore : false
-  $: lobbyHostHasCopy = Boolean(!$lobbyState?.isHost && ($directShareStatus.file || lobbyHostPick?.magnet))
+  let lobbyHostTick = 0
+  const onLobbyHostChanged = () => { lobbyHostTick += 1 }
+  $: lobbyIsHost = (lobbyHostTick >= 0) && Boolean($lobbyState?.isHost)
+  $: lobbyHostHasCopy = Boolean(!lobbyIsHost && ($directShareStatus.file || lobbyHostPick?.magnet))
   $: lobbyPeerMatch = (() => {
     if (!emptyWatchStage || !lobbyActive || !emptyLocalEpisodes.length) return null
     const selfId = String($lobbyState?.self?.id ?? '')
@@ -575,6 +578,7 @@
     if (boundLobbyClient === client) return
     if (boundLobbyClient) {
       boundLobbyClient.removeEventListener('sync-heartbeat', onLobbySyncHeartbeat)
+      boundLobbyClient.removeEventListener('host', onLobbyHostChanged)
     }
     if (lobbyHeartbeatTimer) {
       clearInterval(lobbyHeartbeatTimer)
@@ -583,8 +587,10 @@
     lobbyGuard.reset()
     clearLobbyDriftNudge()
     boundLobbyClient = client || null
+    lobbyHostTick += 1
     if (boundLobbyClient) {
       boundLobbyClient.addEventListener('sync-heartbeat', onLobbySyncHeartbeat)
+      boundLobbyClient.addEventListener('host', onLobbyHostChanged)
       lobbyHeartbeatTimer = setInterval(() => {
         if (!boundLobbyClient?.isHost || !current || !src || !engine.ready || paused || buffering || lobbyGuard.isBusy() || hasPendingLocalSeek()) return
         const liveTime = Math.round((Number(engine.currentTime ?? currentTime) || 0) * 1000) / 1000
@@ -1481,8 +1487,11 @@
       if (engine.ready) seekTo(0, 'exact')
     }
     const pos = error ? 0 : getEffectiveTime()
-    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: pos, safeduration })
-    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, ...(current.media.episodeRange || media.episodeRange ? { episodeRange: current.media.episodeRange || media.episodeRange } : {}), currentTime: pos, safeduration })
+    const epRange = current?.media?.episodeRange || media?.episodeRange || null
+    const rawParsedEp = media?.episode || current?.media?.parseObject?.episode_number
+    const parsedEpLabel = Array.isArray(rawParsedEp) ? rawParsedEp.join('-') : rawParsedEp
+    if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + (parsedEpLabel ? ` E${parsedEpLabel}` : ''))) : current?.name, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
+    else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, ...(epRange ? { episodeRange: epRange } : {}), currentTime: pos, safeduration })
     if (paused || error) cache.flush?.().catch?.(() => {})
   }
   const progressSaveInterval = setInterval(() => {
@@ -4415,7 +4424,7 @@
       {:else if lobbyActive}
         <div class='empty-drop-card empty-lobby-card'>
           <h2 class='empty-drop-title'>
-            {#if $lobbyState?.isHost}
+            {#if lobbyIsHost}
               {playerDragDepth > 0 ? 'Drop video file to play or share' : 'Pick an episode to watch together'}
             {:else if playerDragDepth > 0}
               Drop a video file to open your own copy
@@ -4427,7 +4436,7 @@
               Waiting for the host
             {/if}
           </h2>
-          {#if !$lobbyState?.isHost}
+          {#if !lobbyIsHost}
             <p class='empty-drop-sub'>
               {#if $directShareStatus.role === 'guest' && $directShareStatus.state === 'failed'}
                 {$directShareStatus.error || 'Could not connect to the host. Retry or open your own copy below.'}
@@ -4439,7 +4448,7 @@
             </p>
           {/if}
           <div class='empty-drop-actions'>
-            {#if $lobbyState?.isHost}
+            {#if lobbyIsHost}
               <button type='button' class='ui-btn ui-btn-primary empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
                 <Library size='1.55rem' /><span>Browse Library</span>
               </button>
@@ -4595,7 +4604,7 @@
       <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
     {/if}
     {#if touchLocked && !SUPPORTS.isTV && !miniplayer}
-      <button type='button' class='touch-unlock-pill btn position-absolute z-50 d-flex align-items-center' class:is-phone-unlock={$phoneLayout} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
+      <button type='button' class='touch-unlock-pill ui-btn ui-btn-quiet position-absolute z-50' class:is-phone-unlock={$phoneLayout} in:popoverPop|global={{ duration: 170, y: 8 }} out:popoverPop|global={{ duration: 130, y: 8, out: true }} on:click|stopPropagation={() => { touchLocked = false; showGestureOsd('Screen unlocked') }}>
         <Unlock size='1.6rem' />
         <span>Unlock</span>
       </button>
@@ -4606,7 +4615,7 @@
         <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={reloadTvCompatibleStream}>
           Stream TV-friendly version from PC
         </button>
-        <button type='button' class='btn pl-btn-quiet btn-sm' on:click|stopPropagation={() => { tvCompatBanner = false }}>
+        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click|stopPropagation={() => { tvCompatBanner = false }}>
           Dismiss
         </button>
       </div>
@@ -4621,7 +4630,7 @@
           <button type='button' class='ui-btn ui-btn-primary ui-btn-sm' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click|stopPropagation={() => playNext()}>
             <Play size='1.4rem' fill='currentColor' /><span>Play Now</span>
           </button>
-          <button type='button' class='btn pl-btn-quiet btn-sm' on:click|stopPropagation={cancelUpNext}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click|stopPropagation={cancelUpNext}>
             Stay
           </button>
         </div>
@@ -4684,8 +4693,8 @@
       </div>
       <span class='icon ctrl align-items-center w-150 mw-full ml-auto' title='Fast Forward' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={forward}><FastForward size='3rem' /></span>
       {#if currentSkippable}
-        <button type='button' class='skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center' in:popoverPop|global={{ duration: 180, y: 10 }} out:popoverPop|global={{ duration: 130, y: 10, out: true }} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
-          <FastForward size='1.8rem' fill='currentColor' /><span class='ml-5'>Skip {currentSkippable}</span>
+        <button type='button' class='skip ui-btn ui-btn-primary position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30' in:popoverPop|global={{ duration: 180, y: 10 }} out:popoverPop|global={{ duration: 130, y: 10, out: true }} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
+          <FastForward size='1.8rem' fill='currentColor' /><span>Skip {currentSkippable}</span>
         </button>
       {/if}
     {/if}
@@ -4926,8 +4935,8 @@
                   }))
                 },
                 {
-                  label: onlineSubsLoading ? 'Searching online…' : 'Online Subtitles',
-                  value: onlineSubResults.length ? `${onlineSubResults.length}` : 'Search',
+                  label: 'Online Subtitles',
+                  value: onlineSubsLoading ? 'Searching…' : (onlineSubResults.length ? `${onlineSubResults.length}` : 'Search'),
                   children: [
                     {
                       label: onlineSubsLoading ? 'Searching…' : 'Search Online Subtitles',
@@ -5325,11 +5334,27 @@
             icon: Settings,
             label: 'Tools',
             children: [
+              ...(SUPPORTS.isAndroid && !SUPPORTS.isTV && !externalPlayback ? [{
+                icon: Lock,
+                label: 'Lock Screen Touches',
+                close: true,
+                onSelect: () => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }
+              }] : []),
               ...(!externalPlayback ? [{
+                icon: SlidersVertical,
+                label: 'Quick Actions',
+                close: true,
+                onSelect: () => { quickActionsOpen = true }
+              }, {
                 icon: Camera,
                 label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot (Send to PC)' : 'Screenshot',
                 close: true,
                 onSelect: () => takePlayerScreenshot()
+              }, {
+                icon: Camera,
+                label: 'Clean Screenshot (No Subs)',
+                close: true,
+                onSelect: () => takePlayerScreenshot({ includeSubs: false })
               }] : []),
               ...(!SUPPORTS.isAndroid && !externalPlayback ? [{
                 icon: Film,
@@ -5337,6 +5362,24 @@
                 value: clipExporting ? 'Exporting...' : (clipMarkingLive ? 'IN marked' : 'MP4 / GIF'),
                 close: true,
                 onSelect: () => openClipRecorder()
+              }] : []),
+              ...(!externalPlayback ? [{
+                icon: FilePlus2,
+                label: 'Add Subtitles',
+                close: true,
+                onSelect: () => fileInput.click()
+              }, {
+                icon: Search,
+                label: onlineSubsLoading ? 'Searching…' : 'Search Online Subtitles',
+                close: true,
+                onSelect: () => runOnlineSubSearch()
+              }] : []),
+              ...(!SUPPORTS.isAndroid && !externalPlayback && subSyncTool ? [{
+                icon: Wand2,
+                label: subSyncBusy ? 'Auto-syncing...' : 'Auto-Sync Subtitles',
+                value: subSyncTool,
+                close: true,
+                onSelect: () => autoSyncSubtitleTiming()
               }] : []),
               {
                 icon: SquarePen,
@@ -5349,26 +5392,27 @@
                 label: 'External Player',
                 close: true,
                 onSelect: () => setCurrent(current, true)
-              }] : []),
-              ...(media?.media?.id && Helper.keepsList() ? [{
-                icon: Star,
-                label: 'Rate Series',
-                close: true,
-                onSelect: () => openSeriesRatingScreen(true)
-              }] : []),
-              {
-                icon: Info,
-                label: 'Transfer stats',
-                value: $settings.playerTorrentStats !== false ? 'On' : 'Off',
-                onSelect: () => { $settings.playerTorrentStats = $settings.playerTorrentStats === false }
-              }
+              }] : [])
             ]
           },
           {
             icon: List,
             label: 'Stats',
             value: $stats ? 'On' : 'Off',
-            onSelect: () => toggleStats()
+            children: [
+              {
+                icon: List,
+                label: 'Player Stats',
+                value: $stats ? 'On' : 'Off',
+                onSelect: () => toggleStats()
+              },
+              {
+                icon: Info,
+                label: 'Transfer Stats',
+                value: $settings.playerTorrentStats !== false ? 'On' : 'Off',
+                onSelect: () => { $settings.playerTorrentStats = $settings.playerTorrentStats === false }
+              }
+            ]
           }
         ]}>
         <span class='icon text-white ctrl d-flex align-items-center h-full' title='Player Settings'>
@@ -5453,7 +5497,7 @@
       <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
         <div class='d-flex align-items-center justify-content-between mb-10'>
           <strong class='font-size-16 text-white'>Quick Actions</strong>
-          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Quick Actions' on:click={closeQuickActions}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Close Quick Actions' on:click={closeQuickActions}>
             <X size='1.6rem' />
           </button>
         </div>
@@ -5647,16 +5691,16 @@
               {/if}
             </span>
           </div>
-          <button type='button' class='btn pl-btn-quiet btn-sm btn-square flex-shrink-0 d-inline-flex align-items-center justify-content-center' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' aria-label='Close drawer' on:click={closeEpisodeDrawer}>
             <X size='1.6rem' />
           </button>
         </div>
         {#if drawerEpisodes.length && orderedChapters.length}
           <div class='d-flex mb-10' style='gap: 0.45rem;'>
-            <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
+            <button type='button' class='ui-tab pl-tab-sm flex-grow-1' class:active={drawerTab === 'episodes'} on:click={() => { drawerTab = 'episodes' }}>
               Episodes ({drawerEpisodes.length})
             </button>
-            <button type='button' class='btn btn-sm flex-grow-1 pl-btn-tab' class:active={drawerTab === 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
+            <button type='button' class='ui-tab pl-tab-sm flex-grow-1' class:active={drawerTab === 'chapters'} on:click={() => { drawerTab = 'chapters' }}>
               Chapters ({orderedChapters.length})
             </button>
           </div>
@@ -5720,7 +5764,7 @@
       <div class='series-rate-card d-flex flex-column align-items-center text-center' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
         <div class='d-flex align-items-center justify-content-between w-full mb-10'>
           <span class='pl-chip pl-chip-success font-size-12 px-10 py-5'>Series Completed</span>
-          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Close rating screen' on:click={closeSeriesRatingScreen}>
             <X size='1.6rem' />
           </button>
         </div>
@@ -5767,7 +5811,7 @@
           <button type='button' class='ui-btn ui-btn-primary px-20' disabled={seriesRateSaving} on:click={saveSeriesRating}>
             {seriesRateSaving ? 'Saving...' : (seriesRateStars > 0 ? `Save ${seriesRateStars}/10 & Complete` : 'Mark Completed')}
           </button>
-          <button type='button' class='btn pl-btn-quiet px-15' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
+          <button type='button' class='ui-btn ui-btn-quiet px-15' disabled={seriesRateSaving} on:click={closeSeriesRatingScreen}>
             Skip
           </button>
         </div>
@@ -5803,7 +5847,7 @@
             <Film size='1.9rem' class='text-white' />
             <strong class='text-white' style='font-size: 1.7rem;'>Clip &amp; GIF Recorder</strong>
           </div>
-          <button type='button' class='btn pl-btn-quiet btn-sm btn-square d-inline-flex align-items-center justify-content-center' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Close Clip Recorder' on:click={closeClipRecorder}>
             <X size='1.6rem' />
           </button>
         </div>
@@ -5826,7 +5870,7 @@
               <div class='font-size-12 text-danger'>{clipEngineError}</div>
             {/if}
             <div class='d-flex align-items-center justify-content-end pt-10 clip-foot-sep' style='gap: 0.65rem;'>
-              <button type='button' class='btn pl-btn-quiet btn-sm' on:click={closeClipRecorder}>Not now</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' on:click={closeClipRecorder}>Not now</button>
               <button type='button' class='ui-btn ui-btn-primary ui-btn-sm px-15' disabled={clipEngineInstalling} on:click={enableAndInstallClipMaker}>
                 {clipEngineInstalling ? 'Downloading...' : 'Enable & Download Clip Maker'}
               </button>
@@ -5835,47 +5879,47 @@
         {:else}
         <div class='d-flex flex-wrap align-items-center mb-10' style='gap: 0.45rem;'>
           <span class='font-size-12 text-muted mr-5'>Quick grab:</span>
-          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
-          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
-          <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(10)}>Last 10s</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(15)}>Last 15s</button>
+          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => setClipPresetLast(30)}>Last 30s</button>
           {#if abLoopState.a != null && abLoopState.b != null}
-            <button type='button' class='btn pl-btn-quiet btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => { clipStartSec = Number(abLoopState.a.toFixed(2)); clipEndSec = Number(abLoopState.b.toFixed(2)) }}>Use A-B Loop</button>
           {/if}
         </div>
         <div class='clip-bounds-grid mb-10'>
           <div class='clip-bound-box'>
             <div class='d-flex align-items-center justify-content-between mb-5'>
               <span class='font-size-12 text-muted font-weight-semi-bold'>Start ({toTS(clipStartSec)})</span>
-              <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm font-size-11' style='--ui-btn-height: 2.4rem; --ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => { clipStartSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipEndSec = Number((clipStartSec + 5).toFixed(2)) }}>Mark Now</button>
             </div>
             <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', -1)}>-1s</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', -0.25)}>-0.25</button>
               <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0' max={safeduration || 99999} disabled={clipExporting} bind:value={clipStartSec} />
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', 0.25)}>+0.25</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('start', 1)}>+1s</button>
             </div>
           </div>
           <div class='clip-bound-box'>
             <div class='d-flex align-items-center justify-content-between mb-5'>
               <span class='font-size-12 text-muted font-weight-semi-bold'>End ({toTS(clipEndSec)})</span>
-              <button type='button' class='btn pl-btn-quiet btn-sm py-0 px-10 font-size-11' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm font-size-11' style='--ui-btn-height: 2.4rem; --ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => { clipEndSec = Number(getEffectiveTime().toFixed(2)); if (clipEndSec <= clipStartSec) clipStartSec = Math.max(0, Number((clipEndSec - 5).toFixed(2))) }}>Mark Now</button>
             </div>
             <div class='d-flex align-items-center' style='gap: 0.35rem;'>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', -1)}>-1s</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', -0.25)}>-0.25</button>
               <input type='number' class='form-control form-control-sm bg-dark-light text-center' step='0.1' min='0.2' max={safeduration || 99999} disabled={clipExporting} bind:value={clipEndSec} />
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
-              <button type='button' class='btn pl-btn-quiet btn-sm px-10' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', 0.25)}>+0.25</button>
+              <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' style='--ui-btn-px: 0.8rem;' disabled={clipExporting} on:click={() => nudgeClipBound('end', 1)}>+1s</button>
             </div>
           </div>
         </div>
         <div class='d-flex flex-wrap align-items-center justify-content-between mb-10' style='gap: 0.75rem;'>
           <div class='d-flex align-items-center' style='gap: 0.4rem;'>
             <span class='font-size-12 text-muted mr-5'>Format:</span>
-            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
-            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
-            <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
+            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'mp4'} disabled={clipExporting} on:click={() => { clipFormat = 'mp4' }}>MP4 Clip</button>
+            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'webm'} disabled={clipExporting} on:click={() => { clipFormat = 'webm' }}>WebM</button>
+            <button type='button' class='ui-tab pl-tab-sm' class:active={clipFormat === 'gif'} disabled={clipExporting} on:click={() => { clipFormat = 'gif' }}>GIF</button>
           </div>
           <div class='custom-checkbox d-flex align-items-center mb-0'>
             <input type='checkbox' id='clip-burn-subs' disabled={clipExporting} bind:checked={clipIncludeSubs} />
@@ -5887,13 +5931,13 @@
             <div class='d-flex align-items-center' style='gap: 0.35rem;'>
               <span class='font-size-12 text-muted'>Width:</span>
               {#each [480, 640, 720] as w}
-                <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
+                <button type='button' class='ui-tab pl-tab-sm' class:active={clipGifWidth === w} disabled={clipExporting} on:click={() => { clipGifWidth = w; $settings.clipGifWidth = w }}>{w}p</button>
               {/each}
             </div>
             <div class='d-flex align-items-center' style='gap: 0.35rem;'>
               <span class='font-size-12 text-muted'>FPS:</span>
               {#each [15, 24] as f}
-                <button type='button' class='btn btn-sm pl-btn-tab' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
+                <button type='button' class='ui-tab pl-tab-sm' class:active={clipGifFps === f} disabled={clipExporting} on:click={() => { clipGifFps = f; $settings.clipGifFps = f }}>{f} fps</button>
               {/each}
             </div>
           </div>
@@ -5906,8 +5950,9 @@
             {/if}
           </div>
           <div class='d-flex align-items-center' style='gap: 0.55rem;'>
-            <button type='button' class='btn pl-btn-quiet btn-sm d-inline-flex align-items-center' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
-              <FolderOpen size='1.4rem' class='mr-5' />Open Folder
+            <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' disabled={clipExporting} on:click={() => { MPV.openClipsFolder().catch(() => {}) }}>
+              <FolderOpen size='1.4rem' />
+              <span>Open Folder</span>
             </button>
             {#if clipExporting}
               <button type='button' class='ui-btn ui-btn-danger ui-btn-sm' on:click={cancelClipExport}>Cancel Export</button>
@@ -6979,11 +7024,11 @@
     padding-left: max(12px, var(--safe-area-left, 0px));
     padding-right: max(12px, var(--safe-area-right, 0px));
   }
-  :global(:root.phone:not(.tv)) .quick-actions-panel .btn-sm,
-  :global(:root.phone:not(.tv)) .episode-drawer .btn-sm,
-  :global(:root.phone:not(.tv)) .series-rate-card .btn-sm,
-  :global(:root.phone:not(.tv)) .up-next-card .btn-sm,
-  :global(:root.phone:not(.tv)) .sequel-card .btn-sm,
+  :global(:root.phone:not(.tv)) .quick-actions-panel .ui-btn-sm,
+  :global(:root.phone:not(.tv)) .episode-drawer .ui-btn-sm,
+  :global(:root.phone:not(.tv)) .series-rate-card .ui-btn-sm,
+  :global(:root.phone:not(.tv)) .up-next-card .ui-btn-sm,
+  :global(:root.phone:not(.tv)) .sequel-card .ui-btn-sm,
   :global(:root.phone:not(.tv)) .series-star-btn,
   :global(:root.phone:not(.tv)) .episode-row {
     min-height: 36px;
@@ -7131,11 +7176,11 @@
     transform: scale(var(--tv-scale-btn, 1.04));
     box-shadow: var(--tv-shadow-pill) !important;
   }
-  :global(:root.tv) .player .skip.btn {
+  :global(:root.tv) .player .skip.ui-btn {
     transition: opacity 0.2s ease, transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
-  :global(:root.tv) .player .skip.btn:focus,
-  :global(:root.gamepad-nav) .player .skip.btn:focus {
+  :global(:root.tv) .player .skip.ui-btn:focus,
+  :global(:root.gamepad-nav) .player .skip.ui-btn:focus {
     outline: none !important;
     opacity: 1 !important;
     background: #ffffff !important;
@@ -7255,26 +7300,10 @@
       margin-right: 5.5rem;
     }
   }
-  .pl-btn-quiet,
-  .pl-btn-tab {
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.88);
-    border: 0 !important;
-    border-radius: var(--base-border-radius, 0.4rem);
-    box-shadow: none !important;
-    transition: background-color 0.14s ease, color 0.14s ease;
-  }
-  .pl-btn-quiet:hover:not(:disabled),
-  .pl-btn-quiet:focus-visible:not(:disabled),
-  .pl-btn-tab:hover:not(:disabled),
-  .pl-btn-tab:focus-visible:not(:disabled) {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
-  .pl-btn-tab.active {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-    font-weight: 600;
+  .pl-tab-sm {
+    --ui-tab-height: var(--small-button-height);
+    padding: 0 1rem;
+    font-size: var(--small-button-font-size);
   }
   .pl-chip {
     display: inline-flex;
@@ -7357,7 +7386,7 @@
     max-width: calc(100% - 2.4rem);
     gap: 0.75rem;
     background: var(--dark-color-light);
-    border: 1px solid hsla(var(--warning-color-hsl), 0.35);
+    border: 0;
     border-radius: 0.6rem;
     padding: 0.7rem 1.1rem;
     box-shadow: 0 8px 24px hsla(var(--black-color-hsl), 0.45);

@@ -1,6 +1,7 @@
-import { channel } from 'bridge'
+import { channel, getDataPath } from 'bridge'
 import { statfs } from 'fs/promises'
 import { env, stdout, stderr } from 'node:process'
+import { attachCapacitorLocalIndex } from './localIndex.js'
 
 async function storageQuota (directory) {
   const { bsize, bavail } = await statfs(directory)
@@ -24,6 +25,9 @@ stdout.write = (data, ...args) => {
   originalStdoutWrite(data, ...args)
   channel.send('torrent:log', { level: 'debug', message: typeof data === 'string' ? data.trim() : data.toString().trim() })
 }
+
+// Embedded local search index server (persists in DATADIR/local-index across WebTorrent reloads and APK updates).
+attachCapacitorLocalIndex(channel, getDataPath)
 
 channel.on('port-init', async() => {
   clearInterval(heartbeatId)

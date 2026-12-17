@@ -45,8 +45,8 @@
 
 {#if media?.id && KEEPS_DOWNLOAD_RECORDS}
   {#if asked}
-    <button type='button' class='btn btn-sm btn-link text-muted' use:click={stop}><slot name='icon' {asked} />{WHEN_AVAILABLE_WORDS.stop}</button>
+    <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted' use:click={stop}><slot name='icon' {asked} /><span>{WHEN_AVAILABLE_WORDS.stop}</span></button>
   {:else if offered}
-    <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={ask}><slot name='icon' {asked} />{WHEN_AVAILABLE_WORDS.ask}</button>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm' use:click={ask}><slot name='icon' {asked} /><span>{WHEN_AVAILABLE_WORDS.ask}</span></button>
   {/if}
 {/if}

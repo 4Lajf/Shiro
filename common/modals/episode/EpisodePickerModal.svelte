@@ -120,7 +120,7 @@
           <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
         {/if}
       </div>
-      <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square ml-auto d-flex align-items-center justify-content-center rounded flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
+      <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 ep-close-btn' aria-label='Close' use:click={close}>
         <X size='1.7rem' strokeWidth='3' />
       </button>
     </div>

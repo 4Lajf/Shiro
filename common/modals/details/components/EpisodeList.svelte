@@ -713,7 +713,7 @@
                     <SmartImage class='ep-thumb-img {isSpoiler && ["minimal", "moderate", "strict", "hermit"].includes($settings.spoilers) ? "img-spoiler" : ""}' color='var(--dark-color-very-light)' images={thumbImages} />
                     {#if resolvedHash}
                       <div class='ep-torrent-overlay torrent-button-container'>
-                        <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent ep-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
+                        <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon ep-torrent-btn' hash={[resolvedHash]} search={{ media, episode }} size={'2rem'} strokeWidth={'2.3'}/>
                       </div>
                     {/if}
                   </div>
@@ -794,7 +794,7 @@
                       {#if resolvedHash}
                         <div class='position-relative torrent-button-container'>
                           <div class='position-absolute top-0 right-0 text-danger icon-padding icon-shadow'>
-                            <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                            <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                           </div>
                         </div>
                       {/if}
@@ -812,7 +812,7 @@
                   {/if}
                   {#if !image && resolvedHash}
                     <div class='position-absolute bottom-0 right-0 mr-5 mb-5 text-danger icon-shadow torrent-button-container' class:mb-30={hasFiller}>
-                      <TorrentButton class='btn btn-square shadow-none border-0 bg-transparent h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
+                      <TorrentButton class='ui-btn ui-btn-ghost ui-btn-icon h-40 w-40' hash={[resolvedHash]} search={{ media, episode }} size={'3rem'} strokeWidth={'2.3'}/>
                     </div>
                   {/if}
                   <div class='h-full w-full px-20 pt-15 d-flex flex-column mw-0'>

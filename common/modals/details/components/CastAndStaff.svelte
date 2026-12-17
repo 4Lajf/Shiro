@@ -93,9 +93,9 @@
       {#if (characters.length && staff.length) || list.length > previewCount}
       <div class='bar d-flex align-items-center'>
         {#if characters.length && staff.length}
-          <div class='tabs d-inline-flex' role='tablist'>
-            <button data-focus-tier='flat' type='button' class='tab pointer' class:active={tab === 'characters'} role='tab' aria-selected={tab === 'characters'} use:click={() => pick('characters')}>Characters</button>
-            <button data-focus-tier='flat' type='button' class='tab pointer' class:active={tab === 'staff'} role='tab' aria-selected={tab === 'staff'} use:click={() => pick('staff')}>Staff</button>
+          <div class='ui-seg tabs' role='tablist'>
+            <button type='button' class='ui-seg-btn tab' class:active={tab === 'characters'} role='tab' aria-selected={tab === 'characters'} use:click={() => pick('characters')}>Characters</button>
+            <button type='button' class='ui-seg-btn tab' class:active={tab === 'staff'} role='tab' aria-selected={tab === 'staff'} use:click={() => pick('staff')}>Staff</button>
           </div>
         {/if}
         {#if list.length > previewCount}
@@ -151,29 +151,16 @@
   .tabs {
     padding: 2px;
     gap: 2px;
-    border-radius: 0.4rem;
     background: var(--dark-color-light);
   }
   .tab {
-    height: 28px;
-    min-height: 28px;
+    --ui-seg-height: 28px;
     padding: 0 11px;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: hsla(var(--white-color-hsl), 0.65);
     font-size: 12.5px;
     font-weight: 500;
-    line-height: 1;
-    transition: background-color .15s ease, color .15s ease;
-  }
-  .tab:hover, .tab:focus-visible {
-    color: hsl(var(--white-color-hsl));
   }
   .tab.active {
-    color: hsl(var(--white-color-hsl));
     font-weight: 600;
-    background: var(--gray-color-light);
   }
   .fold {
     height: 28px;
@@ -209,7 +196,10 @@
     border-radius: 0.4rem;
     height: 76px;
   }
-  :global(:root.phone) .tab,
+  :global(:root.phone) .tab {
+    --ui-seg-height: 36px;
+    min-height: 36px;
+  }
   :global(:root.phone) .fold {
     min-height: 36px;
     height: 36px;

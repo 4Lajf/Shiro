@@ -401,7 +401,7 @@
             <ChevronDown size='1.4rem' />
           {/if}
         </button>
-        <button type='button' class='btn btn-link btn-sm p-0 text-muted toggle-all' on:click={toggleAll}>
+        <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm text-muted toggle-all' on:click={toggleAll}>
           {allSelected ? 'Deselect all' : 'Select all'}
         </button>
       </div>
@@ -709,6 +709,12 @@
     border: 0;
     padding: 0;
     cursor: pointer;
+  }
+  .toggle-all {
+    --ui-btn-height: 2.6rem;
+    --ui-btn-px: 0.7rem;
+    --ui-btn-font-size: 1.2rem;
+    --ui-btn-font-weight: 500;
   }
   .episode-list {
     margin: 0;

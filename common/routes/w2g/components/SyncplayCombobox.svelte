@@ -123,7 +123,7 @@
     />
     <button
       type="button"
-      class="btn btn-square bg-dark-very-light border-0 d-flex align-items-center justify-content-center h-40 sp-combo-toggle"
+      class="ui-btn ui-btn-quiet ui-btn-icon h-40 sp-combo-toggle"
       title="Show saved options"
       aria-label="Show saved options"
       on:click={toggleOpen}
@@ -250,7 +250,7 @@
   }
   /* Opt out of global hover scale — zooming breaks the dropdown layout */
   .sp-combo :global(button:hover),
-  .sp-combo :global(button.btn-square:hover),
+  .sp-combo :global(button.ui-btn-icon:hover),
   .sp-combo :global(input:hover),
   .sp-combo :global(.form-control:hover),
   .sp-combo :global(.long-input:hover) {

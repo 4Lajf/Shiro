@@ -38,7 +38,7 @@
       <h3 class='mb-0 font-weight-bold text-white title font-size-24'>File Manager</h3>
       <h5 class='mb-0 mt-0 text-muted info font-size-12'>Fix mismatched shows or episodes.</h5>
     </div>
-    <button type='button' class='btn bg-dark-very-light border-0 text-white btn-square ml-auto d-flex align-items-center justify-content-center rounded flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
   <FileCard {playFile} bind:file={playing} bind:files playing={true} bind:fileEdit/>
   <div class='input-group mt-10 long-input px-10 px-md-20' class:d-none={files?.length < 2}>

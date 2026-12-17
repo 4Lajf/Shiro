@@ -31,8 +31,8 @@
         <div class='text-muted text-break-word ext-question-text'>{question.description}</div>
       </div>
       <div class='d-flex ml-md-auto flex-shrink-0 ext-question-buttons'>
-        <button type='button' class='btn bg-transparent shadow-none border-0 text-muted ext-question-no' use:click={() => respond(question.id, false)}>{question.no}</button>
-        <button type='button' class='btn bg-dark-very-light text-white shadow-none border-0 ext-question-yes' use:click={() => respond(question.id, true)}>{question.yes}</button>
+        <button type='button' class='ui-btn ui-btn-ghost text-muted ext-question-no' use:click={() => respond(question.id, false)}>{question.no}</button>
+        <button type='button' class='ui-btn ui-btn-quiet ext-question-yes' use:click={() => respond(question.id, true)}>{question.yes}</button>
       </div>
     </div>
   </div>
@@ -42,16 +42,7 @@
   .ext-question-buttons {
     gap: 1rem;
   }
-  .ext-question-buttons .btn {
-    min-width: 12rem;
-    white-space: nowrap;
-  }
-  .ext-question-no:hover,
-  .ext-question-no:focus-visible {
-    color: var(--white-color) !important;
-  }
-  .ext-question-yes:hover,
-  .ext-question-yes:focus-visible {
-    filter: brightness(1.25);
+  .ext-question-buttons .ui-btn {
+    --ui-btn-min-width: 12rem;
   }
 </style>
