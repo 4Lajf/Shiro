@@ -19,6 +19,7 @@
   import { scanShiruPairingQr, runAutoConfigureWol } from '@/modules/remoteServer/setupActions.js'
   import {
     remoteServerState,
+    remoteServerNetworkAccess,
     remoteServerActiveUrl,
     remoteConnectedDevices,
     remoteEventsConnected,
@@ -542,6 +543,8 @@
         toast.success('Connected', {
           description: `${res.data?.serverName || 'Remote server'} · ${count} saved episode${count === 1 ? '' : 's'}`
         })
+      } else if (res.away) {
+        toast.info('Not on home Wi-Fi', { description: res.error })
       } else {
         toast.error('Connection failed', { description: res.error })
       }
@@ -1142,7 +1145,7 @@
           <span>{refreshingBusy ? 'Refreshing…' : 'Refresh'}</span>
         </button>
       </div>
-      {#if isCompanion && clientState.status === 'error' && (normalizeMacAddress(settings.remoteServer.mac) || normalizeWakeUrl(settings.remoteServer.wakeUrl))}
+      {#if isCompanion && clientState.status === 'error' && ((normalizeMacAddress(settings.remoteServer.mac) && $remoteServerNetworkAccess.canLocalLanWol) || (normalizeWakeUrl(settings.remoteServer.wakeUrl) && $remoteServerNetworkAccess.canRemoteWake))}
         <button type='button' class='ui-btn ui-btn-primary' disabled={wakingBusy} on:click={handleWakePc}>
           <Power size='1.5rem' />
           <span>{wakingBusy ? 'Waking…' : 'Wake PC'}</span>

@@ -1102,4 +1102,67 @@ await check('Full-screen TV remote commands (dpad, subtitles, audioTrack, menu) 
   }
 })
 
+await check('classifyRemoteHostReachability & evaluateRemoteNetworkAccess handle cellular vs Wi-Fi and Tailscale', async () => {
+  const {
+    classifyRemoteHostReachability,
+    evaluateRemoteNetworkAccess,
+    remoteServerAwayMessage
+  } = await import('../common/modules/remoteServer/protocol.js')
+
+  assert.equal(classifyRemoteHostReachability('http://192.168.1.50:8789'), 'lan')
+  assert.equal(classifyRemoteHostReachability('http://10.0.0.15:8789'), 'lan')
+  assert.equal(classifyRemoteHostReachability('http://172.16.4.2:8789'), 'lan')
+  assert.equal(classifyRemoteHostReachability('http://desktop-1cskro8.local:8789'), 'lan')
+  assert.equal(classifyRemoteHostReachability('http://desktop-1cskro8:8789'), 'lan')
+  assert.equal(classifyRemoteHostReachability('http://100.80.1.2:8789'), 'tailscale')
+  assert.equal(classifyRemoteHostReachability('https://my-pc.tailnet.ts.net:8789'), 'tailscale')
+  assert.equal(classifyRemoteHostReachability('https://anime.example.com'), 'public')
+
+  const lanOnlyCfg = {
+    enabled: true,
+    mode: 'pc',
+    url: 'http://192.168.1.50:8789',
+    mac: 'AA:BB:CC:DD:EE:FF',
+    token: 'tok-123'
+  }
+  const cellularNoVpn = { known: true, connected: true, wifi: false, ethernet: false, cellular: true, vpn: false, tailscaleConnected: false }
+  const wifiNet = { known: true, connected: true, wifi: true, ethernet: false, cellular: false, vpn: false, tailscaleConnected: false }
+  const cellularWithTs = { known: true, connected: true, wifi: false, ethernet: false, cellular: true, vpn: true, tailscaleConnected: true }
+
+  const awayLan = evaluateRemoteNetworkAccess(lanOnlyCfg, cellularNoVpn)
+  assert.equal(awayLan.away, true)
+  assert.equal(awayLan.awayReason, 'cellular_lan_only')
+  assert.deepEqual(awayLan.reachableUrls, [])
+  assert.equal(awayLan.canLocalWol, false)
+  assert.equal(awayLan.canRemoteWake, false)
+  assert.match(remoteServerAwayMessage('DESKTOP-1CSKRO8', awayLan.awayReason), /mobile data.*home Wi-Fi/i)
+
+  const onWifi = evaluateRemoteNetworkAccess(lanOnlyCfg, wifiNet)
+  assert.equal(onWifi.away, false)
+  assert.deepEqual(onWifi.reachableUrls, ['http://192.168.1.50:8789'])
+  assert.equal(onWifi.canLocalWol, true)
+
+  const withTsBackup = {
+    ...lanOnlyCfg,
+    fallbackUrl: 'http://100.80.1.2:8789',
+    wakeUrl: 'http://100.80.1.3:8790/wake'
+  }
+  const awayTsOff = evaluateRemoteNetworkAccess(withTsBackup, cellularNoVpn)
+  assert.equal(awayTsOff.away, true)
+  assert.equal(awayTsOff.awayReason, 'cellular_tailscale_off')
+  assert.equal(awayTsOff.canRemoteWake, false)
+  assert.match(remoteServerAwayMessage('DESKTOP-1CSKRO8', awayTsOff.awayReason), /Tailscale/i)
+
+  const cellTsOn = evaluateRemoteNetworkAccess(withTsBackup, cellularWithTs)
+  assert.equal(cellTsOn.away, false)
+  assert.equal(cellTsOn.reachableUrls[0], 'http://100.80.1.2:8789', 'Tailscale URL should be tried first on cellular + Tailscale')
+  assert.equal(cellTsOn.canLocalWol, false)
+  assert.equal(cellTsOn.canRemoteWake, true)
+
+  const publicCfg = { enabled: true, mode: 'custom', url: 'https://anime.example.com', token: 'tok-pub' }
+  const cellPublic = evaluateRemoteNetworkAccess(publicCfg, cellularNoVpn)
+  assert.equal(cellPublic.away, false)
+  assert.deepEqual(cellPublic.reachableUrls, ['https://anime.example.com'])
+})
+
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

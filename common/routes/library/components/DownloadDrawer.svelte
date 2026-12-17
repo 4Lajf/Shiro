@@ -18,7 +18,6 @@
   import { applyRowSelection, pruneSelection } from '@/modules/library/downloadSelection.js'
   import { askConfirm } from '@/modules/confirmDialog.js'
   import { page, registerBackOverlay } from '@/modules/navigation.js'
-  import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
@@ -750,7 +749,7 @@
                 <TorrentCard data={torrent} completed={true} {disableRescan} {showAdvanced} selected={selectedHashes.has(torrent.infoHash)} onRowSelect={handleRowSelect} onBulkMenu={handleBulkMenu} />
               {/each}
             {:else}
-              <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
+              <div class='drawer-empty-results text-muted'>No results found.</div>
             {/if}
           </div>
           <!-- Episodes that could not be got yet: they arrive by themselves (waitingForRelease.js; owner 2026-11-10: "you should always
@@ -822,13 +821,15 @@
     transform: none !important;
     transition: background 0.15s ease, filter 0.12s ease, box-shadow 0.12s ease;
   }
-  .drawer-bar:hover,
-  .drawer-bar:hover .drawer-label {
-    scale: 1 !important;
-    transform: none !important;
-  }
-  .drawer-bar:hover {
-    background: hsla(var(--white-color-hsl), 0.04) !important;
+  @media (hover: hover) {
+    .drawer-bar:hover,
+    .drawer-bar:hover .drawer-label {
+      scale: 1 !important;
+      transform: none !important;
+    }
+    .drawer-bar:hover {
+      background: hsla(var(--white-color-hsl), 0.04) !important;
+    }
   }
   .drawer-bar:active,
   .drawer-bar.pressed {
@@ -963,12 +964,19 @@
     line-height: 1.2;
     box-shadow: none;
   }
-  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:not(:disabled):hover),
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select.open) {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
     box-shadow: none;
     outline: none;
+  }
+  @media (hover: hover) {
+    .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:not(:disabled):hover) {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+      box-shadow: none;
+      outline: none;
+    }
   }
   .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
     background: var(--gray-color-light);
@@ -1114,11 +1122,6 @@
   .muted-btn {
     gap: 0.45rem;
   }
-  .muted-btn:hover:not(:disabled),
-  .advanced-toggle:hover {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
   .muted-btn:disabled {
     opacity: 0.4;
     cursor: default;
@@ -1129,17 +1132,29 @@
     border: 0;
     color: hsl(var(--white-color-hsl));
   }
-  .danger-btn:hover:not(:disabled) {
-    background: var(--danger-fill-hover);
-    color: hsl(var(--white-color-hsl));
-  }
   .danger-btn:disabled {
     opacity: 0.4;
     cursor: default;
   }
+  @media (hover: hover) {
+    .muted-btn:hover:not(:disabled),
+    .advanced-toggle:hover {
+      background: var(--gray-color-light);
+      color: hsl(var(--white-color-hsl));
+    }
+    .danger-btn:hover:not(:disabled) {
+      background: var(--danger-fill-hover);
+      color: hsl(var(--white-color-hsl));
+    }
+  }
   .torrent-list {
     display: flex;
     flex-direction: column;
+  }
+  .drawer-empty-results {
+    padding: 1.4rem 0.2rem 0.4rem;
+    font-size: 1.35rem;
+    line-height: 1.4;
   }
   .selection-bar {
     gap: 0.75rem;
@@ -1167,13 +1182,21 @@
     border-top-right-radius: 12px;
     border-top-color: hsla(var(--white-color-hsl), 0.1) !important;
   }
+  :global(:root.phone:not(.tv)) .drawer-bar-row {
+    padding: 2px max(8px, var(--safe-area-right, 0px)) 2px max(8px, var(--safe-area-left, 0px));
+  }
+  :global(:root.phone:not(.tv)) .download-drawer.expanded .drawer-bar-row {
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
   :global(:root.phone:not(.tv)) .drawer-bar {
-    padding: 10px max(14px, var(--safe-area-right, 0px)) 10px max(14px, var(--safe-area-left, 0px)) !important;
+    padding: 8px 6px !important;
+    border-radius: var(--base-border-radius, 0.4rem);
     font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .download-drawer.expanded .drawer-bar {
     padding-top: 6px !important;
-    padding-bottom: 8px !important;
+    padding-bottom: 6px !important;
   }
   @media (max-width: 380px) {
     :global(:root.phone:not(.tv)) .drawer-label {
@@ -1187,8 +1210,16 @@
     padding-left: max(14px, var(--safe-area-left, 0px)) !important;
     padding-right: max(14px, var(--safe-area-right, 0px)) !important;
     padding-bottom: max(16px, var(--safe-area-gesture-bottom, 0px)) !important;
-    max-height: 68vh;
-    max-height: 68dvh;
+    max-height: min(68vh, calc(100vh - max(var(--safe-area-top, 0px), 24px) - 110px));
+    max-height: min(68dvh, calc(100dvh - max(var(--safe-area-top, 0px), 24px) - 110px));
+  }
+  :global(:root.phone.ime-open:not(.tv)) .drawer-body {
+    max-height: calc(100vh - max(var(--safe-area-top, 0px), 24px) - 110px);
+    max-height: calc(100dvh - max(var(--safe-area-top, 0px), 24px) - 110px);
+  }
+  :global(:root.phone:not(.tv)) .drawer-empty-results {
+    padding: 10px 2px 4px;
+    font-size: 13px;
   }
   :global(:root.phone:not(.tv)) .toolbar {
     flex-direction: column;

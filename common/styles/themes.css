@@ -88,6 +88,7 @@
   --phone-danger-bg: var(--danger-fill);
   --phone-danger-bg-press: var(--danger-fill-hover);
   --phone-gutter: 14px;
+  --phone-top-clearance: 0px;
   --phone-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --phone-ease-out: cubic-bezier(0.4, 0, 1, 1);
   --phone-in: 240ms;

@@ -64,7 +64,9 @@ export function buildModalServerOptions ({ remote = null, shiru = null, extensio
     const host = hostLabelFromUrl(remote.url)
     const detail = remote.hasEpisode
       ? 'Saved here'
-      : (remote.status === 'error' ? 'Unreachable' : (host || 'Remote server'))
+      : (remote.status === 'away'
+          ? 'Not on Wi-Fi'
+          : (remote.status === 'error' ? 'Unreachable' : (host || 'Remote server')))
     out.push({
       id: 'remote',
       kind: 'remote',

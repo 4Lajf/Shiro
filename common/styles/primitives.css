@@ -219,7 +219,8 @@
 }
 .ui-seg-btn.active,
 .ui-seg-btn[aria-pressed='true'],
-.ui-seg-btn[aria-selected='true'] {
+.ui-seg-btn[aria-selected='true'],
+.ui-seg-btn[aria-checked='true'] {
   background: var(--surface-hover);
   color: var(--ink-strong);
 }

@@ -326,7 +326,7 @@
 }
 :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
   top: auto !important;
-  bottom: calc(var(--phone-bottombar-height, 56px) + max(8px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+  bottom: calc(var(--bottombar-height, 54px) + 2px + max(8px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
 }
 @media (max-height: 500px) and (orientation: landscape) {
   :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {

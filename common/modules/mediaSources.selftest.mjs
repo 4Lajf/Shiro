@@ -42,6 +42,11 @@ assert.equal(options[0].detail, 'Saved here')
 assert.equal(options[1].detail, 'Local index · 127.0.0.1:8787')
 assert.equal(options[2].detail, 'Extension')
 
+const awayOptions = buildModalServerOptions({
+  remote: { enabled: true, label: 'DESKTOP-1CSKRO8', url: 'http://192.168.1.50:8789', hasEpisode: false, status: 'away' }
+})
+assert.equal(awayOptions[0].detail, 'Not on Wi-Fi')
+
 // 3. Default selection selects all; toggling never empties the selection
 const allIds = resolveSelectedSourceIds(options, null)
 assert.deepEqual(allIds, ['remote', 'ext:gh:repo/anime-index', 'ext:gh:repo/nyaa'])

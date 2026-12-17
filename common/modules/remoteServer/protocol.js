@@ -431,3 +431,184 @@ export function sanitizeProgressEntry (raw) {
     updatedAt: normalized.updatedAt
   }
 }
+
+function classifyIpv4Octets (a, b) {
+  if (a === 10 || a === 127) return 'lan'
+  if (a === 192 && b === 168) return 'lan'
+  if (a === 172 && b >= 16 && b <= 31) return 'lan'
+  if (a === 169 && b === 254) return 'lan'
+  if (a === 100 && b >= 64 && b <= 127) return 'tailscale'
+  return 'public'
+}
+
+/**
+ * Classify how a configured remote server or wake URL is reached:
+ * - `'lan'`: private LAN / loopback / `.local` address (requires home Wi-Fi, Ethernet, or a home VPN)
+ * - `'tailscale'`: Tailscale `100.64.0.0/10` or `*.ts.net` address (requires Tailscale / VPN)
+ * - `'public'`: public IP or internet hostname (routable on cellular or Wi-Fi)
+ * - `''`: invalid or empty URL
+ * @param {unknown} rawUrl
+ * @returns {'lan' | 'tailscale' | 'public' | ''}
+ */
+export function classifyRemoteHostReachability (rawUrl) {
+  const text = String(rawUrl || '').trim()
+  if (!text) return ''
+  let host = ''
+  try {
+    const u = new URL(text)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  } catch {
+    return ''
+  }
+  if (!host) return ''
+
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map(Number)
+    if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      return classifyIpv4Octets(octets[0], octets[1])
+    }
+    return ''
+  }
+
+  if (host.includes(':')) {
+    if (host === '::1') return 'lan'
+    const mappedDot = host.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+    if (mappedDot) {
+      const octets = mappedDot.slice(1).map(Number)
+      if (octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+        return classifyIpv4Octets(octets[0], octets[1])
+      }
+    }
+    const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16)
+      return classifyIpv4Octets((hi >> 8) & 0xFF, hi & 0xFF)
+    }
+    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return 'lan'
+    return 'public'
+  }
+
+  if (host === 'localhost' || !host.includes('.')) return 'lan'
+  if (host.endsWith('.ts.net')) return 'tailscale'
+  if (
+    host.endsWith('.local') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.home') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localdomain')
+  ) {
+    return 'lan'
+  }
+  return 'public'
+}
+
+/**
+ * Evaluate whether the configured remote server and wake targets are reachable on the current network transport.
+ * When a phone is on cellular data (no Wi-Fi/Ethernet) and only LAN or inactive-Tailscale URLs are configured,
+ * marks `away: true` so Shiru shows "Not on Wi-Fi" instead of falsely claiming the PC is offline.
+ *
+ * @param {unknown} rawCfg
+ * @param {{
+ *   known?: boolean,
+ *   connected?: boolean,
+ *   wifi?: boolean,
+ *   ethernet?: boolean,
+ *   cellular?: boolean,
+ *   vpn?: boolean,
+ *   tailscaleConnected?: boolean
+ * } | null} [netState]
+ */
+export function evaluateRemoteNetworkAccess (rawCfg, netState = null) {
+  const cfg = normalizeRemoteServerConfig(rawCfg)
+  const urls = [cfg.url, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx)
+  const kinds = urls.map((u) => ({ url: u, kind: classifyRemoteHostReachability(u) }))
+  const hasTailscaleUrl = kinds.some((k) => k.kind === 'tailscale')
+  const wakeKind = cfg.wakeUrl ? classifyRemoteHostReachability(cfg.wakeUrl) : ''
+
+  if (!netState || netState.known !== true) {
+    return {
+      onCellularOnly: false,
+      away: false,
+      awayReason: '',
+      reachableUrls: urls,
+      hasTailscaleUrl,
+      canLocalLanWol: true,
+      canLocalWol: Boolean(cfg.mac),
+      canRemoteWake: Boolean(cfg.wakeUrl)
+    }
+  }
+
+  const onLocalLan = Boolean(netState.wifi || netState.ethernet)
+  const hasVpn = Boolean(netState.vpn || netState.tailscaleConnected)
+  const hasTailscale = Boolean(netState.tailscaleConnected || netState.vpn)
+  const onCellularOnly = Boolean(netState.cellular && !onLocalLan)
+
+  const canLocalWol = Boolean(cfg.mac && onLocalLan)
+  const canRemoteWake = Boolean(
+    cfg.wakeUrl && (
+      wakeKind === 'public' ||
+      (wakeKind === 'tailscale' && hasTailscale) ||
+      (wakeKind === 'lan' && (onLocalLan || hasVpn))
+    )
+  )
+
+  if (!onCellularOnly) {
+    return {
+      onCellularOnly: false,
+      away: false,
+      awayReason: '',
+      reachableUrls: urls,
+      hasTailscaleUrl,
+      canLocalLanWol: onLocalLan,
+      canLocalWol,
+      canRemoteWake
+    }
+  }
+
+  const reachable = kinds.filter((k) => {
+    if (k.kind === 'public') return true
+    if (k.kind === 'tailscale') return hasTailscale
+    if (k.kind === 'lan') return hasVpn
+    return false
+  })
+
+  // On cellular with VPN/Tailscale active, try Tailscale/public before LAN so failover does not stall on LAN.
+  reachable.sort((a, b) => {
+    const rank = (k) => (k === 'tailscale' ? 0 : (k === 'public' ? 1 : 2))
+    return rank(a.kind) - rank(b.kind)
+  })
+
+  const reachableUrls = reachable.map((k) => k.url)
+  const away = urls.length > 0 && reachableUrls.length === 0
+  const awayReason = away
+    ? (hasTailscaleUrl ? 'cellular_tailscale_off' : 'cellular_lan_only')
+    : ''
+
+  return {
+    onCellularOnly: true,
+    away,
+    awayReason,
+    reachableUrls,
+    hasTailscaleUrl,
+    canLocalLanWol: false,
+    canLocalWol,
+    canRemoteWake
+  }
+}
+
+/**
+ * Plain-language explanation when the paired server cannot be reached because the device is on mobile data.
+ * @param {string} label
+ * @param {string} awayReason
+ * @returns {string}
+ */
+export function remoteServerAwayMessage (label = 'PC', awayReason = 'cellular_lan_only') {
+  const name = String(label || 'PC').trim() || 'PC'
+  if (awayReason === 'cellular_tailscale_off') {
+    return `On mobile data. Connect to home Wi-Fi or turn on Tailscale to reach ${name}.`
+  }
+  return `On mobile data. Connect to home Wi-Fi to reach ${name}.`
+}

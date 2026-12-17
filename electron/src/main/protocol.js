@@ -2,6 +2,7 @@ import { app, net, protocol, shell, ipcMain } from 'electron'
 import { readFile, stat } from 'fs/promises'
 import { pathToFileURL } from 'url'
 import { development } from './util.js'
+import { emulateMode } from './userDataInit.js'
 import path from 'path'
 import { ownLinks, isLocalTorrentFile } from './ownLinks.js'
 import * as libraryFs from './libraryFs.js'
@@ -9,8 +10,12 @@ import * as libraryFs from './libraryFs.js'
 const MAX_TORRENT_FILE_BYTES = 25 * 1024 * 1024
 
 function registerDefaultProtocols () {
-  // Never overwrite the OS shiru:// / magnet: handler from an isolated --user-data-dir run (tests/E2E)
-  if (process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))) return
+  // Never overwrite the OS shiru:// / magnet: handler from an isolated --user-data-dir / emulation / dev profile run
+  if (
+    process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
+    || emulateMode
+    || (development && (process.env.SHIRU_USER_DATA_DIR || '').trim())
+  ) return
   if (process.defaultApp) {
     if (process.argv.length >= 2) {
       app.setAsDefaultProtocolClient('shiru', process.execPath, [path.resolve(process.argv[1])])

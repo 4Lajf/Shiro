@@ -118,6 +118,27 @@ export const RemoteDiscovery = {
       return { ok: false, tailscaleInstalled: false, tailscaleConnected: false, batteryUnrestricted: false }
     }
   },
+  getNetworkTransport: async () => {
+    try {
+      return await RemoteDiscoveryPlugin.getNetworkTransport()
+    } catch {
+      return { ok: false, known: false, connected: true, wifi: false, ethernet: false, cellular: false, vpn: false, tailscaleConnected: false, metered: false }
+    }
+  },
+  onNetworkTransportChange: (callback) => {
+    let removed = false
+    let handle = null
+    RemoteDiscoveryPlugin.addListener('networkTransportChanged', (ev) => {
+      if (!removed && ev) callback(ev)
+    }).then((h) => {
+      if (removed) h?.remove?.()
+      else handle = h
+    })
+    return () => {
+      removed = true
+      handle?.remove?.()
+    }
+  },
   openTailscaleSetup: () => RemoteDiscoveryPlugin.openTailscaleSetup().catch(() => ({ ok: false })),
   openBatterySettings: () => RemoteDiscoveryPlugin.openBatterySettings().catch(() => ({ ok: false })),
   openPowerSettings: () => RemoteDiscoveryPlugin.openPowerSettings().catch(() => ({ ok: false })),

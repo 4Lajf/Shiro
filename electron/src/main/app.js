@@ -658,10 +658,10 @@ export default class App {
     // Open AniList / MyAnimeList OAuth in the user's real system browser so saved logins,
     // Google/Apple OAuth, and MAL's Google reCAPTCHA work natively; the redirect comes back
     // via the registered `shiru://alauth` / `shiru://malauth` protocol handler (guarded by signInGate).
-    // When running with an isolated `--user-data-dir=` (e.g. Mobile/TV emulation or dev profiles),
-    // `registerDefaultProtocols()` intentionally skips touching the OS `shiru://` handler, so open
-    // an isolated in-app auth window that captures the `shiru://alauth` / `shiru://malauth` redirect
-    // and returns it directly to this window.
+    // When running in an isolated profile (`--user-data-dir=`, `SHIRU_EMULATE=mobile|tv`, or dev `SHIRU_USER_DATA_DIR`),
+    // `registerDefaultProtocols()` skips touching the OS `shiru://` handler so another Shiru PC instance
+    // would otherwise intercept the OS callback. Open an isolated in-app auth window that captures the
+    // `shiru://alauth` / `shiru://malauth` redirect and returns it directly to this window.
     ipcMain.handle('common:linkAccount', async (event, url) => {
       if (!fromMainApp(event)) {
         throw new Error('common:failedAccount')
@@ -676,7 +676,11 @@ export default class App {
       if (parsedUrl.protocol !== 'https:' || !allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
         throw new Error('common:failedAccount')
       }
-      const isIsolatedProfile = process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
+      const isIsolatedProfile = Boolean(
+        process.argv.some((arg) => typeof arg === 'string' && arg.startsWith('--user-data-dir='))
+        || emulateMode
+        || (development && (process.env.SHIRU_USER_DATA_DIR || '').trim())
+      )
       if (!isIsolatedProfile) {
         await shell.openExternal(parsedUrl.toString())
         return null
@@ -709,12 +713,23 @@ export default class App {
           .replace(/\s*Electron\/[^\s]+/gi, '')
           .replace(/\s*Shiru\/[^\s]+/gi, '')
         authWin.webContents.setUserAgent(cleanUa)
+        const callbackRx = /^shiru:\/\/(?:alauth|malauth)(?:[/?#]|$)/i
         const handleCallback = (e, targetUrl) => {
-          if (typeof targetUrl === 'string' && /^shiru:\/\/(?:alauth|malauth)(?:[/?#]|$)/i.test(targetUrl)) {
+          if (typeof targetUrl === 'string' && callbackRx.test(targetUrl)) {
             e.preventDefault()
             finish(targetUrl, null)
           }
         }
+        authWin.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+          if (typeof targetUrl === 'string' && callbackRx.test(targetUrl)) {
+            finish(targetUrl, null)
+            return { action: 'deny' }
+          }
+          if (typeof targetUrl === 'string' && /^https:\/\//i.test(targetUrl)) {
+            return { action: 'allow' }
+          }
+          return { action: 'deny' }
+        })
         authWin.webContents.on('will-redirect', handleCallback)
         authWin.webContents.on('will-navigate', handleCallback)
         authWin.on('closed', () => finish(null, new Error('common:failedAccount')))

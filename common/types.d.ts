@@ -128,6 +128,8 @@ declare global {
       stopWolRelay: () => Promise<any>
       getWolRelayStatus: () => Promise<any>
       getDeviceSetupStatus: () => Promise<any>
+      getNetworkTransport?: (() => Promise<any>) | null
+      onNetworkTransportChange?: ((cb: (ev: any) => void) => () => void) | null
       openTailscaleSetup: () => Promise<any>
       openBatterySettings: () => Promise<any>
       openPowerSettings: () => Promise<any>

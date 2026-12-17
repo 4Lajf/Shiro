@@ -28,7 +28,7 @@ const config = {
       sound: 'ic_notification.wav'
     },
     SystemBars: {
-      insetsHandling: 'css',
+      insetsHandling: 'disable',
       style: 'DARK'
     }
   },

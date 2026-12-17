@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -118,6 +120,132 @@ public class RemoteDiscovery extends Plugin {
   private volatile HttpURLConnection sseConn = null;
   private volatile Thread sseThread = null;
   private volatile String relayDefaultMac = "";
+  private volatile ConnectivityManager.NetworkCallback networkCallback = null;
+  private volatile String lastNetworkTransportKey = "";
+
+  @Override
+  public void load() {
+    super.load();
+    registerNetworkTransportCallback();
+  }
+
+  private void registerNetworkTransportCallback() {
+    if (networkCallback != null) return;
+    try {
+      Context ctx = getContext();
+      if (ctx == null) return;
+      ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm == null) return;
+      ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+        private void scheduleNotify() {
+          if (executor.isShutdown()) return;
+          try {
+            executor.execute(() -> emitNetworkTransportIfChanged());
+          } catch (RejectedExecutionException ignored) {}
+        }
+
+        @Override
+        public void onAvailable(Network network) {
+          scheduleNotify();
+        }
+
+        @Override
+        public void onLost(Network network) {
+          scheduleNotify();
+        }
+
+        @Override
+        public void onCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities) {
+          scheduleNotify();
+        }
+      };
+      cm.registerDefaultNetworkCallback(cb);
+      networkCallback = cb;
+    } catch (Exception ignored) {}
+  }
+
+  private void unregisterNetworkTransportCallback() {
+    ConnectivityManager.NetworkCallback cb = networkCallback;
+    networkCallback = null;
+    if (cb == null) return;
+    try {
+      Context ctx = getContext();
+      if (ctx == null) return;
+      ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm != null) cm.unregisterNetworkCallback(cb);
+    } catch (Exception ignored) {}
+  }
+
+  private JSObject buildNetworkTransportState() {
+    boolean connected = false;
+    boolean wifi = false;
+    boolean ethernet = false;
+    boolean cellular = false;
+    boolean vpn = false;
+    boolean metered = false;
+    String tailscaleIp = detectTailscaleIp();
+    boolean tailscaleConnected = !tailscaleIp.isEmpty();
+    try {
+      Context ctx = getContext();
+      ConnectivityManager cm = ctx != null
+          ? (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+          : null;
+      if (cm != null) {
+        metered = cm.isActiveNetworkMetered();
+        Network active = cm.getActiveNetwork();
+        if (active != null) {
+          NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+          if (caps != null) {
+            connected = true;
+            wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+            cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+            vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+          }
+        }
+        // Some Android versions omit underlying Wi-Fi/Cellular transports on the VPN NetworkCapabilities;
+        // inspect connected non-VPN networks so Wi-Fi+VPN is never mistaken for cellular-only.
+        if (vpn && !wifi && !ethernet && !cellular) {
+          Network[] all = cm.getAllNetworks();
+          if (all != null) {
+            for (Network n : all) {
+              NetworkCapabilities c = cm.getNetworkCapabilities(n);
+              if (c == null || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+              if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = true;
+              if (c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) ethernet = true;
+              if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) cellular = true;
+            }
+          }
+        }
+      }
+    } catch (Exception ignored) {}
+
+    JSObject res = new JSObject();
+    res.put("ok", true);
+    res.put("known", true);
+    res.put("connected", connected);
+    res.put("wifi", wifi);
+    res.put("ethernet", ethernet);
+    res.put("cellular", cellular);
+    res.put("vpn", vpn || tailscaleConnected);
+    res.put("tailscaleConnected", tailscaleConnected);
+    res.put("metered", metered);
+    return res;
+  }
+
+  private void emitNetworkTransportIfChanged() {
+    JSObject state = buildNetworkTransportState();
+    String key = state.optBoolean("connected") + "|"
+        + state.optBoolean("wifi") + "|"
+        + state.optBoolean("ethernet") + "|"
+        + state.optBoolean("cellular") + "|"
+        + state.optBoolean("vpn") + "|"
+        + state.optBoolean("tailscaleConnected") + "|"
+        + state.optBoolean("metered");
+    if (key.equals(lastNetworkTransportKey)) return;
+    lastNetworkTransportKey = key;
+    notifyListeners("networkTransportChanged", state);
+  }
 
   // Automatic LAN Library Sync (`SHIRU-LIBSYNC-V1`): zero-config UDP multicast/broadcast + private-LAN HTTP snapshot exchange.
   private static final int LAN_SYNC_PORT = 41236;
@@ -702,6 +830,21 @@ public class RemoteDiscovery extends Plugin {
       }
     } catch (Exception ignored) {}
     call.resolve(new JSObject().put("ok", true).put("metered", metered));
+  }
+
+  @PluginMethod
+  public void getNetworkTransport(PluginCall call) {
+    runOnExecutor(call, () -> {
+      JSObject state = buildNetworkTransportState();
+      lastNetworkTransportKey = state.optBoolean("connected") + "|"
+          + state.optBoolean("wifi") + "|"
+          + state.optBoolean("ethernet") + "|"
+          + state.optBoolean("cellular") + "|"
+          + state.optBoolean("vpn") + "|"
+          + state.optBoolean("tailscaleConnected") + "|"
+          + state.optBoolean("metered");
+      call.resolve(state);
+    });
   }
 
   @PluginMethod
@@ -2026,6 +2169,7 @@ public class RemoteDiscovery extends Plugin {
 
   @Override
   protected void handleOnDestroy() {
+    unregisterNetworkTransportCallback();
     stopRemoteEventsInternal();
     stopLanSyncInternal();
     stopRelayInternal();

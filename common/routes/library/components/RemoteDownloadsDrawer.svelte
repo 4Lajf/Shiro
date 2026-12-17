@@ -100,6 +100,9 @@
   $: label = $remoteServerLabel || 'PC'
   $: connected = $remoteServerState?.status === 'connected'
   $: checking = $remoteServerState?.status === 'checking'
+  $: away = $remoteServerState?.status === 'away'
+  $: awayReason = $remoteServerState?.awayReason || ''
+  $: statusText = connected ? 'Online' : (checking ? 'Connecting' : (away ? 'Not on Wi-Fi' : 'Offline'))
   $: canDeleteRemote = Boolean($remoteServerState?.capabilities?.delete)
   $: canControlDownloads = Boolean($remoteServerState?.capabilities?.downloadControl)
   const canCacheOffline = isOfflineCacheSupported()
@@ -180,13 +183,16 @@
             class='remote-status-dot'
             class:is-online={connected}
             class:is-checking={checking}
-            title={connected ? 'Online' : (checking ? 'Connecting' : 'Offline')}
-            aria-label={connected ? 'Online' : (checking ? 'Connecting' : 'Offline')}
+            class:is-away={away}
+            title={statusText}
+            aria-label={statusText}
           />
           <span class='remote-bar-summary'>
             {#if !connected}
               {#if offlineSavedList.length}
                 {offlineSavedList.length} offline
+              {:else if away}
+                Not on Wi-Fi
               {:else}
                 {checking ? 'Connecting…' : 'Offline'}
               {/if}
@@ -254,6 +260,13 @@
                 </button>
               </div>
             {/each}
+          </div>
+        {/if}
+        {#if away}
+          <div class='remote-empty text-muted'>
+            {awayReason === 'cellular_tailscale_off'
+              ? `You are on mobile data. Connect to home Wi-Fi or turn on Tailscale to reach ${label}.`
+              : `You are on mobile data. Connect to home Wi-Fi to reach ${label}.`}
           </div>
         {/if}
         {#if activeList.length}
@@ -352,7 +365,7 @@
               <div class='remote-more-note'>Showing {savedList.length} most recent of {$remoteLibraryEpisodes.length}</div>
             {/if}
           </div>
-        {:else if !activeList.length}
+        {:else if !activeList.length && !away}
           <div class='remote-empty text-muted'>
             {#if SUPPORTS.isTV}
               No active downloads or saved episodes on {label} yet. Pick any episode and choose "Download on {label}".
@@ -427,6 +440,9 @@
   }
   .remote-status-dot.is-checking {
     background: var(--warning-color);
+  }
+  .remote-status-dot.is-away {
+    background: var(--ink-muted, hsla(var(--white-color-hsl), 0.45));
   }
   .remote-bar-summary {
     flex-shrink: 1;

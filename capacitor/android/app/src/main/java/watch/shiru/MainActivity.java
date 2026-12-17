@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.WindowManager;
 import android.webkit.WebSettings;
 import androidx.core.graphics.Insets;
@@ -429,6 +430,27 @@ public class MainActivity extends BridgeActivity {
   }
 
   /**
+   * Computes the bottom IME padding to apply to the WebView's parent container without
+   * double-counting bottom padding already applied by an ancestor (e.g. DecorView).
+   */
+  static int computeWebViewParentBottomPadding(boolean keyboardVisible, int imeBottom, int ancestorBottomPadding) {
+    if (!keyboardVisible || imeBottom <= 0) {
+      return 0;
+    }
+    return Math.max(0, imeBottom - Math.max(0, ancestorBottomPadding));
+  }
+
+  private static int sumAncestorBottomPadding(View view) {
+    int total = 0;
+    ViewParent parent = view != null ? view.getParent() : null;
+    while (parent instanceof View) {
+      total += Math.max(0, ((View) parent).getPaddingBottom());
+      parent = parent.getParent();
+    }
+    return total;
+  }
+
+  /**
    * Fixes Capacitor v8 padding the WebView below the notch on WebView < 140.
    *
    * Injects system insets (navigation bar, gesture bar, display cutout)
@@ -445,7 +467,9 @@ public class MainActivity extends BridgeActivity {
         releaseStuckDpadArrows();
       }
       lastKeyboardVisible = keyboardVisible;
-      view.setPadding(0, 0, 0, keyboardVisible ? imeInsets.bottom : 0);
+      int ancestorBottomPadding = sumAncestorBottomPadding(view);
+      int bottomPadding = computeWebViewParentBottomPadding(keyboardVisible, imeInsets.bottom, ancestorBottomPadding);
+      view.setPadding(0, 0, 0, bottomPadding);
 
       Insets systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
       Insets statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars());
@@ -485,7 +509,7 @@ public class MainActivity extends BridgeActivity {
           "}", null
       );
 
-      return insets;
+      return bottomPadding > 0 ? insets.inset(0, 0, 0, bottomPadding) : insets;
     });
   }
 

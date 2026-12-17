@@ -5,6 +5,7 @@
   import {
     remoteServerConfig,
     remoteServerState,
+    remoteServerNetworkAccess,
     remoteHandoffState,
     remoteEventsConnected,
     wakeRemotePc,
@@ -33,9 +34,10 @@
 
   $: cfg = $remoteServerConfig
   $: st = $remoteServerState
+  $: netAccess = $remoteServerNetworkAccess
   $: configured = remoteServerConfigured(cfg)
-  $: canWake = Boolean(cfg?.mac || cfg?.wakeUrl)
-  $: showWakeBanner = configured && canWake && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
+  $: canWakeNow = Boolean((cfg?.mac && netAccess?.canLocalWol) || (cfg?.wakeUrl && netAccess?.canRemoteWake))
+  $: showWakeBanner = configured && canWakeNow && !netAccess?.away && st?.status !== 'away' && (st?.status === 'error' || (st?.status === 'checking' && !$remoteEventsConnected))
   $: serverLabel = remoteServerDisplayLabel(cfg, st)
   $: if (!showWakeBanner && wakeFollowupTimers.length) clearWakeFollowups()
 

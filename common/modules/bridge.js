@@ -138,6 +138,8 @@ const androidDefaults = {
   stopWolRelay: async () => ({ ok: false, running: false }),
   getWolRelayStatus: async () => ({ ok: false, running: false, relayUrl: '' }),
   getDeviceSetupStatus: async () => ({ ok: false, tailscaleInstalled: false, tailscaleConnected: false, batteryUnrestricted: false }),
+  getNetworkTransport: null,
+  onNetworkTransportChange: null,
   openTailscaleSetup: async () => ({ ok: false }),
   openBatterySettings: async () => ({ ok: false }),
   openPowerSettings: async () => ({ ok: false }),

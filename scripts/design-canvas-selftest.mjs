@@ -478,8 +478,7 @@ assert.match(read('common/routes/showcase/ShowcasePage.svelte'), /'design-canvas
 // 4. Disallow Quartermoon default-blue, unthemed badge, and pill-button classes
 // ---------------------------------------------------------------------------
 const ALLOWED_PRIMARY_FILES = new Set([
-  'common/components/inputs/ConfirmButton.svelte',
-  'common/components/localList/LocalListCard.svelte'
+  'common/components/inputs/ConfirmButton.svelte'
 ])
 const PRIMARY_CLASS_RX = /(?:^|[\s'":])(btn-primary|badge-primary|badge-secondary|badge-success|badge-warning|badge-pill|bg-primary(?:-dim)?|bg-secondary|text-primary|border-primary|border-secondary|rounded-pill|text-white-50|text-white-80)(?:[\s'"=}]|$)/
 const PRIMARY_VAR_RX = /--primary-color(?:-light|-dim|-very-dim|-hsl)?\b/
@@ -553,6 +552,36 @@ assert.deepEqual(
   mainCssImports,
   expectedLayerImports,
   `common/main.js CSS imports must match exact canonical 8-layer order:\n  expected: ${expectedLayerImports.join(', ')}\n  actual:   ${mainCssImports.join(', ')}`
+)
+
+// Forbid any .css import/require outside common/main.js so no component or module can bypass the 8-layer load order.
+function walkCodeFiles (dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'build' || entry.name === 'dist') continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walkCodeFiles(full, out)
+    else if (entry.isFile() && /\.(?:svelte|js|mjs|cjs)$/.test(entry.name) && !entry.name.endsWith('.selftest.mjs')) out.push(full)
+  }
+  return out
+}
+const strayCssImportViolations = []
+const CSS_IMPORT_RX = /(?:^|[^\w$])(?:import\s+(?:[^'"\n;]{0,120}\bfrom\s+)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"\n]+\.css)['"]/gm
+for (const rootDir of ['common', 'electron/src', 'capacitor/src']) {
+  for (const file of walkCodeFiles(join(ROOT, rootDir))) {
+    const rel = relative(ROOT, file).replace(/\\/g, '/')
+    if (rel === 'common/main.js') continue
+    const raw = readFileSync(file, 'utf8')
+    if (!raw.includes('.css')) continue
+    const stripped = stripJsComments(raw)
+    for (const m of stripped.matchAll(CSS_IMPORT_RX)) {
+      strayCssImportViolations.push(`${rel} (${m[1]})`)
+    }
+  }
+}
+assert.deepEqual(
+  strayCssImportViolations,
+  [],
+  `Stylesheet imports outside common/main.js are forbidden (bypass canonical 8-layer CSS load order):\n  ${strayCssImportViolations.join('\n  ')}`
 )
 assert.doesNotMatch(shiruCss, /^\s*:root\s*\{/m, 'common/shiru.css must not declare :root tokens (owned by common/styles/tokens.css)')
 

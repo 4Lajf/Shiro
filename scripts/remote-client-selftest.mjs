@@ -38,6 +38,10 @@ const { localList } = await import('@/modules/localList/index.js')
 const {
   pairWithRemoteServer,
   refreshRemoteLibrary,
+  testRemoteServerConnection,
+  wakeRemotePc,
+  updateRemoteNetworkTransport,
+  remoteServerState,
   remoteLibraryEpisodes,
   remoteServerActiveUrl,
   queueRemoteProgressPush,
@@ -252,6 +256,67 @@ try {
       sseAbort.abort()
       await reader.cancel().catch(() => {})
       await pump
+    }
+  })
+
+  await check('cellular transport without Wi-Fi marks LAN-only server as away instead of offline/error and blocks LAN WoL', async () => {
+    const saved = { ...settings.value.remoteServer }
+    try {
+      settings.value = {
+        ...settings.value,
+        remoteServer: {
+          ...saved,
+          url: 'http://192.168.1.50:8789',
+          fallbackUrl: '',
+          mac: 'AA:BB:CC:DD:EE:FF',
+          wakeUrl: ''
+        }
+      }
+      updateRemoteNetworkTransport({
+        known: true,
+        connected: true,
+        wifi: false,
+        ethernet: false,
+        cellular: true,
+        vpn: false,
+        tailscaleConnected: false,
+        metered: true
+      })
+
+      const testRes = await testRemoteServerConnection()
+      assert.equal(testRes.ok, false)
+      assert.equal(testRes.away, true)
+      assert.equal(remoteServerState.value.status, 'away')
+      assert.equal(remoteServerState.value.awayReason, 'cellular_lan_only')
+
+      const libRes = await refreshRemoteLibrary({ quiet: true })
+      assert.equal(libRes.ok, false)
+      assert.equal(libRes.away, true)
+      assert.equal(remoteServerState.value.status, 'away')
+
+      const wakeRes = await wakeRemotePc()
+      assert.equal(wakeRes.ok, false)
+      assert.equal(wakeRes.away, true)
+      assert.match(wakeRes.error, /home Wi-Fi/i)
+
+      // Returning to Wi-Fi with the live loopback host restores connected state immediately.
+      settings.value = { ...settings.value, remoteServer: saved }
+      updateRemoteNetworkTransport({
+        known: true,
+        connected: true,
+        wifi: true,
+        ethernet: false,
+        cellular: false,
+        vpn: false,
+        tailscaleConnected: false,
+        metered: false
+      })
+      const backRes = await refreshRemoteLibrary({ quiet: true })
+      assert.equal(backRes.ok, true)
+      assert.equal(remoteServerState.value.status, 'connected')
+    } finally {
+      settings.value = { ...settings.value, remoteServer: saved }
+      updateRemoteNetworkTransport({ known: false })
     }
   })
 } finally {

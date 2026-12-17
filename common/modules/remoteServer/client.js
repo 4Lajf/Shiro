@@ -35,7 +35,9 @@ import {
   indexRemoteEpisodesByMedia,
   findRemoteEpisode,
   parsePairingUri,
-  sanitizeProgressEntry
+  sanitizeProgressEntry,
+  evaluateRemoteNetworkAccess,
+  remoteServerAwayMessage
 } from './protocol.js'
 import {
   defaultRequestFn,
@@ -54,7 +56,8 @@ export const remoteServerEnabled = derived(remoteServerConfig, ($cfg) => remoteS
 export const remoteServerCanDownload = derived(remoteServerConfig, ($cfg) => remoteServerConfigured($cfg) && isShiruCompanionMode($cfg.mode))
 
 export const remoteServerState = writable({
-  status: /** @type {'idle' | 'checking' | 'connected' | 'error'} */ ('idle'),
+  status: /** @type {'idle' | 'checking' | 'connected' | 'away' | 'error'} */ ('idle'),
+  awayReason: '',
   error: '',
   serverName: '',
   serverKind: '',
@@ -62,6 +65,26 @@ export const remoteServerState = writable({
   counts: { episodes: 0, activeDownloads: 0 },
   lastSyncedAt: 0
 })
+
+const DEFAULT_NETWORK_TRANSPORT = Object.freeze({
+  known: false,
+  connected: true,
+  wifi: false,
+  ethernet: false,
+  cellular: false,
+  vpn: false,
+  tailscaleConnected: false,
+  metered: false
+})
+
+/** Live network transport state (Wi-Fi / Ethernet / Cellular / VPN / Tailscale). */
+export const remoteNetworkTransport = writable({ ...DEFAULT_NETWORK_TRANSPORT })
+
+/** Derived reachability of the configured remote server & Wake-on-LAN targets on the current network transport. */
+export const remoteServerNetworkAccess = derived(
+  [remoteServerConfig, remoteNetworkTransport],
+  ([$cfg, $net]) => evaluateRemoteNetworkAccess($cfg, $net)
+)
 
 export const remoteServerLabel = derived(
   [remoteServerConfig, remoteServerState],
@@ -82,6 +105,7 @@ remoteServerEnabled.subscribe(() => {})
 remoteServerCanDownload.subscribe(() => {})
 remoteServerLabel.subscribe(() => {})
 remoteEpisodesByMedia.subscribe(() => {})
+remoteServerNetworkAccess.subscribe(() => {})
 /** Devices currently connected via `/remote/v1/events` SSE (used for Cast / Phone-as-Remote). */
 export const remoteConnectedDevices = writable([])
 /** Whether the live SSE push channel is connected. */
@@ -93,13 +117,102 @@ export const remoteHandoffState = writable(null)
 
 let stickyBaseUrl = ''
 
+function normalizeNetworkTransport (raw) {
+  if (!raw || typeof raw !== 'object' || raw.known !== true) {
+    return { ...DEFAULT_NETWORK_TRANSPORT }
+  }
+  const tailscaleConnected = Boolean(raw.tailscaleConnected)
+  return {
+    known: true,
+    connected: raw.connected !== false,
+    wifi: Boolean(raw.wifi),
+    ethernet: Boolean(raw.ethernet),
+    cellular: Boolean(raw.cellular),
+    vpn: Boolean(raw.vpn || tailscaleConnected),
+    tailscaleConnected,
+    metered: Boolean(raw.metered)
+  }
+}
+
+function readBrowserNetworkTransportFallback () {
+  if (typeof navigator === 'undefined') return { ...DEFAULT_NETWORK_TRANSPORT }
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+  const type = String(conn?.type || '').toLowerCase()
+  if (type === 'cellular' || type === 'wifi' || type === 'ethernet') {
+    return {
+      known: true,
+      connected: navigator.onLine !== false,
+      wifi: type === 'wifi',
+      ethernet: type === 'ethernet',
+      cellular: type === 'cellular',
+      vpn: false,
+      tailscaleConnected: false,
+      metered: type === 'cellular' || conn?.saveData === true
+    }
+  }
+  return { ...DEFAULT_NETWORK_TRANSPORT }
+}
+
+function sameNetworkTransport (a, b) {
+  return (
+    Boolean(a?.known) === Boolean(b?.known) &&
+    Boolean(a?.connected) === Boolean(b?.connected) &&
+    Boolean(a?.wifi) === Boolean(b?.wifi) &&
+    Boolean(a?.ethernet) === Boolean(b?.ethernet) &&
+    Boolean(a?.cellular) === Boolean(b?.cellular) &&
+    Boolean(a?.vpn) === Boolean(b?.vpn) &&
+    Boolean(a?.tailscaleConnected) === Boolean(b?.tailscaleConnected) &&
+    Boolean(a?.metered) === Boolean(b?.metered)
+  )
+}
+
+/** Update the cached network transport snapshot (used by native Android callbacks and tests). */
+export function updateRemoteNetworkTransport (snapshot) {
+  const next = normalizeNetworkTransport(snapshot)
+  if (!sameNetworkTransport(remoteNetworkTransport.value, next)) {
+    remoteNetworkTransport.set(next)
+  }
+  return next
+}
+
+/** Refresh the live network transport snapshot from Android ConnectivityManager (or Network Information API fallback). */
+export async function refreshRemoteNetworkTransport () {
+  if (SUPPORTS.isAndroid && typeof ANDROID.getNetworkTransport === 'function') {
+    try {
+      const res = await ANDROID.getNetworkTransport()
+      if (res && res.known === true) return updateRemoteNetworkTransport(res)
+    } catch {}
+  }
+  const fallback = readBrowserNetworkTransportFallback()
+  if (fallback.known) return updateRemoteNetworkTransport(fallback)
+  const current = remoteNetworkTransport.value
+  if (current?.known) return current
+  return current || { ...DEFAULT_NETWORK_TRANSPORT }
+}
+
+function setRemoteServerAway (cfg, access) {
+  const awayReason = access?.awayReason || 'cellular_lan_only'
+  const msg = remoteServerAwayMessage(remoteServerDisplayLabel(cfg, remoteServerState.value), awayReason)
+  remoteServerState.update((s) => ({
+    ...s,
+    status: 'away',
+    awayReason,
+    error: msg
+  }))
+  return msg
+}
+
 export function getCandidateUrls (cfg) {
+  const access = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
+  if (access.away) return []
   const list = []
-  if (stickyBaseUrl && (stickyBaseUrl === cfg.url || (cfg.fallbackUrl && stickyBaseUrl === cfg.fallbackUrl))) {
+  const reachable = access.reachableUrls
+  if (stickyBaseUrl && reachable.includes(stickyBaseUrl)) {
     list.push(stickyBaseUrl)
   }
-  if (cfg.url && !list.includes(cfg.url)) list.push(cfg.url)
-  if (cfg.fallbackUrl && !list.includes(cfg.fallbackUrl)) list.push(cfg.fallbackUrl)
+  for (const u of reachable) {
+    if (u && !list.includes(u)) list.push(u)
+  }
   return list
 }
 
@@ -607,6 +720,12 @@ function disconnectRemoteEvents () {
 }
 
 function connectRemoteEvents (cfg) {
+  const access = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
+  if (access.away) {
+    disconnectRemoteEvents()
+    setRemoteServerAway(cfg, access)
+    return
+  }
   const key = `${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}`
   if (sseActiveKey === key && (sseAbort || nativeSseSessionId)) return
   disconnectRemoteEvents()
@@ -624,12 +743,14 @@ function connectRemoteEvents (cfg) {
   if (useNativeAndroidSse) {
     const startNativeLoop = async () => {
       if (sseActiveKey !== key) return
-      const candidates = [cfg.url, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx)
-      const preferred = getActiveBaseUrl(cfg)
-      const ordered = preferred && candidates.includes(preferred)
-        ? [preferred, ...candidates.filter((u) => u !== preferred)]
-        : candidates
-      const targetBase = ordered[attemptIdx % Math.max(1, ordered.length)] || cfg.url
+      const ordered = getCandidateUrls(cfg)
+      if (!ordered.length) {
+        const curAccess = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
+        disconnectRemoteEvents()
+        if (curAccess.away) setRemoteServerAway(cfg, curAccess)
+        return
+      }
+      const targetBase = ordered[attemptIdx % ordered.length]
       const isReconnect = attemptIdx > 0
       attemptIdx++
       const ident = getClientDeviceIdentity()
@@ -707,12 +828,14 @@ function connectRemoteEvents (cfg) {
 
   const startLoop = async () => {
     if (sseActiveKey !== key) return
-    const candidates = [cfg.url, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx)
-    const preferred = getActiveBaseUrl(cfg)
-    const ordered = preferred && candidates.includes(preferred)
-      ? [preferred, ...candidates.filter((u) => u !== preferred)]
-      : candidates
-    const targetBase = ordered[attemptIdx % Math.max(1, ordered.length)] || cfg.url
+    const ordered = getCandidateUrls(cfg)
+    if (!ordered.length) {
+      const curAccess = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
+      disconnectRemoteEvents()
+      if (curAccess.away) setRemoteServerAway(cfg, curAccess)
+      return
+    }
+    const targetBase = ordered[attemptIdx % ordered.length]
     attemptIdx++
     const controller = new AbortController()
     sseAbort = controller
@@ -1070,11 +1193,23 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
     return { ok: false, error: 'Enter a Wake-on-LAN MAC address or a Remote Wake URL first.' }
   }
 
+  const net = await refreshRemoteNetworkTransport()
+  const access = evaluateRemoteNetworkAccess({ ...cfg, mac, wakeUrl }, net)
+  if (!access.canLocalWol && !access.canRemoteWake) {
+    return {
+      ok: false,
+      away: access.onCellularOnly,
+      error: wakeUrl
+        ? 'Connect to home Wi-Fi or turn on Tailscale to wake your PC.'
+        : 'Wake-on-LAN only works on home Wi-Fi. Connect to Wi-Fi or add a Remote Wake URL.'
+    }
+  }
+
   let localSent = false
   let remoteSent = false
   let lastError = ''
 
-  if (mac) {
+  if (mac && access.canLocalWol) {
     try {
       let localRes = null
       if (SUPPORTS.isAndroid && typeof ANDROID.wakeOnLan === 'function') {
@@ -1089,7 +1224,7 @@ export async function wakeRemotePc (macOverride = '', wakeUrlOverride = '') {
     }
   }
 
-  if (wakeUrl) {
+  if (wakeUrl && access.canRemoteWake) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 7_000)
     try {
@@ -1571,7 +1706,17 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
   }
 
   const effectiveCfg = { ...cfg, mode, url: base, token, username, password }
-  if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'checking', error: '' }))
+  const net = await refreshRemoteNetworkTransport()
+  const access = evaluateRemoteNetworkAccess(effectiveCfg, net)
+  if (access.away) {
+    const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), access.awayReason)
+    if (!overrideOpts) {
+      disconnectRemoteEvents()
+      setRemoteServerAway(effectiveCfg, access)
+    }
+    return { ok: false, away: true, awayReason: access.awayReason, error: msg }
+  }
+  if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'checking', awayReason: '', error: '' }))
 
   if (!isShiruCompanionMode(mode)) {
     const candidates = getCandidateUrls(effectiveCfg)
@@ -1586,6 +1731,7 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
           markActiveBaseUrl(effectiveCfg, candidateBase)
           remoteServerState.set({
             status: 'connected',
+            awayReason: '',
             error: '',
             serverName,
             serverKind,
@@ -1604,7 +1750,16 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
       }
       lastError = res?.error || lastError
     }
-    if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'error', error: lastError }))
+    const postAccess = evaluateRemoteNetworkAccess(effectiveCfg, await refreshRemoteNetworkTransport())
+    if (postAccess.away) {
+      const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), postAccess.awayReason)
+      if (!overrideOpts) {
+        disconnectRemoteEvents()
+        setRemoteServerAway(effectiveCfg, postAccess)
+      }
+      return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
+    }
+    if (!overrideOpts) remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: lastError }))
     return { ok: false, error: lastError }
   }
   try {
@@ -1626,6 +1781,7 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     const serverKind = String(data?.serverKind || cfg.serverKind || '')
     remoteServerState.set({
       status: 'connected',
+      awayReason: '',
       error: '',
       serverName,
       serverKind,
@@ -1641,10 +1797,21 @@ export async function testRemoteServerConnection (overrideUrl, overrideToken, ov
     }
     return { ok: true, data, usedBase }
   } catch (err) {
+    if (err?.status !== 401) {
+      const postAccess = evaluateRemoteNetworkAccess(effectiveCfg, await refreshRemoteNetworkTransport())
+      if (postAccess.away) {
+        const msg = remoteServerAwayMessage(remoteServerDisplayLabel(effectiveCfg, remoteServerState.value), postAccess.awayReason)
+        if (!overrideOpts) {
+          disconnectRemoteEvents()
+          setRemoteServerAway(effectiveCfg, postAccess)
+        }
+        return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
+      }
+    }
     const msg = err?.status === 401
       ? 'Access token was refused by the server.'
       : (err?.name === 'AbortError' ? 'Could not reach the server (timed out).' : String(err?.message || err))
-    remoteServerState.update((s) => ({ ...s, status: 'error', error: msg }))
+    remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
     return { ok: false, error: msg }
   }
 }
@@ -1699,6 +1866,14 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
   libraryRefreshQueued = false
   inFlightLibrary = (async () => {
     try {
+      const net = await refreshRemoteNetworkTransport()
+      const access = evaluateRemoteNetworkAccess(cfg, net)
+      if (access.away) {
+        disconnectRemoteEvents()
+        const msg = setRemoteServerAway(cfg, access)
+        if (!quiet) toast.info('Not on home Wi-Fi', { description: msg })
+        return { ok: false, away: true, awayReason: access.awayReason, error: msg }
+      }
       if (!isShiruCompanionMode(cfg.mode)) {
         const candidates = getCandidateUrls(cfg)
         let lastErr = null
@@ -1725,6 +1900,7 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
         remoteServerState.update((s) => ({
           ...s,
           status: 'connected',
+          awayReason: '',
           error: '',
           serverName: cfg.serverName || (s.serverKind === cfg.mode ? s.serverName : '') || remoteServerDisplayLabel(cfg),
           serverKind: cfg.mode,
@@ -1743,6 +1919,7 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
       remoteServerState.update((s) => ({
         ...s,
         status: 'connected',
+        awayReason: '',
         error: '',
         counts: { episodes: episodes.length, activeDownloads: activeDownloads.length },
         lastSyncedAt: Date.now()
@@ -1750,10 +1927,19 @@ export async function refreshRemoteLibrary ({ quiet = true, force = false } = {}
       return { ok: true, episodes, activeDownloads }
     } catch (err) {
       debug('refreshRemoteLibrary failed:', err?.message || err)
+      if (err?.status !== 401) {
+        const postAccess = evaluateRemoteNetworkAccess(cfg, await refreshRemoteNetworkTransport())
+        if (postAccess.away) {
+          disconnectRemoteEvents()
+          const msg = setRemoteServerAway(cfg, postAccess)
+          if (!quiet) toast.info('Not on home Wi-Fi', { description: msg })
+          return { ok: false, away: true, awayReason: postAccess.awayReason, error: msg }
+        }
+      }
       const msg = err?.status === 401
         ? 'Access token was refused by the server.'
         : (err?.name === 'AbortError' ? 'Server did not answer in time.' : String(err?.message || err))
-      remoteServerState.update((s) => ({ ...s, status: 'error', error: msg }))
+      remoteServerState.update((s) => ({ ...s, status: 'error', awayReason: '', error: msg }))
       if (!quiet) toast.error('Could not reach remote server', { description: msg })
       return { ok: false, error: msg }
     } finally {
@@ -2054,40 +2240,22 @@ export function initRemoteServerClient () {
     }
   }
 
-  const syncTimer = (cfg) => {
-    syncWolRelay(cfg)
-    const key = remoteServerConfigured(cfg)
-      ? `${cfg.mode}|${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}|${cfg.username || ''}|${cfg.password || ''}`
-      : ''
-    if (key === lastKey) return
-    lastKey = key
-    lastProgressSyncAt = 0
+  const stopPollingTimer = () => {
     if (pollTimer) {
       clearInterval(pollTimer)
       pollTimer = null
     }
-    if (!key) {
-      disconnectRemoteEvents()
-      remoteLibraryEpisodes.set([])
-      remoteActiveDownloads.set([])
-      remoteServerState.set({
-        status: 'idle',
-        error: '',
-        serverName: '',
-        serverKind: '',
-        capabilities: { download: false, stream: false, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false },
-        counts: { episodes: 0, activeDownloads: 0 },
-        lastSyncedAt: 0
-      })
-      return
-    }
-    if (bgPaused) return
+  }
+  const connectActiveRemote = (cfg, { allowAutoWake = false } = {}) => {
     const companion = isShiruCompanionMode(cfg.mode)
     if (!companion) disconnectRemoteEvents()
     testRemoteServerConnection(cfg.url, cfg.token).then((res) => {
-      // Optional zero-friction auto-wake when Shiru opens and the PC is asleep.
-      if (companion && !res?.ok && cfg.autoWakeOnOpen && (cfg.mac || cfg.wakeUrl)) {
-        wakeRemotePc().catch(() => {})
+      // Optional zero-friction auto-wake when Shiru opens and the PC is asleep (only when wake is reachable on this network).
+      if (allowAutoWake && companion && !res?.ok && !res?.away && cfg.autoWakeOnOpen) {
+        const curAccess = evaluateRemoteNetworkAccess(cfg, remoteNetworkTransport.value)
+        if (curAccess.canLocalWol || curAccess.canRemoteWake) {
+          wakeRemotePc().catch(() => {})
+        }
       }
     }).catch(() => {})
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
@@ -2101,6 +2269,48 @@ export function initRemoteServerClient () {
     }
     // Fallback safety poll at 3 min (SSE delivers real-time updates in milliseconds for Shiru PC).
     startPollingTimer()
+  }
+
+  const syncTimer = (cfg) => {
+    syncWolRelay(cfg)
+    const key = remoteServerConfigured(cfg)
+      ? `${cfg.mode}|${cfg.url}|${cfg.fallbackUrl || ''}|${cfg.token}|${cfg.username || ''}|${cfg.password || ''}`
+      : ''
+    if (key === lastKey) return
+    lastKey = key
+    lastProgressSyncAt = 0
+    stopPollingTimer()
+    if (!key) {
+      disconnectRemoteEvents()
+      remoteLibraryEpisodes.set([])
+      remoteActiveDownloads.set([])
+      remoteServerState.set({
+        status: 'idle',
+        awayReason: '',
+        error: '',
+        serverName: '',
+        serverKind: '',
+        capabilities: { download: false, stream: false, pairing: false, progress: false, events: false, profile: false, cast: false, delete: false },
+        counts: { episodes: 0, activeDownloads: 0 },
+        lastSyncedAt: 0
+      })
+      return
+    }
+    if (bgPaused) return
+    refreshRemoteNetworkTransport().then((net) => {
+      if (lastKey !== key || bgPaused) return
+      const access = evaluateRemoteNetworkAccess(cfg, net)
+      if (access.away) {
+        disconnectRemoteEvents()
+        stopPollingTimer()
+        setRemoteServerAway(cfg, access)
+        return
+      }
+      connectActiveRemote(cfg, { allowAutoWake: true })
+    }).catch(() => {
+      if (lastKey !== key || bgPaused) return
+      connectActiveRemote(cfg, { allowAutoWake: true })
+    })
   }
 
   remoteServerConfig.subscribe(syncTimer)
@@ -2154,11 +2364,57 @@ export function initRemoteServerClient () {
     }
   })
 
+  const handleTransportChange = (snapshot) => {
+    const prevAway = remoteServerState.value?.status === 'away'
+    const next = updateRemoteNetworkTransport(snapshot)
+    const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+    if (!remoteServerConfigured(cfg) || bgPaused) return
+    const access = evaluateRemoteNetworkAccess(cfg, next)
+    if (stickyBaseUrl && !access.reachableUrls.includes(stickyBaseUrl)) {
+      stickyBaseUrl = ''
+    }
+    if (access.away) {
+      disconnectRemoteEvents()
+      stopPollingTimer()
+      setRemoteServerAway(cfg, access)
+      return
+    }
+    if (prevAway || remoteServerState.value?.status !== 'connected') {
+      replayOfflineProgressQueue().catch(() => {})
+      connectActiveRemote(cfg, { allowAutoWake: false })
+    }
+  }
+
+  if (SUPPORTS.isAndroid && typeof ANDROID.onNetworkTransportChange === 'function') {
+    ANDROID.onNetworkTransportChange((ev) => {
+      handleTransportChange(ev)
+    })
+  } else if (typeof navigator !== 'undefined') {
+    try {
+      const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+      conn?.addEventListener?.('change', () => {
+        const fallback = readBrowserNetworkTransportFallback()
+        if (fallback.known) handleTransportChange(fallback)
+      })
+    } catch {}
+  }
+
   // Replay offline watch progress whenever network returns.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
-      replayOfflineProgressQueue().catch(() => {})
-      refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      refreshRemoteNetworkTransport().then((net) => {
+        const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+        if (!remoteServerConfigured(cfg) || bgPaused) return
+        const access = evaluateRemoteNetworkAccess(cfg, net)
+        if (access.away) {
+          disconnectRemoteEvents()
+          stopPollingTimer()
+          setRemoteServerAway(cfg, access)
+          return
+        }
+        replayOfflineProgressQueue().catch(() => {})
+        refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      }).catch(() => {})
     })
   }
 
@@ -2176,14 +2432,23 @@ export function initRemoteServerClient () {
       if (!active) {
         bgPaused = true
         disconnectRemoteEvents()
-        if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+        stopPollingTimer()
       } else if (bgPaused) {
         bgPaused = false
-        connectRemoteEvents(cfg)
-        replayOfflineProgressQueue().catch(() => {})
-        refreshRemoteLibrary({ quiet: true }).catch(() => {})
-        syncRemoteProgress().catch(() => {})
-        startPollingTimer()
+        refreshRemoteNetworkTransport().then((net) => {
+          if (bgPaused) return
+          const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+          if (!remoteServerConfigured(latestCfg)) return
+          const access = evaluateRemoteNetworkAccess(latestCfg, net)
+          if (access.away) {
+            disconnectRemoteEvents()
+            stopPollingTimer()
+            setRemoteServerAway(latestCfg, access)
+            return
+          }
+          connectActiveRemote(latestCfg, { allowAutoWake: false })
+          replayOfflineProgressQueue().catch(() => {})
+        }).catch(() => {})
       }
     })
   }

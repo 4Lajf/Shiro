@@ -276,7 +276,7 @@
     gap: 0.5rem;
     width: 100%;
   }
-  .cleanup-btn-row > .btn {
+  .cleanup-btn-row > .ui-btn {
     width: 100%;
     min-width: 0;
   }
