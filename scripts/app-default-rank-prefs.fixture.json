@@ -2,7 +2,7 @@
   "resolution": "1080",
   "untrustedDownloads": "last",
   "trustedGroups": [],
-  "groups": ["SubsPlease", "Erai-raws", "ASW", "New-raws"],
+  "groups": ["SubsPlease", "Erai-raws", "ASW"],
   "groupPriority": "equivalent",
   "groupLadderStepMins": 180,
   "blacklist": [],

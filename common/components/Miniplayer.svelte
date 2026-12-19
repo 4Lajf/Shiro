@@ -600,8 +600,10 @@
   }
   /* Android phone/tablet: native MpvPlayer MiniPipContainer renders the rounded card, drag-to-move,
      and overlaid Play/Pause, Expand, and Close controls on top of the TextureView (no bottom bar below it).
-     Keep the WebView layout anchor invisible and non-blocking so dragging the native PiP window leaves no ghost box. */
-  .miniplayer-container.android-native-mini.active:not(.player-page) {
+     ONLY make the WebView anchor transparent & click-through while the native MiniPipContainer is actually visible
+     (`html.android-native-mini-visible`). While loading/buffering before native video attaches, keep the WebView
+     miniplayer interactive so tapping it never clicks through to UI behind it. */
+  :global(html.android-native-mini-visible) .miniplayer-container.android-native-mini.active:not(.player-page) {
     pointer-events: none !important;
     background: transparent !important;
     border: 0 !important;
@@ -628,7 +630,7 @@
     border: 1px solid hsla(var(--white-color-hsl), 0.1);
     animation: phone-mini-in 200ms var(--phone-ease, cubic-bezier(0.32, 0.72, 0, 1));
   }
-  :global(:root.phone) .miniplayer-container.android-native-mini.active:not(.player-page) {
+  :global(html.android-native-mini-visible:root.phone) .miniplayer-container.android-native-mini.active:not(.player-page) {
     background: transparent !important;
     box-shadow: none !important;
     border: 0 !important;

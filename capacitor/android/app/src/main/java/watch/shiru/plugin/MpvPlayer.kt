@@ -236,6 +236,8 @@ vec4 hook() {
     private var miniPlayPauseBtn: MiniIconButton? = null
     private var miniOverlayVisible: Boolean = false
     private var miniHasUserPos: Boolean = false
+    private var miniDragging: Boolean = false
+    private var lastMiniCornerRadius: Float = -1f
     private val hideMiniOverlayRunnable = Runnable { setMiniOverlayVisible(false) }
     private var fullSurface: Surface? = null
     private var miniSurface: Surface? = null
@@ -399,15 +401,22 @@ vec4 hook() {
         private var startTop = 0
         private var dragging = false
 
+        init {
+            isClickable = true
+            isFocusable = false
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     downRawX = ev.rawX
                     downRawY = ev.rawY
                     val lp = layoutParams as? ViewGroup.MarginLayoutParams
                     startLeft = lp?.leftMargin ?: 0
                     startTop = lp?.topMargin ?: 0
                     dragging = false
+                    miniDragging = false
                     return false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -415,12 +424,14 @@ vec4 hook() {
                     val dy = ev.rawY - downRawY
                     if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) {
                         dragging = true
+                        miniDragging = true
                         miniHasUserPos = true
                         return true
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     dragging = false
+                    miniDragging = false
                 }
             }
             return false
@@ -430,12 +441,14 @@ vec4 hook() {
             val parentGroup = parent as? ViewGroup ?: return true
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     downRawX = ev.rawX
                     downRawY = ev.rawY
                     val lp = layoutParams as? ViewGroup.MarginLayoutParams
                     startLeft = lp?.leftMargin ?: 0
                     startTop = lp?.topMargin ?: 0
                     dragging = false
+                    miniDragging = false
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -443,6 +456,7 @@ vec4 hook() {
                     val dy = ev.rawY - downRawY
                     if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
                         dragging = true
+                        miniDragging = true
                         miniHasUserPos = true
                     }
                     if (dragging) {
@@ -464,8 +478,10 @@ vec4 hook() {
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     if (dragging) {
                         dragging = false
+                        miniDragging = false
                         val lp = layoutParams as? ViewGroup.MarginLayoutParams ?: return true
                         val insets = miniSafeInsets(parentGroup)
                         val w = lp.width.coerceAtLeast(width)
@@ -756,7 +772,7 @@ vec4 hook() {
                 visibility = View.GONE
                 alpha = 0f
             }
-            val btnSize = dp(34f)
+            val btnSize = dp(38f)
             val btnMargin = dp(6f)
             val expandBtn = MiniIconButton(act, "expand").apply {
                 contentDescription = "Expand player"
@@ -788,7 +804,7 @@ vec4 hook() {
                     topMargin = btnMargin
                 }
             )
-            val playBtnSize = dp(42f)
+            val playBtnSize = dp(44f)
             val playPauseBtn = MiniIconButton(act, "play-pause", circle = true).apply {
                 setPausedState(cachedPaused)
                 setOnClickListener {
@@ -1215,37 +1231,50 @@ vec4 hook() {
                 val lp = (mc.layoutParams as? ViewGroup.MarginLayoutParams)
                     ?: ViewGroup.MarginLayoutParams(targetW, targetH)
                 val parentGroup = mc.parent as? ViewGroup
-                val desiredX = if (miniHasUserPos) lp.leftMargin else x
-                val desiredY = if (miniHasUserPos) lp.topMargin else y
-                lp.width = targetW
-                lp.height = targetH
-                if (parentGroup != null && parentGroup.width > 0 && parentGroup.height > 0) {
-                    val insets = miniSafeInsets(parentGroup)
-                    val (cx, cy) = clampMiniPosition(
-                        desiredX, desiredY, targetW, targetH,
-                        parentGroup.width, parentGroup.height,
-                        insets[0], insets[1], insets[2], insets[3]
-                    )
-                    lp.leftMargin = cx
-                    lp.topMargin = cy
-                } else {
-                    lp.leftMargin = desiredX.coerceAtLeast(0)
-                    lp.topMargin = desiredY.coerceAtLeast(0)
+                if (!miniDragging) {
+                    val desiredX = if (miniHasUserPos) lp.leftMargin else x
+                    val desiredY = if (miniHasUserPos) lp.topMargin else y
+                    val nextX: Int
+                    val nextY: Int
+                    if (parentGroup != null && parentGroup.width > 0 && parentGroup.height > 0) {
+                        val insets = miniSafeInsets(parentGroup)
+                        val (cx, cy) = clampMiniPosition(
+                            desiredX, desiredY, targetW, targetH,
+                            parentGroup.width, parentGroup.height,
+                            insets[0], insets[1], insets[2], insets[3]
+                        )
+                        nextX = cx
+                        nextY = cy
+                    } else {
+                        nextX = desiredX.coerceAtLeast(0)
+                        nextY = desiredY.coerceAtLeast(0)
+                    }
+                    if (lp.width != targetW || lp.height != targetH || lp.leftMargin != nextX || lp.topMargin != nextY) {
+                        lp.width = targetW
+                        lp.height = targetH
+                        lp.leftMargin = nextX
+                        lp.topMargin = nextY
+                        mc.layoutParams = lp
+                    }
                 }
-                mc.layoutParams = lp
                 val radiusPx = if (cornerRadius > 0) cornerRadius.toFloat() else dp(10f).toFloat()
-                mc.clipToOutline = true
-                mc.outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                if (lastMiniCornerRadius != radiusPx) {
+                    lastMiniCornerRadius = radiusPx
+                    mc.clipToOutline = true
+                    mc.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                        }
                     }
                 }
                 miniPlayPauseBtn?.setPausedState(cachedPaused)
-                tv.visibility = View.VISIBLE
-                mc.visibility = View.VISIBLE
-                mc.bringToFront()
+                if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+                if (mc.visibility != View.VISIBLE) mc.visibility = View.VISIBLE
+                if (!miniDragging && parentGroup != null && parentGroup.getChildAt(parentGroup.childCount - 1) !== mc) {
+                    mc.bringToFront()
+                }
                 if (miniSurface?.isValid == true) {
-                    attachTargetSurface(miniSurface, lp.width, lp.height)
+                    attachTargetSurface(miniSurface, lp.width.coerceAtLeast(targetW), lp.height.coerceAtLeast(targetH))
                 }
             } else if (sv != null) {
                 setMiniOverlayVisible(false)

@@ -24,7 +24,7 @@
   </div>
 {:else}
   <div class='w-full px-20 my-20 content-visibility-auto sk-wrap h-150' class:h-165={SUPPORTS.isAndroid} aria-hidden='true'>
-    <div class='load-in rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative bg-dark-light'>
+    <div class='load-in ep-sk-card w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative bg-dark-light'>
       <div class='h-full bg-ske flex-shrink-0'>
         <div class='skeloader bg-ske h-full w-266 overflow-hidden img-cover'/>
       </div>
@@ -45,6 +45,9 @@
 
 <style>
   /* Restored PC & TV episode list skeleton. */
+  .ep-sk-card {
+    border-radius: var(--media-radius, 0px);
+  }
   .w-266 {
     width: 26.6rem !important;
   }
@@ -100,7 +103,7 @@
     min-height: 68px;
     overflow: hidden;
     border: 0;
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: var(--media-radius, 0px);
     background: var(--dark-color-light);
   }
   .ep-thumb {
@@ -111,7 +114,7 @@
     min-height: 68px;
     align-self: stretch;
     margin: 0;
-    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
     background: var(--dark-color-very-light);
   }
   .ep-body {

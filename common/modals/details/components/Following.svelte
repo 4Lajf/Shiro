@@ -14,9 +14,9 @@
   $: totalEpisodes = getMediaMaxEp(media) || media?.episodes || null
 
   // People you follow who have this show: sorted by status & progress/completion date, sized dynamically to fill all
-  // available width on one clean row. Clicking "+N" expands inline to a 2-row paged grid with fixed pager controls.
+  // available width on one clean row. Clicking "+N" expands inline into a multi-row grid with matching circular controls.
   const FALLBACK_SHOWN = 8
-  const EXPANDED_ROWS = 2
+  const EXPANDED_ROWS = 3
 
   let expanded = false
   let page = 0
@@ -95,61 +95,19 @@
     {@const visibleCount = computeVisibleFaceCount(people.length, stripWidth, slotPx, gapPx, FALLBACK_SHOWN)}
     {@const overflow = people.length - visibleCount}
     {@const showExpanded = expanded && overflow > 0}
-    {@const pageSize = rowCapacity * EXPANDED_ROWS}
+    {@const rawGridSlots = Math.max(2, rowCapacity * EXPANDED_ROWS)}
+    {@const needsPaging = people.length > (rawGridSlots - 1)}
+    {@const pageSize = Math.max(1, rawGridSlots - (needsPaging ? 3 : 1))}
     {@const totalPages = Math.max(1, Math.ceil(people.length / pageSize))}
     {@const safePage = Math.min(page, totalPages - 1)}
     {@const startIdx = safePage * pageSize}
     {@const shownPeople = showExpanded ? people.slice(startIdx, startIdx + pageSize) : people.slice(0, visibleCount)}
     <div class='friends position-relative d-flex flex-column' use:measureStrip>
-      {#if showExpanded}
-        <div class='expand-bar d-flex align-items-center'>
-          <span class='expand-count text-nowrap'>
-            {#if totalPages > 1}
-              {startIdx + 1}–{startIdx + shownPeople.length} of {people.length}
-            {:else}
-              {people.length} people
-            {/if}
-          </span>
-          <div class='expand-controls d-inline-flex align-items-center'>
-            {#if totalPages > 1}
-              <button
-                type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
-                aria-label='Previous friends page'
-                disabled={safePage === 0}
-                on:click={(event) => turn(-1, totalPages, event)}
-              >
-                <ChevronLeft size='1.55rem' strokeWidth={2.4} />
-              </button>
-              <button
-                type='button'
-                class='page-btn hover-fill tv-focus-pill not-reactive pointer'
-                aria-label='Next friends page'
-                disabled={safePage >= totalPages - 1}
-                on:click={(event) => turn(1, totalPages, event)}
-              >
-                <ChevronRight size='1.55rem' strokeWidth={2.4} />
-              </button>
-            {/if}
-            <button
-              type='button'
-              class='collapse-btn hover-fill tv-focus-pill not-reactive pointer'
-              title='Show fewer people you follow'
-              aria-label='Show fewer people you follow'
-              aria-expanded='true'
-              use:click={closeExpanded}
-            >
-              <ChevronUp size='1.4rem' strokeWidth={2.4} />
-              <span>Less</span>
-            </button>
-          </div>
-        </div>
-      {/if}
       <div class='faces d-flex align-items-start' class:flex-wrap={showExpanded} class:flex-nowrap={!showExpanded}>
         {#each shownPeople as entry, i (entry.user.id ?? entry.user.name)}
           <div class='avatar z-5 flex-shrink-0'>
             <User
-              user={{ ...entry.user, score: entry.score, status: entry.status, progress: entry.progress, repeat: entry.repeat, updatedAt: entry.updatedAt, completedAt: entry.completedAt }}
+              user={{ ...entry.user, score: entry.score, status: entry.status, progress: entry.progress, repeat: entry.repeat, notes: entry.notes, updatedAt: entry.updatedAt, completedAt: entry.completedAt }}
               showStatus={true}
               {totalEpisodes}
               style='z-index: {i + 1}'
@@ -166,6 +124,39 @@
           >
             +{overflow}
           </button>
+        {:else if showExpanded}
+          {#if totalPages > 1}
+            <button data-focus-tier='pill'
+              type='button'
+              class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+              aria-label='Previous friends page'
+              title='Previous page ({safePage + 1}/{totalPages})'
+              disabled={safePage === 0}
+              on:click={(event) => turn(-1, totalPages, event)}
+            >
+              <ChevronLeft size='1.7rem' strokeWidth={2.4} />
+            </button>
+            <button data-focus-tier='pill'
+              type='button'
+              class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+              aria-label='Next friends page'
+              title='Next page ({safePage + 1}/{totalPages})'
+              disabled={safePage >= totalPages - 1}
+              on:click={(event) => turn(1, totalPages, event)}
+            >
+              <ChevronRight size='1.7rem' strokeWidth={2.4} />
+            </button>
+          {/if}
+          <button data-focus-tier='pill'
+            type='button'
+            class='more rounded-circle d-flex align-items-center justify-content-center pointer flex-shrink-0'
+            title='Show fewer people you follow'
+            aria-label='Show fewer people you follow'
+            aria-expanded='true'
+            use:click={closeExpanded}
+          >
+            <ChevronUp size='1.8rem' strokeWidth={2.4} />
+          </button>
         {/if}
       </div>
     </div>
@@ -178,50 +169,6 @@
     flex: 1 1 100%;
     width: 100%;
     min-width: 0;
-    gap: .6rem;
-  }
-  .expand-bar {
-    gap: .8rem;
-  }
-  .expand-count {
-    font-size: 1.2rem;
-    font-weight: 500;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.62);
-  }
-  .expand-controls {
-    gap: .4rem;
-  }
-  .page-btn,
-  .collapse-btn {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    height: 2.5rem;
-    border: 0;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.78);
-    scale: 1 !important;
-    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
-  }
-  .page-btn {
-    width: 2.5rem;
-    padding: 0;
-  }
-  .collapse-btn {
-    gap: .35rem;
-    padding: 0 .75rem 0 .6rem;
-    font-size: 1.15rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-  }
-  .page-btn:disabled {
-    opacity: .35;
-    cursor: default;
   }
   .faces {
     width: 100%;
@@ -248,43 +195,29 @@
     color: hsla(var(--white-color-hsl), 0.85);
     font-size: 1.3rem;
     font-variant-numeric: tabular-nums;
-    transition: background-color .15s ease, color .15s ease;
+    scale: 1 !important;
+    transition: background-color .15s ease, color .15s ease, opacity .15s ease;
   }
-  .more:hover, .more:focus-visible {
+  .more:disabled {
+    opacity: .35;
+    cursor: default;
+  }
+  .more:not(:disabled):hover {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+  }
+  .more:not(:disabled):focus-visible {
     background: var(--gray-color-light);
     color: hsl(var(--white-color-hsl));
   }
   :global(:root.phone) .friends {
     --face-size: 40px;
-    gap: 6px;
-  }
-  :global(:root.phone) .expand-count {
-    font-size: 11.5px;
-  }
-  :global(:root.phone) .page-btn,
-  :global(:root.phone) .collapse-btn {
-    min-height: 36px;
-    height: 36px;
-  }
-  :global(:root.phone) .page-btn {
-    width: 36px;
-  }
-  :global(:root.phone) .collapse-btn {
-    font-size: 11.5px;
   }
   :global(:root.phone) .faces {
     gap: 8px 6px;
   }
   :global(:root.phone) .more {
     font-size: 12px;
-  }
-  :global(:root.tv) .page-btn,
-  :global(:root.tv) .collapse-btn {
-    height: 3.1rem;
-    font-size: 1.3rem;
-  }
-  :global(:root.tv) .page-btn {
-    width: 3.1rem;
   }
   :global(:root.tv) .more {
     border-radius: var(--base-border-radius, 0.4rem) !important;

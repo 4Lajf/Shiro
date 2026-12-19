@@ -65,57 +65,34 @@ check('formatSpeedBallpark formats 10s -> 0.5s cleanly', () => {
   assert.equal(formatSpeedBallpark(null), '~10s → ~0.5s')
 })
 
-check('shouldPromptExtensionSetup gates on enabled and setupDone', () => {
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: false }), false)
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true }), true)
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }), false)
+check('shouldPromptExtensionSetup skips automatic prompt for localIndex extensions (auto-downloaded) and gates non-index extensions on setupDone', () => {
+  const nonIndexExt = {
+    ...sampleExt,
+    setup: {
+      title: 'Other setup',
+      fields: ['enableUsenet']
+    }
+  }
+  assert.equal(shouldPromptExtensionSetup(nonIndexExt, { enabled: false }), false)
+  assert.equal(shouldPromptExtensionSetup(nonIndexExt, { enabled: true }), true)
+  assert.equal(shouldPromptExtensionSetup(nonIndexExt, { enabled: true, setupDone: true }), false)
   assert.equal(shouldPromptExtensionSetup({ id: 'plain', settings: [] }, { enabled: true }), false)
-})
 
-check('shouldPromptExtensionSetup prompts on enable when local index is not downloaded, and skips when already downloaded', () => {
-  // Enabling when index is NOT downloaded asks even if setupDone was previously set (e.g. skipped or re-enabled).
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
-    onEnable: true,
-    localIndexSupported: true,
-    seedReady: false,
-    seedImporting: false
-  }), true)
+  // Extensions with a supported localIndex auto-download in the background without popping up a blocking setup modal.
   assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: false }, {
     onEnable: true,
     localIndexSupported: true,
     seedReady: false,
     seedImporting: false
-  }), true)
-
-  // Enabling when index IS already downloaded or currently downloading must NOT prompt.
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
-    onEnable: true,
-    localIndexSupported: true,
-    seedReady: true,
-    seedImporting: false
-  }), false)
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: false }, {
-    onEnable: true,
-    localIndexSupported: true,
-    seedReady: true,
-    seedImporting: false
   }), false)
   assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
     onEnable: true,
     localIndexSupported: true,
     seedReady: false,
-    seedImporting: true
-  }), false)
-
-  // Passive startup check (onEnable: false) does not re-prompt once setupDone is true.
-  assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
-    onEnable: false,
-    localIndexSupported: true,
-    seedReady: false,
     seedImporting: false
   }), false)
 
-  // Platforms without localIndex support (e.g. Android) fall back to setupDone for fields, and skip localIndex-only specs.
+  // Platforms without localIndex support fall back to setupDone for fields, and skip localIndex-only specs.
   assert.equal(shouldPromptExtensionSetup(sampleExt, { enabled: true, setupDone: true }, {
     onEnable: true,
     localIndexSupported: false,

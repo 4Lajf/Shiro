@@ -381,10 +381,10 @@ export function initRemoteHostBridge () {
     profilePushTimer.unref?.()
   }
   let lastHostSettingsFp = syncedSettingsFingerprint(settings.value)
-  let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
+  let lastHostSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings !== false
   settings.subscribe((val) => {
     syncScreenshotFolder(val?.screenshotFolder)
-    const optIn = val?.remoteServer?.syncSettings === true
+    const optIn = val?.remoteServer?.syncSettings !== false
     const fp = syncedSettingsFingerprint(val)
     if (optIn && !lastHostSyncSettingsOptIn) {
       lastHostSyncSettingsOptIn = true

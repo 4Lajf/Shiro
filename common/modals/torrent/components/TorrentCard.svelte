@@ -16,7 +16,8 @@
   import { Layers, BadgeCheck, HardDrive, Server, FileQuestion, AlertCircle, TriangleAlert, Award, Cast, MoreVertical } from 'lucide-svelte'
   import { showTouchTip } from '@/modules/lib/hoverTip.js'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
-  import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
+  import { isWeakReleaseGroup, resolveReleaseGroup } from '@/modules/anime/anitomyGroup.js'
+  import { cleanReleaseBadgeText } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { scrapeableHash, releaseHostLabel, rowMirrors } from '@/modules/seasonal/grab/modalView.js'
@@ -543,8 +544,8 @@
   $: labels = [
     ...(blocked ? [{ text: blocked.label, cls: 'chip-neutral' }] : []),
     ...(result?.served
-      ? [...(reason?.badge ? [{ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels]
-      : releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref }))
+      ? [...(reason?.badge ? [{ text: cleanReleaseBadgeText(reason.badge), cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels.map((l) => ({ ...l, text: cleanReleaseBadgeText(l.text) }))]
+      : releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref }).map((l) => ({ ...l, text: cleanReleaseBadgeText(l.text) })))
   ]
 
   /**
@@ -557,7 +558,7 @@
     const tier = seederTier(seeds)
     return {
       sectionLabel: r.served.sectionLabel || '',
-      groupName: r.served.groupName || '',
+      groupName: resolveReleaseGroup(r.served.groupName || r.parseObject?.release_group, r.title || r.served.displayName || ''),
       pageUrl: cardType === 'error' ? '' : (r.pageUrl || r.toshoUrl || ''),
       packSize: r.served.packSize,
       seeds,
@@ -728,18 +729,23 @@
   }
 
   let card
-  $: updateGlowColor(countdown)
-  function updateGlowColor(value) {
-    if (!card) return
-    if (countdown < 0 || countdown > 4) {
-      card.style.borderColor = ''
-      card.style.removeProperty('color')
-      return
+  let cardW = 0
+  let cardH = 0
+  let countdownActive = false
+  let countdownRunId = 0
+  let countdownDurationSec = 5
+  let lastCountdownVal = -1
+  let lastCountdownKey = ''
+  $: {
+    const nowActive = countdown > -1
+    const cardKey = String(result?.key || result?.hash || result?.title || '')
+    if (nowActive && (!countdownActive || countdown > lastCountdownVal || cardKey !== lastCountdownKey)) {
+      countdownDurationSec = Math.max(1, Number(countdown) || 5)
+      countdownRunId += 1
     }
-    let color = 'var(--warning-color)'
-    if (value < 3) color = 'var(--danger-fill)'
-    card.style.borderColor = color
-    card.style.setProperty('color', color)
+    countdownActive = nowActive
+    lastCountdownVal = nowActive ? Number(countdown) : -1
+    lastCountdownKey = cardKey
   }
 </script>
 
@@ -832,8 +838,10 @@
   class:pointer={type !== 'error'}
   class:scale={type !== 'error'}
   class:not-reactive={!$reactive || type === 'error'}
-  class:glow={countdown > -1}
+  class:countdown-active={countdownActive}
   class:error-card={type === 'error'}
+  bind:clientWidth={cardW}
+  bind:clientHeight={cardH}
   role='button'
   tabindex='0'
   use:click={onCardActivate}
@@ -900,14 +908,12 @@
         <span class='text-truncate'>
           {#if type === 'error'}
             {result.source?.name || '–'}
-          {:else if result.served}
-            {result.served.groupName || '–'}
           {:else}
-            {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '–' : result.parseObject.release_group}
+            {groupName || '–'}
           {/if}
         </span>
-        {#if countdown > -1}
-          <div class='ml-10 flex-shrink-0'>[{countdown}]</div>
+        {#if countdownActive}
+          <span class='countdown-chip ml-10 flex-shrink-0'>{countdown}s</span>
         {/if}
       </div>
       <!-- The row's actions, apart from its labels (owner 2026-11-01: LINKS sat among the chips and the card took its click).
@@ -990,7 +996,7 @@
       {:else if result.served}
         <span class='overflow-hidden text-truncate'>{result.served.displayName || '–'}</span>
       {:else}
-        {#await simplifyFilename({ media, episode }, result.parseObject) then fileName}
+        {#await simplifyFilename({ media, episode }, result.parseObject || {}) then fileName}
           <span class='overflow-hidden text-truncate'>{fileName}</span>
         {/await}
       {/if}
@@ -1054,12 +1060,12 @@
             <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={!SUPPORTS.isTV && label.title ? 0 : undefined}>{label.text}</div>
           {/each}
-          {#if result.served}
+          {#if result.served?.terms?.length}
             {#each result.served.terms as term}
               <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
             {/each}
           {:else}
-            {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
+            {#await sanitiseTerms({ media, episode }, result.parseObject || { file_name: result.title || '' }) then termObjects}
               {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
                 <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
               {/each}
@@ -1070,7 +1076,15 @@
     {/if}
     <LinkNote {result} />
   </div>
-  <div bind:this={card} class='position-absolute rounded-3 bd-highlight opacity-transition-hack' class:border-best={type === 'best'} class:border-magnet={type === 'magnet'} class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
+  <div bind:this={card} class='position-absolute rounded-3 bd-highlight opacity-transition-hack' class:border-best={type === 'best' && !countdownActive} class:border-magnet={type === 'magnet' && !countdownActive} class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
+  {#if countdownActive && cardW > 4 && cardH > 4}
+    {#key countdownRunId}
+      <svg class='countdown-outline' viewBox='0 0 {cardW} {cardH}' aria-hidden='true'>
+        <rect class='countdown-track' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='6' ry='6' />
+        <rect class='countdown-progress' x='1' y='1' width={Math.max(1, cardW - 2)} height={Math.max(1, cardH - 2)} rx='6' ry='6' pathLength='100' style='animation-duration: {countdownDurationSec}s;' />
+      </svg>
+    {/key}
+  {/if}
 </div>
 {/if}
 
@@ -1087,7 +1101,10 @@
   .raw-row:nth-child(even) {
     background: hsla(var(--white-color-hsl), 0.025);
   }
-  .raw-row:hover,
+  .raw-row:hover {
+    background: hsla(var(--white-color-hsl), 0.08);
+    outline: none;
+  }
   .raw-row:focus-visible {
     background: hsla(var(--white-color-hsl), 0.08);
     outline: none;
@@ -1342,17 +1359,56 @@
     cursor: not-allowed;
   }
 
-  .glow {
-    border: .1rem solid;
-    animation: glowPulse 1s ease-in-out infinite alternate;
-    transition: border-color 0.5s, filter 0.5s, transform 0.2s ease;
+  .countdown-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
   }
-  @keyframes glowPulse {
+  .countdown-outline {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 4;
+    overflow: visible;
+  }
+  .countdown-track {
+    fill: none;
+    stroke: hsla(var(--white-color-hsl), 0.14);
+    stroke-width: 2;
+  }
+  .countdown-progress {
+    fill: none;
+    stroke: hsla(var(--white-color-hsl), 0.92);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation-name: countdownBorderFill;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+  @keyframes countdownBorderFill {
     from {
-      filter: drop-shadow(0 0 .5rem currentColor);
+      stroke-dashoffset: 100;
     }
     to {
-      filter: drop-shadow(0 0 .1rem currentColor);
+      stroke-dashoffset: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .countdown-progress {
+      animation: none;
+      stroke-dashoffset: 0;
     }
   }
 

@@ -1601,17 +1601,17 @@
           {:else if currentStep.id === 'connect_server'}
             <div class='setup-stack'>
               <div class='setup-card-group'>
-                <div class='setup-card-group-row'>
+                <div class='setup-card-group-row setup-quick-row'>
                   <div class='setup-row-text'>
                     <div class='setup-row-title'>Find your home media server</div>
                   </div>
-                  <div class='setup-inline-actions'>
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={discoveringBusy} on:click={handleDiscover}>
+                  <div class='setup-quick-actions'>
+                    <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-quick-btn' disabled={discoveringBusy} on:click={handleDiscover}>
                       <Wifi size='1.45rem' />
                       <span>{discoveringBusy ? 'Searching…' : 'Discover on Wi-Fi'}</span>
                     </button>
                     {#if SUPPORTS.isAndroid && !SUPPORTS.isTV && typeof ANDROID.scanQrCode === 'function'}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={scanningQrBusy} on:click={handleScanQr}>
+                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-quick-btn' disabled={scanningQrBusy} on:click={handleScanQr}>
                         <QrCode size='1.45rem' />
                         <span>{scanningQrBusy ? 'Scanning…' : 'Scan QR'}</span>
                       </button>
@@ -1649,31 +1649,54 @@
                 </div>
 
                 <div class='setup-card-group-row setup-subrow setup-connect-panel'>
-                  <div class='setup-connect-fields'>
-                    <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
-                    <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
-                      <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
-                    </button>
-                    {#if clientMode === 'pc'}
-                      <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
-                        <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                  <div class='setup-connect-group'>
+                    <span class='setup-field-label'>Server address</span>
+                    <div class='setup-connect-pair'>
+                      <input type='url' class='setup-input' placeholder={clientMode === 'jellyfin' || clientMode === 'emby' ? 'http://192.168.1.50:8096' : clientMode === 'plex' ? 'http://192.168.1.50:32400' : clientMode === 'webdav' ? 'http://192.168.1.50:5005/anime' : 'http://192.168.1.50:8789'} bind:value={clientUrl} />
+                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={detectingServerBusy || !clientUrl.trim()} on:click={handleAutoDetectServer}>
+                        <span>{detectingServerBusy ? 'Detecting…' : 'Auto-detect'}</span>
                       </button>
-                    {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
-                      <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
-                      <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
-                        <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
-                      </button>
-                    {:else if modeSupportsBasicAuth(clientMode)}
-                      <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
-                      <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
-                    {:else}
-                      <input type='password' class='setup-input' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
-                    {/if}
+                    </div>
                   </div>
+
+                  {#if clientMode === 'pc'}
+                    <div class='setup-connect-group'>
+                      <span class='setup-field-label'>Pairing code</span>
+                      <div class='setup-connect-pair'>
+                        <input type='text' class='setup-input setup-input-code' placeholder='6-digit code' inputmode='numeric' maxlength='7' bind:value={pairingCodeInput} />
+                        <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={pairingBusy || !clientUrl || !pairingCodeInput.trim()} on:click={handlePairServer}>
+                          <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  {:else if clientMode === 'jellyfin' || clientMode === 'emby'}
+                    <div class='setup-connect-group'>
+                      <span class='setup-field-label'>Account</span>
+                      <div class='setup-connect-creds'>
+                        <input type='text' class='setup-input' placeholder='Username' bind:value={clientUsername} />
+                        <input type='password' class='setup-input' placeholder='Password' bind:value={clientPassword} />
+                        <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-connect-btn' disabled={signingInServerBusy || !clientUrl || !clientUsername.trim()} on:click={handleWizardJellyfinSignIn}>
+                          <span>{signingInServerBusy ? 'Signing in…' : 'Sign in'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  {:else if modeSupportsBasicAuth(clientMode)}
+                    <div class='setup-connect-group'>
+                      <span class='setup-field-label'>Credentials</span>
+                      <div class='setup-connect-creds'>
+                        <input type='text' class='setup-input' placeholder='Username (optional)' bind:value={clientUsername} />
+                        <input type='password' class='setup-input' placeholder='Password (optional)' bind:value={clientPassword} />
+                      </div>
+                    </div>
+                  {:else}
+                    <div class='setup-connect-group'>
+                      <span class='setup-field-label'>{clientMode === 'plex' ? 'Plex token' : 'Access token'}</span>
+                      <input type='password' class='setup-input setup-input-full' placeholder={clientMode === 'plex' ? 'X-Plex-Token' : 'Access token'} bind:value={clientToken} />
+                    </div>
+                  {/if}
+
                   <div class='setup-connect-status'>
-                    <span class='setup-row-desc'>
+                    <span class='setup-row-desc setup-connect-msg'>
                       {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
                         {clientState?.connected ? `Connected to ${clientState.serverName || 'server'}.` : 'Ready to connect.'}
                       {:else if clientMode === 'pc'}
@@ -1683,7 +1706,7 @@
                       {/if}
                     </span>
                     {#if clientToken || (modeSupportsBasicAuth(clientMode) && clientUrl.trim())}
-                      <button data-focus-tier='pill' type='button' class='setup-folder-btn' disabled={testingBusy} on:click={handleTestServer}>
+                      <button data-focus-tier='pill' type='button' class='setup-folder-btn setup-test-btn' disabled={testingBusy} on:click={handleTestServer}>
                         <RefreshCw size='1.35rem' />
                         <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
                       </button>
@@ -2214,15 +2237,20 @@
   .setup-tile-span {
     grid-column: 1 / -1;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
+  }
+  .setup-tile-span .setup-row-text {
+    flex: 1 1 calc(24 * var(--su));
   }
   .setup-tile-span .setup-seg-fill {
     width: auto;
+    margin-left: auto;
   }
   .setup-tile-span .setup-seg-fill .seg-opt {
     flex: 0 0 auto;
     min-width: calc(6.2 * var(--su));
-    padding: 0 calc(1.2 * var(--su));
+    padding: 0 calc(1.1 * var(--su));
   }
 
   .setup-stack {
@@ -2347,11 +2375,16 @@
     width: calc(15 * var(--su));
   }
   .setup-input-code {
-    flex: 0 0 calc(11 * var(--su));
-    width: calc(11 * var(--su));
+    width: 100%;
+    min-width: calc(13 * var(--su));
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.08em;
-    text-align: center;
+  }
+  .setup-input-code::placeholder {
+    letter-spacing: normal;
+  }
+  .setup-input-full {
+    width: 100%;
   }
   .setup-inline-inputs :global(.setup-port-input) {
     width: calc(8.5 * var(--su));
@@ -2434,13 +2467,51 @@
   .mt-8 {
     margin-top: calc(0.8 * var(--su));
   }
+  .setup-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(0.7 * var(--su));
+    flex-shrink: 0;
+  }
+  .setup-quick-btn {
+    justify-content: center;
+  }
   .setup-connect-panel {
     flex-direction: column;
     align-items: stretch;
-    gap: calc(1 * var(--su));
+    gap: calc(1.1 * var(--su));
   }
-  .setup-connect-actions,
-  .setup-connect-fields,
+  .setup-connect-group {
+    display: flex;
+    flex-direction: column;
+    gap: calc(0.45 * var(--su));
+    width: 100%;
+  }
+  .setup-field-label {
+    font-size: calc(1.18 * var(--su));
+    font-weight: 600;
+    color: var(--dm-muted-text-color);
+  }
+  .setup-connect-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(11.6 * var(--su));
+    gap: calc(0.7 * var(--su));
+    align-items: center;
+    width: 100%;
+  }
+  .setup-connect-creds {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(13 * var(--su)), 1fr));
+    gap: calc(0.7 * var(--su));
+    align-items: center;
+    width: 100%;
+  }
+  .setup-connect-btn {
+    width: 100%;
+    justify-content: center;
+    white-space: nowrap;
+  }
   .setup-connect-status,
   .setup-discovered-list {
     display: flex;
@@ -2450,6 +2521,15 @@
   }
   .setup-connect-status {
     justify-content: space-between;
+    padding-top: calc(0.85 * var(--su));
+    border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.06);
+  }
+  .setup-connect-msg {
+    margin-top: 0;
+  }
+  .setup-test-btn {
+    margin-left: auto;
+    justify-content: center;
   }
   .setup-disc-chip {
     display: inline-flex;
@@ -2545,6 +2625,7 @@
   .setup-seg-fill .seg-opt {
     flex: 1 1 0;
     min-width: 0;
+    padding: 0 calc(0.55 * var(--su));
   }
   .seg-opt {
     display: inline-flex;
@@ -2935,6 +3016,34 @@
     padding: 0 14px !important;
     border-radius: 0.4rem !important;
     font-size: 13px !important;
+  }
+  :global(:root.phone) .setup-quick-row {
+    align-items: stretch !important;
+  }
+  :global(:root.phone) .setup-quick-actions {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+  :global(:root.phone) .setup-quick-btn {
+    width: 100%;
+  }
+  :global(:root.phone) .setup-connect-pair {
+    grid-template-columns: minmax(0, 1fr) 108px;
+    gap: 8px;
+  }
+  :global(:root.phone) .setup-input-code {
+    min-width: 0;
+  }
+  :global(:root.phone) .setup-connect-status {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  :global(:root.phone) .setup-test-btn {
+    margin-left: 0;
+    width: 100%;
   }
   :global(:root.phone) .setup-foot {
     padding: 10px max(14px, var(--safe-area-right, 0px)) max(10px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px)) max(14px, var(--safe-area-left, 0px)) !important;

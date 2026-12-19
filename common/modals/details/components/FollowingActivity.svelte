@@ -1,10 +1,11 @@
 <script>
   import { tick, createEventDispatcher } from 'svelte'
-  import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Users } from 'lucide-svelte'
+  import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Star, Users } from 'lucide-svelte'
   import SectionHead from '@/modals/details/components/SectionHead.svelte'
   import SectionEmpty from '@/modals/details/components/SectionEmpty.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import User from '@/modals/details/components/User.svelte'
+  import Helper from '@/modules/providers/helper.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { getMediaMaxEp, statusColorMap } from '@/modules/anime/anime.js'
   import { click } from '@/modules/lib/click.js'
@@ -156,6 +157,27 @@
     const text = [item.status, prog].filter(Boolean).join(' ')
     return text ? text.charAt(0).toUpperCase() + text.slice(1) : ''
   }
+  /** Extra list detail (overall progress or rewatch count) to make activity rows richer than the hero circles. */
+  function extraDetail (item, member, totalEps) {
+    if (!member) return ''
+    const parts = []
+    const raw = String(item?.status || '').trim().toLowerCase()
+    const prog = Number(member.progress) || 0
+    if (totalEps > 0 && prog > 0 && member.status !== 'COMPLETED' && member.status !== 'PLANNING' && !raw.includes('complet')) {
+      parts.push(`${prog}/${totalEps}`)
+    }
+    if (Number(member.repeat) > 0) {
+      parts.push(`${member.repeat}× rewatch`)
+    }
+    return parts.join(' · ')
+  }
+  function memberScoreText (member) {
+    if (!member || !(Number(member.score) > 0)) return ''
+    return String(Helper.formatListScore(member.score) ?? member.score)
+  }
+  function memberNoteText (member) {
+    return typeof member?.notes === 'string' ? member.notes.replace(/\s+/g, ' ').trim() : ''
+  }
   /** Map AniList ListActivity status text to a semantic status dot color. @param {string | undefined} status */
   function activityColor (status) {
     const s = String(status || '').toLowerCase()
@@ -277,34 +299,52 @@
             {@const member = peopleById.get(item.user.id)}
             {@const actColor = activityColor(item.status)}
             {@const fullWhen = agoFull(item.createdAt)}
-            <div class='friend-row activity-row bg-dark-light' style:--status-color={actColor}>
+            {@const mScore = memberScoreText(member)}
+            {@const mDetail = extraDetail(item, member, total)}
+            {@const mNote = memberNoteText(member)}
+            <div class='friend-row activity-row bg-dark-light' class:has-note={!!mNote} style:--status-color={actColor}>
               {#if member}
                 <div class='face-slot flex-shrink-0'>
-                  <User user={{ ...member.user, score: member.score, status: member.status, progress: member.progress, repeat: member.repeat, updatedAt: member.updatedAt, completedAt: member.completedAt }} totalEpisodes={total} />
+                  <User user={{ ...member.user, score: member.score, status: member.status, progress: member.progress, repeat: member.repeat, notes: member.notes, updatedAt: member.updatedAt, completedAt: member.completedAt }} totalEpisodes={total} />
                 </div>
               {:else}
                 <span class='small-face flex-shrink-0 rounded-circle overflow-hidden'>
                   <SmartImage class='w-full h-full cover-img' images={[item.user.avatar?.large || item.user.avatar?.medium, `./${getAvatar(item.user.id)}`]} />
                 </span>
               {/if}
-              <button data-focus-tier='none'
-                type='button'
-                class='person text-truncate pointer'
-                title={`${item.user.name}\n${LINK_TITLE}`}
-                use:click={() => copy(item.user.siteUrl)}
-                on:contextmenu|preventDefault={() => open(item.user.siteUrl)}
-              >{item.user.name}</button>
-              <span class='status-col deed-col text-nowrap' class:tinted={!!actColor}>
-                <span class='status-dot' aria-hidden='true'></span>
-                <span class='text-truncate'>{deed(item)}</span>
-              </span>
-              <button data-focus-tier='flat'
-                type='button'
-                class='when-link text-nowrap pointer'
-                title={fullWhen ? `${fullWhen}\n${LINK_TITLE}` : LINK_TITLE}
-                use:click={() => copy(item.siteUrl)}
-                on:contextmenu|preventDefault={() => open(item.siteUrl)}
-              >{agoShort(item.createdAt) || 'Open'}</button>
+              <div class='row-main mw-0'>
+                <div class='row-top'>
+                  <button data-focus-tier='none'
+                    type='button'
+                    class='person text-truncate pointer'
+                    title={`${item.user.name}\n${LINK_TITLE}`}
+                    use:click={() => copy(item.user.siteUrl)}
+                    on:contextmenu|preventDefault={() => open(item.user.siteUrl)}
+                  >{item.user.name}</button>
+                  <div class='row-trail flex-shrink-0'>
+                    {#if mScore}
+                      <span class='score-chip text-nowrap' title={`Rated ${mScore}`}>
+                        <Star size='1.1rem' fill='currentColor' strokeWidth={0} />
+                        <span>{mScore}</span>
+                      </span>
+                    {/if}
+                    <button data-focus-tier='flat'
+                      type='button'
+                      class='when-link text-nowrap pointer'
+                      title={fullWhen ? `${fullWhen}\n${LINK_TITLE}` : LINK_TITLE}
+                      use:click={() => copy(item.siteUrl)}
+                      on:contextmenu|preventDefault={() => open(item.siteUrl)}
+                    >{agoShort(item.createdAt) || 'Open'}</button>
+                  </div>
+                </div>
+                <span class='status-col deed-col' class:tinted={!!actColor}>
+                  <span class='status-dot' aria-hidden='true'></span>
+                  <span class='text-truncate'>{deed(item)}{#if mDetail}<span class='deed-extra'> · {mDetail}</span>{/if}</span>
+                </span>
+                {#if mNote}
+                  <div class='row-note text-truncate' title={mNote}>{mNote}</div>
+                {/if}
+              </div>
             </div>
           {/each}
         {/if}
@@ -352,7 +392,11 @@
     scale: 1 !important;
     transition: background-color .15s ease, color .15s ease;
   }
-  .fold:hover, .fold:focus-visible {
+  .fold:hover {
+    color: hsl(var(--white-color-hsl));
+    background: var(--dark-color-very-light);
+  }
+  .fold:focus-visible {
     color: hsl(var(--white-color-hsl));
     background: var(--dark-color-very-light);
   }
@@ -406,37 +450,35 @@
   .friend-row {
     position: relative;
     display: grid;
-    grid-template-columns: 3rem minmax(0, 1fr) 9.4rem;
+    grid-template-columns: 4rem minmax(0, 1fr);
     align-items: center;
-    column-gap: 1.1rem;
+    column-gap: 1.15rem;
     min-width: 0;
-    min-height: 4.4rem;
-    padding: .55rem 1.2rem .55rem .9rem;
+    min-height: 5.2rem;
+    padding: .6rem 1.2rem .6rem .75rem;
     border: 0;
     border-radius: var(--base-border-radius, 0.4rem);
     transition: background-color .15s ease;
   }
   .friend-row.activity-row {
-    grid-template-columns: 3rem minmax(0, 1fr) minmax(0, 11.4rem) 3.6rem;
+    grid-template-columns: 4rem minmax(0, 1fr);
   }
-  .social.paired .friend-row {
-    grid-template-columns: 2.8rem minmax(0, 1fr) 9.2rem;
-    column-gap: 1rem;
-    min-height: 4rem;
-    padding: .45rem 1.1rem .45rem .85rem;
-  }
+  .social.paired .friend-row,
   .social.paired .friend-row.activity-row {
-    grid-template-columns: 2.8rem minmax(0, 1fr) minmax(0, 11rem) 3.4rem;
+    grid-template-columns: 3.4rem minmax(0, 1fr);
+    column-gap: 1rem;
+    min-height: 4.6rem;
+    padding: .5rem 1.05rem .5rem .65rem;
   }
   .social.paired .face-slot {
-    --face-size: 2.8rem;
-    width: 2.8rem;
-    height: 2.8rem;
+    --face-size: 3.4rem;
+    width: 3.4rem;
+    height: 3.4rem;
   }
   .social.paired .small-face,
   .social.paired .sk-face {
-    width: 2.8rem;
-    height: 2.8rem;
+    width: 3.4rem;
+    height: 3.4rem;
   }
   .friend-row:hover, .friend-row:focus-within {
     z-index: 6;
@@ -447,15 +489,60 @@
     }
   }
   .face-slot {
-    --face-size: 3rem;
+    --face-size: 4rem;
     position: relative;
-    width: 3rem;
-    height: 3rem;
+    width: 4rem;
+    height: 4rem;
   }
   .small-face {
-    width: 3rem;
-    height: 3rem;
+    width: 4rem;
+    height: 4rem;
     background: var(--dark-color-very-light);
+  }
+  .row-main {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    min-width: 0;
+  }
+  .row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    min-width: 0;
+  }
+  .row-trail {
+    display: inline-flex;
+    align-items: center;
+    gap: .55rem;
+  }
+  .score-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    padding: .18rem .55rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--dark-color-very-light);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .score-chip :global(svg) {
+    color: var(--warning-color);
+    flex-shrink: 0;
+  }
+  .deed-extra {
+    color: hsla(var(--white-color-hsl), 0.52);
+    font-variant-numeric: tabular-nums;
+  }
+  .row-note {
+    font-size: 1.15rem;
+    line-height: 1.3;
+    color: hsla(var(--white-color-hsl), 0.56);
   }
   .person {
     min-width: 0;
@@ -472,7 +559,10 @@
     scale: 1 !important;
     transition: color .15s ease;
   }
-  .person:hover, .person:focus-visible {
+  .person:hover {
+    color: hsl(var(--white-color-hsl));
+  }
+  .person:focus-visible {
     color: hsl(var(--white-color-hsl));
   }
   .status-col {
@@ -511,7 +601,11 @@
     scale: 1 !important;
     transition: background-color .15s ease, color .15s ease;
   }
-  .when-link:hover, .when-link:focus-visible {
+  .when-link:hover {
+    color: hsl(var(--white-color-hsl));
+    background: var(--gray-color-light);
+  }
+  .when-link:focus-visible {
     color: hsl(var(--white-color-hsl));
     background: var(--gray-color-light);
   }
@@ -521,8 +615,8 @@
     background: var(--dark-color-very-light);
   }
   .sk-face {
-    width: 3rem;
-    height: 3rem;
+    width: 4rem;
+    height: 4rem;
   }
   .sk-name {
     height: 1.2rem;
@@ -604,70 +698,50 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
-  :global(:root.phone) .friend-row {
-    min-height: 44px;
-    padding: 8px 10px;
+  :global(:root.phone) .friend-row,
+  :global(:root.phone) .friend-row.activity-row,
+  :global(:root.phone) .social.paired .friend-row,
+  :global(:root.phone) .social.paired .friend-row.activity-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 11px;
+    min-height: 56px;
+    padding: 6px 11px 6px 8px;
     border-radius: 0.4rem;
   }
   :global(:root.phone) .face-slot {
-    --face-size: 32px;
-    width: 32px;
-    height: 32px;
+    --face-size: 44px;
+    width: 44px;
+    height: 44px;
   }
   :global(:root.phone) .small-face,
   :global(:root.phone) .sk-face {
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
   }
   :global(:root.phone) .person {
-    font-size: 13px;
-    line-height: 17px;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 18px;
   }
   :global(:root.phone) .status-col {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  :global(:root.phone) .score-chip {
+    padding: 2px 6px;
+    font-size: 11.5px;
+  }
+  :global(:root.phone) .row-note {
     font-size: 11.5px;
     line-height: 15px;
   }
   :global(:root.phone) .when-link {
-    font-size: 11px;
+    font-size: 11.5px;
   }
-  /* Narrow windows: clean two-row grid so avatar sits beside username & status never wraps below avatar at 320px. */
+  /* Narrow windows: single column stack with full-height avatar beside the two-line body. */
   @media (max-width: 576px) {
     .rows {
       grid-template-columns: minmax(0, 1fr);
-    }
-    .friend-row,
-    .friend-row.activity-row,
-    .social.paired .friend-row,
-    .social.paired .friend-row.activity-row {
-      display: grid;
-      grid-template-columns: var(--face-size, 32px) minmax(0, 1fr) auto;
-      grid-template-rows: auto auto;
-      align-items: center;
-      column-gap: 10px;
-      row-gap: 2px;
-    }
-    .face-slot,
-    .small-face,
-    .sk-face {
-      grid-column: 1;
-      grid-row: 1 / -1;
-    }
-    .person {
-      grid-column: 2 / -1;
-      grid-row: 1;
-      min-width: 0;
-    }
-    .status-col {
-      grid-column: 2;
-      grid-row: 2;
-      padding-left: 0;
-      min-width: 0;
-    }
-    .when-link {
-      grid-column: 3;
-      grid-row: 2;
-      margin-left: 0;
-      justify-self: end;
     }
   }
 </style>

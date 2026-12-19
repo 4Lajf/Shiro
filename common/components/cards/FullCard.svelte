@@ -197,7 +197,7 @@
     height: 27rem !important;
     contain-intrinsic-height: 27rem;
     overflow: hidden;
-    border-radius: 0.8rem;
+    border-radius: var(--media-radius, 0px);
     background: var(--dark-color-light);
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
     box-shadow: none;
@@ -231,17 +231,17 @@
   }
   :global(:root.tv) .full-card .poster-col,
   :global(:root.gamepad-nav) .full-card .poster-col {
-    border-radius: var(--tv-radius-card, 0.4rem) 0 0 var(--tv-radius-card, 0.4rem);
+    border-radius: var(--media-radius, 0px) 0 0 var(--media-radius, 0px);
   }
   :global(:root.tv) .full-card,
   :global(:root.gamepad-nav) .full-card {
     isolation: isolate;
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   :global(:root.tv) .full-card .card-body-col,
   :global(:root.gamepad-nav) .full-card .card-body-col {
     overflow: hidden;
-    border-radius: 0 var(--tv-radius-card, 0.4rem) var(--tv-radius-card, 0.4rem) 0;
+    border-radius: 0 var(--media-radius, 0px) var(--media-radius, 0px) 0;
   }
   :global(:root.tv) .full-card::before,
   :global(:root.gamepad-nav) .full-card::before {

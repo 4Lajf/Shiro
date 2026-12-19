@@ -430,7 +430,7 @@ class HistoryManager {
     }
     if (document.fullscreenElement && !modal.length) {
       debug('Back was pressed while in fullscreen, skipping navigation and exiting fullscreen...')
-      document.exitFullscreen()
+      document.exitFullscreen?.()?.catch?.(() => {})
       return
     }
     const openModals = this.filteredModals(modal.value)
@@ -554,7 +554,7 @@ class HistoryManager {
         return
       }
       if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch?.(() => {})
+        document.exitFullscreen?.()?.catch?.(() => {})
         debug('Called goBack while fullscreen, exiting fullscreen')
         return
       }
@@ -645,7 +645,7 @@ class HistoryManager {
     this.isNavigating = true
     this.currentIndex = index
     const state = this.history[index]
-    if (document.fullscreenElement) document.exitFullscreen()
+    if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
     this.ignoreNext = true
     try {
       switch (state.type) {

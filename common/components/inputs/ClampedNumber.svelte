@@ -51,6 +51,7 @@
 
 <style>
   .invalid {
-    box-shadow: inset 0 0 0 .4rem var(--danger-fill) !important;
+    border-color: var(--danger-fill) !important;
+    box-shadow: inset 0 0 0 1px var(--danger-fill) !important;
   }
 </style>

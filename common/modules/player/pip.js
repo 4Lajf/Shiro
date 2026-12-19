@@ -49,7 +49,7 @@ export default class PiP {
     ANDROID.onPictureInPictureModeChanged?.(isInPictureInPictureMode => {
       if (destroyed) return
       this.#pip.set(isInPictureInPictureMode)
-      if (!this.#pip.value && document.fullscreenElement) document.exitFullscreen()
+      if (!this.#pip.value && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
     })?.then?.(listener => {
       if (destroyed) listener?.remove()
       else pictureInPictureListener = listener

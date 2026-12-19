@@ -2,9 +2,9 @@
   import { COMMON } from '@/modules/bridge.js'
   import { migrationStatus } from '@/modules/cache.js'
   import { plainMigrationStatus, WORDS } from '@/modules/plainWords.js'
-  import { Database } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import Menubar from '@/components/Menubar.svelte'
+  import Spinner from '@/components/Spinner.svelte'
 
   export let done = false
 
@@ -12,77 +12,86 @@
 </script>
 
 <Menubar primary={false} />
-<div class='migration-backdrop position-fixed inset-0 d-flex align-items-center justify-content-center bg-dark' class:hidden={done} class:pointer-events-none={done}>
-  <div class='migration-card d-flex flex-column align-items-center w-full wm-1000 text-center gap-5 py-20 px-40 z-100'>
-    <Database class='block-scale-160' size={192} strokeWidth={1.25} color='var(--dm-muted-text-color)' />
-    <span class='font-size-34 font-weight-bold text-white mt-10'>{WORDS.dataMoveTitle}</span>
-    <span class='font-size-22 text-muted'>{WORDS.dataMoveLine}</span>
-    <div class='migration-status-row d-flex align-items-center gap-10 mb-10 mt-30'>
-      <span class='migration-dot rounded-circle flex-shrink-0 bg-septenary' />
-      <span class='font-size-18 text-muted mt-2'>{plainMigrationStatus($migrationStatus ?? 'Preparing your data for migration...')}</span>
+<div class='migration-backdrop position-fixed d-flex align-items-center justify-content-center bg-dark' class:hidden={done} class:pointer-events-none={done}>
+  <div class='migration-card z-100' role='status' aria-live='polite'>
+    <div class='migration-head'>
+      <Spinner size='1.8rem' />
+      <h1 class='migration-title'>{WORDS.dataMoveTitle}</h1>
     </div>
-    <div class='migration-bar w-full rounded-5 h-10 bg-dark-light overflow-hidden'>
-      <div class='migration-bar-fill h-full rounded-5 bg-septenary' />
+    <p class='migration-sub'>{WORDS.dataMoveLine}</p>
+    <div class='migration-bar' aria-hidden='true'>
+      <div class='migration-bar-fill' />
     </div>
-    <div class='particles position-absolute inset-0 pointer-events-none overflow-hidden'>
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 15%; --delay: 0s; --duration: 3.2s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 28%; --delay: .8s; --duration: 2.8s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 42%; --delay: 1.6s; --duration: 3.5s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 57%; --delay: .3s; --duration: 2.6s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 70%; --delay: 1.2s; --duration: 3.8s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 83%; --delay: 2.1s; --duration: 3s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 22%; --delay: 2.5s; --duration: 2.9s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 65%; --delay: .6s; --duration: 3.3s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 48%; --delay: 1.9s; --duration: 2.7s;' />
-      <span class='particle position-absolute rounded-circle bg-septenary' style='--x: 35%; --delay: 3s; --duration: 3.6s;' />
-    </div>
+    <div class='migration-status'>{plainMigrationStatus($migrationStatus ?? 'Preparing your data for migration...')}</div>
   </div>
 </div>
 
 <style>
-  .font-size-34 {
-    font-size: 3.4rem;
-  }
   .migration-backdrop {
-    transition: opacity 600ms ease 400ms, visibility 600ms ease 400ms;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 2rem;
+    transition: opacity 400ms ease 250ms, visibility 400ms ease 250ms;
   }
-  .migration-dot {
-    width: 1.8rem;
-    height: 1.8rem;
-    animation: pulse 1.4s ease-in-out infinite;
+  .migration-card {
+    width: 100%;
+    max-width: 48rem;
+    padding: 2.2rem 2.4rem;
+    border-radius: var(--radius-modal, 0.75rem);
+    background: var(--dark-color-light);
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
+    text-align: left;
+  }
+  .migration-head {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .migration-title {
+    margin: 0;
+    font-size: 1.9rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: hsl(var(--white-color-hsl));
+  }
+  .migration-sub {
+    margin: 0.7rem 0 1.8rem;
+    font-size: 1.35rem;
+    line-height: 1.45;
+    color: var(--dm-muted-text-color);
+  }
+  .migration-bar {
+    width: 100%;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.12);
+    overflow: hidden;
   }
   .migration-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: hsl(var(--white-color-hsl));
     animation: bar-slide 1.8s ease-in-out infinite;
     transform-origin: left;
   }
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: .3; }
+  .migration-status {
+    margin-top: 1rem;
+    font-size: 1.25rem;
+    line-height: 1.4;
+    color: var(--dm-muted-text-color);
+    font-variant-numeric: tabular-nums;
   }
   @keyframes bar-slide {
-    0%   { transform: translateX(-100%) scaleX(.4); }
-    50%  { transform: translateX(60%) scaleX(.6); }
-    100% { transform: translateX(200%) scaleX(.4); }
+    0%   { transform: translateX(-100%) scaleX(0.4); }
+    50%  { transform: translateX(60%) scaleX(0.6); }
+    100% { transform: translateX(200%) scaleX(0.4); }
   }
-  :global(.migration-card svg) {
-    animation: float 3s ease-in-out infinite;
-  }
-  @keyframes float {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-1rem); }
-  }
-  .particle {
-    bottom: 20%;
-    left: var(--x);
-    width: .6rem;
-    height: .6rem;
-    opacity: 0;
-    animation: rise var(--duration) ease-in var(--delay) infinite;
-  }
-  @keyframes rise {
-    0%   { opacity: 0; transform: translateY(0) scale(1); }
-    20%  { opacity: .5; }
-    80%  { opacity: .15; }
-    100% { opacity: 0; transform: translateY(-60rem) scale(.3); }
+  @media (prefers-reduced-motion: reduce) {
+    .migration-bar-fill {
+      animation: none;
+      width: 45%;
+    }
   }
 </style>

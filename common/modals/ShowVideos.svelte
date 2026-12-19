@@ -1,10 +1,12 @@
 <script>
   import { tick, onDestroy } from 'svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
+  import BottomSheet from '@/components/BottomSheet.svelte'
   import { X, ChevronDown, EyeOff, Play, Check } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import { portal, openedByKeys, createMenuFocusKeeper } from '@/modules/lib/contextMenu.js'
+  import { phoneLayout } from '@/modules/layout.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { modal, registerBackOverlay } from '@/modules/navigation.js'
@@ -115,7 +117,7 @@
   }
 
   function positionMenu () {
-    if (!menuOpen || !triggerEl || !menuEl) return
+    if ($phoneLayout || !menuOpen || !triggerEl || !menuEl) return
     const rect = triggerEl.getBoundingClientRect()
     const pad = 12
     const w = Math.min(menuEl.offsetWidth || 420, window.innerWidth - pad * 2)
@@ -131,6 +133,7 @@
     if (menuOpen) return
     menuByKeys = openedByKeys()
     menuOpen = true
+    if ($phoneLayout) return
     unregBack?.()
     unregBack = registerBackOverlay(() => {
       if (!menuOpen) return false
@@ -148,7 +151,7 @@
     menuOpen = false
     unregBack?.()
     unregBack = null
-    focusKeeper.sync()
+    if (!$phoneLayout) focusKeeper.sync()
   }
 
   function toggleMenu () {
@@ -157,7 +160,7 @@
   }
 
   function onMenuKeydown (event) {
-    if (event.key === 'Escape' && menuOpen) {
+    if (!$phoneLayout && event.key === 'Escape' && menuOpen) {
       event.preventDefault()
       event.stopPropagation()
       closeMenu()
@@ -202,7 +205,7 @@
 
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
   <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
-    <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
+    <span class='title ml-20 font-weight-very-bold text-muted mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
       <div class='d-flex align-items-center ml-auto mr-5 mw-0 video-select-wrap'>
         <button
@@ -214,7 +217,7 @@
           use:click={toggleMenu}
         >
           {#if current?.source === 'animethemes'}
-            <span class='trigger-tag flex-shrink-0' class:op={current.themeType === 'OP'} class:ed={current.themeType === 'ED'}>{current.tag || current.label}</span>
+            <span class='trigger-tag flex-shrink-0'>{current.tag || current.label}</span>
             <span class='trigger-label text-truncate mw-0'>{current.songTitle || current.tag || current.label}</span>
           {:else}
             <Play size='1.25rem' fill='currentColor' class='trigger-play flex-shrink-0' />
@@ -283,7 +286,56 @@
   </div>
 </SoftModal>
 
-{#if menuOpen}
+{#if $phoneLayout}
+  <BottomSheet open={menuOpen} title='Videos & Themes' ariaLabel='Select video' onClose={closeMenu}>
+    <div class='vm-list vm-list-sheet' role='listbox' aria-label='Select video'>
+      {#each groups as group, gi (group.id)}
+        {#if groups.length > 1}
+          <div class='vm-group-head' class:split={gi > 0}>{group.label}</div>
+        {/if}
+        {#each group.items as item (item.source.key)}
+          {@const active = item.index === selected}
+          {@const rowSpoiler = Boolean(item.source.spoiler && !completed)}
+          {@const rowNsfw = Boolean(item.source.nsfw)}
+          {@const rowLocked = Boolean((rowSpoiler || rowNsfw) && !revealedSpoilers.has(item.source.key))}
+          <button
+            type='button'
+            role='option'
+            aria-selected={active}
+            class='vm-row vm-row-sheet tv-focus-flat not-reactive pointer text-left'
+            class:active
+            on:click={() => choose(item.index)}
+          >
+            {#if item.isTheme}
+              <span class='vm-tag text-nowrap'>{item.source.tag || item.source.label}</span>
+            {:else}
+              <span class='vm-play d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
+                <Play size='1.25rem' fill='currentColor' />
+              </span>
+            {/if}
+            <span class='vm-copy mw-0'>
+              <span class='vm-title text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.title}</span>
+              {#if item.meta}
+                <span class='vm-sub text-truncate' class:text-spoiler={rowLocked && rowSpoiler && hasSpoiler}>{item.meta}</span>
+              {/if}
+            </span>
+            <span class='vm-right flex-shrink-0'>
+              {#if rowSpoiler}
+                <span class='vm-badge spoiler'>Spoiler</span>
+              {/if}
+              {#if rowNsfw}
+                <span class='vm-badge nsfw'>NSFW</span>
+              {/if}
+              {#if active}
+                <Check size='1.6rem' strokeWidth={2.4} class='vm-check' />
+              {/if}
+            </span>
+          </button>
+        {/each}
+      {/each}
+    </div>
+  </BottomSheet>
+{:else if menuOpen}
   <div class='vm-layer' use:portal>
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
     <div class='vm-backdrop' on:click={closeMenu}></div>
@@ -306,9 +358,7 @@
             on:click={() => choose(item.index)}
           >
             {#if item.isTheme}
-              <span class='vm-tag text-nowrap' class:op={item.source.themeType === 'OP'} class:ed={item.source.themeType === 'ED'}>
-                {item.source.tag || item.source.label}
-              </span>
+              <span class='vm-tag text-nowrap'>{item.source.tag || item.source.label}</span>
             {:else}
               <span class='vm-play d-inline-flex align-items-center justify-content-center' aria-hidden='true'>
                 <Play size='1.2rem' fill='currentColor' />
@@ -328,7 +378,7 @@
                 <span class='vm-badge nsfw'>NSFW</span>
               {/if}
               {#if active}
-                <Check size='1.5rem' strokeWidth={2.5} class='vm-check' />
+                <Check size='1.5rem' strokeWidth={2.4} class='vm-check' />
               {/if}
             </span>
           </button>
@@ -356,7 +406,7 @@
     max-width: 100%;
   }
   .video-select {
-    gap: .7rem;
+    gap: .65rem;
     max-width: 30rem;
     height: 3.4rem;
     padding: 0 1rem;
@@ -367,34 +417,35 @@
     font-size: 1.3rem;
     font-weight: 500;
     line-height: 1;
+    outline: none;
     scale: 1 !important;
-    transition: background-color .15s ease;
+    transition: background-color .14s ease;
   }
-  .video-select:hover, .video-select:focus-visible {
+  .video-select:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .video-select:hover {
+    background: var(--gray-color-light);
+  }
+  .video-select:focus-visible {
     background: var(--gray-color-light);
   }
   .trigger-tag {
-    padding: .2rem .55rem;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-light);
-    color: hsla(var(--white-color-hsl), 0.85);
-    font-size: 1.05rem;
+    color: hsla(var(--white-color-hsl), 0.56);
+    font-size: 1.1rem;
     font-weight: 700;
     letter-spacing: .03em;
     font-variant-numeric: tabular-nums;
   }
-  .trigger-tag.op {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
-  }
   .video-select :global(.trigger-play) {
-    opacity: .75;
+    opacity: .68;
   }
   .trigger-label {
     flex: 1 1 auto;
   }
   .video-select :global(.trigger-chev) {
-    opacity: .65;
+    opacity: .6;
   }
   .theme-video {
     background: #000;
@@ -467,14 +518,20 @@
     width: min(44rem, calc(100vw - 2.4rem));
     max-height: min(68vh, 48rem);
     overflow-y: auto;
-    padding: .6rem;
-    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.1));
-    border-radius: var(--ctx-menu-radius, .8rem);
-    background: var(--tip-bg);
-    box-shadow: var(--tip-shadow, 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.65));
+    padding: .5rem;
+    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.08));
+    border-radius: .6rem;
+    background: var(--dark-color-light);
+    box-shadow: var(--tip-shadow, 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.55));
+  }
+  .vm-list-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 4px;
   }
   .vm-group-head {
-    padding: .55rem .8rem .35rem;
+    padding: .5rem .8rem .35rem;
     font-size: 1.05rem;
     font-weight: 700;
     letter-spacing: .06em;
@@ -482,15 +539,21 @@
     color: hsla(var(--white-color-hsl), 0.44);
   }
   .vm-group-head.split {
-    margin-top: .45rem;
-    padding-top: .85rem;
-    border-top: 1px solid hsla(var(--white-color-hsl), 0.07);
+    margin-top: .7rem;
+    padding-top: .5rem;
+  }
+  .vm-list-sheet .vm-group-head {
+    padding: 6px 10px 4px;
+    font-size: 11px;
+  }
+  .vm-list-sheet .vm-group-head.split {
+    margin-top: 10px;
   }
   .vm-row {
     display: grid;
-    grid-template-columns: 4.4rem minmax(0, 1fr) auto;
+    grid-template-columns: 3.8rem minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 1rem;
+    column-gap: .9rem;
     width: 100%;
     min-height: 4.2rem;
     padding: .6rem .85rem;
@@ -498,16 +561,30 @@
     border-radius: var(--base-border-radius, .4rem);
     background: transparent;
     color: hsl(var(--white-color-hsl));
+    outline: none;
     scale: 1 !important;
-    transition: background-color .14s ease;
+    transition: background-color .12s ease;
+  }
+  .vm-row:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .vm-row-sheet {
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    min-height: 48px;
+    padding: 8px 10px;
   }
   @media (hover: hover) {
     .vm-row:hover {
-      background: hsla(var(--white-color-hsl), 0.07);
+      background: hsla(var(--white-color-hsl), 0.06);
     }
   }
+  .vm-row:active {
+    background: hsla(var(--white-color-hsl), 0.08);
+  }
   .vm-row:focus-visible {
-    background: hsla(var(--white-color-hsl), 0.1);
+    background: hsla(var(--white-color-hsl), 0.09);
   }
   .vm-row.active {
     background: var(--gray-color-light);
@@ -515,34 +592,25 @@
   .vm-tag {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 4.4rem;
-    height: 2.3rem;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.78);
+    justify-content: flex-start;
+    color: hsla(var(--white-color-hsl), 0.56);
     font-size: 1.1rem;
     font-weight: 700;
     letter-spacing: .03em;
     font-variant-numeric: tabular-nums;
   }
-  .vm-tag.op {
-    background: var(--gray-color-light);
-    color: hsl(var(--white-color-hsl));
+  .vm-row-sheet .vm-tag {
+    font-size: 12px;
   }
   .vm-row.active .vm-tag {
-    background: hsla(var(--white-color-hsl), 0.16);
     color: hsl(var(--white-color-hsl));
   }
   .vm-play {
-    width: 4.4rem;
-    height: 2.6rem;
-    border-radius: var(--base-border-radius, .4rem);
-    background: var(--dark-color-very-light);
-    color: hsla(var(--white-color-hsl), 0.78);
+    width: 2.4rem;
+    height: 2.4rem;
+    color: hsla(var(--white-color-hsl), 0.58);
   }
   .vm-row.active .vm-play {
-    background: hsla(var(--white-color-hsl), 0.16);
     color: hsl(var(--white-color-hsl));
   }
   .vm-copy {
@@ -556,14 +624,20 @@
     line-height: 1.3;
     color: hsl(var(--white-color-hsl));
   }
+  .vm-row-sheet .vm-title {
+    font-size: 14px;
+  }
   .vm-sub {
     font-size: 1.15rem;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: hsla(var(--white-color-hsl), 0.54);
+  }
+  .vm-row-sheet .vm-sub {
+    font-size: 12px;
   }
   .vm-row.active .vm-sub {
-    color: hsla(var(--white-color-hsl), 0.78);
+    color: hsla(var(--white-color-hsl), 0.76);
   }
   .vm-right {
     display: inline-flex;
@@ -603,11 +677,7 @@
   :global(:root.gamepad-nav) .vm-row:focus .vm-sub {
     color: var(--tv-ink-focus-muted) !important;
   }
-  :global(:root.tv) .vm-row:focus .vm-tag,
-  :global(:root.tv) .vm-row:focus .vm-play,
   :global(:root.tv) .vm-row:focus .vm-badge,
-  :global(:root.gamepad-nav) .vm-row:focus .vm-tag,
-  :global(:root.gamepad-nav) .vm-row:focus .vm-play,
   :global(:root.gamepad-nav) .vm-row:focus .vm-badge {
     background: var(--tv-chip-on-focus-bg) !important;
   }

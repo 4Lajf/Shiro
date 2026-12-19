@@ -71,7 +71,6 @@ export const PLAYER_KEYBIND_CATALOG = Object.freeze([
   { id: 'cycle_aspect', defaultCode: 'KeyY', category: 'Video & Overlays', desc: 'Cycle Zoom / Aspect Ratio' },
   { id: 'deblur', defaultCode: 'KeyA', category: 'Video & Overlays', desc: 'Toggle Video Debanding' },
   { id: 'cycle_shader', defaultCode: 'KeyD', category: 'Video & Overlays', desc: 'Cycle Enhancement Preset (Shift: Compare Original)' },
-  { id: 'quick_actions', defaultCode: 'KeyQ', category: 'Video & Overlays', desc: 'Quick Actions Overlay' },
   { id: 'list', defaultCode: 'KeyI', category: 'Video & Overlays', desc: 'Toggle Playback Stats' },
   { id: 'help_outline', defaultCode: 'Backquote', category: 'Video & Overlays', desc: 'Toggle Keybinds Overlay' }
 ])

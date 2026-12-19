@@ -12,7 +12,7 @@
         <div class='skeloader rounded bg-ske sk-airing' />
       </div>
     {/if}
-    <div class='img w-full rounded skeloader bg-ske mb-5' />
+    <div class='img w-full skeloader bg-ske mb-5' />
     <div class='sk-titles'>
       <div class='skeloader rounded bg-ske sk-title' />
       <div class='skeloader rounded bg-ske sk-title sk-title-short' />
@@ -36,6 +36,7 @@
   .img {
     width: 100%;
     aspect-ratio: 230 / 331;
+    border-radius: var(--media-radius, 0px);
     flex-shrink: 0;
   }
   .item {
@@ -73,7 +74,7 @@
     padding-right: 1.2rem !important;
   }
   :global(:root.tv) .img {
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
 
   /* Android Phone: matches SmallCard.svelte & MissedPosterCard.svelte cover proportions, 0.4rem radius, and 34px/14px text slots. */
@@ -95,7 +96,7 @@
   }
   :global(:root.phone) .img {
     aspect-ratio: 161 / 230;
-    border-radius: 0.4rem !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   @supports not (aspect-ratio: 1) {
     .img {

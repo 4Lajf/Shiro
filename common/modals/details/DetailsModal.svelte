@@ -796,7 +796,7 @@
             <div class='hero d-flex flex-sm-row flex-column align-items-sm-end pb-20 mb-15'>
               <div class='cover d-flex flex-row align-items-sm-end align-items-center justify-content-center mw-full mb-sm-0 mb-20 w-full' style='max-height: 50vh;'>
                 <div class='poster-frame position-relative h-full'>
-                  <SmartImage class='rounded cover-img overflow-hidden h-full w-full' color={staticMedia?.coverImage?.color || 'var(--tertiary-color)'} images={[staticMedia.coverImage?.extraLarge, staticMedia.coverImage?.medium, './no_image_cover.jpg']}/>
+                  <SmartImage class='cover-img overflow-hidden h-full w-full' color={staticMedia?.coverImage?.color || 'var(--tertiary-color)'} images={[staticMedia.coverImage?.extraLarge, staticMedia.coverImage?.medium, './no_image_cover.jpg']}/>
                   <AudioLabel media={liveMedia} viewAnime={true} />
                 </div>
               </div>
@@ -907,7 +907,7 @@
             {#if staticMedia.description}
               <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
               <div
-                class='synopsis-body font-size-16 pt-20 select-all'
+                class='synopsis-body font-size-16 pt-20'
                 class:phone-synopsis-clamp={$phoneLayout && !synopsisExpanded}
                 class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}
                 on:click={openDescriptionLink}
@@ -1123,7 +1123,7 @@
           </div>
         </div>
         <div class='col-lg-5 col-12 d-none d-lg-flex flex-column pl-lg-20 ep-side' bind:this={rightColumn}>
-          <button class='close order pointer z-30 bg-dark-light position-absolute' class:d-none={!episodeList?.length} title='Reverse Episodes' use:click={()=> {episodeOrder = !episodeOrder}}>
+          <button class='close order pointer z-30 bg-dark-light position-absolute' type='button' class:d-none={!episodeList?.length} title='Reverse Episodes' use:click={()=> {episodeOrder = !episodeOrder}}>
             <svelte:component this={episodeOrder ? ArrowDown01 : ArrowUp10} size='2rem' />
           </button>
           <EpisodeList bind:episodeLoad={episodeLoad} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(liveMedia)} {play} />
@@ -1202,7 +1202,8 @@
     mask-image: linear-gradient(to bottom, #000 0%, #000 26%, rgba(0, 0, 0, .5) 60%, transparent 100%);
   }
   .poster-frame {
-    border-radius: var(--base-border-radius, .4rem);
+    border-radius: var(--media-radius, 0px);
+    overflow: hidden;
     box-shadow: 0 0 0 var(--base-border-width, 1px) hsla(var(--white-color-hsl), 0.07), 0 2.4rem 5rem -1.6rem hsla(var(--black-color-hsl), 0.75);
   }
   .details-title {
@@ -1502,7 +1503,7 @@
       }
     }
     .poster-frame {
-      border-radius: var(--base-border-radius, .4rem);
+      border-radius: var(--media-radius, 0px);
       overflow: hidden;
       box-shadow: 0 0 0 1px hsla(var(--white-color-hsl), 0.12), 0 1.2rem 2.8rem -0.6rem hsla(var(--black-color-hsl), 0.85);
     }
@@ -1916,7 +1917,7 @@
   :global(:root.phone) .poster-frame {
     width: 96px;
     height: 138px;
-    border-radius: var(--base-border-radius, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
     overflow: hidden;
     box-shadow: 0 0 0 1px hsla(var(--white-color-hsl), 0.12) !important;
   }

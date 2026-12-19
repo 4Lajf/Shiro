@@ -111,20 +111,21 @@
 
   const artworkLoadedKey = new Map()
   $: reactiveOffline = /offline/i.test($networkStatus || '')
-  function loadArtworkFor (media, jp, offline) {
+  $: showLogos = !$phoneLayout
+  function loadArtworkFor (media, jp, offline, includeLogos = true) {
     const id = media?.id
     if (!id) return
-    const key = `${jp}:${offline}`
+    const key = `${jp}:${offline}:${includeLogos}`
     if (artworkLoadedKey.get(id) === key) return
     artworkLoadedKey.set(id, key)
-    getHeroArtwork(media, { preferJapanese: jp, getMappings: getAniMappings, offline }).then((art) => {
+    getHeroArtwork(media, { preferJapanese: jp, includeLogos, getMappings: getAniMappings, offline }).then((art) => {
       if (destroyed || artworkLoadedKey.get(id) !== key) return
       if (!art) {
         artworkLoadedKey.delete(id)
         return
       }
       artworkById = { ...artworkById, [id]: art }
-      if (art.logo) preloadLogo(art.logo)
+      if (includeLogos && art.logo) preloadLogo(art.logo)
       if (!offline && !art.logo && !art.backdrop && !art.tmdbBackdrop && !art.tvdbBackdrop) {
         artworkLoadedKey.delete(id)
       }
@@ -133,9 +134,9 @@
     })
   }
 
-  // Load current show's TMDB/TVDB logo + 16:9 backdrops and pre-warm all featured spines.
+  // Load current show's TMDB/TVDB logo (desktop/TV only; phone uses plain text titles) + 16:9 backdrops and pre-warm all featured spines.
   $: if (Array.isArray(mediaList) && mediaList.length) {
-    for (const item of mediaList) loadArtworkFor(item, preferJapanese, reactiveOffline)
+    for (const item of mediaList) loadArtworkFor(item, preferJapanese, reactiveOffline, showLogos)
   }
 
   function resolveDisplayedLogo (id, target, primary, alt, ready, failed) {
@@ -152,8 +153,8 @@
 
   $: currentId = currentStatic?.id ?? null
   $: currentArt = currentId ? artworkById[currentId] : null
-  $: primaryLogoUrl = currentArt?.logo && !failedLogos.has(currentArt.logo) ? currentArt.logo : null
-  $: altLogoUrl = currentArt?.altLogo && !failedLogos.has(currentArt.altLogo) ? currentArt.altLogo : null
+  $: primaryLogoUrl = showLogos && currentArt?.logo && !failedLogos.has(currentArt.logo) ? currentArt.logo : null
+  $: altLogoUrl = showLogos && currentArt?.altLogo && !failedLogos.has(currentArt.altLogo) ? currentArt.altLogo : null
   $: if (primaryLogoUrl) preloadLogo(primaryLogoUrl)
   $: if (altLogoUrl) preloadLogo(altLogoUrl)
   $: canToggleLogo = Boolean(primaryLogoUrl && altLogoUrl && primaryLogoUrl !== altLogoUrl)
@@ -517,7 +518,7 @@
   <div class='hero-stagecol cursor-default'>
     {#key currentStatic?.id}
       <div class='hero-stage-anim'>
-      {#if logoUrl}
+      {#if showLogos && logoUrl}
         <div class='hero-logo-slot'>
           {#if canToggleLogo}
             <button data-focus-tier='none'
@@ -531,7 +532,7 @@
               {#key logoUrl}
                 <img
                   class='hero-logo hero-logo-switchable'
-                  style='height: {$phoneLayout ? Math.min(logoHeightRem, 4.2) : logoHeightRem}rem;'
+                  style='height: {logoHeightRem}rem;'
                   src={displayLogoSrc}
                   alt={anilistClient.title(currentStatic)}
                   decoding='sync'
@@ -547,7 +548,7 @@
               <img
                 class='hero-logo cursor-default'
                 data-shiru-tip-place='top'
-                style='height: {$phoneLayout ? Math.min(logoHeightRem, 4.2) : logoHeightRem}rem;'
+                style='height: {logoHeightRem}rem;'
                 src={displayLogoSrc}
                 alt={anilistClient.title(currentStatic)}
                 decoding='sync'

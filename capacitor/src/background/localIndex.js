@@ -13,7 +13,11 @@ const DEFAULT_CONFIG = Object.freeze({
   sourcesUrl: '',
   port: 8787,
   exposeMode: 'local',
-  autoCatchup: true
+  // Low-friction mobile default: serve instant enriched seed hits + on-demand misses + subtle SWR
+  // for RELEASING shows without running 3-minute AniList background scraping sweeps on phone battery/data.
+  // Rolling-window revalidation of older releases belongs to the remote server.
+  autoCatchup: false,
+  autoCatchupExplicit: false
 })
 
 const writePrettyJson = (file, data) => writeJsonAtomic(file, data, { pretty: true })
@@ -40,9 +44,14 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
   const cacheDir = path.join(rootDir, 'cache')
   const seedDir = path.join(rootDir, 'seed')
 
+  const savedConfig = readJsonSafe(configPath) || {}
   let config = {
     ...DEFAULT_CONFIG,
-    ...(readJsonSafe(configPath) || {})
+    ...savedConfig
+  }
+  // Migrate older phone configs that persisted the legacy `autoCatchup: true` default without explicit opt-in.
+  if (config.autoCatchup === true && config.autoCatchupExplicit !== true) {
+    config.autoCatchup = false
   }
   config.port = sanitizePort(config.port, 8787)
   config.exposeMode = sanitizeExposeMode(config.exposeMode)
@@ -85,7 +94,7 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
     port: config.port,
     exposeMode: config.exposeMode,
     sourcesUrl: config.sourcesUrl,
-    autoCatchup: config.autoCatchup !== false,
+    autoCatchup: config.autoCatchup === true,
     getExtensionSnapshot: () => extensionSnapshot,
     buildMiss: requestMissBuild,
     onStatusChange: (status) => {
@@ -152,7 +161,11 @@ export function attachCapacitorLocalIndex (channel, getDataPath = null) {
         }
         if (next.port !== undefined) config.port = sanitizePort(next.port, config.port)
         if (next.exposeMode !== undefined) config.exposeMode = sanitizeExposeMode(next.exposeMode)
-        if (typeof next.autoCatchup === 'boolean') config.autoCatchup = next.autoCatchup
+        if (typeof next.autoCatchup === 'boolean') {
+          config.autoCatchup = next.autoCatchup
+          config.autoCatchupExplicit = true
+          server.setAutoCatchup?.(config.autoCatchup)
+        }
 
         try { writePrettyJson(configPath, config) } catch {}
 

@@ -1,6 +1,7 @@
 import { writable } from 'simple-store-svelte'
 import { proxy } from 'comlink'
 import { LOCAL_INDEX } from '@/modules/bridge.js'
+import { SUPPORTS } from '@/modules/support.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
 import { extensionManager } from '@/modules/extensions/manager.js'
@@ -47,6 +48,9 @@ export const extensionSetupRequest = writable(null)
 let initialized = false
 const promptedThisSession = new Set()
 const pendingEnablePromptKeys = new Set()
+const autoStartInFlight = new Set()
+const lastAutoSeedFailureAt = new Map()
+const AUTO_SEED_RETRY_BACKOFF_MS = 5 * 60_000
 
 export function openExtensionSetup (key, extension, { manual = true } = {}) {
   if (!key || !extension || !getExtensionSetupSpec(extension)) return
@@ -55,6 +59,191 @@ export function openExtensionSetup (key, extension, { manual = true } = {}) {
 
 export function closeExtensionSetup () {
   extensionSetupRequest.set(null)
+}
+
+/**
+ * Automatically start the embedded local index server, begin background seed download if needed,
+ * and wire loopback `indexUrl` (preserving any explicit custom remote server URL) so search
+ * relies on the local index first and only falls back to live search when something goes wrong.
+ *
+ * @param {string} key
+ * @param {any} extension
+ * @param {{ forceSeed?: boolean }} [opts]
+ */
+export async function ensureAutoLocalIndex (key, extension, { forceSeed = false } = {}) {
+  if (!LOCAL_INDEX.supported || !key || !extension) return null
+  const spec = getExtensionSetupSpec(extension)
+  if (!spec?.localIndex) return null
+  if (!settings.value.extensionsNew?.[key]?.enabled) return null
+  if (autoStartInFlight.has(key) && !forceSeed) return localIndexStatus.value
+
+  autoStartInFlight.add(key)
+  try {
+    let st = localIndexStatus.value
+    try {
+      const fresh = await LOCAL_INDEX.getStatus()
+      if (fresh && typeof fresh === 'object') {
+        localIndexStatus.set(fresh)
+        if (fresh.importProgress) localIndexProgress.set(fresh.importProgress)
+        st = fresh
+      }
+    } catch {}
+
+    const cfg = st?.config || {}
+    const safePort = normalizeLocalIndexPort(cfg.port, spec.localIndex.defaultPort || 8787)
+    const exposeMode = cfg.exposeMode || 'local'
+    const currentEntry = settings.value.extensionsNew?.[key] || { enabled: true, settings: {} }
+    const idxKey = spec.localIndex.indexSetting
+    const existingIdx = String(currentEntry.settings?.[idxKey] || '').trim()
+    const hasCustomRemoteServer = Boolean(existingIdx && !isOwnLocalIndexUrl(existingIdx, cfg.port || safePort))
+    const sourcesKey = spec.localIndex.sourcesSetting
+    const sourcesDefault = (extension.settings || []).find((s) => s?.key === sourcesKey)?.default || spec.localIndex.sourcesUrl || ''
+    const sourcesUrl = String(currentEntry.settings?.[sourcesKey] ?? sourcesDefault ?? '').trim()
+
+    // If the user already configured a custom non-loopback index server URL, do NOT boot the
+    // embedded local server or download the ~27 MB seed in the background (stop it if running),
+    // even if Retry (`forceSeed`) was triggered.
+    if (hasCustomRemoteServer) {
+      let nextStatus = st
+      if (st?.running || cfg.enabled === true || st?.seedImporting) {
+        nextStatus = await LOCAL_INDEX.configure({
+          enabled: false,
+          extensionKey: key,
+          indexSetting: idxKey,
+          sourcesUrl,
+          port: safePort,
+          exposeMode,
+          downloadSeed: false,
+          waitForSeed: false
+        }).catch(() => st)
+        if (nextStatus && typeof nextStatus === 'object') {
+          localIndexStatus.set(nextStatus)
+          localIndexProgress.set(nextStatus.importProgress || null)
+        }
+      }
+      settings.update((val) => {
+        const latest = val?.extensionsNew?.[key]
+        if (!latest || !latest.enabled || latest.setupDone === true) return val
+        return {
+          ...val,
+          extensionsNew: {
+            ...val.extensionsNew,
+            [key]: {
+              ...latest,
+              setupDone: true
+            }
+          }
+        }
+      })
+      return nextStatus
+    }
+
+    await syncExtensionToLocalIndex(key, extension).catch(() => {})
+
+    // Re-check live settings after async awaits so we never resurrect a disabled extension or overwrite a custom URL.
+    const latestAfterSync = settings.value.extensionsNew?.[key]
+    if (!latestAfterSync?.enabled) return localIndexStatus.value
+    const latestIdxAfterSync = String(latestAfterSync.settings?.[idxKey] || '').trim()
+    if (latestIdxAfterSync && !isOwnLocalIndexUrl(latestIdxAfterSync, cfg.port || safePort)) return localIndexStatus.value
+
+    let allowAutoSeed = true
+    if (!forceSeed) {
+      const lastFail = lastAutoSeedFailureAt.get(key) || 0
+      if (lastFail && Date.now() - lastFail < AUTO_SEED_RETRY_BACKOFF_MS) allowAutoSeed = false
+      if (allowAutoSeed && SUPPORTS.isAndroid) {
+        try {
+          const { isMeteredCellularAsync } = await import('@/modules/cellularGuard.js')
+          if (await isMeteredCellularAsync()) allowAutoSeed = false
+        } catch {}
+      }
+    } else {
+      lastAutoSeedFailureAt.delete(key)
+    }
+
+    const needsServerStart = !st?.running || cfg.enabled !== true || cfg.extensionKey !== key
+    const needsSeedDownload = forceSeed || (allowAutoSeed && !st?.seedReady && !st?.seedImporting)
+    let nextStatus = st
+
+    if (needsServerStart || needsSeedDownload) {
+      nextStatus = await LOCAL_INDEX.configure({
+        enabled: true,
+        extensionKey: key,
+        indexSetting: idxKey,
+        sourcesUrl,
+        port: safePort,
+        exposeMode,
+        downloadSeed: needsSeedDownload,
+        forceSeed,
+        waitForSeed: false
+      })
+      if (nextStatus && typeof nextStatus === 'object') {
+        localIndexStatus.set(nextStatus)
+        if (nextStatus.importProgress) localIndexProgress.set(nextStatus.importProgress)
+        if (!nextStatus.seedReady && !nextStatus.seedImporting && nextStatus.lastError) {
+          lastAutoSeedFailureAt.set(key, Date.now())
+        }
+      }
+    }
+
+    // Wire loopback indexUrl automatically unless the user explicitly configured a custom non-loopback server
+    // or disabled the extension while awaits were in flight.
+    const targetLocalUrl = nextStatus?.localUrl || `http://127.0.0.1:${safePort}`
+    if (nextStatus?.running && !nextStatus?.error) {
+      let wired = false
+      settings.update((val) => {
+        const latest = val?.extensionsNew?.[key]
+        if (!latest || !latest.enabled) return val
+        const liveIdx = String(latest.settings?.[idxKey] || '').trim()
+        const liveShouldWire = !liveIdx || isOwnLocalIndexUrl(liveIdx, cfg.port || safePort)
+        if (liveShouldWire && liveIdx !== targetLocalUrl) {
+          wired = true
+          return {
+            ...val,
+            extensionsNew: {
+              ...val.extensionsNew,
+              [key]: {
+                ...latest,
+                setupDone: true,
+                settings: {
+                  ...(latest.settings || {}),
+                  [idxKey]: targetLocalUrl
+                }
+              }
+            }
+          }
+        }
+        if (latest.setupDone !== true) {
+          return {
+            ...val,
+            extensionsNew: {
+              ...val.extensionsNew,
+              [key]: {
+                ...latest,
+                setupDone: true
+              }
+            }
+          }
+        }
+        return val
+      })
+      if (wired) await extensionManager.updateExtensionSettings(key)
+    }
+    return nextStatus
+  } catch (err) {
+    debug('ensureAutoLocalIndex failed:', err)
+    return null
+  } finally {
+    autoStartInFlight.delete(key)
+  }
+}
+
+export async function retryLocalIndexDownload () {
+  const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  const extMap = settings.value.extensionsNew || {}
+  const targetKey = localIndexStatus.value?.config?.extensionKey ||
+    Object.keys(available).find((k) => extMap[k]?.enabled && getExtensionSetupSpec(available[k])?.localIndex)
+  if (!targetKey || !available[targetKey]) return null
+  return ensureAutoLocalIndex(targetKey, available[targetKey], { forceSeed: true })
 }
 
 /**
@@ -174,8 +363,11 @@ export async function checkPendingExtensionSetup (preferredKey = '', { onEnable 
     for (const [key, extension] of latestCandidates) {
       if (!onEnable && pendingEnablePromptKeys.has(key)) continue
       const spec = getExtensionSetupSpec(extension)
-      const recheckLocalIndex = onEnable && !!spec?.localIndex && !!LOCAL_INDEX.supported
-      if (!recheckLocalIndex && promptedThisSession.has(key)) continue
+      if (spec?.localIndex && LOCAL_INDEX.supported && latestExtSettings[key]?.enabled) {
+        ensureAutoLocalIndex(key, extension).catch(() => {})
+        continue
+      }
+      if (promptedThisSession.has(key)) continue
       if (shouldPromptExtensionSetup(extension, latestExtSettings[key], {
         onEnable,
         localIndexSupported: !!LOCAL_INDEX.supported,
@@ -208,7 +400,14 @@ export async function initLocalIndexBridge () {
   settings.subscribe((val) => {
     const extMap = val?.extensionsNew || {}
     for (const key of [...lastEnabled]) {
-      if (!extMap[key]?.enabled) lastEnabled.delete(key)
+      if (!extMap[key]?.enabled) {
+        lastEnabled.delete(key)
+        // R3/R432: when the extension that owns the embedded local index is disabled/removed, stop the server.
+        const ownerKey = localIndexStatus.value?.config?.extensionKey
+        if (LOCAL_INDEX.supported && ownerKey && ownerKey === key && (localIndexStatus.value?.running || localIndexStatus.value?.seedImporting)) {
+          stopLocalIndexAndUnwire().catch(() => {})
+        }
+      }
     }
     for (const [key, state] of Object.entries(extMap)) {
       if (state?.enabled && !lastEnabled.has(key)) {
@@ -222,7 +421,10 @@ export async function initLocalIndexBridge () {
     LOCAL_INDEX.onStatus((status) => {
       if (status && typeof status === 'object') {
         localIndexStatus.set(status)
-        if (status.importProgress) localIndexProgress.set(status.importProgress)
+        if (status.importProgress !== undefined) localIndexProgress.set(status.importProgress)
+        if (!status.seedReady && !status.seedImporting && status.lastError && status.config?.extensionKey) {
+          lastAutoSeedFailureAt.set(status.config.extensionKey, Date.now())
+        }
       }
     })
     LOCAL_INDEX.onProgress((progress) => {
@@ -242,15 +444,14 @@ export async function initLocalIndexBridge () {
       debug('failed to fetch initial local index status:', err)
     }
 
-    // Sync any installed extension declaring localIndex metadata whenever active workers change.
+    // Sync and auto-start embedded local index for any enabled extension declaring localIndex metadata.
     extensionManager.activeWorkers.subscribe((workers) => {
       const available = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
       for (const key of Object.keys(workers || {})) {
         const ext = available[key]
         if (ext && getExtensionSetupSpec(ext)?.localIndex) {
-          syncExtensionToLocalIndex(key, ext).catch(() => {})
-        }
-        if (ext && getExtensionSetupSpec(ext)) {
+          ensureAutoLocalIndex(key, ext).catch(() => {})
+        } else if (ext && getExtensionSetupSpec(ext)) {
           checkPendingExtensionSetup(key)
         }
       }

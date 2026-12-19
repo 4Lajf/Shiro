@@ -32,7 +32,7 @@ export function portal (node, enabled = true) {
  * @returns {{ x: number, y: number } | null}
  */
 export function clampMenuPosition (menuEl, menuLayerEl, clientX, clientY, pad = 8) {
-  if (!menuEl || typeof window === 'undefined') return null
+  if (!menuEl?.style || typeof window === 'undefined') return null
   const w = menuEl.offsetWidth || 220
   const h = menuEl.offsetHeight || 200
   let padLeft = pad

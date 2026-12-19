@@ -1,7 +1,7 @@
 <script context='module'>
     import { mediaCache } from '@/modules/cache.js'
     import { click, hoverExit, blurExit } from '@/modules/lib/click.js'
-    import { SquarePen, SquareCheckBig, Play } from 'lucide-svelte'
+    import { SquarePen, Check, Play, Film } from 'lucide-svelte'
     import { SUPPORTS } from '@/modules/support.js'
     import { createListener, isValidNumber } from '@/modules/util.js'
     import { setHash } from '@/modules/anime/animehash.js'
@@ -26,6 +26,8 @@
     $: behind = Helper.hasList() && file?.media?.episode && !Array.isArray(file?.media?.episode) && (file?.media?.episode - 1) >= 1 && ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.status !== 'COMPLETED' && (($mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress || -1) < (file?.media?.episode - 1)))
     $: completed = !notWatching && !behind && file?.media?.episode && ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.status === 'COMPLETED' || ($mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress >= file?.media?.episode))
     $: failed = file?.failed || file?.media?.failed
+    $: hasCover = Boolean(file?.media?.media?.coverImage?.medium || file?.media?.media?.coverImage?.extraLarge)
+    $: showConfirm = !(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))
 
     let prompt = false
     let editTimer = null
@@ -88,34 +90,40 @@
     }
 </script>
 
-<div class='file-item shadow-lg position-relative d-flex align-items-center mx-20 my-5 p-5 scale {$$restProps.class}' class:pointer={!playing} role='button' tabindex='0' use:blurExit={ () => { if (prompt) setTimeout(() => { prompt = false }) }} use:hoverExit={() => { if (prompt) setTimeout(() => { prompt = false }) }} use:click={() => { if (!behind || prompt || (!playing && !file?.media?.media)) { prompt = false; if (!playing) { modal.close(modal.FILE_MANAGER); playFile(file) } } else if (!playing) { prompt = true } } } class:not-reactive={!$reactive || playing} class:behind={(behind && !notWatching)} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed}>
-    <div class='position-absolute top-0 left-0 w-full h-full'>
-        <SmartImage class='img-cover w-full h-full' images={[file?.media?.media?.bannerImage]} style='border-radius: .75rem;'/>
-        <div class='position-absolute rounded-5 opacity-transition-hack' style='background: var(--notification-card-gradient)' />
+<div class='file-item position-relative d-flex align-items-center {$$restProps.class}' class:pointer={!playing} class:is-playing={playing} role='button' tabindex='0' use:blurExit={ () => { if (prompt) setTimeout(() => { prompt = false }) }} use:hoverExit={() => { if (prompt) setTimeout(() => { prompt = false }) }} use:click={() => { if (!behind || prompt || (!playing && !file?.media?.media)) { prompt = false; if (!playing) { modal.close(modal.FILE_MANAGER); playFile(file) } } else if (!playing) { prompt = true } } } class:not-reactive={!$reactive || playing} class:behind={(behind && !notWatching)} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed}>
+    {#if file?.media?.media?.bannerImage}
+      <div class='position-absolute top-0 left-0 w-full h-full file-bg-wrap overflow-hidden pointer-events-none'>
+          <SmartImage class='img-cover w-full h-full file-bg-img' images={[file?.media?.media?.bannerImage]} />
+          <div class='position-absolute top-0 left-0 w-full h-full file-bg-grad' />
+      </div>
+    {/if}
+    <div class='file-cover d-flex justify-content-center align-items-center overflow-hidden flex-shrink-0 z-10'>
+        {#if hasCover}
+          <SmartImage class='w-full h-full' images={[file?.media?.media?.coverImage?.medium, file?.media?.media?.coverImage?.extraLarge]} color={file?.media?.media?.coverImage?.color || 'var(--dark-color-very-light)'} style='width: 100%; height: 100%; object-fit: cover; object-position: center;'/>
+        {:else}
+          <Film size='2.2rem' strokeWidth='1.8' class='file-cover-placeholder-icon' />
+        {/if}
     </div>
-    <div class='rounded-5 d-flex justify-content-center align-items-center overflow-hidden mr-10 z-10 file-icon-container'>
-        <SmartImage class='rounded-5 w-auto' images={[file?.media?.media?.coverImage?.medium, file?.media?.media?.coverImage?.extraLarge, (!file?.media?.media ? './404_cover.jpg' : './no_image_cover.jpg')]} color={file?.media?.media?.coverImage?.color || 'var(--tertiary-color)'} style='height: 100%; object-fit: cover; object-position: center;'/>
-    </div>
-    <div class='file-content z-10 w-full mw-0'>
+    <div class='file-content z-10 flex-1 mw-0'>
         <div class='d-flex align-items-start gap-5'>
-            <p class='file-title overflow-hidden font-weight-bold my-0 mt-5 mr-5 font-scale-18 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
-            <button type='button' tabindex='-1' class='position-absolute f-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {file?.locked || file?.media?.locked || !episode?.length ? `w-50` : `w-90`}' use:click={() => {}}/>
-            {#if !(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))}
-              <button type='button' class='ml-auto verify-btn ui-btn ui-btn-ghost ui-btn-icon mr-5 z-1 flex-shrink-0' title='Confirm' aria-label='Confirm show' use:click={() => { prompt = false; verifySeries() } }><SquareCheckBig color='var(--tertiary-color)' size='1.7rem' strokeWidth='3'/></button>
-            {/if}
-            <button type='button' class='edit-btn ui-btn ui-btn-ghost ui-btn-icon z-1 flex-shrink-0' class:ml-auto={!(!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1)))} title='Change' aria-label='Change show' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.7rem' strokeWidth='3'/></button>
+            <p class='file-title overflow-hidden font-weight-bold my-0 flex-1 mw-0 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || '-'}{/if}</p>
+            <div class='file-actions d-flex align-items-center flex-shrink-0'>
+                {#if showConfirm}
+                  <button type='button' class='verify-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Confirm match' aria-label='Confirm show' use:click={() => { prompt = false; verifySeries() } }><Check size='1.6rem' strokeWidth='2.5'/></button>
+                {/if}
+                <button type='button' class='edit-btn ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon flex-shrink-0' title='Change show' aria-label='Change show' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.55rem' strokeWidth='2.2'/></button>
+            </div>
         </div>
-        <p class='font-scale-12 my-5 text-muted text-break-word overflow-hidden line-2' title={file?.name || undefined} data-tip-overflow>{file?.name || '-'}</p>
-        <div class='d-flex align-items-center flex-wrap mt-5 file-badges'>
-            {#if playing}<span class='badge border-0 text-dark bg-duodenary'>Now Playing</span>{/if}
-            {#if file?.locked || file?.media?.locked}<span class='badge border-0 text-white bg-success' class:ml-5={playing}>Set by you</span>{/if}
-            {#if failed}<span class='badge border-0 text-white bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Show not recognised from the file name'>Not recognised</span>{/if}
+        <p class='file-name my-0 text-muted text-truncate' title={file?.name || undefined} data-tip-overflow>{file?.name || '-'}</p>
+        <div class='d-flex align-items-center flex-wrap file-badges'>
+            {#if playing}<span class='ui-chip file-chip file-chip-playing'>Now Playing</span>{/if}
+            {#if file?.locked || file?.media?.locked}<span class='ui-chip file-chip file-chip-verified'>Set by you</span>{/if}
+            {#if failed}<span class='ui-chip file-chip file-chip-danger' title='Show not recognised from the file name'>Not recognised</span>{/if}
             {#if file?.media?.media?.format === 'MOVIE' && (file?.media?.media?.episodes ?? 0) <= 1}
-                <span class='badge border-0 text-dark bg-undenary h-27 mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>Movie</span>
+                <span class='ui-chip file-chip file-chip-neutral ml-auto'>Movie</span>
             {:else if episode && (file?.media?.media?.episodes !== 1 || episode !== 1) || episode === 0 || file?.media?.media?.episodes > 1 || (!file?.media?.media && failed)}
-                <span class='badge border-0 text-dark bg-undenary mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>
-                    <span class='mr-5'>Episode</span>
-                    <button type='button' tabindex='-1' class='position-absolute f-safe-area bottom-0 right-0 h-40 bg-transparent border-0 shadow-none not-reactive z-1' style='margin-bottom: -.5rem; margin-right: -1rem; width: calc(5.5rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important' use:click={() => {}}/>
+                <span class='file-episode-control ml-auto'>
+                    <span class='file-episode-label'>Ep</span>
                     <input
                         type='text'
                         inputmode='text'
@@ -136,25 +144,23 @@
                             updateEpisode(file, event)
                           }
                         }}
-                        class='episode-input input form-control h-20 text-left text-truncate font-weight-semi-bold font-size-12 justify-content-center z-1'
-                        class:text-white={failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1}
-                        class:text-dark={!(failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1)}
-                        style='background-color: {failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1 ? `var(--danger-fill)` : `var(--undenary-color-dim)`}; width: calc(1.8rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important'
+                        class='episode-input text-center text-truncate font-weight-semi-bold'
+                        class:is-missing={failed && !episode && episode !== 0 && file?.media?.media?.episodes > 1}
+                        style='width: calc(2.4rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .75}rem)'
                         aria-label='Episode'/>
                 </span>
             {/if}
         </div>
-      <div class='position-absolute bd-highlight rounded-5 opacity-transition-hack' class:playing={playing} style='left: -.6rem;' />
     </div>
-    <div class='prompt position-absolute w-full h-full z-40 d-flex flex-column align-items-center' class:visible={prompt} class:invisible={!prompt}>
-        <p class='mx-20 font-scale-20 text-white text-center mt-auto mb-0'>
+    <div class='prompt position-absolute w-full h-full z-40 d-flex flex-column align-items-center justify-content-center' class:visible={prompt} class:invisible={!prompt}>
+        <p class='mx-20 font-scale-18 text-white text-center mb-0'>
             {#if !$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}
                 You haven't watched any episodes yet
             {:else}
                 You're at <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
             {/if}
         </p>
-        <button type='button' class='cnt-button ui-btn ui-btn-primary ui-btn-lg w-250 h-33 font-scale-16 mt-10 mb-auto' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
+        <button type='button' class='cnt-button ui-btn ui-btn-primary ui-btn-sm mt-10' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
             <Play fill='currentColor' size='1.4rem' />
             <span>Continue anyway</span>
         </button>
@@ -162,71 +168,162 @@
 </div>
 
 <style>
-    .h-27 {
-        height: 2.7rem !important
-    }
-    .h-33 {
-        height: 3.3rem !important;
-    }
-    .scale {
-        transition: transform 0.2s ease;
-    }
-    .scale:hover{
-        transform: scale(1.025);
-    }
-    .playing {
-        border: 0;
-        background-color: hsla(var(--white-color-hsl), 0.08);
-    }
-    .file-badges {
-        gap: 0.4rem;
-    }
     .file-item {
+        gap: 1.2rem;
+        padding: 1rem 1.2rem;
         background-color: var(--dark-color-light);
+        border: 0;
         border-radius: var(--base-border-radius, 0.4rem);
+        transition: background-color 0.14s ease;
     }
-    :global(:root.phone:not(.tv)) .file-item {
-        margin-left: 10px !important;
-        margin-right: 10px !important;
+    .file-item.is-playing {
+        background-color: var(--dark-color-very-light);
     }
-    :global(:root.phone:not(.tv)) .verify-btn,
-    :global(:root.phone:not(.tv)) .edit-btn {
-        width: 36px;
-        height: 36px;
-        min-height: 36px;
+    @media (hover: hover) and (pointer: fine) {
+        .file-item:hover:not(.not-reactive) {
+            background-color: var(--gray-color-light);
+        }
     }
-    :global(:root.phone:not(.tv)) .episode-input {
-        height: var(--phone-touch-min, 36px) !important;
-        min-height: var(--phone-touch-min, 36px) !important;
-        font-size: 13px !important;
+    .file-bg-wrap {
+        border-radius: var(--base-border-radius, 0.4rem);
+        opacity: 0.22;
     }
-    :global(:root.phone:not(.tv)) .cnt-button {
-        min-height: 36px !important;
-        height: auto !important;
-        max-width: calc(100% - 20px);
+    .file-bg-grad {
+        background: linear-gradient(90deg, hsla(var(--dark-color-light-hsl), 0.96) 15%, hsla(var(--dark-color-light-hsl), 0.72) 100%);
+    }
+    .file-cover {
+        width: 5.4rem;
+        height: 7.4rem;
+        border-radius: var(--media-radius, 0px);
+        background-color: var(--dark-color-very-light);
+        color: var(--ink-muted);
+    }
+    .file-item.is-playing .file-cover {
+        background-color: var(--dark-color);
+    }
+    .file-content {
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
     }
     .file-title {
         display: -webkit-box;
         -webkit-box-orient: vertical;
         text-overflow: ellipsis;
         word-wrap: break-word;
+        font-size: 1.5rem;
+        color: var(--ink-strong);
+    }
+    .file-name {
+        font-size: 1.2rem;
+        line-height: 1.3;
+    }
+    .file-actions {
+        gap: 0.45rem;
+    }
+    .file-badges {
+        gap: 0.5rem;
+        margin-top: 0.25rem;
+    }
+    .file-chip {
+        min-height: 2.4rem;
+        padding: 0.2rem 0.75rem;
+        font-size: 1.15rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        border: 0;
+        border-radius: var(--base-border-radius, 0.4rem);
+    }
+    .file-chip-playing {
+        background: hsla(var(--white-color-hsl), 0.12);
+        color: hsl(var(--white-color-hsl));
+    }
+    .file-chip-verified {
+        background: hsla(var(--completed-hsl), 0.16);
+        color: var(--completed-color);
+    }
+    .file-chip-danger {
+        background: var(--danger-fill-soft);
+        color: var(--danger-ink);
+    }
+    .file-chip-neutral {
+        background: hsla(var(--white-color-hsl), 0.08);
+        color: var(--ink-body);
+    }
+    .file-episode-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.25rem 0.3rem 0.25rem 0.8rem;
+        border-radius: var(--base-border-radius, 0.4rem);
+        background: hsla(var(--white-color-hsl), 0.06);
+        color: var(--ink-muted);
+        font-size: 1.2rem;
+        font-weight: 600;
+    }
+    .file-episode-label {
+        line-height: 1;
+    }
+    .episode-input {
+        height: 2.4rem;
+        padding: 0 0.5rem;
+        background-color: var(--dark-color);
+        color: hsl(var(--white-color-hsl));
+        border: 1px solid hsla(var(--white-color-hsl), 0.1);
+        border-radius: calc(var(--base-border-radius, 0.4rem) - 0.1rem);
+        font-size: 1.25rem;
+        font-variant-numeric: tabular-nums;
+        outline: none;
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+    .episode-input:focus {
+        border-color: var(--hairline-focus);
+        background-color: var(--dark-color-dark);
+    }
+    .episode-input.is-missing {
+        background-color: var(--danger-fill-soft);
+        border-color: hsla(var(--danger-fill-hsl), 0.45);
+        color: var(--danger-ink);
+    }
+    :global(:root.phone:not(.tv)) .file-item {
+        padding: 10px 12px;
+        gap: 10px;
+    }
+    :global(:root.phone:not(.tv)) .file-cover {
+        width: 48px;
+        height: 66px;
+    }
+    :global(:root.phone:not(.tv)) .file-title {
+        font-size: 14px;
+    }
+    :global(:root.phone:not(.tv)) .file-name {
+        font-size: 12px;
+    }
+    :global(:root.phone:not(.tv)) .verify-btn,
+    :global(:root.phone:not(.tv)) .edit-btn {
+        width: var(--phone-touch-min, 36px);
+        height: var(--phone-touch-min, 36px);
+        min-height: var(--phone-touch-min, 36px);
+    }
+    :global(:root.phone:not(.tv)) .episode-input {
+        height: 30px;
+        min-height: 30px;
+        font-size: 13px;
     }
     .line-clamp-1 {
-        line-height: 1.4;
+        line-height: 1.35;
         -webkit-line-clamp: 1;
     }
     .line-clamp-2 {
-        line-height: 1.2;
+        line-height: 1.25;
         -webkit-line-clamp: 2;
     }
-    .file-icon-container {
-        width: 6rem !important;
-        height: 8rem !important;
-    }
     .prompt {
-        margin-left: -.9rem !important;
-        width: 100.6% !important;
-        border-radius: .62rem;
-        background-color: hsla(var(--black-color-hsl), 0.8) !important;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        border-radius: var(--base-border-radius, 0.4rem);
+        background-color: hsla(var(--black-color-hsl), 0.84);
     }
 </style>

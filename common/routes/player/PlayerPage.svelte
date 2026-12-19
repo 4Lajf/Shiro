@@ -777,7 +777,7 @@
 
   export let miniplayer = false
   $: viewAnime = $modal[modal.ANIME_DETAILS]
-  // Not while a Watch Together or Syncplay panel or Quick Actions / Episode Drawer / Series Rating / TV Remote overlay is open: arrows move controls, not seek.
+  // Not while a Watch Together or Syncplay panel or Episode Drawer / Series Rating / TV Remote overlay is open: arrows move controls, not seek.
   let moreMenuOpen = false
   let audioMenuOpen = false
   let videoMenuOpen = false
@@ -796,7 +796,7 @@
     }
   }
 
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !quickActionsOpen && !episodeDrawerOpen && !seriesRateOpen && !clipRecorderOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && !playerMenuOpen && !episodeDrawerOpen && !seriesRateOpen && !clipRecorderOpen && !upNextVisible && !tvCompatBanner && !$tvRemoteOpen && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -850,7 +850,6 @@
   let compareOriginalShader = false
   let activeAudioNormEffective = 'off'
   let touchLocked = false
-  let quickActionsOpen = false
   let episodeDrawerOpen = false
   let drawerTab = 'episodes'
   let seriesRateOpen = false
@@ -1135,7 +1134,7 @@
         if (SUPPORTS.isPhone) ANDROID.showStatusBar()
         else ANDROID.hideStatusBar()
       }
-      if (orientationLockable) screen.orientation.unlock()
+      if (orientationLockable) { try { screen.orientation?.unlock?.() } catch {} }
     }
     syncAndroidViewport()
     if (SUPPORTS.isAndroid) {
@@ -1324,7 +1323,7 @@
   }
 
   async function setCurrent (file, launchExternal = false) {
-    if ((externalPlayback || launchExternal) && document.fullscreenElement) document.exitFullscreen()
+    if ((externalPlayback || launchExternal) && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {})
     const useExternal = !syncplayActive && (settings.value.enableExternal || launchExternal)
     launchedExternal = !syncplayActive && launchExternal
     if (!externalPlayback && !launchedExternal) {
@@ -2169,7 +2168,6 @@
   })()
 
   function openPlayerDrawer (tab = 'episodes') {
-    quickActionsOpen = false
     drawerTab = tab === 'chapters' && orderedChapters.length ? 'chapters' : (drawerEpisodes.length ? 'episodes' : 'chapters')
     episodeDrawerOpen = true
   }
@@ -2226,7 +2224,6 @@
     seriesRateHover = 0
     seriesRateSaving = false
     nextSequelMedia = null
-    quickActionsOpen = false
     episodeDrawerOpen = false
     seriesRateOpen = true
     immersed = false
@@ -2449,7 +2446,6 @@
       clipEndSec = Math.min(maxDur, Math.max(1, live))
       clipStartSec = Math.max(0, Number((clipEndSec - 10).toFixed(2)))
     }
-    quickActionsOpen = false
     episodeDrawerOpen = false
     seriesRateOpen = false
     clipRecorderOpen = true
@@ -2481,7 +2477,6 @@
       clipLiveStartSec = null
       clipStartSec = Number(start.toFixed(2))
       clipEndSec = Number(Math.max(start + 1, end).toFixed(2))
-      quickActionsOpen = false
       episodeDrawerOpen = false
       seriesRateOpen = false
       clipRecorderOpen = true
@@ -2951,7 +2946,10 @@
     volume.handleWheel(event, engine, media)
   }
   function toggleFullscreen () {
-    if (!externalPlayback) document.fullscreenElement ? document.exitFullscreen() : document.querySelector('.content-wrapper').requestFullscreen()
+    if (!externalPlayback) {
+      const p = document.fullscreenElement ? document.exitFullscreen?.() : document.querySelector('.content-wrapper')?.requestFullscreen?.()
+      p?.catch?.(() => {})
+    }
   }
   function skip (isAuto = false) {
     const liveTime = getEffectiveTime()
@@ -3398,16 +3396,6 @@
       id: 'ab_loop',
       desc: 'Cycle A-B Loop'
     },
-    KeyQ: {
-      fn: () => { if (!viewAnime && !externalPlayback) quickActionsOpen = !quickActionsOpen },
-      id: 'quick_actions',
-      desc: 'Quick Actions Overlay'
-    },
-    ContextMenu: {
-      fn: () => { if (!viewAnime && !externalPlayback) quickActionsOpen = !quickActionsOpen },
-      id: 'tv_menu_quick',
-      desc: 'Quick Actions (Menu Key)'
-    },
     MediaTrackNext: {
       fn: () => !viewAnime && playNext(),
       id: 'tv_next',
@@ -3477,7 +3465,7 @@
     ArrowUp: {
       fn: e => {
         if (viewAnime) return
-        if (SUPPORTS.isTV && immersed && !quickActionsOpen && !externalPlayback) {
+        if (SUPPORTS.isTV && immersed && !externalPlayback) {
           e.stopImmediatePropagation()
           e.preventDefault()
           immersed = false
@@ -3496,11 +3484,11 @@
     ArrowDown: {
       fn: e => {
         if (viewAnime) return
-        if (SUPPORTS.isTV && immersed && !quickActionsOpen && !externalPlayback) {
+        if (SUPPORTS.isTV && immersed && !externalPlayback) {
           e.stopImmediatePropagation()
           e.preventDefault()
-          quickActionsOpen = true
           immersed = false
+          resetImmerse()
           return
         }
         e.stopImmediatePropagation()
@@ -3557,14 +3545,8 @@
     }
   }, binds)
 
-  function closeQuickActions () {
-    if (!quickActionsOpen) return
-    quickActionsOpen = false
-    resetImmerse()
-  }
-
   function immersePlayer () {
-    if (emptyWatchStage || playerMenuOpen || quickActionsOpen || episodeDrawerOpen || seriesRateOpen || clipRecorderOpen || upNextVisible || tvCompatBanner) return
+    if (emptyWatchStage || playerMenuOpen || episodeDrawerOpen || seriesRateOpen || clipRecorderOpen || upNextVisible || tvCompatBanner) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -3671,25 +3653,47 @@
     })
   }
 
+  function setAndroidNativeMiniClass (on) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('android-native-mini-visible', Boolean(on))
+    }
+  }
+
+  function expandFromMini () {
+    if (modal.exists(modal.ANIME_DETAILS)) modal.close(modal.ANIME_DETAILS)
+    if (modal.exists(modal.TORRENT_MENU)) modal.close(modal.TORRENT_MENU)
+    page.navigateTo(page.PLAYER)
+  }
+
+  function closeFromMini () {
+    unload(null, null, true)
+    onSyncplayPlayerUnload()
+    if ($page === page.PLAYER) page.navigateTo(page.HOME)
+  }
+
   function syncAndroidViewport () {
     if (!SUPPORTS.isAndroid || !engineMounted) return
     const hasVideo = Boolean(src) && !externalPlayback && !emptyWatchStage
     const inPiP = $pictureInPicture
     if (!hasVideo) {
+      setAndroidNativeMiniClass(false)
       engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'full', cornerRadius: 0 })
       return
     }
     if (inPiP) {
+      setAndroidNativeMiniClass(false)
       engine.setViewport({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, visible: true, mode: 'pip', cornerRadius: 0 })
       return
     }
     if (miniplayer) {
       if (SUPPORTS.isTV || miniplayerShelved || !viewportEl) {
+        setAndroidNativeMiniClass(false)
         engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'mini', cornerRadius: 10 })
         return
       }
       const rect = viewportEl.getBoundingClientRect()
       const visible = rect.width > 4 && rect.height > 4 && !container?.closest?.('.invisible')
+      setAndroidNativeMiniClass(visible)
       engine.setViewport({
         x: rect.left,
         y: rect.top,
@@ -3701,6 +3705,7 @@
       })
       return
     }
+    setAndroidNativeMiniClass(false)
     const onPlayer = $page === page.PLAYER && !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER]
     if (!onPlayer || !viewportEl) {
       engine.setViewport({ x: 0, y: 0, width: 0, height: 0, visible: false, mode: 'full', cornerRadius: 0 })
@@ -4195,8 +4200,8 @@
       else if (command === 'subtitles') cycleSubtitles()
       else if (command === 'audioTrack') cycleAudioTrack()
       else if (command === 'menu') {
-        if (quickActionsOpen) closeQuickActions()
-        else quickActionsOpen = true
+        immersed = false
+        resetImmerse()
       }
     })
     const onOverlayEscape = (e) => {
@@ -4220,14 +4225,9 @@
         closeEpisodeDrawer()
         return
       }
-      if (quickActionsOpen && (e.key === 'Escape' || (!inEditable && e.code === 'KeyQ') || e.key === 'ContextMenu')) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        closeQuickActions()
-      }
     }
     window.addEventListener('keydown', onOverlayEscape, true)
-    const unregQuickActionsBack = registerBackOverlay(() => {
+    const unregOverlayBack = registerBackOverlay(() => {
       if (clipRecorderOpen) {
         closeClipRecorder()
         return true
@@ -4238,10 +4238,6 @@
       }
       if (episodeDrawerOpen) {
         closeEpisodeDrawer()
-        return true
-      }
-      if (quickActionsOpen) {
-        closeQuickActions()
         return true
       }
       if (lobbyPanelOpen) {
@@ -4269,7 +4265,7 @@
       unsubClipProgress?.()
       window.removeEventListener('keydown', onOverlayEscape, true)
       window.removeEventListener('keydown', onPlayerActivityKeydown)
-      unregQuickActionsBack()
+      unregOverlayBack()
       clearInterval(healthInterval)
       clearUpNext()
       clearSleepTimer()
@@ -4282,6 +4278,7 @@
       viewportResizeObserver?.disconnect()
       window.removeEventListener('shiru-miniplayer-layout', syncAndroidViewport)
       window.removeEventListener('resize', syncAndroidViewport)
+      setAndroidNativeMiniClass(false)
       clearTimeout(gestureOsdTimer)
       clearTimeout(brightnessHudTimer)
       clearTimeout(seekFeedbackTimer)
@@ -4341,9 +4338,11 @@
     use:thumbnails={{ engine, current, safeduration, externalPlayback, buffer }}>
     <canvas id='shiru-mpv-canvas' class='mpv-canvas w-full h-full' class:d-none={SUPPORTS.isAndroid} />
   </div>
-  <div class='buffering-position position-absolute top-0 left-0 w-full h-full d-none align-items-center justify-content-center pointer-events-none z-10' class:d-flex={SUPPORTS.isAndroid && $pictureInPicture}>
-    <div class='bufferingDisplay'><Spinner size='48px' /></div>
-  </div>
+  {#if !miniplayer || !miniplayerShelved}
+    <div class='buffering-position position-absolute top-0 left-0 w-full h-full d-flex align-items-center justify-content-center pointer-events-none z-10'>
+      <div class='bufferingDisplay'><Spinner size='48px' /></div>
+    </div>
+  {/if}
   <Stats {engine} {paused} {miniplayer} {current} {playableFiles} {playFile} />
   <SyncplayOverlay mode='osd' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
   <ManagerModal playing={current} files={playableFiles} {playFile} />
@@ -4537,6 +4536,9 @@
       {/if}
     </div>
   {/if}
+  {#if !miniplayer || !miniplayerShelved}
+    <span class='player-osd-pill position-absolute pointer-events-none' class:transparent={!gestureOsdVisible || !gestureOsdText} role='status' aria-live='polite'>{gestureOsdText}</span>
+  {/if}
   <div bind:this={topBarEl} class='top z-40 top-bar-grid' class:has-top-title={$settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)} class:player-menu-open={playerMenuOpen}>
     {#if $settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)}
       <div class='stats pl-20 top-title-slot mw-0'>
@@ -4648,8 +4650,25 @@
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
     <span class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' title='Rewind' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={rewind}><Rewind size='3rem' /></span>
-    <!-- miniplayer buttons (on Android phones/tablets they live in Miniplayer.svelte's footer below the native TextureView) -->
-    {#if miniplayer && !miniplayerShelved && !SUPPORTS.isAndroid}
+    <!-- miniplayer buttons (on Android phones/tablets native MiniPipContainer provides controls once video attaches; while loading before src attaches, provide a tap-to-expand + close shield so touches never click through) -->
+    {#if miniplayer && !miniplayerShelved && SUPPORTS.isAndroid && !SUPPORTS.isTV && !src}
+      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+      <div
+        class='position-absolute top-0 left-0 w-full h-full z-20 android-mini-loading-shield'
+        on:pointerdown|stopPropagation
+        on:click|stopPropagation={expandFromMini}
+      >
+        <button
+          type='button'
+          class='position-absolute top-0 right-0 android-mini-loading-close d-flex align-items-center justify-content-center border-0 text-white'
+          aria-label='Close miniplayer'
+          on:pointerdown|stopPropagation
+          on:click|stopPropagation={closeFromMini}
+        >
+          <X size='16' strokeWidth='2.5' />
+        </button>
+      </div>
+    {:else if miniplayer && !miniplayerShelved && !SUPPORTS.isAndroid}
       <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-minimize ctrl mr-40' title='Minimize' data-name='playPause' use:click={() => (playPage.set(!playPage.value))}>
         <Minus size='1.9rem' strokeWidth='3'/>
       </span>
@@ -4659,14 +4678,13 @@
     {/if}
     {#if !miniplayer || !miniplayerShelved}
       <div class='d-flex align-items-center position-relative' class:mb-50={!miniplayer} style='width: 100%;'>
-        <div class='position-absolute bufferingDisplay' style='left: 50%; margin-left: -2.5rem;' class:d-none={SUPPORTS.isAndroid && $pictureInPicture}><Spinner size='48px' /></div>
         <!-- Previous, Play and Next hide under a prompt that covers them: the remote stopped on them unseen (review of 4 Dec). -->
         <span class='icon ctrl middle-prev-btn position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='{hasLast ? `Last` : `No Previous Episode`}' data-name='playPause' disabled={!hasLast || null} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playLast}>
           <SkipBack size='3rem' fill='currentColor' />
         </span>
         <!-- On a TV the big Play shows its name when the remote reaches it, like Last and Next beside it (review of 4 Dec); a mouse sees no
              new hover text. -->
-        <span class='icon ctrl position-absolute rounded-10 text-white' data-name='playPause' style='left: 50%; margin-left: -3rem;' title={SUPPORTS.isTV ? 'Play/Pause' : undefined} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playPause}>
+        <span class='icon ctrl middle-play-btn position-absolute rounded-10 text-white' data-name='playPause' style='left: 50%; margin-left: -3rem;' title={SUPPORTS.isTV ? 'Play/Pause' : undefined} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playPause}>
           {#if ended}
             <RotateCw size='3rem' />
           {:else}
@@ -4677,9 +4695,8 @@
             {/if}
           {/if}
         </span>
-        <span class='ui-volume position-absolute z-10 font-weight-bold font-scale-40 rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$volume.visible} class:text-white={$volume.boosted || !$volume.boostCount} class:boosting={!$volume.boosted && $volume.boostCount} class:muted={$volume.level === 0}>{$volume.text}</span>
-        <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!$holdSpeed}>{$holdSpeed || lastHoldSpeedText}</span>
-        <span class='position-absolute z-10 font-weight-bold font-scale-34 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible || !gestureOsdText}>{gestureOsdText}</span>
+        <span class='ui-volume player-hud-badge position-absolute z-10 font-weight-bold pointer-events-none' class:transparent={!$volume.visible || !$volume.text} class:text-white={$volume.boosted || !$volume.boostCount} class:boosting={!$volume.boosted && $volume.boostCount} class:muted={$volume.level === 0}>{$volume.text}</span>
+        <span class='playback-rate-display player-hud-badge position-absolute z-10 font-weight-bold text-white pointer-events-none' class:transparent={!$holdSpeed}>{$holdSpeed || lastHoldSpeedText}</span>
         <span class='seek-feedback-pill position-absolute z-10 pointer-events-none bg-blur rounded-10 font-weight-bold text-white' class:seek-left={seekFeedbackSide === 'left'} class:seek-right={seekFeedbackSide === 'right'} class:transparent={!seekFeedbackVisible || !seekFeedbackText}>
           {seekFeedbackText}
         </span>
@@ -4824,11 +4841,6 @@
           <Milestone size='2.2rem' strokeWidth={2.2} />
         </span>
       {/if}
-      {#if !externalPlayback && !miniplayer && !$phoneLayout}
-        <span class='icon text-white ctrl d-flex align-items-center h-full phone-compact-hide' title='Quick Actions [Q]' use:click={() => { if (quickActionsOpen) closeQuickActions(); else { episodeDrawerOpen = false; quickActionsOpen = true } }}>
-          <SlidersVertical size='2.2rem' strokeWidth={2.2} />
-        </span>
-      {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
       <span class='icon text-white ctrl d-flex align-items-center keybinds' title='Keybinds [`]' use:click={() => (showKeybinds = true)}>
         <Keyboard size='2.5rem' strokeWidth={2.5} />
@@ -4844,7 +4856,7 @@
         </span>
       {/if}
       {#if audioTracks.length && !externalPlayback}
-        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
+        <NestedDropdown bind:isOpen={audioMenuOpen} title='Audio' direction='top' compact={$phoneLayout} fixedWidth simpleTransition panelWidth={$phoneLayout ? 25 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
           {
             icon: Settings,
             label: 'Options',
@@ -4865,7 +4877,7 @@
         </NestedDropdown>
       {/if}
       {#if videoTracks.length > 1 && !externalPlayback}
-        <NestedDropdown bind:isOpen={videoMenuOpen} title='Video Tracks' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={videoTracks.map((track, i, list) => ({
+        <NestedDropdown bind:isOpen={videoMenuOpen} title='Video Tracks' direction='top' compact={$phoneLayout} fixedWidth simpleTransition panelWidth={$phoneLayout ? 25 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={videoTracks.map((track, i, list) => ({
           label: trackLabelAt(list, i, 'language', 'label'),
           value: track.selected ? '✓' : undefined,
           valueCSS: 'text-white font-size-18 font-weight-very-bold',
@@ -4877,7 +4889,7 @@
         </NestedDropdown>
       {/if}
       {#if subTracks.length && !externalPlayback}
-        <NestedDropdown bind:isOpen={subMenuOpen} title='Subtitles/CC' direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 3} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
+        <NestedDropdown bind:isOpen={subMenuOpen} title='Subtitles/CC' direction='top' compact={$phoneLayout} fixedWidth simpleTransition panelWidth={$phoneLayout ? 25 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 3} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} items={[
             {
               icon: Settings,
               label: 'Options',
@@ -5069,7 +5081,7 @@
         </NestedDropdown>
       {/if}
       <!-- Grouped Player Settings menu (Video, Audio, Playback, Tools) instead of a 17-item flat list. -->
-      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' compact={$phoneLayout} panelWidth={$phoneLayout ? 36 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} triggerTitle='Player Settings' items={[
+      <NestedDropdown bind:isOpen={moreMenuOpen} direction='top' compact={$phoneLayout} fixedWidth simpleTransition panelWidth={$phoneLayout ? 25 : 30} panelHeight={$phoneLayout ? 34 : 42} panelHeightPadding={$phoneLayout ? 2 : 5} panelColor='var(--dm-dropdown-menu-bg-color)' containerEl={container} triggerTitle='Player Settings' items={[
           ...(!externalPlayback ? [{
             icon: Sparkles,
             label: 'Video',
@@ -5086,9 +5098,10 @@
                     valueCSS: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === preset.id ? 'text-white font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
                     onSelect: () => selectPlayerShader(preset.id)
                   })),
-                  ...(activeShaderPresetMeta.requiresAnime4K && !SUPPORTS.isTV ? [{
-                    label: 'Performance Tier',
+                  ...(!SUPPORTS.isTV ? [{
+                    label: 'Quality Tier',
                     value: ($settings.playerShaderQuality || (SUPPORTS.isAndroid ? 'fast' : 'hq')) === 'hq' ? 'High Quality' : 'Fast',
+                    disabled: !activeShaderPresetMeta.requiresAnime4K,
                     children: [
                       { id: 'fast', label: 'Fast (recommended)' },
                       { id: 'hq', label: 'High Quality (heavy GPU)' }
@@ -5099,10 +5112,11 @@
                       onSelect: () => { $settings.playerShaderQuality = tier.id; showGestureOsd(`Enhancement Tier: ${tier.id === 'hq' ? 'High Quality' : 'Fast'}`) }
                     }))
                   }] : []),
-                  ...(normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' ? [{
+                  {
                     label: compareOriginalShader ? 'Show Enhanced' : 'Compare Original',
+                    disabled: normalizeShaderPresetId($settings.playerShaderPreset || 'off') === 'off',
                     onSelect: () => toggleCompareOriginal()
-                  }] : [])
+                  }
                 ]
               },
               {
@@ -5341,11 +5355,6 @@
                 onSelect: () => { touchLocked = true; immersed = true; showGestureOsd('Screen locked') }
               }] : []),
               ...(!externalPlayback ? [{
-                icon: SlidersVertical,
-                label: 'Quick Actions',
-                close: true,
-                onSelect: () => { quickActionsOpen = true }
-              }, {
                 icon: Camera,
                 label: SUPPORTS.isAndroid && $remoteServerEnabled ? 'Screenshot (Send to PC)' : 'Screenshot',
                 close: true,
@@ -5491,191 +5500,6 @@
       </span>
     </div>
   </div>
-  {#if quickActionsOpen && !miniplayer && !externalPlayback}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-    <div class='quick-actions-backdrop position-absolute z-50 d-flex align-items-center justify-content-center' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 140 }} role='dialog' aria-modal='true' aria-label='Quick Actions' on:click|self={closeQuickActions}>
-      <div class='quick-actions-panel' in:modalPop|global={{ duration: 210, sheetOnPhone: true }} out:modalPop|global={{ duration: 160, sheetOnPhone: true, out: true }}>
-        <div class='d-flex align-items-center justify-content-between mb-10'>
-          <strong class='font-size-16 text-white'>Quick Actions</strong>
-          <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon' aria-label='Close Quick Actions' on:click={closeQuickActions}>
-            <X size='1.6rem' />
-          </button>
-        </div>
-        <div class='qa-section-label'>Audio</div>
-        <div class='quick-actions-grid'>
-          <button data-focus-tier='none' type='button' class='qa-tile' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} on:click={() => cycleAudioTrack()}>
-            <ListMusic size='2rem' />
-            <span class='qa-title'>Audio Track</span>
-            <span class='qa-val'>{audioTracks.length ? `${audioTracks.findIndex((t) => t.selected) + 1}/${audioTracks.length}` : 'Default'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={activeAudioNormEffective !== 'off'} on:click={() => cycleAudioNorm()}>
-            <Moon size='2rem' />
-            <span class='qa-title'>Night Mode</span>
-            <span class='qa-val'>{AUDIO_NORM_LABELS[$settings.audioNormMode || 'off'] || 'Off'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.audioDialogueBoost) && activeAudioIs51} on:click={() => toggleDialogueBoost()}>
-            <Volume2 size='2rem' />
-            <span class='qa-title'>5.1 Dialogue Boost</span>
-            <span class='qa-val'>{$settings.audioDialogueBoost ? (activeAudioIs51 ? 'On (5.1)' : 'On (5.1 only)') : 'Off'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$volume.boosted && $volume.gain > 1} on:click={() => {
-            const pct = volume.cycleBoost(media)
-            showGestureOsd(pct <= 100 ? 'Volume Boost: Off' : `Volume Boost: ${pct}%`)
-          }}>
-            <SlidersVertical size='2rem' />
-            <span class='qa-title'>Volume Boost</span>
-            <span class='qa-val'>{($volume.boosted && $volume.gain > 1) ? `${$volume.effectivePercent}%` : 'Off'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioChannels || 'auto') !== 'auto'} on:click={() => cycleAudioChannels()}>
-            <Volume1 size='2rem' />
-            <span class='qa-title'>Channel Mix</span>
-            <span class='qa-val'>{AUDIO_CHANNELS_LABELS[$settings.playerAudioChannels || 'auto'] || 'Auto'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerAudioEq || 'flat') !== 'flat'} on:click={() => cycleAudioEq()}>
-            <SlidersVertical size='2rem' />
-            <span class='qa-title'>Equalizer</span>
-            <span class='qa-val'>{AUDIO_EQ_LABELS[$settings.playerAudioEq || 'flat'] || 'Flat'}</span>
-          </button>
-        </div>
-        <div class='qa-section-label'>Video</div>
-        <div class='quick-actions-grid'>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={normalizeShaderPresetId($settings.playerShaderPreset || 'off') !== 'off' && !compareOriginalShader} on:click={() => {
-            const order = playerShaderMenuPresets.map((p) => p.id)
-            const cur = normalizeShaderPresetId($settings.playerShaderPreset || 'off')
-            const next = order[(order.indexOf(cur) + 1) % order.length] || 'off'
-            selectPlayerShader(next)
-          }}>
-            <Sparkles size='2rem' />
-            <span class='qa-title'>Enhancement</span>
-            <span class='qa-val'>{activeShaderDisplay}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={compareOriginalShader} on:click={() => toggleCompareOriginal()}>
-            <Eye size='2rem' />
-            <span class='qa-title'>Compare</span>
-            <span class='qa-val'>{compareOriginalShader ? 'Showing Original' : 'Enhanced'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerVideoAspect || 'auto') !== 'auto'} on:click={() => cycleVideoAspect()}>
-            <Proportions size='2rem' />
-            <span class='qa-title'>Zoom &amp; Aspect</span>
-            <span class='qa-val'>{ASPECT_LABELS[$settings.playerVideoAspect || 'auto'] || 'Fit'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerToneMapping || 'auto') !== 'auto'} on:click={() => cycleToneMapping()}>
-            <Sun size='2rem' />
-            <span class='qa-title'>HDR Tone-Map</span>
-            <span class='qa-val'>{TONE_MAPPING_LABELS[$settings.playerToneMapping || 'auto'] || 'Auto'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerDeband)} on:click={() => {
-            $settings.playerDeband = !$settings.playerDeband
-            showGestureOsd(`Deband: ${$settings.playerDeband ? 'On' : 'Off'}`)
-          }}>
-            <Contrast size='2rem' />
-            <span class='qa-title'>Deband Video</span>
-            <span class='qa-val'>{$settings.playerDeband ? 'On' : 'Off'}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={($settings.playerHwdecMode || 'auto') === 'software'} on:click={() => {
-            const next = ($settings.playerHwdecMode || 'auto') === 'software' ? 'auto' : 'software'
-            $settings.playerHwdecMode = next
-            showGestureOsd(`Decoding: ${next === 'software' ? 'Software' : 'Auto (Hardware)'}`)
-          }}>
-            <Cpu size='2rem' />
-            <span class='qa-title'>Decoding</span>
-            <span class='qa-val'>{($settings.playerHwdecMode || 'auto') === 'software' ? 'Software' : 'Auto HW'}</span>
-          </button>
-          {#if !SUPPORTS.isAndroid}
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={Boolean($settings.playerSmoothMotion)} on:click={() => {
-              $settings.playerSmoothMotion = !$settings.playerSmoothMotion
-              showGestureOsd(`Smooth Motion: ${$settings.playerSmoothMotion ? 'On' : 'Off'}`)
-            }}>
-              <Film size='2rem' />
-              <span class='qa-title'>Smooth Motion</span>
-              <span class='qa-val'>{$settings.playerSmoothMotion ? 'On' : 'Off'}</span>
-            </button>
-          {/if}
-          {#if SUPPORTS.isAndroid}
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={$settings.playerMatchFrameRate !== false} on:click={() => {
-              $settings.playerMatchFrameRate = $settings.playerMatchFrameRate === false
-              showGestureOsd(`Match Refresh Rate: ${$settings.playerMatchFrameRate ? 'On' : 'Off'}`)
-            }}>
-              <Tv size='2rem' />
-              <span class='qa-title'>Match Refresh Rate</span>
-              <span class='qa-val'>{$settings.playerMatchFrameRate !== false ? 'On' : 'Off'}</span>
-            </button>
-          {/if}
-        </div>
-        <div class='qa-section-label'>Playback &amp; Tools</div>
-        <div class='quick-actions-grid'>
-          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => cycleSubtitles()}>
-            <Captions size='2rem' />
-            <span class='qa-title'>Subtitles</span>
-            <span class='qa-val'>{activeSubId === 'no' ? 'Off' : `Track #${activeSubId}`}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={sleepTimerMode !== 'off'} on:click={() => {
-            const order = ['off', 'episode', 15, 30, 45, 60]
-            const next = order[(order.indexOf(sleepTimerMode) + 1) % order.length]
-            setSleepTimer(next)
-          }}>
-            <Timer size='2rem' />
-            <span class='qa-title'>Sleep Timer</span>
-            <span class='qa-val'>{sleepTimerLabel}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) - 0.1).toFixed(1)))}>
-            <ClockArrowDown size='2rem' />
-            <span class='qa-title'>Sub Delay -0.1s</span>
-            <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => setSubDelay(Number((Number(subDelay) + 0.1).toFixed(1)))}>
-            <ClockArrowUp size='2rem' />
-            <span class='qa-title'>Sub Delay +0.1s</span>
-            <span class='qa-val'>{subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}</span>
-          </button>
-          {#if drawerEpisodes.length}
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('episodes')}>
-              <ListOrdered size='2rem' />
-              <span class='qa-title'>Episodes</span>
-              <span class='qa-val'>{media?.episode != null ? `Ep ${media.episode} / ${drawerEpisodes.length}` : `${drawerEpisodes.length} files`}</span>
-            </button>
-          {/if}
-          {#if orderedChapters.length}
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => openPlayerDrawer('chapters')}>
-              <Milestone size='2rem' />
-              <span class='qa-title'>Chapters</span>
-              <span class='qa-val'>{activeChapterIndex >= 0 ? orderedChapters[activeChapterIndex].title : `${orderedChapters.length} chapters`}</span>
-            </button>
-          {/if}
-          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot() }}>
-            <Camera size='2rem' />
-            <span class='qa-title'>Screenshot</span>
-            <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'Send to PC' : ($settings.screenshotIncludeSubs === false ? 'No subs' : 'With subs')}</span>
-          </button>
-          <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); takePlayerScreenshot({ includeSubs: false }) }}>
-            <ScreenShare size='2rem' />
-            <span class='qa-title'>Clean Shot</span>
-            <span class='qa-val'>{SUPPORTS.isAndroid && $remoteServerEnabled ? 'No subs to PC' : (SUPPORTS.keybinds ? 'No subtitles [Z]' : 'No subtitles')}</span>
-          </button>
-          {#if !SUPPORTS.isAndroid}
-            <button data-focus-tier='none' type='button' class='qa-tile' class:qa-active={clipMarkingLive} on:click={() => { closeQuickActions(); openClipRecorder() }}>
-              <Film size='2rem' />
-              <span class='qa-title'>Clip / GIF</span>
-              <span class='qa-val'>{clipMarkingLive ? 'Recording IN...' : 'MP4 / GIF [R]'}</span>
-            </button>
-          {/if}
-          {#if activeSubId !== 'no'}
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); copyCurrentSubtitle() }}>
-              <Copy size='2rem' />
-              <span class='qa-title'>Copy Sub Line</span>
-              <span class='qa-val'>{SUPPORTS.keybinds ? '[K]' : 'To clipboard'}</span>
-            </button>
-          {/if}
-          {#if !SUPPORTS.isTV && (($remoteHostStatus?.connectedDevices || []).some((d) => d.deviceKind === 'tv') || ($remoteConnectedDevices || []).some((d) => d.deviceKind === 'tv'))}
-            <button data-focus-tier='none' type='button' class='qa-tile' on:click={() => { closeQuickActions(); handoffPlaybackToDevice() }}>
-              <Send size='2rem' />
-              <span class='qa-title'>Continue on TV</span>
-            </button>
-          {/if}
-        </div>
-      </div>
-    </div>
-  {/if}
   {#if episodeDrawerOpen && !miniplayer}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
     <div class='episode-drawer-backdrop position-absolute z-50 d-flex justify-content-end' in:scrimFade|global={{ duration: 180 }} out:scrimFade|global={{ duration: 150 }} role='dialog' aria-modal='true' aria-label={drawerTab === 'chapters' ? 'Chapters' : 'Episodes'} on:click|self={closeEpisodeDrawer}>
@@ -6289,17 +6113,78 @@
 
   .bufferingDisplay {
     display: flex;
+    align-items: center;
+    justify-content: center;
     color: var(--white-color);
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.2s ease, visibility 0s linear 0.2s;
     filter: drop-shadow(0 0 8px var(--black-color));
   }
+  .player-osd-pill {
+    top: 4.8rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 45;
+    max-width: min(86vw, 38rem);
+    padding: 0.55rem 1.25rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    background: hsla(var(--dark-color-hsl), 0.86);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.35rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.18s ease, visibility 0s linear 0s;
+  }
+  .player-osd-pill.transparent {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.18s ease, visibility 0s linear 0.18s;
+  }
+  :global(:root.phone) .player-osd-pill {
+    top: calc(max(10px, var(--safe-area-top, 0px)) + 44px);
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  .player-hud-badge {
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0.45rem 1.15rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    border: 1px solid hsla(var(--white-color-hsl), 0.1);
+    background: hsla(var(--dark-color-hsl), 0.84);
+    font-size: 1.75rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.18s ease, visibility 0s linear 0s;
+  }
+  .player-hud-badge.transparent {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.18s ease, visibility 0s linear 0.18s;
+  }
+  :global(:root.phone) .player-hud-badge {
+    font-size: 15px;
+    padding: 5px 12px;
+  }
 
   .buffering .bufferingDisplay {
     opacity: 1 !important;
     visibility: visible !important;
     transition: opacity 0.2s ease, visibility 0s linear 0s;
+  }
+  .buffering .middle .middle-play-btn {
+    opacity: 0 !important;
+    pointer-events: none !important;
   }
   .pip .bufferingDisplay {
     display: none;
@@ -6331,6 +6216,7 @@
   }
   .seek-feedback-pill.transparent {
     transform: scale(0.9);
+    visibility: hidden;
   }
   .brightness-hud {
     left: 2.4rem;
@@ -6492,6 +6378,12 @@
   }
   .ui-volume.boosting {
     animation: boostPulse 1.5s ease-in-out infinite !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-volume.boosting {
+      animation: none !important;
+      color: var(--octonary-color);
+    }
   }
   .ui-volume.muted {
     color: var(--paused-color) !important;
@@ -6877,7 +6769,7 @@
     }
     @media (orientation: portrait) {
       .top {
-        padding-top: var(--safe-area-top) !important;
+        padding-top: max(10px, var(--safe-area-top, 0px)) !important;
       }
     }
     .middle .ctrl {
@@ -6994,8 +6886,11 @@
   }
   :global(:root.phone:not(.tv)) .status-pill {
     min-height: var(--phone-touch-min, 36px);
-    padding: 0 10px;
-    font-size: 12px;
+    height: var(--phone-touch-min, 36px);
+    padding: 0 8px;
+    font-size: 12.5px;
+    gap: 5px;
+    background: transparent;
     display: inline-flex;
     align-items: center;
   }
@@ -7033,12 +6928,6 @@
   :global(:root.phone:not(.tv)) .episode-row {
     min-height: 36px;
     min-width: 36px;
-  }
-  :global(:root.phone:not(.tv)) .qa-title {
-    font-size: 13px;
-  }
-  :global(:root.phone:not(.tv)) .qa-val {
-    font-size: 11.5px;
   }
   :global(:root.phone:not(.tv)) .sequel-card {
     flex-wrap: wrap;
@@ -7220,17 +7109,14 @@
   :global(:root.tv) .episode-drawer-backdrop {
     background: hsla(var(--black-color-hsl), 0.7);
   }
-  /* Unify TV focus inside Player Quick Actions, Episode Drawer, Status Pills & Rating card. */
+  /* Unify TV focus inside Episode Drawer, Status Pills & Rating card. */
   :global(:root.tv) .status-pill,
-  :global(:root.tv) .qa-tile,
   :global(:root.tv) .series-star-btn {
     transition: transform var(--tv-in, 170ms) var(--tv-ease, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 110ms ease, color 110ms ease;
   }
   :global(:root.tv) .status-pill:focus,
-  :global(:root.tv) .qa-tile:focus,
   :global(:root.tv) .series-star-btn:focus,
   :global(:root.gamepad-nav) .status-pill:focus,
-  :global(:root.gamepad-nav) .qa-tile:focus,
   :global(:root.gamepad-nav) .series-star-btn:focus {
     outline: none !important;
     border-color: transparent !important;
@@ -7249,9 +7135,7 @@
     box-shadow: none !important;
     transform: none !important;
   }
-  :global(:root.tv) .qa-tile:focus .qa-val,
   :global(:root.tv) .episode-row:focus .ep-num,
-  :global(:root.gamepad-nav) .qa-tile:focus .qa-val,
   :global(:root.gamepad-nav) .episode-row:focus .ep-num {
     color: var(--tv-ink-focus-muted) !important;
   }
@@ -7333,20 +7217,26 @@
   .status-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    padding: 0.3rem 0.7rem;
+    gap: 0.45rem;
+    height: 3.6rem;
+    padding: 0 0.8rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: hsla(var(--dark-color-light-hsl), 0.86);
-    color: hsl(var(--white-color-hsl));
-    font-size: 1.15rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.92);
+    font-size: 1.3rem;
     font-weight: 600;
     cursor: pointer;
     line-height: 1;
+    text-shadow: 0 1px 4px hsla(var(--black-color-hsl), 0.55);
     transition: background-color 0.14s ease, color 0.14s ease;
   }
-  .status-pill:hover, .status-pill:focus-visible {
-    background: var(--gray-color-light);
+  .status-pill:hover {
+    background: hsla(var(--white-color-hsl), 0.14);
+    color: hsl(var(--white-color-hsl));
+  }
+  .status-pill:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.14);
     color: hsl(var(--white-color-hsl));
   }
   .touch-unlock-pill {
@@ -7424,58 +7314,6 @@
     padding: 1.4rem;
     box-shadow: 0 16px 40px hsla(var(--black-color-hsl), 0.6);
   }
-  .qa-section-label {
-    font-size: 1.15rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: hsla(var(--white-color-hsl), 0.55);
-    margin: 1rem 0 0.55rem;
-    text-align: left;
-  }
-  .qa-section-label:first-of-type {
-    margin-top: 0.2rem;
-  }
-  .quick-actions-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
-    gap: 0.85rem;
-  }
-  .qa-tile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
-    padding: 1.05rem 0.75rem;
-    border-radius: var(--base-border-radius, 0.4rem);
-    border: 0;
-    background: var(--dark-color-very-light);
-    color: hsl(var(--white-color-hsl));
-    cursor: pointer;
-    text-align: center;
-    transition: background-color 0.14s ease, transform 0.1s ease;
-  }
-  .qa-tile:hover, .qa-tile:focus-visible {
-    background: var(--gray-color-light);
-    outline: none;
-  }
-  .qa-tile.qa-active {
-    background: var(--gray-color-light);
-  }
-  .qa-title {
-    font-size: 1.25rem;
-    font-weight: 700;
-    line-height: 1.15;
-  }
-  .qa-val {
-    font-size: 1.1rem;
-    color: hsla(var(--white-color-hsl), 0.7);
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .episode-drawer-backdrop {
     top: 0;
     right: 0;
@@ -7512,7 +7350,11 @@
     gap: 0.6rem;
     transition: background-color 0.14s ease, transform 0.1s ease;
   }
-  .episode-row:hover, .episode-row:focus-visible {
+  .episode-row:hover {
+    background: var(--gray-color-light);
+    outline: none;
+  }
+  .episode-row:focus-visible {
     background: var(--gray-color-light);
     outline: none;
   }
@@ -7564,7 +7406,12 @@
     color: var(--warning-color);
     background: hsla(var(--warning-color-hsl), 0.16);
   }
-  .series-star-btn:hover, .series-star-btn:focus-visible {
+  .series-star-btn:hover {
+    color: var(--warning-color);
+    background: hsla(var(--warning-color-hsl), 0.26);
+    outline: none;
+  }
+  .series-star-btn:focus-visible {
     color: var(--warning-color);
     background: hsla(var(--warning-color-hsl), 0.26);
     outline: none;
@@ -7619,5 +7466,19 @@
     border-radius: 999px;
     background: var(--tertiary-color);
     transition: width 160ms ease;
+  }
+  .android-mini-loading-shield {
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+  .android-mini-loading-close {
+    margin: 6px;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--black-color-hsl), 0.55);
+  }
+  .android-mini-loading-close:active {
+    background: hsla(var(--black-color-hsl), 0.8);
   }
 </style>

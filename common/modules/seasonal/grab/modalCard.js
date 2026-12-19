@@ -4,7 +4,7 @@
  */
 import { ladderSectionLabel, packEpisodeSize, releasePageUrl } from './modalView.js'
 import { seederTier } from './seedTier.js'
-import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
+import { isWeakReleaseGroup, resolveReleaseGroup } from '@/modules/anime/anitomyGroup.js'
 
 /**
  * @param {any} result a modal row
@@ -15,7 +15,7 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
   const error = type === 'error'
   // The ladder section that placed this row (owner: "badges per section with colours").
   const sectionLabel = error ? '' : ladderSectionLabel(result?.ladderSection)
-  const groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
+  const groupName = resolveReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name)
   const seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
   return {
     sectionLabel,

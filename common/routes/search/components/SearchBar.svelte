@@ -623,7 +623,7 @@
         <div>Title</div>
       </div>
       <div class='input-group'>
-        <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none'/>
+        <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none'/>
         <input
           bind:this={searchTextInput}
           type='search'

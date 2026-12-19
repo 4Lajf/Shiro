@@ -56,21 +56,6 @@ export function isValidNumber(value) {
 }
 
 /**
- * Gets the Hex Color of the String input.
- * @param {string} str
- * @returns {string} The full hex color of the string input.
- */
-export function stringToHex(str) {
-  if (!str) return 'var(--highlight-color)'
-  let hash = 0
-  for (let i = 0; i < str.length; i++) {
-    hash = str.charCodeAt(i) + ((hash << 5) - hash)
-    hash = hash & hash
-  }
-  return `#${[(hash >> 16) & 0xff, (hash >> 8) & 0xff, hash & 0xff].map(x => x.toString(16).padStart(2, '0')).join('')}`
-}
-
-/**
  * Converts text to ASCII-friendly form (fiancée to fiancee).
  * Needed because AniList search fails exact title matching on non-ASCII diacritics and smart punctuation.
  *
@@ -939,7 +924,7 @@ export const defaults = {
     deviceName: '',
     preferRemoteStream: true,
     syncProfile: true,
-    syncSettings: false,
+    syncSettings: true,
     tvWolRelay: false
   },
   donate: true,

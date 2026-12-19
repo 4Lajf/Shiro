@@ -379,8 +379,33 @@ async function main () {
     // KeyH -> ManagerModal
     await cdp.pressKey('h', 'KeyH', 72, { text: 'h' })
     await until('ManagerModal open via KeyH', () => cdp.ev(`!!document.querySelector('#file_manager_modal.show')`), 5000, 150)
+    const fmCheck = await cdp.evBlock(`
+      const modal = document.querySelector('#file_manager_modal.show');
+      const card = modal?.querySelector('.file-item');
+      const imgs = [...(modal?.querySelectorAll('img') || [])].map((i) => i.getAttribute('src') || '');
+      return {
+        hasCard: !!card,
+        has404Cover: imgs.some((s) => s.includes('404_cover'))
+      };
+    `)
+    assert.equal(fmCheck.hasCard, true, 'ManagerModal renders FileCard')
+    assert.equal(fmCheck.has404Cover, false, 'ManagerModal never uses legacy blue 404_cover artwork')
     await cdp.pressKey('Escape', 'Escape', 27)
     await until('ManagerModal closed', () => cdp.ev(`!document.querySelector('#file_manager_modal.show')`), 5000, 150)
+
+    // Verify buffering spinner is geometrically dead-centered in .player
+    const spinnerCenter = await cdp.evBlock(`
+      const player = document.querySelector('.player');
+      const spinner = document.querySelector('.player .bufferingDisplay');
+      if (!player || !spinner) return null;
+      const pr = player.getBoundingClientRect();
+      const sr = spinner.getBoundingClientRect();
+      return {
+        dx: Math.abs((sr.left + sr.width / 2) - (pr.left + pr.width / 2)),
+        dy: Math.abs((sr.top + sr.height / 2) - (pr.top + pr.height / 2))
+      };
+    `)
+    assert.ok(spinnerCenter && spinnerCenter.dx <= 3 && spinnerCenter.dy <= 3, `Loading spinner dead-centered inside .player (got ${JSON.stringify(spinnerCenter)})`)
 
     // KeyR -> Clip & GIF Recorder overlay
     await cdp.pressKey('r', 'KeyR', 82, { text: 'r' })
@@ -388,8 +413,17 @@ async function main () {
     await cdp.pressKey('Escape', 'Escape', 27)
     await until('Clip & GIF Recorder closed', () => cdp.ev(`!document.querySelector('[role="dialog"][aria-label="Clip and GIF Recorder"]')`), 5000, 150)
 
-    // KeyL -> A-B Loop cycle (set A -> set B -> verify libmpv loop properties -> clear)
+    // KeyL -> A-B Loop cycle + verify single-line player OSD pill appears AND auto-hides to opacity 0 (never stuck on screen)
     await cdp.pressKey('l', 'KeyL', 76, { text: 'l' })
+    const osdVisible = await until('Player OSD pill visible on single line', () => cdp.evBlock(`
+      const el = document.querySelector('.player-osd-pill');
+      if (!el) return false;
+      const cs = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return parseFloat(cs.opacity) > 0.5 && el.textContent.trim().length > 0 ? { text: el.textContent.trim(), height: rect.height, whiteSpace: cs.whiteSpace } : false;
+    `), 3000, 80)
+    assert.equal(osdVisible.whiteSpace, 'nowrap', 'Player OSD pill stays single-line (nowrap)')
+    assert.ok(osdVisible.height <= 48, `Player OSD pill is compact (height=${osdVisible.height})`)
     await sleep(350)
     await cdp.pressKey('l', 'KeyL', 76, { text: 'l' })
     const abLoopSet = await until('libmpv A-B loop set via KeyL', async () => {
@@ -399,22 +433,57 @@ async function main () {
     }, 4000, 150)
     assert.ok(abLoopSet.b > abLoopSet.a, `A-B Loop set cleanly in libmpv: ${JSON.stringify(abLoopSet)}`)
     await cdp.pressKey('l', 'KeyL', 76, { text: 'l' })
-    await sleep(200)
+    // Verify OSD pill actually fades all the way out to opacity 0 (no .opacity-90 cascade stickiness!)
+    await until('Player OSD pill auto-hides to opacity 0', () => cdp.evBlock(`
+      const el = document.querySelector('.player-osd-pill');
+      return !!el && parseFloat(getComputedStyle(el).opacity) === 0;
+    `), 4000, 120)
+    // Verify volume HUD also stays hidden (opacity 0)
+    const volOpacity = await cdp.evBlock(`
+      const el = document.querySelector('.ui-volume');
+      return el ? parseFloat(getComputedStyle(el).opacity) : 0;
+    `)
+    assert.equal(volOpacity, 0, 'Volume HUD is hidden (opacity 0) and not stuck on screen')
 
-    // KeyQ -> Quick Actions overlay (12 tiles) + Escape close
-    await cdp.pressKey('q', 'KeyQ', 81, { text: 'q' })
-    const qaCount = await until('Quick Actions open via KeyQ', () => cdp.evBlock(`
-      const dlg = document.querySelector('[role="dialog"][aria-label="Quick Actions"]');
-      return dlg ? dlg.querySelectorAll('button').length : 0;
-    `), 5000, 150)
-    assert.ok(qaCount >= 6, `Quick Actions rendered interactive tiles (got ${qaCount})`)
+    // Player Settings menu -> Video -> Enhancement -> Anime4K: Auto: verify constant panel size & transparent Anime4K status button
+    // Move mouse over the player so controls un-immerse (just like a real user).
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 500 })
+    const settingsBtnPt = await until('Player Settings trigger visible', () => cdp.evBlock(`
+      const wraps = [...document.querySelectorAll('.player .bottom button.nd-trigger-wrap')];
+      const el = wraps.find((w) => (w.getAttribute('title') || w.getAttribute('data-tip') || w.querySelector('[data-tip],[title]')?.getAttribute('data-tip') || w.querySelector('[title]')?.getAttribute('title') || '').includes('Player Settings')) || wraps.at(-1);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : false;
+    `), 4000, 100)
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: settingsBtnPt.x, y: settingsBtnPt.y })
+    await sleep(120)
+    await cdp.clickXY(settingsBtnPt.x, settingsBtnPt.y)
+    await until('Player Settings menu open', () => cdp.ev(`!!document.querySelector('.nd-panel:not(.nd-measuring)')`), 4000, 100)
+    await cdp.clickText('.nd-panel .nd-item', 'Video')
+    await until('Video submenu open', () => cdp.ev(`[...document.querySelectorAll('.nd-panel .nd-item')].some((el) => el.textContent.includes('Enhancement'))`), 3000, 100)
+    await cdp.clickText('.nd-panel .nd-item', 'Enhancement')
+    await until('Enhancement submenu open', () => cdp.ev(`[...document.querySelectorAll('.nd-panel .nd-item')].some((el) => el.textContent.includes('Anime4K: Auto'))`), 3000, 100)
+    const beforeEnhRect = await cdp.evBlock(`const r = document.querySelector('.nd-panel')?.getBoundingClientRect(); return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null`)
+    await cdp.clickText('.nd-panel .nd-item', 'Anime4K: Auto')
+    await sleep(220)
+    const afterEnhRect = await cdp.evBlock(`const r = document.querySelector('.nd-panel')?.getBoundingClientRect(); return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null`)
+    assert.deepEqual(afterEnhRect, beforeEnhRect, `Enhancement menu did not resize when enabling Anime4K: Auto (${JSON.stringify(beforeEnhRect)} -> ${JSON.stringify(afterEnhRect)})`)
+    const pillStyle = await cdp.evBlock(`
+      const p = document.querySelector('.player-status-pills .status-pill');
+      return p ? { text: p.textContent.trim(), bg: getComputedStyle(p).backgroundColor } : null;
+    `)
+    assert.ok(pillStyle && pillStyle.bg === 'rgba(0, 0, 0, 0)', `Anime4K player bar button uses transparent player-bar style (got ${JSON.stringify(pillStyle)})`)
+    // Reset Enhancement back to Off and close menu
+    await cdp.clickText('.nd-panel .nd-item[aria-label="Off"]', 'Off')
     await cdp.pressKey('Escape', 'Escape', 27)
-    await until('Quick Actions closed', () => cdp.ev(`!document.querySelector('[role="dialog"][aria-label="Quick Actions"]')`), 5000, 150)
+    await cdp.pressKey('Escape', 'Escape', 27)
+    await cdp.pressKey('Escape', 'Escape', 27)
+    await until('Player Settings menu closed', () => cdp.ev(`!document.querySelector('.nd-panel')`), 3000, 100)
 
     // Pause player and return to Home so miniplayer stays quiet during remaining UI checks
     await cdp.ev(`window.mpv.setProperty('pause', true)`).catch(() => {})
     await clickSidebar(cdp, 'Home')
-    console.log('PASS 2: Live libmpv Player + ManagerModal (KeyH) + Clip & GIF Recorder (KeyR) + A-B Loop (KeyL) + Quick Actions (KeyQ)')
+    console.log('PASS 2: Live libmpv Player + Centered Spinner + Auto-Hiding Single-Line OSD + Stable Settings Menu + Transparent Anime4K + ManagerModal (KeyH) + Clip Recorder (KeyR) + A-B Loop (KeyL)')
 
     // 3. QuickSettings popover + ProfilesModal + NotificationModal (Inbox) open + Escape close
     const hasQuickBtn = await cdp.ev(`!!document.querySelector('.sidebar .quick-settings-button .nav-link')`)
@@ -739,12 +808,14 @@ async function main () {
       });
       const op = el ? parseFloat(getComputedStyle(el).opacity || '1') : 1;
       const hasWatchedChip = el ? /\\bwatched\\b/i.test(el.textContent || '') : false;
-      const undoBtn = [...document.querySelectorAll('[data-sonner-toast] button')].find(b => /^undo$/i.test((b.textContent || '').trim()));
-      return { op, hasWatchedChip, hasUndo: !!undoBtn };
+      const undoBtn = [...document.querySelectorAll('[data-sonner-toast] button[data-button]')].find(b => /^undo$/i.test((b.textContent || '').trim()));
+      const undoStyle = undoBtn ? { bg: getComputedStyle(undoBtn).backgroundColor, fw: Number(getComputedStyle(undoBtn).fontWeight) } : null;
+      return { op, hasWatchedChip, hasUndo: !!undoBtn, undoStyle };
     `)
     assert.ok(watchedCheck.op <= 0.65, `Watched calendar card dimmed per R256 (opacity=${watchedCheck.op})`)
     assert.equal(watchedCheck.hasWatchedChip, false, 'R256: no permanent "Watched" chip on done calendar card')
     assert.equal(watchedCheck.hasUndo, true, 'Mark session watched offers Undo toast')
+    assert.ok(watchedCheck.undoStyle && watchedCheck.undoStyle.bg === 'rgb(255, 255, 255)' && watchedCheck.undoStyle.fw >= 600, `Undo toast button styled as crisp Design Canvas CTA (got ${JSON.stringify(watchedCheck.undoStyle)})`)
     await cdp.evBlock(`
       const undoBtn = [...document.querySelectorAll('[data-sonner-toast] button')].find(b => /^undo$/i.test((b.textContent || '').trim()));
       if (undoBtn) undoBtn.click();

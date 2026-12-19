@@ -69,7 +69,14 @@
     collapse()
   }
 
+  let prevOnLibrary = false
   $: onLibrary = $page === page.TORRENT_MANAGER
+  $: {
+    if (prevOnLibrary && !onLibrary && expanded) {
+      expanded = false
+    }
+    prevOnLibrary = onLibrary
+  }
   $: hasActiveTransfer = activeList.length > 0 || offlineQueueList.length > 0
   // Keep the idle PC connection bar off Home, Search, Schedule, Watch Together, and Settings (Settings > Client shows full status).
   $: showDrawer = $remoteServerEnabled && (

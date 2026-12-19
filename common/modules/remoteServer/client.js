@@ -260,6 +260,7 @@ async function fetchRemoteJson (cfg, apiPath, opts = {}) {
 
 let pollTimer = null
 let initialized = false
+let ensureForegroundRemoteActive = null
 let inFlightLibrary = null
 let libraryRefreshQueued = false
 let progressPushTimer = null
@@ -271,19 +272,42 @@ let sseActiveKey = ''
 let sseBackoffMs = 1500
 const castListeners = new Set()
 
-// Safe allow-list of cross-device preferences synced ONLY when the user opts in to
-// `settings.remoteServer.syncSettings === true`. Device-specific settings (shaders, UI scale,
-// subtitle scale, folders, secrets/tokens) never sync.
+// Safe allow-list of cross-device preferences synced when `settings.remoteServer.syncSettings !== false`.
+// Device-specific settings (shaders, UI scale, subtitle scale, folders, autoGrab, Usenet credentials, tokens,
+// adult opt-in, device notifications, home layout, and perShow waits) stay local to each device.
 export const SYNCED_SETTING_KEYS = [
   'rssQuality', 'audioLanguage', 'subtitleLanguage', 'preferDubs',
   'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
   'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
   'playerChapterSkip', 'showTrackPrefs',
-  'titleLang', 'presetTheme', 'chineseAnime'
+  'titleLang', 'presetTheme', 'chineseAnime',
+  'adult', 'cards', 'cardAudio', 'homeSections',
+  'spoilers', 'spoilerStatus',
+  'rssAutoplay', 'rssAutofile', 'torrentAutoScrape',
+  'aniNotify',
+  'seasonal'
+]
+export const SYNCED_SEASONAL_KEYS = [
+  'listStatuses', 'groups', 'groupPriority', 'groupLadderStepMins',
+  'lastGroupWaitMins', 'blacklistGroups', 'trustedGroups',
+  'untrustedDownloads', 'allowRemake', 'resolution', 'autoGrabSize',
+  'catchUpSort'
 ]
 const VALID_SYNCED_THEMES = new Set(['default-dark', 'default-amoled'])
 const VALID_SYNCED_CHINESE_ANIME = new Set(['all', 'popular', 'hide'])
+const VALID_SYNCED_ADULT = new Set(['none', 'hentai', 'adult'])
+const VALID_SYNCED_SPOILERS = new Set(['off', 'mild', 'strict', 'hermit'])
 const UNSAFE_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function pickSyncedSeasonal (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  for (const key of SYNCED_SEASONAL_KEYS) {
+    if (UNSAFE_SETTING_KEYS.has(key) || raw[key] === undefined) continue
+    out[key] = raw[key]
+  }
+  return Object.keys(out).length ? out : null
+}
 
 let applyingRemoteProfile = false
 
@@ -312,13 +336,20 @@ function pickSyncedSettings (src) {
     if (src[key] === undefined) continue
     if (key === 'presetTheme' && !VALID_SYNCED_THEMES.has(src[key])) continue
     if (key === 'chineseAnime' && !VALID_SYNCED_CHINESE_ANIME.has(src[key])) continue
+    if (key === 'adult' && !VALID_SYNCED_ADULT.has(src[key])) continue
+    if (key === 'spoilers' && !VALID_SYNCED_SPOILERS.has(src[key])) continue
+    if (key === 'seasonal') {
+      const s = pickSyncedSeasonal(src[key])
+      if (s) picked.seasonal = s
+      continue
+    }
     picked[key] = src[key]
   }
   return picked
 }
 
 export function syncedSettingsFingerprint (src = settings.value) {
-  if (src?.remoteServer?.syncSettings !== true) return ''
+  if (src?.remoteServer?.syncSettings === false) return ''
   try {
     return JSON.stringify(pickSyncedSettings(src))
   } catch {
@@ -373,7 +404,7 @@ export function buildLocalSyncedProfile () {
   try {
     localNotes = getLocalNotesSnapshot()
   } catch {}
-  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings === true
+  const syncSettingsEnabled = settings.value?.remoteServer?.syncSettings !== false
   const syncedSettings = syncSettingsEnabled ? pickSyncedSettings(settings.value) : {}
   return {
     updatedAt: Date.now(),
@@ -404,7 +435,7 @@ export function applyRemoteSyncedProfile (profile) {
   let themeChanged = false
   applyingRemoteProfile = true
   try {
-    if (settings.value?.remoteServer?.syncSettings === true && profile.settings && typeof profile.settings === 'object') {
+    if (settings.value?.remoteServer?.syncSettings !== false && profile.settings && typeof profile.settings === 'object') {
       const incoming = pickSyncedSettings(profile.settings)
       const incomingKeys = Object.keys(incoming)
       if (incomingKeys.length) {
@@ -416,7 +447,13 @@ export function applyRemoteSyncedProfile (profile) {
             if (JSON.stringify(merged) !== JSON.stringify(cur.showTrackPrefs || {})) {
               patch.showTrackPrefs = merged
             }
-          } else if (cur[key] !== incoming[key]) {
+          } else if (key === 'seasonal') {
+            const curSeasonal = (cur.seasonal && typeof cur.seasonal === 'object') ? cur.seasonal : {}
+            const nextSeasonal = { ...curSeasonal, ...incoming.seasonal }
+            if (JSON.stringify(nextSeasonal) !== JSON.stringify(curSeasonal)) {
+              patch.seasonal = nextSeasonal
+            }
+          } else if (JSON.stringify(cur[key]) !== JSON.stringify(incoming[key])) {
             patch[key] = incoming[key]
             if (key === 'presetTheme') themeChanged = true
           }
@@ -1535,6 +1572,8 @@ export async function pairWithRemoteServer (rawUrl, code, extra = {}) {
     }
   }
   markActiveBaseUrl({ url: primaryUrl, fallbackUrl }, connectedBase)
+  // Foreground pairing must never remain wedged behind a stale Android background pause from a deep-link/QR intent.
+  ensureForegroundRemoteActive?.({ force: true })
   await testRemoteServerConnection(primaryUrl, data.token)
   await refreshRemoteLibrary({ quiet: true })
   let accountsSynced = null
@@ -2171,8 +2210,8 @@ export async function playRemoteEpisode (remoteEp, { media = null, episode = nul
 
   files.set([fileObj])
   if (navigate) page.navigateTo(page.PLAYER)
-  if (SUPPORTS.isAndroid && !settings.value.enableExternal) {
-    try { document.querySelector('.content-wrapper')?.requestFullscreen?.() } catch {}
+  if (SUPPORTS.isAndroid && !SUPPORTS.isTV && !settings.value.enableExternal) {
+    try { document.querySelector('.content-wrapper')?.requestFullscreen?.()?.catch?.(() => {}) } catch {}
   }
   return { ok: true, url: streamUrl }
 }
@@ -2372,9 +2411,9 @@ export function initRemoteServerClient () {
   })
   onAnimeProgressReset(() => scheduleClientProfilePush())
   let lastSyncedSettingsFp = syncedSettingsFingerprint(settings.value)
-  let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings === true
+  let lastSyncSettingsOptIn = settings.value?.remoteServer?.syncSettings !== false
   settings.subscribe((val) => {
-    const optIn = val?.remoteServer?.syncSettings === true
+    const optIn = val?.remoteServer?.syncSettings !== false
     const fp = syncedSettingsFingerprint(val)
     if (optIn && !lastSyncSettingsOptIn) {
       lastSyncSettingsOptIn = true
@@ -2453,37 +2492,79 @@ export function initRemoteServerClient () {
     })
   }
 
-  // Android battery hygiene: pause SSE & background polling when app moves to background,
+  // Android battery hygiene: pause SSE & background polling when app genuinely moves to background,
   // and immediately reconnect + sync when returning to foreground.
-  // Note: Capacitor preload passes a boolean `isActive` (accept both boolean and `{ isActive }`).
+  // Note: Android VIEW deep-links (e.g. `shiru://pair`) and camera QR scans can deliver a transient
+  // or out-of-order `appStateChange(false)` while the WebView is still visible in foreground, so we
+  // confirm `document.visibilityState !== 'visible'` after a brief debounce and also recover on `visibilitychange`.
+  let bgPauseTimer = null
+  const clearBgPauseTimer = () => {
+    if (bgPauseTimer) {
+      clearTimeout(bgPauseTimer)
+      bgPauseTimer = null
+    }
+  }
+  const resumeFromForeground = ({ force = false } = {}) => {
+    clearBgPauseTimer()
+    const wasPaused = bgPaused
+    bgPaused = false
+    const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+    if (!remoteServerConfigured(cfg)) return
+    const needsSse = isShiruCompanionMode(cfg.mode) && !remoteEventsConnected.value && !nativeSseSessionId && !sseAbort
+    if (!wasPaused && !force && !needsSse) return
+    refreshRemoteNetworkTransport().then((net) => {
+      if (bgPaused) return
+      const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+      if (!remoteServerConfigured(latestCfg)) return
+      const access = evaluateRemoteNetworkAccess(latestCfg, net)
+      if (access.away) {
+        disconnectRemoteEvents()
+        stopPollingTimer()
+        setRemoteServerAway(latestCfg, access)
+        return
+      }
+      connectActiveRemote(latestCfg, { allowAutoWake: false })
+      replayOfflineProgressQueue().catch(() => {})
+    }).catch(() => {})
+  }
+  ensureForegroundRemoteActive = resumeFromForeground
+
+  let pendingBgPause = false
+  const enterBackgroundPause = () => {
+    clearBgPauseTimer()
+    pendingBgPause = false
+    if (bgPaused) return
+    bgPaused = true
+    disconnectRemoteEvents()
+    stopPollingTimer()
+  }
+
   if (SUPPORTS.isAndroid && typeof ANDROID.onAppStateChange === 'function') {
     ANDROID.onAppStateChange((state) => {
       const active = typeof state === 'boolean' ? state : Boolean(state?.isActive)
-      const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-      if (!remoteServerConfigured(cfg)) {
-        bgPaused = !active
+      if (active) {
+        pendingBgPause = false
+        resumeFromForeground()
         return
       }
-      if (!active) {
-        bgPaused = true
-        disconnectRemoteEvents()
-        stopPollingTimer()
-      } else if (bgPaused) {
-        bgPaused = false
-        refreshRemoteNetworkTransport().then((net) => {
-          if (bgPaused) return
-          const latestCfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
-          if (!remoteServerConfigured(latestCfg)) return
-          const access = evaluateRemoteNetworkAccess(latestCfg, net)
-          if (access.away) {
-            disconnectRemoteEvents()
-            stopPollingTimer()
-            setRemoteServerAway(latestCfg, access)
-            return
-          }
-          connectActiveRemote(latestCfg, { allowAutoWake: false })
-          replayOfflineProgressQueue().catch(() => {})
-        }).catch(() => {})
+      pendingBgPause = true
+      clearBgPauseTimer()
+      bgPauseTimer = setTimeout(() => {
+        bgPauseTimer = null
+        if (!pendingBgPause) return
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
+        enterBackgroundPause()
+      }, 1200)
+      bgPauseTimer.unref?.()
+    })
+  }
+  if (SUPPORTS.isAndroid && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        pendingBgPause = false
+        resumeFromForeground()
+      } else if (document.visibilityState === 'hidden' && pendingBgPause) {
+        enterBackgroundPause()
       }
     })
   }

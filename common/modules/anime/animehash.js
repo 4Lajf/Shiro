@@ -189,10 +189,10 @@ export function setHash(hash, data) {
             const existingFile = files.find(item => equalsIgnoreCase(item.fileHash, data.fileHash))
             prevFileMediaId = existingFile?.mediaId
             const protectedRuntimeProof = !!(existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified)
-            // A runtime-verifed seasonal child is stricter evidence than the filename parser.
-            // Keep it stable across MediaHandler rescans; a user-locked correction remains the
-            // explicit authority that may replace it.
-            if (existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified) {
+            const protectedLock = !!(existingFile?.locked && !data.locked)
+            // A user-locked File Editor override or runtime-verified seasonal child is stricter evidence
+            // than the filename parser or fallback. Never overwrite either unless `data.locked` is set.
+            if (protectedLock || protectedRuntimeProof) {
                 existing.files = files
             } else if (existingFile) {
                 Object.assign(existingFile, {
@@ -221,7 +221,7 @@ export function setHash(hash, data) {
                 indexedFileMediaId = data.mediaId
             }
             existing.files = files
-            if (!protectedRuntimeProof && (!data.failed || data.locked)) {
+            if (!protectedLock && !protectedRuntimeProof && (!data.failed || data.locked)) {
                 // One file's mapping must not move the whole torrent: re-pointing a pack's file to
                 // its OVA used to switch the card to the OVA. The torrent follows most of its files.
                 existing.mediaId = torrentMediaIdForFiles(files, existing.mediaId ?? stagedTargetMemory.recall(hash)?.mediaId, data.mediaId, data.torrentFileCount)

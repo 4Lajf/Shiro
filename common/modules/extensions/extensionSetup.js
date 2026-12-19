@@ -83,12 +83,10 @@ export function getExtensionSetupSpec (extension) {
  * Determine whether Shiru should automatically open setup for an extension.
  *
  * - Never opens for extensions without a `setup` block or when disabled.
- * - On explicit enable (`onEnable: true`) for an extension with a supported `localIndex`,
- *   prompts whenever the search index is not yet downloaded (or downloading) on this device,
- *   even if the user previously skipped or finished setup without downloading it.
- * - Never auto-prompts to download the local index when it is already downloaded (`seedReady`)
- *   or currently downloading (`seedImporting`).
- * - On passive/startup checks (`onEnable: false`), opens only when `setupDone` is not yet true.
+ * - Extensions that declare a supported `localIndex` auto-download and wire their local index
+ *   in the background without popping up a blocking setup modal.
+ * - For extensions without a supported `localIndex` (e.g. non-index extensions with required setup fields),
+ *   opens once when `setupDone` is not yet true and at least one primary field exists.
  *
  * @param {Record<string, any> | null | undefined} extension
  * @param {Record<string, any> | null | undefined} extensionState
@@ -107,15 +105,8 @@ export function shouldPromptExtensionSetup (extension, extensionState, options =
   if (!extensionState.enabled) return false
 
   const hasLocalIndex = !!spec.localIndex && options.localIndexSupported !== false
-  if (!hasLocalIndex && spec.fields.length === 0) return false
-
-  const indexReady = Boolean(options.seedReady)
-  const indexDownloading = Boolean(options.seedImporting)
-
-  if (hasLocalIndex) {
-    if (indexReady || indexDownloading) return false
-    if (options.onEnable) return true
-  }
+  if (hasLocalIndex) return false
+  if (spec.fields.length === 0) return false
 
   return extensionState.setupDone !== true
 }

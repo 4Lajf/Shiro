@@ -1,15 +1,14 @@
 <script>
   /**
-   * First-time setup modal for extensions that declare a `setup` block in their manifest
-   * (e.g. Release Matcher). Matches FirstLaunchSetupModal's visual language:
-   * - Highlights the optional local search index (~10s -> ~0.5s) with live download & indexing progress.
-   * - Supports safe Tailscale exposure (127.0.0.1 + Tailscale 100.x.y.z) or LAN exposure.
-   * - Renders the extension's basic setup questions dynamically from its manifest.
+   * Configuration modal for extensions that declare a `setup` block in their manifest
+   * (e.g. Release Matcher). Local search index downloading is automatic in the background
+   * (progress renders in LocalIndexDock), so this modal stays focused on search defaults
+   * and optional network / custom-server overrides.
    */
   import { onDestroy } from 'svelte'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import DialogShell from '@/components/DialogShell.svelte'
-  import { Zap, Shield, Copy, Check, RefreshCw, TriangleAlert, CircleCheck, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
+  import { Shield, Copy, Check, RefreshCw, TriangleAlert, FileQuestion, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
@@ -17,26 +16,22 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import {
     getExtensionSetupSpec,
-    formatSpeedBallpark,
     normalizeLocalIndexPort
   } from '@/modules/extensions/extensionSetup.js'
   import {
     extensionSetupRequest,
     closeExtensionSetup,
     localIndexStatus,
-    localIndexProgress,
     applyExtensionSetup
   } from '@/modules/extensions/localIndex.js'
 
   let activeKey = ''
-  let enableLocalIndex = true
   let exposeMode = 'local'
   let port = 8787
   let showAdvanced = false
   let fieldValues = {}
   let network = { tailscaleIp: null, tailscaleInterface: null, lanIp: null, lanInterface: null }
   let busy = false
-  let doneMessage = ''
   let errorMessage = ''
   let copiedUrl = ''
   let copiedTimer = null
@@ -55,14 +50,15 @@
   })
   $: visibleAdvancedFields = (spec?.advancedFields || []).filter((f) => {
     if (!f || HIDDEN_TECH_KEYS.has(f.key)) return false
-    if (spec?.localIndex && f.key === spec.localIndex.indexSetting && hasLocalIndex && enableLocalIndex) return false
     return true
   })
-  $: hasAdvancedSection = (hasLocalIndex && enableLocalIndex) || visibleAdvancedFields.length > 0
-  $: speedBadge = spec?.localIndex ? formatSpeedBallpark(spec.localIndex) : ''
+  $: hasAdvancedSection = hasLocalIndex || visibleAdvancedFields.length > 0
+  $: modalSubtitle = (() => {
+    const raw = String(spec?.subtitle || '').trim()
+    if (!raw || /local index/i.test(raw)) return 'Choose your search defaults and optional network settings.'
+    return raw
+  })()
   $: status = $localIndexStatus
-  $: progress = $localIndexProgress
-  $: isImporting = !!status?.seedImporting || (progress && (progress.phase === 'meta' || progress.phase === 'downloading' || progress.phase === 'indexing'))
   $: safePort = normalizeLocalIndexPort(port, spec?.localIndex?.defaultPort || 8787)
   $: tailscaleIp = status?.tailscaleIp || network?.tailscaleIp || null
   $: lanIp = status?.lanIp || network?.lanIp || null
@@ -75,12 +71,10 @@
   } else if (!req && activeKey) {
     activeKey = ''
     busy = false
-    doneMessage = ''
     errorMessage = ''
   }
 
   async function hydrateForm (key, ext, setupSpec) {
-    doneMessage = ''
     errorMessage = ''
     busy = false
     const stored = settings.value.extensionsNew?.[key]?.settings || {}
@@ -107,11 +101,10 @@
     if (setupSpec.localIndex && LOCAL_INDEX.supported) {
       const cachedStatus = localIndexStatus.value || {}
       const cachedCfg = cachedStatus.config || {}
-      // Default ON for automatic enable/first-time setup; preserve user's existing choice when re-opening manually.
-      enableLocalIndex = req?.manual ? (cachedCfg.enabled === true || cachedStatus.running === true) : true
       exposeMode = cachedCfg.exposeMode || 'local'
       port = normalizeLocalIndexPort(cachedCfg.port, setupSpec.localIndex.defaultPort)
-      showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort))
+      const customIndexSet = Boolean(setupSpec.localIndex.indexSetting && String(nextFields[setupSpec.localIndex.indexSetting] || '').trim())
+      showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || customIndexSet))
       try {
         const [st, net] = await Promise.all([
           LOCAL_INDEX.getStatus().catch(() => null),
@@ -121,19 +114,16 @@
         if (st && typeof st === 'object') localIndexStatus.set(st)
         if (net && typeof net === 'object') network = net
         const cfg = st?.config || {}
-        enableLocalIndex = req?.manual ? (cfg.enabled === true || st?.running === true) : true
         exposeMode = cfg.exposeMode || 'local'
         port = normalizeLocalIndexPort(cfg.port, setupSpec.localIndex.defaultPort)
-        showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort))
+        showAdvanced = !!(req?.manual && (exposeMode !== 'local' || port !== setupSpec.localIndex.defaultPort || customIndexSet))
       } catch {
         if (activeKey !== key) return
-        enableLocalIndex = true
         exposeMode = 'local'
         port = setupSpec.localIndex.defaultPort
-        showAdvanced = false
+        showAdvanced = customIndexSet
       }
     } else {
-      enableLocalIndex = false
       showAdvanced = false
     }
   }
@@ -161,7 +151,6 @@
   async function submit (action) {
     if (!req || !spec || busy) return
     errorMessage = ''
-    doneMessage = ''
 
     if (action === 'skip') {
       await applyExtensionSetup({ key: req.key, extension: req.extension, action: 'skip' })
@@ -171,30 +160,24 @@
 
     busy = true
     try {
-      const needsSeed = hasLocalIndex && enableLocalIndex && !status?.seedReady
+      const idxKey = spec.localIndex?.indexSetting
+      const customRemoteUrl = idxKey ? String(fieldValues[idxKey] || '').trim() : ''
+      const useOwnLocalIndex = hasLocalIndex && !customRemoteUrl
       const result = await applyExtensionSetup({
         key: req.key,
         extension: req.extension,
         action: 'save',
         fieldValues,
-        enableLocalIndex: hasLocalIndex && enableLocalIndex,
+        enableLocalIndex: useOwnLocalIndex,
         exposeMode,
         port: safePort,
-        waitForSeed: needsSeed
+        waitForSeed: false
       })
       if (!result.ok) {
-        errorMessage = result.error || 'Could not start the local index server.'
+        errorMessage = result.error || 'Could not save extension settings.'
         return
       }
-      if (hasLocalIndex && enableLocalIndex) {
-        const eps = result.status?.seedEpisodes || 0
-        doneMessage = eps > 0
-          ? `Local index running · ${eps.toLocaleString()} episodes ready`
-          : 'Local index server is running'
-        if (!needsSeed) closeExtensionSetup()
-      } else {
-        closeExtensionSetup()
-      }
+      closeExtensionSetup()
     } catch (err) {
       errorMessage = String(err?.message || err)
     } finally {
@@ -202,16 +185,11 @@
     }
   }
 
-  function runInBackground () {
-    closeExtensionSetup()
-  }
-
   function onKey (/** @type {KeyboardEvent} */ e) {
     if (req && e.key === 'Escape') {
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (busy && isImporting) runInBackground()
-      else if (!busy) submit('skip')
+      if (!busy) req?.manual ? closeExtensionSetup() : submit('skip')
     }
   }
 
@@ -219,8 +197,7 @@
   $: if (req && spec) {
     if (!unregBack) {
       unregBack = registerBackOverlay(() => {
-        if (busy && isImporting) runInBackground()
-        else if (!busy) submit('skip')
+        if (!busy) req?.manual ? closeExtensionSetup() : submit('skip')
         return true
       })
     }
@@ -245,11 +222,11 @@
     maxWidth='calc(58 * var(--su))'
     sheetOnPhone={false}
     padless={true}
-    layerClass='setup-layer'
-    dialogClass='setup-dialog'
+    layerClass='ext-setup-layer'
+    dialogClass='ext-setup-dialog'
     ariaLabel={spec.title}
     scrimLabel='Close setup'
-    onScrimClick={() => (busy && isImporting ? runInBackground() : !busy && submit('skip'))}
+    onScrimClick={() => (!busy && (req?.manual ? closeExtensionSetup() : submit('skip')))}
   >
       <div class='setup-head'>
         {#if typeof extension?.icon === 'string' && extension.icon}
@@ -264,54 +241,11 @@
         {/if}
         <div>
           <h2 class='setup-title'>{spec.title}</h2>
-          <p class='setup-sub'>{spec.subtitle}</p>
+          <p class='setup-sub'>{modalSubtitle}</p>
         </div>
       </div>
 
       <div class='setup-rows'>
-        {#if hasLocalIndex}
-          <div class='setup-row setup-row-hero'>
-            <div class='setup-row-text'>
-              <div class='setup-row-title-line'>
-                <span class='setup-row-title'>Download search index for faster searching</span>
-                <span class='speed-pill'>
-                  <Zap size='1.25rem' />
-                  <span>{speedBadge}</span>
-                </span>
-              </div>
-              <div class='setup-row-desc'>
-                Downloads a one-time ~{spec.localIndex.sizeMb} MB index (~{spec.localIndex.episodeCount.toLocaleString()} episodes), saves it on this device, and runs a local server alongside Shiru. Without it, Shiru searches live each time (~{spec.localIndex.liveSeconds}s).
-              </div>
-              {#if status?.seedReady && status?.seedEpisodes > 0}
-                <div class='setup-meta-ok'>
-                  <CircleCheck size='1.35rem' />
-                  <span>Already downloaded on {SUPPORTS.isAndroid ? 'this device' : 'this PC'} ({status.seedEpisodes.toLocaleString()} episodes indexed)</span>
-                </div>
-              {/if}
-            </div>
-            <div class='ui-seg setup-seg' role='radiogroup' aria-label='Download search index'>
-              <button
-                type='button'
-                role='radio'
-                aria-checked={!enableLocalIndex}
-                class='ui-seg-btn seg-opt'
-                class:active={!enableLocalIndex}
-                disabled={busy}
-                on:click={() => { enableLocalIndex = false }}
-              >Off</button>
-              <button
-                type='button'
-                role='radio'
-                aria-checked={enableLocalIndex}
-                class='ui-seg-btn seg-opt'
-                class:active={enableLocalIndex}
-                disabled={busy}
-                on:click={() => { enableLocalIndex = true }}
-              >On</button>
-            </div>
-          </div>
-        {/if}
-
         {#each visiblePrimaryFields as field (field.key)}
           <div class='setup-row'>
             <div class='setup-row-text'>
@@ -363,12 +297,12 @@
               on:click={() => { showAdvanced = !showAdvanced }}
             >
               <span>Advanced options</span>
-              {#if !showAdvanced && hasLocalIndex && enableLocalIndex && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
+              {#if !showAdvanced && hasLocalIndex && (exposeMode !== 'local' || safePort !== spec.localIndex.defaultPort)}
                 <span class='setup-adv-summary'>
                   {exposeMode === 'tailscale' ? 'Tailscale' : exposeMode === 'lan' ? 'LAN' : (SUPPORTS.isAndroid ? 'This device' : 'This PC')} · :{safePort}
                 </span>
               {:else if !showAdvanced}
-                <span class='setup-adv-hint'>{hasLocalIndex && enableLocalIndex ? 'Tailscale, LAN, port' : 'Custom server URL'}</span>
+                <span class='setup-adv-hint'>{hasLocalIndex ? 'Tailscale, LAN, port, custom server' : 'Custom server URL'}</span>
               {/if}
               <span class='setup-adv-chevron'>
                 {#if showAdvanced}
@@ -381,16 +315,16 @@
 
             {#if showAdvanced}
               <div class='setup-adv-body' transition:slide={{ duration: 180 }}>
-                {#if hasLocalIndex && enableLocalIndex}
+                {#if hasLocalIndex}
                   <div class='setup-row setup-row-sub'>
                     <div class='setup-row-text'>
                       <div class='setup-row-title-line'>
-                        <Shield size='1.45rem' class='text-teal' />
+                        <Shield size='1.45rem' class='setup-shield-icon' />
                         <span class='setup-row-title'>Network access &amp; Tailscale</span>
                       </div>
                       <div class='setup-row-desc'>
                         {#if exposeMode === 'local'}
-                          Only {SUPPORTS.isAndroid ? 'this device' : 'this PC'} can reach the local index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
+                          Only {SUPPORTS.isAndroid ? 'this device' : 'this PC'} can reach the search index (<code class='setup-code'>http://127.0.0.1:{safePort}</code>).
                         {:else if exposeMode === 'tailscale'}
                           {#if tailscaleIp}
                             Reachable on {SUPPORTS.isAndroid ? 'this device' : 'this PC'} and your Tailscale network at <code class='setup-code'>{previewTailscaleUrl}</code>, never exposed on public Wi-Fi.
@@ -508,44 +442,10 @@
           </div>
         {/if}
 
-        {#if isImporting || doneMessage || errorMessage}
-          <div class='setup-status-box' class:is-error={!!errorMessage} class:is-done={!!doneMessage && !errorMessage}>
-            {#if errorMessage}
-              <div class='status-line'>
-                <TriangleAlert size='1.55rem' />
-                <span>{errorMessage}</span>
-              </div>
-            {:else if isImporting}
-              <div class='status-line'>
-                <span>{progress?.message || 'Downloading search index…'}</span>
-                {#if progress?.percent > 0}
-                  <span class='status-pct'>{progress.percent}%</span>
-                {/if}
-              </div>
-              <div class='progress-track'>
-                <div class='progress-fill' style='width: {Math.max(4, Math.min(100, Number(progress?.percent) || 0))}%'></div>
-              </div>
-            {:else if doneMessage}
-              <div class='status-line'>
-                <CircleCheck size='1.55rem' />
-                <span>{doneMessage}</span>
-              </div>
-              {#if status?.tailscaleAttached && status?.tailscaleUrl}
-                <div class='status-share'>
-                  <span>Tailscale URL for other devices:</span>
-                  <code class='setup-code'>{status.tailscaleUrl}</code>
-                  <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm setup-mini-btn' on:click={() => copyUrl(status.tailscaleUrl)}>
-                    {#if copiedUrl === status.tailscaleUrl}
-                      <Check size='1.25rem' />
-                      <span>Copied</span>
-                    {:else}
-                      <Copy size='1.25rem' />
-                      <span>Copy</span>
-                    {/if}
-                  </button>
-                </div>
-              {/if}
-            {/if}
+        {#if errorMessage}
+          <div class='setup-error-box' role='alert'>
+            <TriangleAlert size='1.5rem' class='flex-shrink-0' aria-hidden='true' />
+            <span>{errorMessage}</span>
           </div>
         {/if}
       </div>
@@ -553,58 +453,40 @@
       <div class='setup-foot'>
         <span class='setup-hint'>You can change these anytime in Settings → Extensions.</span>
         <div class='setup-actions'>
-          {#if busy && isImporting}
-            <button
-              type='button'
-              class='ui-btn ui-btn-primary setup-btn'
-              on:click={runInBackground}
-            >Run in background</button>
-          {:else if doneMessage}
-            <button
-              type='button'
-              class='ui-btn ui-btn-primary setup-btn'
-              on:click={closeExtensionSetup}
-            >Done</button>
-          {:else}
-            <button
-              type='button'
-              class='ui-btn ui-btn-ghost setup-btn'
-              disabled={busy}
-              on:click={() => req?.manual ? closeExtensionSetup() : submit('skip')}
-            >{req?.manual ? 'Cancel' : 'Skip'}</button>
-            <button
-              type='button'
-              class='ui-btn ui-btn-primary setup-btn'
-              disabled={busy}
-              on:click={() => submit('save')}
-            >
-              {#if busy}
-                Starting…
-              {:else if hasLocalIndex && enableLocalIndex && !status?.seedReady}
-                Download index &amp; start
-              {:else if hasLocalIndex && enableLocalIndex}
-                Save &amp; start server
-              {:else}
-                {req?.manual ? 'Save' : 'Save & continue'}
-              {/if}
-            </button>
-          {/if}
+          <button
+            type='button'
+            class='ui-btn ui-btn-ghost setup-btn'
+            disabled={busy}
+            on:click={() => req?.manual ? closeExtensionSetup() : submit('skip')}
+          >{req?.manual ? 'Cancel' : 'Skip'}</button>
+          <button
+            type='button'
+            class='ui-btn ui-btn-primary setup-btn'
+            disabled={busy}
+            on:click={() => submit('save')}
+          >
+            {#if busy}
+              Saving…
+            {:else}
+              {req?.manual ? 'Save' : 'Save & continue'}
+            {/if}
+          </button>
         </div>
       </div>
   </DialogShell>
 {/if}
 
 <style>
-  :global(.setup-layer) {
+  :global(.ext-setup-layer) {
     --su: 1rem;
   }
   /* Match FirstLaunchSetupModal desktop scale floor so non-fullscreen desktop windows keep full size. */
   @media (hover: hover), (pointer: fine) {
-    :global(:root:not(.tv):not(.phone)) :global(.setup-layer) {
+    :global(:root:not(.tv):not(.phone)) :global(.ext-setup-layer) {
       --su: max(1rem, calc(9.92px * var(--ui-scale, 1)));
     }
   }
-  :global(.setup-dialog) {
+  :global(.ext-setup-dialog) {
     width: min(calc(58 * var(--su)), calc(100vw - calc(3.6 * var(--su)))) !important;
     max-height: calc(100vh - calc(5 * var(--su))) !important;
     border-radius: calc(0.9 * var(--su)) !important;
@@ -667,10 +549,6 @@
   .setup-row + .setup-row {
     border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
   }
-  .setup-row-hero {
-    background: hsla(var(--white-color-hsl), 0.025);
-    background: color-mix(in srgb, var(--current-color) 6%, transparent);
-  }
   .setup-adv-body {
     display: flex;
     flex-direction: column;
@@ -683,10 +561,6 @@
   }
   .setup-adv-wrap {
     border-top: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
-    border-bottom: calc(0.1 * var(--su)) solid hsla(var(--white-color-hsl), 0.07);
-  }
-  .setup-adv-wrap + .setup-row {
-    border-top: 0;
   }
   .setup-adv-toggle {
     width: 100%;
@@ -717,9 +591,8 @@
   .setup-adv-summary {
     padding: calc(0.15 * var(--su)) calc(0.6 * var(--su));
     border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.12);
-    background: color-mix(in srgb, var(--current-color) 16%, transparent);
-    color: var(--current-color);
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: var(--ink-control, hsla(var(--white-color-hsl), 0.9));
     font-size: calc(1.12 * var(--su));
     font-weight: 700;
   }
@@ -741,11 +614,14 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: calc(0.75 * var(--su));
+    gap: calc(0.65 * var(--su));
   }
   .setup-row-title-line :global(svg) {
     width: calc(1.45 * var(--su));
     height: calc(1.45 * var(--su));
+  }
+  :global(.setup-shield-icon) {
+    color: var(--dm-muted-text-color);
   }
   .setup-row-title {
     font-size: calc(1.45 * var(--su));
@@ -753,46 +629,11 @@
     line-height: 1.25;
     color: hsl(var(--white-color-hsl));
   }
-  :global(.text-teal) {
-    color: var(--current-color);
-  }
-  .speed-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(0.35 * var(--su));
-    padding: calc(0.2 * var(--su)) calc(0.75 * var(--su));
-    border-radius: calc(0.4 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.12);
-    background: color-mix(in srgb, var(--current-color) 16%, transparent);
-    border: 0;
-    color: var(--current-color);
-    font-size: calc(1.15 * var(--su));
-    font-weight: 800;
-    letter-spacing: 0.01em;
-    white-space: nowrap;
-  }
-  .speed-pill :global(svg) {
-    width: calc(1.25 * var(--su));
-    height: calc(1.25 * var(--su));
-  }
   .setup-row-desc {
     margin-top: calc(0.45 * var(--su));
     font-size: calc(1.25 * var(--su));
     line-height: 1.45;
     color: var(--dm-muted-text-color);
-  }
-  .setup-meta-ok {
-    margin-top: calc(0.6 * var(--su));
-    display: inline-flex;
-    align-items: center;
-    gap: calc(0.5 * var(--su));
-    font-size: calc(1.2 * var(--su));
-    font-weight: 600;
-    color: var(--completed-color);
-  }
-  .setup-meta-ok :global(svg) {
-    width: calc(1.35 * var(--su));
-    height: calc(1.35 * var(--su));
   }
   .setup-code {
     padding: calc(0.1 * var(--su)) calc(0.45 * var(--su));
@@ -857,58 +698,17 @@
     font-weight: 700;
   }
 
-  .setup-status-box {
-    margin: 0 calc(2.2 * var(--su)) calc(1.8 * var(--su));
-    padding: calc(1.2 * var(--su)) calc(1.4 * var(--su));
-    border-radius: calc(0.6 * var(--su));
-    background: hsla(var(--white-color-hsl), 0.045);
-    border: 0;
-  }
-  .setup-status-box.is-done {
-    background: hsla(var(--completed-hsl), 0.12);
-    color: var(--completed-color);
-  }
-  .setup-status-box.is-error {
-    background: hsla(var(--danger-fill-hsl), 0.16);
+  .setup-error-box {
+    margin: calc(1.2 * var(--su)) calc(2.2 * var(--su)) calc(1.6 * var(--su));
+    padding: calc(1 * var(--su)) calc(1.3 * var(--su));
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: var(--danger-surface, hsla(var(--danger-fill-hsl), 0.16));
     color: var(--danger-ink);
-  }
-  .status-line {
     display: flex;
     align-items: center;
     gap: calc(0.7 * var(--su));
-    font-size: calc(1.28 * var(--su));
-    font-weight: 700;
-  }
-  .status-line :global(svg) {
-    width: calc(1.55 * var(--su));
-    height: calc(1.55 * var(--su));
-  }
-  .status-pct {
-    margin-left: auto;
-    font-variant-numeric: tabular-nums;
-    color: var(--current-color);
-  }
-  .progress-track {
-    margin-top: calc(0.85 * var(--su));
-    height: calc(0.6 * var(--su));
-    border-radius: 999px;
-    background: hsla(var(--white-color-hsl), 0.12);
-    overflow: hidden;
-  }
-  .progress-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--tertiary-color);
-    transition: width 0.2s ease;
-  }
-  .status-share {
-    margin-top: calc(0.85 * var(--su));
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: calc(0.7 * var(--su));
-    font-size: calc(1.2 * var(--su));
-    color: var(--dm-base-text-color);
+    font-size: calc(1.25 * var(--su));
+    font-weight: 600;
   }
 
   .setup-foot {
@@ -930,7 +730,7 @@
     flex-wrap: wrap;
     gap: calc(0.8 * var(--su));
   }
-  :global(:root.phone:not(.tv)) :global(.setup-dialog) {
+  :global(:root.phone:not(.tv)) :global(.ext-setup-dialog) {
     max-height: calc(100vh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
     max-height: calc(100dvh - max(24px, var(--safe-area-top, 0px)) - max(16px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
     width: calc(100vw - 24px) !important;

@@ -438,4 +438,237 @@ await check('stale-while-revalidate serves cached hit immediately with x-local-s
   }
 })
 
+await check('seed hits enrich card metadata (labels, terms, seedTier, resolution filtering) and keep finished shows fresh without auto-scraping', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-seed-enrich-'))
+  const h1080 = '1'.repeat(40)
+  const h720 = '2'.repeat(40)
+  const seedBuf = makeSeedTarZst([
+    {
+      anilistId: 42424,
+      episode: 1,
+      at: '2026-11-09T00:00:00.000Z',
+      rows: [
+        {
+          btih: h1080,
+          name: '[Judas] Sample Show - 01 [1080p][HEVC x265 10bit][WEB-DL][AAC][Multi-Sub][CR] [DEADBEEF].mkv',
+          group: 'Judas',
+          seeders: 64,
+          size: 320_000_000,
+          remake: true,
+          trusted: true
+        },
+        {
+          btih: h720,
+          name: '[SubsPlease] Sample Show - 01 (720p) [11223344].mkv',
+          group: 'SubsPlease',
+          seeders: 18,
+          size: 700_000_000
+        }
+      ],
+      answer: { pick: { winner: { hash: h1080 }, ranked: [] } }
+    }
+  ])
+  const seedSha = crypto.createHash('sha256').update(seedBuf).digest('hex')
+  let upstreamBase = ''
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/sources.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ schemaVersion: 1, seedUrl: `${upstreamBase}/seed.tar.zst`, seedMetaUrl: `${upstreamBase}/seed.json`, trackers: [] }))
+    }
+    if (req.url === '/seed.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ sha256: seedSha, bytes: seedBuf.length, generatedAt: '2026-11-09T00:00:00.000Z' }))
+    }
+    if (req.url === '/seed.tar.zst') {
+      res.writeHead(200, { 'content-type': 'application/zstd', 'content-length': seedBuf.length })
+      return res.end(seedBuf)
+    }
+    res.writeHead(404); res.end()
+  })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstreamBase = `http://127.0.0.1:${upstream.address().port}`
+
+  const port = await freePort()
+  const nowMs = Date.parse('2026-12-20T12:00:00.000Z') // 41 days after 2026-11-09 seed
+  let builds = 0
+  const srv = createEmbeddedLocalIndexServer({
+    dataDir: path.join(tmp, 'cache'),
+    seedDir: path.join(tmp, 'seed'),
+    port,
+    exposeMode: 'local',
+    sourcesUrl: `${upstreamBase}/sources.json`,
+    autoCatchup: false,
+    nowFn: () => nowMs,
+    resolveMedia: async (id) => ({ id, status: 'FINISHED', title: { romaji: 'Sample Show' }, episodes: 12 }),
+    buildMiss: async () => {
+      builds++
+      return {
+        sections: {
+          recommended: [{ key: `torrent:${h1080}`, hash: h1080, title: 'Fresh Built', seeders: 99 }],
+          unconfirmed: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], raw: []
+        },
+        autoplay: `torrent:${h1080}`
+      }
+    }
+  })
+
+  try {
+    await srv.start()
+    await srv.downloadAndImportSeed()
+
+    // 1. Finished show from 41-day-old seed is NOT stale -> zero live scrape, rich metadata populated
+    const finRes = await fetch(`http://127.0.0.1:${port}/rank/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ anilistId: 42424, episode: 1, swr: true, mediaStatus: 'FINISHED' })
+    })
+    const finLines = (await finRes.text()).trim().split('\n').map((l) => JSON.parse(l))
+    assert.equal(finLines.length, 1, 'finished seed hit completes in 1 instant done frame without triggering live scrape')
+    assert.equal(finLines[0].type, 'done')
+    assert.equal(builds, 0)
+
+    const top = finLines[0].list.sections.recommended[0]
+    assert.equal(top.hash, h1080)
+    assert.equal(top.seedTier, 'good')
+    assert.ok(top.labels.some((l) => l.text === 'Best'), 'populates Best label')
+    assert.ok(top.labels.some((l) => l.text === 're-encode'), 'populates re-encode label')
+    const termTexts = top.terms.map((t) => t.text)
+    assert.ok(termTexts.includes('1080p'), `has 1080p term (${termTexts})`)
+    assert.ok(termTexts.includes('WEB-DL'), `has WEB-DL term (${termTexts})`)
+    assert.ok(termTexts.includes('HEVC'), `has HEVC term (${termTexts})`)
+    assert.ok(termTexts.includes('10 Bit'), `has 10 Bit term (${termTexts})`)
+    assert.ok(termTexts.includes('AAC'), `has AAC term (${termTexts})`)
+    assert.ok(termTexts.includes('Multi Sub'), `has Multi Sub term (${termTexts})`)
+    assert.ok(termTexts.includes('Crunchyroll'), `has Crunchyroll service term (${termTexts})`)
+    assert.equal(top.displayName.includes('[Judas]'), false, 'strips leading [Group] from displayName')
+    assert.equal(top.displayName.includes('DEADBEEF'), false, 'strips CRC32 checksum from displayName')
+
+    // 2. Requesting 720p prioritizes the 720p seed row and reports wanted: '720'
+    const res720 = await fetch(`http://127.0.0.1:${port}/anime/anilist/42424/1.rank.json?cachedOnly=1&status=FINISHED&resolution=720`)
+    assert.equal(res720.headers.get('x-local-stale'), '0')
+    const body720 = await res720.json()
+    assert.equal(body720.resolution.wanted, '720')
+    assert.equal(body720.resolution.matched, 1)
+    assert.equal(body720.resolution.relaxed, false)
+    assert.equal(body720.sections.recommended[0].hash, h720)
+
+    // 3. Same 41-day-old seed hit for a RELEASING show IS still stale and revalidates
+    const airProbe = await fetch(`http://127.0.0.1:${port}/anime/anilist/42424/1.rank.json?cachedOnly=1&status=RELEASING`)
+    assert.equal(airProbe.headers.get('x-local-stale'), '1')
+
+    // 4. Invalid resolution query param falls back cleanly instead of poisoning cache/echoing arbitrary input
+    const badRes = await fetch(`http://127.0.0.1:${port}/anime/anilist/42424/1.rank.json?cachedOnly=1&status=FINISHED&resolution=999999`)
+    const badBody = await badRes.json()
+    assert.equal(badBody.resolution.wanted, '1080')
+  } finally {
+    await srv.destroy()
+    await new Promise((r) => upstream.close(r))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('seed parser never misclassifies title numbers (Kaiju No. 8 - 12, Steins;Gate 0 - 05) as batches and strips Best from unseeded rows', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-local-index-batch-'))
+  const hDeadWinner = '1'.repeat(40)
+  const hLiveKaiju = '2'.repeat(40)
+  const hLiveSteins = '3'.repeat(40)
+  const hRealBatch = '4'.repeat(40)
+  const seedBuf = makeSeedTarZst([
+    {
+      anilistId: 55555,
+      episode: 12,
+      at: '2026-11-09T00:00:00.000Z',
+      rows: [
+        { btih: hDeadWinner, name: '[Group] Transformers Prime - 12 (1080p).mkv', seeders: 0, size: 1_000_000_000 },
+        { btih: hLiveKaiju, name: '[SubsPlease] Kaiju No. 8 - 12 (1080p) [12345678].mkv', seeders: 45, size: 1_400_000_000 },
+        { btih: hLiveSteins, name: '[SubsPlease] Steins;Gate 0 - 05 (1080p) [87654321].mkv', seeders: 30, size: 1_200_000_000 },
+        { btih: hRealBatch, name: '[Judas] Kaiju No. 8 (Season 1) [01-12] (1080p) [Batch]', seeders: 20, size: 12_000_000_000 }
+      ],
+      answer: { pick: { winner: { hash: hDeadWinner } } }
+    }
+  ])
+  const seedSha = crypto.createHash('sha256').update(seedBuf).digest('hex')
+  let upstreamBase = ''
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/sources.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ schemaVersion: 1, seedUrl: `${upstreamBase}/seed.tar.zst`, seedMetaUrl: `${upstreamBase}/seed.json`, trackers: [] }))
+    }
+    if (req.url === '/seed.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ sha256: seedSha, bytes: seedBuf.length, generatedAt: '2026-11-09T00:00:00.000Z' }))
+    }
+    if (req.url === '/seed.tar.zst') {
+      res.writeHead(200, { 'content-type': 'application/zstd', 'content-length': seedBuf.length })
+      return res.end(seedBuf)
+    }
+    res.writeHead(404); res.end()
+  })
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r))
+  upstreamBase = `http://127.0.0.1:${upstream.address().port}`
+  const port = await freePort()
+  const srv = createEmbeddedLocalIndexServer({
+    dataDir: path.join(tmp, 'cache'),
+    seedDir: path.join(tmp, 'seed'),
+    port,
+    exposeMode: 'local',
+    sourcesUrl: `${upstreamBase}/sources.json`,
+    autoCatchup: false
+  })
+  try {
+    await srv.start()
+    await srv.downloadAndImportSeed()
+    const res = await fetch(`http://127.0.0.1:${port}/anime/anilist/55555/12.rank.json?cachedOnly=1&status=FINISHED`)
+    const body = await res.json()
+    const kaiju = body.sections.recommended.find((r) => r.hash === hLiveKaiju)
+    const steins = body.sections.recommended.find((r) => r.hash === hLiveSteins)
+    const batch = body.sections.recommended.find((r) => r.hash === hRealBatch)
+    const dead = body.sections.unseeded.find((r) => r.hash === hDeadWinner)
+    assert.equal(kaiju.episodesCovered, 1, 'Kaiju No. 8 - 12 must NOT be treated as a batch')
+    assert.equal(kaiju.packSize, null)
+    assert.equal(steins.episodesCovered, 1, 'Steins;Gate 0 - 05 must NOT be treated as a batch')
+    assert.equal(batch.episodesCovered, 12, 'explicit [01-12] batch parses 12 episodes')
+    assert.ok(batch.packSize && batch.packSize.perEpisode === 1_000_000_000)
+    assert.equal(dead.type, 'alt', 'unseeded dead winner must NOT keep Best type/crown')
+    assert.equal(dead.crown, null)
+    assert.equal(dead.labels.some((l) => l.text === 'Best'), false)
+    assert.equal(dead.terms.some((t) => t.text === 'Amazon'), false, '"Transformers Prime" must not get Amazon chip')
+  } finally {
+    await srv.destroy()
+    await new Promise((r) => upstream.close(r))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+await check('Android localIndex defaults autoCatchup: false and setAutoCatchup toggles cleanly', async () => {
+  const { attachCapacitorLocalIndex } = await import('../../../../capacitor/src/background/localIndex.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-cap-local-index-'))
+  const localDir = path.join(tmp, 'local-index')
+  fs.mkdirSync(localDir, { recursive: true })
+  // Simulate legacy Android config that persisted `autoCatchup: true` before low-friction mobile default.
+  fs.writeFileSync(path.join(localDir, 'config.json'), JSON.stringify({ enabled: false, autoCatchup: true }), 'utf8')
+  const handlers = new Map()
+  const sent = []
+  const channel = {
+    on: (ev, fn) => handlers.set(ev, fn),
+    send: (ev, payload) => sent.push({ ev, payload })
+  }
+  const ctrl = attachCapacitorLocalIndex(channel, () => tmp)
+  try {
+    const reqHandler = handlers.get('localIndex:req')
+    await reqHandler({ reqId: 'r1', method: 'getStatus', payload: {} })
+    const st1 = sent.find((m) => m.ev === 'localIndex:res' && m.payload?.reqId === 'r1')?.payload?.result
+    assert.equal(st1?.config?.autoCatchup, false, 'Android localIndex must default/migrate autoCatchup to false')
+    assert.equal(st1?.catchup?.enabled, false, 'embedded server catchup must be disabled on Android by default')
+
+    await reqHandler({ reqId: 'r2', method: 'configure', payload: { autoCatchup: true, enabled: false } })
+    const st2 = sent.find((m) => m.ev === 'localIndex:res' && m.payload?.reqId === 'r2')?.payload?.result
+    assert.equal(st2?.config?.autoCatchup, true, 'explicit configure({ autoCatchup: true }) still works')
+    assert.equal(st2?.catchup?.enabled, true, 'setAutoCatchup propagates to server status')
+  } finally {
+    await ctrl.destroy()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 console.log(`localIndex.selftest: ${passed}/${passed} passed`)

@@ -592,6 +592,142 @@ function appendTrackers (link, trackers = []) {
   return out
 }
 
+const CHIP_GOOD = 'var(--completed-color)'
+const CHIP_WARN = 'var(--warning-color)'
+const CHIP_BAD = 'var(--dropped-color)'
+const CHIP_NEUTRAL = 'hsla(var(--white-color-hsl), 0.72)'
+
+const SEED_SERVICES = [
+  [/\bCrunchyroll\b|[\[(.\s_-]CR[\]).\s_-]/, 'Crunchyroll', '#f47521'],
+  [/\bNetflix\b|[\[(.\s_-]NF[\]).\s_-]/, 'Netflix', '#e50914'],
+  [/\b(?:Amazon|AMZN|Prime\s+Video)\b/i, 'Amazon', '#00a8e1'],
+  [/\b(?:Disney\+?|DSNP)\b/i, 'Disney+', '#4f7cff'],
+  [/\bHIDIVE\b/i, 'HIDIVE', '#00aeef'],
+  [/\b(?:Bilibili|B-Global|BGlobal)\b/i, 'Bilibili', '#fb7299'],
+  [/\bABEMA\b/i, 'ABEMA', '#33c27a'],
+  [/\bHulu\b/i, 'Hulu', '#1ce783'],
+  [/\b(?:Funimation|Funi)\b/i, 'Funimation', '#a34ff2'],
+  [/[\[(.\s_-]ADN[\]).\s_-]/, 'ADN', '#1e90ff'],
+  [/\b(?:U-NEXT|UNEXT)\b/i, 'U-NEXT', '#e0e0e0']
+]
+
+function parseSeedResolution (title) {
+  const s = String(title || '')
+  if (/\b(?:2160p?|4k|uhd|3840\s*[x×]\s*2160)\b/i.test(s)) return '2160'
+  if (/\b(?:1080p?|1920\s*[x×]\s*1080|fhd)\b/i.test(s)) return '1080'
+  if (/\b(?:720p?|1280\s*[x×]\s*720)\b/i.test(s)) return '720'
+  if (/\b(?:540p?|960\s*[x×]\s*540)\b/i.test(s)) return '540'
+  if (/\b(?:480p?|854\s*[x×]\s*480|640\s*[x×]\s*480|dvd)\b/i.test(s)) return '480'
+  return ''
+}
+
+function seedTierFor (seeders) {
+  if (seeders == null) return 'unknown'
+  const n = Number(seeders) || 0
+  if (n <= 0) return 'dead'
+  if (n <= 3) return 'low'
+  if (n <= 19) return 'ok'
+  return 'good'
+}
+
+function parseSeedTerms (title, resolutionStr) {
+  const s = String(title || '')
+  const terms = []
+  const seen = new Set()
+  const add = (text, chip = CHIP_NEUTRAL) => {
+    if (!text || seen.has(text)) return
+    seen.add(text)
+    terms.push({ text, chip })
+  }
+  // 1. Resolution
+  if (resolutionStr) {
+    const lines = Number(resolutionStr)
+    add(`${resolutionStr}p`, lines >= 1080 ? CHIP_GOOD : lines >= 720 ? CHIP_WARN : CHIP_BAD)
+  }
+  // 2. Source
+  if (/\b(?:blu-?ray|bdrip|bdremux|bd\b|brrip)\b/i.test(s)) add('Blu-ray')
+  else if (/\bweb-?dl\b/i.test(s)) add('WEB-DL')
+  else if (/\bweb-?rip\b/i.test(s)) add('WEBRip')
+  else if (/\bweb\b/i.test(s)) add('WEB-DL')
+  // 3. Video
+  if (/\b(?:av1)\b/i.test(s)) add('AV1')
+  else if (/\b(?:hevc|[xh]\.?265)\b/i.test(s)) add('HEVC')
+  else if (/\b(?:avc|[xh]\.?264)\b/i.test(s)) add('AVC')
+  if (/\b(?:10-?bit|hi10p?)\b/i.test(s)) add('10 Bit')
+  if (/\b(?:hdr10\+?|hdr)\b/i.test(s)) add('HDR')
+  // 4. Audio
+  if (/\b(?:truehd)\b/i.test(s)) add('TrueHD')
+  else if (/\b(?:flac)\b/i.test(s)) add('FLAC')
+  else if (/\b(?:opus)\b/i.test(s)) add('Opus')
+  else if (/\b(?:e-?ac-?3|ddp|dd\+)\b/i.test(s)) add('EAC3')
+  else if (/\b(?:ac-?3|dd5\.1)\b/i.test(s)) add('AC3')
+  else if (/\b(?:aac)\b/i.test(s)) add('AAC')
+  if (/\b5\.1(?:ch)?\b/i.test(s)) add('5.1')
+  // 5. Language
+  if (/\b(?:dual[\s._-]?audio|eng[\s._+-]?jap|jpn[\s._+-]?eng)\b/i.test(s)) add('Dual Audio')
+  if (/\b(?:multi[\s._-]?sub(?:s)?|multisub)\b/i.test(s)) add('Multi Sub')
+  if (/\buncensored\b/i.test(s)) add('Uncensored')
+  // 6. Streaming service (last, brand-colored)
+  for (const [re, label, color] of SEED_SERVICES) {
+    if (re.test(s)) {
+      add(label, color)
+      break
+    }
+  }
+  return terms
+}
+
+function parseSeedBatchEpisodes (title, row) {
+  if (Number.isSafeInteger(row?.episodesCovered) && row.episodesCovered > 0) return row.episodesCovered
+  const s = String(title || '')
+  // Only treat explicit batch ranges as multi-episode packs — never misread title numbers
+  // followed by a single episode separator (e.g. "Kaiju No. 8 - 12", "Steins;Gate 0 - 05",
+  // "Spy x Family Season 2 - 05") and never fabricate a synthetic episode count for bare "Season N".
+  const patterns = [
+    /[\[(]\s*0*(\d{1,3})\s*[-~–]\s*0*(\d{1,3})\s*[\])]/,
+    /(?:^|[\s([._-])(?:episodes?|eps?\.?|s\d{1,2}e)\s*0*(\d{1,3})\s*[-~–]\s*(?:e|ep?\.?)?\s*0*(\d{1,3})(?:$|[\s)\]._,-])/i,
+    /(?:^|[\s([._-])0*(\d{1,3})\s*[~–]\s*0*(\d{1,3})(?:$|[\s)\]._,-])/,
+    /(?:^|[\s([._-])0*(\d{1,3})-0*(\d{1,3})(?:$|[\s)\]._,-])/
+  ]
+  for (const re of patterns) {
+    const m = re.exec(s)
+    if (!m) continue
+    const a = Number(m[1])
+    const b = Number(m[2])
+    if (b > a && b - a <= 200) return (b - a) + 1
+  }
+  return 1
+}
+
+function cleanSeedDisplayName (title, group) {
+  let out = String(title || '')
+  if (group) {
+    const escaped = group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    out = out.replace(new RegExp(`^\\[${escaped}\\]\\s*`, 'i'), '')
+  }
+  out = out
+    .replace(/\s*[[(][0-9a-f]{8}[\])]/gi, '')
+    .replace(/\.(?:mkv|mp4|avi|m4v|webm|nzb|torrent)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return out || String(title || '')
+}
+
+function buildSeedLabels ({ isWinner, isSeadex, isSeadexBest, remake, rawDisc }) {
+  const labels = []
+  if (isWinner && !isSeadex) labels.push({ text: 'Best', cls: 'chip-good' })
+  if (isSeadex) {
+    labels.push({
+      text: isSeadexBest ? 'Curated Best' : 'Curated Alternative',
+      cls: isSeadexBest ? 'seadex-badge seadex-badge-best' : 'seadex-badge',
+      title: isSeadexBest ? 'Picked as the best version on SeaDex, a site where fans compare versions' : 'An alternative pick on SeaDex, a site where fans compare versions'
+    })
+  }
+  if (remake) labels.push({ text: 're-encode', cls: 'chip-warn' })
+  if (rawDisc) labels.push({ text: 'Whole disc', cls: 'chip-bad', title: 'A whole Blu-ray or DVD, not a playable episode' })
+  return labels
+}
+
 function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
   const hash = String(row?.btih || row?.hash || '').toLowerCase()
   const validHash = HEX40.test(hash) ? hash : ''
@@ -600,6 +736,8 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
   const isWinner = (winnerHash && validHash && validHash === winnerHash) || (!winnerHash && idx === 0 && kind !== 'nzb')
   const isSeadex = row?.seadex === true
   const isSeadexBest = row?.seadexBest === true
+  const remake = row?.remake === true
+  const rawDisc = row?.rawDisc === true || /\b(?:bdmv|bdiso|bd50|bd25|dvd-?iso)\b/i.test(title)
   const cardType = isWinner && !isSeadex ? 'best' : 'default'
   const key = validHash ? `${kind}:${validHash}` : `${kind}:${title.toLowerCase().slice(0, 80)}`
   const rawLink = row?.link || (validHash ? `magnet:?xt=urn:btih:${validHash}&dn=${encodeURIComponent(title)}` : '')
@@ -610,6 +748,13 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
   const size = Number(row?.size) > 0 ? Number(row.size) : null
   const uploaded = typeof row?.uploaded === 'string' && row.uploaded ? row.uploaded : null
   const pageUrl = String(row?.pageUrl || '')
+  const resolutionStr = parseSeedResolution(title)
+  const episodesCovered = parseSeedBatchEpisodes(title, row)
+  const packSize = episodesCovered > 1 && size ? { perEpisode: Math.round(size / episodesCovered), estimate: true } : null
+  const terms = Array.isArray(row?.terms) && row.terms.length ? row.terms : parseSeedTerms(title, resolutionStr)
+  const labels = Array.isArray(row?.labels) && row.labels.length
+    ? row.labels
+    : buildSeedLabels({ isWinner, isSeadex, isSeadexBest, remake, rawDisc })
 
   return {
     key,
@@ -617,13 +762,13 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
     hash: validHash,
     kind,
     title,
-    displayName: title,
+    displayName: cleanSeedDisplayName(title, group),
     link,
     nzbUrl: String(row?.nzbUrl || ''),
     pageUrl,
     host: String(row?.host || (row?.nyaa ? 'nyaa' : 'seed')),
     size,
-    episodesCovered: 1,
+    episodesCovered,
     seeders,
     downloads,
     uploaded,
@@ -634,21 +779,22 @@ function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
     crown: isSeadexBest ? 'curatedBest' : (isWinner && !isSeadex ? 'best' : null),
     ladderSection: row?.ladderSection || null,
     sectionLabel: null,
-    labels: [],
-    terms: [],
-    packSize: null,
-    seedTier: null,
-    showSeeders: seeders != null,
+    labels,
+    terms,
+    packSize,
+    seedTier: kind === 'nzb' ? null : seedTierFor(seeders),
+    showSeeders: kind !== 'nzb' && seeders != null,
     scoreBreakdown: null,
-    seadex: row?.seadex === true,
-    seadexBest: row?.seadexBest === true,
+    seadex: isSeadex,
+    seadexBest: isSeadexBest,
     trusted: row?.trusted === true || row?.nyaaTrusted === true,
-    trustedBy: null,
-    remake: row?.remake === true,
-    rawDisc: false,
+    trustedBy: isSeadex ? 'seadex' : (row?.trusted === true || row?.nyaaTrusted === true ? 'uploader' : null),
+    remake,
+    rawDisc,
     possibleReason: null,
     language: null,
-    adult: false
+    adult: false,
+    _seedResolution: resolutionStr
   }
 }
 
@@ -711,7 +857,7 @@ export function openSeedStore (seedDir) {
     }
   }
 
-  function getRankPayload (anilistId, episode, { trackers = [] } = {}) {
+  function getRankPayload (anilistId, episode, { trackers = [], resolution = '' } = {}) {
     const rec = readRawRecord(anilistId, episode)
     if (!rec) return null
     const baseRows = Array.isArray(rec.rows) ? rec.rows : []
@@ -756,23 +902,53 @@ export function openSeedStore (seedDir) {
       }
     }
 
+    const wantedRes = String(resolution || '').replace(/p$/i, '').trim()
     const winnerHash = String(rec.answer?.pick?.winner?.hash || '').toLowerCase()
     const mapped = merged.map((r, i) => seedRowToRankRow(r, i, winnerHash, trackers))
     const torrents = mapped.filter((r) => r.kind !== 'nzb')
     const usenet = mapped.filter((r) => r.kind === 'nzb')
-    const leadScore = (r) => (r.hash === winnerHash ? 3 : r.seadexBest ? 2 : r.cardType === 'best' ? 1 : 0)
+    const leadScore = (r) => {
+      const resBonus = wantedRes && r._seedResolution === wantedRes ? 4 : 0
+      return resBonus + (r.hash === winnerHash ? 3 : r.seadexBest ? 2 : r.cardType === 'best' ? 1 : 0)
+    }
     torrents.sort((a, b) => leadScore(b) - leadScore(a))
     const unseeded = torrents.filter((r) => r.seeders === 0)
-    const recommended = torrents.filter((r) => r.seeders !== 0)
-    if (!recommended.some((r) => r.type === 'best')) {
-      const topNonCurated = recommended.find((r) => !r.seadex)
-      if (topNonCurated) {
-        topNonCurated.type = 'best'
-        topNonCurated.cardType = 'best'
-        topNonCurated.crown = 'best'
+    const seededTorrents = torrents.filter((r) => r.seeders !== 0)
+    const matchingRes = wantedRes ? seededTorrents.filter((r) => r._seedResolution === wantedRes) : seededTorrents
+    const relaxed = Boolean(wantedRes && seededTorrents.length > 0 && matchingRes.length === 0)
+    const recommended = wantedRes && matchingRes.length > 0 ? matchingRes : seededTorrents
+    const restRes = wantedRes && matchingRes.length > 0 ? seededTorrents.filter((r) => r._seedResolution !== wantedRes) : []
+    const allRecommended = [...recommended, ...restRes]
+
+    // Re-sync the single Best crown/label onto the top non-curated row after resolution ordering,
+    // and strip any stale Best crown/label from unseeded rows so two rows never claim "Best".
+    let crowned = false
+    for (const r of allRecommended) {
+      if (!crowned && !r.seadex && !r.rawDisc) {
+        r.type = 'best'
+        r.cardType = 'best'
+        r.crown = 'best'
+        if (!r.labels.some((l) => l.text === 'Best')) r.labels = [{ text: 'Best', cls: 'chip-good' }, ...r.labels]
+        crowned = true
+      } else {
+        r.type = 'alt'
+        r.cardType = 'default'
+        if (!r.seadexBest) r.crown = null
+        r.labels = r.labels.filter((l) => l.text !== 'Best')
       }
     }
-    const autoplayRow = recommended[0] || torrents[0] || null
+    for (const r of unseeded) {
+      r.type = 'alt'
+      r.cardType = 'default'
+      if (!r.seadexBest) r.crown = null
+      r.labels = r.labels.filter((l) => l.text !== 'Best')
+    }
+    const stripInternal = (r) => { const { _seedResolution, ...clean } = r; return clean }
+    const cleanRecommended = allRecommended.map(stripInternal)
+    const cleanUnseeded = unseeded.map(stripInternal)
+    const cleanUsenet = usenet.map(stripInternal)
+    const cleanRaw = mapped.map(stripInternal)
+    const autoplayRow = cleanRecommended[0] || cleanUnseeded[0] || null
 
     return {
       source: 'seed',
@@ -780,18 +956,22 @@ export function openSeedStore (seedDir) {
       episode,
       seededAt: rec.at || meta?.generatedAt || null,
       sections: {
-        recommended,
+        recommended: cleanRecommended,
         unconfirmed: [],
-        usenet,
+        usenet: cleanUsenet,
         private: [],
         foreign: [],
         possible: [],
-        unseeded,
-        raw: mapped
+        unseeded: cleanUnseeded,
+        raw: cleanRaw
       },
       autoplay: autoplayRow?.key || null,
       hiddenRevisions: 0,
-      resolution: { relaxed: false, matched: recommended.length, wanted: '1080' }
+      resolution: {
+        relaxed,
+        matched: wantedRes ? matchingRes.length : cleanRecommended.length,
+        wanted: wantedRes || '1080'
+      }
     }
   }
 

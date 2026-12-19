@@ -8,6 +8,7 @@ import {
   buildHeroBackdropImages,
   buildLogoTooltipLines,
   computeLogoHeightRem,
+  analyzeDarkLogo,
   getHeroArtwork,
   hasSidePadding,
   isDarkLogo,
@@ -338,6 +339,52 @@ assert.equal(
   const whiteLogo = makeLogo(48, 24, (x, y) => (x >= 4 && x < 44 && y >= 6 && y < 18) ? [245, 245, 245, 255] : [0, 0, 0, 0])
   assert.equal(isDarkLogo(whiteLogo, 48, 24), false, 'white logo must not be flagged')
 
+  // 8. Thin black strokes alongside dominant bright artwork (e.g. FX戦士 above pink くるみちゃん, plus a
+  // detached black glyph beside a tiny blue accent bar) -> flagged dark, and masked lift fixes ALL black
+  // strokes without touching the bright artwork.
+  const thinDarkWithBright = makeLogo(120, 60, (x, y) => {
+    // Thin black top line (small area, large silhouette edge)
+    if (y >= 4 && y < 7 && x >= 12 && x < 108 && (x % 16) < 12) return [4, 4, 5, 255]
+    // Large dominant pink wordmark in middle
+    if (y >= 16 && y < 44 && x >= 8 && x < 112) return [245, 100, 125, 255]
+    // Small bright blue bar beside a detached black glyph at bottom (gap = 2px)
+    if (y >= 50 && y < 56 && x >= 20 && x < 23) return [0, 170, 235, 255]
+    if (y >= 50 && y < 56 && x >= 25 && x < 28) return [5, 5, 5, 255]
+    return [0, 0, 0, 0]
+  })
+  const thinRes = analyzeDarkLogo(thinDarkWithBright, 120, 60, { buildMask: true })
+  assert.equal(thinRes.isDark, true, 'thin black text paired with dominant bright wordmark must be flagged')
+  assert.ok(thinRes.liftMask, 'liftMask should be built when flagged')
+  liftDarkLogoPixels(thinDarkWithBright, thinRes.liftMask)
+  const pxAt = (buf, w, x, y) => {
+    const i = (y * w + x) * 4
+    return [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+  }
+  assert.ok(pxAt(thinDarkWithBright, 120, 16, 5)[0] >= 220, 'thin top black stroke lifts to off-white')
+  assert.ok(pxAt(thinDarkWithBright, 120, 26, 52)[0] >= 220, 'detached black glyph next to accent bar lifts too')
+  assert.deepEqual(pxAt(thinDarkWithBright, 120, 50, 30), [245, 100, 125, 255], 'pink wordmark stays untouched')
+  assert.deepEqual(pxAt(thinDarkWithBright, 120, 21, 52), [0, 170, 235, 255], 'blue accent bar stays untouched')
+
+  // 9. Mixed logo: black kanji inside a white box + standalone black subtitle on transparency.
+  // Must flag the logo AND lift ONLY the standalone black subtitle while keeping black-on-white kanji dark.
+  const boxedAndStandalone = makeLogo(120, 60, (x, y) => {
+    // White box on right half containing black kanji inside
+    if (x >= 44 && x < 114 && y >= 8 && y < 52) {
+      if (x >= 56 && x < 100 && y >= 18 && y < 42) return [5, 5, 5, 255]
+      return [250, 250, 250, 255]
+    }
+    // Standalone thin black subtitle lines on left touching transparency
+    if (x >= 4 && x < 34 && ((y >= 16 && y < 19) || (y >= 26 && y < 29) || (y >= 36 && y < 39))) {
+      return [5, 5, 5, 255]
+    }
+    return [0, 0, 0, 0]
+  })
+  const mixedRes = analyzeDarkLogo(boxedAndStandalone, 120, 60, { buildMask: true })
+  assert.equal(mixedRes.isDark, true, 'standalone black subtitle alongside boxed kanji must be flagged')
+  liftDarkLogoPixels(boxedAndStandalone, mixedRes.liftMask)
+  assert.ok(pxAt(boxedAndStandalone, 120, 16, 17)[0] >= 220, 'standalone black subtitle lifts to off-white')
+  assert.deepEqual(pxAt(boxedAndStandalone, 120, 75, 30), [5, 5, 5, 255], 'black kanji inside white box stays dark')
+
   // Selective dark-ink lift: flips black ink (and dark subpixel noise) to crisp off-white, preserves magenta/white/alpha, lifts dark navy preserving blue hue.
   const sample = new Uint8ClampedArray([
     0, 0, 0, 255, // pure black -> ~242,242,242
@@ -390,6 +437,30 @@ assert.equal(
     { preferJapanese: true, fetchImpl: mockFetch, isDarkLogo: () => true }
   )
   assert.equal(allDark.logo, 'https://image.tmdb.org/t/p/w500/ja-dark.png', 'falls back to top candidate when all are dark')
+
+  // Phone layout (`includeLogos: false`): skips logo selection, darkness probing, and TVDB mapping fallback when backdrop exists.
+  let logoProbeCount = 0
+  let mappingCalls = 0
+  const phoneMockFetch = async () => new Response(JSON.stringify({
+    logos: candidateLogos,
+    backdrops: [{ file_path: 'https://image.tmdb.org/t/p/original/phone-bg.jpg', iso_639_1: null, width: 1920, aspect_ratio: 1.778, vote_average: 9, vote_count: 5 }]
+  }), { status: 200 })
+  const phoneArt = await getHeroArtwork(
+    { id: 139588, title: { romaji: 'Phone Show' } },
+    {
+      includeLogos: false,
+      fetchImpl: phoneMockFetch,
+      isDarkLogo: () => { logoProbeCount++; return false },
+      getMappings: async () => { mappingCalls++; return { images: [{ coverType: 'Clearlogo', url: 'https://artworks.thetvdb.com/logo.png' }] } }
+    }
+  )
+  assert.equal(phoneArt.logo, null)
+  assert.equal(phoneArt.altLogo, null)
+  assert.equal(phoneArt.logoLang, null)
+  assert.equal(phoneArt.altLogoLang, null)
+  assert.equal(phoneArt.tmdbBackdrop, 'https://image.tmdb.org/t/p/w1280/phone-bg.jpg')
+  assert.equal(logoProbeCount, 0, 'includeLogos: false must not probe logo darkness')
+  assert.equal(mappingCalls, 0, 'includeLogos: false must not query TVDB mappings when TMDB backdrop exists')
 }
 
 // Primary failed + fallback returned empty 200: uses short fail cooldown (NOT 6h cache), and dual 404 enters cooldown.

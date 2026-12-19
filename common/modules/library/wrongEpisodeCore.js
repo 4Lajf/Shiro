@@ -13,7 +13,8 @@
 import { heldEpisodes } from '../anime/joinedFile.js'
 
 /** The entry in the Library's episode menu and in a download's "More" menu, and the way back on a marked download. */
-export const WRONG_EPISODE = 'Wrong episode: get another download'
+export const WRONG_EPISODE = 'Replace wrong episode'
+export const WRONG_EPISODE_HINT = 'Pauses & skips this release, then grabs another'
 export const NOT_WRONG = 'Not the wrong episode after all'
 
 const keyOf = (mediaId, episode) => `${Number(mediaId)}:${Number(episode)}`

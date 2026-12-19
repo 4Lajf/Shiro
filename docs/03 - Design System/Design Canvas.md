@@ -26,8 +26,9 @@ Token sync and discovery links are checked automatically by `scripts/design-canv
 2. **Outline-less buttons and chips.**
    - Buttons, icon buttons, tabs, segmented options, filter chips, and note badges do **not** have `border` or `box-shadow: inset 0 0 0 1px ...` outlines (`border: 0`).
    - Only text inputs / selects / modal frames / structural dividers may use subtle translucent hairlines (`hsla(var(--white-color-hsl), 0.08–0.14)`).
-3. **Rounded rectangles, never pill buttons (`999px` / `2rem`).**
-   - Interactive buttons, action bars, chips, tags, and tabs use `var(--base-border-radius, 0.4rem)` (or `0.5rem` in larger modal footers).
+3. **Sharp editorial media (`--media-radius: 0px`) vs rounded UI controls (`0.4rem`), never pill buttons (`999px` / `2rem`).**
+   - Media & artwork surfaces (anime posters, cover art, episode list rows, and episode thumbnails) use sharp `var(--media-radius, 0px)` corners so artwork looks crisp across Desktop, Phone, and TV.
+   - Interactive UI controls (buttons, action bars, chips, tags, inputs, menus, and tabs) use `var(--base-border-radius, 0.4rem)` (or `0.5rem` in larger modal footers) so clickable chrome stays distinct from artwork.
    - Reserve `999px` / `50%` strictly for progress tracks/fills, toggle switch tracks, small status dots, avatars, drag handles, and physical circular remote D-pad keys.
 4. **Plain highlights only (Owner rules R6, R54, R299 — see [[Active Owner Rules]]).**
    - Selected, active, or hovered controls get a **plain lighter fill** (`var(--gray-color-light)` or `hsla(var(--white-color-hsl), 0.13)`), never a coloured edge bar, underline, ring, or glow.
@@ -79,7 +80,8 @@ Source of truth: `common/styles/tokens.css` (primitives + semantic tokens + `[da
 
 | Token | Default | Usage |
 | --- | --- | --- |
-| `var(--base-border-radius, 0.4rem)` | `0.4rem` | Standard radius for buttons, chips, inputs, cards, badges |
+| `var(--media-radius)` | `0px` | Sharp corners for posters, cover art, episode rows, and episode thumbnails |
+| `var(--base-border-radius, 0.4rem)` | `0.4rem` | Standard radius for buttons, chips, inputs, UI cards, badges |
 | `0.6rem` – `0.75rem` | — | Modal / dialog / floating panel containers |
 | `var(--ctx-menu-radius)` / `var(--ctx-menu-item-radius)` | `0.8rem` / `0.5rem` | Context menus and menu items |
 | `var(--button-height)` | `3.2rem` Desktop (`4.2rem` coarse-pointer / TV with `font-size: 0.64vw` / `36px` Phone) | Standard control height |

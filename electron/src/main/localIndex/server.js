@@ -140,7 +140,10 @@ export function createEmbeddedLocalIndexServer (opts) {
   let exposeMode = sanitizeExposeMode(opts.exposeMode)
   let sourcesUrl = normalizeSeedUrl(opts.sourcesUrl || '')
   const siteName = String(opts.siteName || 'Shiru Local Index').trim()
-  const autoCatchup = opts.autoCatchup !== false
+  // Low-friction local seed: finished seed entries serve permanently (`staleSeedFinishedDays = 0`),
+  // while rolling-window background revalidation of older releases is handled by remote servers.
+  // Callers (such as Android phones) can also pass `autoCatchup: false` to disable 3-min sweeps.
+  let autoCatchup = opts.autoCatchup !== false
   const refreshMinutes = opts.refreshMinutes !== undefined ? Number(opts.refreshMinutes) : 3
   const catchupMaxDays = Math.max(1, Number(opts.catchupMaxDays ?? 30))
   const catchupMaxPages = Math.max(1, Number(opts.catchupMaxPages ?? 20))
@@ -151,6 +154,9 @@ export function createEmbeddedLocalIndexServer (opts) {
   const recheckMinAgeHours = Math.max(1, Number(opts.recheckMinAgeHours ?? 6))
   const staleAiringHours = Math.max(1, Number(opts.staleAiringHours ?? 24))
   const staleFinishedDays = Math.max(1, Number(opts.staleFinishedDays ?? 14))
+  // Finished catalog rows from seed.tar.zst serve as a permanent offline/instant cache by default
+  // (only refreshed when the user explicitly clicks Refresh, or when a show is still RELEASING).
+  const staleSeedFinishedDays = Number(opts.staleSeedFinishedDays ?? 0)
   const yieldMs = opts.yieldMs !== undefined ? Math.max(0, Number(opts.yieldMs)) : 350
   const fetchImpl = opts.fetchImpl || fetch
   const nowFn = opts.nowFn || (() => Date.now())
@@ -307,8 +313,9 @@ export function createEmbeddedLocalIndexServer (opts) {
     try { opts.onStatusChange?.(getStatus()) } catch {}
   }
 
-  function readCached (id, ep) {
-    const key = `${id}:${ep}`
+  function readCached (id, ep, resolution = '') {
+    const resTag = String(resolution || '').replace(/p$/i, '').trim()
+    const key = resTag ? `${id}:${ep}:${resTag}` : `${id}:${ep}`
     const hit = mem.get(key)
     if (hit) {
       // Refresh LRU recency on hit so hot episodes are not evicted ahead of cold ones.
@@ -330,7 +337,7 @@ export function createEmbeddedLocalIndexServer (opts) {
       } catch {}
     }
     if (seedStore.ready) {
-      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers })
+      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers, resolution: resTag })
       if (payload) {
         const wrapped = { ...payload, anilistId: id, episode: ep, builtAt: payload.seededAt || new Date().toISOString() }
         const json = JSON.stringify(wrapped)
@@ -362,9 +369,11 @@ export function createEmbeddedLocalIndexServer (opts) {
     fs.writeFileSync(tmp, gz)
     fs.renameSync(tmp, file)
     const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built' }
-    const memKey = `${id}:${ep}`
-    mem.delete(memKey)
-    mem.set(memKey, entry)
+    const prefix = `${id}:${ep}:`
+    for (const k of [...mem.keys()]) {
+      if (k === `${id}:${ep}` || k.startsWith(prefix)) mem.delete(k)
+    }
+    mem.set(`${id}:${ep}`, entry)
     if (mem.size > 500) mem.delete(mem.keys().next().value)
     stats.builtCount++
     if (!existed) stats.cachedFiles++
@@ -463,8 +472,12 @@ export function createEmbeddedLocalIndexServer (opts) {
 
   function isEntryStale (entry, mediaStatus = '') {
     if (!entry) return false
-    const ageMs = entryAgeMs(entry)
     const status = String(mediaStatus || '').toUpperCase()
+    if (entry.cacheSource === 'seed' && status !== 'RELEASING') {
+      if (!(staleSeedFinishedDays > 0)) return false
+      return entryAgeMs(entry) >= staleSeedFinishedDays * 86400_000
+    }
+    const ageMs = entryAgeMs(entry)
     const thresholdMs = status === 'RELEASING'
       ? staleAiringHours * 3600_000
       : staleFinishedDays * 86400_000
@@ -858,6 +871,13 @@ export function createEmbeddedLocalIndexServer (opts) {
         return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: recentEvents })
       }
 
+      const ALLOWED_RESOLUTIONS = new Set(['', '2160', '1080', '720', '540', '480', '360'])
+      const parseResolution = (raw, fallback = '1080') => {
+        if (raw == null || raw === '') return fallback
+        const s = String(raw).replace(/p$/i, '').trim()
+        return ALLOWED_RESOLUTIONS.has(s) ? s : fallback
+      }
+
       if (req.method === 'GET' && parts[0] === 'anime' && parts[1] === 'anilist' && parts.length === 4) {
         const id = Number(parts[2])
         const m = /^(\d+)\.(rank\.json|json)$/.exec(parts[3])
@@ -865,7 +885,8 @@ export function createEmbeddedLocalIndexServer (opts) {
           const ep = parseEpisodeParam(m[1])
           if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
           const mediaStatus = url.searchParams.get('status') || ''
-          const cached = readCached(id, ep)
+          const resolution = parseResolution(url.searchParams.get('resolution'), '')
+          const cached = readCached(id, ep, resolution)
           if (cached) {
             const ageSec = Math.round(entryAgeMs(cached) / 1000)
             const stale = isEntryStale(cached, mediaStatus)
@@ -890,13 +911,6 @@ export function createEmbeddedLocalIndexServer (opts) {
         }
       }
 
-      const ALLOWED_RESOLUTIONS = new Set(['', '2160', '1080', '720', '540', '480'])
-      const parseResolution = (raw) => {
-        if (raw === '') return ''
-        const s = String(raw || '1080').trim()
-        return ALLOWED_RESOLUTIONS.has(s) ? s : '1080'
-      }
-
       if (req.method === 'POST' && parts.length === 2 && parts[0] === 'rank' && parts[1] === 'stream') {
         const ct = String(req.headers['content-type'] || '')
         if (!/^application\/json\b/i.test(ct)) {
@@ -905,7 +919,7 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)
-        const resolution = parseResolution(body?.prefs?.resolution)
+        const resolution = body?.prefs?.resolution === '' ? '' : parseResolution(body?.prefs?.resolution, '1080')
         let fresh = body?.fresh === true
         const swr = body?.swr !== false
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
@@ -944,7 +958,7 @@ export function createEmbeddedLocalIndexServer (opts) {
           let cached = null
           let cachedList = null
           try {
-            cached = readCached(id, ep)
+            cached = readCached(id, ep, resolution)
             if (cached) cachedList = JSON.parse(cached.json)
           } catch {
             cached = null
@@ -999,11 +1013,11 @@ export function createEmbeddedLocalIndexServer (opts) {
         const body = await readBody(req)
         const id = Number(body?.anilistId)
         const ep = parseEpisodeParam(body?.episode)
-        const resolution = parseResolution(body?.prefs?.resolution)
+        const resolution = body?.prefs?.resolution === '' ? '' : parseResolution(body?.prefs?.resolution, '1080')
         const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
         if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
         if (ep == null) return sendJson(req, res, 400, { error: 'valid episode required' })
-        const cached = readCached(id, ep)
+        const cached = readCached(id, ep, resolution)
         if (cached) {
           const stale = isEntryStale(cached, mediaStatus)
           if (stale) enqueue(id, ep, { fresh: true })
@@ -1132,7 +1146,16 @@ export function createEmbeddedLocalIndexServer (opts) {
       // Re-open previous seed if import failed or was cancelled.
       seedStore.reload()
       stats.seedEpisodes = seedStore.count
-      lastError = String(err?.message || err)
+      const msg = String(err?.message || err)
+      const cancelled = Boolean(importAbort?.signal?.aborted) || err?.name === 'AbortError' || /\b(?:abort(?:ed)?|cancel(?:led|ed)?)\b/i.test(msg)
+      if (cancelled) {
+        lastError = null
+        importProgress = null
+        onProgress?.(null)
+        emitStatus()
+        return { skipped: true, cancelled: true }
+      }
+      lastError = msg
       report({ phase: 'error', percent: 0, message: lastError })
       throw err
     } finally {
@@ -1245,6 +1268,19 @@ export function createEmbeddedLocalIndexServer (opts) {
     setSourcesUrl (next) {
       sourcesUrl = normalizeSeedUrl(next)
       manifestTrackersAt = 0
+    },
+    setAutoCatchup (enabled) {
+      autoCatchup = Boolean(enabled)
+      if (!autoCatchup) {
+        if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
+        if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
+      } else if (running && refreshMinutes > 0 && typeof opts.buildMiss === 'function' && !catchupInterval) {
+        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
+        catchupStartTimer.unref?.()
+        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
+        catchupInterval.unref?.()
+      }
+      emitStatus()
     }
   }
 }

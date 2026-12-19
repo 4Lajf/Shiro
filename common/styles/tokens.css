@@ -197,6 +197,7 @@
   --quattuordenary-color: #FA68B6;
   --border-color-sp: hsla(var(--gray-color-dim-hsl), 0.2);
   --skeleton-swipe-background: var(--dark-color-light);
+  --media-radius: 0px;
   --tip-radius: var(--dropdown-menu-border-radius, 0.4rem);
   --tip-shadow: 0 0.5rem 1rem hsla(var(--black-color-hsl), 0.38), 0 1rem 3.5rem hsla(var(--black-color-hsl), 0.6);
   --ctx-menu-min-width: 28rem;

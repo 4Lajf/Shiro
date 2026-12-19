@@ -31,6 +31,7 @@
   import Status from '@/components/Status.svelte'
   import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
   import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
+  import LocalIndexDock from '@/components/LocalIndexDock.svelte'
   import TvRemoteModal from '@/modals/TvRemoteModal.svelte'
   import TvCastModeBar from '@/components/TvCastModeBar.svelte'
   import TvRemoteHint from '@/components/TvRemoteHint.svelte'
@@ -163,7 +164,7 @@
   <TvCastModeBar />
   <TvRemoteHint />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition} class:is-fullscreen={isFullscreen}>
-    <Toaster visibleToasts={2} position={$phoneLayout ? 'bottom-center' : 'top-right'} theme='dark' richColors duration={$phoneLayout ? 4_000 : 10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS && !SUPPORTS.isTV && !$phoneLayout ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
+    <Toaster visibleToasts={2} position={$phoneLayout ? 'bottom-center' : 'top-right'} theme='dark' duration={$phoneLayout ? 4_000 : 10_000} closeButton={!$phoneLayout && !SUPPORTS.isTV} toastOptions={{class: `shiru-toast ${$page === page.SETTINGS && !SUPPORTS.isTV && !$phoneLayout ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
     <TorrentModal />
     <OverridesModal />
@@ -176,6 +177,7 @@
     </div>
     {#if !isFullscreen}
       <div class='app-bottom-dock'>
+        <LocalIndexDock />
         {#if !$downloadDrawerVisible}
           <DecisionBanner mode='floating' />
         {/if}

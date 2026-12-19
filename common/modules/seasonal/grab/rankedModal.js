@@ -203,17 +203,41 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
     return row
   }
   const list = (v) => (Array.isArray(v) ? v.filter(shown).map(card) : [])
-  const recommended = list(s.recommended)
+  // Keep every Usenet (NZB) row strictly inside the dedicated Usenet section so torrent tabs
+  // (Recommended, Other language, Possibly inaccurate, Unseeded) are never cluttered by Usenet duplicates.
+  const usenetSeen = new Set()
+  const usenetAll = []
+  const pushUsenet = (row) => {
+    if (!row) return
+    const k = row.key || `${row.hash}:${row.title}`
+    if (usenetSeen.has(k)) return
+    usenetSeen.add(k)
+    usenetAll.push(row)
+  }
+  const splitUsenet = (rows) => {
+    const out = []
+    for (const r of rows) {
+      if (r?.kind === 'nzb') pushUsenet(r)
+      else out.push(r)
+    }
+    return out
+  }
+  for (const r of list(s.usenet)) pushUsenet(r)
+  const recommended = splitUsenet(list(s.recommended))
+  const unconfirmed = splitUsenet(list(s.unconfirmed))
+  const foreign = splitUsenet(list(s.foreign))
+  const possible = splitUsenet(list(s.possible))
+  const unseeded = splitUsenet(list(s.unseeded))
   let cut = recommended.length
   while (cut > 0 && unmeasuredProven(recommended[cut - 1])) cut--
   const view = {
-    results: underTheirRelease(recommended.slice(0, cut), list(s.unconfirmed)),
+    results: underTheirRelease(recommended.slice(0, cut), unconfirmed),
     unmeasuredResults: recommended.slice(cut),
-    usenetResults: list(s.usenet),
+    usenetResults: usenetAll,
     privateResults: Array.isArray(s.private) ? s.private.filter(shown).map(privateModalRowOf) : [],
-    foreignResults: list(s.foreign),
-    possibleResults: list(s.possible),
-    deadResults: list(s.unseeded),
+    foreignResults: foreign,
+    possibleResults: possible,
+    deadResults: unseeded,
     rawResults: list(s.raw),
     hiddenRevisions: Number(body?.hiddenRevisions) || 0,
     resolution: body?.resolution && typeof body.resolution === 'object'
@@ -366,7 +390,7 @@ export function cannotMatchDefaultRankFile (prefs) {
  *   the window moved on (no further ask is made); `fresh`: the viewer asked for the list again (Refresh): the kept reply is not used
  * @returns {Promise<{ status: 'ok', view: ReturnType<typeof rankedModalView> } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', message: string | null, retryAfterSeconds?: number }>}
  */
-export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
+export async function loadRankedModal ({ client, anilistId, episode, resolution = null, strictResolution = false, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
   const allowAdult = adultAllowed(app)
@@ -385,6 +409,7 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
         excludeHashes: left || [],
         seederChecks: checks && typeof checks === 'object' ? checks : {},
         userInitiated: byHand === true,
+        strictResolution: Boolean(strictResolution),
         now
       }
       let made = null

@@ -15,16 +15,32 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   oversized_unproven: 'Episode not confirmed',
   index_name_only: 'Name match only',
   // The name matches, but it is also a related work's name and nothing else on the line tells them apart (`resolve.js`).
-  shared_relation_alias: 'Maybe a related show',
+  shared_relation_alias: 'Related show',
   // `listingRefusal` (pick.js): an adult tracker's row for a non-adult show that nothing proves, and an NZB nothing can read.
   adult_tracker_unproven: 'Show not confirmed',
   unread_delivery_unverified: 'Episode not confirmed',
-  wrong_episode: 'Other episode',
-  wrong_season: 'Other season?',
+  wrong_episode: 'Different episode',
+  wrong_season: 'Different season',
   derivative_work: 'Fan re-dub',
   // Earlier index runs listed it, the latest doesn't (owner 2026-11-03: "a different colored label named stale").
   stale: 'Stale'
 })
+
+/**
+ * Turn wishy-washy or question-mark badge strings from upstream indexes into straightforward statements.
+ * @param {string} text
+ * @returns {string}
+ */
+export function cleanReleaseBadgeText (text) {
+  const s = String(text || '').trim()
+  if (!s) return ''
+  const lower = s.toLowerCase()
+  if (lower === 'other episode?' || lower === 'wrong episode?' || lower === 'other episode') return 'Different episode'
+  if (lower === 'other season?' || lower === 'wrong season?' || lower === 'other season') return 'Different season'
+  if (lower === 'maybe a related show' || lower === 'related show?') return 'Related show'
+  if (s.endsWith('?')) return s.replace(/\?+$/, '').trim()
+  return s
+}
 
 /** The reason of the index's stale rows: first in the section, never taken by AutoGrab. */
 export const STALE_REASON = 'stale'

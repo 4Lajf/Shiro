@@ -302,7 +302,7 @@
 >
   <div class='poster-ct'>
     <SmartImage
-      class='cover-img d-inline-block rounded w-full h-full'
+      class='cover-img d-inline-block w-full h-full'
       color={media?.coverImage?.color || 'var(--tertiary-color)'}
       images={[media?.coverImage?.extraLarge || media?.coverImage?.medium, './no_image_cover.jpg']}
     />
@@ -430,7 +430,7 @@
   .poster-ct {
     width: var(--poster-w);
     aspect-ratio: 152 / 220;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     align-self: start;
     flex-shrink: 0;

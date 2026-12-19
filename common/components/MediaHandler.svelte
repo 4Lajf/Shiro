@@ -20,6 +20,7 @@
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
   import { provenFileOf, recordSpan } from '@/modules/anime/joinedFile.js'
   import { rangeWithinShow } from '@/modules/anime/guessedRange.js'
+  import { applyAskedMediaFallback } from '@/modules/anime/askedMediaFallback.js'
   import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
@@ -440,27 +441,33 @@
     }
 
     failedToResolve = videoFiles.filter(file => !file.media)
-    if (failedToResolve.length === 1 && (failedToResolve[0]?.localFile || failedToResolve[0]?.remoteFile) && askedMedia?.id) {
-      // Preserve Library-known AniList metadata when a local file has a bare filename (e.g. "01.mkv").
-      const lf = failedToResolve[0]
-      lf.media = {
-        media: askedMedia,
-        episode: askedEpisode?.episode ?? null,
-        parseObject: {
-          file_name: lf.name,
-          anime_title: anilistClient.title(askedMedia),
-          ...(askedEpisode?.episode != null ? { episode_number: askedEpisode.episode } : {})
-        },
-        failed: false
-      }
-      failedToResolve = []
-    }
     if (failedToResolve.length) {
         resolved = await AnimeResolver.findAndCacheTitle(AnimeResolver.cleanFileName(videoFiles.map(file => file.name)), false)
         failedToResolve.forEach((file) => {
             const parseObject = resolved.find((parseObject) => AnimeResolver.cleanFileName(file.name).includes(parseObject?.file_name))
             if (parseObject) file.media = { parseObject: { ...parseObject }, ...(parseObject?.episode_number ? { episode: parseObject?.episode_number ? Number(parseObject.episode_number) : 1 } : {}), ...(parseObject?.anime_season ? { season: parseObject?.anime_season ? Number(parseObject.anime_season) : 1 } : {}), failed: true }
         })
+    }
+    if (askedMedia?.id) {
+      // User explicitly opened playback for `askedMedia` (Release Chooser, Play button, Library, or Remote):
+      // the picked media decides the watched show rather than the filename (respecting manual File Editor locks
+      // and related-season pack matches), while ad-hoc local files / pasted magnets (`askedMedia == null`)
+      // continue using filename-based AnimeResolver matching.
+      applyAskedMediaFallback(videoFiles, askedMedia, askedEpisode, {
+        getTitle: (m) => anilistClient.title(m),
+        isLocked: (file) => Boolean(file?.infoHash && getId(file.infoHash, { fileHash: file.fileHash })?.locked),
+        onPersist: (file) => {
+          if (!file.infoHash) return
+          setHash(file.infoHash, {
+            fileHash: file.fileHash,
+            mediaId: askedMedia.id,
+            episode: file.media?.episode,
+            season: file.media?.season,
+            parseObject: file.media?.parseObject,
+            failed: false
+          })
+        }
+      })
     }
     // The files are identified: the episode this download was played for (a guess written at Play) is dropped when they refute it
     // (anime/playGuess.js: every video file an episode of that same show, none of them that episode).

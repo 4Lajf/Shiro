@@ -36,7 +36,7 @@ const check = (prefs) => {
     resolution: '1080',
     untrustedDownloads: 'last',
     trustedGroups: [],
-    groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
+    groups: ['SubsPlease', 'Erai-raws', 'ASW'],
     groupPriority: 'equivalent',
     groupLadderStepMins: 180, blacklist: [], size: 'standard', allowRemake: true, usenet: { enabled: false, preferDelivery: 'auto' },
     adult: 'none', audioLanguage: 'jpn', subtitleLanguage: 'eng', preferDubs: false, torrentStreamedDownload: true

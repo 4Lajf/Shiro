@@ -40,13 +40,13 @@
     width: min(52rem, 88vw) !important;
     height: 27rem !important;
     contain-intrinsic-height: 27rem;
-    border-radius: 0.8rem;
+    border-radius: var(--media-radius, 0px);
     background: var(--dark-color-light);
     border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
     box-shadow: none;
   }
   :global(:root.tv) .full-card {
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   .poster-col {
     flex: none;

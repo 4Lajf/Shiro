@@ -46,12 +46,13 @@
     width: 100%;
   }
   .chip {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    justify-content: center;
     min-width: 0;
     height: 3.2rem;
-    padding: 0 0.8rem;
+    padding: 0 2.1rem;
     border: 0;
     border-radius: 0.4rem;
     background-color: var(--dark-color);
@@ -62,8 +63,12 @@
     transition: background-color 0.14s ease, color 0.14s ease, transform var(--phone-tap, 95ms) ease;
   }
   .tick {
+    position: absolute;
+    left: 0.65rem;
     display: inline-flex;
-    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
     opacity: 0;
     transform: scale(0.7);
     transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
@@ -73,6 +78,7 @@
     transform: scale(1);
   }
   .words {
+    text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
   }

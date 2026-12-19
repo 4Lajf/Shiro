@@ -7,7 +7,7 @@
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
-  import { smoothSlide, prefersReducedMotion } from '@/modules/motion.js'
+  import { prefersReducedMotion } from '@/modules/motion.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
@@ -218,6 +218,9 @@
   const startWaitTimer = setTimeout(() => { startWait = false }, 30_000)
   let mountedVisible = false
   let hideDrawerTimer = null
+  let prevExpanded = false
+  let prevOnLibrary = false
+  let lastVisiblePage = null
   onDestroy(() => {
     clearTimeout(startWaitTimer)
     clearTimeout(hideDrawerTimer)
@@ -231,26 +234,40 @@
   // Always docked on the Library page on PC; on phones, only dock above the Bottombar when something is active/present or expanded
   // (Library's phone header provides 1-tap access to Downloads so we avoid an empty double bottom bar, and the phone Player needs full viewport height).
   $: onLibrary = $page === page.TORRENT_MANAGER
+  $: {
+    if (prevOnLibrary && !onLibrary) {
+      libraryOpen = false
+      open = false
+    }
+    prevOnLibrary = onLibrary
+  }
+  $: expanded = onLibrary ? libraryOpen : open
   $: onPhonePlayer = $phoneLayout && $page === page.PLAYER
   $: hasAnyDownloadRows = activeDownloads > 0 || counts.seeding > 0 || counts.paused > 0 || counts.completed > 0 || hasLoaded || hasBulkJobs || hasNoSpace
   $: visible = $phoneLayout ? (!onPhonePlayer && (activeDownloads > 0 || hasNoSpace || hasBulkJobs || expanded || (onLibrary && hasAnyDownloadRows))) : (onLibrary || activeDownloads > 0 || hasNoSpace || hasBulkJobs)
   $: if (expanded) refreshDrawerDiskSpace()
-  // On Phone, delay unmounting the drawer bar until its 340ms collapse animation finishes instead of snapping it off mid-close.
-  $: if (visible) {
-    if (hideDrawerTimer) { clearTimeout(hideDrawerTimer); hideDrawerTimer = null }
-    mountedVisible = true
-  } else if (mountedVisible) {
-    if (!$phoneLayout || prefersReducedMotion()) {
-      mountedVisible = false
-    } else if (!hideDrawerTimer) {
-      hideDrawerTimer = setTimeout(() => {
-        hideDrawerTimer = null
-        if (!visible) mountedVisible = false
-      }, 360)
+  // Collapse & unmount cleanly on route change (in lockstep with RemoteDownloadsDrawer) so bottom strips never linger or jump over the next page.
+  // Only delay unmount on Phone when an expanded sheet is manually collapsing in place.
+  $: {
+    const routeChanged = lastVisiblePage !== null && lastVisiblePage !== $page
+    lastVisiblePage = $page
+    if (visible) {
+      if (hideDrawerTimer) { clearTimeout(hideDrawerTimer); hideDrawerTimer = null }
+      mountedVisible = true
+    } else if (mountedVisible) {
+      if (routeChanged || !prevExpanded || !$phoneLayout || prefersReducedMotion()) {
+        if (hideDrawerTimer) { clearTimeout(hideDrawerTimer); hideDrawerTimer = null }
+        mountedVisible = false
+      } else if (!hideDrawerTimer) {
+        hideDrawerTimer = setTimeout(() => {
+          hideDrawerTimer = null
+          if (!visible) mountedVisible = false
+        }, 340)
+      }
     }
+    prevExpanded = expanded
   }
   $: if (appLevel) downloadDrawerVisible.value = visible
-  $: expanded = onLibrary ? libraryOpen : open
 
   // --- Multi-select (Ctrl/Cmd toggle, Shift range, Ctrl+A, Esc, plus Phone Select toggle) ---
   /** @type {Set<string>} */
@@ -542,7 +559,7 @@
 <svelte:window on:keydown|capture={onDrawerKey} on:keydown={onDrawerEscape} />
 
 {#if mountedVisible}
-  <div bind:this={drawerEl} transition:smoothSlide={{ duration: 180 }} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
+  <div bind:this={drawerEl} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
     {#if $phoneLayout && expanded}
       <div class='drawer-handle-row' aria-hidden='true'><span class='drawer-handle-pill'></span></div>
     {/if}
@@ -577,7 +594,7 @@
           <div class='toolbar d-flex align-items-center mb-10 flex-wrap'>
             <div class='toolbar-search-row d-flex align-items-center flex-1 mw-0'>
               <div class='input-group wm-600 flex-1'>
-                <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+                <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-muted h-full pl-10 pointer-events-none' />
                 <input
                   type='search'
                   class='form-control bg-dark-very-light pl-40 rounded-1 filter-input text-truncate'

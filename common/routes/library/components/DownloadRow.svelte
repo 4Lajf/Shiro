@@ -27,7 +27,7 @@
   import { smoothSlide, popoverPop } from '@/modules/motion.js'
   import { mediaCache } from '@/modules/cache.js'
   import { wrongEpisodeChanged, wrongMarksOf, markedWrong } from '@/modules/library/wrongEpisode.js'
-  import { WRONG_EPISODE, NOT_WRONG, markedNote } from '@/modules/library/wrongEpisodeCore.js'
+  import { WRONG_EPISODE, WRONG_EPISODE_HINT, NOT_WRONG, markedNote } from '@/modules/library/wrongEpisodeCore.js'
   import { reportWrongEpisode, notWrongAfterAll } from '@/modules/library/wrongEpisodeFlow.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
@@ -307,7 +307,7 @@
     ] : []),
     { type: 'separator' },
     // "Wrong episode" (owner 2026-11-13): for a download that is one episode of a known show; on a marked one, the way back.
-    ...(canReportWrong ? [{ label: WRONG_EPISODE, close: true, onSelect: () => reportWrongEpisode({ mediaId: resolvedId, episode: reportEpisode, hashes: [infoHash] }) }] : []),
+    ...(canReportWrong ? [{ label: WRONG_EPISODE, hint: WRONG_EPISODE_HINT, close: true, onSelect: () => reportWrongEpisode({ mediaId: resolvedId, episode: reportEpisode, hashes: [infoHash] }) }] : []),
     ...wrongMarks.map((mark) => ({ label: wrongMarks.length > 1 ? `${NOT_WRONG} (episode ${mark.episode})` : NOT_WRONG, close: true, onSelect: () => notWrongAfterAll({ ...mark, hash: infoHash }) })),
     { type: 'separator' },
     ...(infoHash ? [{ label: 'Remove from this list', close: true, onSelect: () => removeFromList() }] : []),
@@ -739,8 +739,13 @@
         {#if item.type === 'separator'}
           <div class='menu-sep'></div>
         {:else}
-          <button type='button' class='card-menu-item' class:danger={item.danger} disabled={item.disabled} on:click={() => runMenu(item)}>
-            <span class='menu-item-label'>{item.label}</span>
+          <button type='button' class='card-menu-item' class:has-hint={!!item.hint} class:danger={item.danger} disabled={item.disabled} on:click={() => runMenu(item)}>
+            <span class='menu-item-body'>
+              <span class='menu-item-label'>{item.label}</span>
+              {#if item.hint}
+                <span class='menu-item-hint'>{item.hint}</span>
+              {/if}
+            </span>
             {#if item.value}
               <span class='menu-item-value'>{item.value}</span>
             {/if}
@@ -1245,6 +1250,27 @@
     :global(:root.phone:not(.tv)) .episode-drop-spacer + .episode-drop-spacer + .episode-drop {
       margin-left: auto;
     }
+  }
+  .menu-item-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .menu-item-hint {
+    font-size: 1.15rem;
+    font-weight: 400;
+    line-height: 1.25;
+    color: var(--ink-muted, hsla(var(--white-color-hsl), 0.56));
+    white-space: normal;
+  }
+  .card-menu-item.has-hint {
+    align-items: flex-start;
+    height: auto;
+    padding-top: 0.7rem;
+    padding-bottom: 0.7rem;
   }
   /* A TV: the download rows read from a sofa (12.5 pixels at 960). */
   :global(:root.tv) .row-line { font-size: 1.45rem; }

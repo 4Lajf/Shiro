@@ -6,7 +6,7 @@
   import { ensureBody, portal, clampMenuPosition, openedByKeys, createMenuFocusKeeper, createMenuLifecycle } from '@/modules/lib/contextMenu.js'
   import { Search, Download, Play, Trash2, Info, FileQuestion, RotateCcw, RefreshCw } from 'lucide-svelte'
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
-  import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
+  import { WRONG_EPISODE, WRONG_EPISODE_HINT } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { phoneLayout } from '@/modules/layout.js'
   import { remoteServerCanDownload, remoteServerLabel } from '@/modules/remoteServer/client.js'
@@ -145,8 +145,12 @@
         </button>
       {/if}
       {#if canReport}
-        <button type='button' role='menuitem' class='ep-sheet-item' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
-          <RefreshCw size='18' strokeWidth='2' /><span class='ep-sheet-text'>{WRONG_EPISODE}</span>
+        <button type='button' role='menuitem' class='ep-sheet-item has-hint' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
+          <RefreshCw size='18' strokeWidth='2' />
+          <span class='ep-sheet-body'>
+            <span class='ep-sheet-text'>{WRONG_EPISODE}</span>
+            <span class='ep-sheet-hint'>{WRONG_EPISODE_HINT}</span>
+          </span>
           {#if offline}<span class='ep-sheet-note'>Offline</span>{/if}
         </button>
       {/if}
@@ -192,8 +196,12 @@
         </button>
       {/if}
       {#if canReport}
-        <button type='button' role='menuitem' class='card-menu-item' disabled={offline} on:click={() => { if (!offline) run('wrongEpisode') }}>
-          <RefreshCw size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_EPISODE}</span>
+        <button type='button' role='menuitem' class='card-menu-item has-hint' disabled={offline} title={WRONG_EPISODE_HINT} on:click={() => { if (!offline) run('wrongEpisode') }}>
+          <RefreshCw size='1.8rem' class='menu-icon' />
+          <span class='menu-item-body'>
+            <span class='menu-item-text'>{WRONG_EPISODE}</span>
+            <span class='menu-item-hint'>{WRONG_EPISODE_HINT}</span>
+          </span>
           {#if offline}<span class='menu-gesture'>Offline</span>{/if}
         </button>
       {/if}
@@ -254,7 +262,7 @@
     flex-shrink: 0;
     font-size: 12px;
     font-weight: 500;
-    color: hsla(var(--white-color-hsl), 0.56);
+    color: var(--ink-muted, hsla(var(--white-color-hsl), 0.6));
   }
   .ep-sheet-item.is-danger {
     color: var(--phone-danger-text, var(--danger-ink));
@@ -266,6 +274,30 @@
   .ep-sheet-text {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  .ep-sheet-body,
+  .menu-item-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ep-sheet-hint,
+  .menu-item-hint {
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.25;
+    color: var(--ink-muted, hsla(var(--white-color-hsl), 0.6));
+    white-space: normal;
+  }
+  .ep-sheet-item.has-hint,
+  .card-menu-item.has-hint {
+    align-items: flex-start;
+    height: auto;
+    padding-top: 9px;
+    padding-bottom: 9px;
   }
   .ep-sheet-sep {
     height: 1px;

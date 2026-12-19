@@ -1010,6 +1010,7 @@ class AnilistClient {
             status,
             progress,
             repeat,
+            notes,
             updatedAt,
             completedAt {
               year,

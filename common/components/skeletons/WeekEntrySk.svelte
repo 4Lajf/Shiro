@@ -45,7 +45,7 @@
   .poster-ct {
     width: var(--poster-w);
     aspect-ratio: 152 / 220;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     align-self: start;
     flex-shrink: 0;
   }

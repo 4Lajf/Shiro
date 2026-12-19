@@ -399,25 +399,19 @@
     {:else if viewProfiles.length < 5}
       <button data-focus-tier='row' type='button' class='box pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center {viewProfiles.length && viewCurrent ? `` : !viewCurrent ? `rounded-bottom-30` : `rounded-top-30`}' use:click={handleAddProfile}>
         <Plus class='mr-10' size='2.2rem' />
-        <div class='mt-4'>
-          Add Profile
-        </div>
+        <span>Add Profile</span>
       </button>
     {/if}
     {#if viewCurrent}
       {#if viewCurrent.reauth}
         <button data-focus-tier='row' type='button' class='box authenticate pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={() => handleReauth(viewCurrent)}>
           <ClockAlert class='mr-10' size='2.2rem' />
-          <div class='mt-4'>
-            Sign in again
-          </div>
+          <span>Sign in again</span>
         </button>
       {/if}
       <button data-focus-tier='row' type='button' class='box pointer border-0 rounded-bottom-30 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={handleLogout}>
         <LogOut class='mr-10' size='2.2rem' />
-        <div class='mt-4'>
-          Sign Out
-        </div>
+        <span>Sign Out</span>
       </button>
     {/if}
   </div>

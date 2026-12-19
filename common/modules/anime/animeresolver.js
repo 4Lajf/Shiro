@@ -6,6 +6,7 @@ import { chunks, matchKeys, isValidNumber } from '@/modules/util.js'
 import { status } from '@/modules/networking.js'
 //import levenshtein from 'js-levenshtein'
 import { cleanFileName } from '@/modules/anime/cleanFileName.js'
+import { titleMatchesMediaCompactExact, normalizeTitleCompact } from '@/modules/anime/askedMediaFallback.js'
 import Debug from 'debug'
 const debug = Debug('ui:animeresolver')
 
@@ -161,8 +162,10 @@ export default new class AnimeResolver {
    */
   async findAnimesByTitle (parseObjects, retry = false) {
     if (!parseObjects.length) return
+    const parseObjByKey = new Map()
     const titleObjects = parseObjects.flatMap(obj => {
       const key = this.getCacheKeyForTitle(obj)
+      if (!parseObjByKey.has(key)) parseObjByKey.set(key, obj)
       const titles = this.alternativeTitles(this.cleanFileName(obj.anime_title))
       const titleObjects = titles.flatMap(title => {
         const titleObject = { title, key, isAdult: false }
@@ -180,6 +183,36 @@ export default new class AnimeResolver {
     debug(`Finding ${titleObjects?.length} titles: ${titleObjects?.map(obj => obj.title).join(', ')}`)
 
     let missingTitles = titleObjects
+    // Check mediaCache first for a STRICT space/punctuation-collapsed title equality (e.g. "Daiseijo" vs "Dai Seijo")
+    // so cached shows resolve immediately without ever substring-matching a base title onto a sequel/OVA.
+    const cachedList = Object.values(mediaCache.value || {})
+    if (cachedList.length) {
+      missingTitles = []
+      for (const titleObj of titleObjects) {
+        if (this.animeNameCache?.[titleObj.key]) continue
+        const compactTarget = normalizeTitleCompact(titleObj.title)
+        if (compactTarget.length >= 10) {
+          const origObj = parseObjByKey.get(titleObj.key)
+          const verifyObj = {
+            anime_title: titleObj.title,
+            anime_year: titleObj.year,
+            ...(origObj?.anime_season ? { anime_season: origObj.anime_season } : {}),
+            ...(origObj?.anime_type ? { anime_type: origObj.anime_type } : {})
+          }
+          const exact = cachedList.find((m) =>
+            (!titleObj.year || !m?.seasonYear || m.seasonYear >= Number(titleObj.year)) &&
+            titleMatchesMediaCompactExact(titleObj.title, m) &&
+            this.isVerified(m, verifyObj, ['title.userPreferred', 'title.english', 'title.romaji', 'title.native', 'synonyms'], 0.15)
+          )
+          if (exact) {
+            this.animeNameCache[titleObj.key] = exact
+            debug(`Compact cache hit: ${titleObj.title} -> ${exact?.id}: ${exact?.title?.userPreferred}`)
+            continue
+          }
+        }
+        missingTitles.push(titleObj)
+      }
+    }
     // Handle resolving titles during AniList API outage and while offline.
     // Works pretty well but has edge cases that cause it to choose incorrect media, primarily issues with sequel series like Shield Hero.
     // TODO: Improve accuracy so we can utilize this while online.
@@ -326,8 +359,9 @@ export default new class AnimeResolver {
       else if (!this.findEdge(media, 'PREQUEL')?.node && this.findEdge(media, 'SEQUEL')?.node) return false
     }
 
-    // Check that anime_title "semi-loosely" exists in the resolved media.
-    return titleVariations.some(title => matchKeys(media, title, titleKeys, threshold))
+    // Check that anime_title "semi-loosely" exists in the resolved media, including strict space/punctuation-collapsed
+    // equality (e.g. "Tensei shita Daiseijo" vs AniList's "Tensei shita Dai Seijo") without substring matching sequels.
+    return titleVariations.some(title => matchKeys(media, title, titleKeys, threshold) || titleMatchesMediaCompactExact(title, media))
   }
 
   // ~~TODO~~ (LIKELY DONE VIA OUR NEW ZERO EPISODE HANDLING): anidb aka true episodes need to be mapped to anilist episodes a bit better, shit like mushoku offsets caused by episode 0's in between seasons

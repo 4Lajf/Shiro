@@ -49,6 +49,7 @@ const {
   replayOfflineProgressQueue,
   syncRemoteProgress,
   syncRemoteProfile,
+  applyRemoteSyncedProfile,
   publishPlaybackHandoff,
   sendCastCommand
 } = await import('@/modules/remoteServer/client.js')
@@ -186,14 +187,67 @@ try {
     assert.ok(lastProgressUpdate, 'host onProgressUpdate callback fired')
   })
 
-  await check('syncRemoteProfile pushes localList snapshot to live host without syncing app settings', async () => {
+  await check('syncRemoteProfile syncs shared display/release settings by default and respects syncSettings: false opt-out', async () => {
     localList.entry({ id: 154587, status: 'CURRENT', episode: 4, score: 90 })
-    settings.value = { ...settings.value, subtitleLanguage: 'eng', rssQuality: '1080', presetTheme: 'default-light' }
+    settings.value = {
+      ...settings.value,
+      subtitleLanguage: 'eng',
+      rssQuality: '1080',
+      chineseAnime: 'popular',
+      homeSections: ['Continue Watching', 'Popular This Season'],
+      presetTheme: 'default-amoled',
+      torrentPort: 45123,
+      seasonal: { ...(settings.value.seasonal || {}), resolution: '1080', autoGrab: true, downloadPath: 'D:\\LocalOnly', perShow: { '154587': { whenAvailable: [5] } } }
+    }
     const pushed = await syncRemoteProfile({ push: true })
     assert.equal(pushed.ok, true)
     assert.ok(lastProfileUpdate, 'host onProfileUpdate callback fired')
-    assert.deepEqual(lastProfileUpdate.settings, {}, 'app settings must NOT be synced between devices')
+    assert.equal(lastProfileUpdate.settings.subtitleLanguage, 'eng')
+    assert.equal(lastProfileUpdate.settings.rssQuality, '1080')
+    assert.equal(lastProfileUpdate.settings.chineseAnime, 'popular')
+    assert.deepEqual(lastProfileUpdate.settings.homeSections, ['Continue Watching', 'Popular This Season'])
+    assert.equal(lastProfileUpdate.settings.presetTheme, 'default-amoled')
+    assert.equal(lastProfileUpdate.settings.torrentPort, undefined, 'device-local torrentPort must not be synced')
+    assert.equal(lastProfileUpdate.settings.seasonal?.resolution, '1080')
+    assert.equal(lastProfileUpdate.settings.seasonal?.autoGrab, undefined, 'device-local autoGrab must not be synced')
+    assert.equal(lastProfileUpdate.settings.seasonal?.downloadPath, undefined, 'device-local downloadPath must not be synced')
+    assert.equal(lastProfileUpdate.settings.seasonal?.perShow, undefined, 'device-local seasonal.perShow must not be synced or wiped')
     assert.equal(lastProfileUpdate.localList?.entries?.['154587']?.progress, 4)
+
+    settings.value = {
+      ...settings.value,
+      rssQuality: '720',
+      remoteServer: { ...settings.value.remoteServer, syncSettings: false }
+    }
+    const optedOut = await syncRemoteProfile({ push: true })
+    assert.equal(optedOut.ok, true)
+    assert.equal(lastProfileUpdate.settings.rssQuality, '1080', 'syncSettings: false must not push local setting changes to host')
+    settings.value = {
+      ...settings.value,
+      rssQuality: '1080',
+      remoteServer: { ...settings.value.remoteServer, syncSettings: true }
+    }
+
+    // Verify applying a remote host profile updates shared settings while preserving device-local seasonal keys.
+    const applied = applyRemoteSyncedProfile({
+      updatedAt: Date.now() + 60_000,
+      settings: {
+        chineseAnime: 'hide',
+        adult: 'adult',
+        cards: 'full',
+        homeSections: ['Continue Watching'],
+        seasonal: { resolution: '720', groups: ['SubsPlease'], autoGrab: false, downloadPath: 'Z:\\Ignored' }
+      }
+    })
+    assert.equal(applied, true)
+    assert.equal(settings.value.chineseAnime, 'hide')
+    assert.equal(settings.value.adult, 'adult')
+    assert.equal(settings.value.cards, 'full')
+    assert.deepEqual(settings.value.homeSections, ['Continue Watching'])
+    assert.equal(settings.value.seasonal.resolution, '720')
+    assert.deepEqual(settings.value.seasonal.groups, ['SubsPlease'])
+    assert.equal(settings.value.seasonal.autoGrab, true, 'remote profile must not clobber local seasonal.autoGrab')
+    assert.equal(settings.value.seasonal.downloadPath, 'D:\\LocalOnly', 'remote profile must not clobber local seasonal.downloadPath')
   })
 
   await check('publishPlaybackHandoff and live SSE sendCastCommand deliver to connected TV device', async () => {

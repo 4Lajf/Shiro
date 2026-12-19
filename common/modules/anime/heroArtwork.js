@@ -224,23 +224,60 @@ const HERO_BG_R = 23
 const HERO_BG_G = 25
 const HERO_BG_B = 28
 
+function dilateBinary (src, width, height, radius) {
+  const n = width * height
+  const horiz = new Uint8Array(n)
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    let count = 0
+    const initEnd = Math.min(radius, width - 1)
+    for (let x = 0; x <= initEnd; x++) count += src[row + x]
+    for (let x = 0; x < width; x++) {
+      if (count > 0) horiz[row + x] = 1
+      const removeX = x - radius
+      const addX = x + radius + 1
+      if (removeX >= 0) count -= src[row + removeX]
+      if (addX < width) count += src[row + addX]
+    }
+  }
+  const out = new Uint8Array(n)
+  for (let x = 0; x < width; x++) {
+    let count = 0
+    const initEnd = Math.min(radius, height - 1)
+    for (let y = 0; y <= initEnd; y++) count += horiz[y * width + x]
+    for (let y = 0; y < height; y++) {
+      if (count > 0) out[y * width + x] = 1
+      const removeY = y - radius
+      const addY = y + radius + 1
+      if (removeY >= 0) count -= horiz[removeY * width + x]
+      if (addY < height) count += horiz[addY * width + x]
+    }
+  }
+  return out
+}
+
 /**
- * Inspect downsampled RGBA pixels (`width × height`, e.g. max 128px on the long edge) of a transparent
- * show logo to detect dark-on-dark artwork that blends into the `#17191c` hero stage.
+ * Analyze RGBA pixels (`width × height`) of a transparent show logo to locate dark-on-dark
+ * components that blend into the `#17191c` / `#000000` hero stage.
  *
- * Distinguishes unoutlined black/near-black strokes touching transparency (flagged) from:
- * - black interiors framed by a light/coloured outline (low `edgeDarkFrac`),
- * - bright letters with a thin black outer stroke (low `isolatedDarkFrac`),
+ * Uses connected components of dark ink so standalone dark text/subtitles (even thin strokes
+ * paired with large bright artwork, e.g. `FX戦士` above `くるみちゃん` or a dark subtitle beside
+ * boxed kanji) are detected and selectively masked without touching:
+ * - black interiors framed by a bright outline or box (low `transShare`),
+ * - bright letters with a thin black outer stroke or drop shadow (low `isoFrac`),
  * - vivid dark-luminance colours like crimson red (high peak channel & RGB distance from `#17191c`).
  *
  * Pure and import-free so plain-Node selftests cover it directly.
  * @param {Uint8Array | Uint8ClampedArray} rgba
  * @param {number} width
  * @param {number} height
- * @returns {boolean}
+ * @param {{ buildMask?: boolean }} [o]
+ * @returns {{ isDark: boolean, liftMask: Uint8Array | null }}
  */
-export function isDarkLogo (rgba, width, height) {
-  if (!rgba || width < 2 || height < 2 || rgba.length < width * height * 4) return false
+export function analyzeDarkLogo (rgba, width, height, { buildMask = false } = {}) {
+  if (!rgba || width < 2 || height < 2 || rgba.length < width * height * 4) {
+    return { isDark: false, liftMask: null }
+  }
   const n = width * height
   const opaque = new Uint8Array(n)
   const dark = new Uint8Array(n)
@@ -250,7 +287,7 @@ export function isDarkLogo (rgba, width, height) {
   let totalDark = 0
   for (let p = 0; p < n; p++) {
     const i = p * 4
-    if (rgba[i + 3] < 80) continue
+    if (rgba[i + 3] < 64) continue
     opaque[p] = 1
     totalOpaque++
     const r = rgba[i]
@@ -260,80 +297,187 @@ export function isDarkLogo (rgba, width, height) {
     const dr = r - HERO_BG_R
     const dg = g - HERO_BG_G
     const db = b - HERO_BG_B
-    const dist = Math.sqrt(dr * dr + dg * dg + db * db)
-    if (maxC < 72 && dist < 56) {
+    const dist2 = dr * dr + dg * dg + db * db
+    if (maxC < 74 && dist2 < 58 * 58) {
       dark[p] = 1
       totalDark++
-    } else if (maxC >= 95 || dist >= 80) {
+    } else if (maxC >= 95 || dist2 >= 80 * 80) {
       visibleBright[p] = 1
     }
   }
-  if (totalOpaque < 16 || !totalDark) return false
+  if (totalOpaque < 16 || !totalDark) return { isDark: false, liftMask: null }
 
-  // O(w*h) 2-pass separable dilation (Chebyshev radius 3) to mark pixels near any bright/visible artwork.
-  const radius = 3
-  const nearBrightH = new Uint8Array(n)
-  for (let y = 0; y < height; y++) {
-    const row = y * width
-    let count = 0
-    for (let x = 0; x <= Math.min(radius, width - 1); x++) count += visibleBright[row + x]
-    for (let x = 0; x < width; x++) {
-      if (count > 0) nearBrightH[row + x] = 1
-      const removeX = x - radius
-      const addX = x + radius + 1
-      if (removeX >= 0) count -= visibleBright[row + removeX]
-      if (addX < width) count += visibleBright[row + addX]
-    }
-  }
-  const nearBright = new Uint8Array(n)
-  for (let x = 0; x < width; x++) {
-    let count = 0
-    for (let y = 0; y <= Math.min(radius, height - 1); y++) count += nearBrightH[y * width + x]
-    for (let y = 0; y < height; y++) {
-      if (count > 0) nearBright[y * width + x] = 1
-      const removeY = y - radius
-      const addY = y + radius + 1
-      if (removeY >= 0) count -= nearBrightH[removeY * width + x]
-      if (addY < height) count += nearBrightH[addY * width + x]
-    }
-  }
+  // O(w*h) 2-pass separable dilation proportional to logo size to mark pixels hugging bright artwork.
+  const nearRadius = Math.max(2, Math.round(Math.max(width, height) * 0.024))
+  const nearBright = dilateBinary(visibleBright, width, height, nearRadius)
 
+  const isEdge = new Uint8Array(n)
   let edgeTotal = 0
-  let edgeDark = 0
-  let isolatedDark = 0
   for (let y = 0; y < height; y++) {
     const row = y * width
     for (let x = 0; x < width; x++) {
       const p = row + x
       if (!opaque[p]) continue
-      const isEdge = x === 0 || y === 0 || x === width - 1 || y === height - 1 ||
+      if (
+        x === 0 || y === 0 || x === width - 1 || y === height - 1 ||
         !opaque[p - 1] || !opaque[p + 1] || !opaque[p - width] || !opaque[p + width]
-      if (isEdge) {
+      ) {
+        isEdge[p] = 1
         edgeTotal++
-        if (dark[p]) edgeDark++
       }
-      if (dark[p] && !nearBright[p]) isolatedDark++
     }
   }
 
-  const darkFrac = totalDark / totalOpaque
-  const edgeDarkFrac = edgeTotal ? edgeDark / edgeTotal : 0
-  const isolatedDarkFrac = isolatedDark / totalOpaque
-  return (isolatedDarkFrac >= 0.22 && edgeDarkFrac >= 0.30) || (darkFrac >= 0.55 && edgeDarkFrac >= 0.45)
+  const visited = new Uint8Array(n)
+  const queue = new Int32Array(n)
+  const liftMask = buildMask ? new Uint8Array(n) : null
+  const detachedMask = buildMask ? new Uint8Array(n) : null
+
+  let badPixels = 0
+  let badIsoPixels = 0
+  let badEdgePixels = 0
+
+  for (let start = 0; start < n; start++) {
+    if (!dark[start] || visited[start]) continue
+    let qHead = 0
+    let qTail = 0
+    queue[qTail++] = start
+    visited[start] = 1
+
+    let isoCnt = 0
+    let transEdge = 0
+    let brightEdge = 0
+    let edgeCnt = 0
+
+    while (qHead < qTail) {
+      const p = queue[qHead++]
+      if (!nearBright[p]) isoCnt++
+      if (isEdge[p]) edgeCnt++
+      const x = p % width
+      const y = (p - x) / width
+
+      // Left
+      if (x === 0) {
+        transEdge++
+      } else {
+        const np = p - 1
+        if (dark[np]) {
+          if (!visited[np]) { visited[np] = 1; queue[qTail++] = np }
+        } else if (!opaque[np]) {
+          transEdge++
+        } else if (visibleBright[np]) {
+          brightEdge++
+        }
+      }
+      // Right
+      if (x === width - 1) {
+        transEdge++
+      } else {
+        const np = p + 1
+        if (dark[np]) {
+          if (!visited[np]) { visited[np] = 1; queue[qTail++] = np }
+        } else if (!opaque[np]) {
+          transEdge++
+        } else if (visibleBright[np]) {
+          brightEdge++
+        }
+      }
+      // Up
+      if (y === 0) {
+        transEdge++
+      } else {
+        const np = p - width
+        if (dark[np]) {
+          if (!visited[np]) { visited[np] = 1; queue[qTail++] = np }
+        } else if (!opaque[np]) {
+          transEdge++
+        } else if (visibleBright[np]) {
+          brightEdge++
+        }
+      }
+      // Down
+      if (y === height - 1) {
+        transEdge++
+      } else {
+        const np = p + width
+        if (dark[np]) {
+          if (!visited[np]) { visited[np] = 1; queue[qTail++] = np }
+        } else if (!opaque[np]) {
+          transEdge++
+        } else if (visibleBright[np]) {
+          brightEdge++
+        }
+      }
+    }
+
+    const size = qTail
+    const isoFrac = isoCnt / size
+    const denom = transEdge + brightEdge
+    const transShare = denom > 0 ? transEdge / denom : 0
+
+    if (isoCnt >= 1 && isoFrac >= 0.35 && transShare >= 0.65) {
+      badPixels += size
+      badIsoPixels += isoCnt
+      badEdgePixels += edgeCnt
+      if (liftMask) {
+        for (let k = 0; k < size; k++) liftMask[queue[k]] = 1
+      }
+    } else if (detachedMask && brightEdge === 0 && transEdge > 0) {
+      // Standalone dark glyph or punctuation fully surrounded by transparency near a coloured accent
+      // (e.g. a letter right next to a coloured bar, or an 'i' dot): does not trigger detection alone,
+      // but lifts cleanly alongside the rest of the dark text once the logo is flagged.
+      for (let k = 0; k < size; k++) detachedMask[queue[k]] = 1
+    }
+  }
+
+  const badArea = badPixels / totalOpaque
+  const badIso = badIsoPixels / totalOpaque
+  const badEdge = edgeTotal ? badEdgePixels / edgeTotal : 0
+  const isDark = (
+    (badIso >= 0.012 && badEdge >= 0.14) ||
+    (badIso >= 0.035 && badEdge >= 0.08) ||
+    (badArea >= 0.12 && badEdge >= 0.08)
+  )
+  if (!isDark || !liftMask) return { isDark, liftMask: null }
+
+  if (detachedMask) {
+    for (let p = 0; p < n; p++) {
+      if (detachedMask[p]) liftMask[p] = 1
+    }
+  }
+  const fringeRadius = Math.max(1, Math.min(2, Math.round(Math.max(width, height) / 220)))
+  const dilated = dilateBinary(liftMask, width, height, fringeRadius)
+  return { isDark: true, liftMask: dilated }
+}
+
+/**
+ * Inspect RGBA pixels (`width × height`) of a transparent show logo to detect dark-on-dark
+ * artwork that blends into the `#17191c` / `#000000` hero stage.
+ * @param {Uint8Array | Uint8ClampedArray} rgba
+ * @param {number} width
+ * @param {number} height
+ * @returns {boolean}
+ */
+export function isDarkLogo (rgba, width, height) {
+  return analyzeDarkLogo(rgba, width, height).isDark
 }
 
 /**
  * Selectively lift dark ink pixels in an RGBA buffer so a dark-on-dark logo becomes crisp and
- * readable on `#17191c` while keeping bright/saturated accents (e.g. coloured kanji or symbols)
- * and alpha transparency intact. Operates in place and returns `rgba`.
+ * readable on `#17191c` / `#000000` while keeping bright/saturated accents (e.g. coloured kanji or
+ * symbols) and alpha transparency intact. When `mask` is provided (from `analyzeDarkLogo`), only
+ * masked dark-on-dark components and their anti-aliased fringe are lifted, preserving dark fills
+ * inside bright boxes/outlines. Operates in place and returns `rgba`.
  * @template {Uint8Array | Uint8ClampedArray} T
  * @param {T} rgba
+ * @param {Uint8Array | null} [mask]
  * @returns {T}
  */
-export function liftDarkLogoPixels (rgba) {
+export function liftDarkLogoPixels (rgba, mask = null) {
   if (!rgba) return rgba
-  for (let i = 0; i < rgba.length; i += 4) {
+  for (let p = 0, i = 0; i < rgba.length; p++, i += 4) {
     if (rgba[i + 3] === 0) continue
+    if (mask && !mask[p]) continue
     const r = rgba[i]
     const g = rgba[i + 1]
     const b = rgba[i + 2]
@@ -343,19 +487,19 @@ export function liftDarkLogoPixels (rgba) {
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
 
     // Neutral dark ink (black / charcoal, including subpixel anti-aliased fringe): flip cleanly to off-white.
-    const wDark = Math.max(0, Math.min(1, (85 - lum) / 55))
-    const wNeu = Math.max(0, Math.min(1, (40 - chroma) / 24))
+    const wDark = Math.max(0, Math.min(1, (92 - lum) / 55))
+    const wNeu = Math.max(0, Math.min(1, (42 - chroma) / 24))
     const tNeu = wDark * wNeu
 
-    // Distinctly chromatic dark ink (e.g. deep navy, chroma >= 24) that still blends into #17191c: lift preserving hue.
+    // Distinctly chromatic dark ink (e.g. deep navy/teal, chroma >= 22) that still blends into #17191c: lift preserving hue.
     let tCol = 0
-    if (chroma >= 24 && maxC >= 36 && maxC < 68) {
+    if (chroma >= 22 && maxC >= 30 && maxC < 76) {
       const dr = r - HERO_BG_R
       const dg = g - HERO_BG_G
       const db = b - HERO_BG_B
       const dist = Math.sqrt(dr * dr + dg * dg + db * db)
-      if (dist < 52) {
-        tCol = (1 - wNeu) * Math.max(0, Math.min(1, (68 - maxC) / 24)) * Math.max(0, Math.min(1, (52 - dist) / 20))
+      if (dist < 58) {
+        tCol = (1 - wNeu) * Math.max(0, Math.min(1, (76 - maxC) / 28)) * Math.max(0, Math.min(1, (58 - dist) / 22))
       }
     }
 
@@ -370,7 +514,7 @@ export function liftDarkLogoPixels (rgba) {
       nb += (242 - 2 * b) * tNeu
     }
     if (tCol > 0) {
-      const scale = 185 / maxC
+      const scale = 195 / maxC
       nr += (Math.min(242, r * scale) - r) * tCol
       ng += (Math.min(242, g * scale) - g) * tCol
       nb += (Math.min(242, b * scale) - b) * tCol
@@ -388,7 +532,7 @@ function isLoadedLogoDark (img) {
   const nh = img.naturalHeight
   if (!nw || !nh) return false
   try {
-    const scale = Math.min(1, 128 / Math.max(nw, nh))
+    const scale = Math.min(1, 256 / Math.max(nw, nh))
     const w = Math.max(2, Math.round(nw * scale))
     const h = Math.max(2, Math.round(nh * scale))
     const canvas = document.createElement('canvas')
@@ -411,6 +555,8 @@ function isLoadedLogoDark (img) {
  * @param {string} url
  * @returns {Promise<boolean>}
  */
+const logoDarkKnownClean = new Set()
+
 function probeLogoDarkness (url) {
   if (!url || typeof document === 'undefined' || typeof Image === 'undefined') return Promise.resolve(false)
   const cached = logoDarkProbeCache.get(url)
@@ -426,7 +572,12 @@ function probeLogoDarkness (url) {
     const timer = setTimeout(fail, 2500)
     img.onload = () => {
       clearTimeout(timer)
-      resolve(isLoadedLogoDark(img))
+      const dark = isLoadedLogoDark(img)
+      if (!dark) {
+        if (logoDarkKnownClean.size >= PROBE_CACHE_MAX) logoDarkKnownClean.delete(logoDarkKnownClean.values().next().value)
+        logoDarkKnownClean.add(url)
+      }
+      resolve(dark)
     }
     img.onerror = () => {
       clearTimeout(timer)
@@ -441,7 +592,7 @@ function probeLogoDarkness (url) {
 /**
  * Given a CORS-loaded hero logo `HTMLImageElement`, return a readable `src` URL for the `#17191c`
  * hero stage: returns `url` untouched when the logo already has clear contrast, or a cached
- * PNG data URL with dark ink selectively lifted when the logo is dark-on-dark.
+ * PNG data URL with dark-on-dark components selectively lifted when needed.
  * @param {HTMLImageElement | null | undefined} img
  * @param {string} url
  * @returns {string}
@@ -450,13 +601,17 @@ export function prepareReadableLogo (img, url) {
   if (!url || !img || typeof document === 'undefined') return url
   const cached = preparedLogoSrcCache.get(url)
   if (cached) return cached
-  if (!isLoadedLogoDark(img)) {
+  if (logoDarkKnownClean.has(url)) {
     setBounded(preparedLogoSrcCache, url, url, PREPARED_LOGO_CACHE_MAX)
     return url
   }
+  const nw = img.naturalWidth
+  const nh = img.naturalHeight
+  if (!nw || !nh) return url
   try {
-    const w = img.naturalWidth
-    const h = img.naturalHeight
+    const scale = Math.min(1, 800 / Math.max(nw, nh))
+    const w = Math.max(2, Math.round(nw * scale))
+    const h = Math.max(2, Math.round(nh * scale))
     const canvas = document.createElement('canvas')
     canvas.width = w
     canvas.height = h
@@ -464,7 +619,12 @@ export function prepareReadableLogo (img, url) {
     if (!ctx) return url
     ctx.drawImage(img, 0, 0, w, h)
     const imageData = ctx.getImageData(0, 0, w, h)
-    liftDarkLogoPixels(imageData.data)
+    const { isDark, liftMask } = analyzeDarkLogo(imageData.data, w, h, { buildMask: true })
+    if (!isDark || !liftMask) {
+      setBounded(preparedLogoSrcCache, url, url, PREPARED_LOGO_CACHE_MAX)
+      return url
+    }
+    liftDarkLogoPixels(imageData.data, liftMask)
     ctx.putImageData(imageData, 0, 0)
     const dataUrl = canvas.toDataURL('image/png')
     setBounded(preparedLogoSrcCache, url, dataUrl, PREPARED_LOGO_CACHE_MAX)
@@ -789,9 +949,9 @@ export function buildHeroBackdropImages (media, art = null) {
  * and TVDB fallback (`getAniMappings`).
  * Never throws; returns empty fields when offline or unmapped.
  * @param {{ id?: number, idMal?: number, title?: { romaji?: string, english?: string, userPreferred?: string }, seasonYear?: number, startDate?: { year?: number }, format?: string } | null | undefined} media
- * @param {{ preferJapanese?: boolean, getMappings?: (opts: { id?: number, idMal?: number }) => Promise<any>, offline?: boolean, fetchImpl?: typeof fetch, isPadded?: ((url: string) => Promise<boolean> | boolean) | null, isDarkLogo?: ((url: string) => Promise<boolean> | boolean) | null }} [o]
+ * @param {{ preferJapanese?: boolean, includeLogos?: boolean, getMappings?: (opts: { id?: number, idMal?: number }) => Promise<any>, offline?: boolean, fetchImpl?: typeof fetch, isPadded?: ((url: string) => Promise<boolean> | boolean) | null, isDarkLogo?: ((url: string) => Promise<boolean> | boolean) | null }} [o]
  */
-export async function getHeroArtwork (media, { preferJapanese = false, getMappings = null, offline = false, fetchImpl, isPadded, isDarkLogo: isDarkLogoOpt } = {}) {
+export async function getHeroArtwork (media, { preferJapanese = false, includeLogos = true, getMappings = null, offline = false, fetchImpl, isPadded, isDarkLogo: isDarkLogoOpt } = {}) {
   const id = Number(media?.id)
   if (!Number.isSafeInteger(id) || id <= 0) {
     return { logo: null, altLogo: null, logoLang: null, altLogoLang: null, backdrop: null, tmdbBackdrop: null, tmdbBackdrops: [], paddedTmdbBackdrops: [], tvdbBackdrop: null }
@@ -800,12 +960,16 @@ export async function getHeroArtwork (media, { preferJapanese = false, getMappin
   const tmdb = offline
     ? (tmdbCache.get(id)?.data || null)
     : await fetchTmdbImages(media, { fetchImpl: customFetch ? fetchImpl : fetch, bypassCache: customFetch })
-  const { primaryCandidates, altCandidates, logoLang, altLogoLang } = pickLogoCandidateLists(tmdb?.logos, { preferJapanese })
+  const { primaryCandidates, altCandidates, logoLang, altLogoLang } = includeLogos
+    ? pickLogoCandidateLists(tmdb?.logos, { preferJapanese })
+    : { primaryCandidates: [], altCandidates: [], logoLang: null, altLogoLang: null }
   const rankedTmdb = pickBestBackdrops(tmdb?.backdrops, 6)
 
-  const darkCheck = typeof isDarkLogoOpt === 'function'
-    ? isDarkLogoOpt
-    : (!offline && typeof document !== 'undefined' ? probeLogoDarkness : null)
+  const darkCheck = includeLogos
+    ? (typeof isDarkLogoOpt === 'function'
+        ? isDarkLogoOpt
+        : (!offline && typeof document !== 'undefined' ? probeLogoDarkness : null))
+    : null
   const padCheck = typeof isPadded === 'function'
     ? isPadded
     : (!offline && typeof document !== 'undefined' ? probeBackdropPadding : null)
@@ -852,19 +1016,20 @@ export async function getHeroArtwork (media, { preferJapanese = false, getMappin
   }
 
   const [primaryLogo, altLogo, { clean: tmdbBackdrops, padded: paddedTmdbBackdrops }] = await Promise.all([
-    pickReadableLogo(primaryCandidates),
-    pickReadableLogo(altCandidates),
+    includeLogos ? pickReadableLogo(primaryCandidates) : Promise.resolve(null),
+    includeLogos ? pickReadableLogo(altCandidates) : Promise.resolve(null),
     partitionBackdrops()
   ])
   let logo = primaryLogo
 
   const tmdbBackdrop = tmdbBackdrops[0] || null
   let tvdbBackdrop = null
-  if ((!logo || !tmdbBackdrop) && typeof getMappings === 'function') {
+  const needsLogoFallback = includeLogos && !logo
+  if ((needsLogoFallback || !tmdbBackdrop) && typeof getMappings === 'function') {
     try {
       const mappings = await getMappings({ id, idMal: media?.idMal })
       const tvdb = tvdbArtworkFromMappings(mappings)
-      if (!logo) logo = tvdb.logo
+      if (needsLogoFallback) logo = tvdb.logo
       tvdbBackdrop = tvdb.backdrop
     } catch {}
   }

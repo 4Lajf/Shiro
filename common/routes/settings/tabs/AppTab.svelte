@@ -279,8 +279,12 @@
 <SettingCard title='About this app' description='Some settings require a restart.' class='d-lg-none'>
   <div class='d-flex flex-column' style='gap: 0.5rem;'>
     <span class='text-wrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
-    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='ui-btn ui-btn-primary d-none' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
-    <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='ui-btn ui-btn-primary d-none' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
+    {#if $updateState === 'downloading'}
+      <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='ui-btn ui-btn-primary'><span class='text-truncate'>Update Downloading...</span></button>
+    {/if}
+    {#if $updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}
+      <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='ui-btn ui-btn-primary'><span class='text-truncate'>Update Available!</span></button>
+    {/if}
   </div>
 </SettingCard>
 {/if}

@@ -32,48 +32,102 @@
   }
 </script>
 
-<SoftModal class='file-manager-sheet mh-full d-flex flex-column rounded bg-very-dark pt-0 px-5 px-md-20 mt-safe-area scrollbar-none' bind:showModal={$modal[modal.FILE_MANAGER]} {close} id={modal.FILE_MANAGER}>
-  <div class='d-flex align-items-start mt-10 mb-10 px-10 px-md-20 gap-10'>
-    <div class='mb-0 flex-1 mw-0'>
-      <h3 class='mb-0 font-weight-bold text-white title font-size-24'>File Manager</h3>
-      <h5 class='mb-0 mt-0 text-muted info font-size-12'>Fix mismatched shows or episodes.</h5>
+<SoftModal class='file-manager-sheet mh-full d-flex flex-column bg-very-dark pt-0 mt-safe-area scrollbar-none' bind:showModal={$modal[modal.FILE_MANAGER]} {close} id={modal.FILE_MANAGER}>
+  <div class='fm-head d-flex align-items-center gap-10'>
+    <div class='flex-1 mw-0'>
+      <h3 class='fm-title mb-0 font-weight-bold text-white'>File Manager</h3>
+      <p class='fm-subtitle mb-0 text-muted'>Fix mismatched shows or episodes.</p>
     </div>
-    <button type='button' class='ui-btn ui-btn-quiet ui-btn-icon ml-auto flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm ui-btn-icon ml-auto flex-shrink-0 fm-close-btn' aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='2.5'/></button>
   </div>
-  <FileCard {playFile} bind:file={playing} bind:files playing={true} bind:fileEdit/>
-  <div class='input-group mt-10 long-input px-10 px-md-20' class:d-none={files?.length < 2}>
-    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' style='left: 1rem;' />
+  <div class='fm-current'>
+    <FileCard {playFile} bind:file={playing} bind:files playing={true} bind:fileEdit/>
+  </div>
+  <div class='fm-search-wrap' class:d-none={files?.length < 2}>
+    <Search size='1.6rem' strokeWidth='2.2' class='fm-search-icon pointer-events-none' />
     <input
         type='search'
-        class='form-control bg-dark-very-light pl-40 rounded-1 h-40 text-truncate'
+        class='ui-input fm-search-input text-truncate'
         autocomplete='off'
         spellcheck='false'
         data-option='search'
         placeholder='Filter by file name or series title' bind:value={searchText} on:input={() => { container.scrollTo({top: 0}); }} />
   </div>
-  <div bind:this={container} class='overflow-y-auto mt-10 pb-20 fm-list'>
-    {#each filterResults(files?.filter((file) => file !== playing), searchText) as file, index}
-      <FileCard {playFile} bind:file bind:files bind:fileEdit class='{index === 0 ? `mt-15` : ``}'/>
+  <div bind:this={container} class='overflow-y-auto fm-list'>
+    {#each filterResults(files?.filter((file) => file !== playing), searchText) as file}
+      <FileCard {playFile} bind:file bind:files bind:fileEdit />
     {/each}
   </div>
 </SoftModal>
 <EditorModal bind:fileEdit />
 
 <style>
-  .long-input {
-    position: relative;
-  }
   :global(.file-manager-sheet) {
-    width: min(76rem, calc(100vw - 2rem));
+    width: min(74rem, calc(100vw - 2.4rem));
     max-width: 100%;
+    border-radius: var(--radius-modal, 0.75rem);
+    padding: 0 1.8rem;
+  }
+  .fm-head {
+    padding: 1.6rem 0 1.2rem;
+    text-align: left;
+  }
+  .fm-title {
+    font-size: 2rem;
+    line-height: 1.2;
+  }
+  .fm-subtitle {
+    margin-top: 0.25rem;
+    font-size: 1.25rem;
+    line-height: 1.35;
+  }
+  .fm-current {
+    flex-shrink: 0;
+  }
+  .fm-search-wrap {
+    position: relative;
+    margin-top: 1.2rem;
+    flex-shrink: 0;
+  }
+  .fm-search-wrap :global(.fm-search-icon) {
+    position: absolute;
+    left: 1.15rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink-muted);
+    z-index: 2;
+  }
+  .fm-search-input {
+    padding-left: 3.6rem;
+    background-color: var(--dark-color-light);
+    border-color: transparent;
+  }
+  .fm-search-input:focus {
+    border-color: var(--hairline-focus);
+  }
+  .fm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin-top: 1rem;
+    padding-bottom: 1.8rem;
   }
   :global(:root.phone:not(.tv)) :global(.file-manager-sheet) {
     width: 100% !important;
     margin: 0 !important;
     border-radius: 0 !important;
     padding-top: max(8px, var(--safe-area-top, 0px)) !important;
-    padding-left: max(6px, var(--safe-area-left, 0px)) !important;
-    padding-right: max(6px, var(--safe-area-right, 0px)) !important;
+    padding-left: max(12px, var(--safe-area-left, 0px)) !important;
+    padding-right: max(12px, var(--safe-area-right, 0px)) !important;
+  }
+  :global(:root.phone:not(.tv)) .fm-head {
+    padding: 10px 0 10px;
+  }
+  :global(:root.phone:not(.tv)) .fm-title {
+    font-size: 18px;
+  }
+  :global(:root.phone:not(.tv)) .fm-subtitle {
+    font-size: 12px;
   }
   :global(:root.phone:not(.tv)) .fm-close-btn {
     width: 36px;

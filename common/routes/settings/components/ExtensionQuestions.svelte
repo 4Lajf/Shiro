@@ -24,7 +24,7 @@
 </script>
 
 {#each items as question (question.id)}
-  <div class='card m-0 p-15 mb-10 bg-dark-light border ext-question' role='group' aria-label={question.title}>
+  <div class='card m-0 p-15 mb-10 bg-dark-light border-0 ext-question' role='group' aria-label={question.title}>
     <div class='d-flex flex-column flex-md-row align-items-md-center'>
       <div class='mr-md-20 mb-10 mb-md-0'>
         <div class='font-size-18 font-weight-bold text-break-word ext-question-title'>{question.title}</div>

@@ -316,7 +316,9 @@
 <SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables.' stacked={true}>
   <div class='d-flex flex-column align-items-start'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
-    <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary d-none mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
+    {#if !SUPPORTS.isAndroid}
+      <button type='button' use:click={() => ELECTRON.openDevTools()} class='ui-btn ui-btn-primary mt-10'><span class='text-truncate'>Open Devtools</span></button>
+    {/if}
   </div>
 </SettingCard>
 {/if}

@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { afterUpdate, onDestroy, onMount, tick } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { fadeIn, fadeOut, baseFontSize } from '@/modules/util.js'
   import { registerBackOverlay } from '@/modules/navigation.js'
@@ -52,6 +52,10 @@
   export let isOpen = false
   /** App menu sizing (rows and font like `ShowContextMenu.svelte`), and the panel only as wide as its widest row, up to `panelWidth`. */
   export let compact = false
+  /** Keep a steady `panelWidth` across submenus and reactive item changes instead of resizing width on the fly. */
+  export let fixedWidth = false
+  /** Use clean instant submenu swaps and a subtle opacity fade instead of animated rAF height/slide morphing. */
+  export let simpleTransition = false
 
   const CARET_GAP = .375
   const CARET_HEIGHT = 1
@@ -275,7 +279,7 @@
    * @param {number} stackIndex
    */
   function measureContentWidth(stackIndex) {
-    if (!compact || !trackEl) return
+    if (!compact || fixedWidth || !trackEl) return
     const slide = /** @type {HTMLElement | undefined} */ (trackEl.querySelectorAll(':scope > .nd-slide')[stackIndex])
     if (!slide) return
     const prior = slide.style.width
@@ -524,9 +528,11 @@
    * @param {{ fromX: number, toX: number, fromListHeight: number, toListHeight: number, fromHeaderHeight: number, toHeaderHeight: number, onComplete: function }} options
    */
   function animateTransition({ fromX, toX, fromListHeight, toListHeight, fromHeaderHeight, toHeaderHeight, onComplete }) {
-    if (!trackEl) {
+    if (!trackEl || simpleTransition) {
       listHeight = toListHeight
       headerHeight = toHeaderHeight
+      if (trackEl) trackEl.style.transform = `translateX(${toX}rem)`
+      position()
       onComplete?.()
       return
     }
@@ -658,11 +664,17 @@
     close()
   })
 
+  function syncTriggerTabIndex () {
+    if (!triggerWrapEl) return
+    const hasInnerControl = Boolean(triggerWrapEl.querySelector('button, a[href], input, [tabindex]'))
+    triggerWrapEl.tabIndex = hasInnerControl ? -1 : 0
+  }
+
   // A trigger that is itself a control (a button in the slot) is the one focus stop: the wrapping button was a second one, so a TV
-  // remote stopped twice on the same quality menu (TV walk of 3 Dec). Its click still reaches the wrapper and opens the menu.
-  onMount(() => {
-    if (triggerWrapEl?.querySelector("button:not([tabindex='-1']), a[href], input, [tabindex]:not([tabindex='-1'])")) triggerWrapEl.tabIndex = -1
-  })
+  // remote stopped twice on the same quality menu (TV walk of 3 Dec). Sync on mount & updates so dynamically enabled buttons
+  // (e.g. ReleaseSearch `More` tabs) never leave a phantom focus stop on the wrapper.
+  onMount(syncTriggerTabIndex)
+  afterUpdate(syncTriggerTabIndex)
 </script>
 
 <button type='button' bind:this={triggerWrapEl} class='nd-trigger-wrap d-inline-flex align-items-center bg-transparent border-0 p-0 pointer h-full' title={triggerTitle} use:click={toggle}>
@@ -680,8 +692,8 @@
       role='dialog'
       aria-modal='true'
       aria-label={stack[depth]?.label ?? title}
-      in:fadeIn={{ startScale: .95, duration: SUPPORTS.isTV ? 0 : 150 }}
-      out:fadeOut={{ endScale: 1, duration: SUPPORTS.isTV ? 0 : 120 }}
+      in:fadeIn={{ startScale: simpleTransition ? 1 : .95, duration: SUPPORTS.isTV ? 0 : (simpleTransition ? 100 : 150) }}
+      out:fadeOut={{ endScale: 1, duration: SUPPORTS.isTV ? 0 : (simpleTransition ? 90 : 120) }}
       on:introstart={(e) => { e.currentTarget.style.pointerEvents = '' }}
       on:outrostart={(e) => { e.currentTarget.style.pointerEvents = 'none' }}
       on:click|stopPropagation

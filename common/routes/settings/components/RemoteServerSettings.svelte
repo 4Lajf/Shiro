@@ -795,10 +795,10 @@
             <div class='font-weight-semi-bold'>Recommended away-from-home wake setup</div>
             <div class='text-muted'>{wolStatus.recommendation.headline}</div>
             {#each wolStatus.recommendation.options || [] as opt (opt.id)}
-              <div class='mt-5 pt-5' style='border-top: 1px solid hsla(var(--white-color-hsl), 0.08);'>
+              <div class='wol-option mt-5 pt-5'>
                 <div class='d-flex align-items-center gap-5 flex-wrap'>
                   <strong>{opt.title}</strong>
-                  <span class='badge border-0' style='background: hsla(var(--white-color-hsl), 0.08); color: hsla(var(--white-color-hsl), 0.8);'>{opt.badge}</span>
+                  <span class='ui-chip wol-option-chip'>{opt.badge}</span>
                 </div>
                 <div class='text-muted mt-2'>{opt.detail}</div>
               </div>
@@ -1401,5 +1401,13 @@
   .wol-status-chip.is-warn {
     background: hsla(var(--warning-color-hsl), 0.18);
     color: var(--warning-color);
+  }
+  .wol-option {
+    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.08);
+  }
+  .wol-option-chip {
+    min-height: 2.2rem;
+    padding: 0.2rem 0.65rem;
+    font-size: 1.1rem;
   }
 </style>

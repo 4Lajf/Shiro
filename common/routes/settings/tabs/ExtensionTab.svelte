@@ -41,21 +41,21 @@
     { value: 'ara', label: 'Arabic' },
     { value: 'idn', label: 'Indonesian' }
   ]
-  import { stringToHex, capitalize, debounce } from '@/modules/util.js'
+  import { capitalize, debounce } from '@/modules/util.js'
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
-  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap } from 'lucide-svelte'
-  import { getExtensionSetupSpec } from '@/modules/extensions/extensionSetup.js'
+  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check } from 'lucide-svelte'
+  import { getExtensionSetupSpec, isOwnLocalIndexUrl } from '@/modules/extensions/extensionSetup.js'
   import { ANIME_INDEX_EXTENSION_REPO, hasExtensionFromSource } from '@/modules/extensions/defaultSources.js'
   import { openExtensionPrompt } from '@/modules/extensions/extensionPrompt.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { isAuthorized } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { localIndexStatus, localIndexProgress, openExtensionSetup, stopLocalIndexAndUnwire } from '@/modules/extensions/localIndex.js'
+  import { localIndexStatus, localIndexProgress, openExtensionSetup, retryLocalIndexDownload } from '@/modules/extensions/localIndex.js'
   export let settings
   export let simple = false
 
@@ -261,7 +261,7 @@
             {@const isActive = $activeWorkers[key]}
             {@const isInactive = $status !== 'offline' && $inactiveWorkers[key]}
             {@const extensionName = `${(extension?.name || extension?.id).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
-            <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || [extension?.update].flat()[0])} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
+            <div class='card m-0 p-15 mb-10 bg-dark-light border-0 position-relative' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
               {#if enabled && isInactive}
                 <button type='button' class='ui-btn ui-btn-ghost ui-btn-icon position-absolute p-0 z-10 icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load. Click to retry.' aria-label='Failed to load. Click to retry.' use:click={() => validateExtension(key)}>
                   <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-ink)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
@@ -342,25 +342,33 @@
               </div>
               {#if getExtensionSetupSpec(extension)?.localIndex && $localIndexStatus?.supported && enabled}
                 {@const li = $localIndexStatus}
+                {@const liSpec = getExtensionSetupSpec(extension).localIndex}
                 {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
+                {@const configuredIdxUrl = String(settings.extensionsNew?.[key]?.settings?.[liSpec.indexSetting] || '').trim()}
+                {@const usingCustomServer = Boolean(configuredIdxUrl && !isOwnLocalIndexUrl(configuredIdxUrl, li.port || li.config?.port || liSpec.defaultPort || 8787))}
                 {#if liForExt}
+                  {@const liPct = Math.max(0, Math.min(100, Math.round(Number($localIndexProgress?.percent) || 0)))}
                   <div class='local-index-bar mt-10'>
                     <div class='local-index-main'>
-                      <Zap size='1.45rem' class={li.running ? 'local-index-icon-on' : 'text-muted'} />
+                      <span class='local-index-dot' class:is-ready={usingCustomServer || (li.running && !li.seedImporting && !li.portInUse)} class:is-err={!usingCustomServer && (li.portInUse || Boolean(!li.seedReady && !li.seedImporting && li.lastError))} aria-hidden='true'></span>
                       <span class='local-index-text'>
-                        {#if li.seedImporting}
-                          {$localIndexProgress?.message || 'Downloading local index…'}
+                        {#if usingCustomServer}
+                          Using custom index server
+                        {:else if li.seedImporting}
+                          {$localIndexProgress?.message || 'Downloading search index'}{#if liPct > 0} · {liPct}%{/if}
                         {:else if li.running && li.seedReady}
-                          Local index running · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
+                          Search index · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
                         {:else if li.running}
-                          Local server running at {li.localUrl}
+                          Search index ready
                         {:else if li.portInUse}
                           Port {li.port} is already in use
+                        {:else if li.lastError}
+                          Search index unavailable
                         {:else}
-                          Local index off (searching live ~10s)
+                          Starting search index…
                         {/if}
                       </span>
-                      {#if li.running && li.tailscaleAttached && li.tailscaleUrl}
+                      {#if !usingCustomServer && li.running && li.tailscaleAttached && li.tailscaleUrl}
                         <button type='button' class='local-index-chip' title='Copy Tailscale URL' use:click={() => copySourcePath(li.tailscaleUrl)}>
                           <span>Tailscale: {li.tailscaleUrl}</span>
                           {#if copiedSource === li.tailscaleUrl}
@@ -372,13 +380,20 @@
                       {/if}
                     </div>
                     <div class='local-index-actions'>
-                      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => openExtensionSetup(key, extension, { manual: true })}>
-                        <span>{li.running ? 'Configure' : 'Set up local index'}</span>
-                      </button>
-                      {#if li.running}
-                        <button type='button' class='ui-btn ui-btn-ghost ui-btn-sm local-index-btn' use:click={() => stopLocalIndexAndUnwire()}><span>Stop</span></button>
+                      {#if !usingCustomServer && !li.seedImporting && (li.portInUse || (!li.seedReady && li.lastError))}
+                        <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => retryLocalIndexDownload()}>
+                          <span>Retry</span>
+                        </button>
                       {/if}
+                      <button type='button' class='ui-btn ui-btn-quiet ui-btn-sm local-index-btn' use:click={() => openExtensionSetup(key, extension, { manual: true })}>
+                        <span>Configure</span>
+                      </button>
                     </div>
+                    {#if !usingCustomServer && li.seedImporting}
+                      <div class='local-index-progress' aria-hidden='true'>
+                        <div class='local-index-progress-fill' style='width: {Math.max(4, liPct)}%'></div>
+                      </div>
+                    {/if}
                   </div>
                 {/if}
               {/if}
@@ -529,7 +544,7 @@
     {#if Object.values(availableExtensions)?.length}
       {#each Object.entries(Object.values(availableExtensions).reduce((a, { update, locale }) => { if (!a[[update].flat()[0]]) a[[update].flat()[0]] = { count: 0, locale }; a[[update].flat()[0]].count += 1; return a }, {})).map(([host, { count, locale }]) => ({ host, count, locale })) as extension}
         {@const sourcePath = extension.locale || extension.host}
-        <div class='d-flex align-items-center bg-dark-light border rounded-2 p-10 mb-10' style='border-color: {stringToHex(sourcePath)} !important'>
+        <div class='d-flex align-items-center bg-dark-light border-0 rounded-2 p-10 mb-10'>
           <div class='d-flex align-items-center ml-10'>
             {#if extension.locale}
               <Folder size='2.2rem' />
@@ -568,7 +583,7 @@
     {@const addedSources = Object.keys(availableSources)}
     <div class='wm-1200'>
       {#each addedSources as sourceUrl, i}
-        <div class='d-flex align-items-center bg-dark-light border rounded-2 p-10 mb-10'>
+        <div class='d-flex align-items-center bg-dark-light border-0 rounded-2 p-10 mb-10'>
           <div class='d-flex align-items-center ml-10'>
             {#if sourceUrl.startsWith('extension:')}
               <Folder size='2.2rem' />
@@ -615,7 +630,7 @@
       {#if viewSources}
         <div class='wm-1200 mt-5'>
           {#each missingSources as source, i}
-            <div class='d-flex align-items-center bg-dark-light border rounded-2 p-10 mb-10'>
+            <div class='d-flex align-items-center bg-dark-light border-0 rounded-2 p-10 mb-10'>
               <div class='d-flex align-items-center ml-10'>
                 {#if source.startsWith('extension:')}
                   <Folder size='2.2rem' />
@@ -826,14 +841,13 @@
     left: -1.2rem;
   }
   .error-indicator {
-    animation: wiggle 4s ease-in-out infinite;
-    transition: filter 0.2s ease;
+    transition: opacity 0.15s ease, transform 0.15s ease;
   }
   .error-indicator:hover {
-    animation: attention 0.8s ease-in-out infinite;
+    opacity: 0.85;
   }
   .error-indicator:active {
-    transform: scale(0.85) rotate(0deg);
+    transform: scale(0.92);
   }
   .local-index-bar {
     display: flex;
@@ -853,12 +867,36 @@
     gap: 0.65rem;
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
-  :global(.local-index-icon-on) {
-    color: var(--completed-color);
+  .local-index-dot {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: hsla(var(--white-color-hsl), 0.32);
+  }
+  .local-index-dot.is-ready {
+    background: hsla(var(--white-color-hsl), 0.72);
+  }
+  .local-index-dot.is-err {
+    background: var(--danger-ink);
   }
   .local-index-text {
-    color: var(--dm-base-text-color);
+    color: var(--dm-muted-text-color);
+  }
+  .local-index-progress {
+    flex: 1 0 100%;
+    height: 0.3rem;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.12);
+    overflow: hidden;
+  }
+  .local-index-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: hsl(var(--white-color-hsl));
+    transition: width 0.2s ease;
   }
   .local-index-chip {
     display: inline-flex;
@@ -867,15 +905,15 @@
     padding: 0.25rem 0.7rem;
     border-radius: var(--base-border-radius, 0.4rem);
     border: 0;
-    background: hsla(var(--completed-hsl), 0.14);
-    color: var(--completed-color);
+    background: var(--dark-color-very-light);
+    color: var(--ink-control, hsla(var(--white-color-hsl), 0.9));
     font-size: 1.18rem;
-    font-weight: 700;
+    font-weight: 600;
     cursor: pointer;
     scale: 1 !important;
   }
   .local-index-chip:hover {
-    background: hsla(var(--completed-hsl), 0.24);
+    background: var(--gray-color-light);
   }
   .local-index-actions {
     display: flex;
@@ -887,22 +925,5 @@
     --ui-btn-px: 0.95rem;
     --ui-btn-font-size: 1.2rem;
     font-weight: 700;
-  }
-  @keyframes wiggle {
-    0% { transform: rotate(0deg); }
-    2% { transform: rotate(-15deg); }
-    4% { transform: rotate(15deg); }
-    6% { transform: rotate(-12deg); }
-    8% { transform: rotate(12deg); }
-    10% { transform: rotate(-8deg); }
-    12% { transform: rotate(8deg); }
-    14% { transform: rotate(0deg); }
-    100% { transform: rotate(0deg); }
-  }
-  @keyframes attention {
-    0%, 100% { transform: rotate(-18deg) scale(1.1); }
-    25% { transform: rotate(18deg) scale(1.15); }
-    50% { transform: rotate(-18deg) scale(1.1); }
-    75% { transform: rotate(18deg) scale(1.15); }
   }
 </style>

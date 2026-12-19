@@ -524,6 +524,7 @@
   let menuX = 0
   let menuY = 0
   let menuEl = null
+  let menuLayerEl = null
   let menuByKeys = false
   const menuFocus = createMenuFocusKeeper({
     frame: () => menuEl,
@@ -565,9 +566,11 @@
       menuY = y
       await tick()
       if (menuEl) {
-        const clamped = clampMenuPosition(x, y, menuEl)
-        menuX = clamped.x
-        menuY = clamped.y
+        const clamped = clampMenuPosition(menuEl, menuLayerEl, x, y)
+        if (clamped) {
+          menuX = clamped.x
+          menuY = clamped.y
+        }
         menuEl.querySelector('button:not([disabled])')?.focus?.({ preventScroll: true })
       }
     }
@@ -771,7 +774,7 @@
                 <div
                   role='button'
                   tabindex='0'
-                  class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? "unreleased not-allowed" : "pointer"}'
+                  class='episode-card w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? "unreleased not-allowed" : "pointer"}'
                   class:not-reactive={!$reactive}
                   class:smallCard={!largeCard}
                   class:android={SUPPORTS.isAndroid}
@@ -785,7 +788,7 @@
                   on:pointerenter={() => scheduleHoverWarm(episode, unreleased)}
                   on:pointerleave={cancelHoverWarm}
                 >
-                  <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
+                  <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none' class:d-none={!unreleased}/>
                   {#if image}
                     <div class='d-flex flex-shrink-0'>
                       <div class='overflow-hidden w-full'>
@@ -921,7 +924,7 @@
     {/if}
   </BottomSheet>
 {:else if sheetFor}
-  <div class='menu-layer menu-open' use:portal>
+  <div bind:this={menuLayerEl} class='menu-layer menu-open' use:portal>
     <button type='button' class='menu-backdrop not-reactive' aria-label='Close menu' on:click={closeEpisodeMenu} on:contextmenu|preventDefault={closeEpisodeMenu}></button>
     <div bind:this={menuEl} class='card-menu' style:left={`${menuX}px`} style:top={`${menuY}px`} role='menu'>
       <button type='button' role='menuitem' class='card-menu-item' on:click={() => fromSheet((picked) => play(media, picked.episode))}>
@@ -944,6 +947,9 @@
 
 <style>
   /* Restored PC & TV full-bleed episode cards (classic horizontal layout). */
+  .episode-card {
+    border-radius: var(--media-radius, 0px);
+  }
   .icon-padding {
     padding-top: .25rem;
     padding-right: .25rem;
@@ -1259,7 +1265,7 @@
     min-height: 68px;
     overflow: hidden;
     border: 0;
-    border-radius: var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
     background: var(--dark-color-light);
     color: var(--dm-base-text-color);
     transition: background-color .15s ease;
@@ -1284,7 +1290,7 @@
     min-height: 68px;
     align-self: stretch;
     margin: 0;
-    border-radius: var(--base-border-radius, 0.4rem) 0 0 var(--base-border-radius, 0.4rem);
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     background: var(--dark-color-very-light);
   }

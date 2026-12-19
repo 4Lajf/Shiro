@@ -1,6 +1,6 @@
 <div class='d-flex p-20 pb-10 position-relative episode-card' aria-hidden='true'>
   <div class='item load-in d-flex flex-column h-full content-visibility-auto'>
-    <div class='image h-200 w-full rounded skeloader bg-ske' />
+    <div class='image h-200 w-full skeloader bg-ske' />
     <div class='row pt-15 flex-nowrap ep-sk-row'>
       <div class='col pr-10 min-w-0 d-flex flex-column'>
         <div class='skeloader bg-ske rounded sk-show-title' />
@@ -53,8 +53,11 @@
     padding-left: 1.5rem !important;
     padding-right: 1.5rem !important;
   }
+  .image {
+    border-radius: var(--media-radius, 0px);
+  }
   :global(:root.tv) .image {
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
 
   /* Android Phone: matches EpisodeCard.svelte 256x144 landscape rail cards and crisp 0.4rem radius. */
@@ -67,7 +70,7 @@
   }
   :global(:root.phone) .item .image {
     height: 144px !important;
-    border-radius: 0.4rem !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   :global(:root.phone) .ep-sk-row {
     min-height: 52px;

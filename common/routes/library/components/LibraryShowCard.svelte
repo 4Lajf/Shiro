@@ -271,7 +271,7 @@
       {/if}
       <div class='poster-ct flex-shrink-0'>
         <SmartImage
-          class='cover-img cover-ratio d-inline-block rounded w-full h-full'
+          class='cover-img cover-ratio d-inline-block w-full h-full'
           color={media?.coverImage?.color || 'var(--tertiary-color)'}
           images={[media?.coverImage?.medium, media?.coverImage?.large, media?.coverImage?.extraLarge, './no_image_cover.jpg']}
         />
@@ -436,7 +436,7 @@
   }
   .poster-ct {
     width: 3.6rem;
-    border-radius: 0.3rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
   }
   .poster-ct :global(img) {

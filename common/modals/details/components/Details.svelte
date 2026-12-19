@@ -9,7 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { smoothSlide as slide } from '@/modules/motion.js'
-  import { EyeOff, ChevronDown, Heart, TrendingUp, Users } from 'lucide-svelte'
+  import { EyeOff, ChevronDown, Heart, Star, Users } from 'lucide-svelte'
 
   /** The show's facts, genres and tags in one panel under the hero: the headline stats bar (score, format, episodes/length,
    * status, popularity, favourites), the facts as equal cells across its whole width (a small label over the value: season,
@@ -262,7 +262,7 @@
     if (!show) return []
     const list = []
     if (show.averageScore && (!spoiler || !['strict', 'hermit'].includes(level))) {
-      list.push({ key: 'score', icon: TrendingUp, text: Helper.formatScore(show.averageScore), title: 'Average score', strong: true })
+      list.push({ key: 'score', icon: Star, iconFilled: true, text: Helper.formatScore(show.averageScore), title: 'Average score', strong: true })
     }
     if (show.format) list.push({ key: 'format', text: (compact ? formatMapShort : formatMap)[show.format] || formatMap[show.format] })
     if (show.episodes !== 1) {
@@ -402,7 +402,7 @@
         {#each allStats as stat (stat.key)}
           <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} class:stat-hidden={$phoneLayout && phoneHiddenStatKeys.has(stat.key)} data-stat-key={stat.key} title={stat.title}>
             {#if stat.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}
-            {#if stat.icon}<svelte:component this={stat.icon} size='1.4rem' class='mr-5 stat-icon' />{/if}
+            {#if stat.icon}<svelte:component this={stat.icon} size={stat.iconFilled ? '1.3rem' : '1.4rem'} fill={stat.iconFilled ? 'currentColor' : 'none'} strokeWidth={stat.iconFilled ? 0 : 2} class='mr-5 stat-icon {stat.iconFilled ? "stat-star" : ""}' />{/if}
             <span class:text-white={stat.strong} class:font-weight-bold={stat.strong}>{stat.text}</span>
           </li>
         {/each}
@@ -589,6 +589,10 @@
   }
   .stats :global(.stat-icon) {
     opacity: .72;
+  }
+  .stats :global(.stat-star) {
+    color: hsla(var(--white-color-hsl), 0.78);
+    opacity: 1;
   }
   /* Compact symmetric grid: 4 equal columns on desktop, symmetric 2x2 on narrow/phone (zero empty half-row bloat). */
   .facts-clip {

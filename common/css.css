@@ -386,57 +386,160 @@
 
 :root [data-sonner-toaster][data-theme='dark'] {
   top: 5rem !important;
-  --normal-bg: var(--dark-color);
-  --normal-border: none;
-  --normal-text: var(--dm-base-text-color);
-  --success-border: none;
-  --error-border: none;
+  --normal-bg: var(--dark-color-light);
+  --normal-border: hsla(var(--white-color-hsl), 0.1);
+  --normal-text: var(--ink-strong, hsl(var(--white-color-hsl)));
+  --success-bg: var(--dark-color-light);
+  --success-border: hsla(var(--white-color-hsl), 0.1);
+  --success-text: var(--ink-strong, hsl(var(--white-color-hsl)));
+  --error-bg: var(--dark-color-light);
+  --error-border: hsla(var(--danger-fill-hsl), 0.28);
+  --error-text: var(--ink-strong, hsl(var(--white-color-hsl)));
+  --warning-bg: var(--dark-color-light);
+  --warning-border: hsla(var(--white-color-hsl), 0.1);
+  --warning-text: var(--ink-strong, hsl(var(--white-color-hsl)));
+  --info-bg: var(--dark-color-light);
+  --info-border: hsla(var(--white-color-hsl), 0.1);
+  --info-text: var(--ink-strong, hsl(var(--white-color-hsl)));
 }
 
-/* The close button only. A pop-up's own buttons (Copy; Add / Don't add) are direct children too, and this rule squeezed them into
-   a strip at the right edge, one letter a line (seen in the app 2026-11-11). */
+[data-sonner-toast] {
+  background: var(--dark-color-light) !important;
+  border: 1px solid hsla(var(--white-color-hsl), 0.1) !important;
+  border-radius: var(--radius-card, 0.6rem) !important;
+  box-shadow: 0 12px 32px hsla(var(--black-color-hsl), 0.52) !important;
+  padding: 1.15rem 1.35rem !important;
+  gap: 1rem !important;
+  align-items: center !important;
+  color: var(--ink-strong, hsl(var(--white-color-hsl))) !important;
+  font-family: inherit !important;
+}
+:root:not(.phone) [data-sonner-toast] {
+  padding-right: 3.6rem !important;
+}
+[data-sonner-toast][data-type='error'] {
+  border-color: hsla(var(--danger-fill-hsl), 0.3) !important;
+}
+
+/* Crisp semantic tint on the small icon only (never neon full-card richColors). */
+[data-sonner-toast] [data-icon] {
+  width: 1.8rem !important;
+  height: 1.8rem !important;
+  margin: 0 !important;
+  flex-shrink: 0;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: hsla(var(--white-color-hsl), 0.85);
+}
+[data-sonner-toast][data-type='success'] [data-icon] {
+  color: var(--completed-color) !important;
+}
+[data-sonner-toast][data-type='error'] [data-icon] {
+  color: var(--danger-ink) !important;
+}
+[data-sonner-toast][data-type='warning'] [data-icon] {
+  color: var(--warning-color) !important;
+}
+
+[data-sonner-toast] [data-content] {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0.2rem !important;
+}
+[data-sonner-toast] [data-title] {
+  font-size: 1.35rem !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  color: var(--ink-strong, hsl(var(--white-color-hsl))) !important;
+}
+[data-sonner-toaster] [data-description] {
+  font-size: 1.2rem !important;
+  font-weight: 400 !important;
+  line-height: 1.35 !important;
+  color: var(--ink-muted, hsla(var(--white-color-hsl), 0.65)) !important;
+  white-space: pre-wrap;
+}
+
+/* Desktop close button: quiet monochrome icon pinned cleanly on the right edge without colliding with Undo/action buttons. */
 [data-sonner-toast] > button[data-close-button] {
   position: absolute !important;
-  margin-left: 94% !important;
-  right: 0 !important;
-  margin-top: 1.4rem !important;
-  border-radius: .4rem !important;
-  border-color: transparent !important;
+  left: auto !important;
+  right: 0.7rem !important;
+  top: 50% !important;
+  margin: 0 !important;
+  transform: translateY(-50%) !important;
+  width: 2.6rem !important;
+  height: 2.6rem !important;
+  border: 0 !important;
+  border-radius: var(--base-border-radius, 0.4rem) !important;
   background-color: transparent !important;
-  color: hsla(var(--white-color-hsl), 0.93) !important;
+  color: hsla(var(--white-color-hsl), 0.55) !important;
+  transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+@media (hover: hover) {
+  [data-sonner-toast] > button[data-close-button]:hover {
+    background-color: var(--gray-color-light) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
+}
+[data-sonner-toast] > button[data-close-button] svg {
+  width: 1.5rem !important;
+  height: 1.5rem !important;
+  stroke-width: 2.3 !important;
 }
 
-/* A pop-up's own buttons: beside the text, clear of the close button, quiet like the app's other small buttons (the library's
-   default is a white button on the dark pop-up). */
+/* Toast action buttons (Undo, Copy, Open, Rejoin, Add, etc.): native Design Canvas solid white CTA & quiet secondary cancel. */
 [data-sonner-toast] > button[data-button] {
-  height: 2.8rem !important;
+  height: 3rem !important;
   padding: 0 1.2rem !important;
-  font-size: 1.3rem !important;
-  border-radius: .4rem !important;
-  white-space: nowrap;
-  color: hsla(var(--white-color-hsl), 0.93) !important;
-  background: hsl(var(--dark-color-light-hsl)) !important;
+  margin: 0 !important;
+  font-family: inherit !important;
+  font-size: 1.25rem !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  border: 0 !important;
+  border-radius: var(--base-border-radius, 0.4rem) !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  color: var(--ink-on-light, #0e1015) !important;
+  background: var(--white-color, #ffffff) !important;
+  transition: background-color 0.14s ease, color 0.14s ease, opacity 0.14s ease !important;
 }
-[data-sonner-toast] > button[data-button]:last-of-type {
-  margin-right: 3rem !important;
+:root.tv [data-sonner-toast] [data-title] {
+  font-size: 1.55rem !important;
+}
+:root.tv [data-sonner-toaster] [data-description] {
+  font-size: 1.35rem !important;
+}
+:root.tv [data-sonner-toast] > button[data-button],
+:root.gamepad-nav [data-sonner-toast] > button[data-button] {
+  background: var(--tv-primary-rest-bg, hsla(var(--white-color-hsl), 0.16)) !important;
+  color: hsl(var(--white-color-hsl)) !important;
+  transition: transform var(--tv-in, 180ms) var(--tv-ease, cubic-bezier(0.22, 1, 0.36, 1)), background-color 0.12s ease, color 0.12s ease !important;
+}
+:root.tv [data-sonner-toast] > button[data-button]:focus,
+:root.gamepad-nav [data-sonner-toast] > button[data-button]:focus {
+  background: var(--tv-surface-focus, #ffffff) !important;
+  color: var(--tv-ink-focus, #0e1015) !important;
+  box-shadow: var(--tv-shadow-pill, 0 8px 20px rgba(0, 0, 0, 0.5)) !important;
+  transform: scale(var(--tv-scale-cta, 1.06)) !important;
+  outline: none !important;
+}
+@media (hover: hover) {
+  [data-sonner-toast] > button[data-button]:not([data-cancel]):hover {
+    background: var(--white-color-dim, #e2e4e9) !important;
+  }
 }
 [data-sonner-toast] > button[data-button][data-cancel] {
-  color: hsla(var(--white-color-hsl), 0.6) !important;
-  background: transparent !important;
+  color: hsla(var(--white-color-hsl), 0.85) !important;
+  background: hsla(var(--white-color-hsl), 0.08) !important;
 }
-
-[data-sonner-toast] > button[data-close-button] svg {
-  width: 2rem !important;
-  height: 2rem !important;
-  stroke-width: 2.5 !important;
-}
-
-[data-sonner-toast] > div:nth-child(2) > div:first-child {
-  line-height: 1.1 !important;
-}
-
-[data-sonner-toaster] [data-description] {
-  white-space: pre-wrap;
+@media (hover: hover) {
+  [data-sonner-toast] > button[data-button][data-cancel]:hover {
+    background: hsla(var(--white-color-hsl), 0.16) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
 }
 
 .first-audio {
@@ -730,6 +833,10 @@ body {
     min-height: 20rem;
 }
 
+.opacity-90 {
+  opacity: .9;
+}
+
 .transparent {
   opacity: 0;
   pointer-events: none;
@@ -741,10 +848,6 @@ body {
 .svelte-keybinds .transparent {
   opacity: 1;
   pointer-events: auto;
-}
-
-.opacity-90 {
-  opacity: .9;
 }
 
 .inset-0 {

@@ -268,10 +268,46 @@ export function createRemoteHostServer (opts = {}) {
     'playerSeek', 'playerSkip', 'playerAutoplay', 'playerAutocomplete',
     'playerAutocompleteThreshold', 'playerDeband', 'subtitlePos',
     'playerChapterSkip', 'showTrackPrefs',
-    'titleLang', 'presetTheme'
+    'titleLang', 'presetTheme', 'chineseAnime',
+    'adult', 'cards', 'cardAudio', 'homeSections',
+    'spoilers', 'spoilerStatus',
+    'rssAutoplay', 'rssAutofile', 'torrentAutoScrape',
+    'aniNotify',
+    'seasonal'
   ])
-  const MAX_SYNC_SETTINGS_BYTES = 64 * 1024
+  const ALLOWED_SYNC_SEASONAL_KEYS = new Set([
+    'listStatuses', 'groups', 'groupPriority', 'groupLadderStepMins',
+    'lastGroupWaitMins', 'blacklistGroups', 'trustedGroups',
+    'untrustedDownloads', 'allowRemake', 'resolution', 'autoGrabSize',
+    'catchUpSort'
+  ])
+  const MAX_SYNC_SETTINGS_BYTES = 128 * 1024
   const MAX_SHOW_TRACK_PREFS = 500
+
+  function sanitizeStringArray (arr, maxItems = 100, maxLen = 80) {
+    if (!Array.isArray(arr)) return null
+    return arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, maxItems).map((x) => x.trim().slice(0, maxLen))
+  }
+
+  function sanitizeSyncedSeasonal (raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const out = Object.create(null)
+    for (const [k, v] of Object.entries(raw)) {
+      if (UNSAFE_KEYS.has(k) || !ALLOWED_SYNC_SEASONAL_KEYS.has(k) || v === undefined) continue
+      if (k === 'listStatuses' || k === 'groups' || k === 'blacklistGroups' || k === 'trustedGroups') {
+        const clean = sanitizeStringArray(v)
+        if (clean) out[k] = clean
+      } else if (k === 'groupLadderStepMins' || k === 'lastGroupWaitMins') {
+        const n = Number(v)
+        if (Number.isFinite(n) && n >= 0 && n <= 10080) out[k] = Math.round(n)
+      } else if (k === 'allowRemake') {
+        if (typeof v === 'boolean') out[k] = v
+      } else if (typeof v === 'string' && v.length <= 64) {
+        out[k] = v
+      }
+    }
+    return Object.keys(out).length ? out : null
+  }
 
   function sanitizeShowTrackPrefs (raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -297,6 +333,11 @@ export function createRemoteHostServer (opts = {}) {
       if (v === undefined) continue
       if (k === 'showTrackPrefs') {
         out[k] = sanitizeShowTrackPrefs(v)
+        continue
+      }
+      if (k === 'seasonal') {
+        const s = sanitizeSyncedSeasonal(v)
+        if (s) out[k] = s
         continue
       }
       out[k] = v

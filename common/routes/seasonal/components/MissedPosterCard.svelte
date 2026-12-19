@@ -606,7 +606,7 @@
       use:hoverTip={cardFocusTip}
     >
       <SmartImage
-        class="d-inline-block cover-img cover-ratio w-full h-full rounded"
+        class="d-inline-block cover-img cover-ratio w-full h-full"
         color={media?.coverImage?.color || 'var(--tertiary-color)'}
         images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
       />
@@ -923,11 +923,11 @@
   :global(:root.tv) .poster-hitbox,
   :global(:root.gamepad-nav) .poster-hitbox {
     isolation: isolate;
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   :global(:root.tv) .poster-hitbox :global(img),
   :global(:root.gamepad-nav) .poster-hitbox :global(img) {
-    border-radius: var(--tv-radius-card, 0.4rem) !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   :global(:root.tv) .poster-hitbox:focus,
   :global(:root.gamepad-nav) .poster-hitbox:focus {
@@ -1030,7 +1030,7 @@
     font-variant-numeric: tabular-nums;
     color: hsla(var(--white-color-hsl), 0.96);
     background: hsla(var(--warning-color-hsl), 0.88);
-    border-radius: 0.4rem 0.4rem 0 0;
+    border-radius: var(--media-radius, 0px) var(--media-radius, 0px) 0 0;
     pointer-events: none;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1270,7 +1270,7 @@
     height: 0.55rem;
     background: hsla(var(--black-color-hsl), 0.55);
     overflow: hidden;
-    border-radius: 0 0 .4rem .4rem;
+    border-radius: 0 0 var(--media-radius, 0px) var(--media-radius, 0px);
     display: flex;
     flex-direction: row;
   }
@@ -1390,9 +1390,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .poster-hitbox :global(.cover-img) {
+    border-radius: var(--media-radius, 0px);
+  }
   :global(:root.phone) .poster-hitbox :global(.cover-img) {
     aspect-ratio: 161 / 230 !important;
-    border-radius: 0.4rem !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   @supports not (aspect-ratio: 1 / 1) {
     :global(:root.phone) .poster-hitbox :global(.cover-img) {

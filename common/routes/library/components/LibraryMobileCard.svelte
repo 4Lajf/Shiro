@@ -458,7 +458,7 @@
     height: 87px;
     flex-shrink: 0;
     align-self: flex-start;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     background: var(--phone-surface-2, var(--dark-color-very-light));
   }

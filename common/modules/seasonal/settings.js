@@ -13,6 +13,14 @@ export function hereOnly (raw, keeps = KEEPS_DOWNLOAD_RECORDS) {
   return raw
 }
 
+const LEGACY_DEFAULT_GROUPS = ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws']
+
+function stripLegacyNewRaws (groups) {
+  if (!Array.isArray(groups) || groups.length !== LEGACY_DEFAULT_GROUPS.length) return groups
+  const matches = LEGACY_DEFAULT_GROUPS.every((g, i) => String(groups[i] || '').toLowerCase() === g.toLowerCase())
+  return matches ? [...DEFAULT_SEASONAL.groups] : groups
+}
+
 /**
  * Ensures `settings.seasonal` exists and is merged with defaults.
  * Safe to call multiple times.
@@ -25,6 +33,7 @@ export function ensureSeasonalSettings () {
     perShow: { ...DEFAULT_SEASONAL.perShow, ...(current?.perShow || {}) },
     usenet: { ...DEFAULT_SEASONAL.usenet, ...(current?.usenet || {}) }
   }
+  merged.groups = stripLegacyNewRaws(merged.groups)
   if (merged.allowRemake == null) merged.allowRemake = true
   if (!current || JSON.stringify(current) !== JSON.stringify(merged)) {
     settings.value = { ...settings.value, seasonal: merged }

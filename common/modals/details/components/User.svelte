@@ -3,7 +3,7 @@
   const activePopover = writable(null)
 </script>
 <script>
-  import { Check, Pause, RotateCw, X } from 'lucide-svelte'
+  import { Check, Pause, RotateCw, Star, X } from 'lucide-svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { statusColorMap } from '@/modules/anime/anime.js'
@@ -25,7 +25,12 @@
   $: avatar = user.avatar?.large || user.avatar?.medium
   // Key activePopover per component instance so the same user in the hero strip and Following rows never opens two cards at once.
   const instance = Symbol('user-popover')
+  let rootEl = null
   let hideTimeout
+
+  function canHoverPointer () {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+  }
 
   function initials(name) {
     const parts = name.split(/\s+/).filter(Boolean)
@@ -33,6 +38,7 @@
   }
 
   function handleHover(state) {
+    if (!canHoverPointer()) return
     if (state) {
       if (hideTimeout) {
         clearTimeout(hideTimeout)
@@ -45,6 +51,43 @@
         hideTimeout = null
       }, 100)
       hideTimeout.unref?.()
+    }
+  }
+
+  function togglePopover (event) {
+    event?.stopPropagation?.()
+    if (hideTimeout) {
+      clearTimeout(hideTimeout)
+      hideTimeout = null
+    }
+    if ($activePopover === instance) {
+      activePopover.set(null)
+      try {
+        if (rootEl?.contains(document.activeElement)) {
+          /** @type {HTMLElement} */ (document.activeElement).blur()
+        }
+      } catch {}
+    } else {
+      activePopover.set(instance)
+    }
+  }
+
+  function onWindowClick (event) {
+    if ($activePopover !== instance) return
+    if (rootEl && event?.target instanceof Node && rootEl.contains(event.target)) return
+    activePopover.set(null)
+  }
+
+  function onRootKeydown (event) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      togglePopover(event)
+    }
+  }
+
+  function onWindowKeydown (event) {
+    if ($activePopover === instance && event.key === 'Escape') {
+      activePopover.set(null)
     }
   }
 
@@ -79,11 +122,12 @@
   $: progressBadge = user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0
     ? (totalEpisodes > 0 ? `${user.progress}/${totalEpisodes}` : (!updatedAgo ? `Episode ${user.progress}` : null))
     : null
+  $: scoreText = user.score > 0 ? String(Helper.formatListScore(user.score) ?? user.score) : ''
   $: extraBadges = [
     progressBadge,
-    user.status === 'COMPLETED' && user.repeat > 0 ? `${user.repeat}×` : null,
-    user.status !== 'CURRENT' && user.score > 0 ? `Score ${Helper.formatListScore(user.score) ?? user.score}` : null
+    user.status === 'COMPLETED' && user.repeat > 0 ? `${user.repeat}×` : null
   ].filter(Boolean)
+  $: cleanNote = typeof user.notes === 'string' ? user.notes.replace(/\s+/g, ' ').trim() : ''
   $: visual = showStatus ? followingAvatarVisual(user, totalEpisodes) : null
   $: ringStyle = (() => {
     if (!visual) return ''
@@ -100,7 +144,8 @@
         statusBadge.text,
         user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0
           ? (totalEpisodes > 0 ? `Episode ${user.progress} of ${totalEpisodes}` : `Episode ${user.progress}`)
-          : null
+          : null,
+        scoreText ? `Score ${scoreText}` : null
       ].filter(Boolean).join(', ')
     : undefined
 
@@ -109,7 +154,9 @@
     if ($activePopover === instance) activePopover.set(null)
   })
 </script>
+<svelte:window on:click={onWindowClick} on:keydown={onWindowKeydown} />
 <div
+  bind:this={rootEl}
   class='popover not-reactive {$$restProps.class || ''}'
   class:d-inline-block={!showStatus}
   class:d-inline-flex={showStatus}
@@ -117,11 +164,16 @@
   class:rounded-circle={!showStatus}
   class:with-status={showStatus}
   class:is-dropped={showStatus && visual?.dimmed}
+  class:is-open={$activePopover === instance}
   style={style}
   style:--status-color={showStatus ? statusBadge.color : null}
   aria-label={faceAriaLabel}
   use:hover={handleHover}
-  use:focus={(state) => activePopover.set(state ? instance : null)}
+  use:focus={(state) => {
+    if (canHoverPointer()) activePopover.set(state ? instance : null)
+    else if (!state && $activePopover === instance) activePopover.set(null)
+  }}
+  on:keydown={onRootKeydown}
 >
   <button
     type='button'
@@ -130,6 +182,8 @@
     class:bg-dark-light={!showStatus}
     class:overflow-hidden={!showStatus}
     tabindex='-1'
+    aria-expanded={$activePopover === instance}
+    on:click={togglePopover}
   >
     {#if showStatus}
       <span
@@ -150,21 +204,36 @@
       {/if}
     </span>
   </button>
-  {#if showStatus && visual?.badge}
-    <span class='face-caption' class:done={visual.badge.kind === 'check'} aria-hidden='true'>
-      {#if visual.badge.kind === 'check'}
-        <Check size='1.15rem' strokeWidth={2.8} />
-      {:else if visual.badge.kind === 'repeat'}
-        <RotateCw size='0.95rem' strokeWidth={2.4} />
-      {:else if visual.badge.kind === 'pause'}
-        <Pause size='0.95rem' strokeWidth={2.4} />
-      {:else if visual.badge.kind === 'drop'}
-        <X size='1rem' strokeWidth={2.6} />
+  {#if showStatus && (visual?.badge || scoreText)}
+    {#if visual?.badge?.kind === 'check' && scoreText}
+      <span class='face-caption face-score-primary' aria-hidden='true'>
+        <Star size='1rem' fill='currentColor' strokeWidth={0} />
+        <span>{scoreText}</span>
+      </span>
+    {:else}
+      {#if visual?.badge}
+        <span class='face-caption' class:done={visual.badge.kind === 'check'} aria-hidden='true'>
+          {#if visual.badge.kind === 'check'}
+            <Check size='1.15rem' strokeWidth={2.8} />
+          {:else if visual.badge.kind === 'repeat'}
+            <RotateCw size='0.95rem' strokeWidth={2.4} />
+          {:else if visual.badge.kind === 'pause'}
+            <Pause size='0.95rem' strokeWidth={2.4} />
+          {:else if visual.badge.kind === 'drop'}
+            <X size='1rem' strokeWidth={2.6} />
+          {/if}
+          {#if visual.badge.text}
+            <span>{visual.badge.text}</span>
+          {/if}
+        </span>
       {/if}
-      {#if visual.badge.text}
-        <span>{visual.badge.text}</span>
+      {#if scoreText}
+        <span class='face-score' aria-hidden='true'>
+          <Star size='0.95rem' fill='currentColor' strokeWidth={0} />
+          <span>{scoreText}</span>
+        </span>
       {/if}
-    </span>
+    {/if}
   {/if}
   {#if $activePopover === instance}
     <!-- A long rectangle under the face: the banner with the person on it, then one line of four figures. It is moved sideways
@@ -197,10 +266,20 @@
                 <span class='sep' aria-hidden='true'>·</span>
                 <span class='extra text-nowrap'>{badge}</span>
               {/each}
+              {#if scoreText}
+                <span class='sep' aria-hidden='true'>·</span>
+                <span class='score-inline text-nowrap'>
+                  <Star size='1.15rem' fill='currentColor' strokeWidth={0} />
+                  <span>{scoreText}</span>
+                </span>
+              {/if}
               {#each user.moderatorRoles || [] as moderatorRole}
                 <span class='tag role text-nowrap'><span class='status-dot role-dot' aria-hidden='true'></span><span>{capitalize(moderatorRole.replace(/_/g, ' ').toLowerCase())}</span></span>
               {/each}
             </div>
+            {#if cleanNote}
+              <div class='friend-note text-truncate' title={cleanNote}>{cleanNote}</div>
+            {/if}
           </div>
           {#if user.donatorBadge && user.donatorBadge !== 'Donator'}
             <div class='bubble position-relative ml-auto flex-shrink-0 text-white font-weight-semi-bold text-truncate'>
@@ -297,8 +376,49 @@
     color: hsla(var(--white-color-hsl), 0.45);
   }
   .popover:hover .face-caption,
-  .popover:focus-within .face-caption {
+  .popover:focus-within .face-caption,
+  .popover.is-open .face-caption {
     color: hsl(var(--white-color-hsl));
+  }
+  .face-score,
+  .face-score-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.22rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    color: hsla(var(--white-color-hsl), 0.88);
+  }
+  .face-score {
+    margin-top: 0.12rem;
+    font-size: 1rem;
+    line-height: 1.15;
+  }
+  .face-score :global(svg),
+  .face-score-primary :global(svg) {
+    color: var(--warning-color);
+    flex-shrink: 0;
+  }
+  .score-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: hsl(var(--white-color-hsl));
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .score-inline :global(svg) {
+    color: var(--warning-color);
+    flex-shrink: 0;
+  }
+  .friend-note {
+    margin-top: 0.2rem;
+    font-size: 1.15rem;
+    line-height: 1.3;
+    color: hsla(var(--white-color-hsl), 0.72);
   }
   :global(:root.phone) .avatar-crop.ring-inner {
     width: calc(100% - 4px);
@@ -308,6 +428,10 @@
   :global(:root.phone) .face-caption {
     margin-top: 3px;
     font-size: 10px;
+  }
+  :global(:root.phone) .face-score {
+    margin-top: 1px;
+    font-size: 9.5px;
   }
   .avatar:hover {
     transform: translateY(-0.25rem);
@@ -516,28 +640,12 @@
   }
   .bubble {
     max-width: 14rem;
-    padding: .7rem 1.4rem;
-    border-radius: .6rem;
-    font-size: 1.3rem;
-    animation: bubble-animation 10s linear infinite;
-  }
-  :global(:root.tv) .bubble {
-    animation: none !important;
-    background-color: rgba(0, 105, 255, .9);
-  }
-  @keyframes bubble-animation {
-    0%   { background-color: rgba(0, 105, 255, .9); }
-    10%  { background-color: rgba(100, 0, 255, .9); }
-    20%  { background-color: rgba(255, 0, 139, .9); }
-    30%  { background-color: rgba(255, 0, 0, .9); }
-    40%  { background-color: rgba(255, 96, 0, .9); }
-    50%  { background-color: rgba(202, 255, 0, .9); }
-    60%  { background-color: rgba(0, 255, 139, .9); }
-    70%  { background-color: rgba(202, 255, 0, .9); }
-    80%  { background-color: rgba(255, 96, 0, .9); }
-    85%  { background-color: rgba(255, 0, 0, .9); }
-    90%  { background-color: rgba(255, 0, 139, .9); }
-    95%  { background-color: rgba(100, 0, 255, .9); }
-    100% { background-color: rgba(0, 105, 255, .9); }
+    padding: .35rem .85rem;
+    border-radius: var(--base-border-radius, .4rem);
+    font-size: 1.15rem;
+    line-height: 1.25;
+    background: hsla(var(--dark-color-hsl), 0.72);
+    background: color-mix(in srgb, var(--notify-color) 24%, hsla(var(--dark-color-hsl), 0.78));
+    color: hsla(var(--white-color-hsl), 0.92);
   }
 </style>

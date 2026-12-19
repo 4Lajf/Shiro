@@ -56,7 +56,7 @@ export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
   serverKind: '',
   preferRemoteStream: true,
   syncProfile: true,
-  syncSettings: false
+  syncSettings: true
 })
 
 /**
@@ -152,7 +152,7 @@ export function normalizeRemoteServerConfig (raw) {
     preferRemoteStream: src.preferRemoteStream !== false,
     autoWakeOnOpen: src.autoWakeOnOpen === true,
     syncProfile: src.syncProfile !== false,
-    syncSettings: src.syncSettings === true,
+    syncSettings: src.syncSettings !== false,
     tvWolRelay: src.tvWolRelay === true
   }
 }

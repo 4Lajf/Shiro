@@ -193,7 +193,7 @@
   }
   .hero-btn {
     height: 6rem;
-    border-radius: 1rem;
+    border-radius: var(--base-border-radius, 0.4rem);
   }
   .hero-btn-primary {
     min-width: 22.8rem;

@@ -23,7 +23,7 @@ const NOT_RELEASE_GROUP = new Set([
 ])
 
 /** Known unbracketed groups — if the title contains the string, use it. */
-const KNOWN_UNBRACKETED_GROUPS = ['NanDesuKa', 'VARYG']
+const KNOWN_UNBRACKETED_GROUPS = ['NanDesuKa', 'VARYG', 'Tsundere-Raws', 'ToonsHub', 'Kawaiika-Raws', 'SubsMix']
 
 /**
  * Is this string too unreliable to show as the release group?
@@ -72,6 +72,53 @@ export function inferUnbracketedReleaseGroup (fileName) {
     if (raw.toUpperCase().includes(group.toUpperCase())) return group
   }
   return null
+}
+
+/**
+ * Infer a trailing scene-style release group (e.g. `...H.264-Tsundere-Raws.mkv` or `...WEB-DL-VARYG`)
+ * when neither leading brackets nor Anitomy provided one.
+ * @param {string} fileName
+ * @returns {string | null}
+ */
+export function inferTrailingSceneGroup (fileName) {
+  let raw = String(fileName || '').trim()
+  if (!raw) return null
+  // Strip file extension and trailing checksum / parenthetical aliases.
+  raw = raw
+    .replace(/\.(?:mkv|mp4|avi|m4v|webm|nzb|torrent)\s*$/i, '')
+    .replace(/(?:\s*[\[(][0-9a-f]{8}[\])]\s*)+$/i, '')
+    .trim()
+  // Match trailing `-Group` (allowing one internal hyphen like `Tsundere-Raws` or `Erai-raws`), preceded by a
+  // technical scene token (codec/resolution/source/closing bracket) so show titles like `Re-Zero` never match.
+  const m = /(?:(?:1080p|720p|2160p|480p|540p|4k|web-?dl|web-?rip|bdrip|bluray|blu-?ray|hdtv|dvdrip|remux|x264|x265|h\.?264|h\.?265|hevc|avc|av1|aac|flac|opus|ac3|eac3|ddp|dts|10-?bit|8-?bit|hdr|sdr|multi|dual-?audio)[\s._)\]]*)-([A-Za-z][A-Za-z0-9]{1,18}(?:-[A-Za-z0-9]{2,12})?)$/i.exec(raw)
+  if (!m) return null
+  const cand = m[1].trim()
+  if (/^(?:dl|rip)-/i.test(cand)) return null
+  if (isWeakReleaseGroup(cand, raw)) return null
+  // Reject bare codecs/editions/resolution-adjacent tails like `-DL`, `-RIP`, `-264`, `-10bit`.
+  if (/^(?:dl|rip|bit|sub|subs|dub|raw|hd|sd|bd|web|tv|aac|avc|hevc|opus|flac|ac3|eac3|ddp|dts|h264|h265|x264|x265|264|265|av1|multi|dual|eng|fre|ger|spa|ita|por|rus|jpn|chi|kor|vostfr|subfrench|french|proper|repack|final|uncensored|complete|batch)$/i.test(cand)) {
+    return null
+  }
+  return cand
+}
+
+/**
+ * Best-effort display group name from an existing parsed/served group plus raw release title.
+ * @param {unknown} rawGroup
+ * @param {string} [title]
+ * @returns {string}
+ */
+export function resolveReleaseGroup (rawGroup, title = '') {
+  const s = String(rawGroup || '').trim()
+  if (s && !isWeakReleaseGroup(s, title)) return s
+  const rawTitle = String(title || '')
+  const leading = /^\s*\[([^\]]+)\]/.exec(rawTitle)?.[1]?.trim() || ''
+  if (leading && !isWeakReleaseGroup(leading, rawTitle)) return leading
+  const known = inferUnbracketedReleaseGroup(rawTitle)
+  if (known) return known
+  const trailing = inferTrailingSceneGroup(rawTitle)
+  if (trailing) return trailing
+  return ''
 }
 
 /**

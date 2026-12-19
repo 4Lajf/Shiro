@@ -4,7 +4,7 @@
 /** @type {SeasonalSettings} */
 export const DEFAULT_SEASONAL = {
   listStatuses: ['CURRENT', 'REPEATING'],
-  groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
+  groups: ['SubsPlease', 'Erai-raws', 'ASW'],
   /**
    * How `groups` is read.
    *

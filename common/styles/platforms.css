@@ -66,6 +66,15 @@
 :root.phone .load-in {
   will-change: auto;
 }
+/* Prevent Android WebView single-tap full-block selection trap on `.select-all` and Synopsis copy. */
+:root.phone .select-all {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+:root.phone .synopsis-body {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
 :root.tv .skeloader::before,
 :root.tv .skeleton-img,
 :root.tv .favourite {
@@ -326,7 +335,26 @@
 }
 :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
   top: auto !important;
-  bottom: calc(var(--bottombar-height, 54px) + 2px + max(8px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+  left: var(--phone-gutter, 14px) !important;
+  right: var(--phone-gutter, 14px) !important;
+  width: auto !important;
+  transform: none !important;
+  bottom: calc(var(--bottombar-height, 54px) + 10px + max(0px, var(--safe-area-bottom, 0px), var(--safe-area-navigation-bottom, 0px))) !important;
+}
+:root.phone:not(.tv) [data-sonner-toaster] [data-sonner-toast] {
+  width: 100% !important;
+  padding: 11px 14px !important;
+  gap: 10px !important;
+  border-radius: 0.6rem !important;
+  background: var(--phone-surface-1, var(--dark-color-light)) !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-title] {
+  font-size: 13.5px !important;
+  line-height: 18px !important;
+}
+:root.phone:not(.tv) [data-sonner-toast] [data-description] {
+  font-size: 12px !important;
+  line-height: 16px !important;
 }
 @media (max-height: 500px) and (orientation: landscape) {
   :root.phone:not(.tv) [data-sonner-toaster][data-y-position='bottom'] {
@@ -334,23 +362,14 @@
   }
 }
 :root.phone:not(.tv) [data-sonner-toast] > button[data-close-button] {
-  width: var(--phone-touch-min, 36px) !important;
-  height: var(--phone-touch-min, 36px) !important;
-  min-width: var(--phone-touch-min, 36px) !important;
-  min-height: var(--phone-touch-min, 36px) !important;
-  margin-left: 0 !important;
-  left: auto !important;
-  right: 4px !important;
-  top: 4px !important;
-  margin-top: 0 !important;
-  transform: none !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
+  display: none !important;
 }
 :root.phone:not(.tv) [data-sonner-toast] > button[data-button] {
   min-height: var(--phone-touch-min, 36px) !important;
-  height: auto !important;
+  height: var(--phone-touch-min, 36px) !important;
+  padding: 0 13px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
 }
 :root.phone:not(.tv),
 :root.phone:not(.tv) * {
@@ -818,7 +837,7 @@
 :root.tv .episode-card.zoom-hover:focus-within .item .image,
 :root.tv [data-focus-tier='card']:focus .poster-box,
 :root.tv [data-focus-tier='card']:focus-within .poster-box {
-  border-radius: var(--tv-radius-card, 0.4rem);
+  border-radius: var(--media-radius, 0px);
   box-shadow: var(--tv-shadow-card) !important;
 }
 :root.tv .small-card-ct:not(.seasonal-card-ct) .title,
@@ -875,13 +894,13 @@
 :root.gamepad-nav .small-card-ct:not(.seasonal-card-ct):focus-within .poster-hitbox,
 :root.gamepad-nav [data-focus-tier='card']:focus .poster-box,
 :root.gamepad-nav [data-focus-tier='card']:focus-within .poster-box {
-  border-radius: var(--tv-radius-card, 0.4rem);
+  border-radius: var(--media-radius, 0px);
   box-shadow: var(--tv-shadow-card) !important;
   background-color: transparent !important;
 }
 :root.gamepad-nav .episode-card.zoom-hover:focus .item .image,
 :root.gamepad-nav .episode-card.zoom-hover:focus-within .item .image {
-  border-radius: var(--tv-radius-card, 0.4rem);
+  border-radius: var(--media-radius, 0px);
   box-shadow: var(--tv-shadow-card) !important;
 }
 :root.gamepad-nav .small-card-ct .title,
@@ -1091,12 +1110,16 @@
 }
 :root.tv .card-menu-item:not(:disabled):focus .menu-gesture,
 :root.tv .card-menu-item:not(:disabled):focus .menu-item-value,
+:root.tv .card-menu-item:not(:disabled):focus .menu-item-hint,
 :root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-gesture,
 :root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-item-value,
+:root.gamepad-nav .card-menu-item:not(:disabled):focus .menu-item-hint,
 :root.tv .menu-item:not(:disabled):focus .menu-gesture,
 :root.tv .menu-item:not(:disabled):focus .menu-item-value,
+:root.tv .menu-item:not(:disabled):focus .menu-item-hint,
 :root.gamepad-nav .menu-item:not(:disabled):focus .menu-gesture,
-:root.gamepad-nav .menu-item:not(:disabled):focus .menu-item-value {
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-item-value,
+:root.gamepad-nav .menu-item:not(:disabled):focus .menu-item-hint {
   color: var(--tv-ink-focus-muted) !important;
 }
 

@@ -606,7 +606,7 @@
         <div class='hero d-flex align-items-end'>
           <div class='poster flex-shrink-0'>
             <SmartImage
-              class='cover-img cover-ratio d-inline-block rounded w-full h-full'
+              class='cover-img cover-ratio d-inline-block w-full h-full'
               color={media?.coverImage?.color || 'var(--tertiary-color)'}
               images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
             />
@@ -828,7 +828,7 @@
   }
   .poster {
     width: 9rem;
-    border-radius: 0.4rem;
+    border-radius: var(--media-radius, 0px);
     overflow: hidden;
     box-shadow: 0 0.8rem 2.4rem hsla(var(--black-color-hsl), 0.5);
   }

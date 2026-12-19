@@ -17,6 +17,8 @@ import { seederTier } from './seedTier.js'
 import { downloadRowsForResolution } from './orderedList.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { HEX40 } from '../../lib/hash.js'
+import { resolveReleaseGroup } from '../../anime/anitomyGroup.js'
+import { cleanReleaseBadgeText } from './possiblyInaccurate.js'
 
 const MIN_ROWS_AT_RESOLUTION = 3
 const WEAK_SWARM_MAX_SEEDERS = 3
@@ -95,10 +97,9 @@ const hashOf = (r) => {
 
 const groupOf = (r) => {
   const j = r?.judged
-  const g = String(r?.group || r?.groupName || r?.releaseGroup || j?.parseObject?.release_group || r?.parseObject?.release_group || '').trim()
-  if (g) return g
+  const raw = String(r?.group || r?.groupName || r?.releaseGroup || j?.parseObject?.release_group || r?.parseObject?.release_group || '').trim()
   const title = String(r?.title || r?.name || '')
-  return /^\s*\[([^\]]+)\]/.exec(title)?.[1]?.trim() || ''
+  return resolveReleaseGroup(raw, title)
 }
 
 const isRawDisc = (title) => {
@@ -694,7 +695,7 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
   const labels = []
   if (r.possible?.badge) {
     labels.push({
-      text: r.possible.badge,
+      text: cleanReleaseBadgeText(r.possible.badge),
       cls: r.possible.cls || 'chip-warn',
       ...(r.possible.why ? { title: r.possible.why } : {})
     })
@@ -948,15 +949,21 @@ export function orderListFile (file, viewer = {}) {
   }
 
   // Resolution relaxation over live torrents (keeping native SD on upscale shows and curated best).
+  // R233/R261/R286: when the user explicitly hand-picked a resolution in the release window (`strictResolution`),
+  // show ONLY that resolution — never relax to other resolutions or inject curated-at-another-resolution.
+  const strictResolution = viewer.strictResolution === true
   let filteredLive = liveEntries
   let resolutionMeta = { relaxed: false, matched: liveEntries.length, wanted }
   if (wanted) {
     const atWanted = liveEntries.filter((e) =>
-      e.resRung === 2 ||
-      e.resRung === 1 ||
-      (e.row.seadexBest === true && !NAMED_UPSCALE.test(String(e.row.title || '')))
+      strictResolution
+        ? e.resRung === 2
+        : (e.resRung === 2 || e.resRung === 1 || (e.row.seadexBest === true && !NAMED_UPSCALE.test(String(e.row.title || ''))))
     )
-    if (atWanted.length >= MIN_ROWS_AT_RESOLUTION) {
+    if (strictResolution) {
+      filteredLive = atWanted
+      resolutionMeta = { relaxed: false, matched: atWanted.length, wanted }
+    } else if (atWanted.length >= MIN_ROWS_AT_RESOLUTION) {
       filteredLive = atWanted
       resolutionMeta = { relaxed: false, matched: atWanted.length, wanted }
     } else {

@@ -117,7 +117,7 @@
     {/if}
     <div use:trackWidth class='poster-box d-inline-block position-relative mb-5'>
       <span class='airing-badge rounded font-weight-semi-bold text-white bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
-      <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full rounded' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
+      <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
       {#if delayNotice}
         {@const fullDelayText = posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
         <div class='delay-banner' title={fullDelayText}><FitWords text={$phoneLayout ? compactDelayBanner(fullDelayText) : fullDelayText} /></div>
@@ -172,7 +172,7 @@
     right: -1.3rem;
     bottom: -1.3rem;
     left: -1.3rem;
-    border-radius: .4rem;
+    border-radius: var(--media-radius, 0px);
     pointer-events: none;
     box-shadow: 0 0 0 .5rem var(--success-color);
     animation: airing-pulse 3.5s infinite;
@@ -182,6 +182,12 @@
     25%  { transform: scale(1.03); opacity: 0.45; }
     45%  { transform: scale(1.05); opacity: 0; }
     100% { transform: scale(1.05); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .airing::before {
+      animation: none;
+      opacity: 0.6;
+    }
   }
   /* The Seasonal poster's delay banner (MissedPosterCard .delay-banner). */
   .delay-banner {
@@ -199,7 +205,7 @@
     color: hsla(var(--white-color-hsl), 0.96);
     background: hsla(var(--warning-color-hsl), 0.86);
     background: color-mix(in srgb, var(--warning-color) 72%, hsla(var(--black-color-hsl), 0.55));
-    border-radius: 0.4rem 0.4rem 0 0;
+    border-radius: var(--media-radius, 0px) var(--media-radius, 0px) 0 0;
     pointer-events: none;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -314,9 +320,12 @@
     font-size: 10px;
     padding: 2px 5px;
   }
+  .poster-box :global(.cover-img) {
+    border-radius: var(--media-radius, 0px);
+  }
   :global(:root.phone) .item :global(.cover-img) {
     aspect-ratio: 161 / 230;
-    border-radius: 0.4rem !important;
+    border-radius: var(--media-radius, 0px) !important;
   }
   @supports not (aspect-ratio: 1) {
     .item {

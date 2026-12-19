@@ -39,10 +39,12 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import BottomSheet from '@/components/BottomSheet.svelte'
   import DialogShell from '@/components/DialogShell.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Play, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, PinOff, ExternalLink, Lock, Server, Tv, MonitorSmartphone } from 'lucide-svelte'
+  import { X, Search, Timer, Play, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, PinOff, ExternalLink, Lock, Server, Tv, MonitorSmartphone, Check, Pencil } from 'lucide-svelte'
   import { registerBackOverlay } from '@/modules/navigation.js'
+  import { portal } from '@/modules/lib/contextMenu.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { tabsRow, openingTab } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -128,7 +130,7 @@
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable, readable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
@@ -472,6 +474,7 @@
         anilistId: request.media.id,
         episode: Number(request.episode) || 1,
         resolution,
+        strictResolution: resolutionOverride != null && Boolean(resolution),
         seasonal: settings.value?.seasonal,
         app: settings.value,
         lastUsed: lastGroupFor(request.media.id),
@@ -562,19 +565,49 @@
   /** True while partial streamed results are shown before the extension finishes every source. */
   let extStreaming = false
   let extLastResolution = null
-  /** In-modal notice shown briefly when a stale-while-revalidate refresh updates the open list in place. */
-  let extRefreshedNotice = ''
-  let extRefreshedTimer = null
+  /**
+   * Staged background stale-while-revalidate update for `RELEASING` shows:
+   * held quietly until the user clicks Refresh so the visible list never jumps under their cursor.
+   * @type {{ payload: any, built: any, run: number } | null}
+   */
+  let pendingSwrUpdate = null
 
-  function showExtRefreshedNotice (message) {
-    clearTimeout(extRefreshedTimer)
-    extRefreshedNotice = message
-    extRefreshedTimer = setTimeout(() => { extRefreshedNotice = '' }, 5000)
+  function clearPendingSwrUpdate () {
+    pendingSwrUpdate = null
   }
 
-  function clearExtRefreshedNotice () {
-    clearTimeout(extRefreshedTimer)
-    extRefreshedNotice = ''
+  function swrViewFingerprint (view) {
+    if (!view) return ''
+    const buckets = [view.results, view.unmeasuredResults, view.usenetResults, view.rawResults]
+    return buckets.map((rows) => {
+      if (!Array.isArray(rows) || !rows.length) return ''
+      return rows.map((r) => [
+        r?.hash || r?.link || r?.title || '',
+        r?.seeders ?? '',
+        r?.leechers ?? '',
+        r?.type || '',
+        r?.size ?? ''
+      ].join('|')).join(';')
+    }).join('##')
+  }
+
+  function swrViewsDiffer (prevView, nextView) {
+    return swrViewFingerprint(prevView) !== swrViewFingerprint(nextView)
+  }
+
+  function applyPendingSwrUpdate () {
+    const staged = pendingSwrUpdate
+    if (!staged?.payload) return
+    pendingSwrUpdate = null
+    const rebuilt = buildExtRanked(staged.payload, wantRes) || staged.built
+    if (!rebuilt || rankedViewIsEmpty(rebuilt.view)) return
+    extListPayload = staged.payload
+    extRanked = rebuilt
+    results.set({ resolved: true })
+    const nextRecCount = (rebuilt.view?.results?.length || 0) + (rebuilt.view?.unmeasuredResults?.length || 0)
+    if (tab === 'main' && nextRecCount === 0 && !rankedViewIsEmpty(rebuilt.view)) {
+      openTabFor = staged.run
+    }
   }
 
   function buildExtRanked (payload, resolution) {
@@ -737,11 +770,10 @@
     extQueries = null
     extProgress = null
     extStreaming = false
-    clearExtRefreshedNotice()
+    clearPendingSwrUpdate()
     results.set({})
     let resolvedLocalRows = []
     let hadSwrStale = false
-    let staleBuiltAt = ''
     const local = localRowsFor(request)
       .then((rows) => { resolvedLocalRows = rows || []; return resolvedLocalRows })
       .catch((error) => { debug('local copies', error); return [] })
@@ -774,20 +806,26 @@
           const payload = { list: evt.list, scrapedChecks: {}, localRows: resolvedLocalRows, request, resolution: reqRes }
           const built = buildExtRanked(payload, reqRes)
           if (built && !rankedViewIsEmpty(built.view)) {
-            extListPayload = payload
-            extRanked = built
             if (evt.list._swrStale) {
-              // Stale-while-revalidate: show cached list immediately as resolved (no blocking
-              // spinner or autoplay delay), then swap in the refreshed seeds/releases in one go
-              // when the background rebuild finishes if the user is still on this page.
+              // Stale-while-revalidate: show cached index list immediately as resolved (no blocking
+              // spinner or autoplay delay), then upgrade cleanly when the background rebuild finishes
+              // if the fresh list is actually usable.
+              extListPayload = payload
+              extRanked = built
               hadSwrStale = true
-              staleBuiltAt = String(evt.list.builtAt || '')
               extProgress = null
               extStreaming = false
               results.set({ resolved: true })
               openTabFor = run
-            } else {
-              extStreaming = true
+            } else if (!hadSwrStale) {
+              // Streaming live partial: never regress an already fuller list, and keep progress visible.
+              const prevCount = extRanked?.view?.rawResults?.length || 0
+              const nextCount = built.view?.rawResults?.length || 0
+              if (nextCount >= prevCount) {
+                extListPayload = payload
+                extRanked = built
+                extStreaming = true
+              }
             }
           }
         }
@@ -804,16 +842,35 @@
       const payload = { list: listRes.list, scrapedChecks: listRes.scrapedChecks || {}, localRows, request, resolution: reqRes }
       const built = buildExtRanked(payload, wantRes)
       if (built) {
+        const prevRecCount = (extRanked?.view?.results?.length || 0) + (extRanked?.view?.unmeasuredResults?.length || 0)
+        const nextRecCount = (built.view?.results?.length || 0) + (built.view?.unmeasuredResults?.length || 0)
+        const nextEmpty = rankedViewIsEmpty(built.view)
+        // Rely on the index: never let a degraded/empty background SWR refresh wipe out working index releases.
+        const swrDegraded = hadSwrStale && !fresh && (nextEmpty || (prevRecCount > 0 && nextRecCount === 0))
+        if (swrDegraded) {
+          results.set({ resolved: true })
+          return
+        }
+        if (hadSwrStale && !fresh) {
+          // Non-disruptive background SWR: keep visible cards untouched and surface a subtle
+          // inline Refresh bar only when the background rebuild actually differs from what is shown.
+          if (!nextEmpty && swrViewsDiffer(extRanked?.view, built.view)) {
+            pendingSwrUpdate = { payload, built, run }
+          }
+          results.set({ resolved: true })
+          return
+        }
         extListPayload = payload
         extRanked = built
         results.set({ resolved: true })
-        if (!hadSwrStale) {
-          openTabFor = run
-        } else if (!staleBuiltAt || String(listRes.list.builtAt || '') !== staleBuiltAt) {
-          showExtRefreshedNotice('List refreshed with latest releases and peer counts.')
-        }
+        openTabFor = run
         return
       }
+    }
+    // If we already showed a valid cached index list via SWR and the background rebuild returned nothing, keep it.
+    if (hadSwrStale && extRanked && !rankedViewIsEmpty(extRanked.view)) {
+      results.set({ resolved: true })
+      return
     }
     extQueries = queryExtensions(request, { allowedKeys })
   }
@@ -845,6 +902,7 @@
       extQueries = null
       extProgress = null
       extStreaming = false
+      clearPendingSwrUpdate()
       results.set({ resolved: true })
     }
   }
@@ -926,7 +984,11 @@
     onSelect: () => selectTab(t.id, null)
   }))
   // Every row once (the server's Raw list); its columns sort here, on the viewer's click.
-  $: rawRows = remoteModalRow ? [remoteModalRow, ...(queryResults?.rawResults || [])] : (queryResults?.rawResults || [])
+  // R534: Usenet is PC-only, so strip any `nzb` rows from Raw list on Android Phone & TV too.
+  $: baseRawResults = SUPPORTS.isAndroid
+    ? (queryResults?.rawResults || []).filter((r) => r?.kind !== 'nzb' && r?.wideSection !== 'usenet')
+    : (queryResults?.rawResults || [])
+  $: rawRows = remoteModalRow ? [remoteModalRow, ...baseRawResults] : baseRawResults
   $: sectionTabs = [
     { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
     ...(!SUPPORTS.isAndroid ? [{ id: 'usenet', label: 'Usenet', rows: lookupUsenet }] : []),
@@ -1896,10 +1958,121 @@
   $: mobileToolbar = $phoneLayout && !SUPPORTS.isTV
   $: serverSlot = mobileToolbar && serverOptions.length > 1
 
+  let moreSheetOpen = false
+  let episodeMenuOpen = false
+  let episodeCustomEditing = false
+  let episodeTriggerEl = null
+  let episodeInputEl = null
+  let episodeMenuEl = null
+  let episodeMenuStyle = ''
+  let unregEpBack = null
+
+  $: episodeDisabled = (!search?.episode && search?.episode !== 0) || movie
+  $: episodeMaxChoice = Math.max(
+    1,
+    Number(getMediaMaxEp(search?.media)) || 0,
+    Number(search?.media?.episodes) || 0,
+    Number(episodeSearch) || 1
+  )
+  $: episodeChoices = (() => {
+    const cur = Math.max(1, Number(episodeSearch) || 1)
+    const max = Math.min(episodeMaxChoice, maxEpisode)
+    if (max <= 250) {
+      return Array.from({ length: max }, (_, i) => i + 1)
+    }
+    const start = Math.max(1, cur - 100)
+    const end = Math.min(max, start + 199)
+    const list = []
+    if (start > 1) list.push(1)
+    for (let ep = start; ep <= end; ep++) list.push(ep)
+    if (end < max) list.push(max)
+    return list
+  })()
+
+  function onEpisodeMenuWindowKeydown (e) {
+    if (!episodeMenuOpen) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeEpisodeMenu()
+      episodeTriggerEl?.focus?.()
+    }
+  }
+
+  function closeEpisodeMenu () {
+    if (!episodeMenuOpen) return
+    episodeMenuOpen = false
+    window.removeEventListener('keydown', onEpisodeMenuWindowKeydown, true)
+    unregEpBack?.()
+    unregEpBack = null
+  }
+
+  function positionEpisodeMenu () {
+    if (!episodeMenuOpen || mobileToolbar || !episodeTriggerEl) return
+    const rect = episodeTriggerEl.getBoundingClientRect()
+    const pad = 10
+    const menuW = 180
+    const menuH = Math.min(340, window.innerHeight - pad * 2)
+    const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - menuW - pad))
+    const fitsBelow = rect.bottom + 6 + menuH <= window.innerHeight - pad
+    const top = fitsBelow ? rect.bottom + 6 : Math.max(pad, rect.top - menuH - 6)
+    episodeMenuStyle = `left: ${Math.round(left)}px; top: ${Math.round(top)}px;`
+  }
+
+  async function enterCustomEpisodeInput () {
+    closeEpisodeMenu()
+    if (SUPPORTS.isTV) return
+    cancelOneShotAutoplay()
+    episodeCustomEditing = true
+    await tick()
+    episodeInputEl?.focus?.()
+    episodeInputEl?.select?.()
+  }
+
+  async function onEpisodeTriggerClick () {
+    if (episodeDisabled) return
+    cancelOneShotAutoplay()
+    // Second click while the dropdown is open switches directly into custom numeric input (non-TV only, avoiding TV IME trap).
+    if (episodeMenuOpen) {
+      if (SUPPORTS.isTV) {
+        closeEpisodeMenu()
+        return
+      }
+      await enterCustomEpisodeInput()
+      return
+    }
+    episodeMenuOpen = true
+    if (!mobileToolbar) {
+      window.addEventListener('keydown', onEpisodeMenuWindowKeydown, true)
+      unregEpBack?.()
+      unregEpBack = registerBackOverlay(() => {
+        if (!episodeMenuOpen) return false
+        closeEpisodeMenu()
+        return true
+      })
+    }
+    await tick()
+    positionEpisodeMenu()
+    const activeOpt = episodeMenuEl?.querySelector('.ep-opt.active') || episodeMenuEl?.querySelector('.ep-opt')
+    activeOpt?.scrollIntoView({ block: 'center' })
+    if (SUPPORTS.isTV || document.activeElement === episodeTriggerEl) {
+      activeOpt?.focus?.({ preventScroll: true })
+    }
+  }
+
+  function pickEpisode (ep) {
+    closeEpisodeMenu()
+    episodeCustomEditing = false
+    const val = Math.max(0, Math.min(maxEpisode, Math.floor(Number(ep))))
+    if (!Number.isFinite(val)) return
+    episodeSearch = val
+    if (search && search.episode !== val) search.episode = val
+  }
+
   function episodeInput ({ target }) {
     if (String(target.value ?? '').trim() === '') return
     const episode = Math.floor(Number(target.value))
-    const episodeValue = episode > maxEpisode ? maxEpisode : episode
+    const episodeValue = Math.max(0, episode > maxEpisode ? maxEpisode : episode)
     if (episodeSearch === episodeValue) {
       target.value = episodeValue
       episodeSearch = episodeValue
@@ -1911,9 +2084,34 @@
     }
   }
 
+  function episodeCommitCustom (target) {
+    const raw = String(target?.value ?? '').trim()
+    if (raw !== '') {
+      const episode = Math.floor(Number(raw))
+      if (Number.isFinite(episode)) {
+        const val = Math.max(0, Math.min(maxEpisode, episode))
+        episodeSearch = val
+        if (search && search.episode !== val) search.episode = val
+      }
+    }
+    episodeCustomEditing = false
+  }
+
   function episodeBlur ({ target }) {
     if (String(target.value ?? '').trim() === '') {
       target.value = episodeSearch ?? ''
+    }
+    episodeCommitCustom(target)
+  }
+
+  function onEpisodeInputKeydown (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      episodeCommitCustom(e.currentTarget)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      episodeCustomEditing = false
     }
   }
 
@@ -1949,7 +2147,10 @@
   onDestroy(() => {
     clearTimeout(timeoutHandle)
     clearTimeout(airDayTimer)
-    clearExtRefreshedNotice()
+    clearPendingSwrUpdate()
+    window.removeEventListener('keydown', onEpisodeMenuWindowKeydown, true)
+    unregEpBack?.()
+    unregEpBack = null
     $results = {}
     search = null
     best = null
@@ -2011,7 +2212,7 @@
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
         {#if serverSlot}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap source-picker-wide' use:hoverTip={sourceTriggerTip}>
-            <NestedDropdown direction='bottom' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
+            <NestedDropdown direction='bottom' panelHeightPadding={1.5} compact alignStart={true} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-15 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
@@ -2024,8 +2225,8 @@
         {#if !mobileToolbar}
           <div class='d-flex align-items-center mr-5 autoplay-wrap' use:hoverTip={autoplayCounting ? `Autoplay in ${countdown}s (click to cancel)` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'}>
             <Timer size='2.4rem' class='position-absolute z-10 pl-10 pointer-events-none {autoplayOn ? `text-white` : `text-muted`}' />
-            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn {!autoplayOn ? `pl-15` : `px-25`}' class:bg-dark-very-light={!autoplayOn} class:active={autoplayOn} aria-pressed={autoplayOn} use:click={() => autoPlayToggle()}>
-            <span class:ml-20={!autoplayOn} class:ml-10={autoplayOn}>
+            <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control w-full pointer control text-nowrap autoplay-btn' class:bg-dark-very-light={!autoplayOn} class:active={autoplayOn} aria-pressed={autoplayOn} use:click={() => autoPlayToggle()}>
+            <span class='autoplay-btn-label'>
               {#if autoplayCounting}
                 Autoplay in {countdown}
               {:else if autoplayOn}
@@ -2037,23 +2238,40 @@
             </button>
           </div>
         {/if}
-        <div class='d-flex align-items-center position-relative mr-5 episode-num-wrap' style='width: calc(5.4rem + {(String(episodeSearch).length <= 10 ? String(episodeSearch).length : 10) * 1}rem) !important'>
-          <span class='ep-prefix position-absolute z-10 text-muted pointer-events-none' aria-hidden='true'>Ep</span>
-          <input type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-35 control' placeholder='1' step='1' value={episodeSearch} on:focus={cancelOneShotAutoplay} on:input={episodeInput} on:blur={episodeBlur} disabled={(!search.episode && search.episode !== 0) || movie} />
+        <div class='d-flex align-items-center position-relative mr-5 episode-num-wrap'>
+          {#if episodeCustomEditing && !episodeDisabled}
+            <span class='ep-prefix position-absolute z-10 text-muted pointer-events-none' aria-hidden='true'>Ep</span>
+            <input bind:this={episodeInputEl} type='number' aria-label='Episode' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-35 control ep-custom-input' placeholder='1' step='1' value={episodeSearch} on:focus={cancelOneShotAutoplay} on:input={episodeInput} on:blur={episodeBlur} on:keydown={onEpisodeInputKeydown} />
+          {:else}
+            <button
+              bind:this={episodeTriggerEl}
+              data-focus-tier='flat'
+              type='button'
+              class='form-control bg-dark-very-light control text-nowrap pointer d-flex align-items-center ep-picker-btn'
+              aria-label='Episode {episodeSearch ?? 1}'
+              aria-haspopup='listbox'
+              aria-expanded={episodeMenuOpen}
+              disabled={episodeDisabled}
+              on:click={onEpisodeTriggerClick}
+            >
+              <span class='ep-prefix-inline text-muted' aria-hidden='true'>Ep</span>
+              <span class='ep-val'>{episodeSearch ?? 1}</span>
+              {#if !episodeDisabled}
+                <ChevronDown class='flex-shrink-0 text-muted ep-chev' size='1.4rem' />
+              {/if}
+            </button>
+          {/if}
         </div>
         {#if mobileToolbar}
-          <!-- Lit like the open tab (a plain lighter fill) while on or counting down; toggling on applies to new searches only. -->
+          <!-- Fixed width so toggling Auto on/off or counting down never shifts the toolbar row. -->
           <div class='d-flex align-items-center' use:hoverTip={autoplayCounting ? `Autoplay in ${countdown}s (tap to cancel)` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'}>
             <button data-focus-tier='flat' type='button' data-dpad-entry class='form-control control pointer d-flex align-items-center justify-content-center autoplay-compact' class:bg-dark-very-light={!autoplayOn} class:active={autoplayOn} aria-pressed={autoplayOn} aria-label={autoplayCounting ? `Autoplay in ${countdown}s, tap to cancel` : $settings.rssAutoplay ? 'Autoplay: on for new searches' : 'Autoplay: off'} use:click={() => autoPlayToggle()}>
               {#if autoplayCounting}
                 <X class='flex-shrink-0' size='1.35rem' strokeWidth='2.5' />
                 <span class='autoplay-countdown'>{countdown}s</span>
-              {:else if autoplayOn}
-                <Play class='flex-shrink-0' size='1.35rem' />
-                <span class='autoplay-countdown'>Auto on</span>
               {:else}
-                <Play class='flex-shrink-0 text-muted' size='1.35rem' />
-                <span class='autoplay-countdown text-muted'>Auto</span>
+                <Play class='flex-shrink-0 {!autoplayOn ? "text-muted" : ""}' size='1.35rem' />
+                <span class='autoplay-countdown' class:text-muted={!autoplayOn}>Auto</span>
               {/if}
             </button>
           </div>
@@ -2072,11 +2290,17 @@
           <!-- Always rendered so it can be measured; shown only while some tabs are in it. At narrow widths when even one tab + More
                would overflow, all tabs fold into this single dropdown showing the active tab name (11.34). -->
           <div class='tab-more' class:tab-overflowed={!moreItems.length}>
-            <NestedDropdown direction={allTabsFolded || mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
-              <button data-focus-tier='flat' type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
+            {#if mobileToolbar}
+              <button data-focus-tier='flat' type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1} aria-haspopup='dialog' aria-expanded={moreSheetOpen} on:click={() => { if (moreItems.length) moreSheetOpen = true }}>
                 <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
               </button>
-            </NestedDropdown>
+            {:else}
+              <NestedDropdown direction={allTabsFolded ? 'bottom' : 'left'} panelHeightPadding={1.5} compact alignStart={true} items={moreItems}>
+                <button data-focus-tier='flat' type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
+                  <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
+                </button>
+              </NestedDropdown>
+            {/if}
           </div>
         </div>
       {/if}
@@ -2114,7 +2338,7 @@
         </div>
         {#if serverOptions.length > 1 && !mobileToolbar}
           <div class='d-flex align-items-center position-relative mr-5 source-picker-wrap' use:hoverTip={sourceTriggerTip}>
-            <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sourceMenuItems}>
+            <NestedDropdown direction='left' panelHeightPadding={1.5} compact alignStart={true} items={sourceMenuItems}>
               <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light pl-40 pr-20 control text-nowrap text-left pointer d-flex align-items-center position-relative source-picker-btn' aria-label='Choose servers: {sourceTriggerTip}'>
                 <Server size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
                 <span class='source-picker-label'>{sourceTriggerLabel}</span>
@@ -2125,7 +2349,7 @@
           </div>
         {/if}
         <div class='d-flex align-items-center position-relative' use:hoverTip={`Quality: ${qualityLabel}`}>
-          <NestedDropdown direction={mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
+          <NestedDropdown direction={mobileToolbar ? 'bottom' : 'left'} panelHeightPadding={1.5} compact alignStart={true} items={qualityMenuItems}>
             <button data-focus-tier='flat' type='button' class='form-control w-full bg-dark-very-light {mobileToolbar ? `px-10` : `pl-40 pr-15`} control text-nowrap text-start pointer d-flex align-items-center position-relative quality-picker-btn' aria-label='Quality: {qualityLabel}'>
               {#if !mobileToolbar}
                 <MonitorCog size='2.4rem' class='position-absolute z-10 text-muted pl-10 pointer-events-none' style='left: 0;' />
@@ -2252,11 +2476,14 @@
         </div>
       </div>
     {/if}
-    {#if extRefreshedNotice && $results?.resolved}
+    {#if pendingSwrUpdate && $results?.resolved}
       <div class='swr-refresh-notice d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' role='status' aria-live='polite'>
         <RefreshCw size='1.45rem' class='mr-10 flex-shrink-0 swr-refresh-icon' />
-        <span class='flex-1'>{extRefreshedNotice}</span>
-        <button type='button' class='swr-refresh-dismiss ui-btn ui-btn-ghost ui-btn-icon ui-btn-sm ml-10 flex-shrink-0' aria-label='Dismiss notice' use:click={clearExtRefreshedNotice}>
+        <span class='flex-1'>Newer releases available</span>
+        <button type='button' class='swr-refresh-apply ui-btn ui-btn-quiet ui-btn-sm ml-10 flex-shrink-0' use:click={applyPendingSwrUpdate}>
+          Refresh
+        </button>
+        <button type='button' class='swr-refresh-dismiss ui-btn ui-btn-ghost ui-btn-icon ui-btn-sm ml-5 flex-shrink-0' aria-label='Dismiss notice' use:click={clearPendingSwrUpdate}>
           <X size='1.45rem' />
         </button>
       </div>
@@ -2361,7 +2588,7 @@
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        Shiru is not sure these are this episode, so it never downloads them automatically.
+        These releases belong to another episode or could not be confirmed, so automatic downloads skip them.
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->
@@ -2536,6 +2763,81 @@
   </DialogShell>
 {/if}
 
+{#if mobileToolbar}
+  <BottomSheet open={moreSheetOpen} title='Release sections' ariaLabel='Release sections' onClose={() => { moreSheetOpen = false }}>
+    <div class='rs-sheet-list' role='menu'>
+      {#each sectionTabs.filter((t) => hiddenTabs.includes(t.id)) as item (item.id)}
+        {@const active = item.id === tab}
+        <button
+          type='button'
+          role='menuitem'
+          class='rs-sheet-row'
+          class:active
+          on:click={(e) => { moreSheetOpen = false; selectTab(item.id, e) }}
+        >
+          <span class='rs-sheet-label'>{item.label}</span>
+          <span class='rs-sheet-right'>
+            <span class='rs-sheet-count'>{item.count}</span>
+            {#if active}<Check size='16' strokeWidth={2.4} />{/if}
+          </span>
+        </button>
+      {/each}
+    </div>
+  </BottomSheet>
+  <BottomSheet open={episodeMenuOpen} title='Select episode' ariaLabel='Select episode' onClose={closeEpisodeMenu}>
+    <div class='rs-sheet-list' role='listbox' aria-label='Episodes'>
+      <button type='button' class='rs-sheet-row rs-sheet-custom' on:click={enterCustomEpisodeInput}>
+        <span class='rs-sheet-label d-inline-flex align-items-center' style='gap: 8px;'>
+          <Pencil size='15' strokeWidth={2.2} />
+          <span>Custom episode number</span>
+        </span>
+      </button>
+      {#each episodeChoices as ep (ep)}
+        {@const active = Number(episodeSearch) === ep}
+        <button
+          type='button'
+          role='option'
+          aria-selected={active}
+          class='rs-sheet-row ep-opt'
+          class:active
+          on:click={() => pickEpisode(ep)}
+        >
+          <span class='rs-sheet-label'>Episode {ep}</span>
+          {#if active}<Check size='16' strokeWidth={2.4} />{/if}
+        </button>
+      {/each}
+    </div>
+  </BottomSheet>
+{:else if episodeMenuOpen}
+  <div class='ep-menu-layer' use:portal>
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div class='ep-menu-backdrop' on:click={closeEpisodeMenu}></div>
+    <div class='ep-menu-panel' role='listbox' aria-label='Select episode' style={episodeMenuStyle} bind:this={episodeMenuEl}>
+      {#if !SUPPORTS.isTV}
+        <button type='button' class='ep-opt ep-opt-custom tv-focus-flat' on:click={enterCustomEpisodeInput}>
+          <Pencil size='1.35rem' strokeWidth={2.2} />
+          <span>Custom…</span>
+        </button>
+        <div class='ep-opt-sep'></div>
+      {/if}
+      {#each episodeChoices as ep (ep)}
+        {@const active = Number(episodeSearch) === ep}
+        <button
+          type='button'
+          role='option'
+          aria-selected={active}
+          class='ep-opt tv-focus-flat'
+          class:active
+          on:click={() => pickEpisode(ep)}
+        >
+          <span>Ep {ep}</span>
+          {#if active}<Check size='1.4rem' strokeWidth={2.4} />{/if}
+        </button>
+      {/each}
+    </div>
+  </div>
+{/if}
+
 <style>
   /* Under the card's lines (the card is a tall box with its text in the middle). */
   .when-available {
@@ -2651,7 +2953,6 @@
     gap: 0.4rem;
   }
   .toolbar-row {
-    container-type: inline-size;
     row-gap: 0.5rem;
   }
   /* Between the left and right controls; the tabs with no room there go into More (tabsRow.js measures; since 14 Nov, R8, it no
@@ -2865,6 +3166,8 @@
   :global(:root.gamepad-nav) .mirror-item:focus .text-muted {
     color: var(--tv-ink-focus-muted) !important;
   }
+  :global(:root.tv) .swr-refresh-apply:focus,
+  :global(:root.gamepad-nav) .swr-refresh-apply:focus,
   :global(:root.tv) .swr-refresh-dismiss:focus,
   :global(:root.gamepad-nav) .swr-refresh-dismiss:focus {
     outline: none !important;
@@ -2909,13 +3212,11 @@
     border: 0;
     color: hsl(var(--white-color-hsl));
   }
-  @supports (color: color-mix(in srgb, red, blue)) {
-    .swr-refresh-notice {
-      background: color-mix(in srgb, var(--current-color) 11%, transparent);
-    }
-  }
   :global(.swr-refresh-icon) {
-    color: var(--current-color);
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .swr-refresh-apply {
+    --ui-btn-height: 2.6rem;
   }
   .swr-refresh-dismiss {
     --ui-btn-height: 2.6rem;
@@ -2969,6 +3270,7 @@
   :global(:root.phone) .toolbar-row .control,
   :global(:root.phone) .toolbar-right .ui-btn-icon,
   :global(:root.phone) .dest-toggle,
+  :global(:root.phone) .swr-refresh-apply,
   :global(:root.phone) .swr-refresh-dismiss {
     min-height: 36px;
     height: 36px;
@@ -3211,16 +3513,193 @@
     min-width: 0;
     max-width: none;
   }
-  /* A phone's Autoplay: clear Play icon + Auto label while off, countdown seconds while on. */
+  /* Fixed-width Autoplay triggers so toggling on/off or counting down never shifts the toolbar row. */
+  .autoplay-wrap {
+    position: relative;
+    width: 14.4rem;
+    min-width: 14.4rem;
+    flex-shrink: 0;
+  }
+  .autoplay-btn {
+    width: 100%;
+    padding-left: 3.4rem !important;
+    padding-right: 1rem !important;
+    text-align: left;
+  }
+  .autoplay-btn-label {
+    display: inline-block;
+    font-variant-numeric: tabular-nums;
+  }
   .autoplay-compact {
-    width: auto;
-    min-width: var(--input-height);
-    padding: 0 0.9rem;
+    width: 7.4rem;
+    min-width: 7.4rem;
+    padding: 0 0.8rem;
     gap: 0.45rem;
+    flex-shrink: 0;
+  }
+  :global(:root.phone) .autoplay-compact {
+    width: 72px;
+    min-width: 72px;
+    padding: 0 8px;
+    gap: 5px;
   }
   .autoplay-countdown {
     font-size: 1.25rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .episode-num-wrap {
+    flex-shrink: 0;
+  }
+  .ep-picker-btn {
+    width: auto;
+    min-width: 7.4rem;
+    padding: 0 0.85rem;
+    gap: 0.45rem;
+    justify-content: space-between;
+    font-variant-numeric: tabular-nums;
+  }
+  :global(:root.phone) .ep-picker-btn {
+    min-width: 74px;
+    padding: 0 9px;
+    gap: 4px;
+  }
+  .ep-prefix-inline {
+    font-size: 1.2rem;
+    font-weight: 600;
+  }
+  :global(:root.phone) .ep-prefix-inline {
+    font-size: 12px;
+  }
+  .ep-val {
+    font-weight: 600;
+    color: hsl(var(--white-color-hsl));
+  }
+  .ep-custom-input {
+    width: 8.4rem !important;
+  }
+  :global(:root.phone) .ep-custom-input {
+    width: 82px !important;
+  }
+  .ep-menu-layer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 100025;
+  }
+  .ep-menu-backdrop {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+  .ep-menu-panel {
+    position: fixed;
+    width: 17.5rem;
+    max-height: min(34rem, calc(100vh - 2.4rem));
+    overflow-y: auto;
+    padding: 0.45rem;
+    border-radius: 0.6rem;
+    background: var(--dark-color-light);
+    border: var(--tip-border, 1px solid hsla(var(--white-color-hsl), 0.08));
+    box-shadow: var(--tip-shadow, 0 1.2rem 3.2rem hsla(var(--black-color-hsl), 0.55));
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .ep-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    width: 100%;
+    min-height: 3.4rem;
+    padding: 0.5rem 0.9rem;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.9);
+    font-size: 1.3rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  .ep-opt-custom {
+    justify-content: flex-start;
+    color: hsla(var(--white-color-hsl), 0.78);
+  }
+  .ep-opt-sep {
+    height: 1px;
+    margin: 0.25rem 0.4rem;
+    background: hsla(var(--white-color-hsl), 0.07);
+  }
+  @media (hover: hover) {
+    .ep-opt:hover {
+      background: hsla(var(--white-color-hsl), 0.07);
+    }
+  }
+  .ep-opt.active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+    font-weight: 600;
+  }
+  .rs-sheet-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 4px;
+  }
+  .rs-sheet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 46px;
+    padding: 9px 12px;
+    border: 0;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.92);
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  .rs-sheet-row:active {
+    background: hsla(var(--white-color-hsl), 0.08);
+  }
+  .rs-sheet-row.active {
+    background: var(--gray-color-light);
+    color: hsl(var(--white-color-hsl));
+    font-weight: 600;
+  }
+  .rs-sheet-custom {
+    color: hsla(var(--white-color-hsl), 0.8);
+    margin-bottom: 4px;
+    background: hsla(var(--white-color-hsl), 0.05);
+  }
+  .rs-sheet-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rs-sheet-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .rs-sheet-count {
+    font-size: 12.5px;
+    color: hsla(var(--white-color-hsl), 0.56);
     font-variant-numeric: tabular-nums;
   }
   .px-25 {
@@ -3233,5 +3712,10 @@
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.pulsing) {
+      animation: none;
+    }
   }
 </style>
